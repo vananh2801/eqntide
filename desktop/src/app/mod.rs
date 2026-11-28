@@ -45,7 +45,9 @@ pub(crate) use gpu::{is_software_adapter_name, GpuProfile};
 pub(crate) use shell::MIN_WINDOW_SIZE;
 pub(in crate::app) use shell::{CONTENT_PADDING, PALETTE_BUTTON_SIZE, PALETTE_GAP, PALETTE_ROWS};
 #[cfg(test)]
-pub(in crate::app) use shell::{PALETTE_HEIGHT, SIDEBAR_CATEGORY_ICON_SIZE};
+pub(in crate::app) use shell::{
+    PALETTE_HEIGHT, SIDEBAR_BUTTON_HEIGHT, SIDEBAR_CATEGORY_ICON_SIZE, SIDEBAR_WIDTH,
+};
 
 use crate::EventSender as Sender;
 use crate::{

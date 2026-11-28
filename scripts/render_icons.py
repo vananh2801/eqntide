@@ -30,11 +30,12 @@ MANIFEST_PATH = DESKTOP_OUT_DIR / "manifest.json"
 
 DESKTOP_SIZE = 48
 DESKTOP_COLOR = "#FFFFFF"
+SIDEBAR_CATEGORY_STROKE_WIDTH = "2.45"
+SIDEBAR_CATEGORY_VIEWBOX = "0.5 0.5 23 23"
 RIBBON_SIZE = 32
 RIBBON_COLOR = "#1D78B8"
 
-DESKTOP_ICONS = (
-    # Sidebar 14 category tiles
+SIDEBAR_CATEGORY_ICONS = (
     "history",
     "math-x-divide-y",
     "square-root-2",
@@ -52,6 +53,10 @@ DESKTOP_ICONS = (
     "math-avg",
     "alpha",
     "omega",
+)
+
+DESKTOP_ICONS = (
+    *SIDEBAR_CATEGORY_ICONS,
     # Palette custom matrix button
     "dots",
     # Sidebar tabs
@@ -119,8 +124,26 @@ def detect_renderer() -> str:
     )
 
 
-def render_svg_to_png(renderer: str, svg_path: Path, png_path: Path, size: int, color: str, tmp_dir: Path) -> None:
+def prepare_svg_text(svg_path: Path, color: str, bold_category: bool) -> str:
     svg_text = svg_path.read_text(encoding="utf-8").replace("currentColor", color)
+    if bold_category:
+        if 'stroke-width="2"' not in svg_text or 'viewBox="0 0 24 24"' not in svg_text:
+            raise ValueError(f"{svg_path} missing expected Tabler stroke-width/viewBox attributes")
+        svg_text = svg_text.replace('stroke-width="2"', f'stroke-width="{SIDEBAR_CATEGORY_STROKE_WIDTH}"', 1)
+        svg_text = svg_text.replace('viewBox="0 0 24 24"', f'viewBox="{SIDEBAR_CATEGORY_VIEWBOX}"', 1)
+    return svg_text
+
+
+def render_svg_to_png(
+    renderer: str,
+    svg_path: Path,
+    png_path: Path,
+    size: int,
+    color: str,
+    tmp_dir: Path,
+    bold_category: bool = False,
+) -> None:
+    svg_text = prepare_svg_text(svg_path, color, bold_category)
     colored_svg = tmp_dir / f"{svg_path.stem}-{size}.svg"
     colored_svg.write_text(svg_text, encoding="utf-8")
     png_path.parent.mkdir(parents=True, exist_ok=True)
@@ -182,13 +205,15 @@ def generate_all() -> None:
     renderer = detect_renderer()
     manifest: dict[str, dict[str, dict[str, object]]] = {"desktop": {}, "ribbon": {}}
     WPS_RIBBON_OUT_DIR.mkdir(parents=True, exist_ok=True)
+    sidebar_category_set = set(SIDEBAR_CATEGORY_ICONS)
     with tempfile.TemporaryDirectory(prefix="eqntide-icons-") as tmp:
         tmp_dir = Path(tmp)
         for group, name, out_path, size, color in expected_specs():
             svg_path = SVG_DIR / f"{name}.svg"
             if not svg_path.is_file():
                 raise FileNotFoundError(f"Missing source SVG: {svg_path}")
-            render_svg_to_png(renderer, svg_path, out_path, size, color, tmp_dir)
+            bold_category = group == "desktop" and name in sidebar_category_set
+            render_svg_to_png(renderer, svg_path, out_path, size, color, tmp_dir, bold_category=bold_category)
             entry: dict[str, object] = {
                 "path": out_path.relative_to(ROOT).as_posix(),
                 "size": size,

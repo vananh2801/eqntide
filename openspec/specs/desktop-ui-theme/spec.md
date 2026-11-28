@@ -70,7 +70,7 @@ The desktop application SHALL render the Equation Canvas and synchronized LaTeX 
 - **THEN** the Equation Canvas and LaTeX source box render borderless on the `Ayu dark` (`#0d1016`) surface contrasted against a distinct `app_bg` central backdrop with light ink and high-contrast caret, selection highlight, and scrollbars
 
 ### Requirement: Uniform button typography and height tiers
-The desktop application SHALL define explicit UI text styles and standardize interactive text buttons into consistent height tiers (`30px` standard buttons including footer `MathType`/`OMML`, `Save`, `Undo`/`Redo`, `Font size`, `Zoom`, and Settings opacity controls; `34px` sidebar navigation tabs; and `24px` compact inline action buttons with non-zero vertical padding) so adjacent controls share matching font size and balanced visual proportions.
+The desktop application SHALL define explicit UI text styles and standardize interactive text buttons into consistent height tiers (`30px` standard buttons including footer `MathType`/`OMML`, `Save`, `Undo`/`Redo`, `Font size`, `Zoom`, Settings opacity controls, and `Batch DOCX`/`Settings`/`About` sidebar navigation tabs; and `24px` compact inline action buttons with non-zero vertical padding) so adjacent controls share matching font size and balanced visual proportions.
 
 #### Scenario: Footer controls and Save button align at standard button height
 - **WHEN** the editor footer is rendered in either standalone or Office mode
@@ -128,7 +128,7 @@ The **Settings** view SHALL present **Light** and **Dark** theme choices as a se
 - **THEN** the application switches to Light mode, persists the `Light` theme preference, highlights **Light** as selected, and renders **Dark** unselected using the shared selectable button styling
 
 ### Requirement: Consistent Tabler UI iconography across desktop views
-The desktop application SHALL render Tabler UI icons across primary navigation, editor history controls, batch document conversion controls, and About metadata using theme-aware tinting while preserving existing button height tiers (`30px`, `34px`, `24px`) and full-width secondary card layouts.
+The desktop application SHALL render Tabler UI icons across primary navigation, editor history controls, batch document conversion controls, and About metadata using theme-aware tinting while preserving existing button height tiers (`30px`, `24px`) and full-width secondary card layouts.
 
 #### Scenario: Footer Undo and Redo controls display themed Tabler icons
 - **WHEN** the editor footer renders in Light or Dark mode

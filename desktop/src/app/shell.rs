@@ -17,8 +17,12 @@ pub(super) const PALETTE_BUTTON_SIZE: Vec2 = Vec2::new(46.0, 32.0);
 pub(super) const PALETTE_GAP: f32 = theme::SPACE_XS;
 /// Fixed number of template rows displayed inside the top palette ribbon.
 pub(super) const PALETTE_ROWS: usize = 3;
+/// Logical DIP width of the left navigation sidebar panel.
+pub(super) const SIDEBAR_WIDTH: f32 = 146.0;
+/// Logical DIP height of each category tile button in the left sidebar.
+pub(super) const SIDEBAR_BUTTON_HEIGHT: f32 = 34.0;
 /// Logical DIP size for category button icons in the left sidebar.
-pub(super) const SIDEBAR_CATEGORY_ICON_SIZE: f32 = 22.0;
+pub(super) const SIDEBAR_CATEGORY_ICON_SIZE: f32 = 20.0;
 /// Total vertical height of the top palette ribbon panel including padding.
 pub(super) const PALETTE_HEIGHT: f32 = PALETTE_ROWS as f32 * PALETTE_BUTTON_SIZE.y
     + (PALETTE_ROWS - 1) as f32 * PALETTE_GAP
@@ -67,7 +71,7 @@ impl App {
         let sidebar_rect = if self.tab == 0 {
             Some(
                 egui::Panel::left("app-sidebar")
-                    .exact_size(174.0)
+                    .exact_size(SIDEBAR_WIDTH)
                     .resizable(false)
                     .frame(egui::Frame::NONE.fill(tokens.panel_bg).inner_margin(
                         egui::Margin::symmetric(theme::SPACE_LG as i8, CONTENT_PADDING),
@@ -173,11 +177,12 @@ impl App {
     /// Renders the left navigation sidebar with palette categories and secondary view tabs.
     pub(super) fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
         const SIDEBAR_GAP: f32 = theme::SPACE_SM;
-        const SIDEBAR_BUTTON_HEIGHT: f32 = 42.0;
+        const SIDEBAR_BATCH_HEIGHT: f32 =
+            3.0 * theme::SIDEBAR_TAB_HEIGHT + 2.0 * SIDEBAR_GAP + theme::SPACE_SM;
         let tokens = self.theme_tokens(ui);
         let enabled = ui.is_enabled();
         egui::Panel::bottom("sidebar-batch")
-            .exact_size(120.0)
+            .exact_size(SIDEBAR_BATCH_HEIGHT)
             .frame(egui::Frame::NONE.inner_margin(egui::Margin {
                 left: 0,
                 right: 0,

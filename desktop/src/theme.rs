@@ -24,7 +24,7 @@ pub(crate) const SURFACE_CORNER_RADIUS: CornerRadius = CornerRadius::same(RADIUS
 
 pub(crate) const UI_FONT_SIZE: f32 = 13.0;
 pub(crate) const BUTTON_HEIGHT: f32 = 30.0;
-pub(crate) const SIDEBAR_TAB_HEIGHT: f32 = 34.0;
+pub(crate) const SIDEBAR_TAB_HEIGHT: f32 = BUTTON_HEIGHT;
 pub(crate) const COMPACT_BUTTON_HEIGHT: f32 = 24.0;
 
 /// Gap between scrollbars and content in the editor and shortcut list.

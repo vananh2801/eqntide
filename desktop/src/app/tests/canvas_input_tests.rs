@@ -1622,10 +1622,10 @@ fn editor_controls_preserve_active_focus_for_canvas_and_latex() {
         .iter()
         .find_map(|clipped| {
             let rect = clipped.shape.visual_bounding_rect();
-            if rect.min.x < 174.0
+            if rect.min.x < SIDEBAR_WIDTH
                 && rect.min.y > 40.0
                 && rect.min.y < 360.0
-                && (rect.height() - 42.0).abs() <= 1.0
+                && (rect.height() - SIDEBAR_BUTTON_HEIGHT).abs() <= 1.0
             {
                 Some(rect.center())
             } else {
@@ -1670,7 +1670,7 @@ fn editor_controls_preserve_active_focus_for_canvas_and_latex() {
         .iter()
         .find_map(|clipped| {
             let rect = clipped.shape.visual_bounding_rect();
-            if rect.min.x > 174.0
+            if rect.min.x > SIDEBAR_WIDTH
                 && rect.min.y < 140.0
                 && (rect.width() - PALETTE_BUTTON_SIZE.x).abs() <= 1.0
                 && (rect.height() - PALETTE_BUTTON_SIZE.y).abs() <= 1.0

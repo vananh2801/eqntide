@@ -1260,6 +1260,22 @@ fn sidebar_and_palette_icons_render_at_uniform_base_em_scale() {
                 .unwrap_or_else(|| panic!("missing painted sidebar icon {icon_name}"));
             assert!((rect.width() - SIDEBAR_CATEGORY_ICON_SIZE).abs() <= 0.5);
             assert!((rect.height() - SIDEBAR_CATEGORY_ICON_SIZE).abs() <= 0.5);
+            let tile_rect = out
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect_shape)
+                        if rect_shape.brush.is_none()
+                            && rect_shape.rect.contains(rect.center())
+                            && rect_shape.rect.height() <= 40.0 =>
+                    {
+                        Some(rect_shape.rect)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing sidebar category tile for {icon_name}"));
+            assert!((tile_rect.width() - 58.0).abs() <= 0.5);
+            assert!((tile_rect.height() - SIDEBAR_BUTTON_HEIGHT).abs() <= 0.5);
         }
     }
 
@@ -1383,7 +1399,8 @@ fn button_height_tiers_align_footer_tabs_and_compact_controls() {
     assert!((undo_rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5);
     assert!((redo_rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5);
 
-    // Sidebar navigation tabs share SIDEBAR_TAB_HEIGHT (34px).
+    // Sidebar navigation tabs share SIDEBAR_TAB_HEIGHT == BUTTON_HEIGHT (30px).
+    assert_eq!(theme::SIDEBAR_TAB_HEIGHT, theme::BUTTON_HEIGHT);
     for tab_label in ["Batch DOCX", "Settings", "About"] {
         let tab_rect = button_rect_in(&out, tab_label);
         assert!((tab_rect.height() - theme::SIDEBAR_TAB_HEIGHT).abs() <= 0.5);
@@ -3005,7 +3022,7 @@ fn equation_canvas_ctrl_wheel_anchors_zoom_at_pointer_and_avoids_plain_scroll() 
     for _ in 0..4 {
         tall = format!("<mfrac>{tall}<mi>y</mi></mfrac>");
     }
-    let wide = format!("<mi>{}</mi>", "x".repeat(24));
+    let wide = format!("<mi>{}</mi>", "x".repeat(28));
     let mathml = format!("<math>{tall}{wide}</math>");
     assert!(app.load_math(&mathml, None, Some(14.0)));
 
