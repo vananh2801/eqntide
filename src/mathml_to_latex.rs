@@ -394,8 +394,8 @@ fn format_multiscripts(node: &MathNode, active_variant: Option<&str>, out: &mut 
     if split < node.children.len() {
         for pair in node.children[split + 1..].chunks(2) {
             let mut wrapped = String::from("\\prescript");
-            format_braced_child(pair.get(1), active_variant, &mut wrapped);
-            format_braced_child(pair.first(), active_variant, &mut wrapped);
+            format_prescript_slot(pair.get(1), active_variant, &mut wrapped);
+            format_prescript_slot(pair.first(), active_variant, &mut wrapped);
             wrapped.push('{');
             wrapped.push_str(&body);
             wrapped.push('}');
@@ -506,7 +506,10 @@ fn format_fenced(node: &MathNode, active_variant: Option<&str>, out: &mut String
 
 fn format_matrix(node: &MathNode, active_variant: Option<&str>, out: &mut String) {
     let align = node.attr("columnalign");
-    if let Some(align) = align {
+    let use_aligned = align.is_some_and(is_all_left_aligned);
+    if use_aligned {
+        out.push_str("\\begin{aligned} ");
+    } else if let Some(align) = align {
         let cols = node
             .children
             .iter()
@@ -539,7 +542,9 @@ fn format_matrix(node: &MathNode, active_variant: Option<&str>, out: &mut String
         }
         format_matrix_row(row, active_variant, out);
     }
-    out.push_str(if align.is_some() {
+    out.push_str(if use_aligned {
+        " \\end{aligned}"
+    } else if align.is_some() {
         " \\end{array}"
     } else {
         " \\end{matrix}"
@@ -576,6 +581,41 @@ fn format_braced_child(node: Option<&MathNode>, active_variant: Option<&str>, ou
     out.push('{');
     format_optional_node(node, active_variant, out);
     out.push('}');
+}
+
+fn format_prescript_slot(node: Option<&MathNode>, active_variant: Option<&str>, out: &mut String) {
+    out.push('{');
+    if let Some(child) = node {
+        format_prescript_node(child, active_variant, out);
+    }
+    out.push('}');
+}
+
+fn format_prescript_node(node: &MathNode, active_variant: Option<&str>, out: &mut String) {
+    if is_prescript_prime_leaf(node) {
+        out.push_str("\\prime");
+    } else if node.tag == "mrow" && node.children.iter().any(is_prescript_prime_leaf) {
+        for child in &node.children {
+            let needs_space = ends_with_control_word(out);
+            let mut piece = String::new();
+            format_prescript_node(child, active_variant, &mut piece);
+            if needs_space
+                && piece
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_alphabetic())
+            {
+                out.push(' ');
+            }
+            out.push_str(&piece);
+        }
+    } else {
+        format_node(node, active_variant, out);
+    }
+}
+
+fn is_prescript_prime_leaf(node: &MathNode) -> bool {
+    node.tag == "mo" && node.children.is_empty() && node.text.trim() == "′"
 }
 
 fn format_optional_node(node: Option<&MathNode>, active_variant: Option<&str>, out: &mut String) {
@@ -738,6 +778,11 @@ fn is_binomial(node: &MathNode) -> bool {
     matches!(node.attr("linethickness"), Some("0" | "0pt" | "none"))
 }
 
+fn is_all_left_aligned(align: &str) -> bool {
+    let mut parts = align.split_whitespace().peekable();
+    parts.peek().is_some() && parts.all(|col| col == "left")
+}
+
 fn is_invisible_operator(text: &str) -> bool {
     matches!(text, "\u{2061}" | "\u{2062}" | "\u{2063}" | "\u{2064}")
 }
@@ -813,10 +858,10 @@ fn ends_with_control_word(text: &str) -> bool {
 
 fn map_accent(text: &str) -> Option<&'static str> {
     match text.trim() {
-        "^" | "\u{02C6}" => Some("\\hat"),
-        "~" | "\u{02DC}" => Some("\\tilde"),
+        "^" | "\u{02C6}" => Some("\\widehat"),
+        "~" | "\u{02DC}" => Some("\\widetilde"),
         "¯" | "-" | "_" => Some("\\overline"),
-        "→" => Some("\\vec"),
+        "→" => Some("\\overrightarrow"),
         "." | "\u{02D9}" => Some("\\dot"),
         ".." | "\u{00A8}" => Some("\\ddot"),
         "°" | "\u{02DA}" | "\u{030A}" => Some("\\mathring"),
@@ -830,7 +875,7 @@ fn map_accent(text: &str) -> Option<&'static str> {
         "˘" => Some("\\breve"),
         "´" => Some("\\acute"),
         "`" => Some("\\grave"),
-        "⏜" | "⌒" => Some("\\overparen"),
+        "⏜" | "⌒" => Some("\\wideparen"),
         "⏞" => Some("\\overbrace"),
         "⎴" => Some("\\overbracket"),
         _ => None,
@@ -1287,8 +1332,13 @@ mod tests {
             "<mtable><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr><mtr><mtd><mi>c</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable>",
         );
 
+        let multi_left_aligned = serialize(
+            "<mtable columnalign=\"left left\"><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr></mtable>",
+        );
+
         assert_eq!(fenced, "\\left\\{ x, y \\right\\}");
         assert_eq!(matrix, "\\begin{matrix} a & b \\\\ c & d \\end{matrix}");
+        assert_eq!(multi_left_aligned, "\\begin{aligned} a & b \\end{aligned}");
     }
 
     #[test]
@@ -1298,7 +1348,7 @@ mod tests {
         let enclosure =
             serialize("<menclose notation=\"box\"><mi>x</mi><mo>+</mo><mi>y</mi></menclose>");
 
-        assert_eq!(accent, "\\hat{x}");
+        assert_eq!(accent, "\\widehat{x}");
         assert_eq!(limits, "\\sum_{i}^{n}");
         assert_eq!(enclosure, "\\boxed{x+y}");
     }
@@ -1395,6 +1445,19 @@ mod tests {
             (r"\underset{a}{b}", r"\underset{a}{b}"),
             (r"\overset{a}{b}", r"\overset{a}{b}"),
             (r"\prescript{a}{b}{c}", r"\prescript{a}{b}{c}"),
+            (r"\prescript{\prime}{}{x}", r"\prescript{\prime}{}{x}"),
+            (r"f'", r"f'"),
+            (r"f''", r"f''"),
+            (r"f'''", r"f'''"),
+            (r"\hat{x}", r"\widehat{x}"),
+            (r"\widehat{x}", r"\widehat{x}"),
+            (r"\tilde{x}", r"\widetilde{x}"),
+            (r"\widetilde{x}", r"\widetilde{x}"),
+            (r"\vec{x}", r"\overrightarrow{x}"),
+            (r"\overrightarrow{x}", r"\overrightarrow{x}"),
+            (r"\overparen{x}", r"\wideparen{x}"),
+            (r"\overgroup{x}", r"\wideparen{x}"),
+            (r"\wideparen{x}", r"\wideparen{x}"),
             (r"\textstyle{\frac{a}{b}}", r"{\textstyle \frac{a}{b}}"),
             (
                 r"{\displaystyle \frac{a}{b}}",
@@ -1402,9 +1465,37 @@ mod tests {
             ),
             (r"\enclose{roundedbox}{x+y}", r"\enclose{roundedbox}{x+y}"),
             (r"\hspace{12pt}", r"\hspace{12pt}"),
+            (
+                r"\begin{cases} x & a \\ y & b \end{cases}",
+                r"\left\{ \begin{aligned} x & a \\ y & b \end{aligned}\right.",
+            ),
+            (
+                r"\left\{ \begin{aligned} x \\ y \end{aligned}\right.",
+                r"\left\{ \begin{aligned} x \\ y \end{aligned}\right.",
+            ),
+            (
+                r"\left[ \begin{aligned} x=1 \\ y=2 \end{aligned}\right.",
+                r"\left[ \begin{aligned} x=1 \\ y=2 \end{aligned}\right.",
+            ),
+            (
+                r"\begin{array}{lcr} a & b & c \end{array}",
+                r"\begin{array}{lcr} a & b & c \end{array}",
+            ),
+            (r"\xrightarrow{a}", r"\overset{a}{ \rightarrow }"),
+            (r"\xrightarrow[b]{}", r"\underset{b}{ \rightarrow }"),
+            (
+                r"\xrightarrow[b]{a}",
+                r"\overset{a}{\underset{b}{ \rightarrow }}",
+            ),
+            (r"\xleftarrow{a}", r"\overset{a}{ \leftarrow }"),
+            (r"\xleftarrow[b]{}", r"\underset{b}{ \leftarrow }"),
+            (
+                r"\xleftarrow[b]{a}",
+                r"\overset{a}{\underset{b}{ \leftarrow }}",
+            ),
         ] {
             let math = crate::service::parse_latex_to_mathml(input)
-                .unwrap_or_else(|e| panic!("{input}: {e}"));
+                .unwrap_or_else(|err| panic!("{input}: {err}"));
             let actual = math.to_latex();
             assert_eq!(actual, expected, "input: {input}");
         }

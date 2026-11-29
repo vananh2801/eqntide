@@ -351,10 +351,6 @@ pub fn convert_snippet(
 pub(super) fn parse_standard(clean: &str) -> crate::error::Result<MathNode> {
     // Imported LaTeX environments have equivalent native table representations.
     let normalized = latex_aliases(clean)
-        .replace(r"\begin{cases}", r"\left\{\begin{matrix}")
-        .replace(r"\end{cases}", r"\end{matrix}\right.")
-        .replace(r"\begin{aligned}", r"\begin{align}")
-        .replace(r"\end{aligned}", r"\end{align}")
         .replace(r"\begin{gathered}", r"\begin{matrix}")
         .replace(r"\end{gathered}", r"\end{matrix}");
     let mml = latex2mathml::latex_to_mathml(&normalized, latex2mathml::DisplayStyle::Inline)

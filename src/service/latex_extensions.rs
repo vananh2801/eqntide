@@ -682,6 +682,32 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    fn optional_bracket_argument(&mut self) -> Result<Option<&'a str>> {
+        let save = self.pos;
+        self.whitespace();
+        if !self.source[self.pos..].starts_with('[') {
+            self.pos = save;
+            return Ok(None);
+        }
+        self.next();
+        let begin = self.pos;
+        let mut brace_level = 0usize;
+        while let Some(ch) = self.next() {
+            match ch {
+                '\\' => {
+                    self.next();
+                }
+                '{' => brace_level += 1,
+                '}' => brace_level = brace_level.saturating_sub(1),
+                ']' if brace_level == 0 => {
+                    return Ok(Some(&self.source[begin..self.pos - 1]));
+                }
+                _ => {}
+            }
+        }
+        Err(error("unclosed optional bracket argument"))
+    }
+
     fn math_argument(&mut self) -> Result<MathNode> {
         let arg = self.argument()?;
         let mut math = parse_at(arg, self.depth + 1)?;
@@ -926,6 +952,23 @@ impl<'a> Scanner<'a> {
                     )
                 }
             }
+            "xrightarrow" | "xleftarrow" => {
+                let below_raw = self.optional_bracket_argument()?;
+                let above_raw = self.argument()?;
+                let arrow = MathNode::leaf("mo", if name == "xrightarrow" { "→" } else { "←" });
+                if let Some(below_src) = below_raw.filter(|text| !text.trim().is_empty()) {
+                    let below = parse_fragment_at(below_src, self.depth + 1)?;
+                    if above_raw.trim().is_empty() {
+                        MathNode::with_children("munder", vec![arrow, below])
+                    } else {
+                        let above = parse_fragment_at(above_raw, self.depth + 1)?;
+                        MathNode::with_children("munderover", vec![arrow, below, above])
+                    }
+                } else {
+                    let above = parse_fragment_at(above_raw, self.depth + 1)?;
+                    MathNode::with_children("mover", vec![arrow, above])
+                }
+            }
             "overaccent" | "underaccent" => {
                 let raw_mark = self.argument()?;
                 let mut mark = if raw_mark.chars().count() == 1 {
@@ -1002,10 +1045,13 @@ impl<'a> Scanner<'a> {
             "begin" => {
                 let start = self.pos;
                 let environment = self.argument()?;
-                if matches!(environment, "Bmatrix" | "Vmatrix") {
+                if matches!(environment, "Bmatrix" | "Vmatrix" | "cases") {
                     let body = self.environment_body(environment)?;
                     let matrix = format!("\\begin{{matrix}}{body}\\end{{matrix}}");
                     let mut parsed = parse_at(&matrix, self.depth + 1)?;
+                    if environment == "cases" {
+                        set_table_alignment(&mut parsed, "left");
+                    }
                     let table = if parsed.children.len() == 1 {
                         parsed.children.remove(0)
                     } else {
@@ -1013,16 +1059,30 @@ impl<'a> Scanner<'a> {
                         parsed.attrs.clear();
                         parsed
                     };
-                    let (open, close) = if environment == "Bmatrix" {
-                        ("{", "}")
-                    } else {
-                        ("‖", "‖")
+                    let (open, close) = match environment {
+                        "Bmatrix" => ("{", "}"),
+                        "Vmatrix" => ("‖", "‖"),
+                        _ => ("{", ""),
                     };
                     let mut left = MathNode::leaf("mo", open);
                     left.set_attr("stretchy", "true");
+                    left.set_attr("form", "prefix");
                     let mut right = MathNode::leaf("mo", close);
                     right.set_attr("stretchy", "true");
+                    right.set_attr("form", "postfix");
                     MathNode::with_children("mrow", vec![left, table, right])
+                } else if environment == "aligned" {
+                    let body = self.environment_body("aligned")?;
+                    let matrix = format!("\\begin{{matrix}}{body}\\end{{matrix}}");
+                    let mut parsed = parse_at(&matrix, self.depth + 1)?;
+                    set_table_alignment(&mut parsed, "left");
+                    if parsed.children.len() == 1 {
+                        parsed.children.remove(0)
+                    } else {
+                        parsed.tag = "mrow".into();
+                        parsed.attrs.clear();
+                        parsed
+                    }
                 } else if environment != "array" {
                     self.pos = start;
                     return Ok(None);
@@ -1045,16 +1105,7 @@ impl<'a> Scanner<'a> {
                         })
                         .collect::<Vec<_>>()
                         .join(" ");
-                    fn align(target: &mut MathNode, value: &str) {
-                        if target.tag == "mtable" {
-                            target.set_attr("columnalign", value);
-                        } else {
-                            for child in &mut target.children {
-                                align(child, value);
-                            }
-                        }
-                    }
-                    align(&mut parsed, &aligns);
+                    set_table_alignment(&mut parsed, &aligns);
                     if parsed.children.len() == 1 {
                         parsed.children.remove(0)
                     } else {
@@ -1376,6 +1427,16 @@ fn normalize_genfrac_delim(delim: &str) -> &str {
         "\\llbracket" => "⟦",
         "\\rrbracket" => "⟧",
         other => other,
+    }
+}
+
+fn set_table_alignment(target: &mut MathNode, value: &str) {
+    if target.tag == "mtable" {
+        target.set_attr("columnalign", value);
+    } else {
+        for child in &mut target.children {
+            set_table_alignment(child, value);
+        }
     }
 }
 

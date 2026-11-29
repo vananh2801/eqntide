@@ -154,6 +154,16 @@ fn prescript_empty_slot_renders_none_without_placeholder() {
     assert_eq!(mult.children[1].tag, "mprescripts");
     assert_eq!(mult.children[2].tag, "none", "{}", math.to_xml());
     assert_eq!(mult.children[0].text, "x");
+    assert_eq!(math.to_latex(), r"\prescript{\prime}{}{x}");
+    let reparsed = parse_latex_to_mathml(&math.to_latex()).unwrap();
+    assert!(
+        reparsed
+            .iter()
+            .into_iter()
+            .any(|node| node.tag == "mo" && node.text.trim() == "′"),
+        "{}",
+        reparsed.to_xml()
+    );
 }
 
 #[test]
@@ -495,5 +505,148 @@ fn named_functions_roundtrip_across_latex_render_omml_and_mtef() {
             crate::render::render_interactive(&math, 12.0).is_ok(),
             "render {src}"
         );
+    }
+}
+
+#[test]
+fn vmatrix_and_bmatrix_roundtrip_preserve_stretchy_delimiters() {
+    for (source, expected_latex, delim) in [
+        (
+            r"\begin{Vmatrix} a & b \\ c & d \end{Vmatrix}",
+            r"\left\Vert \begin{matrix} a & b \\ c & d \end{matrix} \right\Vert",
+            "‖",
+        ),
+        (
+            r"\begin{Bmatrix} a & b \\ c & d \end{Bmatrix}",
+            r"\left\{ \begin{matrix} a & b \\ c & d \end{matrix} \right\}",
+            "{",
+        ),
+    ] {
+        let math = parse_latex_to_mathml(source).unwrap();
+        let exported = math.to_latex();
+        assert_eq!(exported, expected_latex);
+
+        let reparsed = parse_latex_to_mathml(&exported).unwrap();
+        let delimiters: Vec<_> = reparsed
+            .iter()
+            .into_iter()
+            .filter(|node| {
+                let sym = node.text.trim();
+                node.tag == "mo"
+                    && (sym == delim
+                        || (delim == "‖" && sym == "∥")
+                        || (delim == "{" && sym == "}"))
+            })
+            .collect();
+        assert_eq!(delimiters.len(), 2, "{source}: {}", reparsed.to_xml());
+        assert!(
+            delimiters
+                .iter()
+                .all(|node| node.attr("stretchy") == Some("true")),
+            "{source}: {}",
+            reparsed.to_xml()
+        );
+    }
+}
+
+#[test]
+fn cases_and_systems_serialize_as_aligned_and_preserve_alignment_across_roundtrips() {
+    let math = parse_latex_to_mathml(r"\begin{cases} a & b \\ c & d \end{cases}").unwrap();
+    let table = math
+        .iter()
+        .into_iter()
+        .find(|node| node.tag == "mtable")
+        .expect("mtable");
+    assert_eq!(table.attr("columnalign"), Some("left"));
+
+    let exported = math.to_latex();
+    assert_eq!(
+        exported,
+        r"\left\{ \begin{aligned} a & b \\ c & d \end{aligned}\right."
+    );
+
+    let single_col = parse_latex_to_mathml(r"\begin{cases} x \\ y \end{cases}").unwrap();
+    assert_eq!(
+        single_col.to_latex(),
+        r"\left\{ \begin{aligned} x \\ y \end{aligned}\right."
+    );
+
+    let bracket_sys =
+        parse_latex_to_mathml(r"\left[ \begin{aligned} x = 1 \\ y = 2 \end{aligned}\right.")
+            .unwrap();
+    assert_eq!(
+        bracket_sys.to_latex(),
+        r"\left[ \begin{aligned} x=1 \\ y=2 \end{aligned}\right."
+    );
+
+    let reparsed = parse_latex_to_mathml(&exported).unwrap();
+    assert_eq!(reparsed.to_latex(), exported);
+
+    let omml = mathml_to_omml_xml(&math).unwrap();
+    assert!(omml.contains(r#"m:val="left""#), "{omml}");
+    assert!(omml.contains(r#"m:begChr m:val="{""#), "{omml}");
+    assert!(omml.contains(r#"m:endChr m:val="""#), "{omml}");
+
+    let mtef = mathml_to_mtef_bytes(&math).unwrap();
+    let decoded_mtef =
+        crate::mtef::decode::mtef_to_mathml(&crate::mtef::build_mtef(&mtef)).expect("mtef decode");
+    let mtef_table = decoded_mtef
+        .iter()
+        .into_iter()
+        .find(|node| node.tag == "mtable")
+        .expect("decoded mtable");
+    assert_eq!(mtef_table.attr("columnalign"), Some("left"));
+    assert!(
+        decoded_mtef
+            .iter()
+            .into_iter()
+            .any(|node| node.tag == "mo" && node.text.trim() == "{"),
+        "{}",
+        decoded_mtef.to_xml()
+    );
+    assert!(decoded_mtef.to_latex().contains(r"\begin{aligned}"));
+
+    let decoded_omml =
+        crate::omml::omml_to_mathml(&crate::xml::parse(omml.as_bytes()).unwrap()).unwrap();
+    let omml_table = decoded_omml
+        .iter()
+        .into_iter()
+        .find(|node| node.tag == "mtable")
+        .expect("omml mtable");
+    assert!(
+        omml_table
+            .attr("columnalign")
+            .is_some_and(|align| align.split_whitespace().all(|col| col == "left")),
+        "{}",
+        decoded_omml.to_xml()
+    );
+    assert!(decoded_omml.to_latex().contains(r"\begin{aligned}"));
+
+    assert!(crate::render::render_interactive(&math, 12.0).is_ok());
+}
+
+#[test]
+fn extensible_arrow_aliases_parse_to_labeled_arrows_and_roundtrip() {
+    for (alias_src, canonical_src) in [
+        (r"\xrightarrow{k+1}", r"\overset{k+1}{\rightarrow}"),
+        (r"\xrightarrow[n=0]{}", r"\underset{n=0}{\rightarrow}"),
+        (
+            r"\xrightarrow[x \to \infty]{f(x)}",
+            r"\overset{f(x)}{\underset{x \rightarrow \infty}{\rightarrow}}",
+        ),
+        (r"\xleftarrow{a}", r"\overset{a}{\leftarrow}"),
+        (r"\xleftarrow[b]{}", r"\underset{b}{\leftarrow}"),
+        (
+            r"\xleftarrow[b]{a}",
+            r"\overset{a}{\underset{b}{\leftarrow}}",
+        ),
+    ] {
+        let from_alias = parse_latex_to_mathml(alias_src).unwrap();
+        let from_canonical = parse_latex_to_mathml(canonical_src).unwrap();
+        assert_eq!(from_alias, from_canonical, "{alias_src}");
+        assert_eq!(from_alias.to_latex(), from_canonical.to_latex());
+        assert!(mathml_to_omml_xml(&from_alias).is_ok());
+        assert!(mathml_to_mtef_bytes(&from_alias).is_ok());
+        assert!(crate::render::render_interactive(&from_alias, 12.0).is_ok());
     }
 }
