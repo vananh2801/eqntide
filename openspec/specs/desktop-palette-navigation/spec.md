@@ -114,12 +114,12 @@ The palette SHALL reserve the same height for three rows regardless of item coun
 - **THEN** the most recently inserted item occupies the top-left slot and older items follow continuously in three-row column order without subgroup breaks
 
 ### Requirement: Horizontal palette navigation without a scrollbar
-The palette SHALL use the full available width for the tile viewport and omit scrollbars and navigation buttons. When its tiles overflow horizontally, it SHALL support primary-button drag and vertical mouse-wheel scrolling. Both inputs SHALL share a horizontal offset clamped to the scrollable range.
+The palette SHALL use the full available width for the tile viewport and omit scrollbars and navigation buttons. When its tiles overflow horizontally, it SHALL support primary-button drag and vertical mouse-wheel scrolling sharing a horizontal offset clamped to the scrollable range, and SHALL paint a two-part overflow indicator strictly inside any clipped edge of the tile viewport (`offset > 0` on the left, `offset < max_offset` on the right): a narrow solid `panel_bg` backing strip (`12px`) at the viewport edge holding a crisp directional chevron that blocks pointer hover, tooltips, and tile clicks underneath (while preserving drag and wheel scrolling), adjacent to a `14px` horizontal gradient fading from `panel_bg` into `Color32::TRANSPARENT` inward.
 
 #### Scenario: Overflowing tiles use the full palette width
 - **WHEN** the active category contains more tiles than can fit across three rows
 - **THEN** the tile viewport spans the available palette width without side controls or a scrollbar
-- **AND** scrolling to the end exposes the last column
+- **AND** when `offset == 0` only the right clipped edge shows a subtle fade gradient, when `0 < offset < max_offset` both left and right edges show the fade gradient, and when scrolled to the end (`offset == max_offset`) only the left edge shows the fade gradient while exposing the last column
 
 #### Scenario: Dragging from a tile scrolls without activating the tile
 - **WHEN** the user holds the primary mouse button in the overflowing tile viewport, including on a tile, and moves horizontally past the drag threshold
@@ -132,8 +132,7 @@ The palette SHALL use the full available width for the tile viewport and omit sc
 
 #### Scenario: A category that fits uses the full palette width
 - **WHEN** all tiles in the active category fit within the available palette width, including after a resize or category switch
-- **THEN** the tile viewport uses the full width and the horizontal offset is zero
-- **AND** dragging or using the mouse wheel over the palette leaves its position unchanged
+- **THEN** the tile viewport uses the full width, the horizontal offset is zero, no left or right overflow edge fade is painted, and dragging or using the mouse wheel over the palette leaves its position unchanged
 
 ### Requirement: Directional contour integral icons match their commands
 The Integrals palette SHALL depict the correct loop direction in each standalone and limit-bearing clockwise and anticlockwise contour integral icon. Each tile SHALL insert the template indicated by its icon and label.
