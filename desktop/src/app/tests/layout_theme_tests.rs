@@ -1443,26 +1443,28 @@ fn button_height_tiers_align_footer_tabs_and_compact_controls() {
         dots_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     }
 
-    // Matrix row/col controls sit in a 2x2 grid below Custom matrix inside the trailing tool block.
+    // Matrix row/col controls sit in a 2x2 grid below Custom matrix at the shared palette tile height.
     for matrix_label in ["+ row", "− row", "+ col", "− col"] {
         let rect = button_rect_in(&dots_out, matrix_label);
         assert!(
             (rect.height() - super::super::palette_ribbon::MATRIX_ACTION_BUTTON_HEIGHT).abs()
                 <= 0.5
         );
+        assert!((rect.height() - super::super::PALETTE_BUTTON_SIZE.y).abs() <= 0.5);
     }
 
-    // Custom Matrix button sits on top of the trailing tool block (larger than the 4 action buttons) and opens MatrixDialog.
-    let dots_rect = icon_button_rect(&dots_out, &app, "dots");
+    // Custom Matrix button sits on top of the trailing tool block at the same row height and opens MatrixDialog.
+    let custom_rect = button_rect_in(&dots_out, "Custom");
     assert!(
-        (dots_rect.width() - super::super::palette_ribbon::MATRIX_TOOL_BLOCK_WIDTH).abs() <= 0.5
+        (custom_rect.width() - super::super::palette_ribbon::MATRIX_TOOL_BLOCK_WIDTH).abs() <= 0.5
     );
     assert!(
-        (dots_rect.height() - super::super::palette_ribbon::MATRIX_CUSTOM_BUTTON_HEIGHT).abs()
+        (custom_rect.height() - super::super::palette_ribbon::MATRIX_CUSTOM_BUTTON_HEIGHT).abs()
             <= 0.5
     );
+    assert!((custom_rect.height() - super::super::PALETTE_BUTTON_SIZE.y).abs() <= 0.5);
     assert!(app.matrix_dialog.is_none());
-    let _ = run_ui_pass_frame(&ctx, &mut app, click_events(dots_rect.center()));
+    let _ = run_ui_pass_frame(&ctx, &mut app, click_events(custom_rect.center()));
     assert!(app.matrix_dialog.is_some());
 }
 

@@ -41,25 +41,6 @@ fn tile(output: &egui::FullOutput, app: &App, source: &str) -> (Rect, Rect) {
         .unwrap_or_else(|| panic!("missing palette tile {source}"))
 }
 
-fn ui_icon_rects(output: &egui::FullOutput, app: &App, name: &str) -> Vec<Rect> {
-    let texture = app.ui_icon_texture_id(name).expect("palette UI icon");
-    output
-        .shapes
-        .iter()
-        .filter_map(|clipped| match &clipped.shape {
-            egui::Shape::Rect(shape)
-                if shape
-                    .brush
-                    .as_ref()
-                    .is_some_and(|brush| brush.fill_texture_id == texture) =>
-            {
-                Some(shape.rect)
-            }
-            _ => None,
-        })
-        .collect()
-}
-
 fn button_rect_at(output: &egui::FullOutput, pos: egui::Pos2) -> Rect {
     output
         .shapes
@@ -171,10 +152,14 @@ fn palette_fills_columns_in_catalog_and_recent_order() {
             .0
             .center(),
     );
-    let custom_matrix = button_rect_at(&out, ui_icon_rects(&out, &app, "dots")[0].center());
+    let row1_tile = button_rect_at(&out, tile(&out, &app, items[1].2).0.center());
+    let row2_tile = button_rect_at(&out, tile(&out, &app, items[2].2).0.center());
+    assert!(app.ui_icon_texture_id("dots").is_none());
+    let custom_matrix = text_button_rect(&out, "Custom");
     assert_eq!(custom_matrix.top(), origin.top());
+    assert_eq!(custom_matrix.bottom(), origin.bottom());
     assert_eq!(custom_matrix.left() - last_tile.right(), theme::SPACE_LG);
-    assert!(custom_matrix.height() > PALETTE_BUTTON_SIZE.y);
+    assert_eq!(custom_matrix.height(), PALETTE_BUTTON_SIZE.y);
 
     let plus_row = text_button_rect(&out, "+ row");
     let minus_row = text_button_rect(&out, "− row");
@@ -182,13 +167,20 @@ fn palette_fills_columns_in_catalog_and_recent_order() {
     let minus_col = text_button_rect(&out, "− col");
     assert_eq!(plus_row.left(), custom_matrix.left());
     assert_eq!(plus_row.top() - custom_matrix.bottom(), PALETTE_GAP);
+    assert_eq!(plus_row.top(), row1_tile.top());
+    assert_eq!(plus_row.bottom(), row1_tile.bottom());
+    assert_eq!(plus_row.height(), PALETTE_BUTTON_SIZE.y);
     assert_eq!(minus_row.top(), plus_row.top());
+    assert_eq!(minus_row.height(), PALETTE_BUTTON_SIZE.y);
     assert_eq!(minus_row.right(), custom_matrix.right());
     assert_eq!(plus_col.left(), custom_matrix.left());
     assert_eq!(plus_col.top() - plus_row.bottom(), PALETTE_GAP);
+    assert_eq!(plus_col.top(), row2_tile.top());
+    assert_eq!(plus_col.bottom(), row2_tile.bottom());
+    assert_eq!(plus_col.height(), PALETTE_BUTTON_SIZE.y);
     assert_eq!(minus_col.top(), plus_col.top());
+    assert_eq!(minus_col.height(), PALETTE_BUTTON_SIZE.y);
     assert_eq!(minus_col.right(), custom_matrix.right());
-    assert!(custom_matrix.height() > plus_row.height());
 
     app.category = palette::RECENT_GROUP.into();
     let out = frame(&ctx, &mut app, MIN_WINDOW_SIZE[0], vec![]);
@@ -437,7 +429,7 @@ fn palette_uses_the_full_width_and_resets_scroll_when_resized_to_fit() {
 
     let at_end = scroll_to_palette_end(&ctx, &mut app, width);
     let (_, clip) = tile(&at_end, &app, items.last().expect("matrix items").2);
-    assert!(clip.contains_rect(ui_icon_rects(&at_end, &app, "dots")[0]));
+    assert!(clip.contains_rect(text_button_rect(&at_end, "Custom")));
 
     let _ = frame(&ctx, &mut app, MIN_WINDOW_SIZE[0], vec![]);
     let narrowed = frame(&ctx, &mut app, width, vec![]);
@@ -515,7 +507,7 @@ fn palette_custom_matrix_drag_does_not_open_the_dialog() {
     let width = 240.0;
     let _ = frame(&ctx, &mut app, width, vec![]);
     let out = scroll_to_palette_end(&ctx, &mut app, width);
-    let start = ui_icon_rects(&out, &app, "dots")[0].center();
+    let start = text_button_rect(&out, "Custom").center();
     let _ = frame(
         &ctx,
         &mut app,

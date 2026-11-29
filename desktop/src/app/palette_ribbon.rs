@@ -1,16 +1,13 @@
 //! Three-row symbol and template palette with horizontal navigation.
 
 use super::{App, MatrixDialog, PALETTE_BUTTON_SIZE, PALETTE_GAP, PALETTE_ROWS};
-use crate::{
-    palette, theme,
-    ui::{self, icons::UI_ICON_SIZE},
-};
+use crate::{palette, theme, ui};
 use eframe::egui::{self, Color32, Rect, Vec2};
 
 const PALETTE_COLUMN_STRIDE: f32 = PALETTE_BUTTON_SIZE.x + PALETTE_GAP;
 const PALETTE_SUBGROUP_GAP: f32 = theme::SPACE_LG;
-pub(super) const MATRIX_CUSTOM_BUTTON_HEIGHT: f32 = 40.0;
-pub(super) const MATRIX_ACTION_BUTTON_HEIGHT: f32 = 28.0;
+pub(super) const MATRIX_CUSTOM_BUTTON_HEIGHT: f32 = PALETTE_BUTTON_SIZE.y;
+pub(super) const MATRIX_ACTION_BUTTON_HEIGHT: f32 = PALETTE_BUTTON_SIZE.y;
 const MATRIX_ACTION_BUTTON_WIDTH: f32 = 50.0;
 pub(super) const MATRIX_TOOL_BLOCK_WIDTH: f32 = MATRIX_ACTION_BUTTON_WIDTH * 2.0 + PALETTE_GAP;
 
@@ -96,7 +93,7 @@ impl App {
                     }
                 }
                 if let Some(matrix_tools) = &layout.matrix_tools {
-                    self.draw_matrix_tools(ui, origin, matrix_tools, icon_color);
+                    self.draw_matrix_tools(ui, origin, matrix_tools);
                 }
             });
         if max_offset > 0.0 {
@@ -126,19 +123,15 @@ impl App {
         ui: &mut egui::Ui,
         origin: egui::Pos2,
         matrix_tools: &MatrixToolsLayout,
-        icon_color: Color32,
     ) {
         let custom_rect = matrix_tools.custom_rect.translate(origin.to_vec2());
-        let icon = self
-            .ui_icons
-            .image(ui.ctx(), "dots", UI_ICON_SIZE, icon_color);
         let custom_response = ui
             .scope(|ui| {
                 ui.spacing_mut().button_padding = Vec2::new(theme::SPACE_SM, 2.0);
                 labeled_palette_button(
                     ui,
                     custom_rect,
-                    egui::Button::image_and_text(icon, "Custom"),
+                    egui::Button::new("Custom"),
                     "Custom matrix",
                 )
             })
