@@ -26,11 +26,11 @@ The desktop **Settings** tab SHALL render a full-width **Keyboard Shortcuts** ca
 - **THEN** the **Palette Shortcuts** list updates immediately inside the bounded scrollable container to show only matching palette items
 
 ### Requirement: Always-visible fixed-width solid scrollbar without button overlap
-The **Palette Shortcuts** list SHALL show a fixed-width vertical scrollbar whenever its rows overflow. While visible, the scrollbar SHALL reserve dedicated space clear of the row action controls. The list SHALL isolate vertical scrolling at its boundaries.
+The **Palette Shortcuts** list SHALL show a fixed-width vertical scrollbar matching the unified Equation Canvas scrollbar style whenever its rows overflow. While visible, the scrollbar SHALL reserve dedicated space clear of the row action controls. The list SHALL isolate vertical scrolling at its boundaries.
 
 #### Scenario: Scrollbar stays visible at fixed width and never overlaps row buttons
 - **WHEN** the **Palette Shortcuts** list overflows and the pointer is outside the list or hovering over the scrollbar
-- **THEN** the solid scrollbar remains visible at a constant width of 8 logical pixels with a 10-logical-pixel gap to the content, clear of the shortcut capture and clear (`×`) buttons
+- **THEN** the solid scrollbar remains visible at a constant width of 6 logical pixels with a 10-logical-pixel gap to the content, clear of the shortcut capture and clear (`×`) buttons, and highlights with the unified `scroll_hover` color on hover (and keeps that tone while dragging) without altering row button or text colors
 
 #### Scenario: A filtered list that fits hides its scrollbar
 - **WHEN** a search or filter leaves rows that fit in the **Palette Shortcuts** list
