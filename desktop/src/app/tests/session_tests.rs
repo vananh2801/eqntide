@@ -88,6 +88,35 @@ fn omml_unsupported_warning_displays_in_status_bar() {
         );
     }
 
+    // OMML-only unsupported constructs stay silent in the status bar when target is MathType.
+    for latex in [
+        r"\enclose{longdiv}{144}",
+        r"\enclose{roundedbox}{x}",
+        r"\underddddot{x}",
+    ] {
+        let mut app = super::helpers::app();
+        app.target = "mathtype".into();
+        let math = eqntide::service::parse_latex_to_mathml(latex).unwrap();
+        app.editor.replace(&math);
+        app.mark_canvas_changed();
+
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_status_bar(ui));
+        output.textures_delta.clear();
+        let has_warning = output.shapes.iter().any(|clipped| {
+            matches!(
+                &clipped.shape,
+                egui::Shape::Text(text_shape)
+                    if text_shape.galley.text().contains("Warning:")
+                        || text_shape.galley.text().contains("is not supported in OMML")
+            )
+        });
+        assert!(
+            !has_warning,
+            "Unexpected OMML warning in status bar when MathType target is active for {latex}"
+        );
+    }
+
     // finish_session(true) in an Office session blocks unsupported constructs for the active target.
     let mut app = super::helpers::app();
     app.session = Some("sess-1".into());

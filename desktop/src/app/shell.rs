@@ -285,107 +285,103 @@ impl App {
             |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = theme::SPACE_MD;
-                    ui.add_enabled_ui(!self.draft_dirty, |ui| {
-                        let font = egui::TextStyle::Body.resolve(ui.style());
-                        let color = ui.visuals().widgets.inactive.fg_stroke.color;
-                        let caption =
-                            |text: &str| egui::RichText::new(text).font(font.clone()).color(color);
-                        for (choice, label) in [("mathtype", "MathType"), ("omml", "OMML")] {
-                            let selected = self.target == choice;
-                            let resp =
-                                ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
-                                    ui::widgets::standard_button(ui, label)
-                                });
-                            if resp.clicked() {
-                                if !selected {
-                                    self.target = choice.into();
-                                    self.persisted.target = self.target.clone();
-                                    self.settings_dirty = true;
-                                }
-                                self.pending_focus_restore = Some(self.active_editor_focus);
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    let color = ui.visuals().widgets.inactive.fg_stroke.color;
+                    let caption =
+                        |text: &str| egui::RichText::new(text).font(font.clone()).color(color);
+                    for (choice, label) in [("mathtype", "MathType"), ("omml", "OMML")] {
+                        let selected = self.target == choice;
+                        let resp = ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
+                            ui::widgets::standard_button(ui, label)
+                        });
+                        if resp.clicked() {
+                            if !selected {
+                                self.target = choice.into();
+                                self.persisted.target = self.target.clone();
+                                self.settings_dirty = true;
                             }
-                        }
-                        ui::widgets::section_separator(ui, tokens);
-                        ui.label(caption("Font size"));
-                        let (font_resp, font_wheel_changed) = ui::widgets::level_drag_value(
-                            ui,
-                            tokens,
-                            "footer-font-size",
-                            f64::from(4.0 / FONT_SIZE_CONTROL_WIDTH),
-                            Some(1.0),
-                            settings::FONT_PT_RANGE,
-                            &mut self.font_pt,
-                            "Click and drag left/right, or scroll to adjust",
-                            |ui, font_pt, speed| {
-                                ui.add(
-                                    egui::DragValue::from_get_set(|value| {
-                                        if let Some(value) = value {
-                                            *font_pt = value.round() as f32;
-                                        }
-                                        f64::from(*font_pt)
-                                    })
-                                    .range(settings::FONT_PT_RANGE)
-                                    .min_size(Vec2::new(
-                                        FONT_SIZE_CONTROL_WIDTH,
-                                        FOOTER_CONTROL_HEIGHT,
-                                    ))
-                                    .speed(speed)
-                                    .max_decimals(1)
-                                    .suffix(" pt"),
-                                )
-                            },
-                        );
-                        if font_resp.changed() || font_wheel_changed {
-                            self.render_key += 1;
-                            self.persisted.font_pt = self.font_pt;
-                            self.settings_dirty = true;
-                        }
-                        if font_resp.drag_stopped() && !font_resp.has_focus() {
                             self.pending_focus_restore = Some(self.active_editor_focus);
                         }
-                        ui.label(caption("Zoom"));
-                        let (zoom_resp, zoom_wheel_changed) = ui::widgets::level_drag_value(
-                            ui,
-                            tokens,
-                            "footer-zoom",
-                            f64::from(1.0 / ZOOM_CONTROL_WIDTH),
-                            Some(10.0),
-                            settings::ZOOM_RANGE,
-                            &mut self.zoom,
-                            "Click and drag left/right, or scroll to adjust",
-                            |ui, zoom, speed| {
-                                ui.add(
-                                    egui::DragValue::from_get_set(|value| {
-                                        if let Some(value) = value {
-                                            *zoom = ((value * 10.0).round() / 10.0) as f32;
-                                        }
-                                        f64::from(*zoom)
-                                    })
-                                    .range(settings::ZOOM_RANGE)
-                                    .min_size(Vec2::new(ZOOM_CONTROL_WIDTH, FOOTER_CONTROL_HEIGHT))
-                                    .speed(speed)
-                                    .custom_formatter(|value, _| {
-                                        format!("{:.0}%", (value * 100.0).round())
-                                    })
-                                    .custom_parser(|text| {
-                                        text.trim()
-                                            .trim_end_matches('%')
-                                            .trim()
-                                            .parse::<f64>()
-                                            .ok()
-                                            .map(|pct| pct / 100.0)
-                                    }),
-                                )
-                            },
-                        );
-                        if zoom_resp.changed() || zoom_wheel_changed {
-                            self.persisted.zoom = self.zoom;
-                            self.settings_dirty = true;
-                        }
-                        if zoom_resp.drag_stopped() && !zoom_resp.has_focus() {
-                            self.pending_focus_restore = Some(self.active_editor_focus);
-                        }
-                        ui::widgets::section_separator(ui, tokens);
+                    }
+                    ui::widgets::section_separator(ui, tokens);
+                    ui.label(caption("Font size"));
+                    let (font_resp, font_wheel_changed) = ui::widgets::level_drag_value(
+                        ui,
+                        tokens,
+                        "footer-font-size",
+                        f64::from(4.0 / FONT_SIZE_CONTROL_WIDTH),
+                        Some(1.0),
+                        settings::FONT_PT_RANGE,
+                        &mut self.font_pt,
+                        "Click and drag left/right, or scroll to adjust",
+                        |ui, font_pt, speed| {
+                            ui.add(
+                                egui::DragValue::from_get_set(|value| {
+                                    if let Some(value) = value {
+                                        *font_pt = value.round() as f32;
+                                    }
+                                    f64::from(*font_pt)
+                                })
+                                .range(settings::FONT_PT_RANGE)
+                                .min_size(Vec2::new(FONT_SIZE_CONTROL_WIDTH, FOOTER_CONTROL_HEIGHT))
+                                .speed(speed)
+                                .max_decimals(1)
+                                .suffix(" pt"),
+                            )
+                        },
+                    );
+                    if font_resp.changed() || font_wheel_changed {
+                        self.render_key += 1;
+                        self.persisted.font_pt = self.font_pt;
+                        self.settings_dirty = true;
+                    }
+                    if font_resp.drag_stopped() && !font_resp.has_focus() {
+                        self.pending_focus_restore = Some(self.active_editor_focus);
+                    }
+                    ui.label(caption("Zoom"));
+                    let (zoom_resp, zoom_wheel_changed) = ui::widgets::level_drag_value(
+                        ui,
+                        tokens,
+                        "footer-zoom",
+                        f64::from(1.0 / ZOOM_CONTROL_WIDTH),
+                        Some(10.0),
+                        settings::ZOOM_RANGE,
+                        &mut self.zoom,
+                        "Click and drag left/right, or scroll to adjust",
+                        |ui, zoom, speed| {
+                            ui.add(
+                                egui::DragValue::from_get_set(|value| {
+                                    if let Some(value) = value {
+                                        *zoom = ((value * 10.0).round() / 10.0) as f32;
+                                    }
+                                    f64::from(*zoom)
+                                })
+                                .range(settings::ZOOM_RANGE)
+                                .min_size(Vec2::new(ZOOM_CONTROL_WIDTH, FOOTER_CONTROL_HEIGHT))
+                                .speed(speed)
+                                .custom_formatter(|value, _| {
+                                    format!("{:.0}%", (value * 100.0).round())
+                                })
+                                .custom_parser(|text| {
+                                    text.trim()
+                                        .trim_end_matches('%')
+                                        .trim()
+                                        .parse::<f64>()
+                                        .ok()
+                                        .map(|pct| pct / 100.0)
+                                }),
+                            )
+                        },
+                    );
+                    if zoom_resp.changed() || zoom_wheel_changed {
+                        self.persisted.zoom = self.zoom;
+                        self.settings_dirty = true;
+                    }
+                    if zoom_resp.drag_stopped() && !zoom_resp.has_focus() {
+                        self.pending_focus_restore = Some(self.active_editor_focus);
+                    }
+                    ui::widgets::section_separator(ui, tokens);
+                    ui.add_enabled_ui(!self.draft_dirty, |ui| {
                         let history_tint = self.theme_tokens(ui).icon_tint(false, ui.is_enabled());
                         let undo_img = self.ui_icons.image(
                             ui.ctx(),
@@ -480,15 +476,6 @@ impl App {
                             .or_else(|| eqntide::check_mathtype_unsupported_latex(&self.latex))
                             .map(|unsupported| {
                                 format!("Warning: {unsupported} is not supported in MathType.")
-                            })
-                            .or_else(|| {
-                                eqntide::check_omml_unsupported(&math)
-                                    .or_else(|| eqntide::check_omml_unsupported_latex(&self.latex))
-                                    .map(|unsupported| {
-                                        format!(
-                                            "Warning: {unsupported} is not supported in OMML (MathType target active)."
-                                        )
-                                    })
                             })
                     } else {
                         eqntide::check_omml_unsupported(&math)

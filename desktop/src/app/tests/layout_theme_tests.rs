@@ -732,9 +732,26 @@ fn sidebar_settings_and_about_tabs_work_and_toggle_theme() {
         egui::Shape::Text(text_shape) if text_shape.galley.text() == "Theme")));
     assert!(!has_rendered_text(&after_light, "Canvas zoom"));
     assert!(!has_rendered_text(&after_light, "Reset (200%)"));
-    // Opacity level-fill tracks in Light mode contrast against card_bg (not white-on-white).
-    let overlay_pos = find_text_center(&after_light, |text| text == "Overlay opacity");
-    assert!(after_light
+    // Solid mode hides Image-only background controls.
+    for hidden_label in [
+        "Choose image…",
+        "Clear",
+        "Match accent color to background",
+        "Overlay opacity",
+        "Canvas opacity",
+    ] {
+        assert!(
+            !has_rendered_text(&after_light, hidden_label),
+            "{hidden_label} must remain hidden in Solid background mode"
+        );
+    }
+
+    // Opacity level-fill tracks in Light Image mode contrast against card_bg (not white-on-white).
+    app.background_mode = BackgroundMode::Image;
+    let mut after_image_mode = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui));
+    after_image_mode.textures_delta.clear();
+    let overlay_pos = find_text_center(&after_image_mode, |text| text == "Overlay opacity");
+    assert!(after_image_mode
         .shapes
         .iter()
         .any(|clipped| matches!(&clipped.shape,
@@ -2417,8 +2434,23 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
             assert_eq!(switched_omml.fill, expected.control_bg);
             assert_eq!(switched_omml.stroke, Stroke::NONE);
 
-            // 2. Disabled footer target buttons (draft_dirty = true) suppress active/hover emphasis and clicks.
+            // 2. Target buttons stay enabled while draft_dirty == true, and disable when a modal is open.
             app.draft_dirty = true;
+            let dirty_out = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
+            let (dirty_mt_rect, dirty_mt_color) = find_caption_text(&dirty_out, "MathType");
+            let (dirty_omml_rect, dirty_omml_color) = find_caption_text(&dirty_out, "OMML");
+            let dirty_mt = target_button_for(&dirty_out, dirty_mt_rect);
+            let dirty_omml = target_button_for(&dirty_out, dirty_omml_rect);
+            assert_eq!(dirty_mt.fill, expected.selected_bg);
+            assert_eq!(dirty_mt_color, expected.selected_fg);
+            assert_eq!(dirty_omml.fill, expected.control_bg);
+            assert_eq!(dirty_omml_color, expected.text_primary);
+            let _ = run_frame(&mut app, click_events(dirty_omml_rect.center()));
+            assert_eq!(app.target, "omml");
+            let _ = run_frame(&mut app, click_events(dirty_mt_rect.center()));
+            assert_eq!(app.target, "mathtype");
+
+            app.matrix_dialog = Some(MatrixDialog::default());
             let disabled_out = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
             let (dis_mt_rect, dis_mt_color) = find_caption_text(&disabled_out, "MathType");
             let (dis_omml_rect, dis_omml_color) = find_caption_text(&disabled_out, "OMML");
@@ -2432,7 +2464,9 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
             assert_ne!(dis_omml_color, expected.text_primary);
             let _ = run_frame(&mut app, click_events(dis_omml_rect.center()));
             assert_eq!(app.target, "mathtype");
+            app.matrix_dialog = None;
             app.draft_dirty = false;
+            let _ = run_frame(&mut app, vec![]);
 
             // 3. Hovered non-selected control stays borderless with control_hover_bg while Batch tree lines stay neutral border_hover.
             let batch_pos = find_text_center(&editor_out, |text| text == "Batch DOCX");
@@ -2889,8 +2923,62 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
         // Editor focus remains on Equation canvas after wheeling without clicking.
         assert!(ctx.memory(|mem| mem.has_focus(egui::Id::unique("equation-canvas"))));
 
-        // Disabling via draft_dirty suppresses wheel stepping and renders disabled track/fill.
+        // draft_dirty keeps Zoom wheel stepping active (while disabling Undo/Redo); modals disable Zoom.
+        app.editor.insert_text("x");
+        app.mark_canvas_changed();
         app.draft_dirty = true;
+        let dirty_zoom_out = run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(zoom_pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: Vec2::new(0.0, 1.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        assert_eq!(app.zoom, 2.7);
+        let undo_tex_id = app.ui_icons.get("arrow-back-up").expect("undo icon").id();
+        let undo_icon_rect = dirty_zoom_out
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect_shape)
+                    if rect_shape
+                        .brush
+                        .as_ref()
+                        .is_some_and(|brush| brush.fill_texture_id == undo_tex_id) =>
+                {
+                    Some(rect_shape.rect)
+                }
+                _ => None,
+            })
+            .expect("Undo icon rect");
+        let _ = run_ui_pass_frame(&ctx, &mut app, click_events(undo_icon_rect.center()));
+        assert_eq!(app.editor.math().to_latex(), "x");
+        let _ = run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(zoom_pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: Vec2::new(0.0, -1.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        assert_eq!(app.zoom, 2.6);
+        app.draft_dirty = false;
+
+        // Disabling via active modal suppresses wheel stepping and renders disabled track/fill.
+        app.matrix_dialog = Some(MatrixDialog::default());
         let disabled_out = run_ui_pass_frame(
             &ctx,
             &mut app,
@@ -2913,6 +3001,7 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
             tokens.control_disabled_bg,
             disabled_fill_color,
         );
+        app.matrix_dialog = None;
     }
 }
 
@@ -3020,7 +3109,7 @@ fn equation_canvas_ctrl_wheel_zooms_syncs_footer_persists_and_respects_disable_g
     assert_eq!(app.zoom, 4.0);
     assert_eq!(Settings::load_from_path(&path).zoom, 4.0);
 
-    // Disabled footer Zoom states suppress Equation Canvas Ctrl+Wheel.
+    // Dirty draft and active modal suppress Equation Canvas Ctrl+Wheel.
     app.zoom = 2.0;
     app.persisted.zoom = 2.0;
     app.draft_dirty = true;

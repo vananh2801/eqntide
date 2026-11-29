@@ -169,98 +169,102 @@ impl App {
                     }
                 }
             });
-            ui.add_space(theme::SPACE_XS);
-            let has_bg_setting =
-                self.background_image.is_some() || self.background_texture.is_some();
-            let thumb_size = Vec2::new(72.0, 48.0);
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_size_before_wrap().x, thumb_size.y),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    self.draw_background_thumbnail(ui, tokens, is_dark, thumb_size);
-                    if ui
-                        .add_enabled_ui(!self.background_importing, |ui| {
-                            ui::widgets::icon_standard_button(
-                                ui,
-                                &mut self.ui_icons,
-                                tokens,
-                                "folder-open",
-                                "Choose image…",
-                            )
-                        })
-                        .inner
-                        .clicked()
-                    {
-                        self.spawn_background_picker();
-                    }
-                    if ui
-                        .add_enabled(
-                            has_bg_setting || self.background_importing,
-                            egui::Button::new("Clear")
-                                .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
-                        )
-                        .clicked()
-                    {
-                        self.clear_background_image();
-                        self.sync_accent_style(ui.ctx());
-                    }
-                },
-            );
-            let has_active_image_bg = self.is_image_background_active();
-            let tokens = self.theme_tokens(ui);
             if let Some(err) = &self.background_error {
                 ui.add_space(theme::SPACE_XS);
                 ui.label(egui::RichText::new(err).small().color(tokens.error_fg));
-            } else if self.background_image.is_some()
-                && self.background_texture.is_none()
-                && !self.background_importing
-            {
-                ui.add_space(theme::SPACE_XS);
-                ui.label(
-                    egui::RichText::new("Saved background image is missing or unreadable")
-                        .small()
-                        .color(tokens.error_fg),
-                );
             }
-            ui.add_space(theme::SPACE_XS);
-            ui.add_enabled_ui(has_active_image_bg, |ui| {
-                let accent_checkbox = ui::widgets::accent_checkbox(
+            if self.background_mode == BackgroundMode::Image {
+                ui.add_space(theme::SPACE_XS);
+                let has_bg_setting =
+                    self.background_image.is_some() || self.background_texture.is_some();
+                let thumb_size = Vec2::new(72.0, 48.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_size_before_wrap().x, thumb_size.y),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        self.draw_background_thumbnail(ui, tokens, is_dark, thumb_size);
+                        if ui
+                            .add_enabled_ui(!self.background_importing, |ui| {
+                                ui::widgets::icon_standard_button(
+                                    ui,
+                                    &mut self.ui_icons,
+                                    tokens,
+                                    "folder-open",
+                                    "Choose image…",
+                                )
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            self.spawn_background_picker();
+                        }
+                        if ui
+                            .add_enabled(
+                                has_bg_setting || self.background_importing,
+                                egui::Button::new("Clear")
+                                    .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
+                            )
+                            .clicked()
+                        {
+                            self.clear_background_image();
+                            self.sync_accent_style(ui.ctx());
+                        }
+                    },
+                );
+                let has_active_image_bg = self.is_image_background_active();
+                let tokens = self.theme_tokens(ui);
+                if self.background_error.is_none()
+                    && self.background_image.is_some()
+                    && self.background_texture.is_none()
+                    && !self.background_importing
+                {
+                    ui.add_space(theme::SPACE_XS);
+                    ui.label(
+                        egui::RichText::new("Saved background image is missing or unreadable")
+                            .small()
+                            .color(tokens.error_fg),
+                    );
+                }
+                ui.add_space(theme::SPACE_XS);
+                ui.add_enabled_ui(has_active_image_bg, |ui| {
+                    let accent_checkbox = ui::widgets::accent_checkbox(
+                        ui,
+                        tokens,
+                        &mut self.background_accent_enabled,
+                        false,
+                        "Match accent color to background",
+                    );
+                    if accent_checkbox.changed() {
+                        self.persisted.background_accent_enabled = self.background_accent_enabled;
+                        self.settings_dirty = true;
+                        self.sync_accent_style(ui.ctx());
+                    }
+                });
+                let tokens = self.theme_tokens(ui);
+                ui.add_space(theme::SPACE_XS);
+                if draw_opacity_slider_row(
                     ui,
                     tokens,
-                    &mut self.background_accent_enabled,
-                    false,
-                    "Match accent color to background",
-                );
-                if accent_checkbox.changed() {
-                    self.persisted.background_accent_enabled = self.background_accent_enabled;
+                    has_active_image_bg,
+                    "Overlay opacity",
+                    &mut self.background_opacity,
+                    settings::BACKGROUND_OPACITY_RANGE,
+                ) {
+                    self.persisted.background_opacity = self.background_opacity;
                     self.settings_dirty = true;
-                    self.sync_accent_style(ui.ctx());
                 }
-            });
-            let tokens = self.theme_tokens(ui);
-            ui.add_space(theme::SPACE_XS);
-            if draw_opacity_slider_row(
-                ui,
-                tokens,
-                has_active_image_bg,
-                "Overlay opacity",
-                &mut self.background_opacity,
-                settings::BACKGROUND_OPACITY_RANGE,
-            ) {
-                self.persisted.background_opacity = self.background_opacity;
-                self.settings_dirty = true;
-            }
-            ui.add_space(theme::SPACE_XS);
-            if draw_opacity_slider_row(
-                ui,
-                tokens,
-                has_active_image_bg,
-                "Canvas opacity",
-                &mut self.canvas_opacity,
-                settings::CANVAS_OPACITY_RANGE,
-            ) {
-                self.persisted.canvas_opacity = self.canvas_opacity;
-                self.settings_dirty = true;
+                ui.add_space(theme::SPACE_XS);
+                if draw_opacity_slider_row(
+                    ui,
+                    tokens,
+                    has_active_image_bg,
+                    "Canvas opacity",
+                    &mut self.canvas_opacity,
+                    settings::CANVAS_OPACITY_RANGE,
+                ) {
+                    self.persisted.canvas_opacity = self.canvas_opacity;
+                    self.settings_dirty = true;
+                }
             }
         });
     }

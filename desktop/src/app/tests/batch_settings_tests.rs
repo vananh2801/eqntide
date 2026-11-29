@@ -1234,8 +1234,10 @@ fn async_background_import_events_apply_and_discard_stale_results() {
         settings::resolve_managed_background_path(&settings_path, &prepared.filename).unwrap();
     assert!(stale_path.exists());
 
-    // Clearing while an import is in flight supersedes seq=1 so late result is discarded and cleaned up.
-    let clear_pos = find_text_center(&out, |text| text == "Clear");
+    // Clearing while an import is in flight in Image mode supersedes seq=1 so late result is discarded and cleaned up.
+    app.background_mode = BackgroundMode::Image;
+    let image_mode_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let clear_pos = find_text_center(&image_mode_out, |text| text == "Clear");
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(clear_pos));
     assert!(!app.background_importing);
 
@@ -1278,19 +1280,29 @@ fn settings_background_mode_toggle_is_non_destructive_and_gates_accent_checkbox(
     app.native_software_background = true;
     app.tab = 2;
 
-    // Without an imported background, the accent checkbox is visible and disabled in Solid mode.
+    // In Solid mode, Image-only background controls stay hidden while background_error remains visible.
     let min_out = run_ui_pass_sized(&ctx, &mut app, Vec2::from(MIN_WINDOW_SIZE));
-    assert!(find_text_center(&min_out, |text| text == "Solid").x > 0.0);
+    let solid_toggle_pos = find_text_center(&min_out, |text| text == "Solid");
+    assert!(solid_toggle_pos.x > 0.0);
     assert!(find_text_center(&min_out, |text| text == "Image").x > 0.0);
     let checkbox_label = "Match accent color to background";
-    let disabled_cb_pos = find_text_center(&min_out, |text| text == checkbox_label);
-    let _ = run_ui_pass_sized_events(
-        &ctx,
-        &mut app,
-        Vec2::from(MIN_WINDOW_SIZE),
-        click_events(disabled_cb_pos),
-    );
-    assert!(app.background_accent_enabled);
+    for hidden_label in [
+        "Choose image…",
+        "Clear",
+        checkbox_label,
+        "Overlay opacity",
+        "Canvas opacity",
+    ] {
+        assert!(
+            !has_rendered_text(&min_out, hidden_label),
+            "{hidden_label} must be hidden when Solid mode is selected"
+        );
+    }
+    app.background_error = Some("Background import failed test".into());
+    let err_out = run_ui_pass_sized(&ctx, &mut app, Vec2::from(MIN_WINDOW_SIZE));
+    let err_pos = find_text_center(&err_out, |text| text == "Background import failed test");
+    assert!(err_pos.y > solid_toggle_pos.y);
+    app.background_error = None;
 
     // Import an image: switches to Image mode, extracts chromatic accent, and persists.
     app.set_background_image_from_path(&img_path, &ctx);
@@ -1326,9 +1338,35 @@ fn settings_background_mode_toggle_is_non_destructive_and_gates_accent_checkbox(
             _ => false,
         })
     );
-    // Disabled Overlay opacity level-fill box stays crisp with muted track/fill contrast.
-    let opacity_y = find_text_center(&solid_out, |text| text == "Overlay opacity").y;
-    let solid_tokens = ThemeTokens::for_mode(ctx.theme() == egui::Theme::Dark);
+    // Solid mode hides the thumbnail and all Image-only sub-controls while preserving saved settings.
+    for hidden_label in [
+        "Choose image…",
+        "Clear",
+        checkbox_label,
+        "Overlay opacity",
+        "Canvas opacity",
+    ] {
+        assert!(
+            !has_rendered_text(&solid_out, hidden_label),
+            "{hidden_label} must remain hidden after switching back to Solid"
+        );
+    }
+    assert!(!solid_out.shapes.iter().any(|clipped| matches!(
+        &clipped.shape,
+        egui::Shape::Rect(rect_shape)
+            if (rect_shape.rect.width() - 72.0).abs() <= 0.5
+                && (rect_shape.rect.height() - 48.0).abs() <= 0.5
+    )));
+
+    let saved_solid = Settings::load_from_path(&settings_path);
+    assert_eq!(saved_solid.background_mode, BackgroundMode::Solid);
+    assert_eq!(
+        saved_solid.background_image.as_deref(),
+        Some(managed_name.as_str())
+    );
+    assert_eq!(saved_solid.background_accent, Some(extracted_seed));
+
+    // In Image mode without a loaded texture, Image sub-controls appear disabled with muted contrast.
     let find_level_track =
         |frame: &egui::FullOutput, row_y: f32, expected_fill: egui::Color32, name: &str| {
             frame
@@ -1348,42 +1386,38 @@ fn settings_background_mode_toggle_is_non_destructive_and_gates_accent_checkbox(
                 })
                 .unwrap_or_else(|| panic!("missing {name}"))
         };
+    let saved_texture = app.background_texture.take();
+    app.background_mode = BackgroundMode::Image;
+    let no_tex_out = run_ui_pass_sized(&ctx, &mut app, tall);
+    let opacity_y = find_text_center(&no_tex_out, |text| text == "Overlay opacity").y;
+    let disabled_tokens = ThemeTokens::for_mode(ctx.theme() == egui::Theme::Dark);
     let (disabled_overlay_track, disabled_overlay_stroke) = find_level_track(
-        &solid_out,
+        &no_tex_out,
         opacity_y,
-        solid_tokens.control_disabled_bg,
+        disabled_tokens.control_disabled_bg,
         "disabled Overlay opacity track",
     );
     assert_eq!(disabled_overlay_stroke, Stroke::NONE);
-    assert!(solid_out.shapes.iter().any(|clipped| matches!(
+    assert!(no_tex_out.shapes.iter().any(|clipped| matches!(
         &clipped.shape,
         egui::Shape::Rect(rect_shape)
-            if rect_shape.fill == solid_tokens.soft_accent_fill(false, false)
+            if rect_shape.fill == disabled_tokens.soft_accent_fill(false, false)
                 && (rect_shape.rect.left() - disabled_overlay_track.left()).abs() <= 0.5
                 && (rect_shape.rect.center().y - opacity_y).abs() <= 2.0
     )));
-    assert!(solid_out.shapes.iter().any(|clipped| matches!(
-        &clipped.shape,
-        egui::Shape::Rect(rect_shape)
-            if (rect_shape.rect.width() - 72.0).abs() <= 0.5
-                && (rect_shape.rect.height() - 48.0).abs() <= 0.5
-                && rect_shape.stroke == Stroke::NONE
-    )));
-
-    // Disabled Canvas opacity level-fill box also stays muted below Overlay opacity and ignores input.
-    let canvas_opacity_pos = find_text_center(&solid_out, |text| text == "Canvas opacity");
+    let canvas_opacity_pos = find_text_center(&no_tex_out, |text| text == "Canvas opacity");
     assert!(canvas_opacity_pos.y > opacity_y);
     let (disabled_canvas_track, disabled_canvas_stroke) = find_level_track(
-        &solid_out,
+        &no_tex_out,
         canvas_opacity_pos.y,
-        solid_tokens.control_disabled_bg,
+        disabled_tokens.control_disabled_bg,
         "disabled Canvas opacity track",
     );
     assert_eq!(disabled_canvas_stroke, Stroke::NONE);
-    assert!(solid_out.shapes.iter().any(|clipped| matches!(
+    assert!(no_tex_out.shapes.iter().any(|clipped| matches!(
         &clipped.shape,
         egui::Shape::Rect(rect_shape)
-            if rect_shape.fill == solid_tokens.soft_accent_fill(false, false)
+            if rect_shape.fill == disabled_tokens.soft_accent_fill(false, false)
                 && (rect_shape.rect.left() - disabled_canvas_track.left()).abs() <= 0.5
                 && (rect_shape.rect.center().y - canvas_opacity_pos.y).abs() <= 2.0
     )));
@@ -1412,19 +1446,12 @@ fn settings_background_mode_toggle_is_non_destructive_and_gates_accent_checkbox(
         ],
     );
     assert_eq!(app.canvas_opacity, settings::DEFAULT_CANVAS_OPACITY);
-
-    let saved_solid = Settings::load_from_path(&settings_path);
-    assert_eq!(saved_solid.background_mode, BackgroundMode::Solid);
-    assert_eq!(
-        saved_solid.background_image.as_deref(),
-        Some(managed_name.as_str())
-    );
-    assert_eq!(saved_solid.background_accent, Some(extracted_seed));
-
-    // Clicking the disabled accent checkbox in Solid mode leaves it unchanged.
-    let cb_pos_solid = find_text_center(&solid_out, |text| text == checkbox_label);
-    let _ = run_ui_pass_sized_events(&ctx, &mut app, tall, click_events(cb_pos_solid));
+    let cb_pos_disabled = find_text_center(&no_tex_out, |text| text == checkbox_label);
+    let _ = run_ui_pass_sized_events(&ctx, &mut app, tall, click_events(cb_pos_disabled));
     assert!(app.background_accent_enabled);
+    app.background_texture = saved_texture;
+    app.background_mode = BackgroundMode::Solid;
+    let solid_out = run_ui_pass_sized(&ctx, &mut app, tall);
 
     // Switch back to Image via Settings button: immediately restores image + extracted accent.
     let img_btn_pos = find_text_center(&solid_out, |text| text == "Image");
@@ -1758,24 +1785,33 @@ fn batch_progress_bar_combobox_and_checkboxes_use_active_accent() {
                 }],
             );
 
-            // 4. Settings checkbox "Match accent color to background" distinguishes enabled vs disabled.
+            // 4. Settings checkbox "Match accent color to background" hides in Solid mode and styles enabled/disabled in Image mode.
             app.tab = 2;
             let _ = run_frame(&mut app, vec![]);
             let settings_out = run_frame(&mut app, vec![]);
             let cb_label = "Match accent color to background";
-            let cb_colors = text_colors_for(&settings_out, cb_label);
-            let (_, cb_fill, cb_stroke) =
-                checkbox_box_near_y(&settings_out, cb_colors[0].1.y, cb_colors[0].1.x);
             if mode == BackgroundMode::Image {
+                let cb_colors = text_colors_for(&settings_out, cb_label);
+                let (_, cb_fill, cb_stroke) =
+                    checkbox_box_near_y(&settings_out, cb_colors[0].1.y, cb_colors[0].1.x);
                 assert_eq!(cb_colors[0].0, expected.text_primary);
                 assert_eq!(cb_fill, expected.selected_bg);
                 assert_eq!(cb_stroke.color, expected.selected_border);
-            } else {
-                assert_eq!(cb_colors[0].0, expected.text_disabled);
-                assert_eq!(cb_fill, expected.control_disabled_bg);
-                assert_eq!(cb_stroke.color, expected.border);
 
-                // Disabled + checked uses disabled_accent() while keeping control_disabled_bg fill.
+                // Disabled + unchecked/checked in Image mode (without a loaded texture).
+                let saved_tex = app.background_texture.take();
+                app.background_accent_enabled = false;
+                let unchecked_disabled_out = run_frame(&mut app, vec![]);
+                let unchecked_colors = text_colors_for(&unchecked_disabled_out, cb_label);
+                let (_, unchecked_fill, unchecked_stroke) = checkbox_box_near_y(
+                    &unchecked_disabled_out,
+                    unchecked_colors[0].1.y,
+                    unchecked_colors[0].1.x,
+                );
+                assert_eq!(unchecked_colors[0].0, expected.text_disabled);
+                assert_eq!(unchecked_fill, expected.control_disabled_bg);
+                assert_eq!(unchecked_stroke.color, expected.border);
+
                 app.background_accent_enabled = true;
                 let checked_disabled_out = run_frame(&mut app, vec![]);
                 let checked_colors = text_colors_for(&checked_disabled_out, cb_label);
@@ -1784,10 +1820,14 @@ fn batch_progress_bar_combobox_and_checkboxes_use_active_accent() {
                     checked_colors[0].1.y,
                     checked_colors[0].1.x,
                 );
-                assert_eq!(checked_colors[0].0, expected.text_disabled);
-                assert_eq!(checked_fill, expected.control_disabled_bg);
-                assert_eq!(checked_stroke.color, expected.disabled_accent());
+                let no_bg_tokens = ThemeTokens::for_mode(dark_mode);
+                assert_eq!(checked_colors[0].0, no_bg_tokens.text_disabled);
+                assert_eq!(checked_fill, no_bg_tokens.control_disabled_bg);
+                assert_eq!(checked_stroke.color, no_bg_tokens.disabled_accent());
+                app.background_texture = saved_tex;
                 app.background_accent_enabled = use_adaptive;
+            } else {
+                assert!(!has_rendered_text(&settings_out, cb_label));
             }
         }
     }
