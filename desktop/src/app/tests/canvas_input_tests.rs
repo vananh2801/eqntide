@@ -3005,3 +3005,140 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
         assert_eq!(table.children[0].children.len(), 2);
     }
 }
+
+#[test]
+fn trailing_empty_canvas_click_stays_in_active_non_fence_row_and_exits_closed_fence() {
+    let ctx = egui::Context::default();
+    let mut app = super::helpers::app();
+    app.insert_template(r"\sum\limits_{#?}^{#?} #?");
+    app.handle_canvas_text("i=1");
+    app.editor.move_caret(Move::NextPlaceholder, false);
+    app.handle_canvas_text("n");
+    app.editor.move_caret(Move::NextPlaceholder, false);
+    app.handle_canvas_text("f(x_n");
+    app.mark_canvas_changed();
+    app.sync_render(&ctx);
+
+    let rendered = app.rendered.as_ref().expect("rendered sum equation");
+    let scale = app.zoom * 96.0 / 72.0;
+    let origin = Pos2::new(40.0, 40.0);
+    let empty_right_pos = origin
+        + Vec2::new(
+            (rendered.preview.preview.width_pt + 24.0) * scale,
+            rendered.preview.preview.height_pt * 0.5 * scale,
+        );
+    let caret = app
+        .hit_test_caret(empty_right_pos, origin, scale)
+        .expect("trailing caret");
+    let body_id = app.editor.root().children[0].children[1].id;
+    assert_eq!(caret.node, body_id);
+    app.editor.set_caret(caret, false);
+    app.handle_canvas_text(")");
+    app.mark_canvas_changed();
+    app.sync_render(&ctx);
+
+    let body = &app.editor.math().children[0].children[1];
+    assert_eq!(
+        body.children
+            .iter()
+            .map(|child| child.tag.as_str())
+            .collect::<Vec<_>>(),
+        vec!["mi", "mo", "msub", "mo"]
+    );
+    assert_eq!(body.children[1].text, "(");
+    assert_eq!(body.children[3].text, ")");
+
+    let open_id = app.editor.root().children[0].children[1].children[1].id;
+    let close_id = app.editor.root().children[0].children[1].children[3].id;
+    let open_region = app.hit_region(open_id).expect("open paren hit");
+    let close_region = app.hit_region(close_id).expect("close paren hit");
+    assert!(
+        (open_region.height - close_region.height).abs() < 0.05,
+        "expected matching '(' and ')' heights, got open={}, close={}",
+        open_region.height,
+        close_region.height
+    );
+
+    // Clicking empty space to the right of a closed `\left(...\right)` places caret outside the fence.
+    app.load_math(
+        r#"<math><mrow><mo stretchy="true" form="prefix">(</mo><mrow><mi>x</mi></mrow><mo stretchy="true" form="postfix">)</mo></mrow></math>"#,
+        None,
+        None,
+    );
+    app.sync_render(&ctx);
+    let fence_rendered = app.rendered.as_ref().expect("rendered fence");
+    let after_fence_pos = origin
+        + Vec2::new(
+            (fence_rendered.preview.preview.width_pt + 24.0) * scale,
+            fence_rendered.preview.preview.height_pt * 0.5 * scale,
+        );
+    let outside_caret = app
+        .hit_test_caret(after_fence_pos, origin, scale)
+        .expect("caret after closed fence");
+    assert_eq!(
+        outside_caret,
+        Caret {
+            node: app.editor.root().id,
+            offset: 1,
+        }
+    );
+}
+
+#[test]
+fn left_command_completion_suggests_all_fences_and_places_caret_inside_slot() {
+    use egui::Key;
+
+    let mut app = super::helpers::app();
+    type_canvas(&mut app, r"\left");
+    let command_list =
+        commands::suggestions(&app.command_input.as_ref().expect("open command input").name);
+    assert_eq!(command_list[0].name, r"left( \right)");
+    assert!(command_list.iter().any(|cmd| cmd.name == r"left[ \right]"));
+    assert!(command_list
+        .iter()
+        .any(|cmd| cmd.name == r"left\{ \right\}"));
+
+    // Pressing Enter on `\left` inserts `\left( #? \right)` and places caret inside the placeholder.
+    assert!(app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
+    assert!(app.command_input.is_none());
+    type_canvas(&mut app, "x");
+    assert_eq!(app.latex, r"\left( x \right)");
+
+    // ArrowDown on `\left` picks `\left[ \right]` and places caret inside the bracket slot.
+    let mut bracket_app = super::helpers::app();
+    type_canvas(&mut bracket_app, r"\left");
+    assert!(bracket_app.handle_command_key(Key::ArrowDown, egui::Modifiers::NONE));
+    assert!(bracket_app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
+    type_canvas(&mut bracket_app, "z");
+    assert_eq!(bracket_app.latex, r"\left[ z \right]");
+
+    // Typing `\left(` still keeps fence suggestions and places caret inside the new fence slot on Enter.
+    let mut paren_app = super::helpers::app();
+    type_canvas(&mut paren_app, r"\left(");
+    assert!(paren_app
+        .command_input
+        .as_ref()
+        .is_some_and(|input| input.is_command_prefix()));
+    assert!(paren_app.commit_command(true));
+    type_canvas(&mut paren_app, "y");
+    assert_eq!(paren_app.latex, r"\left( y \right)");
+
+    // Typing a full custom `\left(x+1\right)` expression parses as raw LaTeX rather than empty template.
+    let mut custom_app = super::helpers::app();
+    type_canvas(&mut custom_app, r"\left(x+1\right)");
+    assert!(custom_app.commit_command(true));
+    assert_eq!(custom_app.latex, r"\left( x+1 \right)");
+
+    // Rendering the scrollable `\left` suggestion popup works cleanly.
+    let ctx = egui::Context::default();
+    let mut ui_app = super::helpers::app();
+    type_canvas(&mut ui_app, r"\left");
+    let mut out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 500.0))),
+            ..Default::default()
+        },
+        |ui| ui_app.draw_command_popup(ui, Pos2::new(40.0, 40.0)),
+    );
+    out.textures_delta.clear();
+}

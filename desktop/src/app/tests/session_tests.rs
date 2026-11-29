@@ -704,7 +704,16 @@ fn clearing_latex_clears_canvas_through_the_background_worker() {
 
 #[test]
 fn live_latex_source_blocks_invalid_commands_and_keeps_valid_style_groups() {
-    for invalid in [r"\mathbb{1^2}", r"\text{}", r"\textstyle", r"\mathcal{1}"] {
+    for invalid in [
+        r"\mathbb{1^2}",
+        r"\text{}",
+        r"\textstyle",
+        r"\mathcal{1}",
+        r"\left",
+        r"\left(",
+        r"\left( x",
+        r"x \right)",
+    ] {
         let mut app = super::helpers::app();
         app.load_math("<math><mi>x</mi></math>", None, None);
         app.session = Some("sess-1".into());

@@ -380,7 +380,7 @@ impl App {
             if self
                 .command_input
                 .as_ref()
-                .is_some_and(|input| input.is_command_prefix())
+                .is_some_and(|input| input.is_alphabetic_prefix())
             {
                 ui.input_mut(|input| {
                     input.events.retain(|event| match event {
@@ -482,19 +482,32 @@ impl App {
                     if is_prefix && candidates.is_empty() {
                         ui.label("No matching command — Esc to cancel");
                     }
-                    for (index, command) in candidates.iter().enumerate() {
-                        let is_selected = index == selected;
-                        let item_text = format!("\\{}   {}", command.name, command.label);
-                        if crate::ui::widgets::with_selectable_style(
-                            ui,
-                            tokens,
-                            is_selected,
-                            |ui| ui.selectable_label(is_selected, item_text),
-                        )
-                        .clicked()
-                        {
-                            accept = Some(index);
+                    let mut render_candidates = |ui: &mut egui::Ui| {
+                        for (index, command) in candidates.iter().enumerate() {
+                            let is_selected = index == selected;
+                            let item_text = format!("\\{}   {}", command.name, command.label);
+                            let resp = crate::ui::widgets::with_selectable_style(
+                                ui,
+                                tokens,
+                                is_selected,
+                                |ui| ui.selectable_label(is_selected, item_text),
+                            );
+                            if is_selected {
+                                resp.scroll_to_me(None);
+                            }
+                            if resp.clicked() {
+                                accept = Some(index);
+                            }
                         }
+                    };
+                    if candidates.len() > 8 {
+                        egui::ScrollArea::vertical()
+                            .id_salt("canvas-command-suggestions")
+                            .max_height(220.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| render_candidates(ui));
+                    } else {
+                        render_candidates(ui);
                     }
                     if is_prefix {
                         ui.weak("↑↓ select · Tab complete · Enter insert · Esc cancel");
@@ -605,7 +618,7 @@ impl App {
     pub(super) fn handle_canvas_text(&mut self, text: &str) {
         for ch in text.chars() {
             if let Some(input) = &mut self.command_input {
-                if ch.is_whitespace() && input.is_command_prefix() {
+                if ch.is_whitespace() && input.is_alphabetic_prefix() {
                     continue;
                 }
                 input.insert_char(ch);

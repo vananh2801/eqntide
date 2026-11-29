@@ -126,9 +126,15 @@ impl Input {
         self.sync_cursor = true;
     }
 
-    /// Returns `true` when the buffer contains only ASCII letters (a command prefix).
-    pub fn is_command_prefix(&self) -> bool {
+    /// Returns `true` when the buffer contains only ASCII letters (a pure control-word prefix).
+    pub fn is_alphabetic_prefix(&self) -> bool {
         self.name.bytes().all(|byte| byte.is_ascii_alphabetic())
+    }
+
+    /// Returns `true` when the buffer is a pure command prefix or a `\left` fence prefix with suggestions.
+    pub fn is_command_prefix(&self) -> bool {
+        self.is_alphabetic_prefix()
+            || (self.name.starts_with("left") && !suggestions(&self.name).is_empty())
     }
 
     fn byte_index(&self, char_idx: usize) -> usize {
@@ -175,12 +181,13 @@ pub fn bare_command_error(name: &str) -> String {
 }
 
 /// Validates desktop LaTeX input (both Equation Canvas command buffers and `LaTeX source`)
-/// for argument completeness and specialized font-alphabet constraints.
+/// for argument completeness, balanced `\left`/`\right` fences, and specialized font-alphabet constraints.
 pub fn validate_desktop_latex(source: &str) -> Result<(), String> {
     let mut scanner = Scanner {
         src: source,
         pos: 0,
     };
+    let mut left_depth = 0usize;
     while let Some(ch) = scanner.peek_char() {
         if ch == '{' {
             let saved = scanner.pos;
@@ -219,6 +226,46 @@ pub fn validate_desktop_latex(source: &str) -> Result<(), String> {
             }
             let cmd = &scanner.src[cmd_start..scanner.pos];
             match cmd {
+                "left" => {
+                    scanner.skip_ws();
+                    if !scanner.read_delimiter_token() {
+                        return Err(
+                            r"Invalid LaTeX command. Use \left...\right with matching delimiters."
+                                .into(),
+                        );
+                    }
+                    left_depth += 1;
+                }
+                "right" => {
+                    if left_depth == 0 {
+                        return Err(
+                            r"Invalid LaTeX command. Unmatched \right delimiter without a preceding \left."
+                                .into(),
+                        );
+                    }
+                    left_depth -= 1;
+                    scanner.skip_ws();
+                    if !scanner.read_delimiter_token() {
+                        return Err(
+                            r"Invalid LaTeX command. Use \left...\right with a closing delimiter."
+                                .into(),
+                        );
+                    }
+                }
+                "middle" => {
+                    if left_depth == 0 {
+                        return Err(
+                            r"Invalid LaTeX command. \middle must appear between \left and \right."
+                                .into(),
+                        );
+                    }
+                    scanner.skip_ws();
+                    if !scanner.read_delimiter_token() {
+                        return Err(
+                            r"Invalid LaTeX command. \middle requires a delimiter token.".into(),
+                        );
+                    }
+                }
                 "text" => {
                     scanner.skip_ws();
                     let Some(inner) = scanner.read_braced() else {
@@ -282,10 +329,15 @@ pub fn validate_desktop_latex(source: &str) -> Result<(), String> {
         }
         scanner.pos += ch.len_utf8();
     }
+    if left_depth > 0 {
+        return Err(
+            r"Invalid LaTeX command. Unclosed \left delimiter must end with \right.".into(),
+        );
+    }
     Ok(())
 }
 
-/// Returns up to 8 deduplicated autocomplete suggestions matching `prefix`.
+/// Returns deduplicated autocomplete suggestions matching `prefix` (prioritizing `\left` fence forms when prefixed with `left`).
 pub fn suggestions(prefix: &str) -> Vec<Command> {
     let mut commands: Vec<_> = COMMANDS
         .iter()
@@ -296,6 +348,17 @@ pub fn suggestions(prefix: &str) -> Vec<Command> {
         })
         .filter(|cmd| cmd.name.starts_with(prefix))
         .collect();
+    if prefix.starts_with("left") {
+        let is_fence_cmd = |name: &str| {
+            name.starts_with("left") && !name.as_bytes().get(4).is_some_and(u8::is_ascii_alphabetic)
+        };
+        commands.sort_by_key(|cmd| {
+            let arrow_key = if is_fence_cmd(cmd.name) { "" } else { cmd.name };
+            (cmd.name != prefix, !is_fence_cmd(cmd.name), arrow_key)
+        });
+        commands.dedup_by_key(|cmd| cmd.name);
+        return commands;
+    }
     commands.sort_by_key(|cmd| (cmd.name != prefix, cmd.name));
     commands.dedup_by_key(|cmd| cmd.name);
     commands.truncate(8);
@@ -329,6 +392,53 @@ impl<'a> Scanner<'a> {
                 break;
             }
         }
+    }
+
+    fn read_delimiter_token(&mut self) -> bool {
+        let Some(ch) = self.peek_char() else {
+            return false;
+        };
+        if ch == '\\' {
+            self.pos += 1;
+            let Some(next) = self.peek_char() else {
+                return false;
+            };
+            if next.is_ascii_alphabetic() {
+                while self
+                    .peek_char()
+                    .is_some_and(|next_ch| next_ch.is_ascii_alphabetic())
+                {
+                    self.pos += 1;
+                }
+            } else {
+                self.pos += next.len_utf8();
+            }
+            return true;
+        }
+        if matches!(
+            ch,
+            '(' | ')'
+                | '['
+                | ']'
+                | '|'
+                | '.'
+                | '/'
+                | '<'
+                | '>'
+                | '⟨'
+                | '⟩'
+                | '⌊'
+                | '⌋'
+                | '⌈'
+                | '⌉'
+                | '⟦'
+                | '⟧'
+                | '‖'
+        ) {
+            self.pos += ch.len_utf8();
+            return true;
+        }
+        false
     }
 
     fn read_braced(&mut self) -> Option<&'a str> {
@@ -427,6 +537,27 @@ mod tests {
         }
         assert_eq!(suggestions("math")[0].name, "mathbb");
         assert!(suggestions("nosuchcommand").is_empty());
+
+        let left_suggestions = suggestions("left");
+        assert_eq!(left_suggestions[0].name, r"left( \right)");
+        for expected in [
+            r"left( \right)",
+            r"left[ \right]",
+            r"left\{ \right\}",
+            r"left| \right|",
+            r"left\Vert \right\Vert",
+            r"left\langle \right\rangle",
+            r"left\lfloor \right\rfloor",
+            r"left\lceil \right\rceil",
+            r"left\llbracket \right\rrbracket",
+            "leftarrow",
+        ] {
+            assert!(
+                left_suggestions.iter().any(|cmd| cmd.name == expected),
+                "missing `{expected}` from \\left suggestions"
+            );
+        }
+        assert_eq!(suggestions("left(")[0].name, r"left( \right)");
     }
 
     #[test]
@@ -544,6 +675,13 @@ mod tests {
             r"\enclose{box}{ }",
             r"\enclose{}{x}",
             r"\frac{\mathbb{}}{2}",
+            r"\left",
+            r"\left(",
+            r"\left( x",
+            r"\left( \frac{1}{2}",
+            r"\left( x \right",
+            r"x \right)",
+            r"{\left( x}",
         ] {
             let err = validate_desktop_latex(invalid)
                 .expect_err(&format!("expected error for `{invalid}`"));
