@@ -73,9 +73,9 @@ third-party open-source projects and standards:
    License: SIL Open Font License, Version 1.1
    License Location: assets/fonts/JetBrainsMono-2.304/OFL.txt
    Description:
-     Embedded regular monospace font
-     (`assets/fonts/JetBrainsMono-2.304/JetBrainsMono-Regular.ttf`) used for the
-     LaTeX source editor in the native desktop application.
+     Embedded regular no-ligatures monospace font
+     (`assets/fonts/JetBrainsMono-2.304/JetBrainsMonoNL-Regular.ttf`) used for
+     the LaTeX source editor in the native desktop application.
 
 8. Tabler Icons
    Official Project: https://github.com/tabler/tabler-icons

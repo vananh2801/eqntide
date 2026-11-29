@@ -66,7 +66,8 @@ class NativeIntegration(unittest.TestCase):
             self.assertTrue((fonts_dir / "stixfonts-2.13b171/OFL.txt").is_file())
             self.assertTrue((fonts_dir / "Nunito/Nunito-Regular.ttf").is_file())
             self.assertTrue((fonts_dir / "Nunito/OFL.txt").is_file())
-            self.assertTrue((fonts_dir / "JetBrainsMono-2.304/JetBrainsMono-Regular.ttf").is_file())
+            self.assertTrue((fonts_dir / "JetBrainsMono-2.304/JetBrainsMonoNL-Regular.ttf").is_file())
+            self.assertFalse((fonts_dir / "JetBrainsMono-2.304/JetBrainsMono-Regular.ttf").exists())
             self.assertTrue((fonts_dir / "JetBrainsMono-2.304/OFL.txt").is_file())
 
     def test_windows_repack_stages_installer_only_and_removes_stale_web_payload(self):

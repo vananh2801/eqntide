@@ -31,7 +31,7 @@ pub(crate) fn is_software_adapter_name(name: &str) -> bool {
     .any(|keyword| lower_name.contains(keyword))
 }
 
-/// Registers the bundled Nunito, JetBrains Mono, and STIX Two fonts with `egui_ctx`.
+/// Registers the bundled Nunito, JetBrains Mono NL, and STIX Two fonts with `egui_ctx`.
 pub(super) fn register_fonts(egui_ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
@@ -43,7 +43,7 @@ pub(super) fn register_fonts(egui_ctx: &egui::Context) {
     fonts.font_data.insert(
         "jetbrains-mono".into(),
         Arc::new(egui::FontData::from_static(include_bytes!(
-            "../../../assets/fonts/JetBrainsMono-2.304/JetBrainsMono-Regular.ttf"
+            "../../../assets/fonts/JetBrainsMono-2.304/JetBrainsMonoNL-Regular.ttf"
         ))),
     );
     fonts
@@ -235,4 +235,41 @@ fn detect_gpu_profile(
     }
 
     profile
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monospace_font_disables_programming_ligatures() {
+        let egui_ctx = egui::Context::default();
+        register_fonts(&egui_ctx);
+        // Trigger a minimal pass so `set_fonts` takes effect before shaping.
+        egui_ctx
+            .run_ui(egui::RawInput::default(), |_ui| {})
+            .textures_delta
+            .clear();
+
+        for sample in ["|=", "->", "<=", ">=", "!=", "\\\\"] {
+            let galley = egui_ctx.fonts_mut(|fonts| {
+                fonts.layout_no_wrap(
+                    sample.to_owned(),
+                    egui::FontId::monospace(14.0),
+                    egui::Color32::WHITE,
+                )
+            });
+            assert_eq!(galley.rows.len(), 1, "expected single row for {sample}");
+            let glyphs = &galley.rows[0].glyphs;
+            assert_eq!(glyphs.len(), 2, "expected 2 glyphs for {sample}");
+            assert!(
+                glyphs.iter().all(|glyph| glyph.advance_width > 0.0),
+                "unexpected ligature continuation glyph in {sample}: {glyphs:?}"
+            );
+            assert!(
+                (glyphs[0].advance_width - glyphs[1].advance_width).abs() < 0.01,
+                "expected uniform monospace advance widths for {sample}: {glyphs:?}"
+            );
+        }
+    }
 }
