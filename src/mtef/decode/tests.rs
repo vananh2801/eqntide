@@ -261,3 +261,35 @@ fn function_char_runs_and_script_bases_coalesce_to_named_functions() {
         );
     }
 }
+
+#[test]
+fn fence_templates_decode_as_stretchy_prefix_postfix_and_preserve_obrack_roundtrip() {
+    for latex in [
+        r"\left\| \frac{1}{2} x \right\| + \left\llbracket \frac{a}{b} \right\rrbracket",
+        r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}",
+        r"\left[ \frac{1}{2}, b \right)",
+        r"\left\langle \psi \middle| \phi \right\rangle",
+        r"\left\llbracket \frac{1}{2} \right.",
+        r"\left. \frac{1}{2} \right\rrbracket",
+    ] {
+        let parsed = crate::service::parse_latex_to_mathml(latex).unwrap();
+        let records = mathml_to_mtef_bytes(&parsed).unwrap();
+        let decoded = mtef_to_mathml(&build_mtef(&records)).unwrap();
+        let fence_mos: Vec<_> = decoded
+            .iter()
+            .into_iter()
+            .filter(|node| node.tag == "mo" && node.attr("stretchy") == Some("true"))
+            .collect();
+        assert!(
+            fence_mos.len() >= 2,
+            "{latex}: expected stretchy fence delimiters in {}",
+            decoded.to_xml()
+        );
+        assert!(
+            !decoded.to_xml().contains('\u{301A}') && !decoded.to_xml().contains('\u{301B}'),
+            "{latex}: unexpected CJK white brackets in {}",
+            decoded.to_xml()
+        );
+        assert!(crate::render::render_interactive(&decoded, 12.0).is_ok());
+    }
+}

@@ -83,6 +83,7 @@ impl Layout {
                         layout_box: self.node(kid, em, ctx)?,
                         delim: None,
                         fence_role: FenceRole::Neutral,
+                        stretch: StretchPolicy::None,
                         is_table: false,
                         is_large_op: false,
                     });
@@ -106,11 +107,19 @@ impl Layout {
                         },
                         delim: None,
                         fence_role: FenceRole::Neutral,
+                        stretch: StretchPolicy::None,
                         is_table: false,
                         is_large_op: false,
                     });
                 }
-                "mo" => self.atoms_mo(&kid.text, kid.attr("form"), em, &mut atoms, ssty),
+                "mo" => self.atoms_mo(
+                    &kid.text,
+                    kid.attr("form"),
+                    kid.attr("stretchy"),
+                    em,
+                    &mut atoms,
+                    ssty,
+                ),
                 "mi" => self.atoms_mi(kid, em, &mut atoms, ssty),
                 "mn" => {
                     // Strip embedded whitespace inside number runs (e.g. "3 5" -> "35").
@@ -125,6 +134,7 @@ impl Layout {
                             layout_box: self.text_styled(&text_clean, face, em, ssty),
                             delim: None,
                             fence_role: FenceRole::Neutral,
+                            stretch: StretchPolicy::None,
                             is_table: false,
                             is_large_op: false,
                         });
@@ -134,7 +144,7 @@ impl Layout {
                     let text = &kid.text;
                     let digits = text.chars().all(|ch| ch.is_ascii_digit());
                     if !digits && text.chars().count() == 1 && !text_clean.is_empty() {
-                        self.atoms_mo(text, None, em, &mut atoms, ssty);
+                        self.atoms_mo(text, None, None, em, &mut atoms, ssty);
                     } else {
                         let face = if kid.attr("mathvariant") == Some("bold") {
                             Face::VectorMatrix
@@ -162,6 +172,7 @@ impl Layout {
                             layout_box,
                             delim: None,
                             fence_role: FenceRole::Neutral,
+                            stretch: StretchPolicy::None,
                             is_table: false,
                             is_large_op: false,
                         });
@@ -211,6 +222,7 @@ impl Layout {
                         layout_box,
                         delim: None,
                         fence_role: FenceRole::Neutral,
+                        stretch: StretchPolicy::None,
                         is_table: is_wrapped_table(kid),
                         is_large_op: is_large_op_node(kid),
                     });
@@ -296,6 +308,7 @@ impl Layout {
         &self,
         text: &str,
         form: Option<&str>,
+        stretchy: Option<&str>,
         em: f32,
         out: &mut Vec<Atom>,
         ssty: u8,
@@ -318,6 +331,15 @@ impl Layout {
             } else {
                 (FenceRole::Neutral, class_of(ch))
             };
+            let stretch = if delim.is_none() || stretchy == Some("false") {
+                StretchPolicy::None
+            } else if stretchy == Some("true") || matches!(form, Some("prefix" | "postfix")) {
+                StretchPolicy::Fence
+            } else if matches!(ch, '{' | '}') {
+                StretchPolicy::TableOnly
+            } else {
+                StretchPolicy::None
+            };
             let is_large_op = is_integral(ch) || is_big_op(ch);
             let layout_box = if is_integral(ch) {
                 self.integral_without_limits(ch, 1.45 * em, em)
@@ -332,6 +354,7 @@ impl Layout {
                 layout_box,
                 delim,
                 fence_role,
+                stretch,
                 is_table: false,
                 is_large_op,
             });
@@ -357,6 +380,7 @@ impl Layout {
                 layout_box: self.text_styled(text, face, em, ssty),
                 delim: None,
                 fence_role: FenceRole::Neutral,
+                stretch: StretchPolicy::None,
                 is_table: false,
                 is_large_op: false,
             });
@@ -369,6 +393,7 @@ impl Layout {
                 layout_box: self.text_styled(text, face, em, ssty),
                 delim: None,
                 fence_role: FenceRole::Neutral,
+                stretch: StretchPolicy::None,
                 is_table: false,
                 is_large_op: false,
             });
@@ -384,6 +409,7 @@ impl Layout {
                     layout_box: self.glyph_styled(styled_ch, Face::Symbol, em, ssty),
                     delim: None,
                     fence_role: FenceRole::Neutral,
+                    stretch: StretchPolicy::None,
                     is_table: false,
                     is_large_op: false,
                 });
@@ -393,6 +419,7 @@ impl Layout {
                     layout_box: self.glyph_styled(ch, Face::VectorMatrix, em, ssty),
                     delim: None,
                     fence_role: FenceRole::Neutral,
+                    stretch: StretchPolicy::None,
                     is_table: false,
                     is_large_op: false,
                 });
@@ -403,6 +430,7 @@ impl Layout {
                     layout_box: self.glyph_styled(ch, Face::Number, em, ssty),
                     delim: None,
                     fence_role: FenceRole::Neutral,
+                    stretch: StretchPolicy::None,
                     is_table: false,
                     is_large_op: false,
                 });
@@ -417,6 +445,7 @@ impl Layout {
                     layout_box: self.glyph_styled(ch, face, em, ssty),
                     delim: None,
                     fence_role: FenceRole::Neutral,
+                    stretch: StretchPolicy::None,
                     is_table: false,
                     is_large_op: false,
                 });
@@ -426,6 +455,7 @@ impl Layout {
                     layout_box: self.glyph_styled(ch, Face::LcGreek, em, ssty),
                     delim: None,
                     fence_role: FenceRole::Neutral,
+                    stretch: StretchPolicy::None,
                     is_table: false,
                     is_large_op: false,
                 });
@@ -435,11 +465,12 @@ impl Layout {
                     layout_box: self.glyph_styled(ch, Face::UcGreek, em, ssty),
                     delim: None,
                     fence_role: FenceRole::Neutral,
+                    stretch: StretchPolicy::None,
                     is_table: false,
                     is_large_op: false,
                 });
             } else {
-                self.atoms_mo(&ch.to_string(), None, em, out, ssty);
+                self.atoms_mo(&ch.to_string(), None, None, em, out, ssty);
             }
         }
     }
@@ -797,8 +828,8 @@ mod wrapped_table_tests {
             depth: 0,
         };
         let mut atoms = Vec::new();
-        layout.atoms_mo("∥", Some("prefix"), 18.0, &mut atoms, 0);
-        layout.atoms_mo("∥", Some("postfix"), 18.0, &mut atoms, 0);
+        layout.atoms_mo("∥", Some("prefix"), Some("true"), 18.0, &mut atoms, 0);
+        layout.atoms_mo("∥", Some("postfix"), Some("true"), 18.0, &mut atoms, 0);
         assert_eq!(atoms[0].fence_role, FenceRole::Prefix);
         assert_eq!(atoms[0].class, Class::Open);
         assert_eq!(atoms[1].fence_role, FenceRole::Postfix);

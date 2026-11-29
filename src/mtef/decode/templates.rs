@@ -421,7 +421,7 @@ fn convert_tmpl(selector: &str, variations: &[&str], subobjects: &[MtefObj]) -> 
                 "tmDBAR" => ("\u{2016}", "\u{2016}"),
                 "tmFLOOR" => ("\u{230A}", "\u{230B}"),
                 "tmCEILING" => ("\u{2308}", "\u{2309}"),
-                "tmOBRACK" => ("\u{301A}", "\u{301B}"),
+                "tmOBRACK" => ("\u{27E6}", "\u{27E7}"),
                 _ => ("(", ")"),
             };
             let has_left = has_var("tvFENCE_L");
@@ -429,15 +429,20 @@ fn convert_tmpl(selector: &str, variations: &[&str], subobjects: &[MtefObj]) -> 
             let left_only = has_left && !has_right;
             let right_only = has_right && !has_left;
 
-            let mut children = Vec::new();
-            if !right_only {
-                children.push(MathNode::leaf("mo", open_ch));
-            }
-            children.push(slot_to_node(slots.first()));
-            if !left_only {
-                children.push(MathNode::leaf("mo", close_ch));
-            }
-            Some(MathNode::with_children("mrow", children))
+            let open_node = if right_only {
+                stretchy_fence_mo("", Some("prefix"))
+            } else {
+                stretchy_fence_mo(open_ch, Some("prefix"))
+            };
+            let close_node = if left_only {
+                stretchy_fence_mo("", Some("postfix"))
+            } else {
+                stretchy_fence_mo(close_ch, Some("postfix"))
+            };
+            Some(MathNode::with_children(
+                "mrow",
+                vec![open_node, slot_to_node(slots.first()), close_node],
+            ))
         }
 
         "tmINTERVAL" => {
@@ -463,7 +468,7 @@ fn convert_tmpl(selector: &str, variations: &[&str], subobjects: &[MtefObj]) -> 
             } else {
                 None
             };
-            let (open_node, close_node) =
+            let (mut open_node, mut close_node) =
                 if let (Some(left), Some(right)) = (left_from_var, right_from_var) {
                     (MathNode::leaf("mo", left), MathNode::leaf("mo", right))
                 } else {
@@ -481,6 +486,10 @@ fn convert_tmpl(selector: &str, variations: &[&str], subobjects: &[MtefObj]) -> 
                         .unwrap_or_else(|| MathNode::leaf("mo", ")"));
                     (left, right)
                 };
+            open_node.set_attr("stretchy", "true");
+            open_node.set_attr("form", "prefix");
+            close_node.set_attr("stretchy", "true");
+            close_node.set_attr("form", "postfix");
             let body = slot_to_node(slots.first());
             Some(MathNode::with_children(
                 "mrow",
@@ -495,9 +504,9 @@ fn convert_tmpl(selector: &str, variations: &[&str], subobjects: &[MtefObj]) -> 
                 Some(MathNode::with_children(
                     "mrow",
                     vec![
-                        MathNode::leaf("mo", "\u{2329}"),
+                        stretchy_fence_mo("\u{2329}", Some("prefix")),
                         slot_to_node(slots.first()),
-                        MathNode::leaf("mo", "|"),
+                        stretchy_fence_mo("|", Some("postfix")),
                     ],
                 ))
             } else if has_right && !has_left {
@@ -509,20 +518,20 @@ fn convert_tmpl(selector: &str, variations: &[&str], subobjects: &[MtefObj]) -> 
                 Some(MathNode::with_children(
                     "mrow",
                     vec![
-                        MathNode::leaf("mo", "|"),
+                        stretchy_fence_mo("|", Some("prefix")),
                         ket,
-                        MathNode::leaf("mo", "\u{232A}"),
+                        stretchy_fence_mo("\u{232A}", Some("postfix")),
                     ],
                 ))
             } else {
                 Some(MathNode::with_children(
                     "mrow",
                     vec![
-                        MathNode::leaf("mo", "\u{2329}"),
+                        stretchy_fence_mo("\u{2329}", Some("prefix")),
                         slot_to_node(slots.first()),
-                        MathNode::leaf("mo", "|"),
+                        stretchy_fence_mo("|", None),
                         slot_to_node(slots.get(1)),
-                        MathNode::leaf("mo", "\u{232A}"),
+                        stretchy_fence_mo("\u{232A}", Some("postfix")),
                     ],
                 ))
             }
@@ -1181,6 +1190,15 @@ fn is_suitable_base(obj: &MtefObj) -> bool {
         MtefObj::Pile { .. } | MtefObj::Matrix { .. } => true,
         _ => false,
     }
+}
+
+fn stretchy_fence_mo(text: &str, form: Option<&str>) -> MathNode {
+    let mut node = MathNode::leaf("mo", text);
+    node.set_attr("stretchy", "true");
+    if let Some(form_val) = form {
+        node.set_attr("form", form_val);
+    }
+    node
 }
 
 fn is_suitable_prescript_base(obj: &MtefObj) -> bool {

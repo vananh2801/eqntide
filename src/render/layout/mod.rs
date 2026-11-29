@@ -263,12 +263,24 @@ pub(super) enum FenceRole {
     Postfix,
 }
 
+/// Vertical stretching eligibility for a delimiter atom.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum StretchPolicy {
+    /// Never stretches (plain typed delimiters or explicit `stretchy="false"`).
+    None,
+    /// Stretches only when immediately adjacent to an `<mtable>` (`{` or `}`).
+    TableOnly,
+    /// Stretches as an explicit fence (`stretchy="true"` or `form="prefix" | "postfix"`).
+    Fence,
+}
+
 /// A run item together with its TeX spacing class, used while laying out a row.
 struct Atom {
     class: Class,
     layout_box: LBox,
     delim: Option<char>,
     fence_role: FenceRole,
+    stretch: StretchPolicy,
     is_table: bool,
     is_large_op: bool,
 }
