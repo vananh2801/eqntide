@@ -8,11 +8,12 @@
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::navigation::Caret;
-use crate::node::{is_effectively_empty, Node, NodeId};
+use crate::node::{is_effectively_empty, is_fence_mrow, Node, NodeId};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StopKind {
     FenceDelimiter,
+    FenceRow,
     Row,
     TextBoundary,
     TokenStart,
@@ -32,11 +33,12 @@ impl StopEntry {
     /// Priority key used to pick a single canonical caret when multiple tree positions share a visual boundary.
     fn preference(&self) -> (u8, isize) {
         match self.kind {
-            StopKind::TextBoundary => (5, self.depth as isize),
-            StopKind::TokenRest => (4, self.depth as isize),
-            StopKind::EmptyPlaceholder => (3, self.depth as isize),
-            StopKind::TokenStart => (2, self.depth as isize),
-            StopKind::Row => (1, -(self.depth as isize)),
+            StopKind::TextBoundary => (6, self.depth as isize),
+            StopKind::TokenRest => (5, self.depth as isize),
+            StopKind::EmptyPlaceholder => (4, self.depth as isize),
+            StopKind::TokenStart => (3, self.depth as isize),
+            StopKind::Row => (2, self.depth as isize),
+            StopKind::FenceRow => (1, -(self.depth as isize)),
             StopKind::FenceDelimiter => (0, 0),
         }
     }
@@ -238,6 +240,11 @@ impl Node {
             if is_radical {
                 *group += 1;
             }
+            let row_kind = if is_fence_mrow(self) {
+                StopKind::FenceRow
+            } else {
+                StopKind::Row
+            };
             stops_out.push(StopEntry {
                 caret: Caret {
                     node: self.id,
@@ -252,7 +259,7 @@ impl Node {
                 {
                     StopKind::TextBoundary
                 } else {
-                    StopKind::Row
+                    row_kind
                 },
             });
             for (index, child) in self.children.iter().enumerate() {
@@ -272,7 +279,7 @@ impl Node {
                     {
                         StopKind::TextBoundary
                     } else {
-                        StopKind::Row
+                        row_kind
                     },
                 });
             }

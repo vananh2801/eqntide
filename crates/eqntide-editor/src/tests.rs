@@ -62,10 +62,38 @@ fn insert_structure_splits_token_without_losing_style() {
         "msqrt",
         vec![MathNode::new("mrow")],
     ));
-    let m = e.math();
-    let parts = &m.children[0].children;
+    let math = e.math();
+    let parts = &math.children;
+    assert_eq!(parts.len(), 3);
+    assert_eq!(parts[0].text, "a");
     assert_eq!(parts[0].attr("mathvariant"), Some("bold"));
+    assert_eq!(parts[1].tag, "msqrt");
     assert_eq!(parts[2].text, "b");
+    assert_eq!(parts[2].attr("mathvariant"), Some("bold"));
+
+    // Splitting a direct child token of a fixed-arity container wraps in `<mrow>` to preserve arity.
+    let mut frac_editor =
+        Editor::new(&MathNode::parse("<math><mfrac><mi>ab</mi><mn>2</mn></mfrac></math>").unwrap());
+    let num_id = frac_editor.root().children[0].children[0].id;
+    frac_editor.set_caret(
+        Caret {
+            node: num_id,
+            offset: 1,
+        },
+        false,
+    );
+    frac_editor.insert_text("(");
+    let frac_math = frac_editor.math();
+    assert_eq!(frac_math.children[0].children.len(), 2);
+    assert_eq!(frac_math.children[0].children[0].tag, "mrow");
+    assert_eq!(
+        frac_math.children[0].children[0]
+            .children
+            .iter()
+            .map(|child| child.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["a", "(", "b"]
+    );
 }
 
 #[test]
@@ -140,7 +168,7 @@ mod regression_tests {
         );
         e.insert_text("+2");
         let math = e.math();
-        let parts = &math.children[0].children;
+        let parts = &math.children;
         assert_eq!(
             parts.iter().map(|n| n.tag.as_str()).collect::<Vec<_>>(),
             ["mi", "mo", "mn", "mi"]
@@ -1146,5 +1174,109 @@ mod regression_tests {
         assert!(!editor.insert_row_or_promote_fence());
         editor.move_caret(Move::Left, false);
         editor.move_caret(Move::Right, true);
+    }
+
+    #[test]
+    fn arrow_right_from_subscript_inside_sum_body_stays_in_body_row() {
+        let tpl = eqntide::catalog::template(r"\sum\limits_{#?}^{#?} #?").unwrap();
+        let mut editor = Editor::default();
+        editor.insert_template(&tpl);
+        editor.insert_text("i=1");
+        editor.move_caret(Move::NextPlaceholder, false);
+        editor.insert_text("n");
+        editor.move_caret(Move::NextPlaceholder, false);
+        editor.insert_text("f(x");
+        editor.insert_template(&MathNode::with_children(
+            "msub",
+            vec![MathNode::new("mrow"), MathNode::new("mrow")],
+        ));
+        editor.insert_text("n");
+        editor.move_caret(Move::Right, false);
+        editor.insert_text(")");
+
+        let math = editor.math();
+        let outer = &math.children[0];
+        assert_eq!(outer.tag, "mrow");
+        assert_eq!(outer.children.len(), 2);
+        let body = &outer.children[1];
+        assert_eq!(body.tag, "mrow");
+        assert_eq!(
+            body.children
+                .iter()
+                .map(|child| child.tag.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mi", "mo", "msub", "mo"]
+        );
+        assert_eq!(body.children[1].text, "(");
+        assert_eq!(body.children[3].text, ")");
+    }
+
+    #[test]
+    fn deleting_sum_template_from_limit_slot_prunes_trailing_empty_placeholder() {
+        let tpl = eqntide::catalog::template(r"\sum\nolimits_{#?}^{#?} #?").unwrap();
+
+        // 1. On empty canvas: Backspace twice from lower limit clears the whole template cleanly.
+        let mut editor = Editor::default();
+        editor.insert_template(&tpl);
+        let msubsup_id = editor.root().children[0].children[0].id;
+        editor.delete(true);
+        assert_eq!(editor.selected_ids(), vec![msubsup_id]);
+        editor.delete(true);
+        assert!(editor.math().children.is_empty());
+        assert_eq!(
+            editor.caret(),
+            Caret {
+                node: editor.root().id,
+                offset: 0,
+            }
+        );
+
+        // 2. After `a+`: deleting the sum leaves `a+` with no stray trailing placeholder.
+        let mut with_prefix = Editor::default();
+        with_prefix.insert_text("a+");
+        with_prefix.insert_template(&tpl);
+        with_prefix.delete(true);
+        with_prefix.delete(true);
+        assert_eq!(with_prefix.math().to_latex(), "a+");
+        assert_eq!(
+            with_prefix.caret(),
+            Caret {
+                node: with_prefix.root().id,
+                offset: 2,
+            }
+        );
+
+        // 3. When the trailing body slot has content, deleting the sum preserves the body content.
+        let mut with_body = Editor::default();
+        with_body.insert_template(&tpl);
+        let lower_id = with_body.caret().node;
+        with_body.move_caret(Move::NextPlaceholder, false);
+        with_body.move_caret(Move::NextPlaceholder, false);
+        with_body.insert_text("f(x)");
+        with_body.set_caret(
+            Caret {
+                node: lower_id,
+                offset: 0,
+            },
+            false,
+        );
+        with_body.delete(true);
+        with_body.delete(true);
+        assert_eq!(with_body.math().to_latex(), "f(x)");
+
+        // 4. Deleting a sibling immediately before an explicit empty placeholder places caret inside it.
+        let mut before_empty =
+            Editor::new(&MathNode::parse("<math><mi>a</mi><mrow/><mi>b</mi></math>").unwrap());
+        let a_id = before_empty.root().children[0].id;
+        let empty_id = before_empty.root().children[1].id;
+        before_empty.select_node(a_id);
+        before_empty.delete(true);
+        assert_eq!(
+            before_empty.caret(),
+            Caret {
+                node: empty_id,
+                offset: 0,
+            }
+        );
     }
 }

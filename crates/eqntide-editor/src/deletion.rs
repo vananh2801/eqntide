@@ -184,10 +184,7 @@ impl Editor {
         };
         if parent.is_row() {
             parent.children.remove(child_idx);
-            self.state.caret = Caret {
-                node: parent_id,
-                offset: child_idx.min(parent.children.len()),
-            };
+            self.cleanup_after_row_removal(parent_id, child_idx);
         } else {
             clear_as_tag(&mut parent.children[child_idx], "mrow");
             self.state.caret = Caret {
@@ -270,7 +267,16 @@ impl Editor {
             }
         }
         row.children.remove(index);
-        let new_caret = if backward
+        if self.node(row_id).is_some_and(|updated| {
+            updated.tag == "mrow" && !is_fence_mrow(updated) && is_effectively_empty(updated)
+        }) {
+            self.cleanup_after_row_removal(row_id, index);
+            return;
+        }
+        let Some(row) = self.node(row_id) else {
+            return;
+        };
+        if backward
             && index > 0
             && row
                 .children
@@ -278,27 +284,23 @@ impl Editor {
                 .is_some_and(|node| node.is_token() && !node.is_fence_delimiter())
         {
             let prev = &row.children[index - 1];
-            Caret {
+            self.state.caret = Caret {
                 node: prev.id,
                 offset: prev.text.chars().count(),
-            }
+            };
         } else if !backward
             && row
                 .children
                 .get(index)
                 .is_some_and(|node| node.is_token() && !node.is_fence_delimiter())
         {
-            Caret {
+            self.state.caret = Caret {
                 node: row.children[index].id,
                 offset: 0,
-            }
+            };
         } else {
-            Caret {
-                node: row_id,
-                offset: index.min(row.children.len()),
-            }
-        };
-        self.state.caret = new_caret;
+            self.cleanup_after_row_removal(row_id, index);
+        }
     }
 
     /// Finds the immediate row sibling adjacent to `node_id` in the delete direction, climbing plain `<mrow>` wrappers.

@@ -601,10 +601,7 @@ impl App {
             })
             .max_by_key(|region| region.path.len());
         let Some(matched) = matched else {
-            return Some(Caret {
-                node: self.editor.root().id,
-                offset: self.editor.root().children.len(),
-            });
+            return self.editor.trailing_caret_in(self.editor.root().id);
         };
         let mut path = matched.path.clone();
         let id = loop {
@@ -672,6 +669,11 @@ impl App {
                             offset: prev_child.text.chars().count(),
                         });
                     }
+                }
+            }
+            if offset == node.children.len() {
+                if let Some(caret) = self.editor.trailing_caret_in(id) {
+                    return Some(caret);
                 }
             }
             offset

@@ -3,7 +3,9 @@
 use eqntide::MathNode;
 
 use crate::navigation::Caret;
-use crate::node::{clear_as_tag, import_math_node, is_effectively_empty, Node, NodeId};
+use crate::node::{
+    clear_as_tag, import_math_node, is_effectively_empty, is_fence_mrow, Node, NodeId,
+};
 use crate::structures::{adjacent_table_row_caret, cell_edge_caret};
 
 /// Structural MathML editor managing tree state, caret/selection, and undo history.
@@ -105,6 +107,25 @@ impl Editor {
     pub fn path(&self, id: NodeId) -> Option<Vec<usize>> {
         let mut path = vec![];
         self.state.root.path(id, &mut path).then_some(path)
+    }
+
+    /// Returns the trailing caret inside `row_id`, descending trailing non-fence `<mrow>` children.
+    pub fn trailing_caret_in(&self, row_id: NodeId) -> Option<Caret> {
+        let mut current = self.node(row_id)?;
+        if !current.is_row() {
+            return None;
+        }
+        while let Some(last) = current.children.last() {
+            if last.tag == "mrow" && !is_fence_mrow(last) {
+                current = last;
+            } else {
+                break;
+            }
+        }
+        Some(Caret {
+            node: current.id,
+            offset: current.children.len(),
+        })
     }
 
     /// Returns the normalized `(container_id, start, end)` selection range, expanding
@@ -451,10 +472,7 @@ impl Editor {
             if start < end {
                 node.children.drain(start..end);
             }
-            self.state.caret = Caret {
-                node: id,
-                offset: start,
-            };
+            self.cleanup_after_row_removal(id, start);
         } else {
             let start = start.min(node.children.len());
             let end = end.min(node.children.len());
@@ -478,6 +496,55 @@ impl Editor {
         Some(selected)
     }
 
+    /// Prunes empty non-fence `<mrow>` containers left inside a parent row after removing a child,
+    /// and enters any remaining empty `<mrow/>` placeholder at `offset` instead of sitting before it.
+    pub(crate) fn cleanup_after_row_removal(&mut self, mut row_id: NodeId, mut offset: usize) {
+        loop {
+            let Some(row) = self.node(row_id) else {
+                return;
+            };
+            if row.tag == "mrow" && !is_fence_mrow(row) && is_effectively_empty(row) {
+                let Some(mut path) = self.path(row_id) else {
+                    break;
+                };
+                if let Some(child_idx) = path.pop() {
+                    if let Some(parent_id) = self.id_at_path(&path) {
+                        if self.node(parent_id).is_some_and(Node::is_row) {
+                            if let Some(parent) = self.state.root.find_mut(parent_id) {
+                                parent.children.remove(child_idx);
+                                row_id = parent_id;
+                                offset = child_idx.min(parent.children.len());
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            break;
+        }
+        let Some(row) = self.node(row_id) else {
+            return;
+        };
+        let clamped = offset.min(row.children.len());
+        if let Some(next) = row.children.get(clamped) {
+            if next.tag == "mrow" && !is_fence_mrow(next) && is_effectively_empty(next) {
+                let mut target = next;
+                while let Some(first) = target.children.first() {
+                    target = first;
+                }
+                self.state.caret = Caret {
+                    node: target.id,
+                    offset: 0,
+                };
+                return;
+            }
+        }
+        self.state.caret = Caret {
+            node: row_id,
+            offset: clamped,
+        };
+    }
+
     /// Splices `math_nodes` at the current caret, splitting tokens or inserting into rows,
     /// then focuses the first empty placeholder inside the last inserted node if present.
     pub(crate) fn splice(&mut self, math_nodes: Vec<MathNode>) {
@@ -487,37 +554,60 @@ impl Editor {
             .map(|math_node| import_math_node(math_node, &mut self.next_id))
             .collect();
         let last_inserted_id = nodes.last().map(|node| node.id);
-        let token_boundary_in_row = self.node(caret.node).and_then(|node| {
+        let token_in_row = self.node(caret.node).and_then(|node| {
             if !node.is_token() {
                 return None;
             }
             let char_len = node.text.chars().count();
-            if caret.offset > 0 && caret.offset < char_len {
-                return None;
-            }
             let mut path = self.path(caret.node)?;
             let child_idx = path.pop()?;
             let parent = self.state.root.at(&path);
-            parent.is_row().then_some((
-                parent.id,
-                child_idx,
-                node.text.is_empty(),
-                caret.offset == 0,
-            ))
+            parent
+                .is_row()
+                .then_some((parent.id, child_idx, char_len, node.to_math_node()))
         });
-        if let Some((parent_id, child_idx, empty_token, at_start)) = token_boundary_in_row {
+        if let Some((parent_id, child_idx, char_len, token_math)) = token_in_row {
             let count = nodes.len();
-            let Some(parent) = self.state.root.find_mut(parent_id) else {
-                return;
-            };
-            if empty_token {
+            if caret.offset > 0 && caret.offset < char_len {
+                let mut prefix = token_math.clone();
+                let mut suffix = token_math;
+                prefix.text = prefix.text.chars().take(caret.offset).collect();
+                suffix.text = suffix.text.chars().skip(caret.offset).collect();
+                let mut replacement = Vec::with_capacity(count + 2);
+                let has_prefix = !prefix.text.is_empty();
+                if has_prefix {
+                    replacement.push(import_math_node(&prefix, &mut self.next_id));
+                }
+                replacement.extend(nodes);
+                if !suffix.text.is_empty() {
+                    replacement.push(import_math_node(&suffix, &mut self.next_id));
+                }
+                let Some(parent) = self.state.root.find_mut(parent_id) else {
+                    return;
+                };
+                parent.children.splice(child_idx..=child_idx, replacement);
+                self.state.caret = Caret {
+                    node: parent_id,
+                    offset: child_idx + usize::from(has_prefix) + count,
+                };
+            } else if token_math.text.is_empty() {
+                let Some(parent) = self.state.root.find_mut(parent_id) else {
+                    return;
+                };
                 parent.children.splice(child_idx..=child_idx, nodes);
                 self.state.caret = Caret {
                     node: parent_id,
                     offset: child_idx + count,
                 };
             } else {
-                let insert_at = if at_start { child_idx } else { child_idx + 1 };
+                let insert_at = if caret.offset == 0 {
+                    child_idx
+                } else {
+                    child_idx + 1
+                };
+                let Some(parent) = self.state.root.find_mut(parent_id) else {
+                    return;
+                };
                 parent.children.splice(insert_at..insert_at, nodes);
                 self.state.caret = Caret {
                     node: parent_id,
