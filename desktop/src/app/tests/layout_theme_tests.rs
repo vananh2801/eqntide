@@ -2081,7 +2081,6 @@ fn status_bar_is_quiet_when_idle_or_busy_and_clears_stale_messages_on_edit() {
     app.insert_custom_matrix(&MatrixDialog {
         rows: 2,
         columns: 2,
-        alignment: "center",
         fence: "none",
     });
     assert!(app.status.is_empty());

@@ -17,12 +17,7 @@ const FINISH_MIN_INNER_WIDTH: f32 = 240.0;
 impl App {
     /// Inserts a custom matrix template into the editor and marks the canvas dirty.
     pub(super) fn insert_custom_matrix(&mut self, settings: &MatrixDialog) {
-        let matrix = eqntide::catalog::matrix(
-            settings.rows,
-            settings.columns,
-            settings.alignment,
-            settings.fence,
-        );
+        let matrix = eqntide::catalog::matrix(settings.rows, settings.columns, settings.fence);
         self.command_input = None;
         self.latex_groups.clear();
         self.expects_latex_group = false;
@@ -62,7 +57,6 @@ impl App {
         let mut cancel = false;
         let mut rows_id = egui::Id::NULL;
         let mut cols_id = egui::Id::NULL;
-        let mut align_id = egui::Id::NULL;
         let mut fence_id = egui::Id::NULL;
         let mut insert_id = egui::Id::NULL;
         let mut cancel_id = egui::Id::NULL;
@@ -87,28 +81,6 @@ impl App {
                         ui.label("Columns");
                         cols_id = ui
                             .add(egui::DragValue::new(&mut settings.columns).range(1..=20))
-                            .id;
-                        ui.end_row();
-                        ui.label("Alignment");
-                        align_id = egui::ComboBox::from_id_salt("matrix-alignment")
-                            .width(MATRIX_COMBO_WIDTH)
-                            .selected_text(match settings.alignment {
-                                "left" => "Left",
-                                "right" => "Right",
-                                _ => "Center",
-                            })
-                            .popup_style(tokens.combo_popup_style())
-                            .show_ui(ui, |ui| {
-                                for (value, label) in
-                                    [("left", "Left"), ("center", "Center"), ("right", "Right")]
-                                {
-                                    let selected = settings.alignment == value;
-                                    widgets::with_selectable_style(ui, tokens, selected, |ui| {
-                                        ui.selectable_value(&mut settings.alignment, value, label)
-                                    });
-                                }
-                            })
-                            .response
                             .id;
                         ui.end_row();
                         ui.label("Delimiters");
@@ -171,7 +143,7 @@ impl App {
         } else {
             let next_state = modal::ModalFocusState {
                 layer_id: Some(response.response.layer_id),
-                tab_ids: vec![rows_id, cols_id, align_id, fence_id, insert_id, cancel_id],
+                tab_ids: vec![rows_id, cols_id, fence_id, insert_id, cancel_id],
                 button_ids: vec![insert_id, cancel_id],
                 default_id: Some(insert_id),
             };

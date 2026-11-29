@@ -116,20 +116,34 @@ fn literal_square_is_not_an_insertion_slot() {
 }
 
 #[test]
-fn custom_matrix_bounds_alignment_and_fences() {
-    let node = matrix(0, 30, "right", "brackets");
+fn custom_matrix_bounds_and_fences() {
+    let mut node = matrix(0, 30, "brackets");
     assert_eq!(node.children[0].text, "[");
     let table = &node.children[1];
     assert_eq!(table.children.len(), 1);
     assert_eq!(table.children[0].children.len(), 20);
-    assert_eq!(table.attr("columnalign"), Some("right"));
-    let table = matrix(2, 3, "center", "none");
-    assert_eq!(table.tag, "mtable");
-    assert_eq!(table.children.len(), 2);
-    assert_eq!(table.children[0].children.len(), 3);
+    assert_eq!(table.attr("columnalign"), None);
+    fill_slots(&mut node);
+    let fenced_latex = MathNode::with_children("math", vec![node]).to_latex();
+    assert!(
+        fenced_latex.contains(r"\begin{matrix}") && !fenced_latex.contains(r"\begin{array}"),
+        "unexpected fenced matrix latex: {fenced_latex}"
+    );
+
+    let mut plain = matrix(2, 3, "none");
+    assert_eq!(plain.tag, "mtable");
+    assert_eq!(plain.children.len(), 2);
+    assert_eq!(plain.children[0].children.len(), 3);
+    assert_eq!(plain.attr("columnalign"), None);
+    fill_slots(&mut plain);
+    let plain_latex = MathNode::with_children("math", vec![plain]).to_latex();
+    assert!(
+        plain_latex.starts_with(r"\begin{matrix}") && plain_latex.ends_with(r"\end{matrix}"),
+        "unexpected plain matrix latex: {plain_latex}"
+    );
 
     for (fence_key, expected_open) in [("left-brace", "{"), ("left-bracket", "[")] {
-        let mut sys = matrix(3, 1, "left", fence_key);
+        let mut sys = matrix(3, 1, fence_key);
         assert_eq!(sys.children[0].text, expected_open);
         assert_eq!(sys.children[0].attr("form"), Some("prefix"));
         assert_eq!(sys.children[2].text, "");
@@ -171,6 +185,17 @@ fn custom_matrix_bounds_alignment_and_fences() {
 
         let preview = crate::render::render_interactive(&math, 12.0).unwrap();
         assert!(!preview.preview.png.is_empty());
+
+        let mut multi_sys = matrix(2, 2, fence_key);
+        assert_eq!(multi_sys.children[1].attr("columnalign"), Some("left"));
+        fill_slots(&mut multi_sys);
+        let multi_latex = MathNode::with_children("math", vec![multi_sys]).to_latex();
+        assert!(
+            multi_latex.contains(r"\begin{aligned}")
+                && multi_latex.contains(" & ")
+                && multi_latex.ends_with(r"\right."),
+            "unexpected multi-col latex for {fence_key}: {multi_latex}"
+        );
     }
 }
 
@@ -470,7 +495,7 @@ fn catalog_semantic_attributes_survive_roundtrips() {
         assert!(find_node(&roundtrip_mtef(&math), &|n| n.tag == "mtable").is_some());
         assert!(find_node(&roundtrip_omml(&math), &|n| n.tag == "mtable").is_some());
     }
-    let mut custom = matrix(4, 4, "right", "brackets");
+    let mut custom = matrix(4, 4, "brackets");
     fill_slots(&mut custom);
     let custom_math = MathNode::with_children("math", vec![custom]);
     assert_eq!(

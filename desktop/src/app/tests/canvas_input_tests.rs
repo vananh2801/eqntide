@@ -1075,7 +1075,6 @@ fn custom_matrix_dialog_cancels_without_changes_and_inserts_one_transaction() {
     app.insert_custom_matrix(&MatrixDialog {
         rows: 3,
         columns: 4,
-        alignment: "right",
         fence: "brackets",
     });
     let math = app.editor.math();
@@ -1086,8 +1085,13 @@ fn custom_matrix_dialog_cancels_without_changes_and_inserts_one_transaction() {
         .unwrap();
     assert_eq!(table.children.len(), 3);
     assert!(table.children.iter().all(|row| row.children.len() == 4));
-    assert_eq!(table.attr("columnalign"), Some("right"));
+    assert_eq!(table.attr("columnalign"), None);
     assert_eq!(app.latex, math.to_latex());
+    assert!(
+        app.latex.contains(r"\begin{matrix}") && !app.latex.contains(r"\begin{array}"),
+        "expected matrix environment, got {}",
+        app.latex
+    );
     app.editor.undo();
     assert_eq!(app.editor.math(), before);
     app.editor.redo();
@@ -1098,7 +1102,6 @@ fn custom_matrix_dialog_cancels_without_changes_and_inserts_one_transaction() {
         fence_app.matrix_dialog = Some(MatrixDialog {
             rows: 4,
             columns: 1,
-            alignment: "left",
             fence,
         });
         for _ in 0..2 {
@@ -1115,7 +1118,6 @@ fn custom_matrix_dialog_cancels_without_changes_and_inserts_one_transaction() {
         fence_app.insert_custom_matrix(&MatrixDialog {
             rows: 4,
             columns: 1,
-            alignment: "left",
             fence,
         });
         let sys = fence_app.editor.math();
@@ -1127,6 +1129,30 @@ fn custom_matrix_dialog_cancels_without_changes_and_inserts_one_transaction() {
         assert_eq!(row[1].attr("columnalign"), Some("left"));
         assert_eq!(row[2].text, "");
         assert_eq!(fence_app.latex, sys.to_latex());
+        assert!(
+            fence_app.latex.contains(r"\begin{aligned}") && fence_app.latex.ends_with(r"\right."),
+            "expected aligned system latex, got {}",
+            fence_app.latex
+        );
+
+        let mut multi_app = super::helpers::app();
+        multi_app.insert_custom_matrix(&MatrixDialog {
+            rows: 2,
+            columns: 2,
+            fence,
+        });
+        let multi_sys = multi_app.editor.math();
+        assert_eq!(
+            multi_sys.children[0].children[1].attr("columnalign"),
+            Some("left")
+        );
+        assert!(
+            multi_app.latex.contains(r"\begin{aligned}")
+                && multi_app.latex.contains(" & ")
+                && multi_app.latex.ends_with(r"\right."),
+            "expected multi-column aligned latex, got {}",
+            multi_app.latex
+        );
     }
 }
 
@@ -2730,6 +2756,16 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
 
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let matrix_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        assert!(
+            !matrix_out
+                .shapes
+                .iter()
+                .any(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text_shape) => text_shape.galley.text() == "Alignment",
+                    _ => false,
+                }),
+            "Custom matrix dialog must not render Alignment selector"
+        );
         let heading_center = find_text_center(&matrix_out, |text| text == "Custom matrix");
         let cancel_center = find_text_center(&matrix_out, |text| text == "Cancel");
         let save_center = find_text_center(&matrix_out, |text| text == "Save");
@@ -2893,6 +2929,8 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
             .unwrap();
         assert_eq!(table.children.len(), 2);
         assert_eq!(table.children[0].children.len(), 2);
+        assert_eq!(table.attr("columnalign"), None);
+        assert!(app.latex.contains(r"\begin{matrix}") && !app.latex.contains(r"\begin{array}"));
     }
 
     // 3. Tab cycles into DragValue where ArrowUp adjusts rows, then Shift+Tab + ArrowLeft + Enter inserts 3x2.
@@ -2923,7 +2961,29 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
         );
         assert_eq!(app.matrix_dialog.as_ref().unwrap().rows, 3);
 
-        // ArrowLeft moves from Cancel to Save, Enter inserts 3x2.
+        // Verify 5-control Tab loop from Cancel -> Rows -> Columns -> Delimiters -> Save.
+        let cancel_focus = ctx.memory(|mem| mem.focused()).expect("Cancel focus");
+        let mut tab_cycle = Vec::new();
+        for _ in 0..4 {
+            let _ = run_ui_pass_frame(
+                &ctx,
+                &mut app,
+                vec![matrix_modal_key_event(egui::Key::Tab, false)],
+            );
+            tab_cycle.push(ctx.memory(|mem| mem.focused()).expect("Tab focus"));
+        }
+        assert_ne!(tab_cycle[0], cancel_focus);
+        assert_ne!(tab_cycle[1], tab_cycle[0]);
+        assert_ne!(tab_cycle[2], tab_cycle[1]);
+        assert_ne!(tab_cycle[3], cancel_focus);
+
+        // Tab moves from Save -> Cancel, then ArrowLeft moves back to Save and Enter inserts 3x2.
+        let _ = run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![matrix_modal_key_event(egui::Key::Tab, false)],
+        );
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(cancel_focus));
         let _ = run_ui_pass_frame(
             &ctx,
             &mut app,

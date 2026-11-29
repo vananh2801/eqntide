@@ -910,8 +910,10 @@ pub fn attaches_to_previous(source: &str) -> bool {
 
 /// Construct an editable matrix. Inputs are bounded to the desktop dialog's limits.
 /// `fence` is `none`, `parentheses`, `brackets`, `braces`, `bars`, `double-bars`,
-/// `left-brace`, or `left-bracket`.
-pub fn matrix(rows: usize, columns: usize, alignment: &str, fence: &str) -> MathNode {
+/// `left-brace`, or `left-bracket`. Left-fenced systems (`left-brace` and `left-bracket`)
+/// set `columnalign="left"` so they serialize as `\begin{aligned}`; all other fences omit
+/// `columnalign` and serialize as `\begin{matrix}`.
+pub fn matrix(rows: usize, columns: usize, fence: &str) -> MathNode {
     let rows = rows.clamp(1, 20);
     let columns = columns.clamp(1, 20);
     let mut table = MathNode::with_children(
@@ -922,14 +924,9 @@ pub fn matrix(rows: usize, columns: usize, alignment: &str, fence: &str) -> Math
             })
             .collect(),
     );
-    table.set_attr(
-        "columnalign",
-        match alignment {
-            "left" => "left",
-            "right" => "right",
-            _ => "center",
-        },
-    );
+    if matches!(fence, "left-brace" | "left-bracket") {
+        table.set_attr("columnalign", "left");
+    }
     let (open, close) = match fence {
         "parentheses" => ("(", ")"),
         "brackets" => ("[", "]"),

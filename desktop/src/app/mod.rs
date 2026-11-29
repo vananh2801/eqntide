@@ -83,7 +83,6 @@ pub(super) const PLACEHOLDER_ATTR: &str = "data-eqntide-placeholder";
 pub(super) struct MatrixDialog {
     pub(super) rows: usize,
     pub(super) columns: usize,
-    pub(super) alignment: &'static str,
     pub(super) fence: &'static str,
 }
 
@@ -92,7 +91,6 @@ impl Default for MatrixDialog {
         Self {
             rows: 2,
             columns: 2,
-            alignment: "center",
             fence: "parentheses",
         }
     }
