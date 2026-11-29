@@ -33,3 +33,14 @@ MTEF decoding SHALL emit horizontal curly braces (`U+23DE`/`U+23DF`) for `tmHBRA
 #### Scenario: Horizontal brace and directional harpoons preserve semantics
 - **WHEN** MTEF records encode `tmHBRACE` over/under-braces, under-embellishments 25–28, and one-sided harpoons in `tmARROW`
 - **THEN** the decoded MathML emits `U+23DE`/`U+23DF`, sets `accentunder="true"` on the under-accents, and distinguishes left-facing from right-facing harpoons/double-arrows
+
+### Requirement: Stretchy fence template fidelity and mathematical double-bracket normalization
+When decoding MTEF fence templates (`tmPAREN`, `tmBRACK`, `tmBRACE`, `tmANGLE`, `tmBAR`, `tmDBAR`, `tmFLOOR`, `tmCEILING`, `tmOBRACK`, `tmINTERVAL`, and `tmDIRAC`), the decoder SHALL emit `stretchy="true"` with `form="prefix"` / `form="postfix"` on outer delimiters and decode `tmOBRACK` as mathematical white square brackets (`U+27E6`/`U+27E7`), while plain bracket `CHAR` records stay `stretchy="false"`.
+
+#### Scenario: Paired, matrix, interval, and single-sided MTEF fences stretch around tall content
+- **WHEN** equations with `\| \frac{1}{2} x \|`, `\llbracket \frac{a}{b} \rrbracket`, `pmatrix`, intervals, or single-sided fences round-trip through OLE/MTEF
+- **THEN** the decoded MathML emits `stretchy="true"` and `form` attributes on the template delimiters so `[via OLE/MTEF]` renders stretched delimiters and `⟦`/`⟧` identically to `[Orig]` and `[via OMML]`
+
+#### Scenario: CJK white square bracket codepoints render with mathematical glyphs
+- **WHEN** decoded or imported MathML `<mo>` nodes contain `U+301A` or `U+301B`
+- **THEN** display glyph mapping resolves them to `U+27E6` (`⟦`) and `U+27E7` (`⟧`) so bundled `STIXTwoMath` renders without missing-glyph boxes (`[?]`)
