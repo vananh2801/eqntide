@@ -27,15 +27,61 @@ pub(crate) const BUTTON_HEIGHT: f32 = 30.0;
 pub(crate) const SIDEBAR_TAB_HEIGHT: f32 = BUTTON_HEIGHT;
 pub(crate) const COMPACT_BUTTON_HEIGHT: f32 = 24.0;
 
-/// Gap between scrollbars and content in the editor and shortcut list.
+/// Gap between scrollbars and content across desktop scroll areas.
 pub(crate) const CONTENT_SCROLLBAR_GAP: f32 = 10.0;
-/// Thickness of scrollbars in the editor, including the palette ribbon.
+/// Thickness of scrollbars across desktop scroll areas.
 pub(crate) const EDITOR_SCROLLBAR_WIDTH: f32 = 6.0;
 
 const AYU_DARK_TEXT_INK: Color32 = Color32::from_rgb(13, 16, 22);
 const MAX_BACKGROUND_SCRIM_ALPHA: f32 = 0.65;
 const MIN_SURFACE_ALPHA: f32 = 0.38;
-const SCROLLBAR_WIDTH: f32 = 8.0;
+
+/// Idle, hover, active, and track colors shared by desktop scrollbars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScrollbarColors {
+    pub(crate) inactive: Color32,
+    pub(crate) hover: Color32,
+    pub(crate) active: Color32,
+    pub(crate) track: Color32,
+}
+
+impl ScrollbarColors {
+    /// Resolve canvas-matched scrollbar handle and track colors from UI `tokens`.
+    pub(crate) fn from_tokens(tokens: ThemeTokens) -> Self {
+        let mut hover_weight = if tokens.dark_mode { 0.30 } else { 0.22 };
+        let mut hover = blend_rgb(tokens.accent, tokens.extreme_bg, hover_weight);
+        while contrast_ratio(hover, tokens.extreme_bg) < 3.0 && hover_weight > 0.04 {
+            hover_weight = (hover_weight - 0.04).max(0.0);
+            hover = blend_rgb(tokens.accent, tokens.extreme_bg, hover_weight);
+        }
+        Self {
+            inactive: blend_rgb(
+                tokens.text_primary,
+                tokens.extreme_bg,
+                if tokens.dark_mode { 0.52 } else { 0.43 },
+            ),
+            hover,
+            active: hover,
+            track: tokens.extreme_bg,
+        }
+    }
+
+    /// Apply these scrollbar colors to `visuals` without changing other widget background fills.
+    pub(crate) fn apply_to_visuals(self, visuals: &mut egui::Visuals) {
+        visuals.widgets.inactive.fg_stroke.color = self.inactive;
+        visuals.widgets.hovered.fg_stroke.color = self.hover;
+        visuals.widgets.active.fg_stroke.color = self.active;
+        visuals.extreme_bg_color = self.track;
+    }
+}
+
+/// Apply unified desktop scrollbar thickness, content gap, and solid mode to `spacing`.
+pub(crate) fn apply_scrollbar_spacing(spacing: &mut egui::Spacing) {
+    spacing.scroll.floating = false;
+    spacing.scroll.bar_width = EDITOR_SCROLLBAR_WIDTH;
+    spacing.scroll.bar_inner_margin = CONTENT_SCROLLBAR_GAP;
+    spacing.scroll.foreground_color = true;
+}
 
 /// Semantic UI color tokens for chrome, panels, controls, selection, and errors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +272,11 @@ impl ThemeTokens {
         blend_rgb(base, self.accent, 0.12)
     }
 
+    /// Resolve canvas-matched scrollbar handle and track colors for these tokens.
+    pub(crate) fn scrollbar_colors(self) -> ScrollbarColors {
+        ScrollbarColors::from_tokens(self)
+    }
+
     /// Build a `StyleModifier` for `ComboBox` popups so dropdown menus contrast cleanly against cards.
     pub(crate) fn combo_popup_style(self) -> egui::style::StyleModifier {
         let popup_fill = self.control_bg;
@@ -302,11 +353,8 @@ impl ThemeTokens {
                 style.drag_value_text_style = egui::TextStyle::Button;
                 style.spacing.item_spacing = Vec2::splat(SPACE_MD);
                 style.spacing.button_padding = Vec2::new(10.0, 6.0);
-                style.spacing.scroll = egui::style::ScrollStyle {
-                    bar_width: SCROLLBAR_WIDTH,
-                    foreground_color: true,
-                    ..egui::style::ScrollStyle::solid()
-                };
+                style.spacing.scroll = egui::style::ScrollStyle::solid();
+                apply_scrollbar_spacing(&mut style.spacing);
                 style.interaction.show_tooltips_only_when_still = false;
                 style.interaction.tooltip_delay = 0.2;
 
@@ -429,6 +477,7 @@ impl CanvasPalette {
         } else {
             Color32::from_rgb(29, 120, 184)
         };
+        let scroll = ui_tokens.scrollbar_colors();
 
         CanvasPalette {
             bg,
@@ -439,14 +488,10 @@ impl CanvasPalette {
             selection_bg,
             text_caret,
             ime_fg: ui_tokens.selected_fg,
-            scroll_inactive: blend_rgb(
-                ui_tokens.text_primary,
-                ui_tokens.extreme_bg,
-                if dark_mode { 0.52 } else { 0.43 },
-            ),
-            scroll_hover: accent,
-            scroll_active: caret,
-            scroll_track: ui_tokens.extreme_bg,
+            scroll_inactive: scroll.inactive,
+            scroll_hover: scroll.hover,
+            scroll_active: scroll.active,
+            scroll_track: scroll.track,
         }
     }
 
@@ -474,10 +519,13 @@ impl CanvasPalette {
 
     /// Apply the editor scrollbar colors to the scroll area's visuals.
     pub(crate) fn apply_scrollbar_colors(self, visuals: &mut egui::Visuals) {
-        visuals.widgets.inactive.fg_stroke.color = self.scroll_inactive;
-        visuals.widgets.hovered.fg_stroke.color = self.scroll_hover;
-        visuals.widgets.active.fg_stroke.color = self.scroll_active;
-        visuals.extreme_bg_color = self.scroll_track;
+        ScrollbarColors {
+            inactive: self.scroll_inactive,
+            hover: self.scroll_hover,
+            active: self.scroll_active,
+            track: self.scroll_track,
+        }
+        .apply_to_visuals(visuals);
     }
 }
 
@@ -860,7 +908,8 @@ mod tests {
             assert_eq!(style.drag_value_text_style, egui::TextStyle::Button);
             assert_eq!(style.interaction.tooltip_delay, 0.2);
             assert!(!style.spacing.scroll.floating);
-            assert_eq!(style.spacing.scroll.bar_width, SCROLLBAR_WIDTH);
+            assert_eq!(style.spacing.scroll.bar_width, EDITOR_SCROLLBAR_WIDTH);
+            assert_eq!(style.spacing.scroll.bar_inner_margin, CONTENT_SCROLLBAR_GAP);
             assert!(style.spacing.scroll.foreground_color);
             assert!(contrast_ratio(expected.text_primary, expected.extreme_bg) >= 3.0);
             assert_eq!(style.visuals.window_corner_radius, SURFACE_CORNER_RADIUS);
@@ -895,6 +944,29 @@ mod tests {
             ] {
                 assert_eq!(state.corner_radius, CONTROL_CORNER_RADIUS);
                 assert_eq!(state.expansion, 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn theme_tokens_scrollbar_colors_match_canvas_palette_across_modes_and_accents() {
+        for dark in [false, true] {
+            for accent_seed in [None, Some([56, 189, 248])] {
+                let tokens = ThemeTokens::for_mode_with_accent(dark, accent_seed);
+                let pal = CanvasPalette::for_mode_with_accent(dark, accent_seed);
+                let colors = tokens.scrollbar_colors();
+                assert_eq!(colors.inactive, pal.scroll_inactive);
+                assert_eq!(colors.hover, pal.scroll_hover);
+                assert_eq!(colors.active, pal.scroll_active);
+                assert_eq!(colors.track, pal.scroll_track);
+                if dark {
+                    assert!(relative_luminance(colors.hover) < relative_luminance(tokens.accent));
+                } else {
+                    assert!(relative_luminance(colors.hover) > relative_luminance(tokens.accent));
+                }
+                assert!(contrast_ratio(colors.hover, colors.track) >= 3.0);
+                assert_ne!(colors.hover, colors.inactive);
+                assert_eq!(colors.active, colors.hover);
             }
         }
     }

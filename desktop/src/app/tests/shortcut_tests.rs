@@ -570,10 +570,14 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
     assert!(!has_rendered_text(&out, "Display fraction"));
     assert!(has_rendered_text(&out, r"\frac{#?}{#?}"));
     let clear_pos_unfiltered = find_text_center(&out, |text| text == "×");
-    let track = scroll_tracks(&out, tokens.extreme_bg, 8.0)
-        .into_iter()
-        .find(|track| list_frame_rect.contains_rect(*track))
-        .expect("scrollbar inside the overflowing list");
+    let track = scroll_tracks(
+        &out,
+        tokens.scrollbar_colors().track,
+        theme::EDITOR_SCROLLBAR_WIDTH,
+    )
+    .into_iter()
+    .find(|track| list_frame_rect.contains_rect(*track))
+    .expect("scrollbar inside the overflowing list");
     assert!(
         clear_pos_unfiltered.x + 14.0 <= track.left(),
         "clear [×] button at {clear_pos_unfiltered:?} overlaps track {track:?}"
@@ -584,9 +588,13 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
         run_settings_frame(&ctx, &mut app, vec![]);
     }
     let filtered = run_settings_frame(&ctx, &mut app, vec![]);
-    assert!(scroll_tracks(&filtered, tokens.extreme_bg, 8.0)
-        .iter()
-        .all(|track| !list_frame_rect.contains_rect(*track)));
+    assert!(scroll_tracks(
+        &filtered,
+        tokens.scrollbar_colors().track,
+        theme::EDITOR_SCROLLBAR_WIDTH
+    )
+    .iter()
+    .all(|track| !list_frame_rect.contains_rect(*track)));
     assert!(has_rendered_text(&filtered, r"\binom{#?}{#?}"));
     assert!(!has_rendered_text(&filtered, r"\sqrt{#?}"));
 

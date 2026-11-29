@@ -289,116 +289,117 @@ impl App {
             .inner_margin(SHORTCUT_LIST_INNER_MARGIN)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.scope(|ui| {
-                    ui.spacing_mut().scroll.bar_inner_margin = theme::CONTENT_SCROLLBAR_GAP;
+                ui::scroll::show_styled_scroll_rows(
+                    ui,
+                    tokens,
                     egui::ScrollArea::vertical()
                         .id_salt("palette-shortcuts-scroll")
                         .min_scrolled_height(SHORTCUT_SCROLL_HEIGHT)
                         .max_height(SHORTCUT_SCROLL_HEIGHT)
-                        .auto_shrink([false, true])
-                        .show_rows(ui, SHORTCUT_ROW_HEIGHT, rows.len(), |ui, row_range| {
-                            ui.spacing_mut().item_spacing.y = theme::SPACE_XS;
-                            for row in &rows[row_range] {
-                                let is_recording = self.shortcut_capture == Some(row.source);
-                                let binding = self.shortcuts.binding_for(row.source);
-                                let atlas_uv = self.palette_atlas.as_ref().and_then(|atlas| {
-                                    atlas.entries.get(row.source).map(|entry| (atlas, entry))
-                                });
+                        .auto_shrink([false, true]),
+                    SHORTCUT_ROW_HEIGHT,
+                    rows.len(),
+                    |ui, row_range| {
+                        ui.spacing_mut().item_spacing.y = theme::SPACE_XS;
+                        for row in &rows[row_range] {
+                            let is_recording = self.shortcut_capture == Some(row.source);
+                            let binding = self.shortcuts.binding_for(row.source);
+                            let atlas_uv = self.palette_atlas.as_ref().and_then(|atlas| {
+                                atlas.entries.get(row.source).map(|entry| (atlas, entry))
+                            });
 
-                                ui.allocate_ui_with_layout(
-                                    Vec2::new(ui.available_width(), SHORTCUT_ROW_HEIGHT),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        if let Some((atlas, entry)) = atlas_uv {
-                                            let image = egui::Image::new((
-                                                atlas.texture.id(),
-                                                SHORTCUT_ICON_SIZE,
-                                            ))
-                                            .uv(entry.uv)
-                                            .tint(icon_tint);
-                                            ui.add_sized(SHORTCUT_ICON_SIZE, image)
-                                                .on_hover_text(row.label);
-                                        } else {
-                                            ui.allocate_space(SHORTCUT_ICON_SIZE);
-                                        }
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(ui.available_width(), SHORTCUT_ROW_HEIGHT),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    if let Some((atlas, entry)) = atlas_uv {
+                                        let image = egui::Image::new((
+                                            atlas.texture.id(),
+                                            SHORTCUT_ICON_SIZE,
+                                        ))
+                                        .uv(entry.uv)
+                                        .tint(icon_tint);
+                                        ui.add_sized(SHORTCUT_ICON_SIZE, image)
+                                            .on_hover_text(row.label);
+                                    } else {
+                                        ui.allocate_space(SHORTCUT_ICON_SIZE);
+                                    }
 
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                let clear_resp = ui.add_visible(
-                                                    binding.is_some(),
-                                                    egui::Button::new("×").min_size(Vec2::new(
-                                                        SHORTCUT_CLEAR_BUTTON_WIDTH,
-                                                        theme::BUTTON_HEIGHT,
-                                                    )),
-                                                );
-                                                if clear_resp
-                                                    .on_hover_text("Clear shortcut")
-                                                    .clicked()
-                                                {
-                                                    clicked_clear = Some(row.source);
-                                                }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let clear_resp = ui.add_visible(
+                                                binding.is_some(),
+                                                egui::Button::new("×").min_size(Vec2::new(
+                                                    SHORTCUT_CLEAR_BUTTON_WIDTH,
+                                                    theme::BUTTON_HEIGHT,
+                                                )),
+                                            );
+                                            if clear_resp.on_hover_text("Clear shortcut").clicked()
+                                            {
+                                                clicked_clear = Some(row.source);
+                                            }
 
-                                                let button_text = if is_recording {
-                                                    egui::RichText::new("Press shortcut…")
-                                                } else if let Some(chord) = binding {
-                                                    egui::RichText::new(chord.to_canonical_string())
-                                                        .monospace()
-                                                } else {
-                                                    egui::RichText::new("Set shortcut")
-                                                        .color(tokens.text_muted)
-                                                };
-                                                let capture_btn = ui::widgets::with_selectable_style(
-                                                    ui,
-                                                    tokens,
-                                                    is_recording,
-                                                    |ui| {
-                                                        ui::widgets::with_accent_border(
-                                                            ui,
-                                                            tokens,
-                                                            is_recording,
-                                                            |ui| {
-                                                                ui.add(
-                                                                    egui::Button::new(button_text)
-                                                                        .min_size(Vec2::new(
-                                                                            SHORTCUT_CAPTURE_BUTTON_WIDTH,
-                                                                            theme::BUTTON_HEIGHT,
-                                                                        )),
-                                                                )
-                                                            },
-                                                        )
-                                                    },
-                                                );
-                                                if capture_btn.clicked() {
-                                                    clicked_record =
-                                                        Some((row.source, is_recording));
-                                                }
-
-                                                ui.with_layout(
-                                                    egui::Layout::left_to_right(
-                                                        egui::Align::Center,
-                                                    ),
-                                                    |ui| {
-                                                        ui.set_max_width(ui.available_width());
-                                                        ui.add_space(theme::SPACE_SM);
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                egui::RichText::new(palette::tooltip_source(row.source).as_ref())
-                                                                    .monospace()
-                                                                    .color(tokens.text_primary),
+                                            let button_text = if is_recording {
+                                                egui::RichText::new("Press shortcut…")
+                                            } else if let Some(chord) = binding {
+                                                egui::RichText::new(chord.to_canonical_string())
+                                                    .monospace()
+                                            } else {
+                                                egui::RichText::new("Set shortcut")
+                                                    .color(tokens.text_muted)
+                                            };
+                                            let capture_btn = ui::widgets::with_selectable_style(
+                                                ui,
+                                                tokens,
+                                                is_recording,
+                                                |ui| {
+                                                    ui::widgets::with_accent_border(
+                                                        ui,
+                                                        tokens,
+                                                        is_recording,
+                                                        |ui| {
+                                                            ui.add(
+                                                                egui::Button::new(button_text)
+                                                                    .min_size(Vec2::new(
+                                                                    SHORTCUT_CAPTURE_BUTTON_WIDTH,
+                                                                    theme::BUTTON_HEIGHT,
+                                                                )),
                                                             )
-                                                            .truncate(),
+                                                        },
+                                                    )
+                                                },
+                                            );
+                                            if capture_btn.clicked() {
+                                                clicked_record = Some((row.source, is_recording));
+                                            }
+
+                                            ui.with_layout(
+                                                egui::Layout::left_to_right(egui::Align::Center),
+                                                |ui| {
+                                                    ui.set_max_width(ui.available_width());
+                                                    ui.add_space(theme::SPACE_SM);
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(
+                                                                palette::tooltip_source(row.source)
+                                                                    .as_ref(),
+                                                            )
+                                                            .monospace()
+                                                            .color(tokens.text_primary),
                                                         )
-                                                        .on_hover_text(row.label);
-                                                    },
-                                                );
-                                            },
-                                        );
-                                    },
-                                );
-                            }
-                        });
-                });
+                                                        .truncate(),
+                                                    )
+                                                    .on_hover_text(row.label);
+                                                },
+                                            );
+                                        },
+                                    );
+                                },
+                            );
+                        }
+                    },
+                );
             });
 
         // Prevent scroll wheel events inside the right list from chaining to the outer Settings

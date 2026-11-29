@@ -38,9 +38,13 @@ impl App {
                     .load_texture("eqntide-logo", image, egui::TextureOptions::LINEAR)
             })
             .id();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+        ui::scroll::show_styled_scroll_area(
+            ui,
+            tokens,
+            egui::ScrollArea::vertical()
+                .id_salt("about-scroll")
+                .auto_shrink([false, false]),
+            |ui| {
                 ui::widgets::full_width_card(ui, tokens, |ui| {
                     const ABOUT_LOGO_SIZE: f32 = 72.0;
                     ui.horizontal(|ui| {
@@ -108,7 +112,8 @@ impl App {
                     ui.add_space(theme::SPACE_MD);
                     self.draw_about_updates(ui, tokens);
                 });
-            });
+            },
+        );
     }
 
     fn draw_about_updates(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {

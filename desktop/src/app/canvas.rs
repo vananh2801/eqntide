@@ -362,9 +362,7 @@ impl App {
     }
 
     fn configure_canvas_scroll_style(ui: &mut egui::Ui, pal: CanvasPalette) {
-        let scroll = &mut ui.spacing_mut().scroll;
-        scroll.bar_width = theme::EDITOR_SCROLLBAR_WIDTH;
-        scroll.bar_inner_margin = theme::CONTENT_SCROLLBAR_GAP;
+        theme::apply_scrollbar_spacing(ui.spacing_mut());
         pal.apply_scrollbar_colors(ui.visuals_mut());
     }
 

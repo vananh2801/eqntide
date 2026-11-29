@@ -501,11 +501,15 @@ impl App {
                         }
                     };
                     if candidates.len() > 8 {
-                        egui::ScrollArea::vertical()
-                            .id_salt("canvas-command-suggestions")
-                            .max_height(220.0)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| render_candidates(ui));
+                        crate::ui::scroll::show_styled_scroll_area(
+                            ui,
+                            tokens,
+                            egui::ScrollArea::vertical()
+                                .id_salt("canvas-command-suggestions")
+                                .max_height(220.0)
+                                .auto_shrink([false, true]),
+                            |ui| render_candidates(ui),
+                        );
                     } else {
                         render_candidates(ui);
                     }

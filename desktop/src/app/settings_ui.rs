@@ -68,9 +68,13 @@ impl App {
     pub(super) fn draw_settings_tab(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
         self.draw_back_to_editor_button(ui);
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+        ui::scroll::show_styled_scroll_area(
+            ui,
+            tokens,
+            egui::ScrollArea::vertical()
+                .id_salt("settings-scroll")
+                .auto_shrink([false, false]),
+            |ui| {
                 ui::widgets::full_width_card(ui, tokens, |ui| {
                     ui.label(egui::RichText::new("Appearance").strong());
                     ui.add_space(theme::SPACE_XS);
@@ -125,7 +129,8 @@ impl App {
                 });
                 ui.add_space(theme::SPACE_MD);
                 self.draw_keyboard_shortcuts_card(ui, tokens);
-            });
+            },
+        );
     }
 
     fn draw_app_background_card(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {

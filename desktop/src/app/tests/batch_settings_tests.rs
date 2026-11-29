@@ -721,7 +721,10 @@ fn batch_folder_collapse_releases_the_scrollbar_gutter() {
         run_ui_pass_frame(&ctx, &mut app, vec![]);
     }
     let expanded = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert_eq!(scroll_tracks(&expanded, track_color, 8.0).len(), 1);
+    assert_eq!(
+        scroll_tracks(&expanded, track_color, theme::EDITOR_SCROLLBAR_WIDTH).len(),
+        1
+    );
 
     app.batch_collapsed_dirs
         .insert(format!("root:{}", folder.display()));
@@ -729,14 +732,17 @@ fn batch_folder_collapse_releases_the_scrollbar_gutter() {
         run_ui_pass_frame(&ctx, &mut app, vec![]);
     }
     let collapsed = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(scroll_tracks(&collapsed, track_color, 8.0).is_empty());
+    assert!(scroll_tracks(&collapsed, track_color, theme::EDITOR_SCROLLBAR_WIDTH).is_empty());
 
     app.batch_selection_mode = batch::BatchSelectionMode::FlatList;
     for _ in 0..10 {
         run_ui_pass_frame(&ctx, &mut app, vec![]);
     }
     let flat = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert_eq!(scroll_tracks(&flat, track_color, 8.0).len(), 1);
+    assert_eq!(
+        scroll_tracks(&flat, track_color, theme::EDITOR_SCROLLBAR_WIDTH).len(),
+        1
+    );
 }
 
 #[test]

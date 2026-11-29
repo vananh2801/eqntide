@@ -1651,6 +1651,7 @@ fn multiline_latex_scrolls_within_bounds_without_canvas_overlap() {
 fn settings_and_about_scrollbars_keep_their_geometry_on_hover_and_drag() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let tokens = ThemeTokens::for_mode(theme == egui::Theme::Dark);
+        let scroll_colors = tokens.scrollbar_colors();
         for tab in [2, 3] {
             let ctx = egui::Context::default();
             ThemeTokens::apply_style(&ctx);
@@ -1663,14 +1664,15 @@ fn settings_and_about_scrollbars_keep_their_geometry_on_hover_and_drag() {
                 run_ui_pass_sized(&ctx, &mut app, size);
             }
             let idle = run_ui_pass_sized(&ctx, &mut app, size);
-            let track = scroll_tracks(&idle, tokens.extreme_bg, 8.0)
+            let track = scroll_tracks(&idle, scroll_colors.track, theme::EDITOR_SCROLLBAR_WIDTH)
                 .into_iter()
                 .max_by(|first, second| first.right().total_cmp(&second.right()))
                 .expect("outer scrollbar");
-            let handle = scroll_tracks(&idle, tokens.text_primary, 8.0)
-                .into_iter()
-                .find(|handle| track.contains_rect(*handle))
-                .expect("idle handle");
+            let handle =
+                scroll_tracks(&idle, scroll_colors.inactive, theme::EDITOR_SCROLLBAR_WIDTH)
+                    .into_iter()
+                    .find(|handle| track.contains_rect(*handle))
+                    .expect("idle handle");
             let center = handle.center();
             let hovered = run_ui_pass_sized_events(
                 &ctx,
@@ -1678,12 +1680,16 @@ fn settings_and_about_scrollbars_keep_their_geometry_on_hover_and_drag() {
                 size,
                 vec![egui::Event::PointerMoved(center)],
             );
-            let hovered_tracks = scroll_tracks(&hovered, tokens.extreme_bg, 8.0);
+            let hovered_tracks =
+                scroll_tracks(&hovered, scroll_colors.track, theme::EDITOR_SCROLLBAR_WIDTH);
             assert!(
                 hovered_tracks.contains(&track),
                 "{theme:?} tab {tab}: {track:?} -> {hovered_tracks:?}"
             );
-            assert!(scroll_tracks(&hovered, tokens.text_primary, 8.0).contains(&handle));
+            assert!(
+                scroll_tracks(&hovered, scroll_colors.hover, theme::EDITOR_SCROLLBAR_WIDTH)
+                    .contains(&handle)
+            );
 
             run_ui_pass_sized_events(
                 &ctx,
@@ -1702,12 +1708,99 @@ fn settings_and_about_scrollbars_keep_their_geometry_on_hover_and_drag() {
                 size,
                 vec![egui::Event::PointerMoved(center + Vec2::new(0.0, 20.0))],
             );
-            assert!(scroll_tracks(&dragged, tokens.extreme_bg, 8.0).contains(&track));
-            assert!(scroll_tracks(&dragged, tokens.text_primary, 8.0)
-                .iter()
-                .any(|moved| track.contains_rect(*moved) && moved.top() > handle.top()));
+            assert!(
+                scroll_tracks(&dragged, scroll_colors.track, theme::EDITOR_SCROLLBAR_WIDTH)
+                    .contains(&track)
+            );
+            assert!(scroll_tracks(
+                &dragged,
+                scroll_colors.active,
+                theme::EDITOR_SCROLLBAR_WIDTH
+            )
+            .iter()
+            .any(|moved| track.contains_rect(*moved) && moved.top() > handle.top()));
         }
     }
+}
+
+#[test]
+fn about_tab_hides_scrollbar_on_first_frame_after_visiting_settings_and_back() {
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    ctx.set_theme(egui::Theme::Dark);
+    let tokens = ThemeTokens::for_mode(true);
+    let scroll_colors = tokens.scrollbar_colors();
+    let mut app = super::helpers::app();
+    let size = Vec2::from(MIN_WINDOW_SIZE);
+    let mut time = 0.0_f64;
+
+    let mut run_frame = |app_state: &mut App, events: Vec<egui::Event>| {
+        time += 0.25;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |ui| app_state.draw_ui(ui),
+        );
+        out.textures_delta.clear();
+        out
+    };
+
+    let editor_out = run_frame(&mut app, vec![]);
+    let settings_btn = find_text_center(&editor_out, |text| text == "Settings");
+    let _ = run_frame(&mut app, click_events(settings_btn));
+    assert_eq!(app.tab, 2);
+
+    let mut settings_out = egui::FullOutput::default();
+    for _ in 0..4 {
+        settings_out = run_frame(&mut app, vec![]);
+    }
+    assert!(
+        !scroll_tracks(
+            &settings_out,
+            scroll_colors.track,
+            theme::EDITOR_SCROLLBAR_WIDTH
+        )
+        .is_empty(),
+        "expected overflowing Settings tab to display a scrollbar"
+    );
+
+    let back_btn = find_text_center(&settings_out, |text| text == "Back");
+    let _ = run_frame(&mut app, click_events(back_btn));
+    assert_eq!(app.tab, 0);
+    let editor_back_out = run_frame(&mut app, vec![]);
+
+    let about_btn = find_text_center(&editor_back_out, |text| text == "About");
+    let about_first_frame = run_frame(&mut app, click_events(about_btn));
+    assert_eq!(app.tab, 3);
+    let expected_title = format!("EqnTide {}", crate::version::app_version());
+    assert!(
+        about_first_frame.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(shape) if shape.galley.text() == expected_title)
+        }),
+        "expected About content to render on frame 1"
+    );
+    assert!(
+        scroll_tracks(
+            &about_first_frame,
+            scroll_colors.track,
+            theme::EDITOR_SCROLLBAR_WIDTH
+        )
+        .is_empty(),
+        "About tab should not render a scrollbar track on frame 1 after Settings -> Back"
+    );
+    assert!(
+        scroll_tracks(
+            &about_first_frame,
+            scroll_colors.inactive,
+            theme::EDITOR_SCROLLBAR_WIDTH
+        )
+        .is_empty(),
+        "About tab should not render a scrollbar handle on frame 1 after Settings -> Back"
+    );
 }
 
 #[test]

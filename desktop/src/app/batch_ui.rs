@@ -272,73 +272,89 @@ impl App {
             ui.set_min_size(Vec2::new(ui.available_width(), inner_h));
             ui.set_max_height(inner_h);
             ui.spacing_mut().item_spacing.y = 0.0;
-            let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+            let scroll = egui::ScrollArea::vertical()
+                .id_salt("batch-files-scroll")
+                .auto_shrink([false, false]);
             match self.batch_selection_mode {
                 batch::BatchSelectionMode::FlatList => {
-                    scroll.show_rows(ui, row_height, self.files.len(), |ui, row_range| {
-                        for idx in row_range {
-                            let display_str = self.files[idx].display_label();
-                            self.draw_batch_file_row(
-                                ui,
-                                tokens,
-                                idx,
-                                &display_str,
-                                0,
-                                TREE_INDENT,
-                                row_height,
-                                None,
-                            );
-                        }
-                    });
+                    ui::scroll::show_styled_scroll_rows(
+                        ui,
+                        tokens,
+                        scroll,
+                        row_height,
+                        self.files.len(),
+                        |ui, row_range| {
+                            for idx in row_range {
+                                let display_str = self.files[idx].display_label();
+                                self.draw_batch_file_row(
+                                    ui,
+                                    tokens,
+                                    idx,
+                                    &display_str,
+                                    0,
+                                    TREE_INDENT,
+                                    row_height,
+                                    None,
+                                );
+                            }
+                        },
+                    );
                 }
                 batch::BatchSelectionMode::FolderTree => {
                     let tree_rows = batch::build_tree_rows(&self.files, &self.batch_collapsed_dirs);
                     let guides = batch::compute_tree_guides(&tree_rows);
-                    scroll.show_rows(ui, row_height, tree_rows.len(), |ui, row_range| {
-                        for row_idx in row_range {
-                            let guide = Some(&guides[row_idx]);
-                            match &tree_rows[row_idx] {
-                                batch::TreeRow::Group {
-                                    key,
-                                    label,
-                                    hover_path,
-                                    depth,
-                                    collapsed,
-                                    descendant_indices,
-                                } => {
-                                    self.draw_batch_tree_group_row(
-                                        ui,
-                                        tokens,
+                    ui::scroll::show_styled_scroll_rows(
+                        ui,
+                        tokens,
+                        scroll,
+                        row_height,
+                        tree_rows.len(),
+                        |ui, row_range| {
+                            for row_idx in row_range {
+                                let guide = Some(&guides[row_idx]);
+                                match &tree_rows[row_idx] {
+                                    batch::TreeRow::Group {
                                         key,
                                         label,
-                                        hover_path.as_deref(),
-                                        *depth,
-                                        *collapsed,
+                                        hover_path,
+                                        depth,
+                                        collapsed,
                                         descendant_indices,
-                                        TREE_INDENT,
-                                        row_height,
-                                        guide,
-                                    );
-                                }
-                                batch::TreeRow::File {
-                                    item_index,
-                                    label,
-                                    depth,
-                                } => {
-                                    self.draw_batch_file_row(
-                                        ui,
-                                        tokens,
-                                        *item_index,
+                                    } => {
+                                        self.draw_batch_tree_group_row(
+                                            ui,
+                                            tokens,
+                                            key,
+                                            label,
+                                            hover_path.as_deref(),
+                                            *depth,
+                                            *collapsed,
+                                            descendant_indices,
+                                            TREE_INDENT,
+                                            row_height,
+                                            guide,
+                                        );
+                                    }
+                                    batch::TreeRow::File {
+                                        item_index,
                                         label,
-                                        *depth,
-                                        TREE_INDENT,
-                                        row_height,
-                                        guide,
-                                    );
+                                        depth,
+                                    } => {
+                                        self.draw_batch_file_row(
+                                            ui,
+                                            tokens,
+                                            *item_index,
+                                            label,
+                                            *depth,
+                                            TREE_INDENT,
+                                            row_height,
+                                            guide,
+                                        );
+                                    }
                                 }
                             }
-                        }
-                    });
+                        },
+                    );
                 }
             }
         });
