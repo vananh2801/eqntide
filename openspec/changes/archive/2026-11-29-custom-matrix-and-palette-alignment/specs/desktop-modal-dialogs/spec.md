@@ -1,0 +1,37 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Unified modal layout, uniform padding, and equal-height action buttons
+The **Finish current equation**, **Custom matrix**, and **Shortcut conflict** dialogs SHALL share uniform `20px` four-side frame inner padding, horizontally centered headings, consistent `30px` (`BUTTON_HEIGHT`) action buttons with `14px × 6px` internal button padding across primary and secondary actions, and balanced content spacing.
+
+#### Scenario: Finish current equation uses a centered heading without a redundant subtitle and equal-height buttons
+- **WHEN** **Finish current equation** opens while no batch conversion is running
+- **THEN** `"Finish current equation"` is centered horizontally inside a compact balanced modal frame (`>= 240px` inner width fitted cleanly to the button row) with uniform `20px` four-side padding, the descriptive subtitle `"Save your changes, discard them, or continue editing."` is omitted, and `Save`, `Discard`, and `Cancel` are horizontally centered and aligned vertically at the shared `30px` button height
+
+#### Scenario: Custom matrix uses a centered heading, spaced two-column grid, unified dropdown widths, and right-aligned actions
+- **WHEN** **Custom matrix** opens
+- **THEN** `"Custom matrix"` is centered horizontally inside a compact balanced modal frame (`>= 260px` inner width with uniform `20px` four-side padding), the label and control columns are separated by `32px` horizontal spacing with `Rows`, `Columns`, and the `156px`-wide `Delimiters` `ComboBox` (without an `Alignment` selector), and `Save` (primary) and `Cancel` are right-aligned at the shared `30px` button height
+
+#### Scenario: Shortcut conflict matches Custom matrix padding and button geometry
+- **WHEN** **Shortcut conflict** opens
+- **THEN** it renders centered inside a modal frame with uniform `20px` four-side padding, a centered heading, concise conflict details, and right-aligned `30px`-tall action buttons with `14px × 6px` button padding
+
+### Requirement: Initial primary-button focus and trapped keyboard navigation in modals
+When **Finish current equation**, **Custom matrix**, or **Shortcut conflict** opens, the desktop application SHALL focus the primary action button (`Save`, or `Stop batch` when a batch job is running; `Save` in **Custom matrix**; `Replace` or `Cancel` in **Shortcut conflict**), SHALL trap `Tab` / `Shift+Tab` within the modal's enabled controls, SHALL allow `ArrowLeft` / `ArrowRight` to move focus between horizontal modal action buttons, and SHALL activate the focused button on `Enter` or `Space`.
+
+#### Scenario: Finish current equation starts focused on Save and supports Tab, ArrowLeft/Right, and Enter
+- **WHEN** **Finish current equation** opens with `Save`, `Discard`, and `Cancel` enabled
+- **THEN** `Save` receives initial keyboard focus, `Tab` / `ArrowRight` and `Shift+Tab` / `ArrowLeft` cycle focus across `Save`, `Discard`, and `Cancel` without escaping behind the modal, and pressing `Enter` activates whichever button is currently focused
+
+#### Scenario: Finish current equation focuses Stop batch while a batch conversion is running
+- **WHEN** **Finish current equation** opens while `batch_running` is true and the equation action row is disabled
+- **THEN** `Stop batch` receives initial focus and `Tab` stays on `Stop batch` until the batch stops
+
+#### Scenario: Custom matrix starts focused on Insert matrix and preserves DragValue/ComboBox arrow behavior
+- **WHEN** **Custom matrix** opens
+- **THEN** `Save` receives initial focus so `Enter` inserts the configured matrix immediately and `ArrowLeft`/`ArrowRight` toggles between `Save` and `Cancel`, while `Tab`/`Shift+Tab` cycles across all enabled modal controls (`Rows`, `Columns`, `Delimiters`, `Save`, `Cancel`) and `ArrowLeft`/`ArrowRight` remain available to `DragValue` or an open `ComboBox` when those controls are active
+
+#### Scenario: Shortcut conflict traps Tab and Arrow navigation across its action buttons
+- **WHEN** **Shortcut conflict** opens
+- **THEN** its primary button receives initial focus, `Tab`/`Shift+Tab` and `ArrowLeft`/`ArrowRight` cycle across the modal's enabled buttons (`Swap` when present, `Replace` when present, `Cancel`), and `Enter`/`Space` activates the focused button

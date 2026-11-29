@@ -41,7 +41,7 @@ The **Finish current equation**, **Custom matrix**, and **Shortcut conflict** di
 
 #### Scenario: Custom matrix uses a centered heading, spaced two-column grid, unified dropdown widths, and right-aligned actions
 - **WHEN** **Custom matrix** opens
-- **THEN** `"Custom matrix"` is centered horizontally inside a compact balanced modal frame (`>= 260px` inner width with uniform `20px` four-side padding), the label and control columns are separated by `32px` horizontal spacing with `Alignment` and `Delimiters` `ComboBox` controls sharing a `156px` width, and `Save` (primary) and `Cancel` are right-aligned at the shared `30px` button height
+- **THEN** `"Custom matrix"` is centered horizontally inside a compact balanced modal frame (`>= 260px` inner width with uniform `20px` four-side padding), the label and control columns are separated by `32px` horizontal spacing with `Rows`, `Columns`, and the `156px`-wide `Delimiters` `ComboBox` (without an `Alignment` selector), and `Save` (primary) and `Cancel` are right-aligned at the shared `30px` button height
 
 #### Scenario: Shortcut conflict matches Custom matrix padding and button geometry
 - **WHEN** **Shortcut conflict** opens
@@ -79,7 +79,7 @@ When **Finish current equation**, **Custom matrix**, or **Shortcut conflict** op
 
 #### Scenario: Custom matrix starts focused on Insert matrix and preserves DragValue/ComboBox arrow behavior
 - **WHEN** **Custom matrix** opens
-- **THEN** `Save` receives initial focus so `Enter` inserts the configured matrix immediately and `ArrowLeft`/`ArrowRight` toggles between `Save` and `Cancel`, while `Tab`/`Shift+Tab` cycles across all enabled modal controls (`Rows`, `Columns`, `Alignment`, `Delimiters`, `Save`, `Cancel`) and `ArrowLeft`/`ArrowRight` remain available to `DragValue` or an open `ComboBox` when those controls are active
+- **THEN** `Save` receives initial focus so `Enter` inserts the configured matrix immediately and `ArrowLeft`/`ArrowRight` toggles between `Save` and `Cancel`, while `Tab`/`Shift+Tab` cycles across all enabled modal controls (`Rows`, `Columns`, `Delimiters`, `Save`, `Cancel`) and `ArrowLeft`/`ArrowRight` remain available to `DragValue` or an open `ComboBox` when those controls are active
 
 #### Scenario: Shortcut conflict traps Tab and Arrow navigation across its action buttons
 - **WHEN** **Shortcut conflict** opens

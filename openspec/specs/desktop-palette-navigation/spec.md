@@ -59,11 +59,11 @@ The desktop sidebar SHALL include a Recent category that records palette items i
 - **THEN** the Recent category restores the previously recorded valid palette items in most-recently-used order
 
 ### Requirement: Matrix controls in consolidated matrix category
-Selecting the consolidated category that contains matrix templates SHALL expose both the custom matrix dialog button (rendered with a Tabler `dots` icon, `"Custom"` label, and `"Custom matrix"` tooltip/accessibility label) and the contextual matrix row and column adjustment controls inside a trailing tool block at the end of the `MatricesAndBoxes` palette.
+Selecting the consolidated category that contains matrix templates SHALL expose both the custom matrix dialog button (rendered as a plain `"Custom"` text button without a `dots` icon, with `"Custom matrix"` tooltip/accessibility label) and the contextual matrix row and column adjustment controls inside a trailing tool block at the end of the `MatricesAndBoxes` palette.
 
 #### Scenario: Consolidated matrix category preserves matrix tools
 - **WHEN** the user selects the category containing matrix templates
-- **THEN** the trailing matrix tool block at the end of the `MatricesAndBoxes` palette includes the `104x40` `Custom` button displaying the Tabler `dots` icon (with `"Custom matrix"` hover tooltip and accessibility label) above a `2×2` grid of `50x28` `+ row`, `− row`, `+ col`, and `− col` controls, without placing a separate matrix action bar above the equation canvas
+- **THEN** the trailing matrix tool block at the end of the `MatricesAndBoxes` palette includes the `104x32` text-only `Custom` button (without a `dots` icon, with `"Custom matrix"` hover tooltip and accessibility label) above a `2×2` grid of `50x32` `+ row`, `− row`, `+ col`, and `− col` controls aligned row-for-row with the `46x32` palette tiles, without placing a separate matrix action bar above the equation canvas
 
 ### Requirement: Mouse-wheel horizontal scrolling on palette
 The top 3-row palette SHALL translate vertical mouse-wheel input into horizontal scrolling whenever the pointer hovers over the palette and the category's items overflow the visible palette width.
@@ -95,7 +95,7 @@ Every `ENTRIES` item defined in `src/catalog/mod.rs` SHALL have a corresponding 
 - **THEN** it verifies a 1-to-1 match between all catalog `ENTRIES` IDs/sources, committed `assets/icons/sources/palette/*.svg` files, and the pre-rasterized sprite atlas and UV manifest under `assets/icons/generated/palette-atlas/`
 
 ### Requirement: Three-row palette layout in column order
-The palette SHALL reserve the same height for three rows regardless of item count, category, or horizontal overflow. In structured categories, it SHALL organize items into semantic subgroups, fill each subgroup's columns from top to bottom before starting the next column to its right, begin each new subgroup (and any explicit intra-subgroup column run) at the top row of a fresh column leaving unused bottom slots empty, and separate adjacent subgroups with wider horizontal spacing than intra-subgroup columns without vertical divider lines. In `Recent`, items SHALL fill columns continuously without subgroup breaks, and `MatricesAndBoxes` SHALL place a trailing matrix tool block following the last catalog subgroup with a larger `Custom` button on top and the `2×2` `+ row` / `− row` / `+ col` / `− col` controls below it inside the three-row height.
+The palette SHALL reserve the same height for three rows regardless of item count, category, or horizontal overflow. In structured categories, it SHALL organize items into semantic subgroups, fill each subgroup's columns from top to bottom before starting the next column to its right, begin each new subgroup (and any explicit intra-subgroup column run) at the top row of a fresh column leaving unused bottom slots empty, and separate adjacent subgroups with wider horizontal spacing than intra-subgroup columns without vertical divider lines. In `Recent`, items SHALL fill columns continuously without subgroup breaks, and `MatricesAndBoxes` SHALL place a trailing matrix tool block following the last catalog subgroup with the `Custom` button on top and the `2×2` `+ row` / `− row` / `+ col` / `− col` controls below it at equal row heights inside the three-row height.
 
 #### Scenario: Items keep their row and column when the window resizes
 - **WHEN** the window is resized while the active category's ordered item list stays the same
@@ -107,7 +107,7 @@ The palette SHALL reserve the same height for three rows regardless of item coun
 
 #### Scenario: Matrix tool block starts a new column after the last catalog subgroup
 - **WHEN** the user selects `MatricesAndBoxes`
-- **THEN** the trailing matrix tool block sits after the last `Boxes` subgroup separated by the inter-subgroup gap, with `Custom` (`Custom matrix`) as a larger top button (`40px` tall) above a `2×2` grid of `+ row`, `− row`, `+ col`, and `− col` controls (`28px` tall each) fitting cleanly within the three-row palette height
+- **THEN** the trailing matrix tool block sits after the last `Boxes` subgroup separated by the inter-subgroup gap, with `Custom` (`Custom matrix`) on row 0 (`32px` tall) above a `2×2` grid of `+ row`, `− row` on row 1 (`32px` tall) and `+ col`, `− col` on row 2 (`32px` tall), matching the `32px` height and vertical row positions of all other palette tiles
 
 #### Scenario: Recent starts with the most recently inserted item
 - **WHEN** the user opens a populated `Recent` category
