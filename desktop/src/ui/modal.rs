@@ -39,6 +39,42 @@ pub(crate) fn button_row(
     });
 }
 
+/// Renders a horizontally centered modal action button row sized to fit `labels` within `max_width`.
+pub(crate) fn centered_button_row(
+    ui: &mut egui::Ui,
+    labels: &[&str],
+    max_width: f32,
+    add_buttons: impl FnOnce(&mut egui::Ui),
+) {
+    let button_font = egui::TextStyle::Button.resolve(ui.style());
+    let button_spacing = ui.spacing().item_spacing.x;
+    let gaps = labels.len().saturating_sub(1) as f32 * button_spacing;
+    let labels_width: f32 = labels
+        .iter()
+        .map(|label| {
+            ui.fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap(
+                        (*label).to_owned(),
+                        button_font.clone(),
+                        egui::Color32::PLACEHOLDER,
+                    )
+                    .size()
+                    .x
+            }) + MODAL_BUTTON_PADDING.x * 2.0
+        })
+        .sum();
+    let row_width = (labels_width + gaps).min(max_width);
+    ui.vertical_centered(|ui| {
+        button_row(
+            ui,
+            row_width,
+            egui::Layout::left_to_right(egui::Align::Center),
+            add_buttons,
+        );
+    });
+}
+
 /// Reads the temporary [`ModalFocusState`] stored for `modal_id`, if any.
 pub(crate) fn read_focus_state(ctx: &egui::Context, modal_id: egui::Id) -> Option<ModalFocusState> {
     ctx.data(|data| data.get_temp::<ModalFocusState>(modal_id))

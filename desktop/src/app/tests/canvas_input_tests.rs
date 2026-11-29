@@ -1110,7 +1110,7 @@ fn custom_matrix_dialog_cancels_without_changes_and_inserts_one_transaction() {
         }
         assert!(
             fence_app.matrix_dialog.is_some(),
-            "dialog should remain open before clicking Insert matrix"
+            "dialog should remain open before clicking Save"
         );
         fence_app.insert_custom_matrix(&MatrixDialog {
             rows: 4,
@@ -2732,8 +2732,8 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
         let matrix_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let heading_center = find_text_center(&matrix_out, |text| text == "Custom matrix");
         let cancel_center = find_text_center(&matrix_out, |text| text == "Cancel");
-        let insert_center = find_text_center(&matrix_out, |text| text == "Insert matrix");
-        assert!(insert_center.x < cancel_center.x);
+        let save_center = find_text_center(&matrix_out, |text| text == "Save");
+        assert!(save_center.x < cancel_center.x);
         fn find_matrix_modal_rect(
             shape: &egui::Shape,
             heading: Pos2,
@@ -2769,7 +2769,7 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
                     MIN_WINDOW_SIZE[0],
                 )
             })
-            .unwrap_or_else(|| panic!("Custom matrix modal rect missing: heading={heading_center:?}, insert={insert_center:?}, cancel={cancel_center:?}"));
+            .unwrap_or_else(|| panic!("Custom matrix modal rect missing: heading={heading_center:?}, save={save_center:?}, cancel={cancel_center:?}"));
         assert!(
             (heading_center.x - matrix_rect.center().x).abs() < 4.0,
             "expected centered Custom matrix heading near {}, got {} (rect={matrix_rect:?})",
@@ -2791,21 +2791,21 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
                 _ => None,
             }
         }
-        let insert_rect = matrix_out
+        let save_rect = matrix_out
             .shapes
             .iter()
-            .find_map(|clipped| find_matrix_button_rect(&clipped.shape, insert_center))
-            .expect("Insert matrix button rect");
+            .find_map(|clipped| find_matrix_button_rect(&clipped.shape, save_center))
+            .expect("Save button rect");
         let cancel_rect = matrix_out
             .shapes
             .iter()
             .find_map(|clipped| find_matrix_button_rect(&clipped.shape, cancel_center))
             .expect("Cancel button rect");
         assert_eq!(
-            (insert_rect.height(), cancel_rect.height()),
+            (save_rect.height(), cancel_rect.height()),
             (theme::BUTTON_HEIGHT, theme::BUTTON_HEIGHT)
         );
-        assert_eq!(insert_rect.min.y, cancel_rect.min.y);
+        assert_eq!(save_rect.min.y, cancel_rect.min.y);
         assert!(
             matrix_rect.width() >= 270.0 && matrix_rect.width() < 330.0,
             "expected balanced Custom matrix modal width (270..330px), got {}",
@@ -2853,16 +2853,14 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
             "clicking outside Custom matrix backdrop must do nothing"
         );
 
-        let insert_id = ctx
-            .memory(|mem| mem.focused())
-            .expect("Insert matrix initial focus");
+        let save_id = ctx.memory(|mem| mem.focused()).expect("Save initial focus");
         let _ = run_ui_pass_frame(
             &ctx,
             &mut app,
             vec![matrix_modal_key_event(egui::Key::ArrowRight, false)],
         );
         let cancel_id = ctx.memory(|mem| mem.focused()).expect("Cancel focus");
-        assert_ne!(cancel_id, insert_id);
+        assert_ne!(cancel_id, save_id);
 
         let _ = run_ui_pass_frame(
             &ctx,
@@ -2905,7 +2903,7 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
 
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-        // Tab from Insert matrix -> Cancel -> Rows
+        // Tab from Save -> Cancel -> Rows
         let _ = run_ui_pass_frame(
             &ctx,
             &mut app,
@@ -2925,7 +2923,7 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
         );
         assert_eq!(app.matrix_dialog.as_ref().unwrap().rows, 3);
 
-        // ArrowLeft moves from Cancel to Insert matrix, Enter inserts 3x2.
+        // ArrowLeft moves from Cancel to Save, Enter inserts 3x2.
         let _ = run_ui_pass_frame(
             &ctx,
             &mut app,

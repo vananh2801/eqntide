@@ -788,8 +788,8 @@ fn finish_equation_modal_centers_over_backdrop_and_ignores_outside_clicks() {
     let window_center = Pos2::new(window_size.x / 2.0, window_size.y / 2.0);
     let heading_center = find_text_center(&out, |text| text == "Finish current equation");
     let save_center = find_text_center(&out, |text| text == "Save");
-    let discard_center = find_text_center(&out, |text| text == "Discard / cancel session");
-    let continue_center = find_text_center(&out, |text| text == "Continue editing");
+    let discard_center = find_text_center(&out, |text| text == "Discard");
+    let cancel_center = find_text_center(&out, |text| text == "Cancel");
     fn find_button_rect(shape: &egui::Shape, point: Pos2) -> Option<Rect> {
         match shape {
             egui::Shape::Rect(rect_shape)
@@ -815,27 +815,29 @@ fn finish_equation_modal_centers_over_backdrop_and_ignores_outside_clicks() {
         .iter()
         .find_map(|clipped| find_button_rect(&clipped.shape, discard_center))
         .expect("Discard button rect");
-    let continue_rect = out
+    let cancel_rect = out
         .shapes
         .iter()
-        .find_map(|clipped| find_button_rect(&clipped.shape, continue_center))
-        .expect("Continue button rect");
+        .find_map(|clipped| find_button_rect(&clipped.shape, cancel_center))
+        .expect("Cancel button rect");
     assert_eq!(
         (
             save_rect.height(),
             discard_rect.height(),
-            continue_rect.height()
+            cancel_rect.height()
         ),
         (
             theme::BUTTON_HEIGHT,
             theme::BUTTON_HEIGHT,
             theme::BUTTON_HEIGHT
         ),
-        "save={save_rect:?}, discard={discard_rect:?}, continue={continue_rect:?}"
+        "save={save_rect:?}, discard={discard_rect:?}, cancel={cancel_rect:?}"
     );
     assert_eq!(save_rect.min.y, discard_rect.min.y);
     assert_eq!(save_rect.max.y, discard_rect.max.y);
-    assert_eq!(continue_rect.min.y, discard_rect.min.y);
+    assert_eq!(cancel_rect.min.y, discard_rect.min.y);
+    assert!(save_rect.right() < discard_rect.left());
+    assert!(discard_rect.right() < cancel_rect.left());
     fn find_modal_rect(
         shape: &egui::Shape,
         heading: Pos2,
@@ -864,14 +866,14 @@ fn finish_equation_modal_centers_over_backdrop_and_ignores_outside_clicks() {
         .shapes
         .iter()
         .find_map(|clipped| {
-            find_modal_rect(
-                &clipped.shape,
-                heading_center,
-                continue_center,
-                window_size.x,
-            )
+            find_modal_rect(&clipped.shape, heading_center, cancel_center, window_size.x)
         })
         .expect("centered Finish current equation modal rect");
+    assert!(
+        modal_rect.width() >= 250.0 && modal_rect.width() <= 325.0,
+        "expected fitted Finish modal width (250..=325px), got {}",
+        modal_rect.width()
+    );
     assert!(
         (modal_rect.center().x - window_center.x).abs() < 4.0
             && (modal_rect.center().y - window_center.y).abs() < 4.0,
@@ -883,6 +885,12 @@ fn finish_equation_modal_centers_over_backdrop_and_ignores_outside_clicks() {
         "expected centered heading near modal center {}, got {}",
         modal_rect.center().x,
         heading_center.x
+    );
+    let left_gap = save_rect.left() - modal_rect.left();
+    let right_gap = modal_rect.right() - cancel_rect.right();
+    assert!(
+        (left_gap - right_gap).abs() <= 2.0,
+        "expected centered [Save] [Discard] [Cancel] row inside modal: left_gap={left_gap}, right_gap={right_gap}"
     );
     assert!(
         !out.shapes.iter().any(|clipped| matches!(
@@ -980,24 +988,24 @@ fn finish_equation_modal_keyboard_navigation_and_enter_activation() {
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let save_id = ctx.memory(|mem| mem.focused()).expect("Save initial focus");
 
-        // Tab: Save -> Discard -> Continue -> Save (wrapped)
+        // Tab: Save -> Discard -> Cancel -> Save (wrapped)
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![modal_key_event(egui::Key::Tab, false)]);
         let discard_id = ctx.memory(|mem| mem.focused()).expect("Discard focus");
         assert_ne!(discard_id, save_id);
 
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![modal_key_event(egui::Key::Tab, false)]);
-        let continue_id = ctx.memory(|mem| mem.focused()).expect("Continue focus");
-        assert_ne!(continue_id, save_id);
-        assert_ne!(continue_id, discard_id);
+        let cancel_id = ctx.memory(|mem| mem.focused()).expect("Cancel focus");
+        assert_ne!(cancel_id, save_id);
+        assert_ne!(cancel_id, discard_id);
 
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![modal_key_event(egui::Key::Tab, false)]);
         assert_eq!(ctx.memory(|mem| mem.focused()), Some(save_id));
 
-        // Shift+Tab: Save -> Continue
+        // Shift+Tab: Save -> Cancel
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![modal_key_event(egui::Key::Tab, true)]);
-        assert_eq!(ctx.memory(|mem| mem.focused()), Some(continue_id));
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(cancel_id));
 
-        // ArrowLeft / ArrowRight: Continue -> Discard -> Save -> Discard -> Continue
+        // ArrowLeft / ArrowRight: Cancel -> Discard -> Save -> Discard -> Cancel
         let _ = run_ui_pass_frame(
             &ctx,
             &mut app,
@@ -1021,9 +1029,9 @@ fn finish_equation_modal_keyboard_navigation_and_enter_activation() {
             &mut app,
             vec![modal_key_event(egui::Key::ArrowRight, false)],
         );
-        assert_eq!(ctx.memory(|mem| mem.focused()), Some(continue_id));
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(cancel_id));
 
-        // Enter on Continue editing dismisses the modal cleanly.
+        // Enter on Cancel dismisses the modal cleanly.
         let _ = run_ui_pass_frame(
             &ctx,
             &mut app,

@@ -12,6 +12,7 @@ use std::sync::atomic::Ordering;
 const MATRIX_MIN_INNER_WIDTH: f32 = 260.0;
 const MATRIX_COMBO_WIDTH: f32 = 156.0;
 const CONFLICT_MIN_INNER_WIDTH: f32 = 340.0;
+const FINISH_MIN_INNER_WIDTH: f32 = 240.0;
 
 impl App {
     /// Inserts a custom matrix template into the editor and marks the canvas dirty.
@@ -153,8 +154,7 @@ impl App {
                         cancel_id = cancel_resp.id;
                         cancel = cancel_resp.clicked();
 
-                        let insert_resp =
-                            widgets::primary_button(ui, tokens, true, "Insert matrix");
+                        let insert_resp = widgets::primary_button(ui, tokens, true, "Save");
                         insert_id = insert_resp.id;
                         insert = insert_resp.clicked();
                     },
@@ -373,6 +373,8 @@ impl App {
             self.active_accent_seed(),
         );
         let frame = modal::modal_frame(&ctx.style_of(ctx.theme()));
+        let default_outer_width =
+            FINISH_MIN_INNER_WIDTH + f32::from(modal::MODAL_INNER_MARGIN) * 2.0;
         let mut action = None;
         let mut tab_ids = Vec::new();
         let mut button_ids = Vec::new();
@@ -380,8 +382,12 @@ impl App {
 
         let response = egui::Modal::new(modal_id)
             .frame(frame)
-            .area(egui::Modal::default_area(modal_id).default_width(240.0))
+            .area(egui::Modal::default_area(modal_id).default_width(default_outer_width))
             .show(ctx, |ui| {
+                ui.set_min_width(FINISH_MIN_INNER_WIDTH);
+                if self.batch_running {
+                    ui.set_max_width(320.0);
+                }
                 ui.vertical_centered(|ui| {
                     ui.heading("Finish current equation");
                 });
@@ -404,15 +410,14 @@ impl App {
                 ui.add_space(theme::SPACE_LG);
                 let actions_enabled = !self.busy && !self.batch_running;
                 ui.add_enabled_ui(actions_enabled, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().button_padding = modal::MODAL_BUTTON_PADDING;
+                    modal::centered_button_row(ui, &["Save", "Discard", "Cancel"], 320.0, |ui| {
                         let save_resp = widgets::primary_button(ui, tokens, true, "Save");
-                        let discard_resp = widgets::standard_button(ui, "Discard / cancel session");
-                        let continue_resp = widgets::standard_button(ui, "Continue editing");
+                        let discard_resp = widgets::standard_button(ui, "Discard");
+                        let cancel_resp = widgets::standard_button(ui, "Cancel");
 
                         if actions_enabled {
-                            tab_ids.extend([save_resp.id, discard_resp.id, continue_resp.id]);
-                            button_ids.extend([save_resp.id, discard_resp.id, continue_resp.id]);
+                            tab_ids.extend([save_resp.id, discard_resp.id, cancel_resp.id]);
+                            button_ids.extend([save_resp.id, discard_resp.id, cancel_resp.id]);
                             default_id.get_or_insert(save_resp.id);
                         }
 
@@ -420,8 +425,8 @@ impl App {
                             action = Some(FinishAction::Save);
                         } else if discard_resp.clicked() {
                             action = Some(FinishAction::Discard);
-                        } else if continue_resp.clicked() {
-                            action = Some(FinishAction::Continue);
+                        } else if cancel_resp.clicked() {
+                            action = Some(FinishAction::Cancel);
                         }
                     });
                 });
@@ -430,7 +435,7 @@ impl App {
         match action {
             Some(FinishAction::Save) => self.finish_session(true),
             Some(FinishAction::Discard) => self.finish_session(false),
-            Some(FinishAction::Continue) => {
+            Some(FinishAction::Cancel) => {
                 self.pending = None;
                 self.pending_focus_restore = Some(self.active_editor_focus);
             }
@@ -462,5 +467,5 @@ enum ConflictAction {
 enum FinishAction {
     Save,
     Discard,
-    Continue,
+    Cancel,
 }
