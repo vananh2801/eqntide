@@ -347,7 +347,11 @@ impl App {
                                 .desired_width(f32::INFINITY)
                                 .min_size(Vec2::new(width, box_height))
                                 .font(egui::FontId::monospace(self.latex_font_pt))
-                                .text_color(pal.ink),
+                                .text_color(pal.ink)
+                                .hint_text(
+                                    egui::RichText::new("Type LaTeX here…")
+                                        .font(egui::FontId::monospace(self.latex_font_pt)),
+                                ),
                         )
                     })
                     .inner

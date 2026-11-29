@@ -1,7 +1,10 @@
 //! Three-row symbol and template palette with horizontal navigation.
 
 use super::{App, MatrixDialog, PALETTE_BUTTON_SIZE, PALETTE_GAP, PALETTE_ROWS};
-use crate::{palette, theme, ui::icons::UI_ICON_SIZE};
+use crate::{
+    palette, theme,
+    ui::{self, icons::UI_ICON_SIZE},
+};
 use eframe::egui::{self, Color32, Rect, Vec2};
 
 const PALETTE_COLUMN_STRIDE: f32 = PALETTE_BUTTON_SIZE.x + PALETTE_GAP;
@@ -52,6 +55,7 @@ impl App {
         style.always_scroll_the_only_direction = true;
         style.spacing.scroll.kinetic.rubber_band = false;
         style.spacing.scroll.kinetic.decay_time = 0.0;
+        style.spacing.scroll.fade.strength = 0.0;
 
         let salt = ("palette", &self.category);
         let scroll_id = grid_ui.make_persistent_id(egui::IdSalt::new(salt));
@@ -95,6 +99,23 @@ impl App {
                     self.draw_matrix_tools(ui, origin, matrix_tools, icon_color);
                 }
             });
+        if max_offset > 0.0 {
+            let tokens = self.theme_tokens(ui);
+            let fade_color = tokens.panel_bg;
+            let arrow_color = tokens
+                .icon_tint(false, ui.is_enabled())
+                .gamma_multiply(0.75);
+            let active_offset = output.state.clamped_offset().x.clamp(0.0, max_offset);
+            ui::widgets::paint_horizontal_overflow_fades(
+                &mut grid_ui,
+                scroll_id,
+                viewport,
+                fade_color,
+                arrow_color,
+                active_offset,
+                max_offset,
+            );
+        }
         if initial_offset != offset || output.state.clamped_offset().x != offset {
             ui.ctx().request_repaint();
         }

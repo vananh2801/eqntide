@@ -5,7 +5,10 @@ use super::{
     scroll,
 };
 use crate::theme::{self, ThemeTokens};
-use eframe::egui::{self, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
+
+const HORIZONTAL_OVERFLOW_STRIP_WIDTH: f32 = 12.0;
+const HORIZONTAL_OVERFLOW_FADE_WIDTH: f32 = 14.0;
 use std::{ops::RangeInclusive, sync::Arc};
 
 /// Styles and enables a primary action widget using the supplied [`ThemeTokens`].
@@ -467,4 +470,117 @@ pub(crate) fn progress_bar(
             .with_clip_rect(rect)
             .galley(text_pos, galley, tokens.text_primary);
     }
+}
+
+/// Paints solid chevron strips and adjacent fade gradients on clipped horizontal scroll edges,
+/// blocking pointer hover and clicks on the opaque chevron strips over covered widgets underneath.
+pub(crate) fn paint_horizontal_overflow_fades(
+    ui: &mut egui::Ui,
+    id_base: egui::Id,
+    viewport: Rect,
+    fade_color: Color32,
+    arrow_color: Color32,
+    offset: f32,
+    max_offset: f32,
+) {
+    let half_width = viewport.width() * 0.5;
+    let strip_width = HORIZONTAL_OVERFLOW_STRIP_WIDTH.min(half_width);
+    let fade_width = HORIZONTAL_OVERFLOW_FADE_WIDTH.min((half_width - strip_width).max(0.0));
+    if strip_width <= 0.0 {
+        return;
+    }
+    let painter = ui.painter().with_clip_rect(viewport);
+    let center_y = viewport.center().y;
+    let left_strip = (offset > 0.5).then(|| {
+        let solid_rect = Rect::from_min_max(
+            viewport.min,
+            Pos2::new(viewport.left() + strip_width, viewport.bottom()),
+        );
+        painter.rect_filled(solid_rect, 0.0, fade_color);
+        if fade_width > 0.0 {
+            let fade_rect = Rect::from_min_max(
+                Pos2::new(solid_rect.right(), viewport.top()),
+                Pos2::new(solid_rect.right() + fade_width, viewport.bottom()),
+            );
+            paint_horizontal_fade_quad(&painter, fade_rect, fade_color, Color32::TRANSPARENT);
+        }
+        paint_overflow_chevron(
+            &painter,
+            Pos2::new(solid_rect.center().x, center_y),
+            false,
+            arrow_color,
+        );
+        solid_rect
+    });
+    let right_strip = (offset < max_offset - 0.5).then(|| {
+        let solid_rect = Rect::from_min_max(
+            Pos2::new(viewport.right() - strip_width, viewport.top()),
+            viewport.max,
+        );
+        painter.rect_filled(solid_rect, 0.0, fade_color);
+        if fade_width > 0.0 {
+            let fade_rect = Rect::from_min_max(
+                Pos2::new(solid_rect.left() - fade_width, viewport.top()),
+                Pos2::new(solid_rect.left(), viewport.bottom()),
+            );
+            paint_horizontal_fade_quad(&painter, fade_rect, Color32::TRANSPARENT, fade_color);
+        }
+        paint_overflow_chevron(
+            &painter,
+            Pos2::new(solid_rect.center().x, center_y),
+            true,
+            arrow_color,
+        );
+        solid_rect
+    });
+    if let Some(left_rect) = left_strip {
+        ui.interact(
+            left_rect,
+            id_base.with("left-overflow-strip"),
+            egui::Sense::click(),
+        );
+    }
+    if let Some(right_rect) = right_strip {
+        ui.interact(
+            right_rect,
+            id_base.with("right-overflow-strip"),
+            egui::Sense::click(),
+        );
+    }
+}
+
+fn paint_overflow_chevron(
+    painter: &egui::Painter,
+    center: Pos2,
+    point_right: bool,
+    color: Color32,
+) {
+    let dir = if point_right { 1.0 } else { -1.0 };
+    let tip_x = center.x + dir * 2.25;
+    let tail_x = center.x - dir * 2.25;
+    let half_height = 4.5;
+    painter.add(egui::Shape::line(
+        vec![
+            Pos2::new(tail_x, center.y - half_height),
+            Pos2::new(tip_x, center.y),
+            Pos2::new(tail_x, center.y + half_height),
+        ],
+        egui::Stroke::new(1.5, color),
+    ));
+}
+
+fn paint_horizontal_fade_quad(
+    painter: &egui::Painter,
+    rect: Rect,
+    left_color: Color32,
+    right_color: Color32,
+) {
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), left_color);
+    mesh.colored_vertex(rect.right_top(), right_color);
+    mesh.colored_vertex(rect.right_bottom(), right_color);
+    mesh.colored_vertex(rect.left_bottom(), left_color);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(mesh));
 }

@@ -752,3 +752,338 @@ fn hover_tooltips_match_canonical_latex_exported_on_click() {
     );
     assert!(has_rendered_text(&hover_out, r"\bot"));
 }
+
+#[test]
+fn palette_overflow_fades_appear_only_on_clipped_edges() {
+    fn palette_fade_meshes(
+        output: &egui::FullOutput,
+    ) -> Vec<(f32, f32, egui::Color32, egui::Color32)> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh)
+                    if mesh.texture_id == egui::TextureId::default()
+                        && mesh.vertices.len() == 4
+                        && (mesh.vertices[0].color == egui::Color32::TRANSPARENT
+                            || mesh.vertices[1].color == egui::Color32::TRANSPARENT)
+                        && mesh.vertices[0].color != mesh.vertices[1].color =>
+                {
+                    Some((
+                        mesh.vertices[0].pos.x,
+                        mesh.vertices[1].pos.x,
+                        mesh.vertices[0].color,
+                        mesh.vertices[1].color,
+                    ))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn palette_fade_chevrons(output: &egui::FullOutput) -> Vec<(f32, f32, egui::Color32)> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Path(path)
+                    if path.points.len() == 3
+                        && !path.closed
+                        && (path.stroke.width - 1.5).abs() <= 0.05 =>
+                {
+                    match path.stroke.color {
+                        egui::epaint::ColorMode::Solid(color) => {
+                            Some((path.points[0].x, path.points[1].x, color))
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    let ctx = egui::Context::default();
+    let mut app = super::helpers::app();
+
+    // Fitting category renders no edge fades or overflow chevrons.
+    app.category = "Fractions".into();
+    let fitting = frame(&ctx, &mut app, 1400.0, vec![]);
+    assert!(palette_fade_meshes(&fitting).is_empty());
+    assert!(palette_fade_chevrons(&fitting).is_empty());
+
+    fn solid_edge_strips(output: &egui::FullOutput, fill: egui::Color32) -> Vec<(f32, f32)> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect_shape)
+                    if rect_shape.brush.is_none()
+                        && rect_shape.fill == fill
+                        && rect_shape.stroke == egui::Stroke::NONE
+                        && (rect_shape.rect.width() - 12.0).abs() <= 0.5
+                        && rect_shape.rect.height() >= 80.0 =>
+                {
+                    Some((rect_shape.rect.left(), rect_shape.rect.right()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    // Overflowing category at offset 0 renders only the right fade + solid backing strip + right chevron.
+    app.category = "MatricesAndBoxes".into();
+    let width = 240.0;
+    let at_start = frame(&ctx, &mut app, width, vec![]);
+    let start_fades = palette_fade_meshes(&at_start);
+    assert_eq!(start_fades.len(), 1);
+    assert_eq!(start_fades[0].0, width - 26.0);
+    assert_eq!(start_fades[0].1, width - 12.0);
+    assert_eq!(start_fades[0].2, egui::Color32::TRANSPARENT);
+    assert_ne!(start_fades[0].3, egui::Color32::TRANSPARENT);
+    let fade_color = start_fades[0].3;
+    assert_eq!(
+        solid_edge_strips(&at_start, fade_color),
+        vec![(width - 12.0, width)]
+    );
+    let start_chevrons = palette_fade_chevrons(&at_start);
+    assert_eq!(start_chevrons.len(), 1);
+    assert!(start_chevrons[0].1 > start_chevrons[0].0);
+    assert!(start_chevrons[0].0 >= width - 12.0 && start_chevrons[0].1 <= width);
+    assert!(start_chevrons[0].2.a() < 255);
+
+    // Mid-scroll renders both left and right solid strips, fades, and directional chevrons inside viewport.
+    let items = palette::items_for_ui_group(&app.category, &[]);
+    let start_pos = tile(&at_start, &app, items[6].2).0.center();
+    let moved_pos = start_pos - Vec2::new(28.0, 0.0);
+    let _ = frame(
+        &ctx,
+        &mut app,
+        width,
+        vec![egui::Event::PointerMoved(start_pos), press(start_pos, true)],
+    );
+    let mid = frame(
+        &ctx,
+        &mut app,
+        width,
+        vec![
+            egui::Event::PointerMoved(moved_pos),
+            press(moved_pos, false),
+        ],
+    );
+    assert_eq!(
+        solid_edge_strips(&mid, fade_color),
+        vec![(0.0, 12.0), (width - 12.0, width)]
+    );
+    let mid_fades = palette_fade_meshes(&mid);
+    assert_eq!(mid_fades.len(), 2);
+    assert_eq!((mid_fades[0].0, mid_fades[0].1), (12.0, 26.0));
+    assert_ne!(mid_fades[0].2, egui::Color32::TRANSPARENT);
+    assert_eq!(mid_fades[0].3, egui::Color32::TRANSPARENT);
+    assert_eq!(
+        (mid_fades[1].0, mid_fades[1].1),
+        (width - 26.0, width - 12.0)
+    );
+    assert_eq!(mid_fades[1].2, egui::Color32::TRANSPARENT);
+    assert_ne!(mid_fades[1].3, egui::Color32::TRANSPARENT);
+    let mid_chevrons = palette_fade_chevrons(&mid);
+    assert_eq!(mid_chevrons.len(), 2);
+    assert!(mid_chevrons[0].1 < mid_chevrons[0].0);
+    assert!(mid_chevrons[0].1 >= 0.0 && mid_chevrons[0].0 <= 12.0);
+    assert!(mid_chevrons[1].1 > mid_chevrons[1].0);
+    assert!(mid_chevrons[1].0 >= width - 12.0 && mid_chevrons[1].1 <= width);
+
+    // At the end of scroll, only the left solid strip, fade, and left-pointing chevron remain.
+    let at_end = scroll_to_palette_end(&ctx, &mut app, width);
+    assert_eq!(solid_edge_strips(&at_end, fade_color), vec![(0.0, 12.0)]);
+    let end_fades = palette_fade_meshes(&at_end);
+    assert_eq!(end_fades.len(), 1);
+    assert_eq!((end_fades[0].0, end_fades[0].1), (12.0, 26.0));
+    assert_ne!(end_fades[0].2, egui::Color32::TRANSPARENT);
+    assert_eq!(end_fades[0].3, egui::Color32::TRANSPARENT);
+    let end_chevrons = palette_fade_chevrons(&at_end);
+    assert_eq!(end_chevrons.len(), 1);
+    assert!(end_chevrons[0].1 < end_chevrons[0].0);
+    assert!(end_chevrons[0].1 >= 0.0 && end_chevrons[0].0 <= 12.0);
+
+    // Inside the real app shell, both the solid arrow strip and fade stay strictly inside the tile viewport (not in outer padding).
+    let shell_ctx = egui::Context::default();
+    theme::ThemeTokens::apply_style(&shell_ctx);
+    let mut shell_app = super::helpers::app();
+    shell_app.category = "MatricesAndBoxes".into();
+    let mut shell_out = shell_ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(620.0, 560.0),
+            )),
+            ..Default::default()
+        },
+        |ui| shell_app.draw_shell(ui),
+    );
+    shell_out.textures_delta.clear();
+    let viewport_right = 620.0 - theme::SPACE_LG;
+    let shell_fades: Vec<_> = shell_out
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Mesh(mesh)
+                if mesh.texture_id == egui::TextureId::default()
+                    && mesh.vertices.len() == 4
+                    && mesh.vertices[0].pos.y < PALETTE_HEIGHT
+                    && (mesh.vertices[0].color == egui::Color32::TRANSPARENT
+                        || mesh.vertices[1].color == egui::Color32::TRANSPARENT)
+                    && mesh.vertices[0].color != mesh.vertices[1].color =>
+            {
+                Some((mesh.vertices[0].pos.x, mesh.vertices[1].pos.x))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        shell_fades,
+        vec![(viewport_right - 26.0, viewport_right - 12.0)]
+    );
+    let shell_chevrons: Vec<_> = shell_out
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Path(path)
+                if path.points.len() == 3
+                    && !path.closed
+                    && path.points[0].y < PALETTE_HEIGHT
+                    && (path.stroke.width - 1.5).abs() <= 0.05 =>
+            {
+                Some((path.points[0].x, path.points[1].x))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shell_chevrons.len(), 1);
+    assert!(
+        shell_chevrons[0].0 >= viewport_right - 12.0 && shell_chevrons[0].1 <= viewport_right,
+        "chevron should stay inside tile viewport right strip ({}..{viewport_right}), got {:?}",
+        viewport_right - 12.0,
+        shell_chevrons[0]
+    );
+}
+
+#[test]
+fn palette_solid_overflow_strips_block_hover_tooltips_and_clicks_underneath() {
+    let ctx = egui::Context::default();
+    theme::ThemeTokens::apply_style(&ctx);
+    ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    let mut app = super::helpers::app();
+    app.category = "LogicSetsSymbols".into();
+    let width = 240.0;
+
+    // Scroll mid-way so both the left and right 12px solid strips sit directly over underlying tiles.
+    let at_start = frame(&ctx, &mut app, width, vec![]);
+    let items = palette::items_for_ui_group(&app.category, &[]);
+    let probe_pos = tile(&at_start, &app, items[6].2).0.center();
+    let _ = frame(
+        &ctx,
+        &mut app,
+        width,
+        vec![egui::Event::PointerMoved(probe_pos), press(probe_pos, true)],
+    );
+    let mid = frame(
+        &ctx,
+        &mut app,
+        width,
+        vec![
+            egui::Event::PointerMoved(probe_pos - Vec2::new(28.0, 0.0)),
+            press(probe_pos - Vec2::new(28.0, 0.0), false),
+        ],
+    );
+    let first_col_y = tile(&mid, &app, items[0].2).0.center().y;
+
+    // Hovering and clicking inside the right 12px solid strip must not show a tile tooltip, pointing hand, or click.
+    let right_strip_pt = egui::Pos2::new(width - 6.0, first_col_y);
+    let _ = frame(
+        &ctx,
+        &mut app,
+        width,
+        vec![egui::Event::PointerMoved(right_strip_pt)],
+    );
+    let hover_right = frame(
+        &ctx,
+        &mut app,
+        width,
+        vec![egui::Event::PointerMoved(right_strip_pt)],
+    );
+    assert_ne!(
+        hover_right.platform_output.cursor_icon,
+        egui::CursorIcon::PointingHand
+    );
+    let _ = frame(&ctx, &mut app, width, click_events(right_strip_pt));
+    assert!(app.latex.is_empty());
+
+    // Hovering and clicking inside the left 12px solid strip blocks the clipped first column underneath (`items[0]`).
+    let left_strip_pt = egui::Pos2::new(6.0, first_col_y);
+    let _ = frame(
+        &ctx,
+        &mut app,
+        width,
+        vec![egui::Event::PointerMoved(left_strip_pt)],
+    );
+    let hover_left = frame(
+        &ctx,
+        &mut app,
+        width,
+        vec![egui::Event::PointerMoved(left_strip_pt)],
+    );
+    assert_ne!(
+        hover_left.platform_output.cursor_icon,
+        egui::CursorIcon::PointingHand
+    );
+    assert!(!super::helpers::has_rendered_text(&hover_left, items[0].1));
+    assert!(!super::helpers::has_rendered_text(&hover_left, items[0].2));
+    let _ = frame(&ctx, &mut app, width, click_events(left_strip_pt));
+    assert!(app.latex.is_empty());
+
+    // Mouse-wheel scrolling while hovered inside the 12px strip still scrolls the palette.
+    let before_wheel = tile(&hover_left, &app, items[6].2).0.left();
+    let _ = frame(
+        &ctx,
+        &mut app,
+        width,
+        vec![
+            egui::Event::PointerMoved(left_strip_pt),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: Vec2::new(0.0, -1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let after_wheel_settled = frame(&ctx, &mut app, width, vec![]);
+    let after_wheel_x = tile(&after_wheel_settled, &app, items[6].2).0.left();
+    assert!(after_wheel_x < before_wheel);
+
+    // Drag-scrolling initiated inside the 12px strip still scrolls the palette.
+    let _ = frame(
+        &ctx,
+        &mut app,
+        width,
+        vec![
+            egui::Event::PointerMoved(left_strip_pt),
+            press(left_strip_pt, true),
+        ],
+    );
+    let after_drag = frame(
+        &ctx,
+        &mut app,
+        width,
+        vec![
+            egui::Event::PointerMoved(left_strip_pt + Vec2::new(20.0, 0.0)),
+            press(left_strip_pt + Vec2::new(20.0, 0.0), false),
+        ],
+    );
+    assert!(tile(&after_drag, &app, items[6].2).0.left() > after_wheel_x);
+}

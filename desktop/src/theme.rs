@@ -308,7 +308,7 @@ impl ThemeTokens {
                     ..egui::style::ScrollStyle::solid()
                 };
                 style.interaction.show_tooltips_only_when_still = false;
-                style.interaction.tooltip_delay = 0.5;
+                style.interaction.tooltip_delay = 0.2;
 
                 let visuals = &mut style.visuals;
                 visuals.dark_mode = tokens.dark_mode;
@@ -858,6 +858,7 @@ mod tests {
                 Some(&egui::FontId::proportional(UI_FONT_SIZE))
             );
             assert_eq!(style.drag_value_text_style, egui::TextStyle::Button);
+            assert_eq!(style.interaction.tooltip_delay, 0.2);
             assert!(!style.spacing.scroll.floating);
             assert_eq!(style.spacing.scroll.bar_width, SCROLLBAR_WIDTH);
             assert!(style.spacing.scroll.foreground_color);

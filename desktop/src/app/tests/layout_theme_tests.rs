@@ -1495,6 +1495,46 @@ fn multiline_latex_scrolls_within_bounds_without_canvas_overlap() {
     assert!(canvas_single.bottom() + CONTENT_PADDING as f32 <= latex_single.top() + 1.0);
     assert!((canvas_single.left() - latex_single.left()).abs() <= 1.0);
     assert!((canvas_single.right() - latex_single.right()).abs() <= 1.0);
+    // Empty LaTeX box renders muted "Type LaTeX here…" hint in monospace matching latex_font_pt.
+    assert!(app.latex.is_empty());
+    let (hint_pos, hint_color, hint_font) = out
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text_shape) if text_shape.galley.text() == "Type LaTeX here…" => {
+                let col = text_shape
+                    .override_text_color
+                    .filter(|color| *color != Color32::PLACEHOLDER)
+                    .or_else(|| {
+                        text_shape
+                            .galley
+                            .job
+                            .sections
+                            .first()
+                            .map(|section| section.format.color)
+                            .filter(|color| *color != Color32::PLACEHOLDER)
+                    })
+                    .unwrap_or(text_shape.fallback_color);
+                let font = text_shape
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map(|section| section.format.font_id.clone())
+                    .expect("hint font section");
+                Some((text_shape.pos, col, font))
+            }
+            _ => None,
+        })
+        .expect("Type LaTeX here… hint shape");
+    assert_eq!(
+        hint_color,
+        ctx.style_of(ctx.theme()).visuals.weak_text_color()
+    );
+    assert_eq!(hint_font, egui::FontId::monospace(app.latex_font_pt));
+    assert!(hint_color.a() < 255);
+    assert!(latex_single.contains(hint_pos));
+
     // No scrollbar handle/track appears inside the empty LaTeX box.
     assert!(!out.shapes.iter().any(|clipped| matches!(&clipped.shape,
         egui::Shape::Rect(rect_shape) if latex_single.contains_rect(rect_shape.rect) && rect_shape.fill == pal.scroll_track)));
@@ -1529,6 +1569,7 @@ fn multiline_latex_scrolls_within_bounds_without_canvas_overlap() {
     assert_eq!(latex_multi, latex_single);
     assert!(canvas_multi.bottom() + CONTENT_PADDING as f32 <= latex_multi.top() + 1.0);
 
+    assert!(!has_rendered_text(&out, "Type LaTeX here…"));
     let save_center = find_text_center(&out, |text| text == "Save MathML");
     assert!(latex_multi.bottom() < save_center.y);
 
@@ -3333,6 +3374,27 @@ fn latex_box_ctrl_wheel_scales_font_size_independently_across_bounds() {
         })
         .expect("command popup prefix");
     assert_eq!(popup_font, egui::FontId::monospace(theme::UI_FONT_SIZE));
+
+    // Empty hint text also follows latex_font_pt monospace scaling on Ctrl+Wheel.
+    app.command_input = None;
+    app.latex.clear();
+    let empty_hint_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let empty_hint_font = empty_hint_out
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text_shape) if text_shape.galley.text() == "Type LaTeX here…" => {
+                text_shape
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map(|section| section.format.font_id.clone())
+            }
+            _ => None,
+        })
+        .expect("empty hint text shape");
+    assert_eq!(empty_hint_font, egui::FontId::monospace(32.0));
 }
 
 #[test]
