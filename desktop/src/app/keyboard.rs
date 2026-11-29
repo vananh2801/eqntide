@@ -227,6 +227,7 @@ impl App {
                         } else {
                             (input.selected + count - 1) % count
                         };
+                        input.needs_scroll = true;
                         self.clear_command_error();
                     }
                 }
@@ -372,6 +373,7 @@ impl App {
                             } else {
                                 (input.selected + count - 1) % count
                             };
+                            input.needs_scroll = true;
                             self.clear_command_error();
                         }
                     }
@@ -465,6 +467,7 @@ impl App {
                     popup_edited = text_resp.changed();
                     if popup_edited {
                         input.selected = 0;
+                        input.needs_scroll = true;
                     }
                     if let Some(state) = egui::TextEdit::load_state(ui.ctx(), cmd_id) {
                         if let Some(range) = state.cursor.char_range() {
@@ -473,6 +476,7 @@ impl App {
                     }
 
                     let selected = input.selected;
+                    let scroll_to_selected = std::mem::take(&mut input.needs_scroll);
                     let is_prefix = input.is_command_prefix();
                     let candidates = if is_prefix {
                         commands::suggestions(&input.name)
@@ -492,7 +496,7 @@ impl App {
                                 is_selected,
                                 |ui| ui.selectable_label(is_selected, item_text),
                             );
-                            if is_selected {
+                            if is_selected && scroll_to_selected {
                                 resp.scroll_to_me(None);
                             }
                             if resp.clicked() {

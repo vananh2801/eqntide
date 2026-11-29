@@ -21,14 +21,17 @@ pub struct Input {
     pub cursor: usize,
     pub needs_focus: bool,
     pub sync_cursor: bool,
+    /// Requests a one-shot scroll so the highlighted suggestion is visible.
+    pub needs_scroll: bool,
 }
 
 impl Input {
-    /// Opens a fresh command buffer with initial focus and cursor sync requested.
+    /// Opens a fresh command buffer with initial focus, cursor sync, and scroll reset requested.
     pub fn opened() -> Self {
         Self {
             needs_focus: true,
             sync_cursor: true,
+            needs_scroll: true,
             ..Self::default()
         }
     }
@@ -51,6 +54,7 @@ impl Input {
         self.cursor += 1;
         self.selected = 0;
         self.sync_cursor = true;
+        self.needs_scroll = true;
     }
 
     /// Deletes the character before the cursor. Returns `false` when the buffer
@@ -67,6 +71,7 @@ impl Input {
             self.cursor -= 1;
             self.selected = 0;
             self.sync_cursor = true;
+            self.needs_scroll = true;
         }
         true
     }
@@ -80,6 +85,7 @@ impl Input {
             self.name.replace_range(start..end, "");
             self.selected = 0;
             self.sync_cursor = true;
+            self.needs_scroll = true;
         }
     }
 
@@ -124,6 +130,7 @@ impl Input {
         self.cursor = self.char_len();
         self.selected = 0;
         self.sync_cursor = true;
+        self.needs_scroll = true;
     }
 
     /// Returns `true` when the buffer contains only ASCII letters (a pure control-word prefix).
@@ -577,6 +584,7 @@ mod tests {
     fn input_cursor_edits_and_navigates_utf8_safely() {
         let mut input = Input::opened();
         assert!(input.needs_focus);
+        assert!(input.needs_scroll);
         assert!(!input.backspace());
 
         for ch in "text{à}".chars() {
@@ -614,6 +622,52 @@ mod tests {
         assert_eq!(input.name, "mathbb");
         assert_eq!(input.cursor, 6);
         assert!(input.sync_cursor);
+        assert!(input.needs_scroll);
+    }
+
+    #[test]
+    fn input_scroll_flag_tracks_open_and_edits_but_not_cursor_moves() {
+        let mut input = Input::opened();
+        assert!(input.needs_scroll);
+        input.needs_scroll = false;
+
+        input.insert_char('a');
+        assert!(input.needs_scroll);
+        input.needs_scroll = false;
+
+        input.insert_char('b');
+        assert!(input.needs_scroll);
+        input.needs_scroll = false;
+
+        input.move_left();
+        assert!(!input.needs_scroll);
+        input.move_right();
+        assert!(!input.needs_scroll);
+        input.move_home();
+        assert!(!input.needs_scroll);
+        input.move_end();
+        assert!(!input.needs_scroll);
+
+        // No-op backspace at cursor 0 or delete at end leaves needs_scroll false.
+        input.move_home();
+        assert!(input.backspace());
+        assert!(!input.needs_scroll);
+        input.move_end();
+        input.delete();
+        assert!(!input.needs_scroll);
+
+        // Removing a character sets needs_scroll.
+        assert!(input.backspace());
+        assert!(input.needs_scroll);
+        input.needs_scroll = false;
+
+        input.move_home();
+        input.delete();
+        assert!(input.needs_scroll);
+        input.needs_scroll = false;
+
+        input.set_name_end("left");
+        assert!(input.needs_scroll);
     }
 
     #[test]

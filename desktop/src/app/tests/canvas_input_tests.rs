@@ -3142,3 +3142,259 @@ fn left_command_completion_suggests_all_fences_and_places_caret_inside_slot() {
     );
     out.textures_delta.clear();
 }
+
+fn step_popup_frame(
+    ctx: &egui::Context,
+    app: &mut App,
+    time: &mut f64,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    *time += 1.0 / 60.0;
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
+            time: Some(*time),
+            predicted_dt: 1.0 / 60.0,
+            events,
+            ..Default::default()
+        },
+        |ui| app.draw_ui(ui),
+    );
+    output.textures_delta.clear();
+    output
+}
+
+fn settle_popup_frames(
+    ctx: &egui::Context,
+    app: &mut App,
+    time: &mut f64,
+    frames: usize,
+) -> egui::FullOutput {
+    let mut out = step_popup_frame(ctx, app, time, vec![]);
+    for _ in 1..frames {
+        out = step_popup_frame(ctx, app, time, vec![]);
+    }
+    out
+}
+
+fn suggestion_visible_y(output: &egui::FullOutput, needle: &str) -> Option<f32> {
+    output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text_shape) if text_shape.galley.text().contains(needle) => {
+                let rect = clipped.shape.visual_bounding_rect();
+                if rect.bottom() > clipped.clip_rect.top() + 1.0
+                    && rect.top() < clipped.clip_rect.bottom() - 1.0
+                {
+                    Some(rect.center().y)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        })
+}
+
+fn wheel_suggestion_list(
+    ctx: &egui::Context,
+    app: &mut App,
+    time: &mut f64,
+    list_pos: Pos2,
+    delta_y: f32,
+) -> egui::FullOutput {
+    let mut out = step_popup_frame(
+        ctx,
+        app,
+        time,
+        vec![
+            egui::Event::PointerMoved(list_pos),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(0.0, delta_y),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    for _ in 0..25 {
+        out = step_popup_frame(ctx, app, time, vec![egui::Event::PointerMoved(list_pos)]);
+    }
+    out
+}
+
+fn key_press_event(key: egui::Key) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+#[test]
+fn command_popup_preserves_manual_wheel_scroll_and_auto_scrolls_only_on_open_edit_or_arrows() {
+    use egui::Key;
+
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = super::helpers::app();
+    let mut time = 0.0;
+
+    // Initial frames focus the Equation Canvas.
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![]);
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\left".into())],
+    );
+    let open_out = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    assert!(
+        suggestion_visible_y(&open_out, "Parentheses").is_some(),
+        "initial popup should show the first suggestion"
+    );
+
+    let list_pos = find_text_center(&open_out, |text| text.contains("Square brackets"));
+    let scrolled_out = wheel_suggestion_list(&ctx, &mut app, &mut time, list_pos, -2000.0);
+    assert!(
+        suggestion_visible_y(&scrolled_out, "Parentheses").is_none(),
+        "wheel-scrolling down should move the first suggestion out of the viewport"
+    );
+    let last_label = commands::suggestions("left")
+        .last()
+        .expect("non-empty left suggestions")
+        .label;
+    let scrolled_last_y = suggestion_visible_y(&scrolled_out, last_label)
+        .expect("expected bottom suggestion to be visible after wheeling down");
+
+    // Idle frames must NOT snap the scrollbar back to the focused row.
+    let idle_out = settle_popup_frames(&ctx, &mut app, &mut time, 15);
+    assert!(
+        suggestion_visible_y(&idle_out, "Parentheses").is_none(),
+        "idle frames after wheel scroll must not snap back to focused row"
+    );
+    let idle_last_y = suggestion_visible_y(&idle_out, last_label)
+        .expect("bottom suggestion should remain visible after idle frames");
+    assert!(
+        (idle_last_y - scrolled_last_y).abs() < 1.0,
+        "scroll offset should stay unchanged after wheeling ({scrolled_last_y} vs {idle_last_y})"
+    );
+
+    // Non-editing cursor motion inside the textbox keeps the manual scroll offset.
+    for nav_key in [Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End] {
+        let nav_out = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(nav_key)]);
+        assert!(
+            suggestion_visible_y(&nav_out, "Parentheses").is_none(),
+            "cursor key {nav_key:?} must not auto-scroll back to focused row"
+        );
+        let nav_last_y = suggestion_visible_y(&nav_out, last_label)
+            .expect("bottom suggestion should stay visible after cursor navigation");
+        assert!(
+            (nav_last_y - scrolled_last_y).abs() < 1.0,
+            "cursor key {nav_key:?} should preserve scroll offset ({scrolled_last_y} vs {nav_last_y})"
+        );
+    }
+
+    // Pressing ArrowDown scrolls the newly focused suggestion back into view.
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![key_press_event(Key::ArrowDown)],
+    );
+    let after_down = settle_popup_frames(&ctx, &mut app, &mut time, 25);
+    assert!(
+        suggestion_visible_y(&after_down, "Square brackets").is_some(),
+        "ArrowDown should scroll the newly highlighted suggestion into view"
+    );
+
+    // Wheel down again, then press ArrowUp to return to row 0 and verify it scrolls back into view.
+    let scrolled_again = wheel_suggestion_list(&ctx, &mut app, &mut time, list_pos, -2000.0);
+    assert!(suggestion_visible_y(&scrolled_again, "Parentheses").is_none());
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![key_press_event(Key::ArrowUp)],
+    );
+    let after_up = settle_popup_frames(&ctx, &mut app, &mut time, 25);
+    assert!(
+        suggestion_visible_y(&after_up, "Parentheses").is_some(),
+        "ArrowUp should scroll the newly highlighted suggestion into view"
+    );
+
+    // Wheel down again, then edit textbox content (`(` then Backspace) and verify auto-scroll.
+    let scrolled_before_edit = wheel_suggestion_list(&ctx, &mut app, &mut time, list_pos, -2000.0);
+    assert!(suggestion_visible_y(&scrolled_before_edit, "Parentheses").is_none());
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text("(".into())],
+    );
+    let after_type = settle_popup_frames(&ctx, &mut app, &mut time, 25);
+    assert!(
+        suggestion_visible_y(&after_type, "Parentheses").is_some(),
+        "typing into popup textbox should scroll back to focused row"
+    );
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![key_press_event(Key::Backspace)],
+    );
+    let after_backspace = settle_popup_frames(&ctx, &mut app, &mut time, 25);
+    assert!(
+        suggestion_visible_y(&after_backspace, "Parentheses").is_some(),
+        "backspace in popup textbox should keep focused row visible"
+    );
+
+    // Wheel down, press Tab to complete selected suggestion, and verify auto-scroll.
+    let scrolled_before_tab = wheel_suggestion_list(&ctx, &mut app, &mut time, list_pos, -2000.0);
+    assert!(suggestion_visible_y(&scrolled_before_tab, "Parentheses").is_none());
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Tab)]);
+    let after_tab = settle_popup_frames(&ctx, &mut app, &mut time, 25);
+    assert!(
+        suggestion_visible_y(&after_tab, "Parentheses").is_some(),
+        "Tab completion should scroll back to focused row"
+    );
+
+    // Wheel down, close popup with Esc, reopen with `\left`, and verify stale scroll offset resets.
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    assert!(app.command_input.is_none());
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\left".into())],
+    );
+    let _ = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    let scrolled_before_esc = wheel_suggestion_list(&ctx, &mut app, &mut time, list_pos, -2000.0);
+    assert!(suggestion_visible_y(&scrolled_before_esc, "Parentheses").is_none());
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    assert!(app.command_input.is_none());
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\left".into())],
+    );
+    let reopened_out = settle_popup_frames(&ctx, &mut app, &mut time, 25);
+    assert!(
+        suggestion_visible_y(&reopened_out, "Parentheses").is_some(),
+        "reopening the command popup should reset scroll to the initial selection"
+    );
+}
