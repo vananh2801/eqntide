@@ -356,14 +356,21 @@ fn subgroup_column_breaks_align_five_item_families_and_two_item_pairs() {
 
     app.category = "AccentsAndBars".into();
     let bars_out = frame(&ctx, &mut app, 2400.0, vec![]);
+    let undertilde_tile = tile(&bars_out, &app, r"\undertilde{#?}").0.center();
     let check_tile = tile(&bars_out, &app, r"\check{#?}").0.center();
+    let mathring_tile = tile(&bars_out, &app, r"\mathring{#?}").0.center();
     let over_left_harpoon = tile(&bars_out, &app, r"\overleftharpoon{#?}").0.center();
     let under_left_harpoon = tile(&bars_out, &app, r"\underleftharpoon{#?}").0.center();
     let over_right_harpoon = tile(&bars_out, &app, r"\overrightharpoon{#?}").0.center();
     let under_right_harpoon = tile(&bars_out, &app, r"\underrightharpoon{#?}").0.center();
     let prime = tile(&bars_out, &app, "{#?}'").0.center();
+    assert_eq!(check_tile - undertilde_tile, Vec2::new(0.0, row_stride));
     assert_eq!(
-        over_left_harpoon - check_tile,
+        mathring_tile - undertilde_tile,
+        Vec2::new(column_stride, 0.0)
+    );
+    assert_eq!(
+        over_left_harpoon - mathring_tile,
         Vec2::new(subgroup_stride, 0.0)
     );
     assert_eq!(
@@ -620,4 +627,128 @@ fn scroll_to_palette_end(ctx: &egui::Context, app: &mut App, width: f32) -> egui
         let _ = frame(ctx, app, width, vec![]);
     }
     frame(ctx, app, width, vec![])
+}
+
+#[test]
+fn hover_tooltips_match_canonical_latex_exported_on_click() {
+    fn strip_ws(value: &str) -> String {
+        value.chars().filter(|ch| !ch.is_whitespace()).collect()
+    }
+
+    fn has_rendered_text(output: &egui::FullOutput, needle: &str) -> bool {
+        output.shapes.iter().any(|clipped| match &clipped.shape {
+            egui::Shape::Text(text_shape) => text_shape.galley.text().contains(needle),
+            _ => false,
+        })
+    }
+
+    let cases = [
+        (
+            "MatricesAndBoxes",
+            r"\begin{pmatrix} #? & #? \\ #? & #? \end{pmatrix}",
+            r"\left( \begin{matrix} #? & #? \\ #? & #? \end{matrix} \right)",
+        ),
+        (
+            "MatricesAndBoxes",
+            r"\begin{Vmatrix} #? & #? \\ #? & #? \end{Vmatrix}",
+            r"\left\Vert \begin{matrix} #? & #? \\ #? & #? \end{matrix} \right\Vert",
+        ),
+        (
+            "Fences",
+            r"\begin{cases} #? & #? \\ #? & #? \end{cases}",
+            r"\left\{ \begin{aligned} #? & #? \\ #? & #? \end{aligned}\right.",
+        ),
+        (
+            "Fences",
+            r"\left\{ \begin{array}{l} #? \\ #? \end{array} \right.",
+            r"\left\{ \begin{aligned} #? \\ #? \end{aligned}\right.",
+        ),
+        (
+            "Fences",
+            r"\left[ \begin{array}{l} #? \\ #? \end{array} \right.",
+            r"\left[ \begin{aligned} #? \\ #? \end{aligned}\right.",
+        ),
+        (
+            "Fences",
+            r"\left\langle #? \middle| #? \right\rangle",
+            r"\left\langle #? | #? \right\rangle",
+        ),
+        ("AccentsAndBars", r"\widehat{#?}", r"\widehat{#?}"),
+        (
+            "AccentsAndBars",
+            r"\overrightarrow{#?}",
+            r"\overrightarrow{#?}",
+        ),
+        (
+            "AccentsAndBars",
+            r"\overbrace{#?}^{#?}",
+            r"\overset{#?}{\overbrace{#?}}",
+        ),
+        ("LogicSetsSymbols", r"\degree", r"^\circ"),
+        ("LogicSetsSymbols", r"\prime", "'"),
+        (
+            "Functions",
+            r"\lim_{#? \to #?}",
+            r"\lim_{#? \rightarrow #?}",
+        ),
+        (
+            "SumsAndBigOps",
+            r"\sum\limits_{#?}^{#?} #?",
+            r"\sum_{#?}^{#?} #?",
+        ),
+    ];
+
+    for (category, source, expected_tooltip) in cases {
+        let ctx = egui::Context::default();
+        theme::ThemeTokens::apply_style(&ctx);
+        ctx.all_styles_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.interaction.show_tooltips_only_when_still = false;
+        });
+        let mut app = super::helpers::app();
+        app.category = category.into();
+        let width = 4200.0;
+        let out = frame(&ctx, &mut app, width, vec![]);
+        let pos = tile(&out, &app, source).0.center();
+        let _ = frame(&ctx, &mut app, width, vec![egui::Event::PointerMoved(pos)]);
+        let hover_out = frame(&ctx, &mut app, width, vec![egui::Event::PointerMoved(pos)]);
+        assert!(
+            has_rendered_text(&hover_out, expected_tooltip),
+            "hover tooltip for {source} did not show `{expected_tooltip}`"
+        );
+
+        let _ = frame(&ctx, &mut app, width, click_events(pos));
+        assert_eq!(
+            strip_ws(&app.latex),
+            strip_ws(&expected_tooltip.replace("#?", "")),
+            "clicked {source} exported `{}` vs tooltip `{expected_tooltip}`",
+            app.latex
+        );
+    }
+
+    // Logic contradiction tile explicitly retains `\bot` as its tooltip.
+    let ctx = egui::Context::default();
+    theme::ThemeTokens::apply_style(&ctx);
+    ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    let mut app = super::helpers::app();
+    app.category = "LogicSetsSymbols".into();
+    let width = 4200.0;
+    let out = frame(&ctx, &mut app, width, vec![]);
+    let bot_pos = tile(&out, &app, r"\bot").0.center();
+    let _ = frame(
+        &ctx,
+        &mut app,
+        width,
+        vec![egui::Event::PointerMoved(bot_pos)],
+    );
+    let hover_out = frame(
+        &ctx,
+        &mut app,
+        width,
+        vec![egui::Event::PointerMoved(bot_pos)],
+    );
+    assert!(has_rendered_text(&hover_out, r"\bot"));
 }

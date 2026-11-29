@@ -182,7 +182,7 @@ impl App {
                 } else {
                     ui.label(label);
                 }
-                ui.weak(source);
+                ui.weak(palette::tooltip_source(source).as_ref());
             })
             .clicked()
     }

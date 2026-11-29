@@ -4,7 +4,7 @@
   "icon_width": 40,
   "icon_height": 26,
   "scale": 2,
-  "atlas_sha256": "691e1a46bb1911d0676448ac6210d90fc6c9b555aa7b6dcb77a67b2763da2863",
+  "atlas_sha256": "1ba61ab28927645ba771e69db2b05e683533cba7ed6f4dbb8697a81739671d77",
   "entries": [
     {
       "id": "symbol-leq",
@@ -3670,28 +3670,10 @@
       "svg_sha256": "1ef68147194e454c423ffb338bc4d2e6ff186203bfcd665228e890a207b7bce8"
     },
     {
-      "id": "Embellishments-hat",
-      "source": "\\hat{#?}",
-      "x": 1934,
-      "y": 898,
-      "w": 80,
-      "h": 52,
-      "svg_sha256": "b1b779b30b74b0ddb28b3bbb7b7558f937500a950a1509a288a5cd8a548652ca"
-    },
-    {
-      "id": "Embellishments-tilde",
-      "source": "\\tilde{#?}",
-      "x": 2,
-      "y": 954,
-      "w": 80,
-      "h": 52,
-      "svg_sha256": "45c127db638717cc165f1126f7516e2e337a08def72deecd59b308c9659791d6"
-    },
-    {
       "id": "Embellishments-check",
       "source": "\\check{#?}",
-      "x": 86,
-      "y": 954,
+      "x": 1934,
+      "y": 898,
       "w": 80,
       "h": 52,
       "svg_sha256": "baa13d004a6f8ecb810ba06c29e60912f8e97f398d5bc4016fca13b66911de55"
@@ -3699,7 +3681,7 @@
     {
       "id": "Embellishments-breve",
       "source": "\\breve{#?}",
-      "x": 170,
+      "x": 2,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3708,7 +3690,7 @@
     {
       "id": "Embellishments-mathring",
       "source": "\\mathring{#?}",
-      "x": 254,
+      "x": 86,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3717,7 +3699,7 @@
     {
       "id": "Embellishments-underdot",
       "source": "\\underdot{#?}",
-      "x": 338,
+      "x": 170,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3726,7 +3708,7 @@
     {
       "id": "Embellishments-underddot",
       "source": "\\underddot{#?}",
-      "x": 422,
+      "x": 254,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3735,7 +3717,7 @@
     {
       "id": "Embellishments-undertilde",
       "source": "\\undertilde{#?}",
-      "x": 506,
+      "x": 338,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3744,7 +3726,7 @@
     {
       "id": "Embellishments-overleftharpoon",
       "source": "\\overleftharpoon{#?}",
-      "x": 590,
+      "x": 422,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3753,7 +3735,7 @@
     {
       "id": "Embellishments-overrightharpoon",
       "source": "\\overrightharpoon{#?}",
-      "x": 674,
+      "x": 506,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3762,7 +3744,7 @@
     {
       "id": "Embellishments-underleftharpoon",
       "source": "\\underleftharpoon{#?}",
-      "x": 758,
+      "x": 590,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3771,7 +3753,7 @@
     {
       "id": "Embellishments-underrightharpoon",
       "source": "\\underrightharpoon{#?}",
-      "x": 842,
+      "x": 674,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3780,7 +3762,7 @@
     {
       "id": "Embellishments-cancel",
       "source": "\\cancel{#?}",
-      "x": 926,
+      "x": 758,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3789,7 +3771,7 @@
     {
       "id": "Embellishments-bcancel",
       "source": "\\bcancel{#?}",
-      "x": 1010,
+      "x": 842,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3798,7 +3780,7 @@
     {
       "id": "Embellishments-xcancel",
       "source": "\\xcancel{#?}",
-      "x": 1094,
+      "x": 926,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3807,7 +3789,7 @@
     {
       "id": "Embellishments-strike-horizontal",
       "source": "\\enclose{horizontalstrike}{#?}",
-      "x": 1178,
+      "x": 1010,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3816,7 +3798,7 @@
     {
       "id": "Embellishments-prime",
       "source": "{#?}'",
-      "x": 1262,
+      "x": 1094,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3825,7 +3807,7 @@
     {
       "id": "Embellishments-double-prime",
       "source": "{#?}''",
-      "x": 1346,
+      "x": 1178,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3834,7 +3816,7 @@
     {
       "id": "Embellishments-triple-prime",
       "source": "{#?}'''",
-      "x": 1430,
+      "x": 1262,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3843,7 +3825,7 @@
     {
       "id": "Embellishments-left-prime",
       "source": "\\prescript{\\prime}{}{#?}",
-      "x": 1514,
+      "x": 1346,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3852,7 +3834,7 @@
     {
       "id": "Embellishments-back-prime",
       "source": "{#?}^{\\backprime}",
-      "x": 1598,
+      "x": 1430,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3861,7 +3843,7 @@
     {
       "id": "Bars-overline",
       "source": "\\overline{#?}",
-      "x": 1682,
+      "x": 1514,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3870,7 +3852,7 @@
     {
       "id": "Bars-underline",
       "source": "\\underline{#?}",
-      "x": 1766,
+      "x": 1598,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3879,7 +3861,7 @@
     {
       "id": "Bars-doubleoverline",
       "source": "\\overline{\\overline{#?}}",
-      "x": 1850,
+      "x": 1682,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3888,7 +3870,7 @@
     {
       "id": "Bars-doubleunderline",
       "source": "\\underline{\\underline{#?}}",
-      "x": 1934,
+      "x": 1766,
       "y": 954,
       "w": 80,
       "h": 52,
@@ -3897,8 +3879,8 @@
     {
       "id": "Bars-widehat",
       "source": "\\widehat{#?}",
-      "x": 2,
-      "y": 1010,
+      "x": 1850,
+      "y": 954,
       "w": 80,
       "h": 52,
       "svg_sha256": "d5a2574faef959f3759881386b38b748b9ccdeb7ba73ab5185520fb87f9c6e5c"
@@ -3906,8 +3888,8 @@
     {
       "id": "Bars-widetilde",
       "source": "\\widetilde{#?}",
-      "x": 86,
-      "y": 1010,
+      "x": 1934,
+      "y": 954,
       "w": 80,
       "h": 52,
       "svg_sha256": "d7b45c9c784357d55be3b92a572c74655b838dad0a7977c5645de6c54fc6c0d5"
@@ -3915,7 +3897,7 @@
     {
       "id": "Bars-wideparen",
       "source": "\\wideparen{#?}",
-      "x": 170,
+      "x": 2,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -3924,7 +3906,7 @@
     {
       "id": "Bars-underparen",
       "source": "\\underparen{#?}",
-      "x": 254,
+      "x": 86,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -3933,7 +3915,7 @@
     {
       "id": "Bars-overleftarrow",
       "source": "\\overleftarrow{#?}",
-      "x": 338,
+      "x": 170,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -3942,7 +3924,7 @@
     {
       "id": "Bars-overrightarrow",
       "source": "\\overrightarrow{#?}",
-      "x": 422,
+      "x": 254,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -3951,7 +3933,7 @@
     {
       "id": "Bars-overleftrightarrow",
       "source": "\\overleftrightarrow{#?}",
-      "x": 506,
+      "x": 338,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -3960,7 +3942,7 @@
     {
       "id": "Bars-underleftarrow",
       "source": "\\underleftarrow{#?}",
-      "x": 590,
+      "x": 422,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -3969,7 +3951,7 @@
     {
       "id": "Bars-underrightarrow",
       "source": "\\underrightarrow{#?}",
-      "x": 674,
+      "x": 506,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -3978,7 +3960,7 @@
     {
       "id": "Bars-underleftrightarrow",
       "source": "\\underleftrightarrow{#?}",
-      "x": 758,
+      "x": 590,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -3987,7 +3969,7 @@
     {
       "id": "Bars-overbrace",
       "source": "\\overbrace{#?}",
-      "x": 842,
+      "x": 674,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -3996,7 +3978,7 @@
     {
       "id": "Bars-overbrace-label",
       "source": "\\overbrace{#?}^{#?}",
-      "x": 926,
+      "x": 758,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -4005,7 +3987,7 @@
     {
       "id": "Bars-underbrace",
       "source": "\\underbrace{#?}",
-      "x": 1010,
+      "x": 842,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -4014,7 +3996,7 @@
     {
       "id": "Bars-underbrace-label",
       "source": "\\underbrace{#?}_{#?}",
-      "x": 1094,
+      "x": 926,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -4023,7 +4005,7 @@
     {
       "id": "Bars-overbracket",
       "source": "\\overbracket{#?}",
-      "x": 1178,
+      "x": 1010,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -4032,7 +4014,7 @@
     {
       "id": "Bars-overbracket-label",
       "source": "\\overbracket{#?}^{#?}",
-      "x": 1262,
+      "x": 1094,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -4041,7 +4023,7 @@
     {
       "id": "Bars-underbracket",
       "source": "\\underbracket{#?}",
-      "x": 1346,
+      "x": 1178,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -4050,7 +4032,7 @@
     {
       "id": "Bars-underbracket-label",
       "source": "\\underbracket{#?}_{#?}",
-      "x": 1430,
+      "x": 1262,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -4059,7 +4041,7 @@
     {
       "id": "Bars-overline-label",
       "source": "\\overset{#?}{\\overline{#?}}",
-      "x": 1514,
+      "x": 1346,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -4068,7 +4050,7 @@
     {
       "id": "Bars-underline-label",
       "source": "\\underset{#?}{\\underline{#?}}",
-      "x": 1598,
+      "x": 1430,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -4077,7 +4059,7 @@
     {
       "id": "Bars-doubleoverline-label",
       "source": "\\overset{#?}{\\overline{\\overline{#?}}}",
-      "x": 1682,
+      "x": 1514,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -4086,7 +4068,7 @@
     {
       "id": "Bars-doubleunderline-label",
       "source": "\\underset{#?}{\\underline{\\underline{#?}}}",
-      "x": 1766,
+      "x": 1598,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -4095,7 +4077,7 @@
     {
       "id": "LabeledArrows-rightarrow-top",
       "source": "\\overset{#?}{\\rightarrow}",
-      "x": 1850,
+      "x": 1682,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -4104,7 +4086,7 @@
     {
       "id": "LabeledArrows-rightarrow-bottom",
       "source": "\\underset{#?}{\\rightarrow}",
-      "x": 1934,
+      "x": 1766,
       "y": 1010,
       "w": 80,
       "h": 52,
@@ -4113,8 +4095,8 @@
     {
       "id": "LabeledArrows-rightarrow-both",
       "source": "\\overset{#?}{\\underset{#?}{\\rightarrow}}",
-      "x": 2,
-      "y": 1066,
+      "x": 1850,
+      "y": 1010,
       "w": 80,
       "h": 52,
       "svg_sha256": "08b421791796f8c5fcc44d2b2f10a13431211ec3c0c25c6fdb097c4cc818a165"
@@ -4122,8 +4104,8 @@
     {
       "id": "LabeledArrows-leftarrow-top",
       "source": "\\overset{#?}{\\leftarrow}",
-      "x": 86,
-      "y": 1066,
+      "x": 1934,
+      "y": 1010,
       "w": 80,
       "h": 52,
       "svg_sha256": "e10534eff41fd08b0cf4eb5edfd03d60fa71e7fb7a410a67fef43446c15d5198"
@@ -4131,7 +4113,7 @@
     {
       "id": "LabeledArrows-leftarrow-bottom",
       "source": "\\underset{#?}{\\leftarrow}",
-      "x": 170,
+      "x": 2,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4140,7 +4122,7 @@
     {
       "id": "LabeledArrows-leftarrow-both",
       "source": "\\overset{#?}{\\underset{#?}{\\leftarrow}}",
-      "x": 254,
+      "x": 86,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4149,7 +4131,7 @@
     {
       "id": "LabeledArrows-leftrightarrow-top",
       "source": "\\overset{#?}{\\leftrightarrow}",
-      "x": 338,
+      "x": 170,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4158,7 +4140,7 @@
     {
       "id": "LabeledArrows-leftrightarrow-bottom",
       "source": "\\underset{#?}{\\leftrightarrow}",
-      "x": 422,
+      "x": 254,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4167,7 +4149,7 @@
     {
       "id": "LabeledArrows-leftrightarrow-both",
       "source": "\\overset{#?}{\\underset{#?}{\\leftrightarrow}}",
-      "x": 506,
+      "x": 338,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4176,7 +4158,7 @@
     {
       "id": "LabeledArrows-Rightarrow-top",
       "source": "\\overset{#?}{\\Rightarrow}",
-      "x": 590,
+      "x": 422,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4185,7 +4167,7 @@
     {
       "id": "LabeledArrows-Rightarrow-bottom",
       "source": "\\underset{#?}{\\Rightarrow}",
-      "x": 674,
+      "x": 506,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4194,7 +4176,7 @@
     {
       "id": "LabeledArrows-Rightarrow-both",
       "source": "\\overset{#?}{\\underset{#?}{\\Rightarrow}}",
-      "x": 758,
+      "x": 590,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4203,7 +4185,7 @@
     {
       "id": "LabeledArrows-Leftarrow-top",
       "source": "\\overset{#?}{\\Leftarrow}",
-      "x": 842,
+      "x": 674,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4212,7 +4194,7 @@
     {
       "id": "LabeledArrows-Leftarrow-bottom",
       "source": "\\underset{#?}{\\Leftarrow}",
-      "x": 926,
+      "x": 758,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4221,7 +4203,7 @@
     {
       "id": "LabeledArrows-Leftarrow-both",
       "source": "\\overset{#?}{\\underset{#?}{\\Leftarrow}}",
-      "x": 1010,
+      "x": 842,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4230,7 +4212,7 @@
     {
       "id": "LabeledArrows-Leftrightarrow-top",
       "source": "\\overset{#?}{\\Leftrightarrow}",
-      "x": 1094,
+      "x": 926,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4239,7 +4221,7 @@
     {
       "id": "LabeledArrows-Leftrightarrow-bottom",
       "source": "\\underset{#?}{\\Leftrightarrow}",
-      "x": 1178,
+      "x": 1010,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4248,7 +4230,7 @@
     {
       "id": "LabeledArrows-Leftrightarrow-both",
       "source": "\\overset{#?}{\\underset{#?}{\\Leftrightarrow}}",
-      "x": 1262,
+      "x": 1094,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4257,7 +4239,7 @@
     {
       "id": "LabeledArrows-rightharpoonup-top",
       "source": "\\overset{#?}{\\rightharpoonup}",
-      "x": 1346,
+      "x": 1178,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4266,7 +4248,7 @@
     {
       "id": "LabeledArrows-rightharpoonup-bottom",
       "source": "\\underset{#?}{\\rightharpoonup}",
-      "x": 1430,
+      "x": 1262,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4275,7 +4257,7 @@
     {
       "id": "LabeledArrows-rightharpoonup-both",
       "source": "\\overset{#?}{\\underset{#?}{\\rightharpoonup}}",
-      "x": 1514,
+      "x": 1346,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4284,7 +4266,7 @@
     {
       "id": "LabeledArrows-leftharpoonup-top",
       "source": "\\overset{#?}{\\leftharpoonup}",
-      "x": 1598,
+      "x": 1430,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4293,7 +4275,7 @@
     {
       "id": "LabeledArrows-leftharpoonup-bottom",
       "source": "\\underset{#?}{\\leftharpoonup}",
-      "x": 1682,
+      "x": 1514,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4302,7 +4284,7 @@
     {
       "id": "LabeledArrows-leftharpoonup-both",
       "source": "\\overset{#?}{\\underset{#?}{\\leftharpoonup}}",
-      "x": 1766,
+      "x": 1598,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4311,7 +4293,7 @@
     {
       "id": "LabeledArrows-rightleftharpoons-top",
       "source": "\\overset{#?}{\\rightleftharpoons}",
-      "x": 1850,
+      "x": 1682,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4320,7 +4302,7 @@
     {
       "id": "LabeledArrows-rightleftharpoons-bottom",
       "source": "\\underset{#?}{\\rightleftharpoons}",
-      "x": 1934,
+      "x": 1766,
       "y": 1066,
       "w": 80,
       "h": 52,
@@ -4329,8 +4311,8 @@
     {
       "id": "LabeledArrows-rightleftharpoons-both",
       "source": "\\overset{#?}{\\underset{#?}{\\rightleftharpoons}}",
-      "x": 2,
-      "y": 1122,
+      "x": 1850,
+      "y": 1066,
       "w": 80,
       "h": 52,
       "svg_sha256": "d32d779c6c099d92bd3806456a1b3cfe7dd3afc8568a3eb65c94307dd62898f4"
@@ -4338,8 +4320,8 @@
     {
       "id": "LabeledArrows-leftrightharpoons-top",
       "source": "\\overset{#?}{\\leftrightharpoons}",
-      "x": 86,
-      "y": 1122,
+      "x": 1934,
+      "y": 1066,
       "w": 80,
       "h": 52,
       "svg_sha256": "da7db8a908fd2e829df8abbd863978f9a2eb6484d48c84a225fc287609bd1497"
@@ -4347,7 +4329,7 @@
     {
       "id": "LabeledArrows-leftrightharpoons-bottom",
       "source": "\\underset{#?}{\\leftrightharpoons}",
-      "x": 170,
+      "x": 2,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4356,7 +4338,7 @@
     {
       "id": "LabeledArrows-leftrightharpoons-both",
       "source": "\\overset{#?}{\\underset{#?}{\\leftrightharpoons}}",
-      "x": 254,
+      "x": 86,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4365,7 +4347,7 @@
     {
       "id": "LabeledArrows-mapsto-top",
       "source": "\\overset{#?}{\\mapsto}",
-      "x": 338,
+      "x": 170,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4374,7 +4356,7 @@
     {
       "id": "LabeledArrows-mapsto-bottom",
       "source": "\\underset{#?}{\\mapsto}",
-      "x": 422,
+      "x": 254,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4383,7 +4365,7 @@
     {
       "id": "LabeledArrows-mapsto-both",
       "source": "\\overset{#?}{\\underset{#?}{\\mapsto}}",
-      "x": 506,
+      "x": 338,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4392,7 +4374,7 @@
     {
       "id": "LabeledArrows-rightleftarrows-top",
       "source": "\\overset{#?}{\\rightleftarrows}",
-      "x": 590,
+      "x": 422,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4401,7 +4383,7 @@
     {
       "id": "LabeledArrows-rightleftarrows-bottom",
       "source": "\\underset{#?}{\\rightleftarrows}",
-      "x": 674,
+      "x": 506,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4410,7 +4392,7 @@
     {
       "id": "LabeledArrows-rightleftarrows-both",
       "source": "\\overset{#?}{\\underset{#?}{\\rightleftarrows}}",
-      "x": 758,
+      "x": 590,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4419,7 +4401,7 @@
     {
       "id": "Matrices-plain-1x2",
       "source": "\\begin{matrix} #? & #? \\end{matrix}",
-      "x": 842,
+      "x": 674,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4428,7 +4410,7 @@
     {
       "id": "Matrices-plain-2x1",
       "source": "\\begin{matrix} #? \\\\ #? \\end{matrix}",
-      "x": 926,
+      "x": 758,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4437,7 +4419,7 @@
     {
       "id": "Matrices-plain-1x3",
       "source": "\\begin{matrix} #? & #? & #? \\end{matrix}",
-      "x": 1010,
+      "x": 842,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4446,7 +4428,7 @@
     {
       "id": "Matrices-plain-3x1",
       "source": "\\begin{matrix} #? \\\\ #? \\\\ #? \\end{matrix}",
-      "x": 1094,
+      "x": 926,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4455,7 +4437,7 @@
     {
       "id": "Matrices-plain-2x2",
       "source": "\\begin{matrix} #? & #? \\\\ #? & #? \\end{matrix}",
-      "x": 1178,
+      "x": 1010,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4464,7 +4446,7 @@
     {
       "id": "Matrices-plain-3x3",
       "source": "\\begin{matrix} #? & #? & #? \\\\ #? & #? & #? \\\\ #? & #? & #? \\end{matrix}",
-      "x": 1262,
+      "x": 1094,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4473,7 +4455,7 @@
     {
       "id": "Matrices-plain-1x4",
       "source": "\\begin{matrix} #? & #? & #? & #? \\end{matrix}",
-      "x": 1346,
+      "x": 1178,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4482,7 +4464,7 @@
     {
       "id": "Matrices-plain-4x1",
       "source": "\\begin{matrix} #? \\\\ #? \\\\ #? \\\\ #? \\end{matrix}",
-      "x": 1430,
+      "x": 1262,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4491,7 +4473,7 @@
     {
       "id": "Matrices-plain-4x4",
       "source": "\\begin{matrix} #? & #? & #? & #? \\\\ #? & #? & #? & #? \\\\ #? & #? & #? & #? \\\\ #? & #? & #? & #? \\end{matrix}",
-      "x": 1514,
+      "x": 1346,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4500,7 +4482,7 @@
     {
       "id": "Matrices-pmatrix2",
       "source": "\\begin{pmatrix} #? & #? \\\\ #? & #? \\end{pmatrix}",
-      "x": 1598,
+      "x": 1430,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4509,7 +4491,7 @@
     {
       "id": "Matrices-pmatrix3",
       "source": "\\begin{pmatrix} #? & #? & #? \\\\ #? & #? & #? \\\\ #? & #? & #? \\end{pmatrix}",
-      "x": 1682,
+      "x": 1514,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4518,7 +4500,7 @@
     {
       "id": "Matrices-bmatrix2",
       "source": "\\begin{bmatrix} #? & #? \\\\ #? & #? \\end{bmatrix}",
-      "x": 1766,
+      "x": 1598,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4527,7 +4509,7 @@
     {
       "id": "Matrices-bmatrix3",
       "source": "\\begin{bmatrix} #? & #? & #? \\\\ #? & #? & #? \\\\ #? & #? & #? \\end{bmatrix}",
-      "x": 1850,
+      "x": 1682,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4536,7 +4518,7 @@
     {
       "id": "Matrices-vmatrix2",
       "source": "\\begin{vmatrix} #? & #? \\\\ #? & #? \\end{vmatrix}",
-      "x": 1934,
+      "x": 1766,
       "y": 1122,
       "w": 80,
       "h": 52,
@@ -4545,8 +4527,8 @@
     {
       "id": "Matrices-vmatrix3",
       "source": "\\begin{vmatrix} #? & #? & #? \\\\ #? & #? & #? \\\\ #? & #? & #? \\end{vmatrix}",
-      "x": 2,
-      "y": 1178,
+      "x": 1850,
+      "y": 1122,
       "w": 80,
       "h": 52,
       "svg_sha256": "028d984f29408f75f6fd4c49457a301d12fdd6fd48ce5171fe9f55e32119a382"
@@ -4554,8 +4536,8 @@
     {
       "id": "Matrices-Vmatrix2",
       "source": "\\begin{Vmatrix} #? & #? \\\\ #? & #? \\end{Vmatrix}",
-      "x": 86,
-      "y": 1178,
+      "x": 1934,
+      "y": 1122,
       "w": 80,
       "h": 52,
       "svg_sha256": "f0a067f1bb5393d9527bdfb49cd907398774fb9bada7b40fb56527d1e2396538"
@@ -4563,7 +4545,7 @@
     {
       "id": "Matrices-Vmatrix3",
       "source": "\\begin{Vmatrix} #? & #? & #? \\\\ #? & #? & #? \\\\ #? & #? & #? \\end{Vmatrix}",
-      "x": 170,
+      "x": 2,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4572,7 +4554,7 @@
     {
       "id": "Matrices-dots-row",
       "source": "\\begin{matrix} #? & \\cdots & #? \\end{matrix}",
-      "x": 254,
+      "x": 86,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4581,7 +4563,7 @@
     {
       "id": "Matrices-dots-column",
       "source": "\\begin{matrix} #? \\\\ \\vdots \\\\ #? \\end{matrix}",
-      "x": 338,
+      "x": 170,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4590,7 +4572,7 @@
     {
       "id": "Matrices-dots-matrix",
       "source": "\\begin{matrix} #? & \\cdots & #? \\\\ \\vdots & \\ddots & \\vdots \\\\ #? & \\cdots & #? \\end{matrix}",
-      "x": 422,
+      "x": 254,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4599,7 +4581,7 @@
     {
       "id": "Boxes-top-left",
       "source": "\\enclose{top left}{#?}",
-      "x": 506,
+      "x": 338,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4608,7 +4590,7 @@
     {
       "id": "Boxes-top-right",
       "source": "\\enclose{top right}{#?}",
-      "x": 590,
+      "x": 422,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4617,7 +4599,7 @@
     {
       "id": "Boxes-bottom-left",
       "source": "\\enclose{bottom left}{#?}",
-      "x": 674,
+      "x": 506,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4626,7 +4608,7 @@
     {
       "id": "Boxes-bottom-right",
       "source": "\\enclose{bottom right}{#?}",
-      "x": 758,
+      "x": 590,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4635,7 +4617,7 @@
     {
       "id": "Boxes-box",
       "source": "\\enclose{box}{#?}",
-      "x": 842,
+      "x": 674,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4644,7 +4626,7 @@
     {
       "id": "Boxes-roundedbox",
       "source": "\\enclose{roundedbox}{#?}",
-      "x": 926,
+      "x": 758,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4653,7 +4635,7 @@
     {
       "id": "Boxes-top-bottom-left",
       "source": "\\enclose{top bottom left}{#?}",
-      "x": 1010,
+      "x": 842,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4662,7 +4644,7 @@
     {
       "id": "Boxes-top-bottom-right",
       "source": "\\enclose{top bottom right}{#?}",
-      "x": 1094,
+      "x": 926,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4671,7 +4653,7 @@
     {
       "id": "Boxes-top-left-right",
       "source": "\\enclose{top left right}{#?}",
-      "x": 1178,
+      "x": 1010,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4680,7 +4662,7 @@
     {
       "id": "Boxes-bottom-left-right",
       "source": "\\enclose{bottom left right}{#?}",
-      "x": 1262,
+      "x": 1094,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4689,7 +4671,7 @@
     {
       "id": "Spaces-space-0.083333",
       "source": "\\hspace{0.083333em}",
-      "x": 1346,
+      "x": 1178,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4698,7 +4680,7 @@
     {
       "id": "Spaces-space-0.166667",
       "source": "\\,",
-      "x": 1430,
+      "x": 1262,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4707,7 +4689,7 @@
     {
       "id": "Spaces-space-0.222222",
       "source": "\\:",
-      "x": 1514,
+      "x": 1346,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4716,7 +4698,7 @@
     {
       "id": "Spaces-space-0.277778",
       "source": "\\;",
-      "x": 1598,
+      "x": 1430,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4725,7 +4707,7 @@
     {
       "id": "Spaces-space-1",
       "source": "\\quad",
-      "x": 1682,
+      "x": 1514,
       "y": 1178,
       "w": 80,
       "h": 52,
@@ -4734,7 +4716,7 @@
     {
       "id": "Spaces-space-2",
       "source": "\\qquad",
-      "x": 1766,
+      "x": 1598,
       "y": 1178,
       "w": 80,
       "h": 52,

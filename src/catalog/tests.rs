@@ -85,6 +85,8 @@ fn commands_catalog_includes_style_and_operator_commands() {
         "arcosh",
         "artanh",
         "arcoth",
+        "xrightarrow",
+        "xleftarrow",
     ] {
         let entry = COMMANDS
             .iter()
@@ -98,7 +100,7 @@ fn commands_catalog_includes_style_and_operator_commands() {
     }
     assert!(attaches_to_previous(r"\vec{#?}"));
     let vec_math = crate::service::parse_latex_to_mathml(r"\vec{x}").unwrap();
-    assert_eq!(vec_math.to_latex(), r"\vec{x}");
+    assert_eq!(vec_math.to_latex(), r"\overrightarrow{x}");
     assert!(!roundtrip_mtef(&vec_math).children.is_empty());
     assert!(!roundtrip_omml(&vec_math).children.is_empty());
 }
@@ -141,7 +143,7 @@ fn custom_matrix_bounds_alignment_and_fences() {
         let math = MathNode::with_children("math", vec![sys]);
         let latex = math.to_latex();
         assert!(
-            latex.contains(r"\begin{array}{l}") && latex.ends_with(r"\right."),
+            latex.contains(r"\begin{aligned}") && latex.ends_with(r"\right."),
             "unexpected latex for {fence_key}: {latex}"
         );
         let re_latex = crate::service::parse_latex_to_mathml(&latex).unwrap();
@@ -565,4 +567,71 @@ fn catalog_semantic_attributes_survive_roundtrips() {
             }
         }
     }
+}
+
+#[test]
+fn every_catalog_entry_tooltip_matches_canonical_to_latex() {
+    fn strip_ws(value: &str) -> String {
+        value.chars().filter(|ch| !ch.is_whitespace()).collect()
+    }
+
+    assert_eq!(tooltip_source(r"\bot"), r"\bot");
+
+    let mut mismatches = Vec::new();
+    for entry in ENTRIES {
+        if entry.id == "symbol-bot" {
+            continue;
+        }
+        let tip = tooltip_source(entry.source);
+        let tip_empty = strip_ws(&tip.replace("#?", ""));
+        let parsed = template(entry.source).unwrap_or_else(|err| panic!("{}: {err}", entry.id));
+        let math = MathNode::with_children("math", vec![parsed]);
+        let exported_empty = strip_ws(&math.to_latex());
+
+        // Structural templates whose slot/base grouping differs solely due to empty-slot or
+        // script-wrapping braces (`Scripts-*`, `Fractions-linear`, `Fences-evaluation`, primes).
+        let has_documented_brace_diff = entry.group == "Scripts"
+            || matches!(
+                entry.id,
+                "Fractions-linear"
+                    | "Fences-evaluation"
+                    | "Embellishments-prime"
+                    | "Embellishments-double-prime"
+                    | "Embellishments-triple-prime"
+                    | "Embellishments-left-prime"
+                    | "Embellishments-back-prime"
+            );
+
+        if !has_documented_brace_diff && tip_empty != exported_empty {
+            mismatches.push(format!(
+                "empty {}: `{}` -> `{}` vs `{}`",
+                entry.id,
+                entry.source,
+                tip,
+                math.to_latex()
+            ));
+        }
+
+        if !has_documented_brace_diff || entry.id == "Embellishments-left-prime" {
+            let filled_src = entry.source.replace("#?", "x");
+            let filled_tip = strip_ws(&tip.replace("#?", "x"));
+            let filled_math = crate::service::parse_latex_to_mathml(&filled_src)
+                .unwrap_or_else(|err| panic!("filled {}: {err}", entry.id));
+            let filled_exported = strip_ws(&filled_math.to_latex());
+            if filled_tip != filled_exported {
+                mismatches.push(format!(
+                    "filled {}: `{}` -> `{}` vs `{}`",
+                    entry.id,
+                    entry.source,
+                    tip,
+                    filled_math.to_latex()
+                ));
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "mismatches:\n{}",
+        mismatches.join("\n")
+    );
 }

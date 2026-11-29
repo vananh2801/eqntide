@@ -3,7 +3,7 @@
 use eqntide::catalog::ENTRIES;
 #[allow(unused_imports)]
 pub use eqntide::catalog::{
-    attaches_to_previous, matrix, preview_template, template, GROUPS, PALETTE,
+    attaches_to_previous, matrix, preview_template, template, tooltip_source, GROUPS, PALETTE,
 };
 use serde::Deserialize;
 
@@ -376,7 +376,7 @@ fn palette_subgroups(group: &str) -> &'static [&'static str] {
         ],
         "Embellishments" => &[
             "dot ddot underdot underddot dddot ddddot",
-            "tilde undertilde hat check breve mathring",
+            "undertilde check breve mathring",
             "overleftharpoon underleftharpoon | overrightharpoon underrightharpoon",
             "prime double-prime triple-prime left-prime back-prime",
             "cancel bcancel xcancel strike-horizontal",
@@ -547,7 +547,7 @@ mod tests {
         let bar_sizes: Vec<_> = bars.iter().map(PaletteSubgroup::len).collect();
         assert_eq!(
             bar_sizes,
-            vec![6, 6, 4, 5, 4, 2, 2, 2, 2, 2, 2, 6, 2, 2, 2, 2]
+            vec![6, 4, 4, 5, 4, 2, 2, 2, 2, 2, 2, 6, 2, 2, 2, 2]
         );
         let harpoon_runs: Vec<usize> = bars[2].runs.iter().map(Vec::len).collect();
         assert_eq!(harpoon_runs, vec![2, 2]);

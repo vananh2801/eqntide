@@ -383,7 +383,7 @@ impl App {
                                                         ui.add_space(theme::SPACE_SM);
                                                         ui.add(
                                                             egui::Label::new(
-                                                                egui::RichText::new(row.source)
+                                                                egui::RichText::new(palette::tooltip_source(row.source).as_ref())
                                                                     .monospace()
                                                                     .color(tokens.text_primary),
                                                             )
@@ -539,7 +539,12 @@ fn draw_system_shortcuts_group(
 }
 
 fn matches_query(query: &str, label: &str, source: &str, binding: Option<ShortcutChord>) -> bool {
-    if label.to_ascii_lowercase().contains(query) || source.to_ascii_lowercase().contains(query) {
+    if label.to_ascii_lowercase().contains(query)
+        || source.to_ascii_lowercase().contains(query)
+        || palette::tooltip_source(source)
+            .to_ascii_lowercase()
+            .contains(query)
+    {
         return true;
     }
     binding.is_some_and(|chord| {

@@ -11,6 +11,8 @@
 //!   └── COMMANDS (slash-command completion candidates)
 //! ```
 
+use std::borrow::Cow;
+
 use crate::MathNode;
 
 /// An insertable template or symbol entry displayed in the equation palette.
@@ -521,8 +523,6 @@ catalog! {
         ("ddot", "Embellishments", "Double overdot", "\\ddot{#?}"),
         ("dddot", "Embellishments", "Triple overdot", "\\dddot{#?}"),
         ("ddddot", "Embellishments", "Quadruple overdot", "\\ddddot{#?}"),
-        ("hat", "Embellishments", "Hat", "\\hat{#?}"),
-        ("tilde", "Embellishments", "Tilde", "\\tilde{#?}"),
         ("check", "Embellishments", "Caron", "\\check{#?}"),
         ("breve", "Embellishments", "Breve", "\\breve{#?}"),
         ("mathring", "Embellishments", "Ring above", "\\mathring{#?}"),
@@ -783,6 +783,8 @@ catalog! {
         ("cases", "Piecewise cases", "\\begin{cases} #? & #? \\\\ #? & #? \\end{cases}"),
         ("system", "System of equations (brace)", "\\left\\{ \\begin{array}{l} #? \\\\ #? \\end{array} \\right."),
         ("systembracket", "System of equations (bracket)", "\\left[ \\begin{array}{l} #? \\\\ #? \\end{array} \\right."),
+        ("xrightarrow", "Right arrow with top label", "\\xrightarrow{#?}"),
+        ("xleftarrow", "Left arrow with top label", "\\xleftarrow{#?}"),
     ]
 }
 
@@ -833,6 +835,54 @@ pub fn preview_template(source: &str) -> Result<MathNode, String> {
     Ok(MathNode::with_children("math", vec![node]))
 }
 
+/// Return the canonical exported LaTeX representation for a catalog template or symbol.
+///
+/// Preserves `#?` insertion markers for tooltips and shortcut settings while keeping
+/// `\bot` unchanged for the Logic contradiction tile.
+pub fn tooltip_source(source: &str) -> Cow<'static, str> {
+    let static_replacement = match source {
+        r"\degree" => Some(r"^\circ"),
+        r"\prime" => Some("'"),
+        r"\dprime" => Some("''"),
+        r"\trprime" => Some("'''"),
+        r"\omicron" => Some("o"),
+        r"\Alpha" => Some("A"),
+        r"\Beta" => Some("B"),
+        r"\Chi" => Some("X"),
+        r"\Epsilon" => Some("E"),
+        r"\Eta" => Some("H"),
+        r"\Iota" => Some("I"),
+        r"\Kappa" => Some("K"),
+        r"\Mu" => Some("M"),
+        r"\Nu" => Some("N"),
+        r"\Omicron" => Some("O"),
+        r"\Rho" => Some("P"),
+        r"\Tau" => Some("T"),
+        r"\Zeta" => Some("Z"),
+        r"\enclose{box}{#?}" => Some(r"\boxed{#?}"),
+        r"\lim_{#? \to #?}" => Some(r"\lim_{#? \rightarrow #?}"),
+        r"\left\langle #? \middle| #? \right\rangle" => Some(r"\left\langle #? | #? \right\rangle"),
+        r"\overbrace{#?}^{#?}" => Some(r"\overset{#?}{\overbrace{#?}}"),
+        r"\underbrace{#?}_{#?}" => Some(r"\underset{#?}{\underbrace{#?}}"),
+        r"\overbracket{#?}^{#?}" => Some(r"\overset{#?}{\overbracket{#?}}"),
+        r"\underbracket{#?}_{#?}" => Some(r"\underset{#?}{\underbracket{#?}}"),
+        _ => None,
+    };
+    if let Some(mapped) = static_replacement {
+        return Cow::Borrowed(mapped);
+    }
+    if let Some(rewritten) = rewrite_environment_tooltip(source) {
+        return Cow::Owned(rewritten);
+    }
+    if source.contains(r"\limits") {
+        return Cow::Owned(source.replace(r"\limits", ""));
+    }
+    if let Some(entry) = ENTRIES.iter().find(|entry| entry.source == source) {
+        return Cow::Borrowed(entry.source);
+    }
+    Cow::Owned(source.to_string())
+}
+
 /// Decorations and scripts attach to the preceding expression when nothing is selected.
 pub fn attaches_to_previous(source: &str) -> bool {
     source.starts_with('^')
@@ -846,7 +896,11 @@ pub fn attaches_to_previous(source: &str) -> bool {
             r"\bar{",
             r"\boxed{",
             r"\enclose{",
+            r"\hat{",
             r"\overaccent{",
+            r"\overgroup{",
+            r"\overparen{",
+            r"\tilde{",
             r"\underaccent{",
             r"\vec{",
         ]
@@ -893,6 +947,46 @@ pub fn matrix(rows: usize, columns: usize, alignment: &str, fence: &str) -> Math
     right.set_attr("stretchy", "true");
     right.set_attr("form", "postfix");
     MathNode::with_children("mrow", vec![left, table, right])
+}
+
+fn rewrite_environment_tooltip(source: &str) -> Option<String> {
+    for (env, open, close) in [
+        ("pmatrix", "(", ")"),
+        ("bmatrix", "[", "]"),
+        ("vmatrix", "|", "|"),
+        ("Vmatrix", r"\Vert", r"\Vert"),
+        ("cases", r"\{", "."),
+    ] {
+        let prefix = format!(r"\begin{{{env}}}");
+        let suffix = format!(r"\end{{{env}}}");
+        if let Some(inner) = source
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix(&suffix))
+        {
+            return Some(if close == "." {
+                format!(r"\left{open} \begin{{aligned}}{inner}\end{{aligned}}\right.")
+            } else {
+                format!(r"\left{open} \begin{{matrix}}{inner}\end{{matrix}} \right{close}")
+            });
+        }
+    }
+    for open in [r"\{", "["] {
+        let prefix = format!(r"\left{open} \begin{{array}}{{");
+        let suffix = r"\end{array} \right.";
+        if let Some(rest) = source
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+        {
+            if let Some((cols, inner)) = rest.split_once('}') {
+                if !cols.is_empty() && cols.chars().all(|ch| ch == 'l') {
+                    return Some(format!(
+                        r"\left{open} \begin{{aligned}}{inner}\end{{aligned}}\right."
+                    ));
+                }
+            }
+        }
+    }
+    None
 }
 
 fn replace_insertion_slots(node: &mut MathNode) {

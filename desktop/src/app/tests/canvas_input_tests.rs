@@ -1490,7 +1490,12 @@ fn canvas_arrow_navigation_a2_fraction_deletion_and_table_row_selection() {
 
 #[test]
 fn palette_accents_take_previous_expression_in_one_undo_step() {
-    for source in [r"\hat{#?}", r"\underline{#?}", r"\boxed{#?}"] {
+    for (source, expected_latex) in [
+        (r"\widehat{#?}", r"\widehat{x}"),
+        (r"\hat{#?}", r"\widehat{x}"),
+        (r"\underline{#?}", r"\underline{x}"),
+        (r"\boxed{#?}", r"\boxed{x}"),
+    ] {
         let mut app = super::helpers::app();
         app.editor.insert_text("x");
         let before = app.editor.math();
@@ -1498,6 +1503,7 @@ fn palette_accents_take_previous_expression_in_one_undo_step() {
         let math = app.editor.math();
         assert_eq!(math.children.len(), 1, "{source}");
         assert!(math.to_xml().contains("<mi>x</mi>"));
+        assert_eq!(app.latex, expected_latex, "{source}");
         assert_eq!(app.latex, math.to_latex());
         app.editor.undo();
         assert_eq!(app.editor.math(), before, "{source}");
