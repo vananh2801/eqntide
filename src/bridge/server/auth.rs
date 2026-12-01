@@ -2,6 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
+const WPS_JSADDON_DIR_NAMES: &[&str] = &[
+    "EqnTide",
+    "EqnTide_1.0.0",
+    "EqnTideSlides",
+    "EqnTideSlides_1.0.0",
+];
+
 /// Return the per-user local data directory for EqnTide state and tokens.
 pub fn user_data_dir() -> Option<PathBuf> {
     directories::ProjectDirs::from("com", "eqntide", "EqnTide")
@@ -149,6 +156,26 @@ pub(super) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     diff == 0
 }
 
+/// Append all supported WPS Writer and WPS Presentation add-in target directories under `base`.
+pub(super) fn push_jsaddons_dirs(base: &Path, out: &mut Vec<PathBuf>) {
+    for name in WPS_JSADDON_DIR_NAMES {
+        out.push(base.join(name));
+    }
+}
+
+/// Write `bridge-token.js` into every existing WPS add-in directory in `dirs`.
+pub(super) fn sync_wps_addin_token_in_dirs(token: &str, dirs: &[PathBuf]) {
+    let payload = format!(
+        "// Generated per-user EqnTide bridge token\nwindow.EQNTIDE_BRIDGE_TOKEN = \"{token}\";\n"
+    );
+    for dir in dirs {
+        if dir.is_dir() {
+            let target = dir.join("bridge-token.js");
+            let _ = write_private_file(&target, payload.as_bytes());
+        }
+    }
+}
+
 fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
@@ -197,8 +224,7 @@ fn wps_jsaddons_install_dirs() -> Vec<PathBuf> {
     #[cfg(target_os = "windows")]
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let base = PathBuf::from(appdata).join("Kingsoft/wps/jsaddons");
-        out.push(base.join("EqnTide"));
-        out.push(base.join("EqnTide_1.0.0"));
+        push_jsaddons_dirs(&base, &mut out);
     }
     #[cfg(not(target_os = "windows"))]
     if let Some(home) = std::env::var_os("HOME") {
@@ -208,21 +234,13 @@ fn wps_jsaddons_install_dirs() -> Vec<PathBuf> {
             ".local/share/Kingsoft/wps_intl/jsaddons",
         ] {
             let base = home.join(sub);
-            out.push(base.join("EqnTide"));
-            out.push(base.join("EqnTide_1.0.0"));
+            push_jsaddons_dirs(&base, &mut out);
         }
     }
     out
 }
 
 fn sync_wps_addin_token(token: &str) {
-    let payload = format!(
-        "// Generated per-user EqnTide bridge token\nwindow.EQNTIDE_BRIDGE_TOKEN = \"{token}\";\n"
-    );
-    for dir in wps_jsaddons_install_dirs() {
-        if dir.is_dir() {
-            let target = dir.join("bridge-token.js");
-            let _ = write_private_file(&target, payload.as_bytes());
-        }
-    }
+    let dirs = wps_jsaddons_install_dirs();
+    sync_wps_addin_token_in_dirs(token, &dirs);
 }

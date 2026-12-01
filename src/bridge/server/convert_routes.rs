@@ -7,6 +7,7 @@ use super::http::{body_error_response, error_response, json_response, read_body}
 
 /// Convert one equation snippet via `crate::service::convert_snippet`.
 pub(super) fn handle_snippet_conversion(mut req: Request, origin: Option<&str>) {
+    crate::bridge::session::maybe_sweep_stale_snippets(super::SESSION_MAX_AGE);
     let body = match read_body(&mut req) {
         Ok(body) => body,
         Err(err) => {

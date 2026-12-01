@@ -650,3 +650,131 @@ fn extensible_arrow_aliases_parse_to_labeled_arrows_and_roundtrip() {
         assert!(crate::render::render_interactive(&from_alias, 12.0).is_ok());
     }
 }
+
+#[test]
+fn convert_snippet_picture_emits_emf_png_dimensions_and_metadata() {
+    let response = convert_snippet(&ConvertSnippetRequest {
+        data: r"\frac{a}{b}".into(),
+        from: "latex".into(),
+        to: "picture".into(),
+        font_pt: 18.0,
+    })
+    .expect("picture snippet conversion");
+
+    assert_eq!(response.status, "ok");
+    assert_eq!(response.target_mode.as_deref(), Some("mathtype"));
+    assert!(response.pptx_path.is_none());
+    assert!(response.omml.is_none());
+    assert!(response.width_pt.is_some_and(|val| val > 0.0));
+    assert!(response.height_pt.is_some_and(|val| val > 0.0));
+    assert!(response.depth_pt.is_some());
+    assert!(response
+        .mathml
+        .as_deref()
+        .is_some_and(|xml| xml.contains("<mfrac>")));
+    assert_eq!(response.latex.as_deref(), Some(r"\frac{a}{b}"));
+
+    let emf_path = response.emf_path.expect("emf_path");
+    let png_path = response.png_path.expect("png_path");
+    let emf_bytes = std::fs::read(&emf_path).expect("read EMF");
+    let png_bytes = std::fs::read(&png_path).expect("read PNG");
+    let mtef = crate::extract_mtef_from_emf(&emf_bytes).expect("embedded MTEF");
+    assert!(crate::mtef::decode::mtef_to_mathml(&mtef).is_some());
+    assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let _ = std::fs::remove_file(emf_path);
+    let _ = std::fs::remove_file(png_path);
+}
+
+#[test]
+fn convert_snippet_pptx_omml_emits_valid_single_slide_package() {
+    let response = convert_snippet(&ConvertSnippetRequest {
+        data: r"x^2 + y^2 = z^2".into(),
+        from: "latex".into(),
+        to: "pptx_omml".into(),
+        font_pt: 18.0,
+    })
+    .expect("pptx_omml snippet conversion");
+
+    assert_eq!(response.status, "ok");
+    assert_eq!(response.target_mode.as_deref(), Some("omml"));
+    assert!(response.emf_path.is_none());
+    assert!(response.png_path.is_none());
+    assert!(response
+        .omml
+        .as_deref()
+        .is_some_and(|xml| xml.contains("<m:oMath")));
+    assert!(response
+        .mathml
+        .as_deref()
+        .is_some_and(|xml| xml.contains("<msup>")));
+    assert!(response.latex.is_some());
+
+    let pptx_path = response.pptx_path.expect("pptx_path");
+    let file = std::fs::File::open(&pptx_path).expect("open pptx");
+    let mut archive = zip::ZipArchive::new(file).expect("valid zip");
+    for required in [
+        "[Content_Types].xml",
+        "_rels/.rels",
+        "ppt/presentation.xml",
+        "ppt/_rels/presentation.xml.rels",
+        "ppt/slides/slide1.xml",
+        "ppt/slides/_rels/slide1.xml.rels",
+    ] {
+        assert!(
+            archive.by_name(required).is_ok(),
+            "missing pptx part: {required}"
+        );
+    }
+
+    let mut slide_xml = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("ppt/slides/slide1.xml").unwrap(),
+        &mut slide_xml,
+    )
+    .unwrap();
+    assert!(crate::xml::parse(slide_xml.as_bytes()).is_ok());
+    assert!(slide_xml.contains("<p:sp>"));
+    assert!(slide_xml.contains("<a14:m"));
+    assert!(!slide_xml.contains("<m:oMathPara"));
+    assert!(slide_xml.contains("<m:oMath"));
+    assert!(slide_xml.contains(r#"sz="1800""#));
+
+    let _ = std::fs::remove_file(pptx_path);
+}
+
+#[test]
+fn convert_snippet_slide_targets_enforce_font_and_compatibility_validation() {
+    for bad_font in [0.5, 201.0, f32::NAN] {
+        for target in ["picture", "pptx_omml"] {
+            let err = convert_snippet(&ConvertSnippetRequest {
+                data: "x+1".into(),
+                from: "latex".into(),
+                to: target.into(),
+                font_pt: bad_font,
+            })
+            .unwrap_err();
+            assert_eq!(err.status, 400, "target={target} font={bad_font}");
+        }
+    }
+
+    for unsupported_omml in [r"\enclose{longdiv}{144}", r"\enclose{roundedbox}{x+y}"] {
+        let err = convert_snippet(&ConvertSnippetRequest {
+            data: unsupported_omml.into(),
+            from: "latex".into(),
+            to: "pptx_omml".into(),
+            font_pt: 18.0,
+        })
+        .unwrap_err();
+        assert_eq!(err.status, 422, "{unsupported_omml}");
+    }
+
+    let err = convert_snippet(&ConvertSnippetRequest {
+        data: r"\enclose{circle}{x}".into(),
+        from: "latex".into(),
+        to: "picture".into(),
+        font_pt: 18.0,
+    })
+    .unwrap_err();
+    assert_eq!(err.status, 422);
+}

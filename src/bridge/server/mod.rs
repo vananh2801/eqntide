@@ -5,8 +5,9 @@
 //!   ├─► Host validation (`is_valid_host`: loopback only, anti-DNS-rebinding)
 //!   ├─► Origin validation (`is_allowed_origin`: localhost / HTTPS Office / WPS)
 //!   ├─► CORS preflight (OPTIONS -> 204 + PNA headers)
-//!   ├─► Public GET routes (`/health`, `/wps-addin/*`)
+//!   ├─► Public GET routes (`/health`, `/wps-addin/*`, `/wps-slides-addin/*`)
 //!   └─► Token auth (`X-EqnTide-Token`, constant-time check)
+//!         ├─► `/target` -> shared output mode (`omml` / `mathtype`)
 //!         ├─► `/session/*` -> `session_routes` (open / long-poll wait / update / cancel)
 //!         ├─► `/window/show` -> `DesktopWindowRequest` callback or spawned UI
 //!         ├─► `/convert/{snippet,document}` -> `convert_routes` (`crate::service`)

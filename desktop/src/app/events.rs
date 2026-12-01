@@ -41,6 +41,7 @@ impl App {
                         .into();
                         self.bridge = handle;
                         self.bridge_ready = true;
+                        self.sync_bridge_target();
                         let args = std::mem::take(&mut self.startup);
                         if !args.is_empty() {
                             self.handle_launch_args(args, ctx);
@@ -123,6 +124,20 @@ impl App {
                                     .filter(|mode| *mode == "omml" || *mode == "mathtype")
                                 {
                                     self.target = mode.into();
+                                    self.saved_mode = self.target.clone();
+                                }
+                                self.session_omml_disabled_reason =
+                                    match value["source_app"].as_str() {
+                                        Some("wps_slides") => {
+                                            Some("OMML insertion is not supported in WPS Slides.")
+                                        }
+                                        Some("powerpoint") => {
+                                            Some("OMML insertion is not supported in PowerPoint.")
+                                        }
+                                        _ => None,
+                                    };
+                                if self.session_omml_disabled_reason.is_some() {
+                                    self.target = "mathtype".into();
                                     self.saved_mode = self.target.clone();
                                 }
                                 self.session = Some(id);
@@ -259,6 +274,21 @@ impl App {
         self.update_check_seq = self.update_check_seq.wrapping_add(1);
         self.update_state = UpdateState::Checking;
         update::spawn_update_check(self.tx.clone(), self.update_check_seq);
+    }
+
+    /// Synchronizes the active output target mode (`omml` or `mathtype`) with the local bridge.
+    pub(super) fn sync_bridge_target(&self) {
+        if let Some(ref server) = self.bridge {
+            let _ = server.session_manager().set_target_mode(&self.target);
+            return;
+        }
+        if !self.bridge_ready || cfg!(test) {
+            return;
+        }
+        let target = self.target.clone();
+        std::thread::spawn(move || {
+            let _ = crate::runtime::post("/target", &serde_json::json!({ "target_mode": target }));
+        });
     }
 
     /// Pops a ready debounced LaTeX parse job when the typing deadline has elapsed.

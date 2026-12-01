@@ -25,6 +25,7 @@ use crate::{
 };
 
 mod latex_extensions;
+mod pptx_omml;
 
 #[cfg(test)]
 mod tests;
@@ -269,7 +270,7 @@ pub fn convert_document_with_cancel(
 }
 
 /// Convert a single equation snippet between supported formats (`omml`, `mathtype`,
-/// `flat_opc_*`, `mathml`, `latex`, `emf`, `png`).
+/// `flat_opc_*`, `mathml`, `latex`, `emf`, `png`, `picture`, `pptx_omml`).
 pub fn convert_snippet(
     req: &ConvertSnippetRequest,
 ) -> std::result::Result<ConvertSnippetResponse, ServiceError> {
@@ -284,7 +285,13 @@ pub fn convert_snippet(
     let mut response = ConvertSnippetResponse {
         status: "ok".into(),
         result: String::new(),
+        target_mode: None,
         emf_path: None,
+        png_path: None,
+        pptx_path: None,
+        omml: None,
+        mathml: None,
+        latex: None,
         width_pt: None,
         height_pt: None,
         depth_pt: None,
@@ -320,6 +327,66 @@ pub fn convert_snippet(
                 }
             }
             mathml_to_flat_opc(&math, FlatOpcMode::ModernMathtypeOleEmf, req.font_pt)
+        }
+        "picture" => {
+            if let Some(reason) = crate::mtef::check_mathtype_unsupported(&math) {
+                return Err(ServiceError::new(
+                    422,
+                    format!("{reason} is not supported in MathType"),
+                ));
+            }
+            let mtef = mathml_to_mtef_bytes(&math)
+                .ok()
+                .map(|records| crate::mtef::build_mtef(&records));
+            let pic = render_emf_with_mtef(&math, req.font_pt, mtef.as_deref())
+                .map_err(|err| ServiceError::new(500, format!("EMF render failed: {err}")))?;
+            let png = render_preview(&math, req.font_pt)
+                .map_err(|err| ServiceError::new(500, format!("PNG render failed: {err}")))?;
+            let stem = format!("eqntide_snippet_{}", uuid::Uuid::new_v4());
+            let temp_dir = std::env::temp_dir();
+            let emf_file = temp_dir.join(format!("{stem}.emf"));
+            let png_file = temp_dir.join(format!("{stem}.png"));
+            std::fs::write(&emf_file, &pic.emf)
+                .map_err(|err| ServiceError::new(500, format!("failed to write EMF: {err}")))?;
+            if let Err(err) = std::fs::write(&png_file, &png.png) {
+                let _ = std::fs::remove_file(&emf_file);
+                return Err(ServiceError::new(
+                    500,
+                    format!("failed to write PNG: {err}"),
+                ));
+            }
+            let emf_str = emf_file.to_string_lossy().into_owned();
+            response.target_mode = Some("mathtype".into());
+            response.emf_path = Some(emf_str.clone());
+            response.png_path = Some(png_file.to_string_lossy().into_owned());
+            response.width_pt = Some(pic.width_pt);
+            response.height_pt = Some(pic.height_pt);
+            response.depth_pt = Some(pic.depth_pt);
+            response.mathml = Some(math.to_xml());
+            response.latex = Some(math.to_latex());
+            Ok(emf_str)
+        }
+        "pptx_omml" => {
+            if let Some(reason) = crate::omml::check_omml_unsupported(&math) {
+                return Err(ServiceError::new(
+                    422,
+                    format!("{reason} is not supported in OMML"),
+                ));
+            }
+            let omml = mathml_to_omml_xml(&math)
+                .map_err(|err| ServiceError::new(500, format!("OMML conversion failed: {err}")))?;
+            let pptx_bytes = pptx_omml::build_omml_pptx(&math, req.font_pt)
+                .map_err(|err| ServiceError::new(500, format!("PPTX build failed: {err}")))?;
+            let pptx_file =
+                std::env::temp_dir().join(format!("eqntide_snippet_{}.pptx", uuid::Uuid::new_v4()));
+            std::fs::write(&pptx_file, &pptx_bytes)
+                .map_err(|err| ServiceError::new(500, format!("failed to write PPTX: {err}")))?;
+            response.target_mode = Some("omml".into());
+            response.pptx_path = Some(pptx_file.to_string_lossy().into_owned());
+            response.omml = Some(omml.clone());
+            response.mathml = Some(math.to_xml());
+            response.latex = Some(math.to_latex());
+            Ok(omml)
         }
         "omml" => {
             if let Some(reason) = crate::omml::check_omml_unsupported(&math) {

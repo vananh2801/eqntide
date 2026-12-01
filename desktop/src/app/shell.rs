@@ -291,14 +291,23 @@ impl App {
                         |text: &str| egui::RichText::new(text).font(font.clone()).color(color);
                     for (choice, label) in [("mathtype", "MathType"), ("omml", "OMML")] {
                         let selected = self.target == choice;
-                        let resp = ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
-                            ui::widgets::standard_button(ui, label)
-                        });
+                        let enabled = choice != "omml" || self.omml_disabled_reason().is_none();
+                        let resp = ui
+                            .add_enabled_ui(enabled, |ui| {
+                                ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
+                                    ui::widgets::standard_button(ui, label)
+                                })
+                            })
+                            .inner;
+                        if let Some(reason) = self.omml_disabled_reason().filter(|_| !enabled) {
+                            resp.clone().on_disabled_hover_text(reason);
+                        }
                         if resp.clicked() {
                             if !selected {
                                 self.target = choice.into();
                                 self.persisted.target = self.target.clone();
                                 self.settings_dirty = true;
+                                self.sync_bridge_target();
                             }
                             self.pending_focus_restore = Some(self.active_editor_focus);
                         }

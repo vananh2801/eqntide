@@ -1,24 +1,33 @@
-//! Thread-safe session manager with condvar-based long-polling.
+//! Thread-safe session manager with condvar-based long-polling and target mode sync.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
+const DEFAULT_TARGET_MODE: &str = "omml";
+const SNIPPET_TEMP_PREFIX: &str = "eqntide_snippet_";
+const SNIPPET_SWEEP_INTERVAL_SECS: u64 = 60;
+
+static LAST_SNIPPET_SWEEP_SECS: AtomicU64 = AtomicU64::new(0);
 
 /// Current lifecycle state of an equation editing session.
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum SessionState {
     /// Waiting for user edits in the editor.
     Waiting,
     /// Equation was updated/inserted by the editor.
     Ready {
+        target_mode: String,
         mathml: String,
+        latex: Option<String>,
         flat_opc: String,
         omml: String,
         emf_path: Option<String>,
+        png_path: Option<String>,
+        pptx_path: Option<String>,
         width_pt: Option<f32>,
         height_pt: Option<f32>,
         depth_pt: Option<f32>,
@@ -28,12 +37,31 @@ pub enum SessionState {
     Cancelled,
 }
 
+/// Completed equation payloads stored in [`SessionState::Ready`].
+#[derive(Debug, Clone)]
+pub struct SessionOutput {
+    pub target_mode: String,
+    pub mathml: String,
+    pub latex: Option<String>,
+    pub flat_opc: String,
+    pub omml: String,
+    pub emf_path: Option<String>,
+    pub png_path: Option<String>,
+    pub pptx_path: Option<String>,
+    pub width_pt: Option<f32>,
+    pub height_pt: Option<f32>,
+    pub depth_pt: Option<f32>,
+    pub font_pt: Option<f32>,
+}
+
 /// Internal session data.
 pub struct SessionData {
     pub id: String,
     pub initial_mathml: String,
     pub initial_latex: Option<String>,
     pub initial_font_pt: Option<f32>,
+    /// Add-in host used to restrict unsupported output modes.
+    pub source_app: Option<String>,
     pub target_mode: String,
     pub created_at: Instant,
     pub state: SessionState,
@@ -45,18 +73,46 @@ pub struct SessionEntry {
     pub cond: Condvar,
 }
 
-/// Thread-safe manager for active Add-in editing sessions.
-#[derive(Clone, Default)]
+/// Thread-safe manager for active Add-in editing sessions and synced desktop target mode.
+#[derive(Clone)]
 pub struct SessionManager {
     sessions: Arc<Mutex<HashMap<String, Arc<SessionEntry>>>>,
+    target_mode: Arc<Mutex<String>>,
+}
+
+impl Default for SessionManager {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SessionManager {
-    /// Create a new session manager instance.
+    /// Create a new session manager instance, seeding the default target mode from `settings.json`.
     pub fn new() -> Self {
+        let initial_target = if cfg!(test) {
+            DEFAULT_TARGET_MODE.to_owned()
+        } else {
+            load_default_target_mode()
+        };
         SessionManager {
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            target_mode: Arc::new(Mutex::new(initial_target)),
         }
+    }
+
+    /// Return the current synced output target mode (`"omml"` or `"mathtype"`).
+    pub fn target_mode(&self) -> String {
+        lock_unpoisoned(&self.target_mode).clone()
+    }
+
+    /// Update the shared output target mode after validating it is `"omml"` or `"mathtype"`.
+    pub fn set_target_mode(&self, mode: &str) -> Result<String, &'static str> {
+        if mode != "omml" && mode != "mathtype" {
+            return Err("target_mode must be 'omml' or 'mathtype'");
+        }
+        let mut guard = lock_unpoisoned(&self.target_mode);
+        *guard = mode.to_owned();
+        Ok(guard.clone())
     }
 
     /// Retrieve the most recently created waiting session ID, if any.
@@ -66,7 +122,9 @@ impl SessionManager {
         for (id, entry) in lock.iter() {
             let data = lock_unpoisoned(&entry.data);
             if matches!(data.state, SessionState::Waiting)
-                && latest.as_ref().is_none_or(|(_, t)| data.created_at > *t)
+                && latest
+                    .as_ref()
+                    .is_none_or(|(_, timestamp)| data.created_at > *timestamp)
             {
                 latest = Some((id.clone(), data.created_at));
             }
@@ -81,7 +139,13 @@ impl SessionManager {
         initial_latex: Option<String>,
         initial_font_pt: Option<f32>,
     ) -> String {
-        self.create_session_with_target(initial_mathml, initial_latex, initial_font_pt, "omml")
+        let default_mode = self.target_mode();
+        self.create_session_with_target(
+            initial_mathml,
+            initial_latex,
+            initial_font_pt,
+            &default_mode,
+        )
     }
 
     /// Open a session while preserving the Office insertion target.
@@ -92,6 +156,24 @@ impl SessionManager {
         initial_font_pt: Option<f32>,
         target_mode: &str,
     ) -> String {
+        self.create_session_with_source(
+            initial_mathml,
+            initial_latex,
+            initial_font_pt,
+            target_mode,
+            None,
+        )
+    }
+
+    /// Open a session with the originating add-in identifier.
+    pub(super) fn create_session_with_source(
+        &self,
+        initial_mathml: String,
+        initial_latex: Option<String>,
+        initial_font_pt: Option<f32>,
+        target_mode: &str,
+        source_app: Option<String>,
+    ) -> String {
         let id = uuid::Uuid::new_v4().to_string();
         let entry = Arc::new(SessionEntry {
             data: Mutex::new(SessionData {
@@ -99,7 +181,12 @@ impl SessionManager {
                 initial_mathml,
                 initial_latex,
                 initial_font_pt,
-                target_mode: target_mode.to_owned(),
+                target_mode: if matches!(source_app.as_deref(), Some("wps_slides" | "powerpoint")) {
+                    "mathtype".to_owned()
+                } else {
+                    target_mode.to_owned()
+                },
+                source_app,
                 created_at: Instant::now(),
                 state: SessionState::Waiting,
             }),
@@ -131,6 +218,14 @@ impl SessionManager {
         ))
     }
 
+    /// Return the add-in host associated with a session.
+    pub(super) fn source_app(&self, id: &str) -> Option<String> {
+        let sessions = lock_unpoisoned(&self.sessions);
+        let entry = sessions.get(id)?;
+        let data = lock_unpoisoned(&entry.data);
+        data.source_app.clone()
+    }
+
     /// Target and lifecycle metadata used by native editors. Existing getters stay compatible.
     pub fn metadata(&self, id: &str) -> Option<(String, &'static str)> {
         let sessions = lock_unpoisoned(&self.sessions);
@@ -158,47 +253,88 @@ impl SessionManager {
         depth_pt: Option<f32>,
         font_pt: Option<f32>,
     ) -> Result<(), &'static str> {
+        let inferred_mode = if emf_path.is_some() {
+            "mathtype".to_owned()
+        } else {
+            self.metadata(id)
+                .map(|meta| meta.0)
+                .unwrap_or_else(|| DEFAULT_TARGET_MODE.to_owned())
+        };
+        self.update_session_output(
+            id,
+            SessionOutput {
+                target_mode: inferred_mode,
+                mathml,
+                latex: None,
+                flat_opc,
+                omml,
+                emf_path,
+                png_path: None,
+                pptx_path: None,
+                width_pt,
+                height_pt,
+                depth_pt,
+                font_pt,
+            },
+        )
+    }
+
+    /// Update a session with full dual-mode Office/Slides payloads and notify waiting long-polls.
+    pub fn update_session_output(
+        &self,
+        id: &str,
+        output: SessionOutput,
+    ) -> Result<(), &'static str> {
         let entry = {
             let lock = lock_unpoisoned(&self.sessions);
             lock.get(id).cloned().ok_or("session not found")?
         };
 
-        {
+        let stale_paths = {
             let mut data = lock_unpoisoned(&entry.data);
+            let mut stale = take_ready_artifacts(&data.state);
+            stale.retain(|path| {
+                let path_ref = Some(path.as_str());
+                path_ref != output.emf_path.as_deref()
+                    && path_ref != output.png_path.as_deref()
+                    && path_ref != output.pptx_path.as_deref()
+            });
+            data.target_mode = output.target_mode.clone();
             data.state = SessionState::Ready {
-                mathml,
-                flat_opc,
-                omml,
-                emf_path,
-                width_pt,
-                height_pt,
-                depth_pt,
-                font_pt,
+                target_mode: output.target_mode,
+                mathml: output.mathml,
+                latex: output.latex,
+                flat_opc: output.flat_opc,
+                omml: output.omml,
+                emf_path: output.emf_path,
+                png_path: output.png_path,
+                pptx_path: output.pptx_path,
+                width_pt: output.width_pt,
+                height_pt: output.height_pt,
+                depth_pt: output.depth_pt,
+                font_pt: output.font_pt,
             };
-        }
+            stale
+        };
+        remove_artifact_paths(stale_paths);
         entry.cond.notify_all();
         Ok(())
     }
 
-    /// Cancel a session, notifying any waiting long-poll request.
+    /// Cancel a session, cleaning up temporary artifacts and notifying any waiting long-poll request.
     pub fn cancel_session(&self, id: &str) -> Result<(), &'static str> {
         let entry = {
             let lock = lock_unpoisoned(&self.sessions);
             lock.get(id).cloned().ok_or("session not found")?
         };
 
-        let old_emf = {
+        let stale_paths = {
             let mut data = lock_unpoisoned(&entry.data);
-            let old = match &data.state {
-                SessionState::Ready { emf_path, .. } => emf_path.clone(),
-                _ => None,
-            };
+            let paths = take_ready_artifacts(&data.state);
             data.state = SessionState::Cancelled;
-            old
+            paths
         };
-        if let Some(path) = old_emf {
-            let _ = std::fs::remove_file(path);
-        }
+        remove_artifact_paths(stale_paths);
         entry.cond.notify_all();
         Ok(())
     }
@@ -232,30 +368,27 @@ impl SessionManager {
         Some(data.state.clone())
     }
 
-    /// Remove a session from the manager.
+    /// Remove a session from the manager and delete any tracked temporary preview files.
     pub fn remove_session(&self, id: &str) -> bool {
         let removed = {
             let mut lock = lock_unpoisoned(&self.sessions);
             lock.remove(id)
         };
         if let Some(entry) = removed {
-            let data = lock_unpoisoned(&entry.data);
-            if let SessionState::Ready {
-                emf_path: Some(ref path),
-                ..
-            } = data.state
-            {
-                let _ = std::fs::remove_file(path);
-            }
+            let paths = {
+                let data = lock_unpoisoned(&entry.data);
+                take_ready_artifacts(&data.state)
+            };
+            remove_artifact_paths(paths);
             true
         } else {
             false
         }
     }
 
-    /// Clean up sessions older than `max_age` and remove associated temporary EMF files.
+    /// Clean up sessions older than `max_age` and remove associated temporary `.emf`, `.png`, and `.pptx` files.
     pub fn cleanup_stale(&self, max_age: Duration) {
-        let mut stale_emfs = Vec::new();
+        let mut stale_paths = Vec::new();
         {
             let mut lock = lock_unpoisoned(&self.sessions);
             lock.retain(|_, entry| {
@@ -263,21 +396,121 @@ impl SessionManager {
                 if data.created_at.elapsed() < max_age {
                     true
                 } else {
-                    if let SessionState::Ready {
-                        emf_path: Some(ref path),
-                        ..
-                    } = data.state
-                    {
-                        stale_emfs.push(path.clone());
-                    }
+                    stale_paths.extend(take_ready_artifacts(&data.state));
                     false
                 }
             });
         }
-        for path in stale_emfs {
-            let _ = std::fs::remove_file(path);
+        remove_artifact_paths(stale_paths);
+        if max_age >= Duration::from_secs(SNIPPET_SWEEP_INTERVAL_SECS) {
+            sweep_stale_snippet_files_in(&std::env::temp_dir(), max_age);
         }
     }
+}
+
+/// Read the persisted `"target"` field from `settings.json`, falling back to `"omml"`.
+pub(crate) fn load_target_mode_from_settings(path: &Path) -> String {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return DEFAULT_TARGET_MODE.to_owned();
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return DEFAULT_TARGET_MODE.to_owned();
+    };
+    match parsed.get("target").and_then(|value| value.as_str()) {
+        Some("mathtype") => "mathtype".to_owned(),
+        _ => DEFAULT_TARGET_MODE.to_owned(),
+    }
+}
+
+/// Remove expired `eqntide_snippet_*.{emf,png,pptx}` files older than `max_age` inside `dir`.
+pub fn sweep_stale_snippet_files_in(dir: &Path, max_age: Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path: PathBuf = entry.path();
+        if !is_snippet_temp_file(&path) {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let is_expired = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|elapsed| elapsed >= max_age);
+        if is_expired {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// Periodically sweep expired `eqntide_snippet_*.{emf,png,pptx}` files in `std::env::temp_dir()`.
+pub(crate) fn maybe_sweep_stale_snippets(max_age: Duration) {
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let last_secs = LAST_SNIPPET_SWEEP_SECS.load(Ordering::Relaxed);
+    if now_secs.saturating_sub(last_secs) < SNIPPET_SWEEP_INTERVAL_SECS {
+        return;
+    }
+    if LAST_SNIPPET_SWEEP_SECS
+        .compare_exchange(last_secs, now_secs, Ordering::SeqCst, Ordering::Relaxed)
+        .is_ok()
+    {
+        sweep_stale_snippet_files_in(&std::env::temp_dir(), max_age);
+    }
+}
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn load_default_target_mode() -> String {
+    directories::ProjectDirs::from("com", "eqntide", "EqnTide")
+        .map(|dirs| load_target_mode_from_settings(&dirs.config_dir().join("settings.json")))
+        .unwrap_or_else(|| DEFAULT_TARGET_MODE.to_owned())
+}
+
+fn take_ready_artifacts(state: &SessionState) -> Vec<String> {
+    let mut paths = Vec::new();
+    if let SessionState::Ready {
+        emf_path,
+        png_path,
+        pptx_path,
+        ..
+    } = state
+    {
+        if let Some(path) = emf_path {
+            paths.push(path.clone());
+        }
+        if let Some(path) = png_path {
+            paths.push(path.clone());
+        }
+        if let Some(path) = pptx_path {
+            paths.push(path.clone());
+        }
+    }
+    paths
+}
+
+fn remove_artifact_paths(paths: Vec<String>) {
+    for path in paths {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn is_snippet_temp_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|file_name| file_name.to_str()) else {
+        return false;
+    };
+    name.starts_with(SNIPPET_TEMP_PREFIX)
+        && (name.ends_with(".emf") || name.ends_with(".png") || name.ends_with(".pptx"))
 }
 
 #[cfg(test)]

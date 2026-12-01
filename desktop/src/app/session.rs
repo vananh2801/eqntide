@@ -176,10 +176,21 @@ impl App {
         }
     }
 
+    /// Explain why OMML is unavailable for the active Office session, if restricted.
+    pub(super) fn omml_disabled_reason(&self) -> Option<&'static str> {
+        self.session.as_ref().and(self.session_omml_disabled_reason)
+    }
+
     /// Saves or cancels the active Office session (or writes standalone MathML to disk).
     pub(super) fn finish_session(&mut self, save: bool) {
         if self.busy {
             return;
+        }
+        if save && self.target != "mathtype" {
+            if let Some(reason) = self.omml_disabled_reason() {
+                self.status = reason.into();
+                return;
+            }
         }
         if save && self.command_input.is_some() {
             self.status =

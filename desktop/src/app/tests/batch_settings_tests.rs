@@ -51,6 +51,40 @@ fn with_settings_path_restores_all_persisted_preferences() {
 }
 
 #[test]
+fn presentation_hosts_restrict_omml_only_while_their_session_is_active() {
+    let ctx = egui::Context::default();
+    let mut app = super::helpers::app();
+    for (id, source, restricted) in [
+        ("slides", Some("wps_slides"), true),
+        ("powerpoint", Some("powerpoint"), true),
+        ("writer", None, false),
+    ] {
+        app.loading_session = Some(id.into());
+        app.tx
+            .send(Event::Session(
+                id.into(),
+                Ok(serde_json::json!({
+                    "state": "waiting", "mathml": "<math><mi>x</mi></math>",
+                    "source_app": source, "target_mode": "omml"
+                })),
+            ))
+            .unwrap();
+        app.process_events(&ctx);
+        assert_eq!(app.omml_disabled_reason().is_some(), restricted);
+        assert_eq!(app.target, if restricted { "mathtype" } else { "omml" });
+        assert!(!app.settings_dirty);
+        if restricted {
+            app.target = "omml".into();
+            app.finish_session(true);
+            assert!(!app.busy);
+            assert!(app.status.contains("OMML insertion is not supported"));
+        }
+    }
+    app.session = None;
+    assert!(app.omml_disabled_reason().is_none());
+}
+
+#[test]
 fn office_session_overrides_do_not_overwrite_saved_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.json");

@@ -188,6 +188,8 @@ pub struct App {
     pub(super) font_pt: f32,
     /// Active Office output target (`"omml"` or `"mathtype"`).
     pub(super) target: String,
+    /// Reason native OMML output is unavailable for the loaded Office host.
+    pub(super) session_omml_disabled_reason: Option<&'static str>,
     /// Canvas preview zoom factor.
     pub(super) zoom: f32,
 
@@ -455,6 +457,7 @@ impl App {
             close_deadline: None,
             font_pt: 12.0,
             target: "omml".into(),
+            session_omml_disabled_reason: None,
             zoom: 2.0,
             tab: 0,
             category: palette::DEFAULT_GROUP.into(),

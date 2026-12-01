@@ -7,14 +7,14 @@ use tiny_http::{Method, Request};
 use crate::service::{decode_input_to_mathml, parse_latex_to_mathml};
 use crate::{
     mathml_to_flat_opc, mathml_to_mtef_bytes, mathml_to_omml_xml, render_emf_with_mtef,
-    FlatOpcMode, MathNode,
+    render_preview, FlatOpcMode, MathNode,
 };
 
 use super::super::protocol::{
     SessionActionResponse, SessionOpenRequest, SessionOpenResponse, SessionUpdateRequest,
-    SessionWaitResponse, WindowShowRequest,
+    SessionWaitResponse, TargetRequest, TargetResponse, WindowShowRequest,
 };
-use super::super::session::{SessionManager, SessionState};
+use super::super::session::{SessionManager, SessionOutput, SessionState};
 use super::http::{
     body_error_response, error_response, json_response, parse_query_param, read_body, HttpResponse,
 };
@@ -34,6 +34,8 @@ pub(super) fn handle_session_route(
     origin: Option<&str>,
 ) -> Option<HttpResponse> {
     match (method, path) {
+        (Method::Get, "/target") => Some(handle_target_get(session_mgr, origin)),
+        (Method::Post, "/target") => Some(handle_target_post(req, session_mgr, origin)),
         (Method::Get, route_path)
             if route_path.starts_with("/session/")
                 && !route_path.ends_with("/wait")
@@ -55,6 +57,7 @@ pub(super) fn handle_session_route(
                         "font_pt": font_pt,
                         "target_mode": session_mgr.metadata(session_id).map(|meta| meta.0),
                         "state": session_mgr.metadata(session_id).map(|meta| meta.1),
+                        "source_app": session_mgr.source_app(session_id),
                     }),
                     origin,
                 ),
@@ -201,11 +204,12 @@ fn handle_session_open(
             }
         }
     };
-    let session_id = session_mgr.create_session_with_target(
+    let session_id = session_mgr.create_session_with_source(
         mathml.clone(),
         latex.clone(),
         open_req.font_pt,
         &open_req.target_mode,
+        open_req.source_app.clone(),
     );
     if let Some(callback) = window_cb {
         callback(DesktopWindowRequest {
@@ -252,10 +256,14 @@ fn handle_session_wait(
         .clamp(1, 300);
     match session_mgr.wait_session(session_id, Duration::from_secs(timeout_secs)) {
         Some(SessionState::Ready {
+            target_mode,
             mathml,
+            latex,
             flat_opc,
             omml,
             emf_path,
+            png_path,
+            pptx_path,
             width_pt,
             height_pt,
             depth_pt,
@@ -265,10 +273,14 @@ fn handle_session_wait(
             &SessionWaitResponse {
                 status: "ready".into(),
                 session_id: session_id.into(),
+                target_mode: Some(target_mode),
                 mathml: Some(mathml),
+                latex,
                 flat_opc: Some(flat_opc),
                 omml: Some(omml),
                 emf_path,
+                png_path,
+                pptx_path,
                 width_pt,
                 height_pt,
                 depth_pt,
@@ -321,6 +333,17 @@ fn handle_session_update(
             origin,
         );
     }
+    let is_presentation = matches!(
+        session_mgr.source_app(session_id).as_deref(),
+        Some("wps_slides" | "powerpoint")
+    );
+    if is_presentation && !update.target_mode.eq_ignore_ascii_case("mathtype") {
+        return error_response(
+            422,
+            "OMML insertion is not supported in presentation sessions.",
+            origin,
+        );
+    }
     let math = match MathNode::parse(&update.mathml) {
         Ok(math) => math,
         Err(error) => {
@@ -356,42 +379,86 @@ fn handle_session_update(
             return error_response(500, &format!("failed to generate OMML: {error}"), origin)
         }
     };
-    // WPS prefers `emf_path` over `flat_opc`; supplying a picture for OMML would
-    // silently turn a native equation into a MathType picture on insertion.
-    let picture = if is_mathtype {
+    let latex = Some(math.to_latex());
+    let target_mode = if is_mathtype {
+        "mathtype".to_owned()
+    } else {
+        "omml".to_owned()
+    };
+
+    let (emf_path, png_path, pptx_path, width_pt, height_pt, depth_pt) = if is_mathtype {
         let mtef = mathml_to_mtef_bytes(&math)
             .ok()
             .map(|records| crate::mtef::build_mtef(&records));
-        render_emf_with_mtef(&math, update.font_pt, mtef.as_deref()).ok()
-    } else {
-        None
-    };
-    let (emf_path, width_pt, height_pt, depth_pt) = if let Some(picture) = picture {
-        let path = std::env::temp_dir().join(format!("eqntide_{session_id}.emf"));
-        let path = path.to_string_lossy().into_owned();
-        if let Err(error) = std::fs::write(&path, &picture.emf) {
+        let picture = match render_emf_with_mtef(&math, update.font_pt, mtef.as_deref()) {
+            Ok(pic) => pic,
+            Err(error) => {
+                return error_response(500, &format!("failed to render EMF: {error}"), origin)
+            }
+        };
+        let png_preview = if is_presentation {
+            match render_preview(&math, update.font_pt) {
+                Ok(pic) => Some(pic),
+                Err(error) => {
+                    return error_response(500, &format!("failed to render PNG: {error}"), origin)
+                }
+            }
+        } else {
+            None
+        };
+        let temp_dir = std::env::temp_dir();
+        let emf_file = temp_dir.join(format!("eqntide_{session_id}.emf"));
+        let png_file = temp_dir.join(format!("eqntide_{session_id}.png"));
+        if let Err(error) = std::fs::write(&emf_file, &picture.emf) {
             return error_response(500, &format!("failed to write EMF: {error}"), origin);
         }
+        let png_path = if let Some(preview) = png_preview {
+            if let Err(error) = std::fs::write(&png_file, &preview.png) {
+                let _ = std::fs::remove_file(&emf_file);
+                return error_response(500, &format!("failed to write PNG: {error}"), origin);
+            }
+            Some(png_file.to_string_lossy().into_owned())
+        } else {
+            None
+        };
         (
-            Some(path),
+            Some(emf_file.to_string_lossy().into_owned()),
+            png_path,
+            None,
             Some(picture.width_pt),
             Some(picture.height_pt),
             Some(picture.depth_pt),
         )
     } else {
-        (None, None, None, None)
+        (None, None, None, None, None, None)
     };
-    if let Err(error) = session_mgr.update_session(
+
+    if let Err(error) = session_mgr.update_session_output(
         session_id,
-        update.mathml,
-        flat_opc,
-        omml,
-        emf_path,
-        width_pt,
-        height_pt,
-        depth_pt,
-        Some(update.font_pt),
+        SessionOutput {
+            target_mode,
+            mathml: update.mathml,
+            latex,
+            flat_opc,
+            omml,
+            emf_path: emf_path.clone(),
+            png_path: png_path.clone(),
+            pptx_path: pptx_path.clone(),
+            width_pt,
+            height_pt,
+            depth_pt,
+            font_pt: Some(update.font_pt),
+        },
     ) {
+        if let Some(path) = emf_path {
+            let _ = std::fs::remove_file(path);
+        }
+        if let Some(path) = png_path {
+            let _ = std::fs::remove_file(path);
+        }
+        if let Some(path) = pptx_path {
+            let _ = std::fs::remove_file(path);
+        }
         return error_response(404, error, origin);
     }
     json_response(
@@ -404,6 +471,45 @@ fn handle_session_update(
     )
 }
 
+fn handle_target_get(session_mgr: &SessionManager, origin: Option<&str>) -> HttpResponse {
+    json_response(
+        200,
+        &TargetResponse {
+            status: "ok".into(),
+            target_mode: session_mgr.target_mode(),
+        },
+        origin,
+    )
+}
+
+fn handle_target_post(
+    req: &mut Request,
+    session_mgr: &SessionManager,
+    origin: Option<&str>,
+) -> HttpResponse {
+    let body = match read_body(req) {
+        Ok(body) => body,
+        Err(err) => return body_error_response(err, origin),
+    };
+    let payload: TargetRequest = match serde_json::from_str(&body) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return error_response(400, &format!("invalid JSON payload: {error}"), origin)
+        }
+    };
+    match session_mgr.set_target_mode(&payload.target_mode) {
+        Ok(target_mode) => json_response(
+            200,
+            &TargetResponse {
+                status: "ok".into(),
+                target_mode,
+            },
+            origin,
+        ),
+        Err(error) => error_response(400, error, origin),
+    }
+}
+
 fn session_wait_empty_response(
     status: &str,
     session_id: &str,
@@ -414,10 +520,14 @@ fn session_wait_empty_response(
         &SessionWaitResponse {
             status: status.into(),
             session_id: session_id.into(),
+            target_mode: None,
             mathml: None,
+            latex: None,
             flat_opc: None,
             omml: None,
             emf_path: None,
+            png_path: None,
+            pptx_path: None,
             width_pt: None,
             height_pt: None,
             depth_pt: None,

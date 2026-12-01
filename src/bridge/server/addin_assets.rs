@@ -6,14 +6,13 @@ use tiny_http::{Header, Response, StatusCode};
 
 use super::http::{add_cors_headers, error_response, HttpResponse};
 
-/// Dispatch static add-in routes (`/wps-addin/*`), returning `None` for other paths.
+/// Dispatch static add-in routes (`/wps-addin/*`, `/wps-slides-addin/*`), returning `None` for other paths.
 pub(super) fn serve_addin_route(path: &str, origin: Option<&str>) -> Option<HttpResponse> {
-    let (folder, rel_path) = match path {
-        route_path if route_path.starts_with("/wps-addin/") => (
-            "wps-addin",
-            route_path.strip_prefix("/wps-addin/").unwrap_or(""),
-        ),
-        _ => return None,
+    let (folder, rel_path) = if let Some(rel) = path.strip_prefix("/wps-addin/") {
+        ("wps-addin", rel)
+    } else {
+        let rel = path.strip_prefix("/wps-slides-addin/")?;
+        ("wps-slides-addin", rel)
     };
     Some(
         serve_addin_file(folder, rel_path, origin)

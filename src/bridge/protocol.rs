@@ -37,6 +37,9 @@ pub struct HealthResponse {
 /// Request payload for `POST /session/open`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionOpenRequest {
+    /// Add-in host identifier, such as "wps_slides" or "powerpoint"; omitted by older clients.
+    #[serde(default)]
+    pub source_app: Option<String>,
     /// Raw equation data (Flat OPC XML, OMML `<m:oMath>`, MathML `<math>`, or LaTeX string).
     #[serde(default)]
     pub data: String,
@@ -69,21 +72,29 @@ pub struct SessionWaitResponse {
     /// Status: "ready", "cancelled", or "timeout".
     pub status: String,
     pub session_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mathml: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latex: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flat_opc: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omml: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emf_path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub png_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pptx_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width_pt: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_pt: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth_pt: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_pt: Option<f32>,
 }
 
@@ -112,7 +123,7 @@ pub struct ConvertSnippetRequest {
     /// Source format: "auto", "flat_opc", "omml", "mathml", "ole_base64", "emf_base64", "wmf_base64".
     #[serde(default = "default_format")]
     pub from: String,
-    /// Target format: "flat_opc_omml", "flat_opc_mathtype", "omml", "mathml".
+    /// Target format: "flat_opc_omml", "flat_opc_mathtype", "omml", "mathml", "latex", "emf", "png", "picture", "pptx_omml".
     #[serde(default = "default_to_target")]
     pub to: String,
     /// Point size for vector EMF preview rendering.
@@ -125,13 +136,25 @@ pub struct ConvertSnippetRequest {
 pub struct ConvertSnippetResponse {
     pub status: String,
     pub result: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emf_path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub png_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pptx_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omml: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mathml: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latex: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width_pt: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_pt: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth_pt: Option<f32>,
 }
 
@@ -175,4 +198,18 @@ pub struct WindowShowRequest {
     pub session_id: Option<String>,
     #[serde(default)]
     pub tab: Option<String>,
+}
+
+/// Request payload for `POST /target`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TargetRequest {
+    /// Output target mode (`"omml"` or `"mathtype"`).
+    pub target_mode: String,
+}
+
+/// Response payload for `GET /target` and `POST /target`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TargetResponse {
+    pub status: String,
+    pub target_mode: String,
 }
