@@ -7,7 +7,11 @@ Defines the idle-quiet message policy, static indicator presentation without spi
 ## Requirements
 
 ### Requirement: Quiet idle status bar without onboarding hints or spinner animation
-The desktop application SHALL preserve the `32px` bottom status bar height, initialize the status message to empty, vertically center all status bar items (readiness dot, buttons, and text), render the bridge readiness indicator as a static vector circle (filled when connected, stroked when disconnected) colored with the active theme accent color without a spinner or `"Working…"` prefix when `self.busy` is true, display `"Importing background image…"` in the status bar while a background image import is running (`self.background_importing`), and SHALL NOT display persistent onboarding hints or routine editing confirmations, while keeping status message text in standard primary or error colors.
+The desktop application SHALL retain a vertically centered `32px` status bar with empty initial text and a static accent-colored bridge readiness circle. It SHALL show background-import progress, omit spinners and routine hints or confirmations, and keep status text in standard primary or error colors.
+
+#### Scenario: Status bar appearance remains quiet during idle and busy states
+- **WHEN** the desktop status bar renders at startup, during editing, during a busy operation, or during background-image import
+- **THEN** The desktop application SHALL preserve the `32px` bottom status bar height, initialize the status message to empty, vertically center all status bar items (readiness dot, buttons, and text), render the bridge readiness indicator as a static vector circle (filled when connected, stroked when disconnected) colored with the active theme accent color without a spinner or `"Working…"` prefix when `self.busy` is true, display `"Importing background image…"` in the status bar while a background image import is running (`self.background_importing`), and SHALL NOT display persistent onboarding hints or routine editing confirmations, while keeping status message text in standard primary or error colors.
 
 #### Scenario: Launching desktop application in standalone mode shows no status message
 - **WHEN** the desktop application launches without an active Office session, error, background import, or compatibility warning
@@ -49,7 +53,11 @@ When the user modifies the equation, edits `LaTeX source`, loads a new equation,
 - **THEN** the status bar displays `"Office session — Save to return"`, and clears that notice once the user begins editing the equation
 
 ### Requirement: Preservation of actionable errors, warnings, and major outcomes
-Streamlining idle and routine messages SHALL preserve `LaTeX error: ...` diagnostics, compatibility `Warning: ...` banners for the active output target, active progress states (`"Updating equation…"`, `"Returning the result to Office…"`), blocking save/matrix validation messages, operational I/O or bridge errors, and final outcomes (`"Saved."`, `"Batch finished."`, `"Batch stopped."`), while keeping the accent-colored bridge readiness dot unchanged and suppressing cross-target OMML warnings when `MathType` is the active target.
+Streamlining status messages SHALL preserve actionable diagnostics, active-target compatibility warnings, progress, validation failures, operational errors, and final outcomes. The readiness dot SHALL remain unchanged, and MathType output SHALL suppress OMML-only warnings.
+
+#### Scenario: Status simplification retains actionable messages and outcome text
+- **WHEN** an error, compatibility warning, active progress state, blocking validation, operational failure, or final outcome is available for display
+- **THEN** Streamlining idle and routine messages SHALL preserve `LaTeX error: ...` diagnostics, compatibility `Warning: ...` banners for the active output target, active progress states (`"Updating equation…"`, `"Returning the result to Office…"`), blocking save/matrix validation messages, operational I/O or bridge errors, and final outcomes (`"Saved."`, `"Batch finished."`, `"Batch stopped."`), while keeping the accent-colored bridge readiness dot unchanged and suppressing cross-target OMML warnings when `MathType` is the active target.
 
 #### Scenario: Actionable errors and compatibility warnings remain visible until resolved
 - **WHEN** an invalid LaTeX input, unsupported construct for the active output target (`OMML` when `OMML` is active, or `MathType` when `MathType` is active), blocked save attempt, or session/bridge failure occurs

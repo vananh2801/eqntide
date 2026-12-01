@@ -48,7 +48,11 @@ The **Finish current equation**, **Custom matrix**, and **Shortcut conflict** di
 - **THEN** it renders centered inside a modal frame with uniform `20px` four-side padding, a centered heading, concise conflict details, and right-aligned `30px`-tall action buttons with `14px × 6px` button padding
 
 ### Requirement: Escape key cancels or continues editing cleanly
-Pressing `Escape` while **Finish current equation**, **Custom matrix**, or **Shortcut conflict** is open SHALL dismiss the modal as a non-destructive cancel action and restore focus appropriately (`Equation Canvas` / `LaTeX source` for editor modals, or the Settings shortcuts view for **Shortcut conflict**), except when an in-flight save/cancel request (`busy`) blocks dismissal or an inner dropdown popup (`ComboBox`) is currently open, and pressing `Escape` on the **Equation Canvas** to open **Finish current equation** SHALL NOT immediately dismiss it on the same frame.
+`Escape` SHALL cancel the active editor or shortcut modal non-destructively and restore its appropriate focus, unless busy save/cancel work or an inner dropdown prevents dismissal. Opening **Finish current equation** with `Escape` SHALL NOT dismiss it in the same frame.
+
+#### Scenario: Escape respects modal focus destinations and dismissal exceptions
+- **WHEN** the user presses `Escape` in **Finish current equation**, **Custom matrix**, **Shortcut conflict**, or on the **Equation Canvas**
+- **THEN** Pressing `Escape` while **Finish current equation**, **Custom matrix**, or **Shortcut conflict** is open SHALL dismiss the modal as a non-destructive cancel action and restore focus appropriately (`Equation Canvas` / `LaTeX source` for editor modals, or the Settings shortcuts view for **Shortcut conflict**), except when an in-flight save/cancel request (`busy`) blocks dismissal or an inner dropdown popup (`ComboBox`) is currently open, and pressing `Escape` on the **Equation Canvas** to open **Finish current equation** SHALL NOT immediately dismiss it on the same frame.
 
 #### Scenario: Escape dismisses Finish current equation as Continue editing
 - **WHEN** **Finish current equation** is open (either from clicking window close, switching sessions, or pressing `Escape` on a previous frame) and the user presses `Escape` while not `busy`
@@ -67,7 +71,11 @@ Pressing `Escape` while **Finish current equation**, **Custom matrix**, or **Sho
 - **THEN** **Shortcut conflict** closes without modifying any shortcut bindings
 
 ### Requirement: Initial primary-button focus and trapped keyboard navigation in modals
-When **Finish current equation**, **Custom matrix**, or **Shortcut conflict** opens, the desktop application SHALL focus the primary action button (`Save`, or `Stop batch` when a batch job is running; `Save` in **Custom matrix**; `Replace` or `Cancel` in **Shortcut conflict**), SHALL trap `Tab` / `Shift+Tab` within the modal's enabled controls, SHALL allow `ArrowLeft` / `ArrowRight` to move focus between horizontal modal action buttons, and SHALL activate the focused button on `Enter` or `Space`.
+On opening **Finish current equation**, **Custom matrix**, or **Shortcut conflict**, the application SHALL focus its primary action, trap `Tab` / `Shift+Tab` within enabled modal controls, move between horizontal action buttons with `ArrowLeft` / `ArrowRight`, and activate the focused button with `Enter` or `Space`.
+
+#### Scenario: Modal primary focus follows the dialog and batch state
+- **WHEN** **Finish current equation**, **Custom matrix**, or **Shortcut conflict** opens or receives keyboard navigation
+- **THEN** When **Finish current equation**, **Custom matrix**, or **Shortcut conflict** opens, the desktop application SHALL focus the primary action button (`Save`, or `Stop batch` when a batch job is running; `Save` in **Custom matrix**; `Replace` or `Cancel` in **Shortcut conflict**), SHALL trap `Tab` / `Shift+Tab` within the modal's enabled controls, SHALL allow `ArrowLeft` / `ArrowRight` to move focus between horizontal modal action buttons, and SHALL activate the focused button on `Enter` or `Space`.
 
 #### Scenario: Finish current equation starts focused on Save and supports Tab, ArrowLeft/Right, and Enter
 - **WHEN** **Finish current equation** opens with `Save`, `Discard`, and `Cancel` enabled

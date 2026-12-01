@@ -22,7 +22,11 @@ The **Fences** palette SHALL provide one-column, left-aligned system-of-equation
 - **THEN** the equation renders with a full-height left delimiter and serializes cleanly to LaTeX, OMML, and MathType/MTEF without extra empty columns
 
 ### Requirement: One-sided left delimiter options in Custom matrix dialog
-The **Custom matrix** dialog SHALL expose **Rows**, **Columns**, and **Delimiters** without an **Alignment** selector, including one-sided left delimiter options (`Left brace {` and `Left bracket [`) in **Delimiters**. Selecting `Left brace {` or `Left bracket [` SHALL produce a left-aligned `<mtable>` (`columnalign="left"`) that exports as `\begin{aligned} ... \end{aligned}` across any row and column count, while selecting `None`, `Parentheses ( )`, `Brackets [ ]`, `Braces { }`, `Bars | |`, or `Double bars ‖ ‖` SHALL produce an unattributed `<mtable>` that exports as `\begin{matrix} ... \end{matrix}`.
+**Custom matrix** SHALL expose **Rows**, **Columns**, and **Delimiters** without **Alignment**. One-sided left braces or brackets SHALL create left-aligned tables exported as `aligned`; all other listed delimiter choices SHALL create unattributed tables exported as `matrix`, for any row and column count.
+
+#### Scenario: Delimiter choices determine table alignment and LaTeX environment
+- **WHEN** the user configures any row and column count and selects a delimiter in **Custom matrix**
+- **THEN** The **Custom matrix** dialog SHALL expose **Rows**, **Columns**, and **Delimiters** without an **Alignment** selector, including one-sided left delimiter options (`Left brace {` and `Left bracket [`) in **Delimiters**. Selecting `Left brace {` or `Left bracket [` SHALL produce a left-aligned `<mtable>` (`columnalign="left"`) that exports as `\begin{aligned} ... \end{aligned}` across any row and column count, while selecting `None`, `Parentheses ( )`, `Brackets [ ]`, `Braces { }`, `Bars | |`, or `Double bars ‖ ‖` SHALL produce an unattributed `<mtable>` that exports as `\begin{matrix} ... \end{matrix}`.
 
 #### Scenario: Creating a 4-row left-aligned curly-brace system via Custom matrix
 - **WHEN** the user opens **Custom matrix**, sets **Rows** to `4`, **Columns** to `1`, **Delimiters** to `Left brace {`, and clicks **Save**
