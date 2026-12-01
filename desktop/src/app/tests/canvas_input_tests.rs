@@ -2073,8 +2073,8 @@ fn canvas_selection_renders_contiguous_lightly_rounded_highlight() {
     let scale = app.zoom * 96.0 / 72.0;
     app.editor.select_node(minus_id);
     let minus_rect = app.selection_rect(Pos2::ZERO, scale).unwrap();
-    let expected_top = (minus_region.baseline - 0.72 * app.font_pt) * scale;
-    let expected_bottom = (minus_region.baseline + 0.22 * app.font_pt) * scale;
+    let expected_top = (minus_region.baseline - 0.72 * CANVAS_FONT_PT) * scale;
+    let expected_bottom = (minus_region.baseline + 0.22 * CANVAS_FONT_PT) * scale;
     assert!((minus_rect.top() - expected_top).abs() < 0.1);
     assert!((minus_rect.bottom() - expected_bottom).abs() < 0.1);
     assert!(minus_rect.top() < minus_region.y * scale);
@@ -3397,4 +3397,60 @@ fn command_popup_preserves_manual_wheel_scroll_and_auto_scrolls_only_on_open_edi
         suggestion_visible_y(&reopened_out, "Parentheses").is_some(),
         "reopening the command popup should reset scroll to the initial selection"
     );
+}
+
+#[test]
+fn canvas_preview_and_geometry_ignore_output_font_size() {
+    let ctx = egui::Context::default();
+    let xml = "<math><mfrac><msup><mi>x</mi><mn>2</mn></msup><mrow/></mfrac></math>";
+    for session in [None, Some("office".to_owned())] {
+        for zoom in [1.5, 2.0, 4.0] {
+            let mut app = super::helpers::app();
+            app.session = session.clone();
+            app.zoom = zoom;
+            assert!(app.load_math(xml, None, Some(12.0)));
+            app.sync_render(&ctx);
+            let rendered = app.rendered.as_ref().unwrap();
+            let before = Rendered {
+                image: rendered.image.clone(),
+                preview: rendered.preview.clone(),
+                placeholders: rendered.placeholders.clone(),
+            };
+            let origin = Pos2::new(20.0, 30.0);
+            let scale = zoom * 96.0 / 72.0;
+            let caret_before = app.caret_rect(origin, scale);
+            let caret_font_before = app.caret_font_pt(app.editor.caret().node);
+            assert!(!before.placeholders.is_empty());
+            app.font_pt = 36.0;
+            app.mark_canvas_changed();
+            app.sync_render(&ctx);
+            assert!(app.is_dirty());
+            assert_eq!(app.font_pt, 36.0);
+            let after = app.rendered.as_ref().unwrap();
+            assert_eq!(before.image, after.image);
+            assert_eq!(
+                before.preview.preview.width_pt,
+                after.preview.preview.width_pt
+            );
+            assert_eq!(
+                before.preview.preview.height_pt,
+                after.preview.preview.height_pt
+            );
+            assert_eq!(caret_before, app.caret_rect(origin, scale));
+            assert_eq!(
+                caret_font_before,
+                app.caret_font_pt(app.editor.caret().node)
+            );
+            for (previous, current) in before.preview.regions.iter().zip(&after.preview.regions) {
+                assert_eq!(previous.carets, current.carets);
+                assert_eq!(
+                    (previous.x, previous.y, previous.width, previous.height),
+                    (current.x, current.y, current.width, current.height)
+                );
+            }
+            assert!(app.load_math(xml, None, Some(36.0)));
+            app.sync_render(&ctx);
+            assert_eq!(before.image, app.rendered.as_ref().unwrap().image);
+        }
+    }
 }

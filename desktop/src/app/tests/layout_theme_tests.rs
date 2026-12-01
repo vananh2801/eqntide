@@ -446,7 +446,7 @@ fn canvas_scrolls_only_for_formula_overflow_across_dpi_changes() {
             (&both, true, true, false),
             (&short, false, false, true),
         ] {
-            let mut preview = eqntide::render::render_interactive(math, app.font_pt).unwrap();
+            let mut preview = eqntide::render::render_interactive(math, CANVAS_FONT_PT).unwrap();
             if near_fit {
                 let scale = app.zoom * 96.0 / 72.0;
                 preview.preview.width_pt = (full_size.x - 12.0 - 4.0) / scale;
@@ -1149,7 +1149,7 @@ fn ayu_canvas_surfaces_adapt_by_theme_and_hide_preset_pickers_in_settings() {
 
     // Render preview texture for ink verification.
     let (mask, preview) =
-        eqntide::render::render_interactive_alpha_scaled(&app.editor.math(), app.font_pt, 1.0)
+        eqntide::render::render_interactive_alpha_scaled(&app.editor.math(), CANVAS_FONT_PT, 1.0)
             .unwrap();
     let img = egui::ColorImage {
         size: [mask.width as usize, mask.height as usize],
@@ -3243,10 +3243,10 @@ fn equation_canvas_ctrl_wheel_anchors_zoom_at_pointer_and_avoids_plain_scroll() 
     ThemeTokens::apply_style(&ctx);
     let mut app = super::helpers::app();
     let mut tall = "<mi>x</mi>".to_string();
-    for _ in 0..4 {
+    for _ in 0..6 {
         tall = format!("<mfrac>{tall}<mi>y</mi></mfrac>");
     }
-    let wide = format!("<mi>{}</mi>", "x".repeat(28));
+    let wide = format!("<mi>{}</mi>", "x".repeat(34));
     let mathml = format!("<math>{tall}{wide}</math>");
     assert!(app.load_math(&mathml, None, Some(14.0)));
 

@@ -1,6 +1,6 @@
 //! Visual equation canvas painting, placeholder hit-testing, caret geometry, and LaTeX source box.
 
-use super::{App, CONTENT_PADDING, LATEX_INPUT_HEIGHT, LATEX_PANEL_HEIGHT};
+use super::{App, CANVAS_FONT_PT, CONTENT_PADDING, LATEX_INPUT_HEIGHT, LATEX_PANEL_HEIGHT};
 use crate::{
     settings::StartupFocus,
     theme::{self, CanvasPalette},
@@ -482,10 +482,10 @@ impl App {
     /// Computes the effective MathML script/displaystyle font size (pt) at node `id`.
     pub(super) fn caret_font_pt(&self, id: u64) -> f32 {
         let Some(path) = self.editor.path(id) else {
-            return self.font_pt;
+            return CANVAS_FONT_PT;
         };
         let mut node = self.editor.root();
-        let mut em = self.font_pt;
+        let mut em = CANVAS_FONT_PT;
         let mut display = true;
         for &child_idx in &path {
             let ds = node
@@ -527,7 +527,7 @@ impl App {
             };
             node = next;
         }
-        em.max(self.font_pt * 0.45)
+        em.max(CANVAS_FONT_PT * 0.45)
     }
 
     /// Computes the screen-space caret bar rectangle for the active editor selection/cursor.

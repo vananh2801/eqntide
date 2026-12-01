@@ -1,6 +1,6 @@
 //! Background event draining, debounced LaTeX parsing, and async raster render sync.
 
-use super::{App, GpuProfile, Intent, PLACEHOLDER_ATTR};
+use super::{App, GpuProfile, Intent, CANVAS_FONT_PT, PLACEHOLDER_ATTR};
 use crate::{
     batch, commands,
     update::{self, UpdateCheckOutcome, UpdateState},
@@ -378,7 +378,7 @@ impl App {
         self.render_busy = true;
         self.requested_key = self.render_key;
         let key = self.render_key;
-        let font = self.font_pt;
+        let font = CANVAS_FONT_PT;
         let mut math = self.editor.math();
         fn inject_placeholders(node: &mut MathNode) {
             if eqntide_editor::is_opaque_tag(&node.tag) {

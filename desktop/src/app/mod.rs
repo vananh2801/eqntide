@@ -75,6 +75,8 @@ use std::{
 pub(super) const LATEX_PANEL_HEIGHT: f32 = 88.0;
 /// Inner height available to the multiline LaTeX source editor box.
 pub(super) const LATEX_INPUT_HEIGHT: f32 = LATEX_PANEL_HEIGHT - CONTENT_PADDING as f32;
+/// Fixed equation preview font size in points, independent of output size.
+pub(super) const CANVAS_FONT_PT: f32 = 12.0;
 /// MathML marker attribute identifying placeholder slots during rendering.
 pub(super) const PLACEHOLDER_ATTR: &str = "data-eqntide-placeholder";
 
