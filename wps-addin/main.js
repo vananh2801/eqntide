@@ -118,6 +118,7 @@ function wpsLog(msg) {
   } catch (_) {}
 }
 var g_currentSessionId = null;
+var g_continuationSession = null;
 var g_currentWaitXhr = null;
 
 /**
@@ -262,6 +263,7 @@ function isLatexText(text) {
  * Cancel any ongoing session wait requests to prevent hangs or race conditions.
  */
 function cancelPendingSession() {
+  g_continuationSession = null;
   if (g_currentWaitXhr) {
     try {
       g_currentWaitXhr.abort();
@@ -589,16 +591,102 @@ function getDocumentFontSize(range) {
   return 12.0;
 }
 
+// Copy only supported scalar values; host Font objects remain live during import.
+function captureContinuationFont(font) {
+  var snapshot = {};
+  ["Name", "Size", "Bold", "Italic"].forEach(function (property) {
+    try {
+      var value = font[property];
+      if (property === "Name" ? (typeof value === "string" && value.length > 0) :
+          property === "Size" ? isValidFontSizePt(value) :
+          (value === true || value === false || value === 0 || value === -1 || value === 1)) {
+        snapshot[property] = value;
+      }
+    } catch (_) {}
+  });
+  return snapshot;
+}
+
+function continuationFontForRange(range, editing) {
+  try {
+    if (!editing) return captureContinuationFont(range.Font);
+    var paragraph = range.Paragraphs.Item(1).Range;
+    var doc = range.Document;
+    var directions = [-1, 1];
+    for (var directionIndex = 0; directionIndex < directions.length; directionIndex++) {
+      var direction = directions[directionIndex];
+      var offset = direction < 0 ? range.Start - 1 : range.End;
+      while (offset >= paragraph.Start && offset < paragraph.End) {
+        var candidate = doc.Range(offset, offset + 1);
+        if (!/[\r\n\x07\u200c\u0001\u0013\u0014\u0015]/.test(candidate.Text) && candidate.Text &&
+            (!candidate.InlineShapes || candidate.InlineShapes.Count === 0) &&
+            (!candidate.OMaths || candidate.OMaths.Count === 0) &&
+            (!candidate.Fields || candidate.Fields.Count === 0)) {
+          return captureContinuationFont(candidate.Font);
+        }
+        // Skip complete field spans, including their textual instruction codes.
+        if (candidate.Fields && candidate.Fields.Count > 0) {
+          var field = candidate.Fields.Item(1);
+          offset = direction < 0 ? Math.min(offset - 1, field.Code.Start - 2) :
+            Math.max(offset + 1, field.Result.End + 1);
+        } else {
+          offset += direction;
+        }
+      }
+    }
+    var style = paragraph.Style;
+    if (typeof style === "string") style = doc.Styles.Item(style);
+    return captureContinuationFont(style.Font);
+  } catch (_) { return {}; }
+}
+
+function restoreContinuationFont(snapshot) {
+  try {
+    var selection = wps.Application.Selection;
+    if (!selection || selection.Start !== selection.End) return;
+    Object.keys(snapshot).forEach(function (property) {
+      try { selection.Font[property] = snapshot[property]; } catch (_) {}
+    });
+    ["Position", "Subscript", "Superscript"].forEach(function (property) {
+      try { selection.Font[property] = property === "Position" ? 0 : false; } catch (_) {}
+    });
+  } catch (_) {}
+}
+
+function beginContinuationSession(range, editing) {
+  var font = continuationFontForRange(range, editing);
+  try {
+    var selection = wps.Application.Selection;
+    if (!editing && selection.Start === selection.End && selection.Font) {
+      font = captureContinuationFont(selection.Font);
+    }
+  } catch (_) {}
+  var context = { document: wps.Application.ActiveDocument, font: font };
+  g_continuationSession = context;
+  return context;
+}
+
+function continuationSessionIsCurrent(context) {
+  return g_continuationSession === context && toggleDocumentIsCurrent(context.document);
+}
+
 function InsertEquation() {
   wpsLog("InsertEquation clicked");
   cancelPendingSession();
+  g_editRangeStart = null;
+  g_editRangeEnd = null;
+  g_editTargetRange = null;
+  var continuation = beginContinuationSession(wps.Application.Selection.Range, false);
   var docFontSize = getDocumentFontSize();
   ensureBridgeRunning(function () {
+    if (!continuationSessionIsCurrent(continuation)) return;
     ajaxPost(
       BRIDGE_URL + "/session/open",
       JSON.stringify({ data: "", format: "auto", target_mode: "mathtype", font_pt: docFontSize }),
       function (status, responseText) {
+        if (!continuationSessionIsCurrent(continuation)) return;
         if (status !== 200) {
+          g_continuationSession = null;
           console.error("Bridge error (" + status + "): " + responseText);
           return;
         }
@@ -612,7 +700,7 @@ function InsertEquation() {
 
         // Long-poll wait for user confirmation
         WaitSession(sessionId, function (waitData) {
-          HandleSessionResult(waitData);
+          HandleSessionResult(waitData, continuation);
         });
       }
     );
@@ -915,8 +1003,10 @@ function EditEquation() {
     var docFontSize = getDocumentFontSize(targetRange);
     wpsLog("EditEquation: Found equation, payload len=" + selData.length + ", font_pt=" + docFontSize + ", sending /session/open...");
     cancelPendingSession();
+    var continuation = beginContinuationSession(targetRange, true);
 
     ensureBridgeRunning(function () {
+      if (!continuationSessionIsCurrent(continuation)) return;
       ajaxPost(
         BRIDGE_URL + "/session/open",
         JSON.stringify({
@@ -926,9 +1016,11 @@ function EditEquation() {
           font_pt: docFontSize
         }),
         function (status, responseText) {
+          if (!continuationSessionIsCurrent(continuation)) return;
           wpsLog("EditEquation: /session/open response (" + status + "): " + responseText);
           if (status !== 200) {
             console.error("Bridge error (" + status + "): " + responseText);
+            g_continuationSession = null;
             alert("Failed to connect to EqnTide (" + status + ")");
             return;
           }
@@ -940,7 +1032,7 @@ function EditEquation() {
           LaunchDesktopEditor(sessionId);
 
           WaitSession(sessionId, function (waitData) {
-            HandleSessionResult(waitData);
+            HandleSessionResult(waitData, continuation);
           });
         }
       );
@@ -1328,7 +1420,55 @@ function formatMathTypePackageForWps(xml, data, fontPt) {
  * Applies baseline alignment (Font.Position), sanitizes paragraph mark,
  * and optionally places cursor after shape.
  */
-function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, batch) {
+// Persist host prose formatting on the generated object run, so caret re-entry
+// inherits it from the document instead of reverting to the default style.
+function persistMathTypeContinuation(xml, snapshot) {
+  if (!snapshot || Object.keys(snapshot).length === 0) return xml;
+  function escapeAttribute(value) {
+    return String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  return xml.replace(/(<w:r(?:\s[^>]*)?>)\s*(?:<w:rPr(?:\s[^>]*)?>((?:(?!<\/w:rPr>)[\s\S])*)<\/w:rPr>\s*)?(?=<w:object[ >])/g,
+    function (_match, runTag, properties) {
+      var content = properties || "";
+      function setProperty(name, value) {
+        var existing = new RegExp("<w:" + name + "(?:\\s[^>]*?)?(?:/\\s*>|>[\\s\\S]*?</w:" + name + ">)", "g");
+        content = content.replace(existing, "");
+        content += "<w:" + name + " w:val=\"" + value + "\"/>";
+      }
+      if (snapshot.Name) {
+        content = content.replace(/<w:rFonts\b[^>]*(?:\/>|>[\s\S]*?<\/w:rFonts>)/g, "");
+        var name = escapeAttribute(snapshot.Name);
+        content = '<w:rFonts w:ascii="' + name + '" w:hAnsi="' + name +
+          '" w:eastAsia="' + name + '" w:cs="' + name + '"/>' + content;
+      }
+      if (isValidFontSizePt(snapshot.Size)) {
+        setProperty("sz", Math.round(snapshot.Size * 2));
+        setProperty("szCs", Math.round(snapshot.Size * 2));
+      }
+      ["Bold", "Italic"].forEach(function (property) {
+        if (Object.prototype.hasOwnProperty.call(snapshot, property)) {
+          var tag = property === "Bold" ? "b" : "i";
+          setProperty(tag, snapshot[property] ? "1" : "0");
+          setProperty(tag + "Cs", snapshot[property] ? "1" : "0");
+        }
+      });
+      var leading = "";
+      ["rFonts", "b", "bCs", "i", "iCs"].forEach(function (property) {
+        var tag = new RegExp("<w:" + property + "\\b[^>]*?(?:/>|>[\\s\\S]*?</w:" + property + ">)");
+        var match = content.match(tag);
+        if (match) {
+          leading += match[0];
+          content = content.replace(match[0], "");
+        }
+      });
+      return runTag + "<w:rPr>" + leading + content + "</w:rPr>";
+    });
+}
+
+function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, batch, continuationFont) {
+  continuationFont = continuationFont || (batch && batch.continuationFont) ||
+    continuationFontForRange(targetRange, false);
   var packageXml = waitData && (waitData.flat_opc || waitData.result);
   if (!doc || !targetRange || !packageXml || !/ProgID=["']Equation\./i.test(packageXml)) return null;
 
@@ -1336,6 +1476,7 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
   var replacementStarted = timings ? batchNow() : 0;
   var formattedPackage = batch && batch.direct ? formatMathTypePackageForWps(packageXml, waitData, batch.fontPt) : null;
   if (formattedPackage) packageXml = formattedPackage;
+  packageXml = persistMathTypeContinuation(packageXml, continuationFont);
   var insertPos = targetRange.Start;
   var targetEnd = trimTrailingBreaks(doc, insertPos, targetRange.End);
   if (targetEnd !== targetRange.End) {
@@ -2115,6 +2256,7 @@ function batchLatexToMathType(doc, selection, latexMatches, rangeInfo) {
 }
 
 function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report, finish) {
+  var continuationFont = {};
   var preparationStarted = batchNow();
   var timings = { replacementMs: 0, lookupMs: 0, formattingMs: 0, missingShapes: 0 };
   var platform = typeof navigator !== "undefined" ? navigator.platform || "" : "";
@@ -2259,16 +2401,21 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
             var collapsedImport = partialLinuxSelection &&
               !/[\r\n]/.test(targetText) && targetText.length === targetRange.End - targetRange.Start;
             g_latexBatchMutating = true;
+            var itemContinuationFont = continuationFontForRange(targetRange, false);
             var pic = insertMathTypeAtDocRange(doc, targetRange, data, false, {
               timings: timings,
               documentEnd: originalEnd,
               direct: useDirectReplacement && !collapsedImport,
               collapsedImport: collapsedImport,
               fontPt: match.fontPt,
-              source: targetText
+              source: targetText,
+              continuationFont: itemContinuationFont
             });
             expectedEnd = getDocEnd(doc);
-            if (pic) convertedCount++;
+            if (pic) {
+              convertedCount++;
+              continuationFont = itemContinuationFont;
+            }
           } else {
             return "The formula changed during Toggle LaTeX at " + match.docStart + ".";
           }
@@ -2296,7 +2443,10 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
       recoveryError = error || recoveryError;
       finish();
       if (convertedCount > 0) {
-        if (!recoveryError) resetToggleCaretFormatting(doc);
+        if (!recoveryError && toggleDocumentIsCurrent(doc)) {
+          resetToggleCaretFormatting(doc);
+          restoreContinuationFont(continuationFont);
+        }
         refreshToggleScreen(doc, true);
       }
       var skippedCount = total - convertedCount;
@@ -2522,6 +2672,7 @@ function readToggleEquationXml(doc, item) {
 }
 
 function runEquationToLatexBatch(doc, selection, eqTargets, report, finish) {
+  var continuationFont = {};
   wpsLog("batchEquationToLatex: found " + eqTargets.length + " equations in selection");
 
   var total = eqTargets.length;
@@ -2615,7 +2766,9 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish) {
           }
           if (firstWrite === null) firstWrite = batchNow();
           g_latexBatchMutating = true;
+          var itemContinuationFont = continuationFontForRange(doc.Range(rStart, rEnd), true);
           replaceEquationWithLatex(doc, rStart, rEnd, latexStr, item.isOmml);
+          continuationFont = itemContinuationFont;
 
           // Check and remove adjacent trailing ZWNJ if present
           try {
@@ -2648,7 +2801,10 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish) {
       finish();
       var skippedCount = total - convertedCount;
       if (convertedCount > 0) {
-        if (!error) resetToggleCaretFormatting(doc);
+        if (!error && toggleDocumentIsCurrent(doc)) {
+          resetToggleCaretFormatting(doc);
+          restoreContinuationFont(continuationFont);
+        }
         refreshToggleScreen(doc);
       }
       wpsLog("batchEquationToLatex: converted " + convertedCount + "/" + total + " equations to LaTeX.");
@@ -2800,6 +2956,7 @@ function ToggleLatex() {
     }
 
     if (eqXml && eqRange) {
+      var equationContinuationFont = continuationFontForRange(eqRange, true);
       // Convert single equation to LaTeX text
       wpsLog("ToggleLatex: converting single equation to LaTeX");
       ensureBridgeRunning(function () {
@@ -2814,6 +2971,7 @@ function ToggleLatex() {
             if (status === 200) {
               var snip = JSON.parse(responseText);
               if (snip && snip.result) {
+                if (!toggleDocumentIsCurrent(doc)) return;
                 var clean = snip.result.trim();
                 var isDisplay = false;
                 try {
@@ -2839,6 +2997,7 @@ function ToggleLatex() {
                 } catch (_) {}
 
                 moveCursorAfterRange(doc, nextPos);
+                restoreContinuationFont(equationContinuationFont);
                 refreshToggleScreen(doc);
                 wpsLog("ToggleLatex: converted single equation to LaTeX string successfully");
               }
@@ -2884,6 +3043,7 @@ function ToggleLatex() {
       cleanLatex = cleanLatex.slice(2, -2).trim();
     }
 
+    var latexContinuationFont = continuationFontForRange(targetLatexRange, false);
     var docFontSize = getDocumentFontSize(targetLatexRange);
     wpsLog("ToggleLatex: converting single LaTeX '" + cleanLatex + "' to MathType");
 
@@ -2900,7 +3060,11 @@ function ToggleLatex() {
           if (status === 200) {
             var conv = JSON.parse(responseText);
             if (conv.result) {
-              if (insertMathTypeAtDocRange(doc, targetLatexRange, conv, true)) refreshToggleScreen(doc, true);
+              if (!toggleDocumentIsCurrent(doc)) return;
+              if (insertMathTypeAtDocRange(doc, targetLatexRange, conv, true, null, latexContinuationFont)) {
+                restoreContinuationFont(latexContinuationFont);
+                refreshToggleScreen(doc, true);
+              }
             }
             wpsLog("ToggleLatex: successfully converted single LaTeX to MathType equation");
           } else {
@@ -3073,7 +3237,20 @@ function OpenBatchConverter() {
  * Import the selected output format. MathType always retains OLE plus EMF;
  * never degrade it to a standalone picture.
  */
-function HandleSessionResult(waitData) {
+function HandleSessionResult(waitData, continuation) {
+  if (continuation && !continuationSessionIsCurrent(continuation)) {
+    if (g_continuationSession === continuation) g_continuationSession = null;
+    return;
+  }
+  try {
+    var inserted = applySessionResult(waitData);
+    if (inserted && continuation) restoreContinuationFont(continuation.font);
+  } finally {
+    if (continuation && g_continuationSession === continuation) g_continuationSession = null;
+  }
+}
+
+function applySessionResult(waitData) {
   if (!waitData || waitData.status !== "ready") return;
 
   if (!waitData.flat_opc) {
@@ -3083,9 +3260,11 @@ function HandleSessionResult(waitData) {
   if (/ProgID=["']Equation\./i.test(waitData.flat_opc)) {
     if (!InsertMathTypeEquation(waitData)) {
       alert("Failed to insert MathType OLE + EMF object" + (g_lastInsertError ? ": " + g_lastInsertError : "."));
+    } else {
+      return true;
     }
   } else {
-    InsertOmmlToSelection(waitData.flat_opc);
+    return InsertOmmlToSelection(waitData.flat_opc);
   }
 }
 
@@ -3172,6 +3351,7 @@ function InsertOmmlToSelection(flatOpcXml) {
       doc.Range(end, end).Select();
       if (app.Selection && app.Selection.Font) app.Selection.Font.Position = 0;
     }
+    return true;
   } catch (error) {
     wpsLog("InsertOmmlToSelection: " + error);
     alert("Failed to insert OMML equation: " + error);
@@ -3217,7 +3397,9 @@ function InsertMathTypeEquation(waitData) {
       return false;
     }
 
-    var pic = insertMathTypeAtDocRange(doc, targetRange, waitData, true);
+    var continuationFont = g_continuationSession && continuationSessionIsCurrent(g_continuationSession)
+      ? g_continuationSession.font : continuationFontForRange(targetRange, isEdit);
+    var pic = insertMathTypeAtDocRange(doc, targetRange, waitData, true, null, continuationFont);
     if (!pic) {
       g_lastInsertError = "Missing or invalid MathType OLE Flat OPC package.";
       return false;
@@ -3321,12 +3503,15 @@ function WaitSession(sessionId, callback) {
     } catch (_) {}
   }
   g_currentWaitXhr = ajaxGet(BRIDGE_URL + "/session/" + sessionId + "/wait?timeout=300", function (status, responseText) {
+    if (g_currentSessionId !== sessionId) return;
     g_currentWaitXhr = null;
+    if (status !== 200) g_continuationSession = null;
     if (status === 200) {
       try {
         var json = JSON.parse(responseText);
         callback(json);
       } catch (e) {
+        g_continuationSession = null;
         console.error("WaitSession parse error:", e);
       }
     }

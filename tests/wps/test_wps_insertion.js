@@ -599,22 +599,30 @@ for (const atDocEnd of [false, true]) {
         Paragraphs: { Item: () => ({ Range: { Start: 0, End: text.length } }) },
         Delete() { text = text.slice(0, this.Start) + text.slice(this.End); },
         InsertXML(xml) {
+          assert.match(xml, /<w:sz w:val="144"\s*\/>/, 'imported object must persist 72pt for caret re-entry');
           insertedAt = this.Start;
           const payload = ' ' + newOle + '\r';
           text = text.slice(0, this.Start) + payload + text.slice(this.End);
         },
-        Select() {}
+        Select() {
+          c.wps.Application.Selection.Start = this.End;
+          c.wps.Application.Selection.End = this.End;
+          c.wps.Application.Selection.Font = { Size: 13 };
+        }
       };
     }
   };
-  c.wps = { Application: { ActiveDocument: doc, Selection: { Collapse() {}, Font: {} } } };
+  c.wps = { Application: { ActiveDocument: doc,
+    Selection: { Start: editStart, End: editStart, Font: { Size: 72, Name: 'Arial' } } } };
+  const continuation = c.beginContinuationSession(doc.Range(editStart, editStart), false);
   c.g_editRangeStart = editStart;
   c.g_editRangeEnd = editEnd;
-  const packageXml = '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/></pkg:package>';
-  c.HandleSessionResult({ status: 'ready', flat_opc: packageXml, width_pt: 24, height_pt: 14, depth_pt: 4, font_pt: 12 });
+  const packageXml = '<pkg:package><w:r><w:rPr><w:position w:val="-8"/></w:rPr><w:object><o:OLEObject ProgID="Equation.DSMT4"/></w:object></w:r></pkg:package>';
+  c.HandleSessionResult({ status: 'ready', flat_opc: packageXml, width_pt: 24, height_pt: 14, depth_pt: 4, font_pt: 24 }, continuation);
+  assert.equal(c.wps.Application.Selection.Font.Size, 72);
   assert.equal(insertedAt, editStart);
   assert.equal(text, 'Start  ' + newOle + suffix);
-  assert.equal(shapeFont.Position, -Number((4 + 12 * 0.045).toFixed(1)));
+  assert.equal(shapeFont.Position, -Number((4 + 24 * 0.045).toFixed(1)));
   assert.equal(pic.Width, 24);
   assert.equal(pic.Height, 14);
 }
@@ -760,7 +768,7 @@ for (const markup of ['<w:drawing/>', '<o:OLEObject ProgID="Equation.DSMT4"/>'])
       return {
         Start: start,
         End: end,
-        Font: { Size: 12, Position: 0 },
+        Font: { Size: 72, Position: 0 },
         get Text() { return text.slice(this.Start, this.End); },
         InlineShapes: { Count: 0, Item: () => null },
         Paragraphs: { Item: () => ({ Range: { Start: 0, End: text.length } }) },
@@ -768,6 +776,9 @@ for (const markup of ['<w:drawing/>', '<o:OLEObject ProgID="Equation.DSMT4"/>'])
         InsertXML() {
           const ole = '<' + 'OLE_26_CHARS_PLACEHOLDER' + '>';
           assert.equal(ole.length, 26);
+          selection.Start = this.Start + ole.length;
+          selection.End = selection.Start;
+          selection.Font = { Size: 13 };
           docEndBias = 1; // Causes insertedEnd to overshoot suffix match on pre-pic check.
           text = text.slice(0, this.Start) + ole + '\r' + text.slice(this.End);
           shapes.push({ Range: { Start: this.Start, End: this.Start + 26, Font: {} } });
@@ -790,6 +801,7 @@ for (const markup of ['<w:drawing/>', '<o:OLEObject ProgID="Equation.DSMT4"/>'])
   c.ajaxPost = (url, body, cb) => cb(200, JSON.stringify({ result: pkg }));
   c.ToggleLatex();
   const ole = '<' + 'OLE_26_CHARS_PLACEHOLDER' + '>';
+  assert.equal(selection.Font.Size, 72, 'batch Toggle TeX must restore source size at collapsed caret');
   assert.equal(text, 'Cho ' + ole + ' và ' + ole + ' xong.\r', 'no extra newline after 1st or 2nd formula');
 }
 
