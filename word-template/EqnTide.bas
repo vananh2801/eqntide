@@ -80,6 +80,9 @@ Public Sub ToggleLatexMacro()
 
     Dim sel As Object
     Set sel = Selection
+    Dim toggleContinuation As Variant
+    toggleContinuation = CaptureContinuationFont(sel.Range.Duplicate, _
+        sel.InlineShapes.Count > 0 Or sel.OMaths.Count > 0)
 
     Dim scope As Object
     Set scope = sel.Range.Duplicate
@@ -164,13 +167,13 @@ Public Sub ToggleLatexMacro()
                     batchFound = batchFound + 1
                     Dim rawLatex As String, flatOpc As String
                     rawLatex = StripDelimiters(matchValues(i))
-                    flatOpc = CallBridgeEx(rawLatex, "latex", "flat_opc_mathtype", False, errKind, lastHttpErr)
+                    flatOpc = CallBridgeEx(rawLatex, "latex", "flat_opc_mathtype", False, errKind, lastHttpErr, EquationFontSize(subRng))
                     If errKind = BRIDGE_ERR_CONNECT Then
                         bridgeAborted = True
                         Exit For
                     End If
                     If Len(flatOpc) > 0 Then
-                        InsertFlatOpcInline subRng, flatOpc, False
+                        InsertFlatOpcInline subRng, flatOpc, atCaret
                         batchConverted = batchConverted + 1
                     End If
                     handled = True
@@ -314,7 +317,7 @@ Public Sub ToggleLatexMacro()
         End If
         If Len(cleanLatex) > 0 Then
             Dim opc As String
-            opc = CallBridge(cleanLatex, "latex", "flat_opc_mathtype")
+            opc = CallBridge(cleanLatex, "latex", "flat_opc_mathtype", EquationFontSize(sel.Range))
             If Len(opc) > 0 Then
                 InsertFlatOpcInline sel.Range.Duplicate, opc, True
             End If
@@ -323,6 +326,7 @@ Public Sub ToggleLatexMacro()
 
 Cleanup:
     On Error Resume Next
+    If IsArray(toggleContinuation) Then RestoreContinuationFont toggleContinuation
     If hasUndoRecord Then Application.UndoRecord.EndCustomRecord
     Application.Options.Pagination = prevPagination
     Application.ScreenUpdating = prevScreenUpdating
@@ -488,11 +492,16 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
         End If
     End If
 
+    Dim continuation As Variant
+    continuation = CaptureContinuationFont(target, editExisting)
+    Dim sourceDocument As Object
+    Set sourceDocument = target.Document
+
+    Dim fontPt As Single
+    fontPt = EquationFontSize(target, Not editExisting)
+
     ' Registered by the native NSIS installer or portable register-uri.ps1.
     CreateObject("WScript.Shell").Run "eqntide://open", 1, False
-    Dim fontPt As Single
-    fontPt = target.Font.Size
-    If fontPt < 6 Or fontPt > 72 Then fontPt = 12
     Dim http As Object, response As String, sessionId As String
     Dim attempts As Long
     For attempts = 1 To 20
@@ -531,7 +540,9 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
             Dim flatOpc As String
             flatOpc = ExtractJsonField(response, "flat_opc")
             If Len(flatOpc) = 0 Then Err.Raise vbObjectError + 103, , "The editor returned an empty result."
-            InsertFlatOpcInline target, flatOpc, True
+            If Not (ActiveDocument Is sourceDocument) Then Exit Sub
+            InsertFlatOpcInline target, flatOpc, True, continuation
+            RestoreContinuationFont continuation
             Exit Sub
         End If
         DoEvents
@@ -749,7 +760,133 @@ Private Function CompactFlatOpc(ByVal xml As String) As String
     CompactFlatOpc = Join(parts, "")
 End Function
 
-Private Sub InsertFlatOpcInline(ByVal target As Object, ByVal flatOpc As String, ByVal moveCursorAfter As Boolean)
+' Choose equation rendering size independently of the continuation caret font.
+Private Function EquationFontSize(ByVal target As Object, Optional ByVal preferLeft As Boolean = False) As Single
+    Dim fontPt As Single
+    fontPt = 0
+    On Error Resume Next
+    fontPt = target.Font.Size
+    If preferLeft And target.Start = target.End Then
+        Dim paragraphStart As Long
+        paragraphStart = target.Paragraphs(1).Range.Start
+        If target.Start > paragraphStart Then
+            Dim leftRange As Object
+            Set leftRange = target.Duplicate
+            leftRange.SetRange target.Start - 1, target.Start
+            If leftRange.InlineShapes.Count = 0 And leftRange.OMaths.Count = 0 _
+                And leftRange.Fields.Count = 0 And leftRange.Text <> ChrW(&H200C) Then
+                Dim leftSize As Single
+                leftSize = leftRange.Font.Size
+                If leftSize >= 1 And leftSize <= 200 Then fontPt = leftSize
+            Else
+                Dim adjacentFont As Variant
+                adjacentFont = CaptureContinuationFont(target, True)
+                If Not IsEmpty(adjacentFont(1)) Then fontPt = adjacentFont(1)
+            End If
+        Else
+            ' At paragraph start, preserve an explicit typing size if available.
+            fontPt = Selection.Font.Size
+        End If
+    End If
+    If fontPt < 1 Or fontPt > 200 Then fontPt = Selection.Font.Size
+    If fontPt < 1 Or fontPt > 200 Then fontPt = 12
+    On Error GoTo 0
+    EquationFontSize = fontPt
+End Function
+
+' Copy scalar font values before importing XML; never keep a live Font snapshot.
+Private Function CaptureContinuationFont(ByVal target As Object, ByVal editing As Boolean) As Variant
+    Dim values As Variant
+    values = Array(Empty, Empty, Empty, Empty)
+    Dim fontSource As Object
+    On Error Resume Next
+    If editing Then
+        Dim paragraphRange As Object
+        Set paragraphRange = target.Paragraphs(1).Range
+        Dim candidate As Object
+        Dim direction As Long, offset As Long
+        For direction = -1 To 1 Step 2
+            If direction = -1 Then
+                offset = target.Start - 1
+            Else
+                offset = target.End
+            End If
+            Do While offset >= paragraphRange.Start And offset < paragraphRange.End
+                Set candidate = target.Duplicate
+                candidate.SetRange offset, offset + 1
+                If candidate.Fields.Count > 0 Then
+                    Dim nextOffset As Long
+                    If direction = -1 Then
+                        nextOffset = candidate.Fields(1).Code.Start - 2
+                        If nextOffset >= offset Then nextOffset = offset - 1
+                    Else
+                        nextOffset = candidate.Fields(1).Result.End + 1
+                        If nextOffset <= offset Then nextOffset = offset + 1
+                    End If
+                    offset = nextOffset
+                Else
+                    Dim character As String
+                    character = candidate.Text
+                    If Len(character) > 0 And character <> vbCr And character <> vbLf _
+                        And character <> Chr(7) And character <> ChrW(&H200C) _
+                        And character <> Chr(1) And character <> Chr(19) _
+                        And character <> Chr(20) And character <> Chr(21) Then
+                        If candidate.InlineShapes.Count = 0 And candidate.OMaths.Count = 0 Then
+                            Set fontSource = candidate.Font
+                            Exit Do
+                        End If
+                    End If
+                    offset = offset + direction
+                End If
+            Loop
+            If Not fontSource Is Nothing Then Exit For
+        Next direction
+        If fontSource Is Nothing Then Set fontSource = paragraphRange.Style.Font
+    Else
+        Set fontSource = target.Font
+        If Selection.Start = Selection.End Then Set fontSource = Selection.Font
+    End If
+    Err.Clear
+    Dim value As Variant
+    value = Empty
+    value = fontSource.Name
+    If VarType(value) = vbString Then
+        If Len(value) > 0 Then values(0) = value
+    End If
+    value = Empty
+    value = fontSource.Size
+    If IsNumeric(value) And Not IsEmpty(value) Then
+        If value >= 1 And value <= 200 Then values(1) = value
+    End If
+    value = Empty
+    value = fontSource.Bold
+    If Not IsEmpty(value) Then
+        If value = 0 Or value = -1 Then values(2) = value
+    End If
+    value = Empty
+    value = fontSource.Italic
+    If Not IsEmpty(value) Then
+        If value = 0 Or value = -1 Then values(3) = value
+    End If
+    On Error GoTo 0
+    CaptureContinuationFont = values
+End Function
+
+Private Sub RestoreContinuationFont(ByVal values As Variant)
+    On Error Resume Next
+    If Selection.Start <> Selection.End Then Exit Sub
+    If Not IsEmpty(values(0)) Then Selection.Font.Name = values(0)
+    If Not IsEmpty(values(1)) Then Selection.Font.Size = values(1)
+    If Not IsEmpty(values(2)) Then Selection.Font.Bold = values(2)
+    If Not IsEmpty(values(3)) Then Selection.Font.Italic = values(3)
+    Selection.Font.Position = 0
+    Selection.Font.Subscript = False
+    Selection.Font.Superscript = False
+    On Error GoTo 0
+End Sub
+
+Private Sub InsertFlatOpcInline(ByVal target As Object, ByVal flatOpc As String, ByVal moveCursorAfter As Boolean, Optional ByVal continuation As Variant)
+    If IsMissing(continuation) Then continuation = CaptureContinuationFont(target, False)
     TrimTrailingRangeBreaks target
     Dim tail As Object
     Set tail = target.Duplicate
@@ -804,6 +941,19 @@ Private Sub InsertFlatOpcInline(ByVal target As Object, ByVal flatOpc As String,
         End If
     End If
 
+    ' Persist the prose font on OLE runs for navigation back to the equation.
+    On Error Resume Next
+    Dim importedRange As Object, importedShape As Object
+    Set importedRange = target.Duplicate
+    importedRange.SetRange insertPos, insertedEnd
+    For Each importedShape In importedRange.InlineShapes
+        If Not IsEmpty(continuation(0)) Then importedShape.Range.Font.Name = continuation(0)
+        If Not IsEmpty(continuation(1)) Then importedShape.Range.Font.Size = continuation(1)
+        If Not IsEmpty(continuation(2)) Then importedShape.Range.Font.Bold = continuation(2)
+        If Not IsEmpty(continuation(3)) Then importedShape.Range.Font.Italic = continuation(3)
+    Next importedShape
+    On Error GoTo 0
+
     If moveCursorAfter And insertedEnd >= insertPos Then
         Dim afterRng As Object
         Set afterRng = target.Duplicate
@@ -814,6 +964,7 @@ Private Sub InsertFlatOpcInline(ByVal target As Object, ByVal flatOpc As String,
         Selection.Font.Position = 0
         Selection.Font.Subscript = False
         Selection.Font.Superscript = False
+        RestoreContinuationFont continuation
         On Error GoTo 0
     End If
 End Sub
@@ -956,16 +1107,17 @@ Private Sub SetBridgeTokenHeader(ByVal http As Object)
     End If
 End Sub
 
-Private Function CallBridge(ByVal dataStr As String, ByVal fromFmt As String, ByVal toFmt As String) As String
+Private Function CallBridge(ByVal dataStr As String, ByVal fromFmt As String, ByVal toFmt As String, Optional ByVal fontPt As Single = 12) As String
     Dim errKind As Long, errMsg As String
-    CallBridge = CallBridgeEx(dataStr, fromFmt, toFmt, True, errKind, errMsg)
+    CallBridge = CallBridgeEx(dataStr, fromFmt, toFmt, True, errKind, errMsg, fontPt)
 End Function
 
-Private Function CallBridgeEx(ByVal dataStr As String, ByVal fromFmt As String, ByVal toFmt As String, ByVal showHttpErrors As Boolean, ByRef errKind As Long, ByRef errMsg As String) As String
+Private Function CallBridgeEx(ByVal dataStr As String, ByVal fromFmt As String, ByVal toFmt As String, ByVal showHttpErrors As Boolean, ByRef errKind As Long, ByRef errMsg As String, Optional ByVal fontPt As Single = 12) As String
     errKind = BRIDGE_ERR_NONE
     errMsg = ""
     Dim payload As String
-    payload = "{""data"":" & JsonEscape(dataStr) & ",""from"":""" & fromFmt & """,""to"":""" & toFmt & """}"
+    If fontPt < 1 Or fontPt > 200 Then fontPt = 12
+    payload = "{""data"":" & JsonEscape(dataStr) & ",""from"":""" & fromFmt & """,""to"":""" & toFmt & """,""font_pt"":" & Replace(CStr(fontPt), ",", ".") & "}"
 
     Dim attempt As Long
     For attempt = 1 To 2
