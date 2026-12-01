@@ -26,6 +26,7 @@ SVG_DIR = ROOT / "assets/icons/sources/tabler"
 DESKTOP_OUT_DIR = ROOT / "assets/icons/generated/desktop"
 RIBBON_OUT_DIR = ROOT / "assets/icons/generated/office-ribbon"
 WPS_RIBBON_OUT_DIR = ROOT / "wps-addin/assets/icons"
+WPS_SLIDES_RIBBON_OUT_DIR = ROOT / "wps-slides-addin/assets/icons"
 MANIFEST_PATH = DESKTOP_OUT_DIR / "manifest.json"
 
 DESKTOP_SIZE = 48
@@ -83,6 +84,14 @@ RIBBON_ICONS = (
     "edit",
     "tex",
     "arrow-big-up-lines",
+    "file-type-docx",
+)
+
+# Ribbon icons mirrored into the WPS Presentation add-in (no legacy-upgrade button).
+WPS_SLIDES_RIBBON_ICONS = (
+    "pencil-plus",
+    "edit",
+    "tex",
     "file-type-docx",
 )
 
@@ -205,6 +214,7 @@ def generate_all() -> None:
     renderer = detect_renderer()
     manifest: dict[str, dict[str, dict[str, object]]] = {"desktop": {}, "ribbon": {}}
     WPS_RIBBON_OUT_DIR.mkdir(parents=True, exist_ok=True)
+    WPS_SLIDES_RIBBON_OUT_DIR.mkdir(parents=True, exist_ok=True)
     sidebar_category_set = set(SIDEBAR_CATEGORY_ICONS)
     with tempfile.TemporaryDirectory(prefix="eqntide-icons-") as tmp:
         tmp_dir = Path(tmp)
@@ -225,6 +235,10 @@ def generate_all() -> None:
                 mirror_path = WPS_RIBBON_OUT_DIR / out_path.name
                 shutil.copy2(out_path, mirror_path)
                 entry["mirror_path"] = mirror_path.relative_to(ROOT).as_posix()
+                if name in WPS_SLIDES_RIBBON_ICONS:
+                    slides_path = WPS_SLIDES_RIBBON_OUT_DIR / out_path.name
+                    shutil.copy2(out_path, slides_path)
+                    entry["slides_mirror_path"] = slides_path.relative_to(ROOT).as_posix()
             manifest[group][name] = entry
     MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -275,6 +289,21 @@ def check_all() -> int:
                 errors.append(f"Missing WPS ribbon mirror PNG: {mirror_path}")
             elif sha256_file(mirror_path) != expected_png_sha:
                 errors.append(f"{group}/{name}: WPS ribbon mirror checksum mismatch ({mirror_path}); re-run scripts/render_icons.py")
+            if name in WPS_SLIDES_RIBBON_ICONS:
+                slides_path = WPS_SLIDES_RIBBON_OUT_DIR / out_path.name
+                expected_slides_rel = slides_path.relative_to(ROOT).as_posix()
+                if entry.get("slides_mirror_path") != expected_slides_rel:
+                    errors.append(
+                        f"{group}/{name}: manifest slides_mirror_path mismatch "
+                        f"({entry.get('slides_mirror_path')!r} != {expected_slides_rel!r})"
+                    )
+                if not slides_path.is_file():
+                    errors.append(f"Missing WPS Slides ribbon mirror PNG: {slides_path}")
+                elif sha256_file(slides_path) != expected_png_sha:
+                    errors.append(
+                        f"{group}/{name}: WPS Slides ribbon mirror checksum mismatch ({slides_path}); "
+                        "re-run scripts/render_icons.py"
+                    )
 
     if errors:
         for err in errors:

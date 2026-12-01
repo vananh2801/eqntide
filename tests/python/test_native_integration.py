@@ -45,13 +45,34 @@ class NativeIntegration(unittest.TestCase):
             self.assertIn(r'RMDir /r "$LOCALAPPDATA\EqnTide"', installer)
             self.assertIn(r'RMDir /r "$LOCALAPPDATA\eqntide\EqnTide"', installer)
             self.assertIn("addin_uninstall_retry:", installer)
+            self.assertIn("Close Microsoft Word, PowerPoint, and WPS Office", installer)
+            self.assertIn(r'Delete "$APPDATA\Microsoft\AddIns\EqnTide.ppam"', installer)
+            self.assertIn(r'DeleteRegKey HKCU "Software\Microsoft\Office\16.0\PowerPoint\AddIns\EqnTide"', installer)
+            self.assertIn(r'RMDir /r "$APPDATA\Kingsoft\wps\jsaddons\EqnTideSlides"', installer)
+            self.assertIn(r'RMDir /r "$APPDATA\Kingsoft\wps\jsaddons\EqnTideSlides_1.0.0"', installer)
+            self.assertIn(r'RMDir /r "$INSTDIR\wps-slides-addin"', installer)
+            self.assertIn(r'RMDir /r "$INSTDIR\powerpoint-template"', installer)
             template = stage / "word-template/EqnTide.dotm"
             import zipfile
             with zipfile.ZipFile(template) as archive:
                 self.assertIn("word/vbaProject.bin", archive.namelist())
                 self.assertIn("customUI/customUI14.xml", archive.namelist())
+            ppt_template = stage / "powerpoint-template/EqnTide.ppam"
+            self.assertTrue(ppt_template.is_file())
+            with zipfile.ZipFile(ppt_template) as archive:
+                self.assertIn("ppt/presentation.xml", archive.namelist())
+                self.assertIn("ppt/vbaProject.bin", archive.namelist())
+                self.assertIn("customUI/customUI14.xml", archive.namelist())
+            self.assertTrue((stage / "wps-slides-addin/main.js").is_file())
+            self.assertTrue((stage / "wps-slides-addin/index.html").is_file())
+            self.assertTrue((stage / "wps-slides-addin/ribbon.xml").is_file())
             ps = (stage / "scripts/install-addin.ps1").read_text()
             self.assertIn("word-template\\EqnTide.dotm", ps)
+            self.assertIn("powerpoint-template\\EqnTide.ppam", ps)
+            self.assertIn("wps-slides-addin", ps)
+            self.assertIn("EqnTideSlides", ps)
+            self.assertIn("PowerPoint\\AddIns\\EqnTide", ps)
+            self.assertIn("AutoLoad", ps)
             self.assertNotIn("Set-ItemProperty", ps)
             self.assertNotIn("CheckNetIsolation.exe", ps)
             bat_uninstall = (stage / "scripts/uninstall-addin.bat").read_text()
@@ -92,7 +113,9 @@ class NativeIntegration(unittest.TestCase):
             self.assertFalse((version_dir / 'README-WINDOWS.txt').exists())
             self.assertEqual(list(version_dir.glob('*.zip')), [])
             self.assertTrue((version_dir / 'windows-stage/word-template/EqnTide.dotm').exists())
+            self.assertTrue((version_dir / 'windows-stage/powerpoint-template/EqnTide.ppam').exists())
             self.assertTrue((version_dir / 'windows-stage/wps-addin/main.js').exists())
+            self.assertTrue((version_dir / 'windows-stage/wps-slides-addin/main.js').exists())
 
     def test_outputs_are_isolated_by_platform_and_version(self):
         from unittest.mock import patch
@@ -175,27 +198,80 @@ class WpsConfig(unittest.TestCase):
         import xml.etree.ElementTree as ET
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / 'publish.xml').write_text('<jsplugins><jsplugin name="Other" url="other/"/></jsplugins>')
-            (root / 'authaddin.json').write_text(json.dumps({'wps': {'namelist': 'Other', 'Other': {'mode': 2}}}))
+            (root / 'publish.xml').write_text(
+                '<jsplugins>'
+                '<jsplugin name="Other" type="wps" url="other/"/>'
+                '<jsplugin name="OtherSlides" type="wpp" url="other-slides/"/>'
+                '</jsplugins>'
+            )
+            (root / 'authaddin.json').write_text(json.dumps({
+                'wps': {'namelist': 'Other', 'Other': {'mode': 2}},
+                'wpp': {'namelist': 'OtherSlides', 'OtherSlides': {'mode': 3}},
+            }))
             configure_wps.configure(root)
             configure_wps.configure(root)
             nodes = list(ET.parse(root / 'publish.xml').getroot())
             self.assertEqual(len([n for n in nodes if n.get('name') == 'Other']), 1)
-            self.assertEqual(len([n for n in nodes if n.get('name') == 'EqnTide']), 1)
+            self.assertEqual(len([n for n in nodes if n.get('name') == 'OtherSlides']), 1)
+            wps_nodes = [n for n in nodes if n.get('name') == 'EqnTide']
+            wpp_nodes = [n for n in nodes if n.get('name') == 'EqnTideSlides']
+            self.assertEqual(len(wps_nodes), 1)
+            self.assertEqual(wps_nodes[0].get('type'), 'wps')
+            self.assertEqual(wps_nodes[0].get('url'), 'EqnTide_1.0.0/')
+            self.assertEqual(len(wpp_nodes), 1)
+            self.assertEqual(wpp_nodes[0].get('type'), 'wpp')
+            self.assertEqual(wpp_nodes[0].get('url'), 'EqnTideSlides_1.0.0/')
+
+            installed_auth = json.loads((root / 'authaddin.json').read_text())
+            self.assertEqual(installed_auth['wps']['namelist'], 'Other,EqnTide')
+            self.assertEqual(installed_auth['wps']['EqnTide']['path'], 'EqnTide_1.0.0/')
+            self.assertEqual(installed_auth['wpp']['namelist'], 'OtherSlides,EqnTideSlides')
+            self.assertEqual(installed_auth['wpp']['EqnTideSlides']['path'], 'EqnTideSlides_1.0.0/')
+
             configure_wps.configure(root, uninstall=True)
+            remaining_nodes = list(ET.parse(root / 'publish.xml').getroot())
+            self.assertEqual([n.get('name') for n in remaining_nodes], ['Other', 'OtherSlides'])
             config = json.loads((root / 'authaddin.json').read_text())
             self.assertEqual(config['wps']['Other'], {'mode': 2})
             self.assertEqual(config['wps']['namelist'], 'Other')
             self.assertNotIn('EqnTide', config['wps'])
+            self.assertEqual(config['wpp']['OtherSlides'], {'mode': 3})
+            self.assertEqual(config['wpp']['namelist'], 'OtherSlides')
+            self.assertNotIn('EqnTideSlides', config['wpp'])
+
+    def test_uninstall_prunes_empty_section_only_when_other_section_remains(self):
+        import configure_wps
+        import json
+        import xml.etree.ElementTree as ET
+        with tempfile.TemporaryDirectory() as tmp:
+            kingsoft = Path(tmp) / 'Kingsoft'
+            jsaddons = kingsoft / 'wps/jsaddons'
+            jsaddons.mkdir(parents=True)
+            (jsaddons / 'publish.xml').write_text('<jsplugins><jsplugin name="OtherSlides" type="wpp" url="other-slides/"/></jsplugins>')
+            (jsaddons / 'authaddin.json').write_text(json.dumps({
+                'wpp': {'namelist': 'OtherSlides', 'OtherSlides': {'mode': 3}},
+            }))
+            configure_wps.configure(jsaddons)
+            configure_wps.configure(jsaddons, uninstall=True)
+            self.assertTrue(kingsoft.exists())
+            remaining_nodes = list(ET.parse(jsaddons / 'publish.xml').getroot())
+            self.assertEqual([n.get('name') for n in remaining_nodes], ['OtherSlides'])
+            config = json.loads((jsaddons / 'authaddin.json').read_text())
+            self.assertNotIn('wps', config)
+            self.assertEqual(config['wpp']['OtherSlides'], {'mode': 3})
 
     def test_uninstall_removes_empty_wps_files_and_dirs(self):
         import configure_wps
+        import json
         with tempfile.TemporaryDirectory() as tmp:
             kingsoft = Path(tmp) / 'Kingsoft'
             jsaddons = kingsoft / 'wps/jsaddons'
             configure_wps.configure(jsaddons)
             self.assertTrue((jsaddons / 'publish.xml').exists())
             self.assertTrue((jsaddons / 'authaddin.json').exists())
+            auth = json.loads((jsaddons / 'authaddin.json').read_text())
+            self.assertIn('EqnTide', auth['wps'])
+            self.assertIn('EqnTideSlides', auth['wpp'])
             configure_wps.configure(jsaddons, uninstall=True)
             self.assertFalse(kingsoft.exists())
 
@@ -254,10 +330,24 @@ class SessionAddins(unittest.TestCase):
                 helper.install_for_session(stage)
                 self.assertNotEqual(marker.read_text(), old_digest)
                 target = home / '.local/share/Kingsoft/wps/jsaddons/EqnTide/main.js'
+                slides_target = home / '.local/share/Kingsoft/wps/jsaddons/EqnTideSlides/main.js'
                 self.assertEqual(target.read_text(), '// new revision')
+                self.assertTrue(slides_target.is_file())
+                self.assertTrue((home / '.local/share/Kingsoft/wps_intl/jsaddons/EqnTideSlides/main.js').is_file())
+
+                digest_after_writer = marker.read_text()
+                (stage / 'wps-slides-addin/main.js').write_text('// new slides revision')
+                helper.install_for_session(stage)
+                self.assertNotEqual(marker.read_text(), digest_after_writer)
+                self.assertEqual(slides_target.read_text(), '// new slides revision')
+
                 target.unlink()
                 helper.install_for_session(stage)
                 self.assertTrue(target.exists())
+
+                slides_target.unlink()
+                helper.install_for_session(stage)
+                self.assertTrue(slides_target.exists())
 
     def test_package_setup_drops_privileges_and_ignores_root(self):
         from unittest.mock import patch
@@ -419,12 +509,14 @@ class SessionAddins(unittest.TestCase):
                 data_dir.mkdir(parents=True, exist_ok=True)
                 (data_dir / 'desktop.lock').write_text('')
                 self.assertTrue((home / '.local/share/Kingsoft/wps/jsaddons/EqnTide/main.js').is_file())
+                self.assertTrue((home / '.local/share/Kingsoft/wps/jsaddons/EqnTideSlides/main.js').is_file())
                 self.assertTrue((home / '.config/systemd/user/eqntide.service').is_file())
 
                 # Different installation marker must leave session intact.
                 (state_home / 'eqntide/server-managed').write_text('/other/install')
                 helper.remove_session(stage)
                 self.assertTrue((home / '.local/share/Kingsoft/wps/jsaddons/EqnTide/main.js').is_file())
+                self.assertTrue((home / '.local/share/Kingsoft/wps/jsaddons/EqnTideSlides/main.js').is_file())
                 self.assertTrue(data_dir.exists())
 
                 # Matching installation removes service, WPS add-ins, markers, and data dir.

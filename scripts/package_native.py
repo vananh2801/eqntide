@@ -145,8 +145,11 @@ def populate(stage, binary_dir, windows):
             )
         shutil.copy2(binary, stage / (name + suffix))
     shutil.copytree(ROOT / "wps-addin", stage / "wps-addin")
+    shutil.copytree(ROOT / "wps-slides-addin", stage / "wps-slides-addin")
     (stage / "word-template").mkdir()
     shutil.copy2(ROOT / "word-template/EqnTide.dotm", stage / "word-template/EqnTide.dotm")
+    (stage / "powerpoint-template").mkdir()
+    shutil.copy2(ROOT / "powerpoint-template/EqnTide.ppam", stage / "powerpoint-template/EqnTide.ppam")
     for name in ("README.md", "LICENSE", "NOTICE"):
         shutil.copy2(ROOT / name, stage / name)
     (stage / "icons").mkdir()

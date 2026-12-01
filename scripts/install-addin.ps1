@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs the Word VBA template and WPS Office add-in for the Math Equation Editor & Converter on Windows.
+  Installs the Word/PowerPoint VBA add-ins and WPS Office (Writer & Presentation) JS add-ins on Windows.
 #>
 
 param(
@@ -19,20 +19,71 @@ if (Test-Path (Join-Path $ScriptDir "word-template")) {
 }
 
 $WpsAddinDir = Join-Path $BaseDir "wps-addin"
+$WpsSlidesAddinDir = Join-Path $BaseDir "wps-slides-addin"
+
+function Remove-AuthAddinSection {
+    param(
+        [Parameter(Mandatory)]$Auth,
+        [Parameter(Mandatory)][string]$SectionName,
+        [Parameter(Mandatory)][string[]]$ManagedNames
+    )
+    $section = $Auth.$SectionName
+    if (-not $section) { return }
+    foreach ($name in $ManagedNames) {
+        $section.PSObject.Properties.Remove($name)
+    }
+    $names = @(([string]$section.namelist -split '[,; ]+') | Where-Object { $_ -and $_ -notin $ManagedNames })
+    $remaining = @($section.PSObject.Properties | Where-Object { $_.Name -ne 'namelist' })
+    if ($names.Count -eq 0 -and $remaining.Count -eq 0) {
+        $Auth.PSObject.Properties.Remove($SectionName)
+    } else {
+        $section | Add-Member -NotePropertyName namelist -NotePropertyValue ($names -join ',') -Force
+    }
+}
+
+function Set-AuthAddinSection {
+    param(
+        [Parameter(Mandatory)]$Auth,
+        [Parameter(Mandatory)][string]$SectionName,
+        [Parameter(Mandatory)][string]$AddinName,
+        [Parameter(Mandatory)][string]$AddinUrl,
+        [Parameter(Mandatory)][string[]]$ManagedNames
+    )
+    if (-not $Auth.$SectionName) {
+        $Auth | Add-Member -NotePropertyName $SectionName -NotePropertyValue ([pscustomobject]@{}) -Force
+    }
+    $section = $Auth.$SectionName
+    foreach ($name in $ManagedNames) {
+        $section.PSObject.Properties.Remove($name)
+    }
+    $names = @(([string]$section.namelist -split '[,; ]+') | Where-Object { $_ -and $_ -notin $ManagedNames }) + @($AddinName)
+    $section | Add-Member -NotePropertyName namelist -NotePropertyValue ($names -join ',') -Force
+    $section | Add-Member -NotePropertyName $AddinName -NotePropertyValue ([pscustomobject]@{
+        name   = $AddinName
+        enable = $true
+        isload = $true
+        path   = $AddinUrl
+        md5    = ''
+        mode   = 2
+    }) -Force
+}
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host " EqnTide Add-in Installer (Windows)" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
-# 1. WPS Office JS Add-in Installation
+# 1. WPS Office JS Add-ins Installation (Writer + Presentation)
 $WpsBasePath = Join-Path $env:APPDATA "Kingsoft\wps\jsaddons"
 $WpsTargetPath = Join-Path $WpsBasePath "EqnTide"
 $WpsVersionPath = Join-Path $WpsBasePath "EqnTide_1.0.0"
+$WpsSlidesTargetPath = Join-Path $WpsBasePath "EqnTideSlides"
+$WpsSlidesVersionPath = Join-Path $WpsBasePath "EqnTideSlides_1.0.0"
 $LegacyWpsTargetPath = Join-Path $WpsBasePath "MathEditor"
 $LegacyWpsVersionPath = Join-Path $WpsBasePath "MathEditor_1.0.0"
+$ManagedWpsNames = @('EqnTide', 'MathEditor', 'EqnTideSlides')
 
 if ($Uninstall) {
-    foreach ($Path in @($WpsTargetPath, $WpsVersionPath, $LegacyWpsTargetPath, $LegacyWpsVersionPath)) {
+    foreach ($Path in @($WpsTargetPath, $WpsVersionPath, $WpsSlidesTargetPath, $WpsSlidesVersionPath, $LegacyWpsTargetPath, $LegacyWpsVersionPath)) {
         if (Test-Path $Path) {
             Write-Host "--> Removing WPS Office Add-in from $Path..." -ForegroundColor Yellow
             Remove-Item -Recurse -Force $Path
@@ -42,7 +93,7 @@ if ($Uninstall) {
     if (Test-Path $PublishXml) {
         [xml]$config = Get-Content -Raw $PublishXml
         foreach ($Node in @($config.DocumentElement.ChildNodes)) {
-            if ($Node.Attributes -and $Node.Attributes['name'] -and $Node.Attributes['name'].Value -in @('EqnTide','MathEditor')) { [void]$config.DocumentElement.RemoveChild($Node) }
+            if ($Node.Attributes -and $Node.Attributes['name'] -and $Node.Attributes['name'].Value -in $ManagedWpsNames) { [void]$config.DocumentElement.RemoveChild($Node) }
         }
         if ($config.DocumentElement.ChildNodes.Count -eq 0) {
             Remove-Item -LiteralPath $PublishXml -Force
@@ -53,17 +104,8 @@ if ($Uninstall) {
     $AuthJson = Join-Path $WpsBasePath 'authaddin.json'
     if (Test-Path $AuthJson) {
         $auth = Get-Content -Raw $AuthJson | ConvertFrom-Json
-        if ($auth.wps) {
-            $auth.wps.PSObject.Properties.Remove('EqnTide')
-            $auth.wps.PSObject.Properties.Remove('MathEditor')
-            $names = @(([string]$auth.wps.namelist -split '[,; ]+') | Where-Object { $_ -and $_ -notin @('EqnTide','MathEditor') })
-            $remainingWps = @($auth.wps.PSObject.Properties | Where-Object { $_.Name -ne 'namelist' })
-            if ($names.Count -eq 0 -and $remainingWps.Count -eq 0) {
-                $auth.PSObject.Properties.Remove('wps')
-            } else {
-                $auth.wps | Add-Member -NotePropertyName namelist -NotePropertyValue ($names -join ',') -Force
-            }
-        }
+        Remove-AuthAddinSection -Auth $auth -SectionName 'wps' -ManagedNames $ManagedWpsNames
+        Remove-AuthAddinSection -Auth $auth -SectionName 'wpp' -ManagedNames $ManagedWpsNames
         if (@($auth.PSObject.Properties).Count -eq 0) {
             Remove-Item -LiteralPath $AuthJson -Force
         } else {
@@ -77,15 +119,17 @@ if ($Uninstall) {
             break
         }
     }
-    Write-Host "[+] EqnTide and legacy MathEditor WPS add-ins removed." -ForegroundColor Green
+    Write-Host "[+] EqnTide, EqnTideSlides, and legacy MathEditor WPS add-ins removed." -ForegroundColor Green
 } else {
-    Write-Host "--> Installing WPS Office JS Add-in..." -ForegroundColor Yellow
+    Write-Host "--> Installing WPS Office JS Add-ins (Writer & Presentation)..." -ForegroundColor Yellow
     Remove-Item -Recurse -Force $LegacyWpsTargetPath, $LegacyWpsVersionPath -ErrorAction SilentlyContinue
-    foreach ($Path in @($WpsTargetPath, $WpsVersionPath)) {
+    foreach ($Path in @($WpsTargetPath, $WpsVersionPath, $WpsSlidesTargetPath, $WpsSlidesVersionPath)) {
         New-Item -ItemType Directory -Path $Path -Force | Out-Null
     }
     Copy-Item -Path (Join-Path $WpsAddinDir "*") -Destination $WpsTargetPath -Recurse -Force
     Copy-Item -Path (Join-Path $WpsAddinDir "*") -Destination $WpsVersionPath -Recurse -Force
+    Copy-Item -Path (Join-Path $WpsSlidesAddinDir "*") -Destination $WpsSlidesTargetPath -Recurse -Force
+    Copy-Item -Path (Join-Path $WpsSlidesAddinDir "*") -Destination $WpsSlidesVersionPath -Recurse -Force
 
     $BridgeDataDir = Join-Path $env:LOCALAPPDATA "eqntide\EqnTide\data"
     New-Item -ItemType Directory -Path $BridgeDataDir -Force | Out-Null
@@ -96,29 +140,33 @@ if ($Uninstall) {
         [IO.File]::WriteAllText($BridgeTokenFile, ($BridgeToken + "`n"), [Text.UTF8Encoding]::new($false))
     }
     $TokenJs = "// Generated per-user EqnTide bridge token`nwindow.EQNTIDE_BRIDGE_TOKEN = `"$BridgeToken`";`n"
-    foreach ($DestDir in @($WpsTargetPath, $WpsVersionPath)) {
+    foreach ($DestDir in @($WpsTargetPath, $WpsVersionPath, $WpsSlidesTargetPath, $WpsSlidesVersionPath)) {
         [IO.File]::WriteAllText((Join-Path $DestDir "bridge-token.js"), $TokenJs, [Text.UTF8Encoding]::new($false))
     }
 
     $PublishXml = Join-Path $WpsBasePath "publish.xml"
     if (Test-Path $PublishXml) { [xml]$config = Get-Content -Raw $PublishXml } else { [xml]$config = '<jsplugins />' }
     foreach ($Node in @($config.DocumentElement.ChildNodes)) {
-        if ($Node.Attributes -and $Node.Attributes['name'] -and $Node.Attributes['name'].Value -in @('EqnTide', 'MathEditor')) { [void]$config.DocumentElement.RemoveChild($Node) }
+        if ($Node.Attributes -and $Node.Attributes['name'] -and $Node.Attributes['name'].Value -in $ManagedWpsNames) { [void]$config.DocumentElement.RemoveChild($Node) }
     }
-    $entry = $config.CreateElement('jsplugin')
-    foreach ($pair in (@{name='EqnTide';type='wps';version='1.0.0';enable='enable_dev';url='EqnTide_1.0.0/'}).GetEnumerator()) { $entry.SetAttribute($pair.Key, $pair.Value) }
-    [void]$config.DocumentElement.AppendChild($entry)
+    $wpsPlugins = @(
+        [ordered]@{ name = 'EqnTide'; type = 'wps'; version = '1.0.0'; enable = 'enable_dev'; url = 'EqnTide_1.0.0/' },
+        [ordered]@{ name = 'EqnTideSlides'; type = 'wpp'; version = '1.0.0'; enable = 'enable_dev'; url = 'EqnTideSlides_1.0.0/' }
+    )
+    foreach ($plugin in $wpsPlugins) {
+        $entry = $config.CreateElement('jsplugin')
+        foreach ($pair in $plugin.GetEnumerator()) { $entry.SetAttribute($pair.Key, $pair.Value) }
+        [void]$config.DocumentElement.AppendChild($entry)
+    }
     $config.Save($PublishXml)
 
     $AuthJson = Join-Path $WpsBasePath "authaddin.json"
     $auth = if (Test-Path $AuthJson) { Get-Content -Raw $AuthJson | ConvertFrom-Json } else { [pscustomobject]@{} }
-    if (!$auth.wps) { $auth | Add-Member -NotePropertyName wps -NotePropertyValue ([pscustomobject]@{}) -Force }
-    $names = @(([string]$auth.wps.namelist -split '[,; ]+') | Where-Object { $_ -and $_ -notin @('EqnTide','MathEditor') }) + @('EqnTide')
-    $auth.wps | Add-Member -NotePropertyName namelist -NotePropertyValue ($names -join ',') -Force
-    $auth.wps | Add-Member -NotePropertyName EqnTide -NotePropertyValue ([pscustomobject]@{name='EqnTide';enable=$true;isload=$true;path='EqnTide_1.0.0/';md5='';mode=2}) -Force
-    $auth | ConvertTo-Json -Depth 20 | Set-Content $AuthJson -Encoding UTF8
+    Set-AuthAddinSection -Auth $auth -SectionName 'wps' -AddinName 'EqnTide' -AddinUrl 'EqnTide_1.0.0/' -ManagedNames $ManagedWpsNames
+    Set-AuthAddinSection -Auth $auth -SectionName 'wpp' -AddinName 'EqnTideSlides' -AddinUrl 'EqnTideSlides_1.0.0/' -ManagedNames $ManagedWpsNames
+    [IO.File]::WriteAllText($AuthJson, ($auth | ConvertTo-Json -Depth 20), [Text.UTF8Encoding]::new($false))
 
-    Write-Host "[+] WPS Add-in successfully installed to $WpsTargetPath" -ForegroundColor Green
+    Write-Host "[+] WPS Writer and Presentation add-ins successfully installed to $WpsBasePath" -ForegroundColor Green
 }
 
 # Retire this application's old Word web catalog entry on install AND uninstall.
@@ -132,7 +180,7 @@ if (Test-Path -LiteralPath $LegacyWebAssets) {
     Remove-Item -LiteralPath $LegacyWebAssets -Recurse -Force
 }
 
-# Word integration is exclusively the VBA global template in STARTUP.
+# 2. Word global template in STARTUP
 Write-Host ""
 $WordStartup = Join-Path $env:APPDATA 'Microsoft\Word\STARTUP'
 $Template = Join-Path $WordStartup 'EqnTide.dotm'
@@ -145,5 +193,32 @@ if ($Uninstall) {
     Copy-Item (Join-Path $BaseDir 'word-template\EqnTide.dotm') $Template -Force -ErrorAction Stop
 }
 
-Write-Host "Done! Please restart Microsoft Word or WPS Office." -ForegroundColor Cyan
+# 3. PowerPoint global add-in (.ppam) + AutoLoad registry entry
+$PptAddinsDir = Join-Path $env:APPDATA 'Microsoft\AddIns'
+$PptTemplate = Join-Path $PptAddinsDir 'EqnTide.ppam'
+$PptOfficeVersions = @('14.0', '15.0', '16.0')
+if ($Uninstall) {
+    if (Test-Path -LiteralPath $PptTemplate) {
+        Remove-Item -LiteralPath $PptTemplate -Force -ErrorAction Stop
+    }
+    foreach ($Ver in $PptOfficeVersions) {
+        $PptRegPath = "HKCU:\Software\Microsoft\Office\$Ver\PowerPoint\AddIns\EqnTide"
+        if (Test-Path $PptRegPath) {
+            Remove-Item -Path $PptRegPath -Recurse -Force -ErrorAction Stop
+        }
+    }
+} else {
+    New-Item -ItemType Directory $PptAddinsDir -Force | Out-Null
+    Copy-Item (Join-Path $BaseDir 'powerpoint-template\EqnTide.ppam') $PptTemplate -Force -ErrorAction Stop
+    foreach ($Ver in $PptOfficeVersions) {
+        if ($Ver -eq '16.0' -or (Test-Path "HKCU:\Software\Microsoft\Office\$Ver\PowerPoint")) {
+            $PptRegPath = "HKCU:\Software\Microsoft\Office\$Ver\PowerPoint\AddIns\EqnTide"
+            New-Item -Path $PptRegPath -Force | Out-Null
+            New-ItemProperty -Path $PptRegPath -Name 'Path' -Value $PptTemplate -PropertyType String -Force | Out-Null
+            New-ItemProperty -Path $PptRegPath -Name 'AutoLoad' -Value 1 -PropertyType DWord -Force | Out-Null
+        }
+    }
+}
+
+Write-Host "Done! Please restart Microsoft Word, PowerPoint, or WPS Office." -ForegroundColor Cyan
 Write-Host "Make sure the desktop editor application is running (listening on port 17890)." -ForegroundColor Cyan

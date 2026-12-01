@@ -1,5 +1,32 @@
 # Known Issues
 
+## Native OMML insertion and editing are disabled in WPS Slides
+
+EqnTide currently supports MathType-compatible picture output in WPS Slides.
+Reliable inline OMML insertion and editing on the original slide while preserving
+its identity, hyperlinks, and clipboard contents have not been established.
+Clipboard-based insertion overwrites the clipboard, and the PPTX import experiment
+creates a new slide. A native equation API probe on WPS Slides Linux 12.1.2.29182
+caused excessive memory use and WPS was terminated by the Linux OOM killer.
+
+WPS Slides sessions select MathType automatically. The desktop OMML button is
+disabled with the tooltip “OMML insertion is not supported in WPS Slides.” The add-in rejects native OMML editing and OMML save results.
+LaTeX conversion in WPS Slides uses picture output. Word, WPS Writer,
+and standalone desktop editing retain their existing OMML support.
+
+
+## Native OMML insertion and editing are disabled in PowerPoint
+
+The PowerPoint add-in currently supports MathType-compatible EMF/PNG pictures.
+OMML insert/save and native equation editing have produced a VBA “Compile error in
+hidden module: EqnTideMacros” on the tested Windows installation. Snapshot
+readback and clipboard-based OMML code have been removed from the packaged macro.
+
+PowerPoint sessions select MathType automatically. The desktop OMML button is
+disabled with the tooltip “OMML insertion is not supported in PowerPoint.”
+The bridge and add-in reject OMML results before modifying the slide. Existing
+native OMML equations are left intact when Edit Equation is invoked.
+
 ## WPS Writer can hide existing equations after MathType OLE insertion or Toggle TeX
 
 When inserting or replacing a MathType OLE equation in WPS Writer on Linux or

@@ -1,0 +1,744 @@
+// Mocked regression tests for wps-slides-addin (WPS Presentation).
+// Run via: npm test --prefix tests/wps. No WPS process is controlled by this test.
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+const path = require('node:path');
+const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
+
+const ADDIN = path.join(__dirname, '../../wps-slides-addin');
+const MATHTYPE_READY = {
+  status: 'ready', session_id: 's1', target_mode: 'mathtype', mathml: '<math><mi>x</mi></math>', latex: 'x',
+  emf_path: '/tmp/eqntide_snippet_a.emf', png_path: '/tmp/eqntide_snippet_a.png',
+  width_pt: 30, height_pt: 18, depth_pt: 4, font_pt: 18
+};
+const OMML_READY = {
+  status: 'ready', session_id: 's1', target_mode: 'omml', mathml: '<math><mi>y</mi></math>', latex: 'y',
+  omml: '<m:oMath/>', pptx_path: '/tmp/eqntide_snippet_a.pptx', font_pt: 18
+};
+
+// ---------------------------------------------------------------------------
+// Mock WPS Presentation object model
+// ---------------------------------------------------------------------------
+
+function makeHost(env) {
+  const host = { slides: [], selection: { Type: 0 }, clip: null };
+
+  function textRange(shape, start0 = 0, length = null) {
+    const range = {
+      get Start() { return start0 + 1; },
+      get Length() { return length === null ? shape.text.length : length; },
+      get Text() { return length === null ? shape.text : shape.text.substr(start0, length); },
+      set Text(value) {
+        if (length === null) shape.text = value;
+        else shape.text = shape.text.slice(0, start0) + value + shape.text.slice(start0 + length);
+      },
+      Characters(from, count) { return textRange(shape, (length === null ? 0 : start0) + from - 1, count); },
+      Delete() { shape.text = shape.text.slice(0, start0) + shape.text.slice(start0 + this.Length); length = 0; },
+      InsertBefore(text) { shape.text = shape.text.slice(0, start0) + text + shape.text.slice(start0); },
+      InsertAfter(text) {
+        if (text === '') return this; // WPP returns the original range.
+        const end = start0 + this.Length;
+        shape.text = shape.text.slice(0, end) + text + shape.text.slice(end);
+        return textRange(shape, end, text.length);
+      },
+      BoundLeft: shape.Left + 10 + start0,
+      BoundTop: shape.Top + 5,
+      BoundWidth: length === 0 ? 0 : 20,
+      BoundHeight: 12,
+      Font: { Size: shape.fontSize },
+      Select() { host.selectedText = this; },
+      Copy() { host.clip = { text: this.Text, mathZones: shape.mathZones }; },
+      Parent: null
+    };
+    Object.defineProperty(range, 'Parent', { get() { return shape.TextFrame; } });
+    if (env.inline !== 'absent') {
+      range.Paste = function () {
+        if (env.inline === 'throws') throw new Error('math paste unsupported');
+        const at = start0;
+        const replaced = length === null ? shape.text.length : length;
+        const inserted = env.inline === 'literal' ? env.clipboard[0].value : '\uFFFC';
+        const base = length === null ? 0 : at;
+        shape.text = shape.text.slice(0, base) + inserted + shape.text.slice(base + replaced);
+        if (env.inline === 'works' || env.inline === 'no-clipboard') shape.mathZones++;
+        env.pasted.push(shape);
+        return this;
+      };
+    }
+    return range;
+  }
+
+  function addShape(slide, kind, left, top, width, height) {
+    const tags = new Map();
+    const shape = {
+      kind, Left: left, Top: top, Width: width, Height: height, AlternativeText: '', Name: '',
+      text: '', fontSize: 18, mathZones: 0, Parent: slide, HasTextFrame: kind !== 'picture',
+      Tags: { Add(key, value) { tags.set(key, value); }, Item(key) { return tags.get(key) || ''; } },
+      Delete() { slide.list.splice(slide.list.indexOf(shape), 1); },
+      Select() { host.selected = shape; },
+      Copy() { host.clip = shape; }
+    };
+    shape.tagMap = tags;
+    shape.TextFrame = {
+      get HasText() { return shape.text ? -1 : 0; },
+      WordWrap: true,
+      get TextRange() { return textRange(shape); }
+    };
+    slide.list.push(shape);
+    return shape;
+  }
+
+  function addSlide(position) {
+    const slide = { list: [] };
+    slide.Shapes = {
+      get Count() { return slide.list.length; },
+      Item(index) { return slide.list[index - 1]; },
+      AddPicture(file, link, save, left, top, width, height) {
+        env.pictureCalls.push({ file, link, save, left, top, width, height });
+        if (env.rejectEmf && file.endsWith('.emf')) throw new Error('EMF rejected by host');
+        return addShape(slide, 'picture', left, top, width, height);
+      },
+      AddTextbox(orientation, left, top, width, height) {
+        return addShape(slide, 'textbox', left, top, width, height);
+      },
+      Paste() {
+        const source = host.clip;
+        const copy = addShape(slide, source.kind, 0, 0, source.Width, source.Height);
+        copy.text = source.text;
+        copy.mathZones = source.mathZones;
+        return { Count: 1, Item() { return copy; } };
+      }
+    };
+    Object.defineProperty(slide, 'SlideIndex', { get() { return host.slides.indexOf(slide) + 1; } });
+    slide.Delete = function () { host.slides.splice(host.slides.indexOf(slide), 1); env.slidesDeleted++; };
+    if (position === undefined) host.slides.push(slide);
+    else host.slides.splice(position, 0, slide);
+    return slide;
+  }
+
+  host.addSlide = addSlide;
+  host.addShape = addShape;
+  host.textRange = textRange;
+  host.main = addSlide();
+  host.currentSlide = host.main;
+  const presentation = {
+    PageSetup: { SlideWidth: 960, SlideHeight: 540 },
+    Slides: {
+      get Count() { return host.slides.length; },
+      Item(index) { return host.slides[index - 1]; },
+      InsertFromFile(file, index) {
+        env.insertedFiles.push(file);
+        if (env.failInsertFromFile) throw new Error('InsertFromFile unsupported');
+        const slide = addSlide(index);
+        const box = addShape(slide, 'textbox', 100, 100, 200, 40);
+        box.text = env.snippetText ? env.snippetText[file] : '\uFFFC';
+        box.mathZones = 1;
+        return 1;
+      }
+    }
+  };
+  host.app = {
+    ActivePresentation: presentation,
+    ActiveWindow: {
+      get Selection() { return host.selection; },
+      View: { get Slide() { return host.currentSlide; }, GotoSlide(index) { host.currentSlide = host.slides[index - 1]; } }
+    }
+  };
+  host.shapeSelection = shapes => ({ Type: 2, ShapeRange: { Count: shapes.length, Item: index => shapes[index - 1] } });
+  host.textSelection = (shape, start, length) => ({
+    Type: 3, TextRange: textRange(shape, start, length), ShapeRange: { Count: 1, Item: () => shape }
+  });
+  return host;
+}
+
+// ---------------------------------------------------------------------------
+// Mock bridge + controller context
+// ---------------------------------------------------------------------------
+
+function makeEnv(options = {}) {
+  const env = Object.assign({
+    target: 'mathtype', inline: 'works', requests: [], timers: [], pasted: [], clipboard: [], removed: [], alerts: [],
+    pictureCalls: [], insertedFiles: [], slidesDeleted: 0, pending: 0, health: 200, waitData: MATHTYPE_READY,
+    rejectEmf: false, failInsertFromFile: false, clickedUris: [], shellExecuted: []
+  }, options);
+  env.route = env.route || function (method, url, body) {
+    const pathName = url.replace('http://127.0.0.1:17890', '').split('?')[0];
+    if (method === 'GET' && pathName === '/health') return { status: env.health, json: { status: 'ok' } };
+    if (method === 'GET' && pathName === '/target') return { status: 200, json: { status: 'ok', target_mode: env.target } };
+    if (method === 'POST' && pathName === '/session/open') {
+      return { status: 200, json: { status: 'ok', session_id: 's1', mathml: body.format === 'mathml' ? body.data : '<math/>', latex: body.format === 'latex' ? body.data : undefined } };
+    }
+    if (method === 'GET' && pathName === '/session/s1/wait') return { status: 200, json: env.waitData };
+    if (method === 'POST' && pathName === '/convert/snippet') return env.snippet(body);
+    return { status: 200, json: {} };
+  };
+  env.snippet = env.snippet || function (body) {
+    body = Object.assign({ data: '' }, body);
+    if (body.data.includes('BAD')) return { status: 422, json: { status: 'error', error: 'unsupported command' } };
+    const latex = body.data.replace(/^\$+|\$+$/g, '');
+    if (body.to === 'latex') return { status: 200, json: { status: 'ok', result: 'x^2' } };
+    const common = { status: 'ok', result: '', mathml: '<math><mi>' + latex + '</mi></math>', latex };
+    if (body.to === 'picture') {
+      return { status: 200, json: Object.assign(common, {
+        emf_path: '/tmp/eqntide_snippet_' + latex + '.emf', png_path: '/tmp/eqntide_snippet_' + latex + '.png',
+        width_pt: 40, height_pt: 20, depth_pt: 5 }) };
+    }
+    return { status: 200, json: Object.assign(common, { pptx_path: '/tmp/eqntide_snippet_' + latex + '.pptx' }) };
+  };
+  return env;
+}
+
+function setup(options = {}) {
+  const env = makeEnv(options);
+  const host = makeHost(env);
+  class MockXhr {
+    open(method, url) { this.method = method; this.url = url; this.headers = {}; }
+    setRequestHeader(key, value) { this.headers[key] = value; }
+    abort() { this.aborted = true; }
+    send(payload) {
+      let body = null;
+      try { body = payload ? JSON.parse(payload) : null; } catch (_) { body = null; }
+      env.requests.push({ method: this.method, url: this.url, headers: this.headers, body });
+      env.pending++;
+      Promise.resolve().then(() => {
+        env.pending--;
+        if (this.aborted) return;
+        const reply = env.route(this.method, this.url, body);
+        this.status = reply.status;
+        this.responseText = JSON.stringify(reply.json);
+        this.readyState = 4;
+        if (this.onreadystatechange) this.onreadystatechange();
+      });
+    }
+  }
+  const context = vm.createContext({
+    console: { log() {}, warn() {}, error() {} },
+    XMLHttpRequest: MockXhr, DOMParser, XMLSerializer,
+    setTimeout(fn) { env.timers.push(fn); return env.timers.length; },
+    clearTimeout() {},
+    setInterval() { return 1; },
+    clearInterval() {},
+    alert(message) { env.alerts.push(String(message)); },
+    window: { EQNTIDE_BRIDGE_TOKEN: 'secret-token-value' },
+    document: {
+      createElement() { return { style: {}, click() { env.clickedUris.push(this.href); } }; },
+      body: { appendChild() {}, removeChild() {} }
+    },
+    wps: {
+      WppApplication() { return host.app; },
+      FileSystem: { RemoveFile(file) { env.removed.push(file); } },
+      OAAssist: { ShellExecute(program, args) { env.shellExecuted.push([program, args]); } }
+    }
+  });
+  if (env.inline !== 'no-clipboard') {
+    context.wps.Clipboard = { SetData(format, value) { env.clipboard.push({ format, value }); } };
+  }
+  vm.runInContext(fs.readFileSync(path.join(ADDIN, 'main.js'), 'utf8'), context);
+  context.wpsLog = () => {};
+  return { c: context, env, host };
+}
+
+async function settle(env) {
+  for (let i = 0; i < 12; i++) {
+    await new Promise(resolve => setImmediate(resolve));
+    while (env.pending > 0) await new Promise(resolve => setImmediate(resolve));
+  }
+}
+
+function flushTimers(env) {
+  const batch = env.timers.splice(0);
+  batch.forEach(fn => fn());
+}
+
+function tagEquation(host, shape, meta) {
+  const alt = '\n[eqntide-meta]' + JSON.stringify({ mode: meta.mode, mathml: meta.mathml, latex: meta.latex, font_pt: 18 });
+  shape.AlternativeText = 'EqnTide equation' + alt;
+  shape.Tags.Add('EQNTIDE_MODE', meta.mode);
+  shape.Tags.Add('EQNTIDE_MATHML', meta.mathml);
+  shape.Tags.Add('EQNTIDE_LATEX', meta.latex);
+  return shape;
+}
+
+function requestsTo(env, method, pathName) {
+  return env.requests.filter(request => request.method === method && request.url.includes(pathName));
+}
+
+const tests = [];
+function test(name, fn) { tests.push([name, fn]); }
+
+// ---------------------------------------------------------------------------
+// Static assets: ribbon.xml, GetImage, token header
+// ---------------------------------------------------------------------------
+
+function setupEquationTab(useAppEvents = false) {
+  const state = setup();
+  const { c: context, host } = state;
+  const jobs = new Map();
+  const listeners = [];
+  const activations = [];
+  let timerId = 0;
+  let now = 0;
+  context.setTimeout = (callback, delay = 0) => {
+    jobs.set(++timerId, { callback, at: now + delay });
+    return timerId;
+  };
+  context.clearTimeout = id => jobs.delete(id);
+  const eventApi = { AddApiEventListener(name, callback) { listeners.push({ name, callback }); } };
+  if (useAppEvents) host.app.ApiEvent = eventApi;
+  else context.wps.ApiEvent = eventApi;
+  host.app.ActivePresentation.FullName = '/sample.pptx';
+  const ribbon = { ActivateTab(id) { activations.push(id); } };
+  context.OnAddinLoad(ribbon);
+  Object.assign(state, {
+    ribbon, activations, listeners,
+    select(shapes) {
+      host.selection = host.shapeSelection(shapes);
+      listeners[0].callback(host.selection);
+    },
+    advance(milliseconds) {
+      const end = now + milliseconds;
+      while (jobs.size) {
+        const [id, job] = [...jobs.entries()].sort((left, right) => left[1].at - right[1].at)[0];
+        if (job.at > end) break;
+        jobs.delete(id);
+        now = job.at;
+        job.callback();
+      }
+      now = end;
+    },
+    flush() {
+      if (jobs.size) state.advance(Math.max(...[...jobs.values()].map(job => job.at)) - now);
+    }
+  });
+  return state;
+}
+
+for (const kind of ['tags', 'alt', 'ole']) {
+  test('selecting ' + kind + ' equation activates EqnTide once per selection', () => {
+    const state = setupEquationTab();
+    const { c: context, host } = state;
+    const shape = host.addShape(host.main, 'picture', 0, 0, 30, 20);
+    shape.Id = 7;
+    if (kind === 'tags') tagEquation(host, shape, { mode: 'mathtype', mathml: '<math/>', latex: 'x' });
+    if (kind === 'alt') shape.AlternativeText = 'EqnTide equation';
+    if (kind === 'ole') shape.OLEFormat = { ProgID: 'Equation.DSMT4' };
+    state.select([shape]);
+    assert.deepEqual(state.activations, [], 'allow contextual tab to settle');
+    state.flush();
+    assert.deepEqual(state.activations, ['TabEqnTide']);
+    state.select([shape]);
+    state.flush();
+    assert.equal(state.activations.length, 1, 'respect manual tab changes on the same equation');
+    state.select([]);
+    state.select([shape]);
+    state.flush();
+    assert.equal(state.activations.length, 2, 'activate again after leaving the equation');
+    state.ribbon.ActivateTab = id => {
+      state.activations.push(id);
+      context.onWindowSelectionChange(host.selection);
+    };
+    state.select([]);
+    state.select([shape]);
+    state.flush();
+    state.flush();
+    assert.equal(state.activations.length, 3, 'activation cannot recurse');
+    assert.deepEqual(state.env.clipboard, []);
+    assert.equal(state.env.requests.length, 0, 'selection never calls the bridge');
+  });
+}
+
+test('EqnTide activation waits for the delayed Picture Tools update and then stops', () => {
+  const state = setupEquationTab();
+  const { c: context, host } = state;
+  const equation = tagEquation(host, host.addShape(host.main, 'picture', 0, 0, 30, 20), { mode: 'mathtype', mathml: '<math/>' });
+  let activeTab = 'Home';
+  state.ribbon.ActivateTab = id => { activeTab = id; state.activations.push(id); };
+  state.select([equation]);
+  context.setTimeout(() => { activeTab = 'Picture Tools'; }, 200);
+  state.advance(60);
+  assert.equal(activeTab, 'Home', 'do not activate before WPP queues its contextual tab');
+  state.advance(140);
+  assert.equal(activeTab, 'Picture Tools');
+  state.advance(150);
+  assert.equal(activeTab, 'TabEqnTide');
+  assert.equal(state.activations.length, 1);
+  activeTab = 'Insert';
+  state.select([equation]);
+  state.advance(2000);
+  assert.equal(activeTab, 'Insert', 'no delayed retry may override a manual tab change');
+
+  state.select([]);
+  state.select([equation]);
+  state.advance(200);
+  state.select([equation]);
+  state.advance(200);
+  assert.equal(state.activations.length, 1, 'wait for the last event in a selection burst');
+  state.advance(150);
+  assert.equal(state.activations.length, 2);
+});
+
+test('ordinary pictures, multiple shapes, and text selections keep their current tab', () => {
+  const state = setupEquationTab();
+  const { host } = state;
+  const picture = host.addShape(host.main, 'picture', 0, 0, 30, 20);
+  const equation = tagEquation(host, host.addShape(host.main, 'picture', 0, 0, 30, 20), { mode: 'mathtype', mathml: '<math/>' });
+  for (const shapes of [[picture], [equation, picture], []]) {
+    state.select(shapes);
+    state.flush();
+  }
+  host.selection = host.textSelection(equation, 0, 0);
+  state.listeners[0].callback(host.selection);
+  state.flush();
+  assert.deepEqual(state.activations, []);
+});
+
+test('deferred tab activation cancels stale selection, slide, and presentation', () => {
+  const state = setupEquationTab();
+  const { host } = state;
+  const equation = tagEquation(host, host.addShape(host.main, 'picture', 0, 0, 30, 20), { mode: 'mathtype', mathml: '<math/>' });
+  equation.Id = 7;
+  state.select([equation]);
+  state.select([]);
+  state.flush();
+  state.select([equation]);
+  host.app.ActivePresentation.FullName = '/other.pptx';
+  state.flush();
+  state.select([equation]);
+  const otherSlide = host.addSlide();
+  const otherEquation = tagEquation(host, host.addShape(otherSlide, 'picture', 0, 0, 30, 20), { mode: 'mathtype', mathml: '<math/>' });
+  otherEquation.Id = equation.Id;
+  host.selection = host.shapeSelection([otherEquation]);
+  state.flush();
+  assert.deepEqual(state.activations, []);
+  state.select([otherEquation]);
+  state.flush();
+  assert.deepEqual(state.activations, ['TabEqnTide']);
+});
+
+test('selection listeners register once with app API fallback and tolerate unsupported hosts', () => {
+  const state = setupEquationTab(true);
+  state.c.OnAddinLoad(state.ribbon);
+  assert.equal(state.listeners.length, 1);
+  assert.equal(state.listeners[0].name, 'WindowSelectionChange');
+  const shape = tagEquation(state.host, state.host.addShape(state.host.main, 'picture', 0, 0, 30, 20), { mode: 'mathtype', mathml: '<math/>' });
+  delete state.ribbon.ActivateTab;
+  state.select([shape]);
+  assert.doesNotThrow(state.flush);
+  const unsupported = setup();
+  assert.doesNotThrow(() => unsupported.c.OnAddinLoad({}));
+  Object.defineProperty(shape, 'OLEFormat', { get() { throw new Error('not an OLE object'); } });
+  shape.AlternativeText = '';
+  shape.Tags.Item = () => '';
+  state.select([shape]);
+  assert.doesNotThrow(state.flush);
+});
+
+test('ribbon.xml defines TabEqnTide with four equation and converter controls', () => {
+  const xml = new DOMParser().parseFromString(fs.readFileSync(path.join(ADDIN, 'ribbon.xml'), 'utf8'), 'application/xml');
+  const root = xml.documentElement;
+  assert.equal(root.getAttribute('onLoad'), 'OnAddinLoad');
+  const tab = Array.from(xml.getElementsByTagName('tab'))[0];
+  assert.equal(tab.getAttribute('id'), 'TabEqnTide');
+  const buttons = Array.from(xml.getElementsByTagName('button'));
+  assert.deepEqual(buttons.map(node => node.getAttribute('id')),
+    ['btnInsertEquation', 'btnEditEquation', 'btnToggleLatex', 'btnBatchConverter']);
+  assert.deepEqual(buttons.map(node => node.getAttribute('label')),
+    ['Insert Equation', 'Edit Equation', 'Toggle LaTeX', 'Batch Converter']);
+  for (const button of buttons) {
+    assert.equal(button.getAttribute('onAction'), 'OnAction');
+    assert.equal(button.getAttribute('getImage'), 'GetImage');
+  }
+  assert.match(fs.readFileSync(path.join(ADDIN, 'index.html'), 'utf8'), /<script src="main\.js"/);
+});
+
+test('GetImage resolves distinct PNG assets and falls back to icon-32.png', () => {
+  const { c } = setup();
+  const expected = {
+    btnInsertEquation: 'assets/icons/pencil-plus-32.png',
+    btnEditEquation: 'assets/icons/edit-32.png',
+    btnToggleLatex: 'assets/icons/tex-32.png',
+    btnBatchConverter: 'assets/icons/file-type-docx-32.png'
+  };
+  assert.equal(new Set(Object.values(expected)).size, 4);
+  for (const [id, relPath] of Object.entries(expected)) {
+    assert.equal(c.GetImage({ Id: id }), relPath);
+    assert.ok(fs.existsSync(path.join(ADDIN, relPath)), 'Missing ' + relPath);
+  }
+  assert.equal(c.GetImage({ Id: 'btnUpgradeLegacy' }), 'assets/icon-32.png');
+  assert.equal(c.GetImage({ Id: 'unknown' }), 'assets/icon-32.png');
+  assert.ok(fs.existsSync(path.join(ADDIN, 'assets/icon-32.png')));
+});
+
+test('X-EqnTide-Token is sent on bridge calls but never on /health', async () => {
+  const { c, env } = setup();
+  c.ajaxGet('http://127.0.0.1:17890/health', () => {});
+  c.ajaxGet('http://127.0.0.1:17890/target', () => {});
+  c.ajaxGet('http://127.0.0.1:17890/session/s1/wait', () => {});
+  c.ajaxPost('http://127.0.0.1:17890/convert/snippet', '{}', () => {});
+  c.ajaxPost('http://127.0.0.1:17890/window/show', '{}', () => {});
+  await settle(env);
+  assert.equal(env.requests[0].headers['X-EqnTide-Token'], undefined);
+  for (const request of env.requests.slice(1)) assert.equal(request.headers['X-EqnTide-Token'], 'secret-token-value');
+});
+
+test('OnAction dispatches asynchronously without blocking the Ribbon thread', () => {
+  const { c, env } = setup();
+  const calls = [];
+  c.InsertEquation = () => calls.push('insert');
+  c.EditEquation = () => calls.push('edit');
+  c.ToggleLatex = () => calls.push('toggle');
+  c.OpenBatchConverter = () => calls.push('batch');
+  for (const id of ['btnInsertEquation', 'btnEditEquation', 'btnToggleLatex', 'btnBatchConverter', 'btnOther']) c.OnAction({ Id: id });
+  assert.deepEqual(calls, [], 'must defer to a timer');
+  flushTimers(env);
+  assert.deepEqual(calls, ['insert', 'edit', 'toggle', 'batch']);
+  c.OnAddinLoad({});
+});
+
+test('ColdStartDesktopEditor launches eqntide://open when the bridge is offline', async () => {
+  const { c, env } = setup({ health: 503 });
+  let resumed = false;
+  c.ensureBridgeRunning(() => { resumed = true; });
+  await settle(env);
+  assert.equal(resumed, false);
+  assert.deepEqual(env.shellExecuted[0], ['eqntide://open', '']);
+  assert.equal(env.clickedUris.length, 1);
+});
+
+test('OpenBatchConverter shows the batch tab through /window/show', async () => {
+  const { c, env } = setup();
+  c.OpenBatchConverter();
+  await settle(env);
+  assert.deepEqual(requestsTo(env, 'POST', '/window/show')[0].body, { session_id: '', tab: 'batch' });
+});
+
+// ---------------------------------------------------------------------------
+// Insert Equation
+// ---------------------------------------------------------------------------
+
+test('InsertEquation in mathtype mode adds a floating EMF picture with metadata and cleans temp files', async () => {
+  const { c, env, host } = setup({ target: 'mathtype', waitData: MATHTYPE_READY });
+  c.InsertEquation();
+  await settle(env);
+  const open = requestsTo(env, 'POST', '/session/open')[0].body;
+  assert.equal(open.target_mode, 'mathtype');
+  assert.equal(open.font_pt, 18);
+  assert.equal(open.source_app, 'wps_slides');
+  assert.equal(env.pictureCalls.length, 1);
+  assert.equal(env.pictureCalls[0].file, MATHTYPE_READY.emf_path);
+  assert.equal(env.pictureCalls[0].link, false);
+  assert.equal(env.pictureCalls[0].save, true);
+  const picture = host.main.list[0];
+  assert.equal(picture.Width, 30);
+  assert.equal(picture.Height, 18);
+  assert.equal(picture.tagMap.get('EQNTIDE_MODE'), 'mathtype');
+  assert.equal(picture.tagMap.get('EQNTIDE_MATHML'), MATHTYPE_READY.mathml);
+  assert.equal(picture.tagMap.get('EQNTIDE_LATEX'), 'x');
+  assert.match(picture.AlternativeText, /^EqnTide equation/);
+  assert.match(picture.AlternativeText, /"latex":"x"/);
+  assert.deepEqual(env.removed.sort(), [MATHTYPE_READY.emf_path, MATHTYPE_READY.png_path].sort());
+  assert.equal(host.selected, picture);
+});
+
+test('InsertEquation sends X-EqnTide-Token on target, session, window and wait requests', async () => {
+  const { c, env } = setup();
+  c.InsertEquation();
+  await settle(env);
+  for (const request of env.requests) {
+    if (request.url.endsWith('/health')) assert.equal(request.headers['X-EqnTide-Token'], undefined);
+    else if (!request.url.endsWith('/log')) assert.equal(request.headers['X-EqnTide-Token'], 'secret-token-value', request.url);
+  }
+  assert.ok(requestsTo(env, 'POST', '/window/show').length === 1);
+});
+
+test('EMF insertion falls back to PNG when AddPicture rejects emf_path', async () => {
+  const { c, env, host } = setup({ rejectEmf: true });
+  c.InsertEquation();
+  await settle(env);
+  assert.deepEqual(env.pictureCalls.map(call => call.file), [MATHTYPE_READY.emf_path, MATHTYPE_READY.png_path]);
+  const picture = host.main.list[0];
+  assert.equal(picture.Width, 30);
+  assert.equal(picture.Height, 18);
+  assert.equal(picture.tagMap.get('EQNTIDE_MATHML'), MATHTYPE_READY.mathml);
+  assert.match(picture.AlternativeText, /eqntide-meta/);
+  assert.deepEqual(env.alerts, []);
+});
+
+test('WPS Slides forces MathType and rejects OMML results without touching the deck or clipboard', async () => {
+  const { c, env, host } = setup({ target: 'omml', waitData: OMML_READY });
+  const box = host.addShape(host.main, 'textbox', 10, 10, 100, 30);
+  box.text = 'before after';
+  host.selection = host.textSelection(box, 7, 0);
+  c.InsertEquation();
+  await settle(env);
+  const open = requestsTo(env, 'POST', '/session/open')[0].body;
+  assert.equal(open.source_app, 'wps_slides');
+  assert.equal(open.target_mode, 'mathtype');
+  assert.match(env.alerts[0], /OMML insertion is not supported/);
+  assert.equal(box.text, 'before after');
+  assert.equal(host.slides.length, 1);
+  assert.deepEqual(env.insertedFiles, []);
+  assert.deepEqual(env.clipboard, []);
+  assert.equal(host.clip, null);
+});
+
+test('EditEquation preloads picture metadata and replaces the picture in the same mode', async () => {
+  const { c, env, host } = setup({ waitData: MATHTYPE_READY });
+  const picture = tagEquation(host, host.addShape(host.main, 'picture', 120, 90, 30, 18),
+    { mode: 'mathtype', mathml: '<math><mi>q</mi></math>', latex: 'q' });
+  host.selection = host.shapeSelection([picture]);
+  c.EditEquation();
+  await settle(env);
+  const open = requestsTo(env, 'POST', '/session/open')[0].body;
+  assert.equal(open.data, '<math><mi>q</mi></math>');
+  assert.equal(open.format, 'mathml');
+  assert.equal(open.target_mode, 'mathtype');
+  assert.equal(host.main.list.includes(picture), false, 'old picture removed');
+  assert.equal(host.main.list.length, 1);
+  assert.equal(host.main.list[0].Left, 120);
+  assert.equal(host.main.list[0].Top, 90);
+});
+
+test('EditEquation rejects tagged and untagged native OMML before opening a session', async () => {
+  for (const tagged of [false, true]) {
+    const { c, env, host } = setup();
+    const box = host.addShape(host.main, 'textbox', 20, 20, 100, 30);
+    box.text = '\uFFFC';
+    if (tagged) tagEquation(host, box, { mode: 'omml', mathml: '<math><mi>x</mi></math>', latex: 'x' });
+    host.selection = host.shapeSelection([box]);
+    c.EditEquation();
+    await settle(env);
+    assert.equal(requestsTo(env, 'POST', '/session/open').length, 0);
+    assert.match(env.alerts[0], /OMML.*not supported/);
+    assert.equal(box.text, '\uFFFC');
+    assert.equal(host.clip, null);
+  }
+});
+
+test('EditEquation on delimited LaTeX text replaces only the span and honors GET /target', async () => {
+  const { c, env, host } = setup({ target: 'mathtype', waitData: MATHTYPE_READY });
+  const box = host.addShape(host.main, 'textbox', 50, 60, 300, 40);
+  box.text = 'Before $a+b$ after';
+  host.selection = host.textSelection(box, 9, 0);
+  c.EditEquation();
+  await settle(env);
+  const open = requestsTo(env, 'POST', '/session/open')[0].body;
+  assert.equal(open.data, '$a+b$');
+  assert.equal(open.format, 'latex');
+  assert.equal(open.target_mode, 'mathtype');
+  assert.equal(box.text, 'Before  after');
+  const picture = host.main.list.find(shape => shape.kind === 'picture');
+  assert.ok(picture);
+  assert.equal(picture.Left, 50 + 10 + 7);
+});
+
+test('EditEquation without an equation alerts the user and opens no session', async () => {
+  const { c, env, host } = setup();
+  const box = host.addShape(host.main, 'textbox', 50, 60, 300, 40);
+  box.text = 'plain text only';
+  host.selection = host.textSelection(box, 2, 0);
+  c.EditEquation();
+  await settle(env);
+  assert.equal(requestsTo(env, 'POST', '/session/open').length, 0);
+  assert.equal(env.alerts.length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// Toggle LaTeX
+// ---------------------------------------------------------------------------
+
+test('ToggleLatex turns a selected EqnTide picture into a $...$ textbox at its coordinates and back', async () => {
+  const { c, env, host } = setup({ target: 'mathtype' });
+  const picture = tagEquation(host, host.addShape(host.main, 'picture', 120, 90, 30, 18),
+    { mode: 'mathtype', mathml: '<math><mi>x</mi></math>', latex: 'x^2' });
+  host.selection = host.shapeSelection([picture]);
+  c.ToggleLatex();
+  await settle(env);
+  assert.equal(host.main.list.includes(picture), false);
+  const box = host.main.list[0];
+  assert.equal(box.kind, 'textbox');
+  assert.equal(box.text, '$x^2$');
+  assert.equal(box.Left, 120);
+  assert.equal(box.Top, 90);
+  assert.equal(host.selected, box);
+
+  host.selection = host.shapeSelection([box]);
+  c.ToggleLatex();
+  await settle(env);
+  const convert = requestsTo(env, 'POST', '/convert/snippet').pop().body;
+  assert.equal(convert.to, 'picture');
+  assert.equal(convert.data, '$x^2$');
+  assert.equal(host.main.list.length, 1, 'formula-only textbox removed');
+  assert.equal(host.main.list[0].kind, 'picture');
+  assert.equal(host.main.list[0].tagMap.get('EQNTIDE_LATEX'), 'x^2');
+  assert.deepEqual(env.alerts, []);
+});
+
+test('ToggleLatex uses pictures when the shared target is OMML', async () => {
+  const { c, env, host } = setup({ target: 'omml' });
+  const box = host.addShape(host.main, 'textbox', 20, 20, 200, 30);
+  box.text = '$x$';
+  host.selection = host.shapeSelection([box]);
+  c.ToggleLatex();
+  await settle(env);
+  assert.equal(requestsTo(env, 'POST', '/convert/snippet')[0].body.to, 'picture');
+  assert.deepEqual(env.clipboard, []);
+});
+
+test('ToggleLatex removes a LaTeX-only textbox once its formula became a picture', async () => {
+  const { c, env, host } = setup({ target: 'mathtype' });
+  const box = host.addShape(host.main, 'textbox', 50, 60, 300, 40);
+  box.text = '$a$ $b$';
+  host.selection = host.shapeSelection([box]);
+  c.ToggleLatex();
+  await settle(env);
+  assert.equal(host.main.list.includes(box), false);
+  assert.equal(host.main.list.filter(shape => shape.kind === 'picture').length, 2);
+});
+
+test('ToggleLatex isolates HTTP 422 failures and reports found/converted/skipped counts', async () => {
+  const { c, env, host } = setup({ target: 'mathtype' });
+  const box = host.addShape(host.main, 'textbox', 50, 60, 400, 40);
+  box.text = 'ok $a$ bad $BAD$ ok $b$';
+  host.selection = host.textSelection(box, 0, box.text.length);
+  c.ToggleLatex();
+  await settle(env);
+  assert.equal(box.text, 'ok  bad $BAD$ ok ', 'invalid formula remains intact');
+  assert.equal(host.main.list.filter(shape => shape.kind === 'picture').length, 2);
+  assert.deepEqual({ found: c.g_lastToggleSummary.found, converted: c.g_lastToggleSummary.converted, skipped: c.g_lastToggleSummary.skipped },
+    { found: 3, converted: 2, skipped: 1 });
+  assert.equal(env.alerts.length, 1);
+  assert.match(env.alerts[0], /found 3, converted 2, skipped 1/);
+});
+
+test('ToggleLatex skips escaped \\$ and implausibly long spans', async () => {
+  const { c, env, host } = setup({ target: 'mathtype' });
+  const box = host.addShape(host.main, 'textbox', 50, 60, 400, 40);
+  box.text = 'cost \\$5 and \\$6 then $' + 'x'.repeat(2100) + '$';
+  host.selection = host.shapeSelection([box]);
+  c.ToggleLatex();
+  await settle(env);
+  assert.equal(requestsTo(env, 'POST', '/convert/snippet').length, 0);
+  assert.equal(c.findAllLatexMatches('\\$5 and \\$6').length, 0);
+  assert.equal(c.findAllLatexMatches('$' + 'x'.repeat(2100) + '$').length, 0);
+  assert.equal(c.findAllLatexMatches('pay \\$5 or $a+b$')[0].latex, 'a+b');
+  assert.equal(env.alerts.length, 1, 'reports nothing found');
+});
+
+(async () => {
+  let failed = 0;
+  for (const [name, fn] of tests) {
+    try {
+      await fn();
+      console.log('ok - ' + name);
+    } catch (error) {
+      failed++;
+      console.error('not ok - ' + name + '\n' + (error && error.stack ? error.stack : error));
+    }
+  }
+  if (failed) {
+    console.error(failed + ' WPS Slides test(s) failed');
+    process.exit(1);
+  }
+  console.log('WPS Slides regression tests passed (' + tests.length + ')');
+})();

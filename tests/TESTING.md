@@ -13,13 +13,16 @@ tests/
 │   ├── bug_toggle_v1.xml      # Fixture XML Word dùng cho test Toggle LaTeX của WPS
 │   └── legacy_preview/        # Bộ .ole / .emf legacy (MTEF cũ) kiểm tra upgrade & repair
 ├── python/
-│   ├── test_native_integration.py  # Test đóng gói installer, WPS config merge, Linux service/session
-│   ├── test_vba_filetime.py        # Test helper FILETIME cho build_dotm.py
+│   ├── test_icons.py               # Kiểm tra icon Ribbon (Word / PowerPoint / WPS Writer & Slides) đồng bộ từ Tabler SVG
+│   ├── test_native_integration.py  # Test đóng gói installer, WPS Writer+Slides config merge, Linux service/session
+│   ├── test_powerpoint_ribbon.py   # Test nội dung EqnTide.ppam (PresentationML, VBA stream, Win32 PtrSafe, Ribbon)
+│   ├── test_vba_filetime.py        # Test helper FILETIME cho build_dotm.py / build_ppam.py
 │   └── test_word_ribbon.py         # Test nội dung EqnTide.dotm (VBA stream, class module, Flat OPC cleanup)
 └── wps/
     ├── package.json
     ├── test_wps_insertion.js       # Test Insert / Edit / Toggle LaTeX / Taskpane Upgrade (không xuống dòng thừa)
-    └── test_wps_ribbon.js          # Test tự động bật tab Ribbon EqnTide khi chọn công thức
+    ├── test_wps_ribbon.js          # Test tự động bật tab Ribbon EqnTide khi chọn công thức
+    └── test_wps_slides.js          # Test WPS Presentation (wpp) Insert / Edit / Toggle LaTeX (EMF/PNG, chặn OMML và giữ nguyên slide/clipboard)
 ```
 
 *(Lưu ý: các unit test nội bộ `#[cfg(test)]` test hàm/struct private vẫn nằm trực tiếp trong `src/`, `crates/`, `desktop/` và được chạy tự động bởi `cargo test --workspace`.)*
@@ -63,22 +66,23 @@ Kiểm tra:
 1. **Format Matrix (`conversion_matrix.rs`)**: Round-trip đầy đủ qua `LaTeX ↔ MathML ↔ OMML ↔ MTEF v5 ↔ OLE (CFB) ↔ EMF (EMR_COMMENT) ↔ Flat OPC (ModernOmml & ModernMathtypeOleEmf) ↔ PNG/SVG` trên 15 nhóm công thức tiêu biểu của toàn bộ 20 palette.
 2. **Legacy Fixtures (`tests/fixtures/legacy_preview/`)**: Giải mã `angle`, `fraction`, `system` (`.ole` & `.emf`), kiểm tra repair headerless MTEF và chuyển sang OMML / MathML / LaTeX / PNG / SVG.
 3. **DOCX End-to-End**: Tạo `.docx` tổng hợp nhiều công thức, chạy `convert_bytes_with` (EMF, PNG, `EmbedMode::OmmlFallback`), `convert_bytes_to_omml_with` (kèm `math_font`), và `upgrade_legacy_mathtype_bytes_with` (`ModernOmml` và `ModernMathType`).
-4. **Bridge Service (`convert_snippet`)**: Mọi cặp `from` (`latex`, `mathml`, `omml`, `flat_opc`, `ole_base64`, `emf_base64`) → `to` (`flat_opc_omml`, `flat_opc_mathtype`, `omml`, `mathml`, `latex`, `emf_base64`, `png_base64`) và mã lỗi `422` cho cấu trúc không hỗ trợ.
+4. **Bridge Service (`convert_snippet`)**: Mọi cặp `from` (`latex`, `mathml`, `omml`, `flat_opc`, `ole_base64`, `emf_base64`) → `to` (`flat_opc_omml`, `flat_opc_mathtype`, `omml`, `mathml`, `latex`, `emf_base64`, `png_base64`, `picture`, `pptx_omml`) và mã lỗi `422` cho cấu trúc không hỗ trợ.
 
 ---
 
-### Tầng 3 — Office Add-ins (Word `.dotm` & WPS JS) & Native Packaging
+### Tầng 3 — Office Add-ins (Word `.dotm`, PowerPoint `.ppam` & WPS JS) & Native Packaging
 
 **Python (`tests/python/`):**
 ```bash
 python3 -m unittest discover -s tests/python -p "test_*.py" -v
 ```
-*(Nếu `olefile` / `oletools` cài ở bản Python khác, thêm `PYTHONPATH` tương ứng; `tests/run_all.sh` tự dò sẵn đường dẫn này. Cài phụ thuộc test Word DOTM qua `pip install -r word-template/test-requirements.txt`.)*
+*(Nếu `olefile` / `oletools` cài ở bản Python khác, thêm `PYTHONPATH` tương ứng; `tests/run_all.sh` tự dò sẵn đường dẫn này. Cài phụ thuộc test Word/PowerPoint VBA qua `pip install -r word-template/test-requirements.txt`.)*
 
 **WPS Add-in Node.js (`tests/wps/`):**
 ```bash
 node --check wps-addin/main.js
 node --check wps-addin/taskpane.js
+node --check wps-slides-addin/main.js
 npm ci --prefix tests/wps
 npm test --prefix tests/wps
 ```

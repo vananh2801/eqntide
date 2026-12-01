@@ -12,7 +12,7 @@ A standalone, high-performance **bidirectional math equation converter and edito
 - **Reverse (`MathType → OMML`)**: Extracts MTEF v3/v5 binary streams from OLE `.bin` containers or WMF/EMF previews and converts them into native Word `<m:oMath>` XML.
 - **Legacy Upgrade (`--upgrade`)**: Repairs and re-typesets legacy `Equation.3` / headerless MTEF equations into modern MathType 7 (`Equation.DSMT4` + EMF) or native OMML.
 - **Full Package & Batch Processing**: Converts `document.xml`, headers, footers, footnotes, and endnotes across single `.docx` files or entire folder trees recursively.
-- **Native Rust Desktop & Office Add-ins**: Visual structural equation editor (`egui` + `eframe`, no WebView) with live LaTeX sync, Word VBA template (`EqnTide.dotm`), and WPS Office JavaScript add-in communicating via a local loopback bridge (`http://127.0.0.1:17890`).
+- **Native Rust Desktop & Office Add-ins**: Visual structural equation editor (`egui` + `eframe`, no WebView) with live LaTeX sync, Word VBA template (`EqnTide.dotm`), PowerPoint global VBA add-in (`EqnTide.ppam`), and WPS Office JavaScript add-ins for Writer (`wps`) and Presentation (`wpp`) communicating via a local loopback bridge (`http://127.0.0.1:17890`).
 
 ## Architecture
 
@@ -54,7 +54,9 @@ A standalone, high-performance **bidirectional math equation converter and edito
 | `crates/eqntide-editor/` | Shared structural equation editor state, caret/selection model, templates, and undo/redo engine. |
 | `desktop/` | Native Rust desktop app (`eqntide-desktop`) built with `egui` / `eframe` and CPU software fallback. |
 | `word-template/` | Microsoft Word global VBA template (`EqnTide.dotm`) and Python builder (`build_dotm.py`). |
-| `wps-addin/` | WPS Office JavaScript add-in, custom Ribbon UI, upgrade taskpane, and icons. |
+| `powerpoint-template/` | Microsoft PowerPoint global VBA add-in (`EqnTide.ppam`) and Python builder (`build_ppam.py`). |
+| `wps-addin/` | WPS Writer (`wps`) JavaScript add-in, custom Ribbon UI, upgrade taskpane, and icons. |
+| `wps-slides-addin/` | WPS Presentation (`wpp`) JavaScript add-in, custom Ribbon UI, and icons. |
 | `scripts/` | Native package builder (`package_native.py`), NSIS installer (`installer.nsi`), icon renderer, and add-in setup scripts. |
 | `tests/` | Rust conversion matrix, Python packaging/DOTM tests, WPS Node.js tests, and `run_all.sh`. |
 
@@ -62,19 +64,19 @@ A standalone, high-performance **bidirectional math equation converter and edito
 
 ## Installation & Office Integration
 
-> **Platform scope:** Official builds and CI target **Windows (x64)** and **Linux (x64)**. macOS support is currently suspended due to lack of test hardware. Word integration uses the `.dotm` VBA template only (no Word web add-in); WPS uses its JS add-in. Both talk to the local bridge on `http://127.0.0.1:17890`.
+> **Platform scope:** Official builds and CI target **Windows (x64)** and **Linux (x64)**. macOS support is currently suspended due to lack of test hardware. Word and PowerPoint integration use VBA global add-ins (`.dotm` / `.ppam`, no Office.js web add-in); WPS Office uses separate JS add-ins for Writer (`wps`) and Presentation (`wpp`). All add-ins talk to the local bridge on `http://127.0.0.1:17890`.
 
 ### Windows
 
-- **Installer (`eqntide-<version>-windows-x64-setup.exe`):** Installs `eqntide-desktop.exe` and `eqntide-cli.exe`, registers the `eqntide://` URI handler, installs `EqnTide.dotm` into Word `STARTUP`, registers the WPS add-in, and configures the hidden per-user login bridge. Close Word and WPS before upgrading.
+- **Installer (`eqntide-<version>-windows-x64-setup.exe`):** Installs `eqntide-desktop.exe` and `eqntide-cli.exe`, registers the `eqntide://` URI handler, installs `EqnTide.dotm` into Word `STARTUP`, deploys `EqnTide.ppam` to `%APPDATA%\Microsoft\AddIns\` with `AutoLoad = 1` under `HKCU\Software\Microsoft\Office\<ver>\PowerPoint\AddIns\EqnTide`, registers both WPS Writer (`wps`) and WPS Presentation (`wpp`) add-ins, and configures the hidden per-user login bridge. Close Word, PowerPoint, and WPS before upgrading.
 
 ### Linux
 
-- **DEB / RPM packages:** Install `eqntide` (`sudo dnf install ./dist/linux/<version>/eqntide-<version>-linux-x64.rpm` or `sudo apt-get install ./dist/linux/<version>/eqntide-<version>-linux-x64.deb`). Binaries and resources live under `/usr/lib/eqntide` with launchers in `/usr/bin`, and hooks configure the WPS add-in plus per-user `eqntide.service`.
+- **DEB / RPM packages:** Install `eqntide` (`sudo dnf install ./dist/linux/<version>/eqntide-<version>-linux-x64.rpm` or `sudo apt-get install ./dist/linux/<version>/eqntide-<version>-linux-x64.deb`). Binaries and resources live under `/usr/lib/eqntide` with launchers in `/usr/bin`, and hooks configure both WPS Writer (`wps`) and WPS Presentation (`wpp`) add-ins plus per-user `eqntide.service`.
 - **Portable (`eqntide-<version>-linux-x64.tar.gz`):** Keep the extracted folder in a stable location and run:
   ```bash
   ./install-user.sh                  # Register eqntide:// desktop entry
-  bash scripts/install-addin.sh      # Register WPS JS add-in (--uninstall to remove)
+  bash scripts/install-addin.sh      # Register WPS Writer & Presentation JS add-ins (--uninstall to remove)
   bash scripts/install-bridge-service.sh  # Optional systemd user bridge (--print-unit to preview)
   ```
 
@@ -83,7 +85,8 @@ A standalone, high-performance **bidirectional math equation converter and edito
 Start `eqntide-desktop` or `eqntide-cli --server` before opening an add-in:
 
 - **Microsoft Word (Windows):** Close Word and copy `word-template/EqnTide.dotm` to `%APPDATA%\Microsoft\Word\STARTUP\` (macro policy must permit loading the template).
-- **WPS Office (Windows / Linux):** Copy `wps-addin/` to `<jsaddons>/EqnTide_1.0.0/` (`%APPDATA%\Kingsoft\wps\jsaddons\` on Windows; `~/.local/share/Kingsoft/wps/jsaddons/` or `wps_intl` on Linux), add `publish.xml` pointing to `EqnTide_1.0.0/`, enable `EqnTide` in `authaddin.json`, and restart WPS Writer.
+- **Microsoft PowerPoint (Windows):** Close PowerPoint, copy `powerpoint-template/EqnTide.ppam` to `%APPDATA%\Microsoft\AddIns\EqnTide.ppam`, and register `Path` (`%APPDATA%\Microsoft\AddIns\EqnTide.ppam`) and `AutoLoad = 1` (`REG_DWORD`) under `HKCU\Software\Microsoft\Office\16.0\PowerPoint\AddIns\EqnTide` (or run `scripts/install-addin.ps1`).
+- **WPS Office (Windows / Linux):** Copy `wps-addin/` to `<jsaddons>/EqnTide_1.0.0/` and `wps-slides-addin/` to `<jsaddons>/EqnTideSlides_1.0.0/` (`%APPDATA%\Kingsoft\wps\jsaddons\` on Windows; `~/.local/share/Kingsoft/wps/jsaddons/` or `wps_intl` on Linux), add `EqnTide` (`type="wps"`, `url="EqnTide_1.0.0/"`) and `EqnTideSlides` (`type="wpp"`, `url="EqnTideSlides_1.0.0/"`) to `publish.xml`, enable both `wps` and `wpp` entries in `authaddin.json` (or run `scripts/install-addin.sh` / `scripts/install-addin.ps1`), and restart WPS Office.
 
 ### Troubleshooting & Bridge Diagnostics
 
@@ -112,7 +115,9 @@ Start `eqntide-desktop` or `eqntide-cli --server` before opening an add-in:
 | `Ctrl+S` | Save & return equation to Word/WPS (or save MathML standalone) |
 
 - **Editing & Live LaTeX:** Typing in the LaTeX source field updates the canvas after a `180 ms` debounce; invalid drafts keep the last valid formula visible and report the error in the status bar. Extended commands (`\dfrac`, `\tfrac`, `\sfrac`, `\atopfrac`, `\prescript`, `\overset`, `\underset`, `\limits`, `\nolimits`, `\enclose{notation}{body}`, `\boxed`, `\cancel`, `\bcancel`, `\xcancel`) are mapped in [src/catalog.rs](src/catalog.rs).
-- **Output Modes (MathType vs. OMML):** With **MathType** selected, Word and WPS insert an `Equation.DSMT4` OLE object paired with a vector EMF preview (both carry identical MTEF streams). With **OMML** selected, native Office math XML is inserted.
+- **Output Modes (MathType vs. OMML):**
+  - **Documents (Word & WPS Writer):** With **MathType** selected, Word and WPS insert an `Equation.DSMT4` OLE object paired with a vector EMF preview (both carry identical MTEF streams). With **OMML** selected, native Office math XML (`<m:oMath>`) is inserted.
+  - **Slides (PowerPoint & WPS Presentation):** With **MathType** selected, equations are inserted as floating vector EMF pictures (`Shapes.AddPicture`, with automatic PNG fallback on WPS if needed) carrying embedded `AppsMFCC` MTEF plus `Tags` and `AlternativeText` metadata. PowerPoint and WPS Slides currently support MathType-compatible EMF/PNG picture output. Native OMML insertion and editing are disabled in these presentation hosts. The desktop OMML button is disabled during their sessions and shows the corresponding host limitation.
 - **Batch DOCX:** Converts folders safely using an output suffix by default; **Overwrite original documents** writes to a temporary sibling file before committing.
 - **Graphics Backend Flags:** GPU-less VMs (`Basic Render Driver`, `llvmpipe`, `lavapipe`) automatically fall back to CPU 2D software rendering. Override via `--software` / `EQNTIDE_RENDERER=software`, `--wgpu` / `EQNTIDE_RENDERER=wgpu`, or `--vsync`.
 
@@ -200,12 +205,13 @@ cargo build --workspace --release --locked
 ./tests/run_all.sh --quick   # Rust workspace + conversion matrix + Python + WPS Node tests
 ```
 
-### Package Distributions & Rebuild `.dotm`
+### Package Distributions & Rebuild `.dotm` / `.ppam`
 
 ```bash
-# Rebuild Word VBA template after editing word-template/EqnTide.bas
+# Rebuild Word / PowerPoint VBA add-ins after editing EqnTide.bas
 python3 -m pip install -r word-template/requirements.txt
 python3 word-template/build_dotm.py
+python3 powerpoint-template/build_ppam.py
 
 # Linux packages -> dist/linux/<version>/
 python3 scripts/package_native.py --target x86_64-unknown-linux-gnu --format all

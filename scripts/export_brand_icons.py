@@ -26,11 +26,15 @@ BRAND_PNG = ROOT / "assets/brand/icon.png"
 BRAND_ICO = ROOT / "assets/brand/icon.ico"
 WPS_ICON_32 = ROOT / "wps-addin/assets/icon-32.png"
 WPS_ICON_64 = ROOT / "wps-addin/assets/icon-64.png"
+WPS_SLIDES_ICON_32 = ROOT / "wps-slides-addin/assets/icon-32.png"
+WPS_SLIDES_ICON_64 = ROOT / "wps-slides-addin/assets/icon-64.png"
 
 PNG_TARGETS: tuple[tuple[Path, int], ...] = (
     (BRAND_PNG, 512),
     (WPS_ICON_32, 32),
     (WPS_ICON_64, 64),
+    (WPS_SLIDES_ICON_32, 32),
+    (WPS_SLIDES_ICON_64, 64),
 )
 ICO_DIB_SIZES: tuple[int, ...] = (16, 24, 32, 48, 64, 128)
 ICO_PNG_SIZE = 256

@@ -33,7 +33,7 @@ if [[ "$MODE" == "all" ]]; then
   cargo test --test export_verification -- --nocapture
 fi
 
-echo "==> 4. Python packaging & Word DOTM/VBA tests"
+echo "==> 4. Python packaging, Word DOTM & PowerPoint PPAM/VBA tests"
 PY_ENV=""
 if ! python3 -c "import olefile, oletools" >/dev/null 2>&1; then
   for candidate in "$HOME"/.local/lib/python*/site-packages; do
@@ -49,9 +49,10 @@ else
   python3 -m unittest discover -s tests/python -p "test_*.py" -v
 fi
 
-echo "==> 5. WPS Office add-in syntax & Node.js regression tests"
+echo "==> 5. WPS Office (Writer + Presentation) add-in syntax & Node.js regression tests"
 node --check wps-addin/main.js
 node --check wps-addin/taskpane.js
+node --check wps-slides-addin/main.js
 if [[ ! -d tests/wps/node_modules ]]; then
   npm ci --prefix tests/wps
 fi

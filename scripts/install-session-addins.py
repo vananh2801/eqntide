@@ -15,6 +15,7 @@ def payload_digest(base):
     digest = hashlib.sha256()
     inputs = [base / 'scripts/install-addin.sh', base / 'scripts/configure_wps.py']
     inputs += sorted((base / 'wps-addin').rglob('*'))
+    inputs += sorted((base / 'wps-slides-addin').rglob('*'))
     for path in inputs:
         if path.is_file():
             digest.update(str(path.relative_to(base)).encode())
@@ -30,8 +31,11 @@ def install_for_session(base=BASE):
     state = Path(os.environ.get('XDG_STATE_HOME', home / '.local/state')) / 'eqntide'
     marker = state / 'addins.sha256'
     digest = payload_digest(base)
-    targets = [home / '.local/share/Kingsoft' / name / 'jsaddons/EqnTide/main.js'
-               for name in ('wps', 'wps_intl')]
+    targets = [
+        home / '.local/share/Kingsoft' / name / 'jsaddons' / addin / 'main.js'
+        for name in ('wps', 'wps_intl')
+        for addin in ('EqnTide', 'EqnTideSlides')
+    ]
     if marker.exists() and marker.read_text().strip() == digest and all(p.is_file() for p in targets):
         return
     subprocess.run(['bash', str(base / 'scripts/install-addin.sh')], check=True)

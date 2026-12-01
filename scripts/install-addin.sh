@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # EqnTide Add-in Sideloading Script (Linux)
-# Registers the WPS Office add-in for the EqnTide Equation Editor & Converter
+# Registers the WPS Office (Writer & Presentation) add-ins for EqnTide
 # ==============================================================================
 
 set -euo pipefail
@@ -10,6 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 WPS_ADDIN_DIR="${REPO_DIR}/wps-addin"
+WPS_SLIDES_ADDIN_DIR="${REPO_DIR}/wps-slides-addin"
 
 ACTION="install"
 if [[ "${1:-}" == "--uninstall" || "${1:-}" == "uninstall" ]]; then
@@ -47,8 +48,26 @@ os.chmod(path, 0o600)
 PY
 }
 
+install_jsaddon_dir() {
+  local SRC_DIR="$1"
+  local TARGET_DIR="$2"
+  local TARGET_VERSION_DIR="$3"
+  local LINK_NAME="$4"
+  local BRIDGE_TOKEN="$5"
+
+  mkdir -p "${TARGET_DIR}"
+  if [[ -d "${TARGET_VERSION_DIR}" && ! -L "${TARGET_VERSION_DIR}" ]]; then
+    cp -r "${SRC_DIR}"/* "${TARGET_VERSION_DIR}/"
+    write_wps_token_script "${TARGET_VERSION_DIR}" "${BRIDGE_TOKEN}"
+  else
+    ln -sfn "${LINK_NAME}" "${TARGET_VERSION_DIR}"
+  fi
+  cp -r "${SRC_DIR}"/* "${TARGET_DIR}/"
+  write_wps_token_script "${TARGET_DIR}" "${BRIDGE_TOKEN}"
+}
+
 # ------------------------------------------------------------------------------
-# Linux Installation (WPS Office JS Add-in)
+# Linux Installation (WPS Office JS Add-ins: Writer + Presentation)
 # ------------------------------------------------------------------------------
 install_linux_wps() {
   local DIRS=(
@@ -63,41 +82,36 @@ install_linux_wps() {
   for TARGET_BASE in "${DIRS[@]}"; do
     local TARGET_DIR="${TARGET_BASE}/EqnTide"
     local TARGET_VERSION_DIR="${TARGET_BASE}/EqnTide_1.0.0"
+    local SLIDES_TARGET_DIR="${TARGET_BASE}/EqnTideSlides"
+    local SLIDES_VERSION_DIR="${TARGET_BASE}/EqnTideSlides_1.0.0"
     local LEGACY_DIR="${TARGET_BASE}/MathEditor"
     local LEGACY_VERSION_DIR="${TARGET_BASE}/MathEditor_1.0.0"
 
     if [[ "${ACTION}" == "uninstall" ]]; then
-      for ADDIN_DIR in "${TARGET_DIR}" "${TARGET_VERSION_DIR}" "${LEGACY_DIR}" "${LEGACY_VERSION_DIR}"; do
+      for ADDIN_DIR in "${TARGET_DIR}" "${TARGET_VERSION_DIR}" "${SLIDES_TARGET_DIR}" "${SLIDES_VERSION_DIR}" "${LEGACY_DIR}" "${LEGACY_VERSION_DIR}"; do
         if [[ -e "${ADDIN_DIR}" || -L "${ADDIN_DIR}" ]]; then
           echo "--> Removing WPS Add-in from ${ADDIN_DIR}..."
           rm -rf "${ADDIN_DIR}"
         fi
       done
       if [[ -d "${TARGET_BASE}" ]]; then python3 "${SCRIPT_DIR}/configure_wps.py" "${TARGET_BASE}" --uninstall; fi
-      echo "✓ EqnTide and legacy MathEditor WPS add-ins removed."
+      echo "✓ EqnTide, EqnTideSlides, and legacy MathEditor WPS add-ins removed."
       continue
     fi
 
-    echo "--> Registering WPS Office JS Add-in into ${TARGET_BASE}..."
+    echo "--> Registering WPS Office JS Add-ins into ${TARGET_BASE}..."
     rm -rf "${LEGACY_DIR}" "${LEGACY_VERSION_DIR}"
-    mkdir -p "${TARGET_DIR}"
-    if [[ -d "${TARGET_VERSION_DIR}" && ! -L "${TARGET_VERSION_DIR}" ]]; then
-      cp -r "${WPS_ADDIN_DIR}"/* "${TARGET_VERSION_DIR}/"
-      write_wps_token_script "${TARGET_VERSION_DIR}" "${BRIDGE_TOKEN}"
-    else
-      ln -sfn EqnTide "${TARGET_VERSION_DIR}"
-    fi
-    cp -r "${WPS_ADDIN_DIR}"/* "${TARGET_DIR}/"
-    write_wps_token_script "${TARGET_DIR}" "${BRIDGE_TOKEN}"
+    install_jsaddon_dir "${WPS_ADDIN_DIR}" "${TARGET_DIR}" "${TARGET_VERSION_DIR}" "EqnTide" "${BRIDGE_TOKEN}"
+    install_jsaddon_dir "${WPS_SLIDES_ADDIN_DIR}" "${SLIDES_TARGET_DIR}" "${SLIDES_VERSION_DIR}" "EqnTideSlides" "${BRIDGE_TOKEN}"
 
     python3 "${SCRIPT_DIR}/configure_wps.py" "${TARGET_BASE}"
 
-    echo "✓ WPS Add-in registered in ${TARGET_BASE}."
+    echo "✓ WPS Writer & Presentation add-ins registered in ${TARGET_BASE}."
   done
 
   if [[ "${ACTION}" != "uninstall" ]]; then
     echo "ℹ Please completely exit WPS Office (close all windows) and reopen it."
-    echo "  The 'EqnTide' tab will now appear on the Ribbon."
+    echo "  The 'EqnTide' tab will now appear on the Writer and Presentation Ribbons."
   fi
 }
 

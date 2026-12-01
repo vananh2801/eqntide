@@ -74,8 +74,14 @@ legacy_done:
     SetOutPath "$INSTDIR\wps-addin"
     File /r "${PACKAGE_DIR}\windows-stage\wps-addin\*.*"
 
+    SetOutPath "$INSTDIR\wps-slides-addin"
+    File /r "${PACKAGE_DIR}\windows-stage\wps-slides-addin\*.*"
+
     SetOutPath "$INSTDIR\word-template"
     File "${PACKAGE_DIR}\windows-stage\word-template\EqnTide.dotm"
+
+    SetOutPath "$INSTDIR\powerpoint-template"
+    File "${PACKAGE_DIR}\windows-stage\powerpoint-template\EqnTide.ppam"
 
     nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\scripts\install-bridge-startup.ps1"'
     Pop $0
@@ -87,7 +93,7 @@ legacy_done:
     nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\scripts\install-addin.ps1"'
     Pop $0
     ${If} $0 != 0
-        MessageBox MB_ICONEXCLAMATION "EqnTide desktop was installed. Add-in setup failed; close Office and rerun scripts\install-addin.ps1."
+        MessageBox MB_ICONEXCLAMATION "EqnTide desktop was installed. Add-in setup failed; close Microsoft Word, PowerPoint, and WPS Office and rerun scripts\install-addin.ps1."
     ${EndIf}
 
     WriteRegStr HKCU "Software\Classes\eqntide" "" "URL:EqnTide Protocol"
@@ -135,7 +141,7 @@ addin_uninstall_retry:
         nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\scripts\install-addin.ps1" -Uninstall'
         Pop $0
         ${If} $0 != 0
-            MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Could not remove Word or WPS Office add-in files. Close Microsoft Word and WPS Office and retry uninstall." IDRETRY addin_uninstall_retry
+            MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Could not remove Office or WPS add-in files. Close Microsoft Word, PowerPoint, and WPS Office and retry uninstall." IDRETRY addin_uninstall_retry
             Abort
         ${EndIf}
 addin_uninstall_done:
@@ -144,9 +150,17 @@ addin_uninstall_done:
     Delete "$APPDATA\Microsoft\Word\STARTUP\EqnTide.dotm"
     DeleteRegValue HKCU "Software\Microsoft\Office\16.0\WEF\Developer" "EqnTide"
 
-    ; Fallback cleanup for WPS Office Add-in
+    ; Fallback cleanup for PowerPoint Add-in and registry
+    Delete "$APPDATA\Microsoft\AddIns\EqnTide.ppam"
+    DeleteRegKey HKCU "Software\Microsoft\Office\14.0\PowerPoint\AddIns\EqnTide"
+    DeleteRegKey HKCU "Software\Microsoft\Office\15.0\PowerPoint\AddIns\EqnTide"
+    DeleteRegKey HKCU "Software\Microsoft\Office\16.0\PowerPoint\AddIns\EqnTide"
+
+    ; Fallback cleanup for WPS Office Add-ins (Writer and Presentation)
     RMDir /r "$APPDATA\Kingsoft\wps\jsaddons\EqnTide"
     RMDir /r "$APPDATA\Kingsoft\wps\jsaddons\EqnTide_1.0.0"
+    RMDir /r "$APPDATA\Kingsoft\wps\jsaddons\EqnTideSlides"
+    RMDir /r "$APPDATA\Kingsoft\wps\jsaddons\EqnTideSlides_1.0.0"
     RMDir "$APPDATA\Kingsoft\wps\jsaddons"
     RMDir "$APPDATA\Kingsoft\wps"
     RMDir "$APPDATA\Kingsoft"
@@ -170,7 +184,9 @@ addin_uninstall_done:
     ; Remove files
     RMDir /r "$INSTDIR\word-addin"
     RMDir /r "$INSTDIR\wps-addin"
+    RMDir /r "$INSTDIR\wps-slides-addin"
     RMDir /r "$INSTDIR\word-template"
+    RMDir /r "$INSTDIR\powerpoint-template"
     Delete "$INSTDIR\eqntide-desktop.exe"
     Delete "$INSTDIR\eqntide-cli.exe"
     Delete "$INSTDIR\start-server.bat"
