@@ -35,6 +35,10 @@ function ensureBridgeRunning(callback) {
 
 var BRIDGE_URL = "http://127.0.0.1:17890";
 var BRIDGE_TOKEN_HEADER = "X-EqnTide-Token";
+var SOURCE_APP = "wps_writer";
+var MAX_BATCH_CHUNK_ITEMS = 8;
+var MAX_BATCH_CHUNK_BYTES = 1024 * 1024;
+var MAX_LATEX_SPAN = 2000;
 var g_bridgeToken = null;
 
 function getBridgeToken() {
@@ -116,6 +120,95 @@ function wpsLog(msg) {
     console.log("[WPS Addin] " + text);
     ajaxPost(BRIDGE_URL + "/log", text, function () {});
   } catch (_) {}
+}
+
+function newActionId() {
+  var rand = Math.floor(Math.random() * 0x100000000).toString(16);
+  return SOURCE_APP + "-" + Date.now().toString(36) + "-" + rand;
+}
+
+/** Best-effort, non-blocking client error report to the Rust bridge. */
+function reportClientError(details) {
+  try {
+    details = details || {};
+    var stage = String(details.stage || "host_error").trim() || "host_error";
+    var message = String(details.message || "Unknown client error").trim() || "Unknown client error";
+    if (message.length > 2000) message = message.slice(0, 2000);
+    var payload = {
+      source_app: SOURCE_APP,
+      operation: details.operation || "unknown",
+      stage: stage,
+      message: message
+    };
+    if (details.action_id) payload.action_id = String(details.action_id);
+    if (details.session_id) payload.session_id = String(details.session_id);
+    if (details.context_preview) {
+      payload.context_preview = String(details.context_preview).slice(0, 1000);
+    }
+    ajaxPost(BRIDGE_URL + "/diagnostics/client-error", JSON.stringify(payload), function () {}, 5000);
+  } catch (_) {}
+}
+
+function normalizeLatexMatch(match, offset) {
+  var shift = typeof offset === "number" ? offset : 0;
+  var delimiter = match.delimiter || "";
+  return {
+    start: match.utf16_start + shift,
+    end: match.utf16_end + shift,
+    raw: match.raw,
+    latex: match.latex,
+    delimiter: delimiter,
+    isDisplay: delimiter === "$$" || delimiter === "\\["
+  };
+}
+
+/** Check whether text could contain delimited LaTeX ($...$, $$...$$, \[...\], \(...\)). */
+function hasDelimitedLatexCue(text) {
+  if (!text || typeof text !== "string") return false;
+  var firstDollar = text.indexOf("$");
+  if (firstDollar !== -1 && text.indexOf("$", firstDollar + 1) !== -1) return true;
+  return text.indexOf("\\[") !== -1 || text.indexOf("\\(") !== -1;
+}
+
+/** Delegate LaTeX delimiter/caret/bare scanning to POST /analyze/latex. */
+function analyzeLatexRemote(text, options, callback) {
+  options = options || {};
+  if (!text || typeof text !== "string") {
+    callback(null, { status: "ok", matches: [], enclosing_index: null, is_bare_latex: false });
+    return;
+  }
+  var scanMode = options.mode || "delimited";
+  // Delimited/caret scans need at least two "$", "\\[", or "\\("; skip plain prose.
+  if (scanMode !== "bare_check" && !hasDelimitedLatexCue(text)) {
+    callback(null, { status: "ok", matches: [], enclosing_index: null, is_bare_latex: false });
+    return;
+  }
+  var payload = {
+    text: text,
+    mode: scanMode,
+    max_match_len: typeof options.max_match_len === "number" ? options.max_match_len : MAX_LATEX_SPAN
+  };
+  if (typeof options.caret_utf16 === "number") {
+    payload.caret_utf16 = options.caret_utf16;
+  }
+  ajaxPost(BRIDGE_URL + "/analyze/latex", JSON.stringify(payload), function (status, responseText) {
+    var json = null;
+    try { json = JSON.parse(responseText); } catch (_) {}
+    if (status === 200 && json && Array.isArray(json.matches)) {
+      callback(null, json);
+    } else {
+      var errMsg = (json && json.error) || responseText || ("HTTP " + status);
+      callback(errMsg, null);
+    }
+  }, 15000);
+}
+
+function estimateSnippetItemBytes(itemPayload) {
+  try {
+    return JSON.stringify(itemPayload).length * 2 + 16;
+  } catch (_) {
+    return String(itemPayload.data || "").length * 2 + 128;
+  }
 }
 var g_currentSessionId = null;
 var g_continuationSession = null;
@@ -212,51 +305,6 @@ function quickClassifyShape(shape) {
   }
   if (st === 3 || st === 4 || st === 0) return 0;
   return -1;
-}
-
-/**
- * Check if raw text looks like a LaTeX math formula.
- */
-function isLatexText(text) {
-  if (!text || typeof text !== "string") return false;
-  var t = text.trim();
-  if (!t || t.length > 1000) return false;
-  // Never treat selections containing embedded objects, table cell markers, or tabs as one bare formula.
-  if (/[\u0001\u0007\t]/.test(t)) return false;
-  // Multi-paragraph prose is not a single bare formula unless it is a LaTeX environment block.
-  var isBeginEnv = t.indexOf("\\begin") === 0 && /\\end\{[^}]+\}\s*$/.test(t);
-  if (/[\r\n]/.test(t) && !isBeginEnv) return false;
-
-  if (
-    (t.startsWith("$") && t.endsWith("$")) ||
-    (t.startsWith("\\[") && t.endsWith("\\]")) ||
-    (t.startsWith("\\(") && t.endsWith("\\)")) ||
-    t.indexOf("\\frac") !== -1 ||
-    t.indexOf("\\dfrac") !== -1 ||
-    t.indexOf("\\sqrt") !== -1 ||
-    isBeginEnv ||
-    t.indexOf("\\sum") !== -1 ||
-    t.indexOf("\\int") !== -1 ||
-    t.indexOf("\\alpha") !== -1 ||
-    t.indexOf("\\beta") !== -1 ||
-    t.indexOf("\\gamma") !== -1 ||
-    t.indexOf("\\times") !== -1 ||
-    t.indexOf("\\pm") !== -1 ||
-    t.indexOf("\\le") !== -1 ||
-    t.indexOf("\\ge") !== -1 ||
-    t.indexOf("\\ne") !== -1
-  ) {
-    return true;
-  }
-
-  if (t.length <= 120 && t.indexOf("=") !== -1 &&
-      (t.indexOf("+") !== -1 || t.indexOf("-") !== -1 || t.indexOf("^") !== -1 || t.indexOf("_") !== -1)) {
-    // Reject natural-language sentences containing punctuation/multiple prose words.
-    var proseWords = t.match(/[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]{3,}/g);
-    if (proseWords && proseWords.length >= 3) return false;
-    return true;
-  }
-  return false;
 }
 
 /**
@@ -653,7 +701,7 @@ function restoreContinuationFont(snapshot) {
   } catch (_) {}
 }
 
-function beginContinuationSession(range, editing) {
+function beginContinuationSession(range, editing, actionId, operation) {
   var font = continuationFontForRange(range, editing);
   try {
     var selection = wps.Application.Selection;
@@ -661,7 +709,13 @@ function beginContinuationSession(range, editing) {
       font = captureContinuationFont(selection.Font);
     }
   } catch (_) {}
-  var context = { document: wps.Application.ActiveDocument, font: font };
+  var context = {
+    document: wps.Application.ActiveDocument,
+    font: font,
+    actionId: actionId || null,
+    operation: operation || null,
+    sessionId: null
+  };
   g_continuationSession = context;
   return context;
 }
@@ -672,39 +726,67 @@ function continuationSessionIsCurrent(context) {
 
 function InsertEquation() {
   wpsLog("InsertEquation clicked");
-  cancelPendingSession();
-  g_editRangeStart = null;
-  g_editRangeEnd = null;
-  g_editTargetRange = null;
-  var continuation = beginContinuationSession(wps.Application.Selection.Range, false);
-  var docFontSize = getDocumentFontSize();
-  ensureBridgeRunning(function () {
-    if (!continuationSessionIsCurrent(continuation)) return;
-    ajaxPost(
-      BRIDGE_URL + "/session/open",
-      JSON.stringify({ data: "", format: "auto", target_mode: "mathtype", font_pt: docFontSize }),
-      function (status, responseText) {
-        if (!continuationSessionIsCurrent(continuation)) return;
-        if (status !== 200) {
-          g_continuationSession = null;
-          console.error("Bridge error (" + status + "): " + responseText);
-          return;
+  var actionId = newActionId();
+  try {
+    cancelPendingSession();
+    g_editRangeStart = null;
+    g_editRangeEnd = null;
+    g_editTargetRange = null;
+    var continuation = beginContinuationSession(wps.Application.Selection.Range, false, actionId, "insert");
+    var docFontSize = getDocumentFontSize();
+    ensureBridgeRunning(function () {
+      if (!continuationSessionIsCurrent(continuation)) return;
+      ajaxPost(
+        BRIDGE_URL + "/session/open",
+        JSON.stringify({
+          action_id: actionId,
+          source_app: SOURCE_APP,
+          operation: "insert",
+          data: "",
+          format: "auto",
+          target_mode: "mathtype",
+          font_pt: docFontSize
+        }),
+        function (status, responseText) {
+          if (!continuationSessionIsCurrent(continuation)) return;
+          if (status !== 200) {
+            g_continuationSession = null;
+            console.error("Bridge error (" + status + "): " + responseText);
+            reportClientError({
+              action_id: actionId,
+              operation: "insert",
+              stage: "session_open",
+              message: "HTTP " + status + ": " + responseText
+            });
+            return;
+          }
+
+          var res = JSON.parse(responseText);
+          var sessionId = res.session_id;
+          g_currentSessionId = sessionId;
+          continuation.sessionId = sessionId;
+
+          // Bring desktop window to front
+          LaunchDesktopEditor(sessionId);
+
+          // Long-poll wait for user confirmation
+          WaitSession(sessionId, function (waitData) {
+            HandleSessionResult(waitData, continuation);
+          });
         }
-
-        var res = JSON.parse(responseText);
-        var sessionId = res.session_id;
-        g_currentSessionId = sessionId;
-
-        // Bring desktop window to front
-        LaunchDesktopEditor(sessionId);
-
-        // Long-poll wait for user confirmation
-        WaitSession(sessionId, function (waitData) {
-          HandleSessionResult(waitData, continuation);
-        });
-      }
-    );
-  });
+      );
+    });
+  } catch (err) {
+    var errMsg = (err && err.message) ? err.message : String(err);
+    wpsLog("InsertEquation error: " + errMsg);
+    reportClientError({
+      action_id: actionId,
+      operation: "insert",
+      stage: "insert_prepare",
+      message: errMsg
+    });
+    alert("Failed to insert equation: " + errMsg);
+  }
 }
 
 /**
@@ -808,100 +890,12 @@ function findEquationTarget(selection, doc, allowAdjacent) {
 }
 
 /**
- * Find enclosing LaTeX formula delimiters ($...$, $$...$$, \\[...\\], \\(...\\)) around relPos in paragraph text.
- */
-function findEnclosingLatexInPara(text, relPos) {
-  if (!text || typeof text !== "string") return null;
-
-  var patterns = [
-    { regex: /\$\$[\s\S]*?\$\$/g, display: true },
-    { regex: /\\\[[\s\S]*?\\\]/g, display: true },
-    { regex: /\\\([\s\S]*?\\\)/g, display: false },
-    { regex: /\$(?:\\[^\r\n]|[^\\$\r\n])+\$/g, display: false }
-  ];
-
-  for (var i = 0; i < patterns.length; i++) {
-    var p = patterns[i];
-    var match;
-    p.regex.lastIndex = 0;
-    while ((match = p.regex.exec(text)) !== null) {
-      var start = match.index;
-      if (match[0][0] === "$" && isEscapedLatexDollar(text, start)) {
-        p.regex.lastIndex = start + 1;
-        continue;
-      }
-      var end = match.index + match[0].length;
-      if (relPos >= start && relPos <= end) {
-        return {
-          start: start,
-          end: end,
-          text: match[0],
-          isDisplay: p.display
-        };
-      }
-    }
-  }
-  return null;
-}
-
-function isEscapedLatexDollar(text, index) {
-  var backslashes = 0;
-  while (index > 0 && text.charAt(--index) === "\\") backslashes++;
-  return backslashes % 2 === 1;
-}
-
-/**
- * Find all LaTeX math formulas ($...$, $$...$$, \[...\], \(...\)) within text.
- * Returns array of { start, end, raw, latex, isDisplay } sorted by start ascending.
- */
-function findAllLatexMatches(text) {
-  if (!text || typeof text !== "string") return [];
-  var regex = /(\$\$[\s\S]*?\$\$)|(\\\[[\s\S]*?\\\])|(\\\([^\r\n\u0007]*?\\\))|(\$(?:\\[^\r\n]|[^\\$\r\n])+?\$)/g;
-  var matches = [];
-  var m;
-  while ((m = regex.exec(text)) !== null) {
-    var raw = m[0];
-    if (raw[0] === "$" && isEscapedLatexDollar(text, m.index)) {
-      regex.lastIndex = m.index + 1;
-      continue;
-    }
-    // Reject implausible spans (e.g. stray unclosed $$ / \[ matching across pages, blank lines, or table cells).
-    if (raw.length > 2000 || /[\u0001\u0007]/.test(raw) || /(?:\r\n|\r|\n)\s*(?:\r\n|\r|\n)/.test(raw)) {
-      continue;
-    }
-    var isDisplay = false;
-    var inner = raw;
-    if (raw.startsWith("$$") && raw.endsWith("$$") && raw.length >= 4) {
-      isDisplay = true;
-      inner = raw.slice(2, -2).trim();
-    } else if (raw.startsWith("\\[") && raw.endsWith("\\]") && raw.length >= 4) {
-      isDisplay = true;
-      inner = raw.slice(2, -2).trim();
-    } else if (raw.startsWith("\\(") && raw.endsWith("\\)") && raw.length >= 4) {
-      isDisplay = false;
-      inner = raw.slice(2, -2).trim();
-    } else if (raw.startsWith("$") && raw.endsWith("$") && raw.length >= 2) {
-      isDisplay = false;
-      inner = raw.slice(1, -1).trim();
-    }
-    if (!inner) continue;
-    matches.push({
-      start: m.index,
-      end: m.index + raw.length,
-      raw: raw,
-      latex: inner,
-      isDisplay: isDisplay
-    });
-  }
-  return matches;
-}
-
-/**
  * 2. Edit Equation:
  * Extracts selected equation from WPS Selection and opens it in editor.
  * If no equation is selected, alerts the user directly without redirecting or freezing WPS.
  */
 function EditEquation() {
+  var actionId = newActionId();
   try {
     wpsLog("EditEquation clicked");
     var app = wps.Application;
@@ -958,87 +952,137 @@ function EditEquation() {
       } catch (_) {}
     }
 
-    // Fallback: check raw text if it looks like LaTeX
-    if (!selData) {
+    function openEditSession(equationData) {
       try {
-        var rawText = (selection.Text || "").trim();
-        if (isLatexText(rawText)) {
-          selData = rawText;
+        g_editTargetRange = targetRange;
+        if (targetRange && typeof targetRange.Start === "number" && typeof targetRange.End === "number") {
+          var tStart = targetRange.Start;
+          var tEnd = trimTrailingBreaks(app.ActiveDocument, tStart, targetRange.End);
+          // Check if immediate next character is U+200C (reset anchor), include in deletion (loop for all adjacent)
+          try {
+            var activeDoc = app.ActiveDocument;
+            var docEnd = getDocEnd(activeDoc);
+            while (activeDoc && tEnd < docEnd) {
+              var nextChar = activeDoc.Range(tEnd, tEnd + 1);
+              if (nextChar && nextChar.Text === "‌") {
+                tEnd = tEnd + 1;
+                wpsLog("EditEquation: included adjacent U+200C in editRange");
+              } else {
+                break;
+              }
+            }
+          } catch (_) {}
+          g_editRangeStart = tStart;
+          g_editRangeEnd = tEnd;
+          wpsLog("EditEquation: pinned editRange [" + g_editRangeStart + ".." + g_editRangeEnd + "]");
+        } else {
+          g_editRangeStart = null;
+          g_editRangeEnd = null;
         }
-      } catch (_) {}
+        var docFontSize = getDocumentFontSize(targetRange);
+        wpsLog("EditEquation: Found equation, payload len=" + equationData.length + ", font_pt=" + docFontSize + ", sending /session/open...");
+        cancelPendingSession();
+        var continuation = beginContinuationSession(targetRange, true, actionId, "edit");
+
+        ensureBridgeRunning(function () {
+          if (!continuationSessionIsCurrent(continuation)) return;
+          ajaxPost(
+            BRIDGE_URL + "/session/open",
+            JSON.stringify({
+              action_id: actionId,
+              source_app: SOURCE_APP,
+              operation: "edit",
+              data: equationData,
+              format: "auto",
+              target_mode: "mathtype",
+              font_pt: docFontSize
+            }),
+            function (status, responseText) {
+              if (!continuationSessionIsCurrent(continuation)) return;
+              wpsLog("EditEquation: /session/open response (" + status + "): " + responseText);
+              if (status !== 200) {
+                console.error("Bridge error (" + status + "): " + responseText);
+                g_continuationSession = null;
+                reportClientError({
+                  action_id: actionId,
+                  operation: "edit",
+                  stage: "session_open",
+                  message: "HTTP " + status + ": " + responseText,
+                  context_preview: equationData
+                });
+                alert("Failed to connect to EqnTide (" + status + ")");
+                return;
+              }
+
+              var res = JSON.parse(responseText);
+              var sessionId = res.session_id;
+              g_currentSessionId = sessionId;
+              continuation.sessionId = sessionId;
+
+              LaunchDesktopEditor(sessionId);
+
+              WaitSession(sessionId, function (waitData) {
+                HandleSessionResult(waitData, continuation);
+              });
+            }
+          );
+        });
+      } catch (openErr) {
+        var openMsg = (openErr && openErr.message) ? openErr.message : String(openErr);
+        wpsLog("EditEquation error: " + openMsg);
+        reportClientError({
+          action_id: actionId,
+          operation: "edit",
+          stage: "edit_prepare",
+          message: openMsg
+        });
+        alert("Failed to edit equation: " + openMsg);
+      }
     }
 
-    // If NO equation was selected, do NOT redirect! Show alert directly!
-    if (!selData || selData.trim().length === 0) {
+    if (selData && selData.trim().length > 0) {
+      openEditSession(selData);
+      return;
+    }
+
+    // Fallback: check raw text via bridge /analyze/latex if it looks like LaTeX
+    var rawText = "";
+    try { rawText = (selection.Text || "").trim(); } catch (_) {}
+    if (!rawText) {
       wpsLog("EditEquation: No equation found in selection or adjacent text");
       alert("No equation selected!");
       return;
     }
 
-    g_editTargetRange = targetRange;
-    if (targetRange && typeof targetRange.Start === "number" && typeof targetRange.End === "number") {
-      var tStart = targetRange.Start;
-      var tEnd = trimTrailingBreaks(app.ActiveDocument, tStart, targetRange.End);
-      // Check if immediate next character is U+200C (reset anchor), include in deletion (loop for all adjacent)
-      try {
-        var doc = app.ActiveDocument;
-        var docEnd = getDocEnd(doc);
-        while (doc && tEnd < docEnd) {
-          var nextChar = doc.Range(tEnd, tEnd + 1);
-          if (nextChar && nextChar.Text === "‌") {
-            tEnd = tEnd + 1;
-            wpsLog("EditEquation: included adjacent U+200C in editRange");
-          } else {
-            break;
-          }
-        }
-      } catch (_) {}
-      g_editRangeStart = tStart;
-      g_editRangeEnd = tEnd;
-      wpsLog("EditEquation: pinned editRange [" + g_editRangeStart + ".." + g_editRangeEnd + "]");
-    } else {
-      g_editRangeStart = null;
-      g_editRangeEnd = null;
-    }
-    var docFontSize = getDocumentFontSize(targetRange);
-    wpsLog("EditEquation: Found equation, payload len=" + selData.length + ", font_pt=" + docFontSize + ", sending /session/open...");
-    cancelPendingSession();
-    var continuation = beginContinuationSession(targetRange, true);
-
     ensureBridgeRunning(function () {
-      if (!continuationSessionIsCurrent(continuation)) return;
-      ajaxPost(
-        BRIDGE_URL + "/session/open",
-        JSON.stringify({
-          data: selData,
-          format: "auto",
-          target_mode: "mathtype",
-          font_pt: docFontSize
-        }),
-        function (status, responseText) {
-          if (!continuationSessionIsCurrent(continuation)) return;
-          wpsLog("EditEquation: /session/open response (" + status + "): " + responseText);
-          if (status !== 200) {
-            console.error("Bridge error (" + status + "): " + responseText);
-            g_continuationSession = null;
-            alert("Failed to connect to EqnTide (" + status + ")");
-            return;
-          }
-
-          var res = JSON.parse(responseText);
-          var sessionId = res.session_id;
-          g_currentSessionId = sessionId;
-
-          LaunchDesktopEditor(sessionId);
-
-          WaitSession(sessionId, function (waitData) {
-            HandleSessionResult(waitData, continuation);
+      analyzeLatexRemote(rawText, { mode: "bare_check" }, function (err, analysis) {
+        if (err) {
+          reportClientError({
+            action_id: actionId,
+            operation: "edit",
+            stage: "analyze_latex",
+            message: err,
+            context_preview: rawText
           });
+          alert("Failed to check selected text: " + err);
+          return;
         }
-      );
+        if (!analysis.is_bare_latex) {
+          wpsLog("EditEquation: No equation found in selection or adjacent text");
+          alert("No equation selected!");
+          return;
+        }
+        openEditSession(rawText);
+      });
     });
   } catch (err) {
     console.error("Error reading equation from selection:", err);
+    reportClientError({
+      action_id: actionId,
+      operation: "edit",
+      stage: "edit_prepare",
+      message: (err && err.message) ? err.message : String(err)
+    });
     alert("No equation selected!");
   }
 }
@@ -1153,10 +1197,13 @@ function findExactRangeInBounds(doc, fromPos, toPos, expected) {
   return null;
 }
 
-function detectEnclosingLatexAtCursor(doc, selection) {
+function detectEnclosingLatexAtCursor(doc, selection, callback) {
   try {
     var para = selection && selection.Paragraphs ? selection.Paragraphs.Item(1) : null;
-    if (!para || !para.Range) return null;
+    if (!para || !para.Range) {
+      callback(null, null);
+      return;
+    }
     var pStart = para.Range.Start;
     var pEnd = typeof para.Range.End === "number" ? para.Range.End : getDocEnd(doc);
     var curPos = selection.Start;
@@ -1166,37 +1213,55 @@ function detectEnclosingLatexAtCursor(doc, selection) {
       var beforeText = doc.Range(pStart, curPos).Text;
       if (typeof beforeText === "string") relPos = beforeText.length;
     } catch (_) {}
-    var found = findEnclosingLatexInPara(pText, relPos);
-    if (!found) return null;
-
-    var leftLen = relPos - found.start;
-    var rightLen = found.end - relPos;
-    var rStart = Math.max(pStart, curPos - leftLen);
-    var rEnd = Math.min(pEnd, curPos + rightLen);
-    try {
-      if (doc.Range(rStart, rEnd).Text !== found.text) {
-        var resolved = findExactRangeInBounds(
-          doc,
-          Math.max(pStart, rStart - 8),
-          Math.min(pEnd, rEnd + 8),
-          found.text
-        );
-        if (resolved) {
-          rStart = resolved.start;
-          rEnd = resolved.end;
-        }
+    if (!pText) {
+      callback(null, null);
+      return;
+    }
+    analyzeLatexRemote(pText, { mode: "caret", caret_utf16: relPos }, function (err, analysis) {
+      if (err) {
+        callback(err, null);
+        return;
       }
-    } catch (_) {}
-    return {
-      range: doc.Range(rStart, rEnd),
-      start: rStart,
-      end: rEnd,
-      text: found.text,
-      strictlyInside: relPos > found.start && relPos < found.end
-    };
+      try {
+        if (typeof analysis.enclosing_index !== "number" || !analysis.matches[analysis.enclosing_index]) {
+          callback(null, null);
+          return;
+        }
+        var found = analysis.matches[analysis.enclosing_index];
+        var leftLen = relPos - found.utf16_start;
+        var rightLen = found.utf16_end - relPos;
+        var rStart = Math.max(pStart, curPos - leftLen);
+        var rEnd = Math.min(pEnd, curPos + rightLen);
+        try {
+          if (doc.Range(rStart, rEnd).Text !== found.raw) {
+            var resolved = findExactRangeInBounds(
+              doc,
+              Math.max(pStart, rStart - 8),
+              Math.min(pEnd, rEnd + 8),
+              found.raw
+            );
+            if (resolved) {
+              rStart = resolved.start;
+              rEnd = resolved.end;
+            }
+          }
+        } catch (_) {}
+        callback(null, {
+          range: doc.Range(rStart, rEnd),
+          start: rStart,
+          end: rEnd,
+          text: found.raw,
+          latex: found.latex,
+          strictlyInside: relPos > found.utf16_start && relPos < found.utf16_end
+        });
+      } catch (rangeErr) {
+        wpsLog("ToggleLatex: auto-detection error: " + rangeErr);
+        callback(String(rangeErr && rangeErr.message ? rangeErr.message : rangeErr), null);
+      }
+    });
   } catch (e) {
     wpsLog("ToggleLatex: auto-detection error: " + e);
-    return null;
+    callback(String(e && e.message ? e.message : e), null);
   }
 }
 
@@ -2026,7 +2091,6 @@ function findAllEquationTargetsInRange(range, doc) {
   return uniqueList;
 }
 
-var BATCH_HTTP_CONCURRENCY = 8;
 var BATCH_DOM_CHUNK_SIZE = 10;
 var g_latexBatchActive = false;
 var g_latexBatchMutating = false;
@@ -2037,86 +2101,33 @@ function batchNow() {
     ? performance.now() : Date.now();
 }
 
-function runToggleWindow(items, worker, applyItem, onDone, onProgress) {
-  var next = 0;
-  var retired = 0;
-  var slots = Object.create(null);
-  var running = false;
-  var scheduled = false;
-  var finished = false;
-  var peakSlots = 0;
-
-  function finish(error) {
-    finished = true;
-    Object.keys(slots).forEach(function (index) {
-      var slot = slots[index];
-      slot.result = null;
-      if (slot.request && typeof slot.request.abort === "function") {
-        try { slot.request.abort(); } catch (_) {}
-      }
-      delete slots[index];
-    });
-    onDone(error, peakSlots);
-  }
-
-  function dispatch(index) {
-    var slot = slots[index] = { ready: false, result: null, request: null };
-    var request = worker(items[index], function (result) {
-      if (finished || slot.ready) return;
-      slot.ready = true;
-      slot.result = result;
-      slot.request = null;
-      if (!running && !scheduled) scheduleDrain();
-    });
-    if (!slot.ready) slot.request = request;
-  }
-
-  function refill() {
-    while (next < items.length && next - retired < BATCH_HTTP_CONCURRENCY) {
-      dispatch(next++);
-      peakSlots = Math.max(peakSlots, next - retired);
-    }
-  }
-
-  function scheduleDrain() {
-    if (typeof setTimeout === "function") {
-      scheduled = true;
-      setTimeout(drain, 0);
-    } else {
-      drain();
-    }
-  }
-
-  function drain() {
-    running = true;
-    scheduled = false;
+/** Apply one chunk's results progressively in small DOM slices with UI yields. */
+function applyChunkProgressively(entries, applyEntry, onProgress, onDone) {
+  var index = 0;
+  function drainSlice() {
     try {
-      refill();
-      var end = Math.min(items.length, retired + BATCH_DOM_CHUNK_SIZE);
-      while (retired < end && slots[retired].ready) {
-        var error = applyItem(items[retired], slots[retired].result);
-        if (error) {
-          finish(error);
+      var end = Math.min(entries.length, index + BATCH_DOM_CHUNK_SIZE);
+      while (index < end) {
+        var err = applyEntry(entries[index]);
+        if (err) {
+          onDone(err);
           return;
         }
-        delete slots[retired++];
-        refill();
+        index++;
       }
-      if (retired === items.length) {
-        finish();
+      onProgress(index);
+      if (index >= entries.length) {
+        onDone(null);
+      } else if (typeof setTimeout === "function") {
+        setTimeout(drainSlice, 0);
       } else {
-        onProgress(retired);
-        if (slots[retired].ready) scheduleDrain();
+        drainSlice();
       }
     } catch (error) {
-      if (!finished) finish(String(error));
-      else throw error;
-    } finally {
-      running = false;
+      onDone(String(error && error.message ? error.message : error));
     }
   }
-
-  drain();
+  drainSlice();
 }
 
 // WPS can reassign part and relationship IDs when a neighboring range is
@@ -2248,6 +2259,7 @@ function batchLatexToMathType(doc, selection, latexMatches, rangeInfo) {
 }
 
 function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report, finish) {
+  var actionId = (rangeInfo && rangeInfo.actionId) || newActionId();
   var continuationFont = {};
   var preparationStarted = batchNow();
   var timings = { replacementMs: 0, lookupMs: 0, formattingMs: 0, missingShapes: 0 };
@@ -2324,162 +2336,260 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
 
   report("Inserting", 0);
   latexMatches.sort(function (a, b) { return b.docStart - a.docStart; });
-  runToggleWindow(
-    latexMatches,
-    function (m, done) {
-      if (m.docStart < 0) {
-        done();
-        return;
+
+  var chunks = [];
+  var currentChunk = [];
+  var currentBytes = 128;
+  for (var mIdx = 0; mIdx < latexMatches.length; mIdx++) {
+    var matchItem = latexMatches[mIdx];
+    if (matchItem.docStart < 0) continue;
+    var payload = {
+      id: String(mIdx),
+      data: matchItem.latex,
+      from: "latex",
+      to: "mathtype",
+      font_pt: matchItem.fontPt
+    };
+    var itemBytes = estimateSnippetItemBytes(payload);
+    if (currentChunk.length > 0 &&
+        (currentChunk.length >= MAX_BATCH_CHUNK_ITEMS || currentBytes + itemBytes > MAX_BATCH_CHUNK_BYTES)) {
+      chunks.push(currentChunk);
+      currentChunk = [];
+      currentBytes = 128;
+    }
+    currentChunk.push({ match: matchItem, payload: payload, result: null });
+    currentBytes += itemBytes;
+  }
+  if (currentChunk.length > 0) chunks.push(currentChunk);
+
+  function completeBatch(error) {
+    recoveryError = error || recoveryError;
+    if (recoveryError) {
+      reportClientError({
+        action_id: actionId,
+        operation: "toggle_tex",
+        stage: "batch_latex_to_mathtype",
+        message: recoveryError
+      });
+    }
+    finish();
+    if (convertedCount > 0) {
+      if (!recoveryError && toggleDocumentIsCurrent(doc)) {
+        resetToggleCaretFormatting(doc);
+        restoreContinuationFont(continuationFont);
       }
+      refreshToggleScreen(doc, true);
+    }
+    var skippedCount = total - convertedCount;
+    wpsLog("batchLatexToMathType timing: " + JSON.stringify({
+      found: total,
+      converted: convertedCount,
+      skipped: skippedCount,
+      preparation_ms: Math.round(preparationMs),
+      bridge_ms: Math.round(lastResponse - bridgeStarted),
+      first_insertion_ms: insertionStarted === null ? null : Math.round(insertionStarted - bridgeStarted),
+      total_ms: Math.round(batchNow() - preparationStarted),
+      chunk_count: chunks.length,
+      insertion_ms: insertionStarted === null ? 0 : Math.round(insertionFinished - insertionStarted),
+      replacement_ms: Math.round(timings.replacementMs),
+      shape_lookup_ms: Math.round(timings.lookupMs),
+      formatting_ms: Math.round(timings.formattingMs),
+      missing_shapes: timings.missingShapes
+    }));
+    wpsLog("batchLatexToMathType: converted " + convertedCount + "/" + total + " formulas" + (skippedCount > 0 ? " (" + skippedCount + " skipped)" : "") + ".");
+    if (recoveryError) {
+      alert(recoveryError + "\n\nFound: " + total + "\nConverted: " + convertedCount +
+        "\nSkipped/Errors: " + skippedCount);
+    } else if (convertedCount === 0 && lastNon422Error) {
+      alert("Failed to convert LaTeX to MathType:\n" + lastNon422Error);
+    } else if (unsupportedCount === total) {
+      alert("No LaTeX formulas were converted.\n" +
+        "Found: " + total + "\nSkipped: " + unsupportedCount + "\n\n" + firstUnsupported +
+        "\n\nTo toggle existing equations to LaTeX in a mixed document, select a range without delimited LaTeX.");
+    } else if (total > 1) {
+      alert(
+        "Toggle LaTeX Succeeded!\n\n" +
+        "Found: " + total + "\n" +
+        "Converted: " + convertedCount + "\n" +
+        "Skipped/Errors: " + skippedCount
+      );
+    }
+  }
+
+  function applyMatchEntry(entry) {
+    if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
+      return "The document changed during Toggle LaTeX.";
+    }
+    var match = entry.match;
+    var data = entry.result;
+    if (data && data.result) {
+      if (insertionStarted === null) insertionStarted = batchNow();
+      var targetRange;
+      var targetText;
+      var originalEnd;
       try {
-        var cancelled = false;
-        var request = ajaxPost(
-          BRIDGE_URL + "/convert/snippet",
-          JSON.stringify({
-            data: m.latex,
-            from: "latex",
-            to: "mathtype",
-            font_pt: m.fontPt
-          }),
-          function (status, responseText) {
-            if (cancelled) return;
-            lastResponse = batchNow();
-            var data = null;
-            if (status === 200) {
-              try {
-                data = JSON.parse(responseText);
-              } catch (_) {}
-            } else if (status === 422 || !lastNon422Error) {
-              var errMsg = responseText || ("HTTP " + status);
-              try {
-                var parsedErr = JSON.parse(responseText);
-                if (parsedErr && parsedErr.error) errMsg = parsedErr.error;
-              } catch (_) {}
-              if (status === 422) {
+        targetRange = doc.Range(match.docStart, match.docEnd);
+        targetText = targetRange && targetRange.Text;
+        if (targetText === match.raw || targetText === match.raw.replace(/\r\n/g, "\r")) {
+          originalEnd = getDocEnd(doc);
+          var collapsedImport = partialLinuxSelection &&
+            !/[\r\n]/.test(targetText) && targetText.length === targetRange.End - targetRange.Start;
+          g_latexBatchMutating = true;
+          var itemContinuationFont = continuationFontForRange(targetRange, false);
+          var pic = insertMathTypeAtDocRange(doc, targetRange, data, false, {
+            timings: timings,
+            documentEnd: originalEnd,
+            direct: useDirectReplacement && !collapsedImport,
+            collapsedImport: collapsedImport,
+            fontPt: match.fontPt,
+            source: targetText,
+            continuationFont: itemContinuationFont
+          });
+          expectedEnd = getDocEnd(doc);
+          if (pic) {
+            convertedCount++;
+            continuationFont = itemContinuationFont;
+          }
+        } else {
+          return "The formula changed during Toggle LaTeX at " + match.docStart + ".";
+        }
+      } catch (insErr) {
+        var insMsg = (insErr && insErr.message) ? insErr.message : String(insErr);
+        reportClientError({
+          action_id: actionId,
+          operation: "toggle_tex",
+          stage: "dom_insert",
+          message: insMsg,
+          context_preview: match.raw
+        });
+        if (typeof originalEnd === "number") {
+          var rangeIntact = false;
+          try {
+            rangeIntact = getDocEnd(doc) === originalEnd &&
+              doc.Range(match.docStart, match.docEnd).Text === targetText;
+          } catch (_) {}
+          if (!rangeIntact) {
+            recoveryError = "WPS changed the document while inserting at " + match.docStart +
+              ". Check that location before resuming conversion.";
+          }
+        }
+        wpsLog("batchLatexToMathType: insert failed at " + match.docStart + ": " + insMsg);
+      } finally {
+        g_latexBatchMutating = false;
+        insertionFinished = batchNow();
+      }
+    }
+    return recoveryError;
+  }
+
+  var chunkCursor = 0;
+  var processedCount = 0;
+
+  function scheduleNextChunk() {
+    if (chunkCursor >= chunks.length) {
+      completeBatch(null);
+    } else if (typeof setTimeout === "function") {
+      setTimeout(runNextChunk, 0);
+    } else {
+      runNextChunk();
+    }
+  }
+
+  function runNextChunk() {
+    if (chunkCursor >= chunks.length) {
+      completeBatch(null);
+      return;
+    }
+    if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
+      completeBatch("The document changed during Toggle LaTeX.");
+      return;
+    }
+    var chunk = chunks[chunkCursor++];
+    var payloadItems = [];
+    for (var i = 0; i < chunk.length; i++) {
+      payloadItems.push(chunk[i].payload);
+    }
+    try {
+      ajaxPost(
+        BRIDGE_URL + "/convert/snippets",
+        JSON.stringify({
+          action_id: actionId,
+          source_app: SOURCE_APP,
+          operation: "toggle_tex",
+          items: payloadItems
+        }),
+        function (status, responseText) {
+          lastResponse = batchNow();
+          var parsed = null;
+          try { parsed = JSON.parse(responseText); } catch (_) {}
+          if (status !== 200 || !parsed || !Array.isArray(parsed.results)) {
+            var errMsg = (parsed && parsed.error) || responseText || ("HTTP " + status);
+            if (!lastNon422Error) lastNon422Error = errMsg;
+            reportClientError({
+              action_id: actionId,
+              operation: "toggle_tex",
+              stage: "convert_snippets",
+              message: "HTTP " + status + ": " + errMsg
+            });
+            processedCount += chunk.length;
+            report("Inserting", processedCount);
+            scheduleNextChunk();
+            return;
+          }
+          var byId = Object.create(null);
+          for (var rIdx = 0; rIdx < parsed.results.length; rIdx++) {
+            var itemRes = parsed.results[rIdx];
+            if (itemRes && itemRes.id !== undefined) byId[String(itemRes.id)] = itemRes;
+          }
+          for (var cIdx = 0; cIdx < chunk.length; cIdx++) {
+            var res = byId[chunk[cIdx].payload.id] || parsed.results[cIdx] || null;
+            if (res && res.ok && res.status === 200 && res.result) {
+              chunk[cIdx].result = res;
+            } else if (res) {
+              var itemErr = res.error || ("HTTP " + res.status);
+              if (res.status === 422) {
                 unsupportedCount++;
-                if (!firstUnsupported) firstUnsupported = errMsg;
-              } else {
-                lastNon422Error = errMsg;
+                if (!firstUnsupported) firstUnsupported = itemErr;
+              } else if (!lastNon422Error) {
+                lastNon422Error = itemErr;
               }
             }
-            done(data);
-          },
-          25000
-        );
-        return {
-          abort: function () {
-            cancelled = true;
-            if (request && typeof request.abort === "function") request.abort();
           }
-        };
-      } catch (err) {
-        if (!lastNon422Error) lastNon422Error = "Could not submit a conversion request.";
-        done();
-      }
-    },
-    function (match, data) {
-      if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
-        return "The document changed during Toggle LaTeX.";
-      }
-      if (data && data.result) {
-        if (insertionStarted === null) insertionStarted = batchNow();
-        var targetRange;
-        var originalEnd;
-        try {
-          targetRange = doc.Range(match.docStart, match.docEnd);
-          var targetText = targetRange && targetRange.Text;
-          if (targetText === match.raw || targetText === match.raw.replace(/\r\n/g, "\r")) {
-            originalEnd = getDocEnd(doc);
-            var collapsedImport = partialLinuxSelection &&
-              !/[\r\n]/.test(targetText) && targetText.length === targetRange.End - targetRange.Start;
-            g_latexBatchMutating = true;
-            var itemContinuationFont = continuationFontForRange(targetRange, false);
-            var pic = insertMathTypeAtDocRange(doc, targetRange, data, false, {
-              timings: timings,
-              documentEnd: originalEnd,
-              direct: useDirectReplacement && !collapsedImport,
-              collapsedImport: collapsedImport,
-              fontPt: match.fontPt,
-              source: targetText,
-              continuationFont: itemContinuationFont
-            });
-            expectedEnd = getDocEnd(doc);
-            if (pic) {
-              convertedCount++;
-              continuationFont = itemContinuationFont;
+          var chunkBase = processedCount;
+          applyChunkProgressively(
+            chunk,
+            applyMatchEntry,
+            function (doneInChunk) {
+              report("Inserting", chunkBase + doneInChunk);
+            },
+            function (domErr) {
+              if (domErr) {
+                completeBatch(domErr);
+                return;
+              }
+              processedCount = chunkBase + chunk.length;
+              scheduleNextChunk();
             }
-          } else {
-            return "The formula changed during Toggle LaTeX at " + match.docStart + ".";
-          }
-        } catch (insErr) {
-          if (typeof originalEnd === "number") {
-            var rangeIntact = false;
-            try {
-              rangeIntact = getDocEnd(doc) === originalEnd &&
-                doc.Range(match.docStart, match.docEnd).Text === targetText;
-            } catch (_) {}
-            if (!rangeIntact) {
-              recoveryError = "WPS changed the document while inserting at " + match.docStart +
-                ". Check that location before resuming conversion.";
-            }
-          }
-          wpsLog("batchLatexToMathType: insert failed at " + match.docStart);
-        } finally {
-          g_latexBatchMutating = false;
-          insertionFinished = batchNow();
-        }
-      }
-      return recoveryError;
-    },
-    function (error, peakSlots) {
-      recoveryError = error || recoveryError;
-      finish();
-      if (convertedCount > 0) {
-        if (!recoveryError && toggleDocumentIsCurrent(doc)) {
-          resetToggleCaretFormatting(doc);
-          restoreContinuationFont(continuationFont);
-        }
-        refreshToggleScreen(doc, true);
-      }
-      var skippedCount = total - convertedCount;
-      wpsLog("batchLatexToMathType timing: " + JSON.stringify({
-        found: total,
-        converted: convertedCount,
-        skipped: skippedCount,
-        preparation_ms: Math.round(preparationMs),
-        bridge_ms: Math.round(lastResponse - bridgeStarted),
-        first_insertion_ms: insertionStarted === null ? null : Math.round(insertionStarted - bridgeStarted),
-        total_ms: Math.round(batchNow() - preparationStarted),
-        peak_slots: peakSlots,
-        insertion_ms: insertionStarted === null ? 0 : Math.round(insertionFinished - insertionStarted),
-        replacement_ms: Math.round(timings.replacementMs),
-        shape_lookup_ms: Math.round(timings.lookupMs),
-        formatting_ms: Math.round(timings.formattingMs),
-        missing_shapes: timings.missingShapes
-      }));
-      wpsLog("batchLatexToMathType: converted " + convertedCount + "/" + total + " formulas" + (skippedCount > 0 ? " (" + skippedCount + " skipped)" : "") + ".");
-      if (recoveryError) {
-        alert(recoveryError + "\n\nFound: " + total + "\nConverted: " + convertedCount +
-          "\nSkipped/Errors: " + skippedCount);
-      } else if (convertedCount === 0 && lastNon422Error) {
-        alert("Failed to convert LaTeX to MathType:\n" + lastNon422Error);
-      } else if (unsupportedCount === total) {
-        alert("No LaTeX formulas were converted.\n" +
-          "Found: " + total + "\nSkipped: " + unsupportedCount + "\n\n" + firstUnsupported +
-          "\n\nTo toggle existing equations to LaTeX in a mixed document, select a range without delimited LaTeX.");
-      } else if (total > 1) {
-        alert(
-          "Toggle LaTeX Succeeded!\n\n" +
-          "Found: " + total + "\n" +
-          "Converted: " + convertedCount + "\n" +
-          "Skipped/Errors: " + skippedCount
-        );
-      }
-    },
-    function (written) {
-      report("Inserting", written);
+          );
+        },
+        60000
+      );
+    } catch (err) {
+      var submitMsg = (err && err.message) ? err.message : String(err);
+      if (!lastNon422Error) lastNon422Error = "Could not submit a conversion request.";
+      reportClientError({
+        action_id: actionId,
+        operation: "toggle_tex",
+        stage: "convert_snippets",
+        message: submitMsg
+      });
+      processedCount += chunk.length;
+      report("Inserting", processedCount);
+      scheduleNextChunk();
     }
-  );
+  }
+
+  runNextChunk();
 }
 
 /** Replace a math node in the paragraph package, not its editable contents. */
@@ -2623,10 +2733,10 @@ function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml) {
 /**
  * Batch convert multiple equations in a highlighted range to LaTeX $...$ strings in-place.
  */
-function batchEquationToLatex(doc, selection, eqTargets) {
+function batchEquationToLatex(doc, selection, eqTargets, actionId) {
   if (!toggleDocumentIsCurrent(doc)) return;
   runToggleBatch(eqTargets.length, function (report, finish) {
-    runEquationToLatexBatch(doc, selection, eqTargets, report, finish);
+    runEquationToLatexBatch(doc, selection, eqTargets, report, finish, actionId);
   });
 }
 
@@ -2663,7 +2773,8 @@ function readToggleEquationXml(doc, item) {
   return compactFlatOpcXml(xml || "");
 }
 
-function runEquationToLatexBatch(doc, selection, eqTargets, report, finish) {
+function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, actionId) {
+  actionId = actionId || newActionId();
   var continuationFont = {};
   wpsLog("batchEquationToLatex: found " + eqTargets.length + " equations in selection");
 
@@ -2677,152 +2788,278 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish) {
   var lastResponse = started;
   var firstWrite = null;
   var writeMs = 0;
+  var chunkCount = 0;
 
   report("Replacing with LaTeX", 0);
   eqTargets.sort(function (a, b) { return b.start - a.start; });
-  runToggleWindow(
-    eqTargets,
-    function (eq, done) {
-      try {
-        var payloadXml = readToggleEquationXml(doc, eq);
-        if (!payloadXml) {
-          if (!lastNon422Error) lastNon422Error = "WPS returned no equation XML at " + eq.start + ".";
-          done();
-          return;
-        }
-        var signature = toggleSourceSignature(payloadXml, eq.isOmml);
-        var cancelled = false;
-        var request = ajaxPost(
-          BRIDGE_URL + "/convert/snippet",
-          JSON.stringify({
-            data: payloadXml,
-            from: "auto",
-            to: "latex"
-          }),
-          function (status, responseText) {
-            if (cancelled) return;
-            lastResponse = batchNow();
-            var result = null;
-            if (status === 200) {
-              try {
-                var res = JSON.parse(responseText);
-                if (res && res.result) {
-                  result = { latex: res.result.trim(), signature: signature };
-                }
-              } catch (_) {}
-              if ((!result || !result.latex) && !lastNon422Error) {
-                lastNon422Error = "The bridge returned no LaTeX for the equation at " + eq.start + ".";
-              }
-            } else if ((status === 422 && !firstUnsupported) || (status !== 422 && !lastNon422Error)) {
-              var errMsg = responseText || ("HTTP " + status);
-              try {
-                var parsedErr = JSON.parse(responseText);
-                if (parsedErr && parsedErr.error) errMsg = parsedErr.error;
-              } catch (_) {}
-              if (status === 422) firstUnsupported = errMsg;
-              else lastNon422Error = errMsg;
-            }
-            done(result);
-          },
-          25000
-        );
-        payloadXml = null;
-        return {
-          abort: function () {
-            cancelled = true;
-            if (request && typeof request.abort === "function") request.abort();
-          }
-        };
-      } catch (err) {
-        if (!lastNon422Error) lastNon422Error = "Could not read or submit equation at " + eq.start + ": " + err;
-        done();
-      }
-    },
-    function (item, result) {
-      if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
-        return "The document changed during Toggle LaTeX.";
-      }
-      if (result && result.latex) {
-        var writeStarted = batchNow();
-        try {
-          var rStart = item.start;
-          var rEnd = item.end;
-          var latexStr = item.isDisplay ? ("$$" + result.latex + "$$") : ("$" + result.latex + "$");
-          var currentXml = readToggleEquationXml(doc, item);
-          var currentSignature = toggleSourceSignature(currentXml, item.isOmml);
-          if (currentSignature !== result.signature) {
-            wpsLog("batchEquationToLatex: signature mismatch at " + rStart +
-              " (before=" + result.signature + ", after=" + currentSignature +
-              ", xmlLen=" + (currentXml ? currentXml.length : 0) + ")");
-            return "The equation changed during Toggle LaTeX at " + rStart + ".";
-          }
-          if (firstWrite === null) firstWrite = batchNow();
-          g_latexBatchMutating = true;
-          var itemContinuationFont = continuationFontForRange(doc.Range(rStart, rEnd), true);
-          replaceEquationWithLatex(doc, rStart, rEnd, latexStr, item.isOmml);
-          continuationFont = itemContinuationFont;
 
-          // Check and remove adjacent trailing ZWNJ if present
-          try {
-            var afterPos = rStart + latexStr.length;
-            var nextChar = doc.Range(afterPos, afterPos + 1);
-            if (nextChar && nextChar.Text === "‌") {
-              nextChar.Delete();
-            }
-          } catch (_) {}
-
-          expectedEnd = getDocEnd(doc);
-          convertedCount++;
-        } catch (repErr) {
-          var sourceIntact = false;
-          try {
-            sourceIntact = getDocEnd(doc) === expectedEnd &&
-              toggleSourceSignature(readToggleEquationXml(doc, item), item.isOmml) === result.signature;
-          } catch (_) {}
-          if (!sourceIntact) {
-            return "WPS changed the document while replacing at " + item.start + ". Check that location before resuming conversion.";
-          }
-          wpsLog("batchEquationToLatex: replace failed at " + item.start + ": " + repErr);
-        } finally {
-          g_latexBatchMutating = false;
-          writeMs += batchNow() - writeStarted;
-        }
-      }
-    },
-    function (error, peakSlots) {
-      finish();
-      var skippedCount = total - convertedCount;
-      if (convertedCount > 0) {
-        if (!error && toggleDocumentIsCurrent(doc)) {
-          resetToggleCaretFormatting(doc);
-          restoreContinuationFont(continuationFont);
-        }
-        refreshToggleScreen(doc);
-      }
-      wpsLog("batchEquationToLatex: converted " + convertedCount + "/" + total + " equations to LaTeX.");
-      wpsLog("batchEquationToLatex timing: " + JSON.stringify({
-        bridge_ms: Math.round(lastResponse - started),
-        first_insertion_ms: firstWrite === null ? null : Math.round(firstWrite - started),
-        replacement_ms: Math.round(writeMs),
-        total_ms: Math.round(batchNow() - started),
-        peak_slots: peakSlots
-      }));
-      if (error || total > 1 || skippedCount > 0) {
-        var title = error || (convertedCount === 0 ? "Failed to convert equations to LaTeX." : "Toggle LaTeX Succeeded!");
-        var reason = lastNon422Error || firstUnsupported;
-        var detail = convertedCount === 0 && reason ? "\n\n" + reason : "";
-        alert(
-          title + "\n\n" +
-          "Found: " + total + "\n" +
-          "Converted: " + convertedCount + "\n" +
-          "Skipped/Errors: " + skippedCount + detail
-        );
-      }
-    },
-    function (written) {
-      report("Replacing with LaTeX", written);
+  function completeBatch(error) {
+    if (error) {
+      reportClientError({
+        action_id: actionId,
+        operation: "toggle_tex",
+        stage: "batch_equation_to_latex",
+        message: error
+      });
     }
-  );
+    finish();
+    var skippedCount = total - convertedCount;
+    if (convertedCount > 0) {
+      if (!error && toggleDocumentIsCurrent(doc)) {
+        resetToggleCaretFormatting(doc);
+        restoreContinuationFont(continuationFont);
+      }
+      refreshToggleScreen(doc);
+    }
+    wpsLog("batchEquationToLatex: converted " + convertedCount + "/" + total + " equations to LaTeX.");
+    wpsLog("batchEquationToLatex timing: " + JSON.stringify({
+      bridge_ms: Math.round(lastResponse - started),
+      first_insertion_ms: firstWrite === null ? null : Math.round(firstWrite - started),
+      replacement_ms: Math.round(writeMs),
+      total_ms: Math.round(batchNow() - started),
+      chunk_count: chunkCount
+    }));
+    if (error || total > 1 || skippedCount > 0) {
+      var title = error || (convertedCount === 0 ? "Failed to convert equations to LaTeX." : "Toggle LaTeX Succeeded!");
+      var reason = lastNon422Error || firstUnsupported;
+      var detail = convertedCount === 0 && reason ? "\n\n" + reason : "";
+      alert(
+        title + "\n\n" +
+        "Found: " + total + "\n" +
+        "Converted: " + convertedCount + "\n" +
+        "Skipped/Errors: " + skippedCount + detail
+      );
+    }
+  }
+
+  function applyEquationEntry(entry) {
+    if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
+      return "The document changed during Toggle LaTeX.";
+    }
+    var item = entry.item;
+    var latex = entry.latex;
+    if (latex) {
+      var writeStarted = batchNow();
+      try {
+        var rStart = item.start;
+        var rEnd = item.end;
+        var latexStr = item.isDisplay ? ("$$" + latex + "$$") : ("$" + latex + "$");
+        var currentXml = readToggleEquationXml(doc, item);
+        var currentSignature = toggleSourceSignature(currentXml, item.isOmml);
+        if (currentSignature !== entry.signature) {
+          wpsLog("batchEquationToLatex: signature mismatch at " + rStart +
+            " (before=" + entry.signature + ", after=" + currentSignature +
+            ", xmlLen=" + (currentXml ? currentXml.length : 0) + ")");
+          return "The equation changed during Toggle LaTeX at " + rStart + ".";
+        }
+        if (firstWrite === null) firstWrite = batchNow();
+        g_latexBatchMutating = true;
+        var itemContinuationFont = continuationFontForRange(doc.Range(rStart, rEnd), true);
+        replaceEquationWithLatex(doc, rStart, rEnd, latexStr, item.isOmml);
+        continuationFont = itemContinuationFont;
+
+        // Check and remove adjacent trailing ZWNJ if present
+        try {
+          var afterPos = rStart + latexStr.length;
+          var nextChar = doc.Range(afterPos, afterPos + 1);
+          if (nextChar && nextChar.Text === "‌") {
+            nextChar.Delete();
+          }
+        } catch (_) {}
+
+        expectedEnd = getDocEnd(doc);
+        convertedCount++;
+      } catch (repErr) {
+        var repMsg = (repErr && repErr.message) ? repErr.message : String(repErr);
+        reportClientError({
+          action_id: actionId,
+          operation: "toggle_tex",
+          stage: "dom_replace",
+          message: repMsg
+        });
+        var sourceIntact = false;
+        try {
+          sourceIntact = getDocEnd(doc) === expectedEnd &&
+            toggleSourceSignature(readToggleEquationXml(doc, item), item.isOmml) === entry.signature;
+        } catch (_) {}
+        if (!sourceIntact) {
+          return "WPS changed the document while replacing at " + item.start + ". Check that location before resuming conversion.";
+        }
+        wpsLog("batchEquationToLatex: replace failed at " + item.start + ": " + repMsg);
+      } finally {
+        g_latexBatchMutating = false;
+        writeMs += batchNow() - writeStarted;
+      }
+    }
+    return null;
+  }
+
+  var cursor = 0;
+  var processedCount = 0;
+
+  function scheduleNextChunk() {
+    if (cursor >= eqTargets.length) {
+      completeBatch(null);
+    } else if (typeof setTimeout === "function") {
+      setTimeout(runNextChunk, 0);
+    } else {
+      runNextChunk();
+    }
+  }
+
+  function runNextChunk() {
+    if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
+      completeBatch("The document changed during Toggle LaTeX.");
+      return;
+    }
+    if (cursor >= eqTargets.length) {
+      completeBatch(null);
+      return;
+    }
+
+    var chunkEntries = [];
+    var payloadItems = [];
+    var chunkBytes = 128;
+
+    while (cursor < eqTargets.length && chunkEntries.length < MAX_BATCH_CHUNK_ITEMS) {
+      var eq = eqTargets[cursor];
+      var payloadXml = null;
+      try {
+        payloadXml = readToggleEquationXml(doc, eq);
+      } catch (readErr) {
+        var readMsg = "Could not read or submit equation at " + eq.start + ": " + readErr;
+        if (!lastNon422Error) lastNon422Error = readMsg;
+        reportClientError({
+          action_id: actionId,
+          operation: "toggle_tex",
+          stage: "read_equation_xml",
+          message: readMsg
+        });
+        cursor++;
+        processedCount++;
+        continue;
+      }
+      if (!payloadXml) {
+        var emptyMsg = "WPS returned no equation XML at " + eq.start + ".";
+        if (!lastNon422Error) lastNon422Error = emptyMsg;
+        reportClientError({
+          action_id: actionId,
+          operation: "toggle_tex",
+          stage: "read_equation_xml",
+          message: emptyMsg
+        });
+        cursor++;
+        processedCount++;
+        continue;
+      }
+      var itemPayload = {
+        id: String(cursor),
+        data: payloadXml,
+        from: "auto",
+        to: "latex",
+        font_pt: 12.0
+      };
+      var itemBytes = estimateSnippetItemBytes(itemPayload);
+      if (chunkEntries.length > 0 && chunkBytes + itemBytes > MAX_BATCH_CHUNK_BYTES) {
+        payloadXml = null;
+        break;
+      }
+      var signature = toggleSourceSignature(payloadXml, eq.isOmml);
+      chunkEntries.push({ item: eq, signature: signature, id: itemPayload.id, latex: "" });
+      payloadItems.push(itemPayload);
+      chunkBytes += itemBytes;
+      cursor++;
+      payloadXml = null;
+    }
+
+    if (chunkEntries.length === 0) {
+      report("Replacing with LaTeX", processedCount);
+      scheduleNextChunk();
+      return;
+    }
+
+    chunkCount++;
+    try {
+      var bodyJson = JSON.stringify({
+        action_id: actionId,
+        source_app: SOURCE_APP,
+        operation: "toggle_tex",
+        items: payloadItems
+      });
+      for (var pIdx = 0; pIdx < payloadItems.length; pIdx++) {
+        payloadItems[pIdx].data = null;
+      }
+      ajaxPost(
+        BRIDGE_URL + "/convert/snippets",
+        bodyJson,
+        function (status, responseText) {
+          lastResponse = batchNow();
+          var parsed = null;
+          try { parsed = JSON.parse(responseText); } catch (_) {}
+          if (status !== 200 || !parsed || !Array.isArray(parsed.results)) {
+            var errMsg = (parsed && parsed.error) || responseText || ("HTTP " + status);
+            if (!lastNon422Error) lastNon422Error = errMsg;
+            reportClientError({
+              action_id: actionId,
+              operation: "toggle_tex",
+              stage: "convert_snippets",
+              message: "HTTP " + status + ": " + errMsg
+            });
+            processedCount += chunkEntries.length;
+            report("Replacing with LaTeX", processedCount);
+            scheduleNextChunk();
+            return;
+          }
+          var byId = Object.create(null);
+          for (var rIdx = 0; rIdx < parsed.results.length; rIdx++) {
+            var itemRes = parsed.results[rIdx];
+            if (itemRes && itemRes.id !== undefined) byId[String(itemRes.id)] = itemRes;
+          }
+          for (var cIdx = 0; cIdx < chunkEntries.length; cIdx++) {
+            var res = byId[chunkEntries[cIdx].id] || parsed.results[cIdx] || null;
+            if (res && res.ok && res.status === 200 && res.result) {
+              chunkEntries[cIdx].latex = String(res.result).trim();
+            } else if (res) {
+              var itemErr = res.error || ("HTTP " + res.status);
+              if (res.status === 422 && !firstUnsupported) firstUnsupported = itemErr;
+              else if (res.status !== 422 && !lastNon422Error) lastNon422Error = itemErr;
+            }
+          }
+          var chunkBase = processedCount;
+          applyChunkProgressively(
+            chunkEntries,
+            applyEquationEntry,
+            function (doneInChunk) {
+              report("Replacing with LaTeX", chunkBase + doneInChunk);
+            },
+            function (domErr) {
+              if (domErr) {
+                completeBatch(domErr);
+                return;
+              }
+              processedCount = chunkBase + chunkEntries.length;
+              scheduleNextChunk();
+            }
+          );
+        },
+        60000
+      );
+    } catch (submitErr) {
+      var submitMsg = (submitErr && submitErr.message) ? submitErr.message : String(submitErr);
+      if (!lastNon422Error) lastNon422Error = "Could not submit a conversion request.";
+      reportClientError({
+        action_id: actionId,
+        operation: "toggle_tex",
+        stage: "convert_snippets",
+        message: submitMsg
+      });
+      processedCount += chunkEntries.length;
+      report("Replacing with LaTeX", processedCount);
+      scheduleNextChunk();
+    }
+  }
+
+  runNextChunk();
 }
 
 /**
@@ -2834,6 +3071,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish) {
  * - Explicitly selected equation or LaTeX at the cursor -> toggles single target
  */
 function ToggleLatex() {
+  var actionId = newActionId();
   try {
     if (g_latexBatchActive) return;
     wpsLog("ToggleLatex clicked");
@@ -2858,222 +3096,343 @@ function ToggleLatex() {
       if (!selText && selection.Range) {
         try { selText = selection.Range.Text || ""; } catch (_) {}
       }
-      var latexMatches = findAllLatexMatches(selText);
+      var rangeSnapshot = {
+        start: selStart,
+        end: selEnd,
+        fontPt: getDocumentFontSize(selection.Range),
+        actionId: actionId
+      };
 
-      if (latexMatches.length > 0) {
-        // Selection contains delimited LaTeX formulas -> Batch convert LaTeX to MathType
-        var rangeSnapshot = {
-          start: selStart,
-          end: selEnd,
-          fontPt: getDocumentFontSize(selection.Range)
-        };
-        wpsLog("ToggleLatex: range contains " + latexMatches.length + " LaTeX formulas -> converting to MathType");
-        ensureBridgeRunning(function () {
-          batchLatexToMathType(doc, selection, latexMatches, rangeSnapshot);
-        });
-        return;
-      }
+      ensureBridgeRunning(function () {
+        analyzeLatexRemote(selText, { mode: "delimited" }, function (err, analysis) {
+          try {
+            if (!toggleDocumentIsCurrent(doc)) return;
+            if (err) {
+              reportClientError({
+                action_id: actionId,
+                operation: "toggle_tex",
+                stage: "analyze_latex",
+                message: err,
+                context_preview: selText
+              });
+              alert("Failed to analyze LaTeX in selection: " + err);
+              return;
+            }
 
-      // Check for equations in the selection BEFORE bare-text LaTeX fallback so a
-      // full-document selection containing prose + equations never collapses into one equation.
-      var eqTargets = findAllEquationTargetsInRange(selection.Range, doc);
-      if (eqTargets.length === 0) {
-        // Fallback check single equation
-        var singleEq = findEquationTarget(selection, doc, false);
-        if (singleEq) {
-          var sXml = "";
-          try { sXml = singleEq.WordOpenXML || ""; } catch (_) {}
-          if (hasBatchEquationInXml(sXml)) {
-            eqTargets.push({
-              start: singleEq.Start,
-              end: singleEq.End,
-              sourceRange: singleEq,
-              isDisplay: false
+            var latexMatches = analysis.matches.map(function (item) {
+              return normalizeLatexMatch(item, 0);
             });
+
+            if (latexMatches.length > 0) {
+              wpsLog("ToggleLatex: range contains " + latexMatches.length + " LaTeX formulas -> converting to MathType");
+              batchLatexToMathType(doc, selection, latexMatches, rangeSnapshot);
+              return;
+            }
+
+            // Check for equations in the selection BEFORE bare-text LaTeX fallback so a
+            // full-document selection containing prose + equations never collapses into one equation.
+            var inspectRange = null;
+            try { inspectRange = selection.Range || doc.Range(selStart, selEnd); } catch (_) {}
+            if (!inspectRange) {
+              try { inspectRange = doc.Range(selStart, selEnd); } catch (_) {}
+            }
+            var eqTargets = findAllEquationTargetsInRange(inspectRange, doc);
+            if (eqTargets.length === 0) {
+              var singleEq = findEquationTarget(selection, doc, false);
+              if (singleEq) {
+                var sXml = "";
+                try { sXml = singleEq.WordOpenXML || ""; } catch (_) {}
+                if (hasBatchEquationInXml(sXml)) {
+                  eqTargets.push({
+                    start: singleEq.Start,
+                    end: singleEq.End,
+                    sourceRange: singleEq,
+                    isDisplay: false
+                  });
+                }
+              }
+            }
+
+            if (eqTargets.length > 0) {
+              wpsLog("ToggleLatex: range contains " + eqTargets.length + " equations -> converting to LaTeX");
+              batchEquationToLatex(doc, selection, eqTargets, actionId);
+              return;
+            }
+
+            function finishRangeWithBareCheck(isBare) {
+              if (isBare) {
+                var bareMatches = [{
+                  start: 0,
+                  end: selText.length,
+                  raw: selText,
+                  latex: selText.trim(),
+                  isDisplay: false
+                }];
+                wpsLog("ToggleLatex: range is bare LaTeX -> converting to MathType");
+                batchLatexToMathType(doc, selection, bareMatches, rangeSnapshot);
+                return;
+              }
+
+              wpsLog("ToggleLatex: no equation or LaTeX found in selected range");
+              alert("No equation or LaTeX code found in the selection!\n\nSelect text containing LaTeX ($...$) or an equation to convert.");
+            }
+
+            if (analysis.is_bare_latex) {
+              finishRangeWithBareCheck(true);
+              return;
+            }
+            var trimmedSel = selText.trim();
+            if (!hasDelimitedLatexCue(selText) && trimmedSel.length > 0 && trimmedSel.length <= MAX_LATEX_SPAN) {
+              analyzeLatexRemote(selText, { mode: "bare_check" }, function (bareErr, bareAnalysis) {
+                try {
+                  if (!toggleDocumentIsCurrent(doc)) return;
+                  if (bareErr) {
+                    reportClientError({
+                      action_id: actionId,
+                      operation: "toggle_tex",
+                      stage: "analyze_latex",
+                      message: bareErr,
+                      context_preview: selText
+                    });
+                    alert("Failed to analyze LaTeX in selection: " + bareErr);
+                    return;
+                  }
+                  finishRangeWithBareCheck(Boolean(bareAnalysis && bareAnalysis.is_bare_latex));
+                } catch (bareRangeErr) {
+                  var bareMsg = (bareRangeErr && bareRangeErr.message) ? bareRangeErr.message : String(bareRangeErr);
+                  reportClientError({
+                    action_id: actionId,
+                    operation: "toggle_tex",
+                    stage: "toggle_range",
+                    message: bareMsg
+                  });
+                  alert("Toggle LaTeX failed: " + bareMsg);
+                }
+              });
+              return;
+            }
+            finishRangeWithBareCheck(false);
+          } catch (rangeErr) {
+            var rangeMsg = (rangeErr && rangeErr.message) ? rangeErr.message : String(rangeErr);
+            reportClientError({
+              action_id: actionId,
+              operation: "toggle_tex",
+              stage: "toggle_range",
+              message: rangeMsg
+            });
+            alert("Toggle LaTeX failed: " + rangeMsg);
           }
-        }
-      }
-
-      if (eqTargets.length > 0) {
-        // Selection contains equations -> Batch convert Equations to LaTeX text
-        wpsLog("ToggleLatex: range contains " + eqTargets.length + " equations -> converting to LaTeX");
-        ensureBridgeRunning(function () {
-          batchEquationToLatex(doc, selection, eqTargets);
         });
-        return;
-      }
-
-      // Bare-text LaTeX fallback only when there are neither delimited formulas nor equations
-      if (isLatexText(selText)) {
-        var bareSnapshot = {
-          start: selStart,
-          end: selEnd,
-          fontPt: getDocumentFontSize(selection.Range)
-        };
-        var bareMatches = [{
-          start: 0,
-          end: selText.length,
-          raw: selText,
-          latex: selText.trim(),
-          isDisplay: false
-        }];
-        wpsLog("ToggleLatex: range is bare LaTeX -> converting to MathType");
-        ensureBridgeRunning(function () {
-          batchLatexToMathType(doc, selection, bareMatches, bareSnapshot);
-        });
-        return;
-      }
-
-      // Selected text has neither LaTeX nor equations
-      wpsLog("ToggleLatex: no equation or LaTeX found in selected range");
-      alert("No equation or LaTeX code found in the selection!\n\nSelect text containing LaTeX ($...$) or an equation to convert.");
+      });
       return;
     }
 
     // ========================================================
     // CASE 2: Selection is collapsed (single cursor insertion point)
     // ========================================================
-    var latexAtCursor = detectEnclosingLatexAtCursor(doc, selection);
-
-    // WPS can expose a clicked object even when Start and End are equal.
-    var eqRange = (latexAtCursor && latexAtCursor.strictlyInside) ? null : findEquationTarget(selection, doc, false);
-    var eqXml = "";
-
-    if (eqRange) {
-      try {
-        if (eqRange.WordOpenXML && hasEquationInXml(eqRange.WordOpenXML)) {
-          eqXml = eqRange.WordOpenXML;
-        }
-      } catch (_) {}
-    }
-
-    if (eqXml && eqRange) {
-      var equationContinuationFont = continuationFontForRange(eqRange, true);
-      // Convert single equation to LaTeX text
-      wpsLog("ToggleLatex: converting single equation to LaTeX");
-      ensureBridgeRunning(function () {
-        ajaxPost(
-          BRIDGE_URL + "/convert/snippet",
-          JSON.stringify({
-            data: eqXml,
-            from: "auto",
-            to: "latex"
-          }),
-          function (status, responseText) {
-            if (status === 200) {
-              var snip = JSON.parse(responseText);
-              if (snip && snip.result) {
-                if (!toggleDocumentIsCurrent(doc)) return;
-                var clean = snip.result.trim();
-                var isDisplay = false;
-                try {
-                  if (eqRange.OMaths && eqRange.OMaths.Count > 0 && eqRange.OMaths.Item(1).ParentOMathPara) {
-                    isDisplay = true;
-                  }
-                } catch (_) {}
-
-                var latexStr = isDisplay ? ("$$" + clean + "$$") : ("$" + clean + "$");
-
-                var rStart = eqRange.Start;
-                var rEnd = trimTrailingBreaks(doc, rStart, eqRange.End);
-
-                var nextPos = replaceEquationWithLatex(doc, rStart, rEnd, latexStr);
-
-                // Clean up any trailing ZWNJ if present
-                try {
-                  var afterPos = rStart + latexStr.length;
-                  var nextChar = doc.Range(afterPos, afterPos + 1);
-                  if (nextChar && nextChar.Text === "‌") {
-                    nextChar.Delete();
-                  }
-                } catch (_) {}
-
-                moveCursorAfterRange(doc, nextPos);
-                restoreContinuationFont(equationContinuationFont);
-                refreshToggleScreen(doc);
-                wpsLog("ToggleLatex: converted single equation to LaTeX string successfully");
-              }
-            } else {
-              var errMsg = responseText;
-              try {
-                var errObj = JSON.parse(responseText);
-                if (errObj && errObj.error) errMsg = errObj.error;
-              } catch (_) {}
-              wpsLog("ToggleLatex: equation to LaTeX skipped/failed (" + status + "): " + errMsg);
-              alert((status === 422 ? "Skipped unsupported equation: " : "Failed to convert equation to LaTeX: ") + errMsg);
-            }
-          }
-        );
-      });
-      return;
-    }
-
-    // 2.2 Cursor is collapsed inside or adjacent to LaTeX in current paragraph
-    var targetLatexRange = null;
-    var rawLatexText = "";
-    if (latexAtCursor) {
-      targetLatexRange = latexAtCursor.range;
-      rawLatexText = latexAtCursor.text;
-      wpsLog("ToggleLatex: auto-detected enclosing LaTeX at [" + latexAtCursor.start + ".." + latexAtCursor.end + "]: " + rawLatexText);
-    }
-
-    if (!targetLatexRange || !rawLatexText) {
-      wpsLog("ToggleLatex: no equation or LaTeX found at cursor");
-      alert("No equation or LaTeX code found at the cursor!\n\nPlace the cursor inside a $...$ LaTeX expression or select the text to convert.");
-      return;
-    }
-
-    // Clean outer delimiters
-    var cleanLatex = rawLatexText.trim();
-    if (cleanLatex.startsWith("$$") && cleanLatex.endsWith("$$") && cleanLatex.length >= 4) {
-      cleanLatex = cleanLatex.slice(2, -2).trim();
-    } else if (cleanLatex.startsWith("$") && cleanLatex.endsWith("$") && cleanLatex.length >= 2) {
-      cleanLatex = cleanLatex.slice(1, -1).trim();
-    } else if (cleanLatex.startsWith("\\[") && cleanLatex.endsWith("\\]") && cleanLatex.length >= 4) {
-      cleanLatex = cleanLatex.slice(2, -2).trim();
-    } else if (cleanLatex.startsWith("\\(") && cleanLatex.endsWith("\\)") && cleanLatex.length >= 4) {
-      cleanLatex = cleanLatex.slice(2, -2).trim();
-    }
-
-    var latexContinuationFont = continuationFontForRange(targetLatexRange, false);
-    var docFontSize = getDocumentFontSize(targetLatexRange);
-    wpsLog("ToggleLatex: converting single LaTeX '" + cleanLatex + "' to MathType");
-
     ensureBridgeRunning(function () {
-      ajaxPost(
-        BRIDGE_URL + "/convert/snippet",
-        JSON.stringify({
-          data: cleanLatex,
-          from: "latex",
-          to: "mathtype",
-          font_pt: docFontSize
-        }),
-        function (status, responseText) {
-          if (status === 200) {
-            var conv = JSON.parse(responseText);
-            if (conv.result) {
-              if (!toggleDocumentIsCurrent(doc)) return;
-              if (insertMathTypeAtDocRange(doc, targetLatexRange, conv, true, null, latexContinuationFont)) {
-                restoreContinuationFont(latexContinuationFont);
-                refreshToggleScreen(doc, true);
+      if (!toggleDocumentIsCurrent(doc)) return;
+      detectEnclosingLatexAtCursor(doc, selection, function (detectErr, latexAtCursor) {
+        try {
+          if (!toggleDocumentIsCurrent(doc)) return;
+          if (detectErr) {
+            reportClientError({
+              action_id: actionId,
+              operation: "toggle_tex",
+              stage: "analyze_latex",
+              message: detectErr
+            });
+            alert("Failed to analyze LaTeX at cursor: " + detectErr);
+            return;
+          }
+
+          // WPS can expose a clicked object even when Start and End are equal.
+          var eqRange = (latexAtCursor && latexAtCursor.strictlyInside) ? null : findEquationTarget(selection, doc, false);
+          var eqXml = "";
+
+          if (eqRange) {
+            try {
+              if (eqRange.WordOpenXML && hasEquationInXml(eqRange.WordOpenXML)) {
+                eqXml = compactFlatOpcXml(eqRange.WordOpenXML);
+              }
+            } catch (_) {}
+          }
+
+          if (eqXml && eqRange) {
+            var equationContinuationFont = continuationFontForRange(eqRange, true);
+            wpsLog("ToggleLatex: converting single equation to LaTeX");
+            ajaxPost(
+              BRIDGE_URL + "/convert/snippet",
+              JSON.stringify({
+                action_id: actionId,
+                source_app: SOURCE_APP,
+                operation: "toggle_tex",
+                data: eqXml,
+                from: "auto",
+                to: "latex"
+              }),
+              function (status, responseText) {
+                if (status === 200) {
+                  try {
+                    var snip = JSON.parse(responseText);
+                    if (snip && snip.result) {
+                      if (!toggleDocumentIsCurrent(doc)) return;
+                      var clean = snip.result.trim();
+                      var isDisplay = false;
+                      try {
+                        if (eqRange.OMaths && eqRange.OMaths.Count > 0 && eqRange.OMaths.Item(1).ParentOMathPara) {
+                          isDisplay = true;
+                        }
+                      } catch (_) {}
+
+                      var latexStr = isDisplay ? ("$$" + clean + "$$") : ("$" + clean + "$");
+                      var rStart = eqRange.Start;
+                      var rEnd = trimTrailingBreaks(doc, rStart, eqRange.End);
+                      var nextPos = replaceEquationWithLatex(doc, rStart, rEnd, latexStr);
+
+                      // Clean up any trailing ZWNJ if present
+                      try {
+                        var afterPos = rStart + latexStr.length;
+                        var nextChar = doc.Range(afterPos, afterPos + 1);
+                        if (nextChar && nextChar.Text === "‌") {
+                          nextChar.Delete();
+                        }
+                      } catch (_) {}
+
+                      moveCursorAfterRange(doc, nextPos);
+                      restoreContinuationFont(equationContinuationFont);
+                      refreshToggleScreen(doc);
+                      wpsLog("ToggleLatex: converted single equation to LaTeX string successfully");
+                    }
+                  } catch (domErr) {
+                    var domMsg = (domErr && domErr.message) ? domErr.message : String(domErr);
+                    reportClientError({
+                      action_id: actionId,
+                      operation: "toggle_tex",
+                      stage: "dom_replace",
+                      message: domMsg
+                    });
+                    alert("Failed to replace equation with LaTeX: " + domMsg);
+                  }
+                } else {
+                  var errMsg = responseText;
+                  try {
+                    var errObj = JSON.parse(responseText);
+                    if (errObj && errObj.error) errMsg = errObj.error;
+                  } catch (_) {}
+                  wpsLog("ToggleLatex: equation to LaTeX skipped/failed (" + status + "): " + errMsg);
+                  if (status !== 422) {
+                    reportClientError({
+                      action_id: actionId,
+                      operation: "toggle_tex",
+                      stage: "convert_snippet",
+                      message: "HTTP " + status + ": " + errMsg
+                    });
+                  }
+                  alert((status === 422 ? "Skipped unsupported equation: " : "Failed to convert equation to LaTeX: ") + errMsg);
+                }
+              }
+            );
+            return;
+          }
+
+          // 2.2 Cursor is collapsed inside or adjacent to LaTeX in current paragraph
+          var targetLatexRange = null;
+          var rawLatexText = "";
+          if (latexAtCursor) {
+            targetLatexRange = latexAtCursor.range;
+            rawLatexText = latexAtCursor.text;
+            wpsLog("ToggleLatex: auto-detected enclosing LaTeX at [" + latexAtCursor.start + ".." + latexAtCursor.end + "]: " + rawLatexText);
+          }
+
+          if (!targetLatexRange || !rawLatexText) {
+            wpsLog("ToggleLatex: no equation or LaTeX found at cursor");
+            alert("No equation or LaTeX code found at the cursor!\n\nPlace the cursor inside a $...$ LaTeX expression or select the text to convert.");
+            return;
+          }
+
+          var cleanLatex = (latexAtCursor && latexAtCursor.latex) ? latexAtCursor.latex : rawLatexText.trim();
+          var latexContinuationFont = continuationFontForRange(targetLatexRange, false);
+          var docFontSize = getDocumentFontSize(targetLatexRange);
+          wpsLog("ToggleLatex: converting single LaTeX '" + cleanLatex + "' to MathType");
+
+          ajaxPost(
+            BRIDGE_URL + "/convert/snippet",
+            JSON.stringify({
+              action_id: actionId,
+              source_app: SOURCE_APP,
+              operation: "toggle_tex",
+              data: cleanLatex,
+              from: "latex",
+              to: "mathtype",
+              font_pt: docFontSize
+            }),
+            function (status, responseText) {
+              if (status === 200) {
+                try {
+                  var conv = JSON.parse(responseText);
+                  if (conv.result) {
+                    if (!toggleDocumentIsCurrent(doc)) return;
+                    if (insertMathTypeAtDocRange(doc, targetLatexRange, conv, true, null, latexContinuationFont)) {
+                      restoreContinuationFont(latexContinuationFont);
+                      refreshToggleScreen(doc, true);
+                    }
+                  }
+                  wpsLog("ToggleLatex: successfully converted single LaTeX to MathType equation");
+                } catch (insErr) {
+                  var insMsg = (insErr && insErr.message) ? insErr.message : String(insErr);
+                  reportClientError({
+                    action_id: actionId,
+                    operation: "toggle_tex",
+                    stage: "dom_insert",
+                    message: insMsg,
+                    context_preview: cleanLatex
+                  });
+                  alert("Failed to insert MathType equation: " + insMsg);
+                }
+              } else {
+                var errMsg = responseText;
+                try {
+                  var errObj = JSON.parse(responseText);
+                  if (errObj && errObj.error) errMsg = errObj.error;
+                } catch (_) {}
+                wpsLog("ToggleLatex: LaTeX conversion skipped/failed (" + status + "): " + errMsg);
+                if (status !== 422) {
+                  reportClientError({
+                    action_id: actionId,
+                    operation: "toggle_tex",
+                    stage: "convert_snippet",
+                    message: "HTTP " + status + ": " + errMsg,
+                    context_preview: cleanLatex
+                  });
+                }
+                alert((status === 422 ? "Skipped unsupported formula:\n" : "Failed to convert LaTeX to an equation:\n") + errMsg);
               }
             }
-            wpsLog("ToggleLatex: successfully converted single LaTeX to MathType equation");
-          } else {
-            var errMsg = responseText;
-            try {
-              var errObj = JSON.parse(responseText);
-              if (errObj && errObj.error) errMsg = errObj.error;
-            } catch (_) {}
-            wpsLog("ToggleLatex: LaTeX conversion skipped/failed (" + status + "): " + errMsg);
-            alert((status === 422 ? "Skipped unsupported formula:\n" : "Failed to convert LaTeX to an equation:\n") + errMsg);
-          }
+          );
+        } catch (cursorErr) {
+          var cursorMsg = (cursorErr && cursorErr.message) ? cursorErr.message : String(cursorErr);
+          reportClientError({
+            action_id: actionId,
+            operation: "toggle_tex",
+            stage: "toggle_cursor",
+            message: cursorMsg
+          });
+          alert("Toggle LaTeX failed: " + cursorMsg);
         }
-      );
+      });
     });
   } catch (err) {
-    wpsLog("ToggleLatex: unhandled error: " + err);
+    var errMsg = (err && err.message) ? err.message : String(err);
+    wpsLog("ToggleLatex: unhandled error: " + errMsg);
     console.error("ToggleLatex error:", err);
+    reportClientError({
+      action_id: actionId,
+      operation: "toggle_tex",
+      stage: "toggle_prepare",
+      message: errMsg
+    });
+    alert("Toggle LaTeX failed: " + errMsg);
   }
 }
 
@@ -3235,33 +3594,62 @@ function HandleSessionResult(waitData, continuation) {
     return;
   }
   try {
-    var inserted = applySessionResult(waitData);
+    var inserted = applySessionResult(waitData, continuation);
     if (inserted && continuation) restoreContinuationFont(continuation.font);
+  } catch (err) {
+    var errMsg = (err && err.message) ? err.message : String(err);
+    wpsLog("HandleSessionResult error: " + errMsg);
+    reportClientError({
+      action_id: continuation && continuation.actionId,
+      session_id: (continuation && continuation.sessionId) || (waitData && waitData.session_id),
+      operation: (continuation && continuation.operation) || "insert",
+      stage: "handle_session_result",
+      message: errMsg,
+      context_preview: waitData && waitData.latex
+    });
+    alert("Failed to insert equation: " + errMsg);
   } finally {
     if (continuation && g_continuationSession === continuation) g_continuationSession = null;
   }
 }
 
-function applySessionResult(waitData) {
+function applySessionResult(waitData, continuation) {
   if (!waitData || waitData.status !== "ready") return;
 
   if (!waitData.flat_opc) {
+    reportClientError({
+      action_id: continuation && continuation.actionId,
+      session_id: (continuation && continuation.sessionId) || waitData.session_id,
+      operation: (continuation && continuation.operation) || "insert",
+      stage: "handle_session_result",
+      message: "EqnTide did not return an equation package to insert.",
+      context_preview: waitData.latex
+    });
     alert("EqnTide did not return an equation package to insert.");
     return;
   }
   if (/ProgID=["']Equation\./i.test(waitData.flat_opc)) {
     if (!InsertMathTypeEquation(waitData)) {
-      alert("Failed to insert MathType OLE + EMF object" + (g_lastInsertError ? ": " + g_lastInsertError : "."));
+      var errText = "Failed to insert MathType OLE + EMF object" + (g_lastInsertError ? ": " + g_lastInsertError : ".");
+      reportClientError({
+        action_id: continuation && continuation.actionId,
+        session_id: (continuation && continuation.sessionId) || waitData.session_id,
+        operation: (continuation && continuation.operation) || "insert",
+        stage: "dom_insert",
+        message: errText,
+        context_preview: waitData.latex
+      });
+      alert(errText);
     } else {
       return true;
     }
   } else {
-    return InsertOmmlToSelection(waitData.flat_opc);
+    return InsertOmmlToSelection(waitData.flat_opc, continuation);
   }
 }
 
 /** Import native OMML through Flat OPC, then remove only its added break. */
-function InsertOmmlToSelection(flatOpcXml) {
+function InsertOmmlToSelection(flatOpcXml, continuation) {
   try {
     var app = wps.Application;
     var doc = app ? app.ActiveDocument : null;
@@ -3345,8 +3733,16 @@ function InsertOmmlToSelection(flatOpcXml) {
     }
     return true;
   } catch (error) {
-    wpsLog("InsertOmmlToSelection: " + error);
-    alert("Failed to insert OMML equation: " + error);
+    var errMsg = (error && error.message) ? error.message : String(error);
+    wpsLog("InsertOmmlToSelection: " + errMsg);
+    reportClientError({
+      action_id: continuation && continuation.actionId,
+      session_id: continuation && continuation.sessionId,
+      operation: (continuation && continuation.operation) || "insert",
+      stage: "dom_insert",
+      message: errMsg
+    });
+    alert("Failed to insert OMML equation: " + errMsg);
   }
 }
 

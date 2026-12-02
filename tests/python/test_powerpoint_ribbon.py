@@ -158,7 +158,8 @@ class PowerPointRibbonTests(unittest.TestCase):
 
     def test_powerpoint_sessions_disable_native_omml_and_keep_picture_output(self):
         source = self.vba_module
-        self.assertIn('""source_app"":""powerpoint""', source)
+        self.assertIn('Private Const SOURCE_APP As String = "powerpoint"', source)
+        self.assertIn('""source_app"":" & JsonEscape(SOURCE_APP)', source)
         self.assertIn('initialMode = "mathtype"', source)
         self.assertIn("OMML insertion is not supported in PowerPoint.", source)
         self.assertIn("Editing native OMML equations is not supported in PowerPoint.", source)
@@ -177,19 +178,64 @@ class PowerPointRibbonTests(unittest.TestCase):
         source = self.vba_module
         self.assertIn("X-EqnTide-Token", source)
         self.assertIn('"/target"', source)
+        self.assertIn('"/analyze/latex"', source)
+        self.assertIn('"/convert/snippets"', source)
+        self.assertIn('"/diagnostics/client-error"', source)
         self.assertIn('"picture"', source)
         self.assertIn("Shapes.AddPicture", source)
         self.assertIn("Shapes.AddTextbox", source)
         self.assertIn("TextFrame2.TextRange.MathZones", source)
-        self.assertIn("MaskEscapedLatexDollars", source)
-        self.assertIn("Len(rawMatch) > 2000", source)
+        self.assertIn('""max_match_len"":2000', source)
+        self.assertNotIn("VBScript.RegExp", source)
         self.assertIn("eqntide://open?tab=batch", source)
         self.assertIn("DeleteTempFileQuietly", source)
 
+        self.assertNotIn("ByVal json As String", source)
+        self.assertNotIn("ByVal payload As String", source)
+        self.assertIn("ByRef payload As String", source)
+        self.assertIn("Private Const MAX_SNIPPET_CHUNK_ITEMS As Long = 64", source)
+        self.assertIn("Private Const MAX_SNIPPET_CHUNK_BYTES As Long = 4194304", source)
+        self.assertIn("Private Function HasDelimitedLatexCue(ByRef text As String) As Boolean", source)
+        cue_fn = source.split("Private Function HasDelimitedLatexCue(", 1)[1].split("End Function", 1)[0]
+        self.assertIn('InStr(pos + 1, text, "$", vbBinaryCompare)', cue_fn)
+        self.assertIn('"\\["', cue_fn)
+        self.assertIn('"\\("', cue_fn)
+        for name in ("ParseAnalyzeLatexResponse", "ParseBatchConvertResponse"):
+            parser = source.split(f"Private Function {name}(", 1)[1].split("End Function", 1)[0]
+            self.assertNotIn("JsonSkipValue", parser)
+
         escape_fn = source.split("Private Function JsonEscape(", 1)[1].split("End Function", 1)[0]
-        extract_fn = source.split("Private Function ExtractJsonField(", 1)[1].split("End Function", 1)[0]
+        parse_str_fn = source.split("Private Function JsonParseString(", 1)[1].split("End Function", 1)[0]
         self.assertIn("Replace$(", escape_fn)
-        self.assertIn('Join(chunks, "")', extract_fn)
+        self.assertIn('Join(chunks, "")', parse_str_fn)
+
+    def test_toggle_latex_batches_textboxes_and_reads_picture_metadata_once(self):
+        source = self.vba_module
+        toggle_shapes = source.split("Private Sub ToggleSelectedShapes(", 1)[1].split("End Sub", 1)[0]
+        self.assertIn("TryReadEqnTidePictureMetadata(", toggle_shapes)
+        self.assertIn("TryReadEqnTidePictureMetadata(", source.split("Private Sub EditInNativeDesktop(", 1)[1].split("End Sub", 1)[0])
+        self.assertNotIn("IsEqnTidePictureShape", source)
+        self.assertNotIn("ReadShapeMetadata", source)
+        meta_fn = source.split("Private Function TryReadEqnTidePictureMetadata(", 1)[1].split("End Function", 1)[0]
+        self.assertIn("shp.Tags.Count", meta_fn)
+
+        queue_idx = toggle_shapes.index("QueueDelimitedLatexInTextRange(")
+        flush_idx = toggle_shapes.index("FlushPptLatexBatch slide, actionId, ltxChunkShapes")
+        delete_idx = toggle_shapes.index("DeleteShapeIfEmptyText shapes(idx)")
+        self.assertLess(queue_idx, flush_idx)
+        self.assertLess(flush_idx, delete_idx)
+        self.assertLess(toggle_shapes.index("Dim targetMode As String"), toggle_shapes.index("TryReadEqnTidePictureMetadata("))
+
+        queue_fn = source.split("Private Function QueueDelimitedLatexInTextRange(", 1)[1].split("End Function", 1)[0]
+        self.assertIn("matchFonts(idx) = ResolveTextRangeFontSize(subTr, parentShape)", queue_fn)
+        self.assertIn("If Len(targetMode) = 0 Then targetMode = QueryBridgeTargetMode()", queue_fn)
+        self.assertIn("For idx = startIdx To endIdx Step -1", queue_fn)
+        self.assertNotIn("fullTr.Characters(matchStarts(idx)", queue_fn)
+        self.assertNotIn("matchValues(", queue_fn)
+
+        flush_fn = source.split("Private Sub FlushPptLatexBatch(", 1)[1].split("End Sub", 1)[0]
+        self.assertIn("chunkFullTrs(idx).Characters(chunkStarts(idx), chunkLens(idx))", flush_fn)
+        self.assertIn("ResolveTextRangeCoords subTr, chunkShapes(idx)", flush_fn)
 
 
 if __name__ == "__main__":

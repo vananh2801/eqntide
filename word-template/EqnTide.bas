@@ -3,6 +3,10 @@ Option Explicit
 
 Private Const BRIDGE_ROOT As String = "http://127.0.0.1:17890"
 Private Const BRIDGE_URL As String = "http://127.0.0.1:17890/convert/snippet"
+Private Const SOURCE_APP As String = "word"
+Private Const MAX_SNIPPET_CHUNK_ITEMS As Long = 64
+Private Const MAX_SNIPPET_CHUNK_BYTES As Long = 4194304
+Private Const MAX_FLAT_OPC_BATCH_BYTES As Long = 6291456
 
 ' Word Key and Category Constants
 Private Const wdKeyAlt As Long = 1024
@@ -18,10 +22,52 @@ Private Const BRIDGE_ERR_NONE As Long = 0
 Private Const BRIDGE_ERR_HTTP As Long = 1
 Private Const BRIDGE_ERR_CONNECT As Long = 2
 
+Private Const JSON_NONE As Long = 0
+Private Const JSON_STRING As Long = 1
+Private Const JSON_NUMBER As Long = 2
+Private Const JSON_BOOL As Long = 3
+Private Const JSON_NULL As Long = 4
+Private Const JSON_OBJECT As Long = 5
+Private Const JSON_ARRAY As Long = 6
+
+Private Type LatexMatchSpan
+    Utf16Start As Long
+    Utf16End As Long
+    RawText As String
+    LatexText As String
+    Delimiter As String
+End Type
+
+Private Type BatchSnippetResultItem
+    ItemId As String
+    Ok As Boolean
+    StatusCode As Long
+    ResultText As String
+    TargetMode As String
+    EmfPath As String
+    PngPath As String
+    PptxPath As String
+    Omml As String
+    Mathml As String
+    Latex As String
+    WidthPt As Single
+    HeightPt As Single
+    DepthPt As Single
+    ErrorText As String
+End Type
+
+Private Type FlatOpcBatchItem
+    IsEquation As Boolean
+    Ok As Boolean
+    LatexText As String
+    ErrorText As String
+End Type
+
 Private m_CachedBridgeToken As String
 Private m_SnippetHttp As Object
 Private m_LastYield As Double
 Private m_LastStatus As Double
+Private m_ActionSeq As Long
 
 ' =========================================================================
 ' Ribbon Callbacks
@@ -78,6 +124,9 @@ Public Sub ToggleLatexMacro()
     m_LastYield = Timer
     m_LastStatus = m_LastYield
 
+    Dim actionId As String
+    actionId = NewActionId("word")
+
     Dim sel As Object
     Set sel = Selection
     Dim toggleContinuation As Variant
@@ -94,101 +143,128 @@ Public Sub ToggleLatexMacro()
     Dim txt As String
     txt = scope.Text
 
-    ' Check if text has LaTeX delimiters $...$, $$...$$, \[...\], \(...\)
-    Dim reg As Object
-    Set reg = CreateObject("VBScript.RegExp")
-    reg.Global = True
-    reg.IgnoreCase = True
-    reg.MultiLine = True
-    ' Pattern to match $...$, $$...$$, \[...\], \(...\) without crossing paragraph breaks for inline $ / \(
-    reg.Pattern = "(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([^\r\n\x07]+?\\\)|\$(?!\$)(?:\\.|[^$\\\r\n])+\$)"
-
-    Dim matches As Object
-    Set matches = reg.Execute(MaskEscapedLatexDollars(txt))
-
     Dim i As Long, handled As Boolean, stepCount As Long
     Dim batchFound As Long, batchConverted As Long
     Dim bridgeAborted As Boolean, lastHttpErr As String, errKind As Long
-    Dim m As Object, subRng As Object
-    If matches.Count > 0 Then
-        Dim matchValues() As String
-        Dim matchFirstIdx() As Long
-        Dim matchLengths() As Long
-        Dim validCount As Long
-        ReDim matchValues(0 To matches.Count - 1)
-        ReDim matchFirstIdx(0 To matches.Count - 1)
-        ReDim matchLengths(0 To matches.Count - 1)
-        validCount = 0
-        Dim rawMatch As String
-        For Each m In matches
-            rawMatch = Mid$(txt, m.FirstIndex + 1, m.Length)
-            If IsValidLatexMatch(rawMatch) Then
-                matchValues(validCount) = rawMatch
-                matchFirstIdx(validCount) = m.FirstIndex
-                matchLengths(validCount) = m.Length
-                validCount = validCount + 1
-            End If
-            YieldIfNeeded m_LastYield
-        Next m
+    Dim subRng As Object
 
-        If validCount > 0 Then
-            Dim matchStarts() As Long, matchEnds() As Long
-            ReDim matchStarts(0 To validCount - 1)
-            ReDim matchEnds(0 To validCount - 1)
-            Dim scanMin As Long, cumShift As Long
-            scanMin = scope.Start
-            cumShift = 0
-            For i = 0 To validCount - 1
-                Set subRng = ResolveMatchRange(scope, matchValues(i), scope.Start + matchFirstIdx(i) + cumShift, scanMin, scope.End)
-                If Not subRng Is Nothing Then
-                    matchStarts(i) = subRng.Start
-                    matchEnds(i) = subRng.End
-                    scanMin = subRng.End
-                    cumShift = subRng.End - (scope.Start + matchFirstIdx(i) + matchLengths(i))
+    If Len(txt) > 0 Then
+        If HasDelimitedLatexCue(txt) Then
+            Dim analyzeMode As String, caretUtf16 As Long
+            If atCaret Then
+                analyzeMode = "caret"
+                If caretPos > scope.Start Then
+                    Dim prefixRng As Object
+                    Set prefixRng = scope.Duplicate
+                    prefixRng.SetRange scope.Start, caretPos
+                    caretUtf16 = Len(prefixRng.Text)
                 Else
-                    matchStarts(i) = -1
-                    matchEnds(i) = -1
+                    caretUtf16 = 0
                 End If
-                If (i And 31) = 0 Then UpdateProgressStatus m_LastStatus, i, 0
-                YieldIfNeeded m_LastYield
-            Next i
+            Else
+                analyzeMode = "delimited"
+                caretUtf16 = -1
+            End If
 
-            Set subRng = scope.Duplicate
-            For i = validCount - 1 To 0 Step -1
-                If matchStarts(i) < 0 Then
-                    If Not atCaret Then
-                        Err.Raise vbObjectError + 112, , "Word's text range differs from the selected formula. Select the formula alone."
+            Dim matches() As LatexMatchSpan
+            Dim matchCount As Long, enclosingIndex As Long, isBareLatex As Boolean
+            If CallAnalyzeLatex(txt, analyzeMode, caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr) Then
+                If matchCount > 0 Then
+                    Dim matchStarts() As Long, matchEnds() As Long, matchFonts() As Single
+                    ReDim matchStarts(0 To matchCount - 1)
+                    ReDim matchEnds(0 To matchCount - 1)
+                    ReDim matchFonts(0 To matchCount - 1)
+                    Dim scanMin As Long, cumShift As Long, resolveLimit As Long
+                    scanMin = scope.Start
+                    cumShift = 0
+                    If atCaret Then
+                        If enclosingIndex >= 0 And enclosingIndex < matchCount Then
+                            resolveLimit = enclosingIndex
+                        Else
+                            resolveLimit = -1
+                        End If
+                    Else
+                        resolveLimit = matchCount - 1
                     End If
-                ElseIf Not atCaret Or (matchStarts(i) <= caretPos And caretPos <= matchEnds(i)) Then
-                    subRng.SetRange matchStarts(i), matchEnds(i)
-                    If subRng.Text <> matchValues(i) Then
-                        Err.Raise vbObjectError + 112, , "Word's text range differs from the selected formula. Select the formula alone."
+
+                    For i = 0 To resolveLimit
+                        Set subRng = ResolveMatchRange(scope, matches(i).RawText, scope.Start + matches(i).Utf16Start + cumShift, scanMin, scope.End)
+                        If Not subRng Is Nothing Then
+                            matchStarts(i) = subRng.Start
+                            matchEnds(i) = subRng.End
+                            If Not atCaret Or i = resolveLimit Then
+                                matchFonts(i) = EquationFontSize(subRng)
+                            End If
+                            scanMin = subRng.End
+                            cumShift = subRng.End - (scope.Start + matches(i).Utf16End)
+                        Else
+                            If Not atCaret Then
+                                Err.Raise vbObjectError + 112, , "Word's text range differs from the selected formula. Select the formula alone."
+                            End If
+                            matchStarts(i) = -1
+                            matchEnds(i) = -1
+                        End If
+                        If (i And 31) = 0 Then UpdateProgressStatus m_LastStatus, i, 0
+                        YieldIfNeeded m_LastYield
+                    Next i
+
+                    If atCaret Then
+                        If resolveLimit >= 0 Then
+                            If matchStarts(resolveLimit) >= 0 Then
+                                batchFound = 1
+                                Dim singleStarts(0 To 0) As Long, singleEnds(0 To 0) As Long, singleItems(0 To 0) As String
+                                singleStarts(0) = matchStarts(resolveLimit)
+                                singleEnds(0) = matchEnds(resolveLimit)
+                                singleItems(0) = BuildBatchItemJson("0", matches(resolveLimit).LatexText, "latex", "flat_opc_mathtype", matchFonts(resolveLimit))
+                                FlushWordLatexBatch actionId, scope, singleStarts, singleEnds, singleItems, 1, True, 1, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                                handled = True
+                            End If
+                        End If
+                    Else
+                        batchFound = matchCount
+                        Dim chunkStarts() As Long, chunkEnds() As Long, chunkItems() As String
+                        ReDim chunkStarts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+                        ReDim chunkEnds(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+                        ReDim chunkItems(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+                        Dim chunkCount As Long, chunkBytes As Long, itemJson As String
+                        chunkCount = 0
+                        chunkBytes = 0
+
+                        For i = matchCount - 1 To 0 Step -1
+                            itemJson = BuildBatchItemJson(CStr(i), matches(i).LatexText, "latex", "flat_opc_mathtype", matchFonts(i))
+                            If chunkCount > 0 And (chunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or chunkBytes + Len(itemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
+                                FlushWordLatexBatch actionId, scope, chunkStarts, chunkEnds, chunkItems, chunkCount, False, matchCount, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                                chunkCount = 0
+                                chunkBytes = 0
+                                If bridgeAborted Then Exit For
+                            End If
+                            chunkStarts(chunkCount) = matchStarts(i)
+                            chunkEnds(chunkCount) = matchEnds(i)
+                            chunkItems(chunkCount) = itemJson
+                            chunkCount = chunkCount + 1
+                            chunkBytes = chunkBytes + Len(itemJson)
+                            YieldIfNeeded m_LastYield
+                        Next i
+                        If chunkCount > 0 And Not bridgeAborted Then
+                            FlushWordLatexBatch actionId, scope, chunkStarts, chunkEnds, chunkItems, chunkCount, False, matchCount, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                        End If
+                        handled = True
                     End If
-                    batchFound = batchFound + 1
-                    Dim rawLatex As String, flatOpc As String
-                    rawLatex = StripDelimiters(matchValues(i))
-                    flatOpc = CallBridgeEx(rawLatex, "latex", "flat_opc_mathtype", False, errKind, lastHttpErr, EquationFontSize(subRng))
-                    If errKind = BRIDGE_ERR_CONNECT Then
-                        bridgeAborted = True
-                        Exit For
-                    End If
-                    If Len(flatOpc) > 0 Then
-                        InsertFlatOpcInline subRng, flatOpc, atCaret
-                        batchConverted = batchConverted + 1
-                    End If
-                    handled = True
-                    stepCount = stepCount + 1
-                    UpdateProgressStatus m_LastStatus, stepCount, validCount
-                    YieldIfNeeded m_LastYield
-                    If atCaret Then Exit For
                 End If
-            Next i
+            Else
+                If errKind = BRIDGE_ERR_CONNECT Then
+                    bridgeAborted = True
+                ElseIf Len(lastHttpErr) > 0 Then
+                    ReportClientError actionId, "", "toggle_tex", "analyze_latex", lastHttpErr, Left$(txt, 200)
+                    MsgBox lastHttpErr, vbExclamation, "EqnTide Bridge"
+                    bridgeAborted = True
+                End If
+            End If
         End If
     End If
     If bridgeAborted Or handled Then GoTo Cleanup
 
     Set scope = sel.Range.Duplicate
-    Dim latexStr As String
     Dim omathsCol As Object, om As Object, mathRange As Object, omStart As Long
     Set omathsCol = scope.OMaths
     If omathsCol.Count = 0 And atCaret Then Set omathsCol = sel.OMaths
@@ -204,30 +280,120 @@ Public Sub ToggleLatexMacro()
             Set omList(omIdx) = om
             YieldIfNeeded m_LastYield
         Next om
-        For i = omIdx To 1 Step -1
-            Set om = omList(i)
-            Set mathRange = om.Range.Duplicate
-            omStart = mathRange.Start
-            batchFound = batchFound + 1
-            latexStr = CallBridgeEx(CompactFlatOpc(mathRange.WordOpenXML), "flat_opc", "latex", False, errKind, lastHttpErr)
-            If errKind = BRIDGE_ERR_CONNECT Then
-                bridgeAborted = True
-                Exit For
-            End If
-            If Len(latexStr) > 0 Then
-                om.Remove
-                mathRange.SetRange omStart, omStart
-                mathRange.Text = "$" & latexStr & "$"
-                mathRange.Font.Position = 0
-                mathRange.Font.Subscript = False
-                mathRange.Font.Superscript = False
-                batchConverted = batchConverted + 1
-            End If
+
+        Dim omChunkObjs() As Object, omChunkRanges() As Object, omChunkStarts() As Long, omChunkItems() As String
+        ReDim omChunkObjs(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+        ReDim omChunkRanges(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+        ReDim omChunkStarts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+        ReDim omChunkItems(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+        Dim omChunkCount As Long, omChunkBytes As Long, omItemJson As String
+        omChunkCount = 0
+        omChunkBytes = 0
+
+        Dim omLastIdx As Long, omFirstIdx As Long, omSpanCount As Long
+        Dim omBatchRange As Object, omBatchXml As String, omRangeReady As Boolean, omBulkHandled As Boolean
+        Dim omStatus As String, omItems() As FlatOpcBatchItem, omItemCount As Long
+        Dim omErrKind As Long, omErrMsg As String, omChunkIdx As Long
+
+        omLastIdx = omIdx
+        Do While omLastIdx >= 1 And Not bridgeAborted
+            omFirstIdx = omLastIdx - MAX_SNIPPET_CHUNK_ITEMS + 1
+            If omFirstIdx < 1 Then omFirstIdx = 1
+            omSpanCount = omLastIdx - omFirstIdx + 1
+            batchFound = batchFound + omSpanCount
             handled = True
-            stepCount = stepCount + 1
-            UpdateProgressStatus m_LastStatus, stepCount, omIdx
-            YieldIfNeeded m_LastYield
-        Next i
+            omBulkHandled = False
+
+            If omSpanCount > 1 Then
+                omRangeReady = False
+                omBatchXml = ""
+                On Error Resume Next
+                Set omBatchRange = scope.Duplicate
+                If omList(omFirstIdx).Range.Start < omList(omLastIdx).Range.Start Then
+                    omBatchRange.SetRange omList(omFirstIdx).Range.Start, omList(omLastIdx).Range.End
+                    If Err.Number = 0 Then
+                        If omBatchRange.OMaths.Count = omSpanCount Then
+                            omBatchXml = CompactFlatOpc(omBatchRange.WordOpenXML)
+                            If Err.Number = 0 And Len(omBatchXml) > 0 And Len(omBatchXml) <= MAX_FLAT_OPC_BATCH_BYTES Then
+                                omRangeReady = True
+                            End If
+                        End If
+                    End If
+                End If
+                Err.Clear
+                On Error GoTo ErrorHandler
+
+                If omRangeReady Then
+                    If CallConvertFlatOpcBatch(actionId, omBatchXml, "omaths", omSpanCount, omStatus, omItems, omItemCount, omErrKind, omErrMsg) Then
+                        omBatchXml = ""
+                        If omStatus = "ok" And omItemCount = omSpanCount Then
+                            omBulkHandled = True
+                            For omChunkIdx = omSpanCount - 1 To 0 Step -1
+                                Set om = omList(omFirstIdx + omChunkIdx)
+                                If omItems(omChunkIdx).Ok And Len(omItems(omChunkIdx).LatexText) > 0 Then
+                                    Set mathRange = om.Range.Duplicate
+                                    omStart = mathRange.Start
+                                    om.Remove
+                                    mathRange.SetRange omStart, omStart
+                                    mathRange.Text = "$" & omItems(omChunkIdx).LatexText & "$"
+                                    mathRange.Font.Position = 0
+                                    mathRange.Font.Subscript = False
+                                    mathRange.Font.Superscript = False
+                                    batchConverted = batchConverted + 1
+                                ElseIf Len(omItems(omChunkIdx).ErrorText) > 0 Then
+                                    lastHttpErr = omItems(omChunkIdx).ErrorText
+                                End If
+                                stepCount = stepCount + 1
+                                UpdateProgressStatus m_LastStatus, stepCount, omIdx
+                                YieldIfNeeded m_LastYield
+                            Next omChunkIdx
+                        End If
+                    Else
+                        omBatchXml = ""
+                        If omErrKind = BRIDGE_ERR_CONNECT Then
+                            bridgeAborted = True
+                            Exit Do
+                        ElseIf Len(omErrMsg) > 0 Then
+                            lastHttpErr = omErrMsg
+                            ReportClientError actionId, "", "toggle_tex", "convert_flat_opc_omml", omErrMsg, ""
+                            MsgBox omErrMsg, vbExclamation, "EqnTide Bridge"
+                            bridgeAborted = True
+                            Exit Do
+                        End If
+                    End If
+                End If
+                omBatchXml = ""
+            End If
+
+            If Not omBulkHandled And Not bridgeAborted Then
+                For i = omLastIdx To omFirstIdx Step -1
+                    Set om = omList(i)
+                    Set mathRange = om.Range.Duplicate
+                    omStart = mathRange.Start
+                    omItemJson = BuildBatchItemJson(CStr(i), CompactFlatOpc(mathRange.WordOpenXML), "flat_opc", "latex", 12)
+                    If omChunkCount > 0 And (omChunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or omChunkBytes + Len(omItemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
+                        FlushWordOMathBatch actionId, omChunkObjs, omChunkRanges, omChunkStarts, omChunkItems, omChunkCount, omIdx, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                        omChunkCount = 0
+                        omChunkBytes = 0
+                        If bridgeAborted Then Exit For
+                    End If
+                    Set omChunkObjs(omChunkCount) = om
+                    Set omChunkRanges(omChunkCount) = mathRange
+                    omChunkStarts(omChunkCount) = omStart
+                    omChunkItems(omChunkCount) = omItemJson
+                    omChunkCount = omChunkCount + 1
+                    omChunkBytes = omChunkBytes + Len(omItemJson)
+                    YieldIfNeeded m_LastYield
+                Next i
+                If omChunkCount > 0 And Not bridgeAborted Then
+                    FlushWordOMathBatch actionId, omChunkObjs, omChunkRanges, omChunkStarts, omChunkItems, omChunkCount, omIdx, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                    omChunkCount = 0
+                    omChunkBytes = 0
+                End If
+            End If
+
+            omLastIdx = omFirstIdx - 1
+        Loop
     End If
     If bridgeAborted Then GoTo Cleanup
 
@@ -237,88 +403,204 @@ Public Sub ToggleLatexMacro()
     Dim rawShapeCount As Long
     rawShapeCount = shapesCol.Count
     If rawShapeCount > 0 Then
-        Dim shapeList() As Object
-        Dim shapeClass() As Long
-        ReDim shapeList(1 To rawShapeCount)
-        ReDim shapeClass(1 To rawShapeCount)
-        Dim eqCandidateCount As Long, scanIdx As Long, cls As Long
-        eqCandidateCount = 0
+        Dim allShapes() As Object
+        ReDim allShapes(1 To rawShapeCount)
+        Dim scanIdx As Long, cls As Long
         scanIdx = 0
         For Each shape In shapesCol
             scanIdx = scanIdx + 1
-            cls = QuickClassifyShape(shape)
-            If cls >= 0 Then
-                eqCandidateCount = eqCandidateCount + 1
-                If eqCandidateCount > UBound(shapeList) Then
-                    ReDim Preserve shapeList(1 To eqCandidateCount + 64)
-                    ReDim Preserve shapeClass(1 To eqCandidateCount + 64)
-                End If
-                Set shapeList(eqCandidateCount) = shape
-                shapeClass(eqCandidateCount) = cls
-            End If
+            If scanIdx > UBound(allShapes) Then ReDim Preserve allShapes(1 To scanIdx + 64)
+            Set allShapes(scanIdx) = shape
             If (scanIdx And 31) = 0 Then UpdateProgressStatus m_LastStatus, scanIdx, 0
             YieldIfNeeded m_LastYield
         Next shape
 
-        For i = eqCandidateCount To 1 Step -1
-            Set shape = shapeList(i)
-            Set shapeRange = shape.Range.Duplicate
-            cls = shapeClass(i)
-            shapeXml = ""
-            On Error Resume Next
-            shapeXml = shapeRange.WordOpenXML
-            On Error GoTo ErrorHandler
-            If cls = 1 Then
-                batchFound = batchFound + 1
-            ElseIf IsEquationShape(shape, shapeXml) Then
-                batchFound = batchFound + 1
-            Else
-                shapeXml = ""
-            End If
-            If Len(shapeXml) > 0 Then
-                latexStr = CallBridgeEx(CompactFlatOpc(shapeXml), "flat_opc", "latex", False, errKind, lastHttpErr)
-                If errKind = BRIDGE_ERR_CONNECT Then
-                    bridgeAborted = True
+        Dim shpChunkRanges() As Object, shpChunkItems() As String
+        ReDim shpChunkRanges(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+        ReDim shpChunkItems(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+        Dim shpChunkCount As Long, shpChunkBytes As Long, shpItemJson As String
+        shpChunkCount = 0
+        shpChunkBytes = 0
+
+        Dim shpLastIdx As Long, shpFirstIdx As Long, shpSpanCount As Long
+        Dim hasCandidate As Boolean, shpScanPos As Long
+        Dim shpBatchRange As Object, shpBatchXml As String, shpRangeReady As Boolean, shpBulkHandled As Boolean
+        Dim shpStatus As String, shpItems() As FlatOpcBatchItem, shpItemCount As Long
+        Dim shpErrKind As Long, shpErrMsg As String, shpChunkIdx As Long
+
+        stepCount = 0
+        shpLastIdx = scanIdx
+        Do While shpLastIdx >= 1 And Not bridgeAborted
+            shpFirstIdx = shpLastIdx - MAX_SNIPPET_CHUNK_ITEMS + 1
+            If shpFirstIdx < 1 Then shpFirstIdx = 1
+            shpSpanCount = shpLastIdx - shpFirstIdx + 1
+            shpBulkHandled = False
+
+            hasCandidate = False
+            For shpScanPos = shpFirstIdx To shpLastIdx
+                If QuickClassifyShape(allShapes(shpScanPos)) >= 0 Then
+                    hasCandidate = True
                     Exit For
                 End If
-                If Len(latexStr) > 0 Then
-                    TrimTrailingRangeBreaks shapeRange
-                    shapeRange.Text = "$" & latexStr & "$"
-                    shapeRange.Font.Position = 0
-                    shapeRange.Font.Subscript = False
-                    shapeRange.Font.Superscript = False
-                    batchConverted = batchConverted + 1
+            Next shpScanPos
+
+            If Not hasCandidate Then
+                stepCount = stepCount + shpSpanCount
+                UpdateProgressStatus m_LastStatus, stepCount, scanIdx
+                YieldIfNeeded m_LastYield
+            Else
+                If shpSpanCount > 1 Then
+                    shpRangeReady = False
+                    shpBatchXml = ""
+                    On Error Resume Next
+                    Set shpBatchRange = scope.Duplicate
+                    If allShapes(shpFirstIdx).Range.Start < allShapes(shpLastIdx).Range.Start Then
+                        shpBatchRange.SetRange allShapes(shpFirstIdx).Range.Start, allShapes(shpLastIdx).Range.End
+                        If Err.Number = 0 Then
+                            If shpBatchRange.InlineShapes.Count = shpSpanCount Then
+                                shpBatchXml = CompactFlatOpc(shpBatchRange.WordOpenXML)
+                                If Err.Number = 0 And Len(shpBatchXml) > 0 And Len(shpBatchXml) <= MAX_FLAT_OPC_BATCH_BYTES Then
+                                    shpRangeReady = True
+                                End If
+                            End If
+                        End If
+                    End If
+                    Err.Clear
+                    On Error GoTo ErrorHandler
+
+                    If shpRangeReady Then
+                        If CallConvertFlatOpcBatch(actionId, shpBatchXml, "inline_shapes", shpSpanCount, shpStatus, shpItems, shpItemCount, shpErrKind, shpErrMsg) Then
+                            shpBatchXml = ""
+                            If shpStatus = "ok" And shpItemCount = shpSpanCount Then
+                                shpBulkHandled = True
+                                For shpChunkIdx = shpSpanCount - 1 To 0 Step -1
+                                    If shpItems(shpChunkIdx).IsEquation Then
+                                        handled = True
+                                        batchFound = batchFound + 1
+                                        If shpItems(shpChunkIdx).Ok And Len(shpItems(shpChunkIdx).LatexText) > 0 Then
+                                            Set shapeRange = allShapes(shpFirstIdx + shpChunkIdx).Range.Duplicate
+                                            TrimTrailingRangeBreaks shapeRange
+                                            shapeRange.Text = "$" & shpItems(shpChunkIdx).LatexText & "$"
+                                            shapeRange.Font.Position = 0
+                                            shapeRange.Font.Subscript = False
+                                            shapeRange.Font.Superscript = False
+                                            batchConverted = batchConverted + 1
+                                        ElseIf Len(shpItems(shpChunkIdx).ErrorText) > 0 Then
+                                            lastHttpErr = shpItems(shpChunkIdx).ErrorText
+                                        End If
+                                    End If
+                                    stepCount = stepCount + 1
+                                    UpdateProgressStatus m_LastStatus, stepCount, scanIdx
+                                    YieldIfNeeded m_LastYield
+                                Next shpChunkIdx
+                            End If
+                        Else
+                            shpBatchXml = ""
+                            If shpErrKind = BRIDGE_ERR_CONNECT Then
+                                bridgeAborted = True
+                                Exit Do
+                            ElseIf Len(shpErrMsg) > 0 Then
+                                lastHttpErr = shpErrMsg
+                                ReportClientError actionId, "", "toggle_tex", "convert_flat_opc_shape", shpErrMsg, ""
+                                MsgBox shpErrMsg, vbExclamation, "EqnTide Bridge"
+                                bridgeAborted = True
+                                Exit Do
+                            End If
+                        End If
+                    End If
+                    shpBatchXml = ""
                 End If
-                handled = True
-                stepCount = stepCount + 1
-                UpdateProgressStatus m_LastStatus, stepCount, eqCandidateCount
+
+                If Not shpBulkHandled And Not bridgeAborted Then
+                    For i = shpLastIdx To shpFirstIdx Step -1
+                        Set shape = allShapes(i)
+                        Set shapeRange = shape.Range.Duplicate
+                        cls = QuickClassifyShape(shape)
+                        If cls >= 0 Then
+                            shapeXml = ""
+                            On Error Resume Next
+                            shapeXml = shapeRange.WordOpenXML
+                            On Error GoTo ErrorHandler
+                            If cls = 1 Then
+                                batchFound = batchFound + 1
+                            ElseIf IsEquationShape(shape, shapeXml) Then
+                                batchFound = batchFound + 1
+                            Else
+                                shapeXml = ""
+                            End If
+                            If Len(shapeXml) > 0 Then
+                                shpItemJson = BuildBatchItemJson(CStr(i), CompactFlatOpc(shapeXml), "flat_opc", "latex", 12)
+                                shapeXml = ""
+                                If shpChunkCount > 0 And (shpChunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or shpChunkBytes + Len(shpItemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
+                                    FlushWordShapeBatch actionId, shpChunkRanges, shpChunkItems, shpChunkCount, scanIdx, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                                    shpChunkCount = 0
+                                    shpChunkBytes = 0
+                                    If bridgeAborted Then Exit For
+                                End If
+                                Set shpChunkRanges(shpChunkCount) = shapeRange
+                                shpChunkItems(shpChunkCount) = shpItemJson
+                                shpChunkCount = shpChunkCount + 1
+                                shpChunkBytes = shpChunkBytes + Len(shpItemJson)
+                                handled = True
+                            Else
+                                stepCount = stepCount + 1
+                                UpdateProgressStatus m_LastStatus, stepCount, scanIdx
+                            End If
+                        Else
+                            stepCount = stepCount + 1
+                            UpdateProgressStatus m_LastStatus, stepCount, scanIdx
+                        End If
+                        YieldIfNeeded m_LastYield
+                    Next i
+                    If shpChunkCount > 0 And Not bridgeAborted Then
+                        FlushWordShapeBatch actionId, shpChunkRanges, shpChunkItems, shpChunkCount, scanIdx, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                        shpChunkCount = 0
+                        shpChunkBytes = 0
+                    End If
+                End If
             End If
-            YieldIfNeeded m_LastYield
-        Next i
+
+            shpLastIdx = shpFirstIdx - 1
+        Loop
     End If
     If bridgeAborted Or handled Then GoTo Cleanup
     If atCaret Then
         MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
     Else
-        If shapesCol.Count > 0 Or omathsCol.Count > 0 Or InStr(txt, ChrW$(1)) > 0 Or InStr(txt, ChrW$(&HFFFC)) > 0 Or InStr(txt, Chr$(7)) > 0 Or InStr(txt, vbTab) > 0 Then
+        If shapesCol.Count > 0 Or omathsCol.Count > 0 Or Len(Trim$(txt)) = 0 Then
             MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
             GoTo Cleanup
         End If
-        ' No delimiters, assume entire selected text is pure LaTeX formula (single short block)
+        Dim bareMatches() As LatexMatchSpan
+        Dim bareMatchCount As Long, bareEnclosing As Long, bareOk As Boolean
+        If Not CallAnalyzeLatex(txt, "bare_check", -1, bareMatches, bareMatchCount, bareEnclosing, bareOk, errKind, lastHttpErr) Then
+            If errKind = BRIDGE_ERR_CONNECT Then
+                bridgeAborted = True
+            ElseIf Len(lastHttpErr) > 0 Then
+                ReportClientError actionId, "", "toggle_tex", "analyze_latex_bare", lastHttpErr, Left$(txt, 200)
+                MsgBox lastHttpErr, vbExclamation, "EqnTide Bridge"
+            End If
+            GoTo Cleanup
+        End If
+        If Not bareOk Then
+            MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
+            GoTo Cleanup
+        End If
         Dim cleanLatex As String
-        cleanLatex = Trim(txt)
+        cleanLatex = Trim$(txt)
         Do While Len(cleanLatex) > 0 And (Right$(cleanLatex, 1) = vbCr Or Right$(cleanLatex, 1) = vbLf)
             cleanLatex = Left$(cleanLatex, Len(cleanLatex) - 1)
         Loop
-        cleanLatex = Trim(cleanLatex)
-        If Len(cleanLatex) > 1000 Or ((InStr(cleanLatex, vbCr) > 0 Or InStr(cleanLatex, vbLf) > 0) And Left$(cleanLatex, 6) <> "\begin") Then
-            MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
-            GoTo Cleanup
-        End If
+        cleanLatex = Trim$(cleanLatex)
         If Len(cleanLatex) > 0 Then
             Dim opc As String
-            opc = CallBridge(cleanLatex, "latex", "flat_opc_mathtype", EquationFontSize(sel.Range))
-            If Len(opc) > 0 Then
+            opc = CallBridgeEx(cleanLatex, "latex", "flat_opc_mathtype", False, errKind, lastHttpErr, EquationFontSize(sel.Range), actionId, "toggle_tex")
+            If errKind = BRIDGE_ERR_CONNECT Then
+                bridgeAborted = True
+            ElseIf errKind = BRIDGE_ERR_HTTP Then
+                ReportClientError actionId, "", "toggle_tex", "convert_bare", lastHttpErr, Left$(cleanLatex, 200)
+                MsgBox lastHttpErr, vbExclamation, "EqnTide Bridge"
+            ElseIf Len(opc) > 0 Then
                 InsertFlatOpcInline sel.Range.Duplicate, opc, True
             End If
         End If
@@ -345,13 +627,156 @@ Cleanup:
     Exit Sub
 
 ErrorHandler:
+    Dim errDesc As String, errNum As Long
+    errNum = Err.Number
+    errDesc = Err.Description
+    If Len(errDesc) = 0 Then errDesc = "VBA Error " & CStr(errNum)
     On Error Resume Next
     If hasUndoRecord Then Application.UndoRecord.EndCustomRecord
     Application.Options.Pagination = prevPagination
     Application.ScreenUpdating = prevScreenUpdating
     Application.StatusBar = False
     On Error GoTo 0
-    MsgBox "Error in Toggle LaTeX: " & Err.Description, vbExclamation, "EqnTide"
+    ReportClientError actionId, "", "toggle_tex", "toggle_latex_macro", errDesc, Left$(txt, 200)
+    MsgBox "Error in Toggle LaTeX: " & errDesc, vbExclamation, "EqnTide"
+End Sub
+
+Private Sub FlushWordLatexBatch( _
+    ByVal actionId As String, _
+    ByVal scope As Object, _
+    ByRef chunkStarts() As Long, _
+    ByRef chunkEnds() As Long, _
+    ByRef chunkItems() As String, _
+    ByVal chunkCount As Long, _
+    ByVal moveCursorAfter As Boolean, _
+    ByVal totalCount As Long, _
+    ByRef stepCount As Long, _
+    ByRef batchConverted As Long, _
+    ByRef bridgeAborted As Boolean, _
+    ByRef lastHttpErr As String _
+)
+    If chunkCount <= 0 Then Exit Sub
+    Dim results() As BatchSnippetResultItem
+    Dim resultCount As Long, errKind As Long, errMsg As String
+    If Not CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg) Then
+        If errKind = BRIDGE_ERR_CONNECT Then
+            bridgeAborted = True
+        ElseIf Len(errMsg) > 0 Then
+            lastHttpErr = errMsg
+            ReportClientError actionId, "", "toggle_tex", "convert_snippets_latex", errMsg, ""
+        End If
+        Exit Sub
+    End If
+
+    Dim applyCount As Long, idx As Long, subRng As Object
+    applyCount = chunkCount
+    If resultCount < applyCount Then applyCount = resultCount
+    Set subRng = scope.Duplicate
+    For idx = 0 To applyCount - 1
+        If results(idx).Ok And Len(results(idx).ResultText) > 0 Then
+            subRng.SetRange chunkStarts(idx), chunkEnds(idx)
+            InsertFlatOpcInline subRng, results(idx).ResultText, moveCursorAfter
+            batchConverted = batchConverted + 1
+        ElseIf Len(results(idx).ErrorText) > 0 Then
+            lastHttpErr = results(idx).ErrorText
+        End If
+        stepCount = stepCount + 1
+        UpdateProgressStatus m_LastStatus, stepCount, totalCount
+        YieldIfNeeded m_LastYield
+    Next idx
+End Sub
+
+Private Sub FlushWordOMathBatch( _
+    ByVal actionId As String, _
+    ByRef chunkOms() As Object, _
+    ByRef chunkRanges() As Object, _
+    ByRef chunkStarts() As Long, _
+    ByRef chunkItems() As String, _
+    ByVal chunkCount As Long, _
+    ByVal totalCount As Long, _
+    ByRef stepCount As Long, _
+    ByRef batchConverted As Long, _
+    ByRef bridgeAborted As Boolean, _
+    ByRef lastHttpErr As String _
+)
+    If chunkCount <= 0 Then Exit Sub
+    Dim results() As BatchSnippetResultItem
+    Dim resultCount As Long, errKind As Long, errMsg As String
+    If Not CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg) Then
+        If errKind = BRIDGE_ERR_CONNECT Then
+            bridgeAborted = True
+        ElseIf Len(errMsg) > 0 Then
+            lastHttpErr = errMsg
+            ReportClientError actionId, "", "toggle_tex", "convert_snippets_omml", errMsg, ""
+        End If
+        Exit Sub
+    End If
+
+    Dim applyCount As Long, idx As Long, mathRange As Object
+    applyCount = chunkCount
+    If resultCount < applyCount Then applyCount = resultCount
+    For idx = 0 To applyCount - 1
+        If results(idx).Ok And Len(results(idx).ResultText) > 0 Then
+            Set mathRange = chunkRanges(idx)
+            chunkOms(idx).Remove
+            mathRange.SetRange chunkStarts(idx), chunkStarts(idx)
+            mathRange.Text = "$" & results(idx).ResultText & "$"
+            mathRange.Font.Position = 0
+            mathRange.Font.Subscript = False
+            mathRange.Font.Superscript = False
+            batchConverted = batchConverted + 1
+        ElseIf Len(results(idx).ErrorText) > 0 Then
+            lastHttpErr = results(idx).ErrorText
+        End If
+        stepCount = stepCount + 1
+        UpdateProgressStatus m_LastStatus, stepCount, totalCount
+        YieldIfNeeded m_LastYield
+    Next idx
+End Sub
+
+Private Sub FlushWordShapeBatch( _
+    ByVal actionId As String, _
+    ByRef chunkRanges() As Object, _
+    ByRef chunkItems() As String, _
+    ByVal chunkCount As Long, _
+    ByVal totalCount As Long, _
+    ByRef stepCount As Long, _
+    ByRef batchConverted As Long, _
+    ByRef bridgeAborted As Boolean, _
+    ByRef lastHttpErr As String _
+)
+    If chunkCount <= 0 Then Exit Sub
+    Dim results() As BatchSnippetResultItem
+    Dim resultCount As Long, errKind As Long, errMsg As String
+    If Not CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg) Then
+        If errKind = BRIDGE_ERR_CONNECT Then
+            bridgeAborted = True
+        ElseIf Len(errMsg) > 0 Then
+            lastHttpErr = errMsg
+            ReportClientError actionId, "", "toggle_tex", "convert_snippets_shape", errMsg, ""
+        End If
+        Exit Sub
+    End If
+
+    Dim applyCount As Long, idx As Long, shapeRange As Object
+    applyCount = chunkCount
+    If resultCount < applyCount Then applyCount = resultCount
+    For idx = 0 To applyCount - 1
+        If results(idx).Ok And Len(results(idx).ResultText) > 0 Then
+            Set shapeRange = chunkRanges(idx)
+            TrimTrailingRangeBreaks shapeRange
+            shapeRange.Text = "$" & results(idx).ResultText & "$"
+            shapeRange.Font.Position = 0
+            shapeRange.Font.Subscript = False
+            shapeRange.Font.Superscript = False
+            batchConverted = batchConverted + 1
+        ElseIf Len(results(idx).ErrorText) > 0 Then
+            lastHttpErr = results(idx).ErrorText
+        End If
+        stepCount = stepCount + 1
+        UpdateProgressStatus m_LastStatus, stepCount, totalCount
+        YieldIfNeeded m_LastYield
+    Next idx
 End Sub
 
 ' =========================================================================
@@ -472,6 +897,14 @@ LaunchError:
 End Sub
 
 Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
+    Dim actionId As String, opName As String
+    actionId = NewActionId("word")
+    If editExisting Then
+        opName = "edit"
+    Else
+        opName = "insert"
+    End If
+
     On Error GoTo EditError
     Dim target As Object
     Set target = Selection.Range.Duplicate
@@ -480,11 +913,11 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
     If editExisting Then
         If Selection.OMaths.Count > 0 Then
             Set target = Selection.OMaths(1).Range.Duplicate
-            inputData = target.WordOpenXML
+            inputData = CompactFlatOpc(target.WordOpenXML)
             inputFormat = "flat_opc"
         ElseIf Selection.InlineShapes.Count > 0 Then
             Set target = Selection.InlineShapes(1).Range.Duplicate
-            inputData = target.WordOpenXML
+            inputData = CompactFlatOpc(target.WordOpenXML)
             inputFormat = "flat_opc"
         Else
             inputData = StripDelimiters(target.Text)
@@ -511,7 +944,7 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
         http.Open "POST", BRIDGE_ROOT & "/session/open", False
         http.setRequestHeader "Content-Type", "application/json"
         SetBridgeTokenHeader http
-        http.send "{""data"":" & JsonEscape(inputData) & ",""format"":" & JsonEscape(inputFormat) & ",""target_mode"":""mathtype"",""font_pt"":" & Replace(CStr(fontPt), ",", ".") & "}"
+        http.send "{""action_id"":" & JsonEscape(actionId) & ",""source_app"":" & JsonEscape(SOURCE_APP) & ",""operation"":" & JsonEscape(opName) & ",""data"":" & JsonEscapeForFormat(inputData, inputFormat) & ",""format"":" & JsonEscape(inputFormat) & ",""target_mode"":""mathtype"",""font_pt"":" & FormatSingleInvariant(fontPt) & "}"
         response = ""
         If Err.Number = 0 Then
             If http.Status = 200 Then response = http.responseText
@@ -548,8 +981,10 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
         DoEvents
     Loop
 EditError:
-    Dim message As String
+    Dim message As String, errNum As Long
+    errNum = Err.Number
     message = Err.Description
+    If Len(message) = 0 Then message = "VBA Error " & CStr(errNum)
     On Error Resume Next
     If Len(sessionId) > 0 Then
         http.Open "POST", BRIDGE_ROOT & "/session/" & sessionId & "/cancel", False
@@ -557,6 +992,8 @@ EditError:
         SetBridgeTokenHeader http
         http.send "{}"
     End If
+    On Error GoTo 0
+    ReportClientError actionId, sessionId, opName, "native_edit", message, Left$(inputData, 200)
     MsgBox "Cannot complete native editing: " & message, vbExclamation, "EqnTide"
 End Sub
 
@@ -597,37 +1034,6 @@ Private Sub TrimTrailingRangeBreaks(ByVal target As Object)
         target.End = target.End - 1
     Loop
 End Sub
-
-Private Function MaskEscapedLatexDollars(ByVal text As String) As String
-    ' Keep offsets intact and read the actual formula from the original text.
-    Dim maskedText As String
-    maskedText = text
-    Dim escapePos As Long, backslashStart As Long
-    escapePos = InStr(1, text, "\$", vbBinaryCompare)
-    Do While escapePos > 0
-        backslashStart = escapePos
-        Do While backslashStart > 1
-            If Mid$(text, backslashStart - 1, 1) <> "\" Then Exit Do
-            backslashStart = backslashStart - 1
-        Loop
-        If (escapePos - backslashStart) Mod 2 = 0 Then
-            Mid$(maskedText, escapePos + 1, 1) = "x"
-        End If
-        escapePos = InStr(escapePos + 2, text, "\$", vbBinaryCompare)
-    Loop
-    MaskEscapedLatexDollars = maskedText
-End Function
-
-Private Function IsValidLatexMatch(ByVal rawMatch As String) As Boolean
-    If Len(rawMatch) = 0 Or Len(rawMatch) > 2000 Then Exit Function
-    If InStr(1, rawMatch, ChrW$(1), vbBinaryCompare) > 0 Then Exit Function
-    If InStr(1, rawMatch, ChrW$(&HFFFC), vbBinaryCompare) > 0 Then Exit Function
-    If InStr(1, rawMatch, Chr$(7), vbBinaryCompare) > 0 Then Exit Function
-    If InStr(1, rawMatch, vbCr & vbCr, vbBinaryCompare) > 0 Then Exit Function
-    If InStr(1, rawMatch, vbLf & vbLf, vbBinaryCompare) > 0 Then Exit Function
-    If Len(Trim$(StripDelimiters(rawMatch))) = 0 Then Exit Function
-    IsValidLatexMatch = True
-End Function
 
 ' Returns 1 if definitely an equation, -1 if definitely NOT an equation, 0 if XML check is needed.
 Private Function QuickClassifyShape(ByVal shape As Object) As Long
@@ -681,7 +1087,7 @@ Private Function IsBloatedFlatOpcPart(ByVal lowerPartName As String) As Boolean
     End If
 End Function
 
-Private Function CompactFlatOpc(ByVal xml As String) As String
+Private Function CompactFlatOpc(ByRef xml As String) As String
     If Len(xml) < 16384 Then
         CompactFlatOpc = xml
         Exit Function
@@ -1061,6 +1467,23 @@ Private Function ScanRangeForMatch(ByVal probe As Object, ByVal expected As Stri
     Next chunkStart
 End Function
 
+' Delimited LaTeX needs at least two "$", or "\[" or "\("; skip /analyze/latex otherwise.
+Private Function HasDelimitedLatexCue(ByRef text As String) As Boolean
+    Dim pos As Long
+    pos = InStr(1, text, "$", vbBinaryCompare)
+    If pos > 0 Then
+        If InStr(pos + 1, text, "$", vbBinaryCompare) > 0 Then
+            HasDelimitedLatexCue = True
+            Exit Function
+        End If
+    End If
+    If InStr(1, text, "\[", vbBinaryCompare) > 0 Then
+        HasDelimitedLatexCue = True
+    ElseIf InStr(1, text, "\(", vbBinaryCompare) > 0 Then
+        HasDelimitedLatexCue = True
+    End If
+End Function
+
 Private Function StripDelimiters(ByVal s As String) As String
     s = Trim(s)
     If Left(s, 2) = "$$" And Right(s, 2) = "$$" Then
@@ -1107,39 +1530,108 @@ Private Sub SetBridgeTokenHeader(ByVal http As Object)
     End If
 End Sub
 
-Private Function CallBridge(ByVal dataStr As String, ByVal fromFmt As String, ByVal toFmt As String, Optional ByVal fontPt As Single = 12) As String
-    Dim errKind As Long, errMsg As String
-    CallBridge = CallBridgeEx(dataStr, fromFmt, toFmt, True, errKind, errMsg, fontPt)
+Private Function NewActionId(ByVal prefix As String) As String
+    m_ActionSeq = m_ActionSeq + 1
+    Randomize
+    Dim tickMs As Long, randA As Long, randB As Long
+    tickMs = CLng(Timer * 1000)
+    randA = CLng(Rnd() * 65535)
+    randB = CLng(Rnd() * 65535)
+    NewActionId = prefix & "-" & Format$(Now, "yyyymmddhhnnss") & "-" & CStr(tickMs) & "-" & CStr(m_ActionSeq) & "-" & Right$("0000" & Hex$(randA), 4) & Right$("0000" & Hex$(randB), 4)
 End Function
 
-Private Function CallBridgeEx(ByVal dataStr As String, ByVal fromFmt As String, ByVal toFmt As String, ByVal showHttpErrors As Boolean, ByRef errKind As Long, ByRef errMsg As String, Optional ByVal fontPt As Single = 12) As String
+Private Function FormatSingleInvariant(ByVal num As Single) As String
+    FormatSingleInvariant = Replace$(CStr(num), ",", ".")
+End Function
+
+Private Function ParseSingleInvariant(ByVal strVal As String, ByVal fallback As Single) As Single
+    ParseSingleInvariant = fallback
+    Dim clean As String
+    clean = Trim$(strVal)
+    If Len(clean) = 0 Then Exit Function
+    On Error Resume Next
+    ParseSingleInvariant = CSng(Val(Replace$(clean, ",", ".")))
+    If Err.Number <> 0 Then ParseSingleInvariant = fallback
+    On Error GoTo 0
+End Function
+
+Private Sub ReportClientError( _
+    ByVal actionId As String, _
+    ByVal sessionId As String, _
+    ByVal operation As String, _
+    ByVal stage As String, _
+    ByVal message As String, _
+    Optional ByVal contextPreview As String = "" _
+)
+    On Error Resume Next
+    Dim cleanMsg As String
+    cleanMsg = Left$(Trim$(message), 2000)
+    If Len(cleanMsg) = 0 Then cleanMsg = "Unknown VBA error"
+    Dim cleanOp As String
+    cleanOp = Trim$(operation)
+    If Len(cleanOp) = 0 Then cleanOp = "unknown"
+    Dim cleanStage As String
+    cleanStage = Trim$(stage)
+    If Len(cleanStage) = 0 Then cleanStage = "unknown"
+
+    Dim payload As String
+    payload = "{"
+    If Len(actionId) > 0 Then payload = payload & """action_id"":" & JsonEscape(actionId) & ","
+    If Len(sessionId) > 0 Then payload = payload & """session_id"":" & JsonEscape(sessionId) & ","
+    payload = payload & """source_app"":" & JsonEscape(SOURCE_APP) & _
+              ",""operation"":" & JsonEscape(cleanOp) & _
+              ",""stage"":" & JsonEscape(cleanStage) & _
+              ",""message"":" & JsonEscape(cleanMsg)
+    If Len(contextPreview) > 0 Then
+        payload = payload & ",""context_preview"":" & JsonEscape(Left$(contextPreview, 500))
+    End If
+    payload = payload & "}"
+
+    Dim http As Object
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    http.setTimeouts 500, 500, 1000, 1500
+    http.Open "POST", BRIDGE_ROOT & "/diagnostics/client-error", False
+    http.setRequestHeader "Content-Type", "application/json"
+    SetBridgeTokenHeader http
+    http.send payload
+    On Error GoTo 0
+End Sub
+
+Private Function SendBridgePostJson( _
+    ByVal endpointPath As String, _
+    ByRef payload As String, _
+    ByVal showHttpErrors As Boolean, _
+    ByRef respText As String, _
+    ByRef errKind As Long, _
+    ByRef errMsg As String _
+) As Boolean
     errKind = BRIDGE_ERR_NONE
     errMsg = ""
-    Dim payload As String
-    If fontPt < 1 Or fontPt > 200 Then fontPt = 12
-    payload = "{""data"":" & JsonEscape(dataStr) & ",""from"":""" & fromFmt & """,""to"":""" & toFmt & """,""font_pt"":" & Replace(CStr(fontPt), ",", ".") & "}"
+    respText = ""
 
+    Dim targetUrl As String
+    targetUrl = BRIDGE_ROOT & endpointPath
     Dim attempt As Long
     For attempt = 1 To 2
         On Error GoTo HttpError
         If m_SnippetHttp Is Nothing Then
             Set m_SnippetHttp = CreateObject("MSXML2.ServerXMLHTTP.6.0")
         End If
-        m_SnippetHttp.setTimeouts 2000, 2000, 5000, 15000
-        m_SnippetHttp.Open "POST", BRIDGE_URL, False
+        m_SnippetHttp.setTimeouts 2000, 2000, 5000, 30000
+        m_SnippetHttp.Open "POST", targetUrl, False
         m_SnippetHttp.setRequestHeader "Content-Type", "application/json"
         SetBridgeTokenHeader m_SnippetHttp
         m_SnippetHttp.send payload
 
         If m_SnippetHttp.Status = 200 Then
-            CallBridgeEx = ExtractJsonResult(m_SnippetHttp.responseText)
+            respText = m_SnippetHttp.responseText
+            SendBridgePostJson = True
         Else
             errKind = BRIDGE_ERR_HTTP
             errMsg = "Bridge Server returned HTTP " & m_SnippetHttp.Status & ": " & m_SnippetHttp.responseText
             If showHttpErrors Then
                 MsgBox errMsg, vbExclamation, "EqnTide Bridge"
             End If
-            CallBridgeEx = ""
         End If
         Exit Function
 
@@ -1150,13 +1642,169 @@ RetryNext:
     Next attempt
 
     errKind = BRIDGE_ERR_CONNECT
-    errMsg = "Cannot connect to Bridge Server at " & BRIDGE_URL
+    errMsg = "Cannot connect to Bridge Server at " & targetUrl
     MsgBox errMsg & vbCrLf & _
            "Please ensure eqntide-desktop.exe (or start-server.bat) is running!", vbCritical, "EqnTide"
-    CallBridgeEx = ""
 End Function
 
-Private Function JsonEscape(ByVal s As String) As String
+Private Function CallAnalyzeLatex( _
+    ByRef text As String, _
+    ByVal mode As String, _
+    ByVal caretUtf16 As Long, _
+    ByRef matches() As LatexMatchSpan, _
+    ByRef matchCount As Long, _
+    ByRef enclosingIndex As Long, _
+    ByRef isBareLatex As Boolean, _
+    ByRef errKind As Long, _
+    ByRef errMsg As String _
+) As Boolean
+    matchCount = 0
+    enclosingIndex = -1
+    isBareLatex = False
+
+    Dim payload As String
+    payload = "{""text"":" & JsonEscape(text) & ",""mode"":" & JsonEscape(mode)
+    If caretUtf16 >= 0 Then
+        payload = payload & ",""caret_utf16"":" & CStr(caretUtf16)
+    End If
+    payload = payload & ",""max_match_len"":2000}"
+
+    Dim respText As String
+    If Not SendBridgePostJson("/analyze/latex", payload, False, respText, errKind, errMsg) Then
+        Exit Function
+    End If
+    If Not ParseAnalyzeLatexResponse(respText, matches, matchCount, enclosingIndex, isBareLatex) Then
+        errKind = BRIDGE_ERR_HTTP
+        errMsg = "Invalid JSON response from /analyze/latex"
+        Exit Function
+    End If
+    CallAnalyzeLatex = True
+End Function
+
+Private Function BuildBatchItemJson( _
+    ByRef itemId As String, _
+    ByRef dataStr As String, _
+    ByRef fromFmt As String, _
+    ByRef toFmt As String, _
+    ByVal fontPt As Single _
+) As String
+    If fontPt < 1 Or fontPt > 200 Then fontPt = 12
+    Dim itemHead As String, itemTail As String
+    itemHead = "{""id"":" & JsonEscape(itemId) & ",""data"":"
+    itemTail = ",""from"":" & JsonEscape(fromFmt) & _
+               ",""to"":" & JsonEscape(toFmt) & _
+               ",""font_pt"":" & FormatSingleInvariant(fontPt) & "}"
+    BuildBatchItemJson = itemHead & JsonEscapeForFormat(dataStr, fromFmt) & itemTail
+End Function
+
+Private Function CallBridgeSnippets( _
+    ByVal actionId As String, _
+    ByVal operation As String, _
+    ByRef chunkItems() As String, _
+    ByVal chunkCount As Long, _
+    ByRef results() As BatchSnippetResultItem, _
+    ByRef resultCount As Long, _
+    ByRef errKind As Long, _
+    ByRef errMsg As String _
+) As Boolean
+    resultCount = 0
+    If chunkCount <= 0 Then Exit Function
+
+    Dim sendItems() As String
+    ReDim sendItems(0 To chunkCount - 1)
+    Dim idx As Long
+    For idx = 0 To chunkCount - 1
+        sendItems(idx) = chunkItems(idx)
+        chunkItems(idx) = ""
+    Next idx
+
+    Dim payload As String
+    payload = "{""action_id"":" & JsonEscape(actionId) & _
+              ",""source_app"":" & JsonEscape(SOURCE_APP) & _
+              ",""operation"":" & JsonEscape(operation) & _
+              ",""items"":[" & Join(sendItems, ",") & "]}"
+
+    Dim respText As String
+    If Not SendBridgePostJson("/convert/snippets", payload, False, respText, errKind, errMsg) Then
+        Exit Function
+    End If
+    If Not ParseBatchConvertResponse(respText, results, resultCount) Then
+        errKind = BRIDGE_ERR_HTTP
+        errMsg = "Invalid JSON response from /convert/snippets"
+        Exit Function
+    End If
+    CallBridgeSnippets = True
+End Function
+
+Private Function CallConvertFlatOpcBatch( _
+    ByVal actionId As String, _
+    ByRef flatOpc As String, _
+    ByVal targetKind As String, _
+    ByVal expectedCount As Long, _
+    ByRef outStatus As String, _
+    ByRef items() As FlatOpcBatchItem, _
+    ByRef itemCount As Long, _
+    ByRef errKind As Long, _
+    ByRef errMsg As String _
+) As Boolean
+    outStatus = ""
+    itemCount = 0
+
+    Dim payload As String
+    payload = "{""flat_opc"":" & JsonEscapeXml(flatOpc) & _
+              ",""target_kind"":" & JsonEscape(targetKind) & _
+              ",""expected_count"":" & CStr(expectedCount) & _
+              ",""action_id"":" & JsonEscape(actionId) & _
+              ",""source_app"":" & JsonEscape(SOURCE_APP) & _
+              ",""operation"":""toggle_tex""}"
+
+    Dim respText As String
+    If Not SendBridgePostJson("/convert/flat-opc-batch", payload, False, respText, errKind, errMsg) Then
+        Exit Function
+    End If
+    payload = ""
+    If Not ParseFlatOpcBatchResponse(respText, outStatus, items, itemCount) Then
+        errKind = BRIDGE_ERR_HTTP
+        errMsg = "Invalid JSON response from /convert/flat-opc-batch"
+        Exit Function
+    End If
+    CallConvertFlatOpcBatch = True
+End Function
+
+Private Function CallBridge(ByRef dataStr As String, ByVal fromFmt As String, ByVal toFmt As String, Optional ByVal fontPt As Single = 12) As String
+    Dim errKind As Long, errMsg As String
+    CallBridge = CallBridgeEx(dataStr, fromFmt, toFmt, True, errKind, errMsg, fontPt)
+End Function
+
+Private Function CallBridgeEx( _
+    ByRef dataStr As String, _
+    ByVal fromFmt As String, _
+    ByVal toFmt As String, _
+    ByVal showHttpErrors As Boolean, _
+    ByRef errKind As Long, _
+    ByRef errMsg As String, _
+    Optional ByVal fontPt As Single = 12, _
+    Optional ByVal actionId As String = "", _
+    Optional ByVal operation As String = "" _
+) As String
+    If fontPt < 1 Or fontPt > 200 Then fontPt = 12
+    Dim payload As String
+    payload = "{""data"":" & JsonEscapeForFormat(dataStr, fromFmt) & _
+              ",""from"":" & JsonEscape(fromFmt) & _
+              ",""to"":" & JsonEscape(toFmt) & _
+              ",""font_pt"":" & FormatSingleInvariant(fontPt) & _
+              ",""source_app"":" & JsonEscape(SOURCE_APP)
+    If Len(actionId) > 0 Then payload = payload & ",""action_id"":" & JsonEscape(actionId)
+    If Len(operation) > 0 Then payload = payload & ",""operation"":" & JsonEscape(operation)
+    payload = payload & "}"
+
+    Dim respText As String
+    If SendBridgePostJson("/convert/snippet", payload, showHttpErrors, respText, errKind, errMsg) Then
+        CallBridgeEx = ExtractJsonResult(respText)
+    End If
+End Function
+
+Private Function JsonEscape(ByRef s As String) As String
     If Len(s) = 0 Then
         JsonEscape = """"""
         Exit Function
@@ -1170,45 +1818,85 @@ Private Function JsonEscape(ByVal s As String) As String
     If InStr(1, out, vbTab, vbBinaryCompare) > 0 Then out = Replace$(out, vbTab, "\t", 1, -1, vbBinaryCompare)
     If InStr(1, out, ChrW$(8), vbBinaryCompare) > 0 Then out = Replace$(out, ChrW$(8), "\b", 1, -1, vbBinaryCompare)
     If InStr(1, out, ChrW$(12), vbBinaryCompare) > 0 Then out = Replace$(out, ChrW$(12), "\f", 1, -1, vbBinaryCompare)
-    Dim c As Long
-    For c = 0 To 31
-        If c <> 8 And c <> 9 And c <> 10 And c <> 12 And c <> 13 Then
-            If InStr(1, out, ChrW$(c), vbBinaryCompare) > 0 Then
-                out = Replace$(out, ChrW$(c), "\u" & Right$("0000" & Hex$(c), 4), 1, -1, vbBinaryCompare)
+    ' One linear scan decides whether any remaining control character needs \u escaping.
+    If InStr(1, out, ChrW$(0), vbBinaryCompare) > 0 Or out Like "*[" & ChrW$(1) & "-" & ChrW$(31) & "]*" Then
+        Dim c As Long
+        For c = 0 To 31
+            If c <> 8 And c <> 9 And c <> 10 And c <> 12 And c <> 13 Then
+                If InStr(1, out, ChrW$(c), vbBinaryCompare) > 0 Then
+                    out = Replace$(out, ChrW$(c), "\u" & Right$("0000" & Hex$(c), 4), 1, -1, vbBinaryCompare)
+                End If
             End If
-        End If
-    Next c
+        Next c
+    End If
     JsonEscape = """" & out & """"
 End Function
 
-Private Function ExtractJsonResult(ByVal json As String) As String
-    ExtractJsonResult = ExtractJsonField(json, "result")
+' Fast escape for WordOpenXML-style payloads, which never contain control characters
+' other than CR, LF and TAB.
+Private Function JsonEscapeXml(ByRef s As String) As String
+    If Len(s) = 0 Then
+        JsonEscapeXml = """"""
+        Exit Function
+    End If
+    Dim out As String
+    out = s
+    If InStr(1, out, "\", vbBinaryCompare) > 0 Then out = Replace$(out, "\", "\\", 1, -1, vbBinaryCompare)
+    If InStr(1, out, """", vbBinaryCompare) > 0 Then out = Replace$(out, """", "\""", 1, -1, vbBinaryCompare)
+    If InStr(1, out, vbCr, vbBinaryCompare) > 0 Then out = Replace$(out, vbCr, "\r", 1, -1, vbBinaryCompare)
+    If InStr(1, out, vbLf, vbBinaryCompare) > 0 Then out = Replace$(out, vbLf, "\n", 1, -1, vbBinaryCompare)
+    If InStr(1, out, vbTab, vbBinaryCompare) > 0 Then out = Replace$(out, vbTab, "\t", 1, -1, vbBinaryCompare)
+    JsonEscapeXml = """" & out & """"
 End Function
 
-Private Function ExtractJsonField(ByVal json As String, ByVal field As String) As String
-    Dim pos As Long, i As Long, ch As String
-    pos = InStr(1, json, """" & field & """", vbBinaryCompare)
-    If pos = 0 Then Exit Function
-    pos = InStr(pos + Len(field) + 2, json, ":", vbBinaryCompare)
-    If pos = 0 Then Exit Function
-    pos = pos + 1
-    Do While pos <= Len(json)
+' Picks the XML fast path for flat_opc payloads and the general escaper otherwise.
+Private Function JsonEscapeForFormat(ByRef dataStr As String, ByRef fmt As String) As String
+    If fmt = "flat_opc" Then
+        JsonEscapeForFormat = JsonEscapeXml(dataStr)
+    Else
+        JsonEscapeForFormat = JsonEscape(dataStr)
+    End If
+End Function
+
+Private Function ExtractJsonResult(ByRef json As String) As String
+    ExtractJsonResult = ExtractJsonField(json, "result")
+End Function
+Private Sub JsonSkipWs(ByRef json As String, ByRef pos As Long)
+    Dim nLen As Long, ch As String
+    nLen = Len(json)
+    Do While pos <= nLen
         ch = Mid$(json, pos, 1)
         If ch <> " " And ch <> vbTab And ch <> vbCr And ch <> vbLf Then Exit Do
         pos = pos + 1
     Loop
-    If pos > Len(json) Then Exit Function
-    If Mid$(json, pos, 1) Like "#" Then
-        i = pos
-        Do While i <= Len(json)
-            If Not (Mid$(json, i, 1) Like "#") Then Exit Do
-            i = i + 1
-        Loop
-        ExtractJsonField = Mid$(json, pos, i - pos)
-        Exit Function
-    End If
+End Sub
+
+Private Function TryParseHex4(ByVal hexText As String, ByRef outCode As Long) As Boolean
+    If Len(hexText) <> 4 Then Exit Function
+    Dim idx As Long, ch As String, digit As Long, acc As Long
+    acc = 0
+    For idx = 1 To 4
+        ch = Mid$(hexText, idx, 1)
+        Select Case ch
+            Case "0" To "9": digit = Asc(ch) - 48
+            Case "A" To "F": digit = Asc(ch) - 55
+            Case "a" To "f": digit = Asc(ch) - 87
+            Case Else: Exit Function
+        End Select
+        acc = acc * 16 + digit
+    Next idx
+    outCode = acc
+    TryParseHex4 = True
+End Function
+
+Private Function JsonParseString(ByRef json As String, ByRef pos As Long, ByRef outStr As String) As Boolean
+    outStr = ""
+    Dim nLen As Long
+    nLen = Len(json)
+    If pos > nLen Then Exit Function
     If Mid$(json, pos, 1) <> """" Then Exit Function
 
+    Dim i As Long
     i = pos + 1
     Dim chunks() As String
     Dim cap As Long, cnt As Long
@@ -1216,26 +1904,28 @@ Private Function ExtractJsonField(ByVal json As String, ByVal field As String) A
     cnt = 0
     ReDim chunks(0 To cap - 1)
 
-    Dim nextQuote As Long, nextSlash As Long, escChar As String, decoded As String
-    Do While i <= Len(json)
+    Dim nextQuote As Long, nextSlash As Long, escChar As String, decoded As String, hexCode As Long
+    Do While i <= nLen
         nextQuote = InStr(i, json, """", vbBinaryCompare)
         If nextQuote = 0 Then Exit Function
         nextSlash = InStr(i, json, "\", vbBinaryCompare)
         If nextSlash = 0 Or nextQuote < nextSlash Then
             If cnt = 0 Then
-                ExtractJsonField = Mid$(json, i, nextQuote - i)
-                Exit Function
-            End If
-            If nextQuote > i Then
-                If cnt >= cap Then
-                    cap = cap * 2
-                    ReDim Preserve chunks(0 To cap - 1)
+                outStr = Mid$(json, i, nextQuote - i)
+            Else
+                If nextQuote > i Then
+                    If cnt >= cap Then
+                        cap = cap * 2
+                        ReDim Preserve chunks(0 To cap - 1)
+                    End If
+                    chunks(cnt) = Mid$(json, i, nextQuote - i)
+                    cnt = cnt + 1
                 End If
-                chunks(cnt) = Mid$(json, i, nextQuote - i)
-                cnt = cnt + 1
+                ReDim Preserve chunks(0 To cnt - 1)
+                outStr = Join(chunks, "")
             End If
-            ReDim Preserve chunks(0 To cnt - 1)
-            ExtractJsonField = Join(chunks, "")
+            pos = nextQuote + 1
+            JsonParseString = True
             Exit Function
         End If
 
@@ -1248,17 +1938,21 @@ Private Function ExtractJsonField(ByVal json As String, ByVal field As String) A
             cnt = cnt + 1
         End If
 
-        If nextSlash + 1 > Len(json) Then Exit Function
+        If nextSlash + 1 > nLen Then Exit Function
         escChar = Mid$(json, nextSlash + 1, 1)
         Select Case escChar
+            Case """": decoded = """": i = nextSlash + 2
+            Case "\": decoded = "\": i = nextSlash + 2
+            Case "/": decoded = "/": i = nextSlash + 2
             Case "n": decoded = vbLf: i = nextSlash + 2
             Case "r": decoded = vbCr: i = nextSlash + 2
             Case "t": decoded = vbTab: i = nextSlash + 2
             Case "b": decoded = ChrW$(8): i = nextSlash + 2
             Case "f": decoded = ChrW$(12): i = nextSlash + 2
             Case "u"
-                If nextSlash + 5 > Len(json) Then Exit Function
-                decoded = ChrW$(CLng("&H" & Mid$(json, nextSlash + 2, 4)))
+                If nextSlash + 5 > nLen Then Exit Function
+                If Not TryParseHex4(Mid$(json, nextSlash + 2, 4), hexCode) Then Exit Function
+                decoded = ChrW$(hexCode)
                 i = nextSlash + 6
             Case Else
                 decoded = escChar
@@ -1270,5 +1964,404 @@ Private Function ExtractJsonField(ByVal json As String, ByVal field As String) A
         End If
         chunks(cnt) = decoded
         cnt = cnt + 1
+    Loop
+End Function
+
+Private Function JsonSkipString(ByRef json As String, ByRef pos As Long) As Boolean
+    Dim nLen As Long
+    nLen = Len(json)
+    If pos > nLen Then Exit Function
+    If Mid$(json, pos, 1) <> """" Then Exit Function
+    Dim i As Long, nextQuote As Long, nextSlash As Long
+    i = pos + 1
+    Do While i <= nLen
+        nextQuote = InStr(i, json, """", vbBinaryCompare)
+        If nextQuote = 0 Then Exit Function
+        nextSlash = InStr(i, json, "\", vbBinaryCompare)
+        If nextSlash = 0 Or nextQuote < nextSlash Then
+            pos = nextQuote + 1
+            JsonSkipString = True
+            Exit Function
+        End If
+        If nextSlash + 1 > nLen Then Exit Function
+        i = nextSlash + 2
+    Loop
+End Function
+
+Private Function JsonSkipValue(ByRef json As String, ByRef pos As Long) As Boolean
+    JsonSkipWs json, pos
+    Dim nLen As Long
+    nLen = Len(json)
+    If pos > nLen Then Exit Function
+
+    Dim ch As String
+    ch = Mid$(json, pos, 1)
+    If ch = """" Then
+        JsonSkipValue = JsonSkipString(json, pos)
+        Exit Function
+    End If
+    If ch = "{" Or ch = "[" Then
+        Dim depth As Long
+        depth = 1
+        pos = pos + 1
+        Do While pos <= nLen And depth > 0
+            ch = Mid$(json, pos, 1)
+            If ch = """" Then
+                If Not JsonSkipString(json, pos) Then Exit Function
+            ElseIf ch = "{" Or ch = "[" Then
+                depth = depth + 1
+                pos = pos + 1
+            ElseIf ch = "}" Or ch = "]" Then
+                depth = depth - 1
+                pos = pos + 1
+            Else
+                pos = pos + 1
+            End If
+        Loop
+        JsonSkipValue = (depth = 0)
+        Exit Function
+    End If
+
+    Dim startPos As Long
+    startPos = pos
+    Do While pos <= nLen
+        ch = Mid$(json, pos, 1)
+        If ch = " " Or ch = vbTab Or ch = vbCr Or ch = vbLf Or ch = "," Or ch = "}" Or ch = "]" Then Exit Do
+        pos = pos + 1
+    Loop
+    JsonSkipValue = (pos > startPos)
+End Function
+
+Private Function JsonReadPrimitive(ByRef json As String, ByRef pos As Long, ByRef outVal As String, ByRef outKind As Long) As Boolean
+    outVal = ""
+    outKind = JSON_NONE
+    Dim nLen As Long, startPos As Long, ch As String
+    nLen = Len(json)
+    startPos = pos
+    Do While pos <= nLen
+        ch = Mid$(json, pos, 1)
+        If ch = " " Or ch = vbTab Or ch = vbCr Or ch = vbLf Or ch = "," Or ch = "}" Or ch = "]" Then Exit Do
+        pos = pos + 1
+    Loop
+    If pos <= startPos Then Exit Function
+
+    Dim token As String
+    token = Mid$(json, startPos, pos - startPos)
+    If token = "null" Then
+        outKind = JSON_NULL
+        outVal = ""
+    ElseIf token = "true" Or token = "false" Then
+        outKind = JSON_BOOL
+        outVal = token
+    Else
+        outKind = JSON_NUMBER
+        outVal = token
+    End If
+    JsonReadPrimitive = True
+End Function
+
+' Reads the next "key": prefix of an object and leaves pos at the start of the value.
+' Returns False at the closing brace (consumed) or on malformed input.
+Private Function JsonNextKey(ByRef json As String, ByRef pos As Long, ByRef outKey As String) As Boolean
+    outKey = ""
+    JsonSkipWs json, pos
+    Dim nLen As Long
+    nLen = Len(json)
+    If pos > nLen Then Exit Function
+
+    Dim ch As String
+    ch = Mid$(json, pos, 1)
+    If ch = "}" Then
+        pos = pos + 1
+        Exit Function
+    End If
+    If ch = "," Then
+        pos = pos + 1
+        JsonSkipWs json, pos
+    End If
+    If pos > nLen Then Exit Function
+    If Mid$(json, pos, 1) <> """" Then Exit Function
+    If Not JsonParseString(json, pos, outKey) Then Exit Function
+
+    JsonSkipWs json, pos
+    If pos > nLen Then Exit Function
+    If Mid$(json, pos, 1) <> ":" Then Exit Function
+    pos = pos + 1
+    JsonSkipWs json, pos
+    If pos > nLen Then Exit Function
+    JsonNextKey = True
+End Function
+
+' Reads a scalar value, or skips an object/array value without decoding it.
+Private Function JsonReadValue(ByRef json As String, ByRef pos As Long, ByRef outVal As String, ByRef outKind As Long) As Boolean
+    outVal = ""
+    outKind = JSON_NONE
+    If pos > Len(json) Then Exit Function
+
+    Dim ch As String
+    ch = Mid$(json, pos, 1)
+    If ch = """" Then
+        outKind = JSON_STRING
+        JsonReadValue = JsonParseString(json, pos, outVal)
+    ElseIf ch = "{" Then
+        outKind = JSON_OBJECT
+        JsonReadValue = JsonSkipValue(json, pos)
+    ElseIf ch = "[" Then
+        outKind = JSON_ARRAY
+        JsonReadValue = JsonSkipValue(json, pos)
+    Else
+        JsonReadValue = JsonReadPrimitive(json, pos, outVal, outKind)
+    End If
+End Function
+
+Private Function JsonNextMember( _
+    ByRef json As String, _
+    ByRef pos As Long, _
+    ByRef outKey As String, _
+    ByRef outVal As String, _
+    ByRef outKind As Long, _
+    ByRef outValPos As Long _
+) As Boolean
+    outVal = ""
+    outKind = JSON_NONE
+    outValPos = 0
+    If Not JsonNextKey(json, pos, outKey) Then Exit Function
+    outValPos = pos
+    JsonNextMember = JsonReadValue(json, pos, outVal, outKind)
+End Function
+
+' Advances to the next object element of an array whose "[" was already consumed.
+' Leaves pos on the element's "{". Sets arrayEnded when the closing "]" was consumed.
+Private Function JsonNextObjectElement(ByRef json As String, ByRef pos As Long, ByRef arrayEnded As Boolean) As Boolean
+    arrayEnded = False
+    Dim nLen As Long, ch As String
+    nLen = Len(json)
+    Do
+        JsonSkipWs json, pos
+        If pos > nLen Then Exit Function
+        ch = Mid$(json, pos, 1)
+        If ch = "]" Then
+            pos = pos + 1
+            arrayEnded = True
+            Exit Function
+        End If
+        If ch = "," Then
+            pos = pos + 1
+            JsonSkipWs json, pos
+            If pos > nLen Then Exit Function
+            ch = Mid$(json, pos, 1)
+        End If
+        If ch = "{" Then
+            JsonNextObjectElement = True
+            Exit Function
+        End If
+        If ch = "]" Then
+            pos = pos + 1
+            arrayEnded = True
+            Exit Function
+        End If
+        If Not JsonSkipValue(json, pos) Then Exit Function
+    Loop
+End Function
+
+' Single forward pass: array elements are parsed in place and never pre-skipped.
+Private Function ParseAnalyzeLatexResponse( _
+    ByRef json As String, _
+    ByRef matches() As LatexMatchSpan, _
+    ByRef matchCount As Long, _
+    ByRef enclosingIndex As Long, _
+    ByRef isBareLatex As Boolean _
+) As Boolean
+    matchCount = 0
+    enclosingIndex = -1
+    isBareLatex = False
+
+    Dim pos As Long, nLen As Long
+    nLen = Len(json)
+    pos = 1
+    JsonSkipWs json, pos
+    If pos > nLen Then Exit Function
+    If Mid$(json, pos, 1) <> "{" Then Exit Function
+    pos = pos + 1
+
+    Dim hasMatches As Boolean, key As String, valText As String, valKind As Long
+    Dim arrayEnded As Boolean, cap As Long
+    Dim mKey As String, mVal As String, mKind As Long, mValPos As Long
+    Do While JsonNextKey(json, pos, key)
+        If key = "matches" And pos <= nLen And Mid$(json, pos, 1) = "[" Then
+            hasMatches = True
+            pos = pos + 1
+            cap = 16
+            ReDim matches(0 To cap - 1)
+            Do While JsonNextObjectElement(json, pos, arrayEnded)
+                If matchCount >= cap Then
+                    cap = cap * 2
+                    ReDim Preserve matches(0 To cap - 1)
+                End If
+                pos = pos + 1
+                Do While JsonNextMember(json, pos, mKey, mVal, mKind, mValPos)
+                    Select Case mKey
+                        Case "utf16_start": If mKind = JSON_NUMBER Then matches(matchCount).Utf16Start = CLng(mVal)
+                        Case "utf16_end": If mKind = JSON_NUMBER Then matches(matchCount).Utf16End = CLng(mVal)
+                        Case "raw": If mKind = JSON_STRING Then matches(matchCount).RawText = mVal
+                        Case "latex": If mKind = JSON_STRING Then matches(matchCount).LatexText = mVal
+                        Case "delimiter": If mKind = JSON_STRING Then matches(matchCount).Delimiter = mVal
+                    End Select
+                Loop
+                matchCount = matchCount + 1
+            Loop
+            If Not arrayEnded Then Exit Function
+        ElseIf JsonReadValue(json, pos, valText, valKind) Then
+            If key = "enclosing_index" And valKind = JSON_NUMBER Then
+                enclosingIndex = CLng(valText)
+            ElseIf key = "is_bare_latex" And valKind = JSON_BOOL Then
+                isBareLatex = (valText = "true")
+            End If
+        Else
+            Exit Function
+        End If
+    Loop
+    If hasMatches And pos > 1 And pos <= nLen + 1 Then
+        If Mid$(json, pos - 1, 1) = "}" Then ParseAnalyzeLatexResponse = True
+    End If
+End Function
+
+' Single forward pass: result objects are parsed in place and never pre-skipped.
+Private Function ParseBatchConvertResponse( _
+    ByRef json As String, _
+    ByRef results() As BatchSnippetResultItem, _
+    ByRef resultCount As Long _
+) As Boolean
+    resultCount = 0
+    Dim pos As Long, nLen As Long
+    nLen = Len(json)
+    pos = 1
+    JsonSkipWs json, pos
+    If pos > nLen Then Exit Function
+    If Mid$(json, pos, 1) <> "{" Then Exit Function
+    pos = pos + 1
+
+    Dim hasResults As Boolean, key As String, valText As String, valKind As Long
+    Dim arrayEnded As Boolean, cap As Long
+    Dim rKey As String, rVal As String, rKind As Long, rValPos As Long
+    Do While JsonNextKey(json, pos, key)
+        If key = "results" And pos <= nLen And Mid$(json, pos, 1) = "[" Then
+            hasResults = True
+            pos = pos + 1
+            cap = 16
+            ReDim results(0 To cap - 1)
+            Do While JsonNextObjectElement(json, pos, arrayEnded)
+                If resultCount >= cap Then
+                    cap = cap * 2
+                    ReDim Preserve results(0 To cap - 1)
+                End If
+                pos = pos + 1
+                Do While JsonNextMember(json, pos, rKey, rVal, rKind, rValPos)
+                    Select Case rKey
+                        Case "id": If rKind = JSON_STRING Then results(resultCount).ItemId = rVal
+                        Case "ok": If rKind = JSON_BOOL Then results(resultCount).Ok = (rVal = "true")
+                        Case "status": If rKind = JSON_NUMBER Then results(resultCount).StatusCode = CLng(rVal)
+                        Case "result": If rKind = JSON_STRING Then results(resultCount).ResultText = rVal
+                        Case "target_mode": If rKind = JSON_STRING Then results(resultCount).TargetMode = rVal
+                        Case "emf_path": If rKind = JSON_STRING Then results(resultCount).EmfPath = rVal
+                        Case "png_path": If rKind = JSON_STRING Then results(resultCount).PngPath = rVal
+                        Case "pptx_path": If rKind = JSON_STRING Then results(resultCount).PptxPath = rVal
+                        Case "omml": If rKind = JSON_STRING Then results(resultCount).Omml = rVal
+                        Case "mathml": If rKind = JSON_STRING Then results(resultCount).Mathml = rVal
+                        Case "latex": If rKind = JSON_STRING Then results(resultCount).Latex = rVal
+                        Case "width_pt": If rKind = JSON_NUMBER Then results(resultCount).WidthPt = ParseSingleInvariant(rVal, 0)
+                        Case "height_pt": If rKind = JSON_NUMBER Then results(resultCount).HeightPt = ParseSingleInvariant(rVal, 0)
+                        Case "depth_pt": If rKind = JSON_NUMBER Then results(resultCount).DepthPt = ParseSingleInvariant(rVal, 0)
+                        Case "error": If rKind = JSON_STRING Then results(resultCount).ErrorText = rVal
+                    End Select
+                Loop
+                resultCount = resultCount + 1
+            Loop
+            If Not arrayEnded Then Exit Function
+        ElseIf Not JsonReadValue(json, pos, valText, valKind) Then
+            Exit Function
+        End If
+    Loop
+    If hasResults And pos > 1 And pos <= nLen + 1 Then
+        If Mid$(json, pos - 1, 1) = "}" Then ParseBatchConvertResponse = True
+    End If
+End Function
+
+' Single forward pass: flat-opc batch items are parsed in place and never pre-skipped.
+Private Function ParseFlatOpcBatchResponse( _
+    ByRef json As String, _
+    ByRef outStatus As String, _
+    ByRef items() As FlatOpcBatchItem, _
+    ByRef itemCount As Long _
+) As Boolean
+    outStatus = ""
+    itemCount = 0
+
+    Dim pos As Long, nLen As Long
+    nLen = Len(json)
+    pos = 1
+    JsonSkipWs json, pos
+    If pos > nLen Then Exit Function
+    If Mid$(json, pos, 1) <> "{" Then Exit Function
+    pos = pos + 1
+
+    Dim hasStatus As Boolean, hasItems As Boolean
+    Dim key As String, valText As String, valKind As Long
+    Dim arrayEnded As Boolean, cap As Long
+    Dim rKey As String, rVal As String, rKind As Long, rValPos As Long
+    Do While JsonNextKey(json, pos, key)
+        If key = "items" And pos <= nLen And Mid$(json, pos, 1) = "[" Then
+            hasItems = True
+            pos = pos + 1
+            cap = 16
+            ReDim items(0 To cap - 1)
+            Do While JsonNextObjectElement(json, pos, arrayEnded)
+                If itemCount >= cap Then
+                    cap = cap * 2
+                    ReDim Preserve items(0 To cap - 1)
+                End If
+                pos = pos + 1
+                Do While JsonNextMember(json, pos, rKey, rVal, rKind, rValPos)
+                    Select Case rKey
+                        Case "is_equation": If rKind = JSON_BOOL Then items(itemCount).IsEquation = (rVal = "true")
+                        Case "ok": If rKind = JSON_BOOL Then items(itemCount).Ok = (rVal = "true")
+                        Case "latex": If rKind = JSON_STRING Then items(itemCount).LatexText = rVal
+                        Case "error": If rKind = JSON_STRING Then items(itemCount).ErrorText = rVal
+                    End Select
+                Loop
+                itemCount = itemCount + 1
+            Loop
+            If Not arrayEnded Then Exit Function
+        ElseIf JsonReadValue(json, pos, valText, valKind) Then
+            If key = "status" And valKind = JSON_STRING Then
+                outStatus = valText
+                hasStatus = True
+            End If
+        Else
+            Exit Function
+        End If
+    Loop
+    If hasStatus And hasItems And pos > 1 And pos <= nLen + 1 Then
+        If Mid$(json, pos - 1, 1) = "}" Then ParseFlatOpcBatchResponse = True
+    End If
+End Function
+
+Private Function ExtractJsonField(ByRef json As String, ByVal field As String) As String
+    Dim pos As Long
+    pos = 1
+    JsonSkipWs json, pos
+    If pos > Len(json) Then Exit Function
+    If Mid$(json, pos, 1) <> "{" Then Exit Function
+    pos = pos + 1
+
+    Dim key As String, valText As String, valKind As Long
+    Do While JsonNextKey(json, pos, key)
+        If Not JsonReadValue(json, pos, valText, valKind) Then Exit Function
+        If key = field Then
+            If valKind = JSON_STRING Or valKind = JSON_NUMBER Or valKind = JSON_BOOL Then
+                ExtractJsonField = valText
+            End If
+            Exit Function
+        End If
     Loop
 End Function

@@ -59,11 +59,16 @@ class WordRibbon(unittest.TestCase):
 
     def test_packaged_word_output_policy_uses_dual_mathtype_package(self):
         source = self.modules['EqnTideMacros']
-        self.assertIn('CallBridgeEx(rawLatex, "latex", "flat_opc_mathtype", False, errKind, lastHttpErr, EquationFontSize(subRng))', source)
-        self.assertIn('CallBridge(cleanLatex, "latex", "flat_opc_mathtype", EquationFontSize(sel.Range))', source)
+        self.assertIn('BuildBatchItemJson(CStr(i), matches(i).LatexText, "latex", "flat_opc_mathtype", matchFonts(i))', source)
+        self.assertIn('CallBridgeEx(cleanLatex, "latex", "flat_opc_mathtype", False, errKind, lastHttpErr, EquationFontSize(sel.Range), actionId, "toggle_tex")', source)
         self.assertNotIn('"flat_opc_omml"', source)
         self.assertIn('""target_mode"":""mathtype""', source)
-        self.assertIn('CallBridgeEx(CompactFlatOpc(shapeXml), "flat_opc", "latex"', source)
+        self.assertIn('BuildBatchItemJson(CStr(i), CompactFlatOpc(shapeXml), "flat_opc", "latex"', source)
+        self.assertIn('"/analyze/latex"', source)
+        self.assertIn('"/convert/snippets"', source)
+        self.assertIn('"/convert/flat-opc-batch"', source)
+        self.assertIn('"/diagnostics/client-error"', source)
+        self.assertNotIn('VBScript.RegExp', source)
 
     def test_upgrade_releases_word_file_before_bridge_and_reopens_on_error(self):
         macro = self.modules['EqnTideMacros'].split('Public Sub UpgradeMathTypeMacro()', 1)[1].split('End Sub', 1)[0]
@@ -83,7 +88,9 @@ class WordRibbon(unittest.TestCase):
         self.assertIn('Private Function IsEquationShape(', source)
         self.assertIn('Private Function CompactFlatOpc(', source)
         toggle = source.split('Public Sub ToggleLatexMacro()', 1)[1].split('End Sub', 1)[0]
-        self.assertIn('om.Remove', toggle)
+        omath_flush = source.split('Private Sub FlushWordOMathBatch(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('FlushWordOMathBatch', toggle)
+        self.assertIn('.Remove', omath_flush)
         self.assertIn('ResolveMatchRange(', toggle)
         self.assertIn('IsEquationShape(shape, shapeXml)', toggle)
         self.assertIn('For Each shape In shapesCol', toggle)
@@ -93,15 +100,49 @@ class WordRibbon(unittest.TestCase):
         self.assertEqual(toggle.count('shapeRange.WordOpenXML'), 1)
         self.assertIn('Application.Options.Pagination = False', toggle)
         self.assertIn('Application.UndoRecord.StartCustomRecord', toggle)
+        self.assertIn('Private Const MAX_SNIPPET_CHUNK_ITEMS As Long = 64', source)
+        self.assertIn('Private Const MAX_SNIPPET_CHUNK_BYTES As Long = 4194304', source)
+        self.assertIn('Private Type FlatOpcBatchItem', source)
+        self.assertIn('Private Function CallConvertFlatOpcBatch(', source)
+        self.assertIn('Private Function ParseFlatOpcBatchResponse(', source)
+        self.assertIn('CallConvertFlatOpcBatch(', toggle)
+        self.assertIn('"omaths"', toggle)
+        self.assertIn('"inline_shapes"', toggle)
+        self.assertIn('omBatchRange.OMaths.Count = omSpanCount', toggle)
+        self.assertIn('shpBatchRange.InlineShapes.Count = shpSpanCount', toggle)
+        self.assertIn('MAX_FLAT_OPC_BATCH_BYTES', toggle)
+        self.assertIn('QuickClassifyShape(allShapes(', toggle)
 
     def test_json_helpers_avoid_quadratic_char_concatenation(self):
         source = self.modules['EqnTideMacros']
         escape_fn = source.split('Private Function JsonEscape(', 1)[1].split('End Function', 1)[0]
-        extract_fn = source.split('Private Function ExtractJsonField(', 1)[1].split('End Function', 1)[0]
+        parse_str_fn = source.split('Private Function JsonParseString(', 1)[1].split('End Function', 1)[0]
         self.assertIn('Replace$(', escape_fn)
         self.assertNotIn('out = out & ch', escape_fn)
-        self.assertIn('Join(chunks, "")', extract_fn)
-        self.assertNotIn('value = value & ch', extract_fn)
+        self.assertIn('Join(chunks, "")', parse_str_fn)
+        self.assertNotIn('value = value & ch', parse_str_fn)
+
+    def test_json_parsers_are_byref_single_pass_and_skip_analyze_without_delimiters(self):
+        source = self.modules['EqnTideMacros']
+        self.assertNotIn('ByVal json As String', source)
+        self.assertNotIn('ByVal payload As String', source)
+        self.assertIn('ByRef payload As String', source)
+        self.assertIn('Private Function JsonEscapeXml(ByRef s As String)', source)
+        self.assertIn('Private Function JsonEscape(ByRef s As String)', source)
+        self.assertIn('Private Function CompactFlatOpc(ByRef xml As String)', source)
+        self.assertIn('Private Function HasDelimitedLatexCue(ByRef text As String) As Boolean', source)
+        for name in ('ParseAnalyzeLatexResponse', 'ParseBatchConvertResponse', 'ParseFlatOpcBatchResponse'):
+            parser = source.split(f'Private Function {name}(', 1)[1].split('End Function', 1)[0]
+            self.assertNotIn('JsonSkipValue', parser)
+            self.assertIn('JsonNextObjectElement', parser)
+        toggle = source.split('Public Sub ToggleLatexMacro()', 1)[1].split('End Sub', 1)[0]
+        guard = toggle.index('If HasDelimitedLatexCue(txt) Then')
+        self.assertLess(guard, toggle.index('CallAnalyzeLatex(txt, analyzeMode'))
+        self.assertEqual(toggle.count('subRng.SetRange matchStarts('), 0)
+        cue_fn = source.split('Private Function HasDelimitedLatexCue(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('InStr(pos + 1, text, "$", vbBinaryCompare)', cue_fn)
+        self.assertIn('"\\["', cue_fn)
+        self.assertIn('"\\("', cue_fn)
 
     def test_all_flat_opc_insertions_use_inline_break_cleanup(self):
         source = self.modules['EqnTideMacros']
@@ -109,7 +150,7 @@ class WordRibbon(unittest.TestCase):
         self.assertEqual(source.count('.InsertXML'), 1)
         self.assertIn('target.InsertXML flatOpc', source)
         self.assertIn('atCaret = (scope.Start = scope.End)', source)
-        self.assertIn('InsertFlatOpcInline subRng, flatOpc, atCaret', source)
+        self.assertIn('InsertFlatOpcInline subRng, results(idx).ResultText, moveCursorAfter', source)
         self.assertIn('InsertFlatOpcInline sel.Range.Duplicate, opc, True', source)
         self.assertIn('InsertFlatOpcInline target, flatOpc, True', source)
         self.assertIn('If actualSuffix = suffix Then', source)

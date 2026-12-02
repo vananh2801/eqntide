@@ -4,6 +4,10 @@
 
 var BRIDGE_URL = "http://127.0.0.1:17890";
 var BRIDGE_TOKEN_HEADER = "X-EqnTide-Token";
+var SOURCE_APP = "wps_slides";
+var MAX_BATCH_CHUNK_ITEMS = 32;
+var MAX_BATCH_CHUNK_BYTES = 2 * 1024 * 1024;
+var MAX_ANALYZE_CONCURRENCY = 8;
 var META_MARKER = "[eqntide-meta]";
 var EQUATION_ALT_TEXT = "EqnTide equation";
 var DEFAULT_SLIDE_FONT_PT = 18.0;
@@ -271,11 +275,47 @@ function getTargetMode(callback) {
   callback("mathtype");
 }
 
+function newActionId() {
+  var rand = Math.floor(Math.random() * 0x100000000).toString(16);
+  return SOURCE_APP + "-" + Date.now().toString(36) + "-" + rand;
+}
+
+/** Best-effort, non-blocking client error report to the Rust bridge. */
+function reportClientError(details) {
+  try {
+    details = details || {};
+    var stage = String(details.stage || "host_error").trim() || "host_error";
+    var message = String(details.message || "Unknown client error").trim() || "Unknown client error";
+    if (message.length > 2000) message = message.slice(0, 2000);
+    var payload = {
+      source_app: SOURCE_APP,
+      operation: details.operation || "unknown",
+      stage: stage,
+      message: message
+    };
+    if (details.action_id) payload.action_id = String(details.action_id);
+    if (details.session_id) payload.session_id = String(details.session_id);
+    if (details.context_preview) {
+      payload.context_preview = String(details.context_preview).slice(0, 1000);
+    }
+    ajaxPost(BRIDGE_URL + "/diagnostics/client-error", JSON.stringify(payload), function () {}, 5000);
+  } catch (_) {}
+}
+
 /** POST /convert/snippet and hand back (status, parsed json or error text). */
-function convertSnippet(data, from, to, fontPt, callback) {
+function convertSnippet(data, from, to, fontPt, callback, meta) {
+  var body = {
+    data: data,
+    from: from,
+    to: to,
+    font_pt: fontPt,
+    source_app: SOURCE_APP
+  };
+  if (meta && meta.action_id) body.action_id = meta.action_id;
+  if (meta && meta.operation) body.operation = meta.operation;
   ajaxPost(
     BRIDGE_URL + "/convert/snippet",
-    JSON.stringify({ data: data, from: from, to: to, font_pt: fontPt }),
+    JSON.stringify(body),
     function (status, responseText) {
       var json = parseJsonSafe(responseText);
       if (status === 200 && json) {
@@ -731,11 +771,27 @@ function HandleSessionResult(waitData, ctx) {
     if (!waitData.mathml && ctx.mathml) waitData.mathml = ctx.mathml;
     if (typeof waitData.font_pt !== "number" && typeof ctx.fontPt === "number") waitData.font_pt = ctx.fontPt;
     if (waitData.target_mode === "mathtype" && !waitData.emf_path && !waitData.png_path) {
-      alert("EqnTide did not return an equation picture to insert.");
+      reportClientError({
+        action_id: ctx.actionId,
+        session_id: ctx.sessionId,
+        operation: ctx.operation || "insert",
+        stage: "handle_session_result",
+        message: "EqnTide did not return an equation picture to insert.",
+        context_preview: waitData.latex
+      });
+      if (!ctx.suppressAlert) alert("EqnTide did not return an equation picture to insert.");
       return false;
     }
     if (waitData.target_mode === "omml") {
-      alert("OMML insertion is not supported in WPS Slides.");
+      reportClientError({
+        action_id: ctx.actionId,
+        session_id: ctx.sessionId,
+        operation: ctx.operation || "insert",
+        stage: "handle_session_result",
+        message: "OMML insertion is not supported in WPS Slides.",
+        context_preview: waitData.latex
+      });
+      if (!ctx.suppressAlert) alert("OMML insertion is not supported in WPS Slides.");
       cleanupTempFiles([waitData.pptx_path]);
       return false;
     }
@@ -749,85 +805,206 @@ function HandleSessionResult(waitData, ctx) {
     if (ctx.restoreSpan) {
       try { ctx.restoreSpan(); } catch (_) {}
     }
-    wpsLog("HandleSessionResult: " + error);
-    alert("Failed to insert EqnTide equation: " + (error && error.message ? error.message : error));
+    var errMsg = error && error.message ? error.message : String(error);
+    wpsLog("HandleSessionResult: " + errMsg);
+    reportClientError({
+      action_id: ctx.actionId,
+      session_id: ctx.sessionId,
+      operation: ctx.operation || "insert",
+      stage: "dom_insert",
+      message: errMsg,
+      context_preview: waitData.latex
+    });
+    if (!ctx.suppressAlert) alert("Failed to insert EqnTide equation: " + errMsg);
     return false;
   }
 }
 
 // ---------------------------------------------------------------------------
-// LaTeX scanning
+// Bridge LaTeX analysis & chunked batch conversion
 // ---------------------------------------------------------------------------
 
-function isEscapedLatexDollar(text, index) {
-  var backslashes = 0;
-  while (index > 0 && text.charAt(--index) === "\\") backslashes++;
-  return backslashes % 2 === 1;
+function normalizeLatexMatch(match, offset) {
+  var shift = typeof offset === "number" ? offset : 0;
+  var delimiter = match.delimiter || "";
+  return {
+    start: match.utf16_start + shift,
+    end: match.utf16_end + shift,
+    raw: match.raw,
+    latex: match.latex,
+    delimiter: delimiter,
+    isDisplay: delimiter === "$$" || delimiter === "\\["
+  };
 }
 
-/**
- * Find all LaTeX formulas ($...$, $$...$$, \[...\], \(...\)) within text.
- * Skips escaped \$ and implausible spans (> 2000 chars or blank-line spans).
- */
-function findAllLatexMatches(text) {
-  if (!text || typeof text !== "string") return [];
-  var regex = /(\$\$[\s\S]*?\$\$)|(\\\[[\s\S]*?\\\])|(\\\([^\r\n\u0007]*?\\\))|(\$(?:\\[^\r\n]|[^\\$\r\n])+?\$)/g;
-  var matches = [];
-  var found;
-  while ((found = regex.exec(text)) !== null) {
-    var raw = found[0];
-    if (raw[0] === "$" && isEscapedLatexDollar(text, found.index)) {
-      regex.lastIndex = found.index + 1;
-      continue;
-    }
-    if (raw.length > MAX_LATEX_SPAN || /[\u0001\u0007]/.test(raw) || /(?:\r\n|\r|\n)\s*(?:\r\n|\r|\n)/.test(raw)) {
-      continue;
-    }
-    var isDisplay = false;
-    var inner = raw;
-    if (raw.slice(0, 2) === "$$" && raw.slice(-2) === "$$" && raw.length >= 4) {
-      isDisplay = true;
-      inner = raw.slice(2, -2).trim();
-    } else if (raw.slice(0, 2) === "\\[" && raw.slice(-2) === "\\]" && raw.length >= 4) {
-      isDisplay = true;
-      inner = raw.slice(2, -2).trim();
-    } else if (raw.slice(0, 2) === "\\(" && raw.slice(-2) === "\\)" && raw.length >= 4) {
-      inner = raw.slice(2, -2).trim();
-    } else if (raw.charAt(0) === "$" && raw.slice(-1) === "$" && raw.length >= 2) {
-      inner = raw.slice(1, -1).trim();
-    }
-    if (!inner) continue;
-    matches.push({ start: found.index, end: found.index + raw.length, raw: raw, latex: inner, isDisplay: isDisplay });
+/** Check whether text could contain delimited LaTeX ($...$, $$...$$, \[...\], \(...\)). */
+function hasDelimitedLatexCue(text) {
+  if (!text || typeof text !== "string") return false;
+  var firstDollar = text.indexOf("$");
+  if (firstDollar !== -1 && text.indexOf("$", firstDollar + 1) !== -1) return true;
+  return text.indexOf("\\[") !== -1 || text.indexOf("\\(") !== -1;
+}
+
+/** Delegate LaTeX scanning and caret lookup to POST /analyze/latex. */
+function analyzeLatexRemote(text, options, callback) {
+  options = options || {};
+  if (!text || typeof text !== "string") {
+    callback(null, { status: "ok", matches: [], enclosing_index: null, is_bare_latex: false });
+    return;
   }
-  return matches;
-}
-
-/** Find the match enclosing `pos` in `text`, or null. */
-function findEnclosingLatex(text, pos) {
-  var matches = findAllLatexMatches(text);
-  for (var i = 0; i < matches.length; i++) {
-    if (pos >= matches[i].start && pos <= matches[i].end) return matches[i];
+  var scanMode = options.mode || "delimited";
+  // Delimited/caret scans need at least two "$", "\\[", or "\\("; skip plain prose.
+  if (scanMode !== "bare_check" && !hasDelimitedLatexCue(text)) {
+    callback(null, { status: "ok", matches: [], enclosing_index: null, is_bare_latex: false });
+    return;
   }
-  return null;
+  var payload = {
+    text: text,
+    mode: scanMode,
+    max_match_len: typeof options.max_match_len === "number" ? options.max_match_len : MAX_LATEX_SPAN
+  };
+  if (typeof options.caret_utf16 === "number") {
+    payload.caret_utf16 = options.caret_utf16;
+  }
+  ajaxPost(BRIDGE_URL + "/analyze/latex", JSON.stringify(payload), function (status, responseText) {
+    var json = parseJsonSafe(responseText);
+    if (status === 200 && json && Array.isArray(json.matches)) {
+      callback(null, json);
+    } else {
+      var errMsg = (json && json.error) || responseText || ("HTTP " + status);
+      callback(errMsg, null);
+    }
+  }, 15000);
 }
 
-/** Small helper: run `worker(item, next)` over items sequentially, then `done()`. */
-function runSequential(items, worker, done) {
-  var index = 0;
-  function step() {
-    if (index >= items.length) {
-      done();
+function estimateSnippetItemBytes(itemPayload) {
+  try {
+    return JSON.stringify(itemPayload).length * 2 + 16;
+  } catch (_) {
+    return String(itemPayload.data || "").length * 2 + 128;
+  }
+}
+
+function buildSnippetChunks(items) {
+  var chunks = [];
+  var current = [];
+  var currentBytes = 128;
+  for (var i = 0; i < items.length; i++) {
+    var item = items[i];
+    var payload = {
+      id: String(item.id !== undefined ? item.id : i),
+      data: item.data,
+      from: item.from || "auto",
+      to: item.to || "picture",
+      font_pt: typeof item.font_pt === "number" ? item.font_pt : DEFAULT_SLIDE_FONT_PT
+    };
+    var itemBytes = estimateSnippetItemBytes(payload);
+    if (current.length > 0 &&
+        (current.length >= MAX_BATCH_CHUNK_ITEMS || currentBytes + itemBytes > MAX_BATCH_CHUNK_BYTES)) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 128;
+    }
+    current.push({ item: item, payload: payload });
+    currentBytes += itemBytes;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+/** Dispatch size-bounded chunks to POST /convert/snippets with UI yields between chunks. */
+function convertSnippetsChunked(actionId, operation, items, onChunk, onDone) {
+  var chunks = buildSnippetChunks(items);
+  var chunkIndex = 0;
+  function nextChunk() {
+    if (chunkIndex >= chunks.length) {
+      onDone();
       return;
     }
-    var item = items[index++];
-    var called = false;
-    worker(item, function () {
-      if (called) return;
-      called = true;
-      step();
-    });
+    var chunk = chunks[chunkIndex++];
+    var payloadItems = [];
+    for (var i = 0; i < chunk.length; i++) {
+      payloadItems.push(chunk[i].payload);
+    }
+    ajaxPost(
+      BRIDGE_URL + "/convert/snippets",
+      JSON.stringify({
+        action_id: actionId,
+        source_app: SOURCE_APP,
+        operation: operation,
+        items: payloadItems
+      }),
+      function (status, responseText) {
+        var json = parseJsonSafe(responseText);
+        if (status === 200 && json && Array.isArray(json.results)) {
+          var byId = Object.create(null);
+          for (var j = 0; j < json.results.length; j++) {
+            var res = json.results[j];
+            if (res && res.id !== undefined) byId[String(res.id)] = res;
+          }
+          onChunk(chunk, byId, null);
+        } else {
+          var errMsg = (json && json.error) || responseText || ("HTTP " + status);
+          onChunk(chunk, null, { status: status, message: errMsg });
+        }
+        if (chunkIndex < chunks.length && typeof setTimeout === "function") {
+          setTimeout(nextChunk, 0);
+        } else {
+          nextChunk();
+        }
+      },
+      60000
+    );
   }
-  step();
+  nextChunk();
+}
+
+/** Run `worker(item, index, next)` with bounded concurrency, then `done()`. */
+function runWithConcurrency(items, maxConcurrency, worker, done) {
+  if (!items || items.length === 0) {
+    done();
+    return;
+  }
+  var limit = Math.max(1, maxConcurrency || 1);
+  var nextIndex = 0;
+  var inFlight = 0;
+  var finished = false;
+  var pumping = false;
+
+  function pump() {
+    if (pumping || finished) return;
+    pumping = true;
+    try {
+      while (inFlight < limit && nextIndex < items.length) {
+        var idx = nextIndex++;
+        inFlight++;
+        (function (itemIndex) {
+          var completed = false;
+          worker(items[itemIndex], itemIndex, function () {
+            if (completed) return;
+            completed = true;
+            inFlight--;
+            if (nextIndex >= items.length && inFlight === 0) {
+              if (!finished) {
+                finished = true;
+                done();
+              }
+              return;
+            }
+            pump();
+          });
+        })(idx);
+      }
+      if (nextIndex >= items.length && inFlight === 0 && !finished) {
+        finished = true;
+        done();
+      }
+    } finally {
+      pumping = false;
+    }
+  }
+
+  pump();
 }
 
 function charactersRange(full, start, length) {
@@ -849,12 +1026,21 @@ function insertTextAt(full, position, text) {
 // ---------------------------------------------------------------------------
 
 function openSessionAndWait(payload, ctx) {
-  payload.source_app = "wps_slides";
+  payload.source_app = SOURCE_APP;
   payload.target_mode = "mathtype";
+  if (ctx && ctx.actionId && !payload.action_id) payload.action_id = ctx.actionId;
+  if (ctx && ctx.operation && !payload.operation) payload.operation = ctx.operation;
   ensureBridgeRunning(function () {
     ajaxPost(BRIDGE_URL + "/session/open", JSON.stringify(payload), function (status, responseText) {
       if (status !== 200) {
         console.error("Bridge error (" + status + "): " + responseText);
+        reportClientError({
+          action_id: payload.action_id,
+          operation: payload.operation || "insert",
+          stage: "session_open",
+          message: "HTTP " + status + ": " + responseText,
+          context_preview: payload.data
+        });
         alert("EqnTide could not open an editing session (HTTP " + status + ").");
         return;
       }
@@ -862,6 +1048,7 @@ function openSessionAndWait(payload, ctx) {
       var sessionId = res.session_id;
       if (!sessionId) return;
       g_currentSessionId = sessionId;
+      if (ctx) ctx.sessionId = sessionId;
       ctx.mathml = ctx.mathml || res.mathml;
       ctx.latex = ctx.latex || res.latex;
       LaunchDesktopEditor(sessionId);
@@ -902,14 +1089,37 @@ function captureInsertContext() {
 
 function InsertEquation(ctx) {
   wpsLog("InsertEquation clicked");
-  cancelPendingSession();
-  ctx = ctx || captureInsertContext();
-  var fontPt = ctx.fontPt;
-  ensureBridgeRunning(function () {
-    getTargetMode(function (mode) {
-      openSessionAndWait({ data: "", format: "auto", target_mode: mode, font_pt: fontPt }, ctx);
+  var actionId = newActionId();
+  try {
+    cancelPendingSession();
+    ctx = ctx || captureInsertContext();
+    ctx.actionId = actionId;
+    ctx.operation = "insert";
+    var fontPt = ctx.fontPt;
+    ensureBridgeRunning(function () {
+      getTargetMode(function (mode) {
+        openSessionAndWait({
+          action_id: actionId,
+          source_app: SOURCE_APP,
+          operation: "insert",
+          data: "",
+          format: "auto",
+          target_mode: mode,
+          font_pt: fontPt
+        }, ctx);
+      });
     });
-  });
+  } catch (err) {
+    var errMsg = err && err.message ? err.message : String(err);
+    wpsLog("InsertEquation error: " + errMsg);
+    reportClientError({
+      action_id: actionId,
+      operation: "insert",
+      stage: "insert_prepare",
+      message: errMsg
+    });
+    alert("Failed to insert EqnTide equation: " + errMsg);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -947,97 +1157,161 @@ function captureEditSelection() {
 
 function EditEquation(captured) {
   wpsLog("EditEquation clicked");
-  cancelPendingSession();
-  captured = captured || captureEditSelection();
-  var type = captured.type;
-  var shapes = captured.shapes;
-  var ctx = { slide: currentSlide() };
-  var data = "";
-  var format = "mathml";
-  var mode = "mathtype";
-  var fontPt = DEFAULT_SLIDE_FONT_PT;
+  var actionId = newActionId();
+  try {
+    cancelPendingSession();
+    captured = captured || captureEditSelection();
+    var type = captured.type;
+    var shapes = captured.shapes;
+    var ctx = { slide: currentSlide(), actionId: actionId, operation: "edit" };
 
-  var equationShape = null;
-  for (var i = 0; i < shapes.length && !equationShape; i++) {
-    if (readMeta(shapes[i])) equationShape = shapes[i];
-  }
-  var source = captured.text;
-  if (!source && shapes.length === 1 && shapes[0].HasTextFrame) {
-    var full = shapes[0].TextFrame.TextRange;
-    source = { selection: full, full: full, shape: shapes[0], start: 0, length: 0, slide: shapeSlide(shapes[0]) };
-  }
-  var fullText = source ? String(source.full.Text || "") : "";
-  var latexAtCaret = source && findEnclosingLatex(fullText, source.start);
-  if (latexAtCaret) equationShape = null;
-  if (equationShape) {
-    var meta = readMeta(equationShape);
-    if (meta.mode === "omml") {
-      alert("Editing native OMML equations is not supported in WPS Slides.");
-      return;
+    var equationShape = null;
+    for (var i = 0; i < shapes.length && !equationShape; i++) {
+      if (readMeta(shapes[i])) equationShape = shapes[i];
     }
-    data = meta.mathml || meta.latex;
-    format = meta.mathml ? "mathml" : "latex";
-    mode = meta.mode;
-    fontPt = meta.fontPt;
-    ctx.slide = shapeSlide(equationShape);
-    ctx.left = equationShape.Left;
-    ctx.top = equationShape.Top;
-    ctx.replaceShape = equationShape;
-    ctx.mathml = meta.mathml;
-    ctx.latex = meta.latex;
-
-  } else {
-    var match = null;
+    var source = captured.text;
+    if (!source && shapes.length === 1 && shapes[0].HasTextFrame) {
+      var full = shapes[0].TextFrame.TextRange;
+      source = { selection: full, full: full, shape: shapes[0], start: 0, length: 0, slide: shapeSlide(shapes[0]) };
+    }
+    var fullText = "";
     if (source) {
       try { fullText = String(source.full.Text || ""); } catch (_) {}
-      if (source.length > 0) {
-        var inSelection = findAllLatexMatches(fullText.slice(source.start, source.start + source.length));
-        if (inSelection.length > 0) {
-          match = inSelection[0];
-          match = { start: match.start + source.start, end: match.end + source.start, raw: match.raw, latex: match.latex };
-        }
-      }
-      if (!match) match = findEnclosingLatex(fullText, source.start);
-      if (!match && source.length === 0 && type === PP_SELECTION_SHAPES) {
-        var all = findAllLatexMatches(fullText);
-        if (all.length === 1) match = all[0];
-      }
     }
-    if (!match) {
-      alert("Select an EqnTide picture or $...$ LaTeX text. Editing native OMML is not supported in WPS Slides.");
+
+    function openEditSession(data, format, mode, fontPt) {
+      ctx.fontPt = fontPt;
+      ensureBridgeRunning(function () {
+        function open(sessionMode) {
+          openSessionAndWait({
+            action_id: actionId,
+            source_app: SOURCE_APP,
+            operation: "edit",
+            data: data,
+            format: format,
+            target_mode: sessionMode,
+            font_pt: fontPt
+          }, ctx);
+        }
+        if (mode) {
+          open(mode);
+        } else {
+          getTargetMode(open);
+        }
+      });
+    }
+
+    function editEquationShape(targetShape) {
+      var meta = readMeta(targetShape);
+      if (meta.mode === "omml") {
+        alert("Editing native OMML equations is not supported in WPS Slides.");
+        return;
+      }
+      var data = meta.mathml || meta.latex;
+      var format = meta.mathml ? "mathml" : "latex";
+      ctx.slide = shapeSlide(targetShape);
+      ctx.left = targetShape.Left;
+      ctx.top = targetShape.Top;
+      ctx.replaceShape = targetShape;
+      ctx.mathml = meta.mathml;
+      ctx.latex = meta.latex;
+      openEditSession(data, format, meta.mode, meta.fontPt);
+    }
+
+    if (!source || !fullText) {
+      if (equationShape) {
+        editEquationShape(equationShape);
+      } else {
+        alert("Select an EqnTide picture or $...$ LaTeX text. Editing native OMML is not supported in WPS Slides.");
+      }
       return;
     }
-    data = match.raw;
-    format = "latex";
-    ctx.slide = source.slide || ctx.slide;
-    ctx.latex = match.latex;
-    ctx.inlineRange = null;
-    var bounds = boundOf(charactersRange(source.full, match.start, match.end - match.start), source.shape);
-    ctx.left = bounds.left;
-    ctx.top = bounds.top;
-    fontPt = getSlideFontSize(source.selection);
-    var replacer = spanReplacer(source.full, match.start, match.raw);
-    ctx.removeSpan = function () {
-      replacer.removeSpan();
-      ctx.inlineRange = charactersRange(source.full, match.start, 0);
-    };
-    ctx.restoreSpan = replacer.restoreSpan;
-    ctx.afterInsert = function (placed) {
-      if (!placed.inline) dropEmptyTextbox(source.shape, source.full);
-    };
-    mode = "";
+
+    ensureBridgeRunning(function () {
+      analyzeLatexRemote(fullText, { mode: "caret", caret_utf16: source.start }, function (err, analysis) {
+        try {
+          if (err) {
+            reportClientError({
+              action_id: actionId,
+              operation: "edit",
+              stage: "analyze_latex",
+              message: err,
+              context_preview: fullText
+            });
+            alert("Failed to analyze LaTeX in selection: " + err);
+            return;
+          }
+          var matches = analysis.matches.map(function (item) {
+            return normalizeLatexMatch(item, 0);
+          });
+          var latexAtCaret = (typeof analysis.enclosing_index === "number" && matches[analysis.enclosing_index])
+            ? matches[analysis.enclosing_index]
+            : null;
+          if (latexAtCaret) equationShape = null;
+          if (equationShape) {
+            editEquationShape(equationShape);
+            return;
+          }
+          var match = null;
+          if (source.length > 0) {
+            var selEnd = source.start + source.length;
+            for (var k = 0; k < matches.length; k++) {
+              if (matches[k].start >= source.start && matches[k].end <= selEnd) {
+                match = matches[k];
+                break;
+              }
+            }
+          }
+          if (!match) match = latexAtCaret;
+          if (!match && source.length === 0 && type === PP_SELECTION_SHAPES && matches.length === 1) {
+            match = matches[0];
+          }
+          if (!match) {
+            alert("Select an EqnTide picture or $...$ LaTeX text. Editing native OMML is not supported in WPS Slides.");
+            return;
+          }
+          ctx.slide = source.slide || ctx.slide;
+          ctx.latex = match.latex;
+          ctx.inlineRange = null;
+          var bounds = boundOf(charactersRange(source.full, match.start, match.end - match.start), source.shape);
+          ctx.left = bounds.left;
+          ctx.top = bounds.top;
+          var fontPt = getSlideFontSize(source.selection);
+          var replacer = spanReplacer(source.full, match.start, match.raw);
+          ctx.removeSpan = function () {
+            replacer.removeSpan();
+            ctx.inlineRange = charactersRange(source.full, match.start, 0);
+          };
+          ctx.restoreSpan = replacer.restoreSpan;
+          ctx.afterInsert = function (placed) {
+            if (!placed.inline) dropEmptyTextbox(source.shape, source.full);
+          };
+          openEditSession(match.raw, "latex", "", fontPt);
+        } catch (cbErr) {
+          var cbMsg = cbErr && cbErr.message ? cbErr.message : String(cbErr);
+          wpsLog("EditEquation callback error: " + cbMsg);
+          reportClientError({
+            action_id: actionId,
+            operation: "edit",
+            stage: "edit_prepare",
+            message: cbMsg,
+            context_preview: fullText
+          });
+          alert("Failed to edit EqnTide equation: " + cbMsg);
+        }
+      });
+    });
+  } catch (err) {
+    var errMsg = err && err.message ? err.message : String(err);
+    wpsLog("EditEquation error: " + errMsg);
+    reportClientError({
+      action_id: actionId,
+      operation: "edit",
+      stage: "edit_prepare",
+      message: errMsg
+    });
+    alert("Failed to edit EqnTide equation: " + errMsg);
   }
-  ctx.fontPt = fontPt;
-  ensureBridgeRunning(function () {
-    function open(sessionMode) {
-      openSessionAndWait({ data: data, format: format, target_mode: sessionMode, font_pt: fontPt }, ctx);
-    }
-    if (mode) {
-      open(mode);
-    } else {
-      getTargetMode(open);
-    }
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1070,182 +1344,343 @@ function addLatexTextbox(slide, latex, left, top, width, fontPt) {
   return box;
 }
 
-/** Resolve the LaTeX source for an EqnTide shape (metadata first, bridge conversion fallback). */
-function resolveShapeLatex(meta, callback) {
-  if (meta.latex) {
-    callback(meta.latex);
+function applyEquationShapeToLatex(shape, meta, latex, summary, actionId, selectBox) {
+  if (!latex) {
+    summary.skipped++;
+    summary.errors.push("No LaTeX source stored for an equation shape.");
     return;
   }
-  if (!meta.mathml) {
-    callback("");
-    return;
-  }
-  convertSnippet(meta.mathml, "mathml", "latex", meta.fontPt, function (status, json) {
-    callback(status === 200 && json && json.result ? String(json.result) : "");
-  });
-}
-
-function equationShapeToLatex(shape, summary, next) {
-  var meta = readMeta(shape);
-  summary.found++;
-  resolveShapeLatex(meta, function (latex) {
-    if (!latex) {
-      summary.skipped++;
-      summary.errors.push("No LaTeX source stored for an equation shape.");
-      next();
-      return;
-    }
-    try {
-      var slide = shapeSlide(shape);
-      var box = addLatexTextbox(slide, latex, shape.Left, shape.Top, shape.Width, meta.fontPt);
-      shape.Delete();
+  try {
+    var slide = shapeSlide(shape);
+    var box = addLatexTextbox(slide, latex, shape.Left, shape.Top, shape.Width, meta.fontPt);
+    shape.Delete();
+    if (selectBox !== false) {
       try { box.Select(); } catch (_) {}
-      summary.converted++;
-    } catch (error) {
-      summary.skipped++;
-      summary.errors.push(String(error));
     }
-    next();
-  });
+    summary.converted++;
+  } catch (error) {
+    var errMsg = error && error.message ? error.message : String(error);
+    reportClientError({
+      action_id: actionId,
+      operation: "toggle_tex",
+      stage: "shape_to_latex",
+      message: errMsg,
+      context_preview: latex
+    });
+    summary.skipped++;
+    summary.errors.push(errMsg);
+  }
 }
 
-/** Convert one delimited LaTeX match inside `full` according to the target mode. */
-function convertLatexMatch(source, match, mode, summary, next) {
-  summary.found++;
-  var fontPt = getSlideFontSize(source.selection);
-  var to = "picture";
-  mode = "mathtype";
-  convertSnippet(match.raw, "latex", to, fontPt, function (status, json) {
-    if (status !== 200) {
-      summary.skipped++;
-      summary.errors.push(status === 422 ? "Unsupported or invalid LaTeX: " + match.latex : "Bridge error " + status + ": " + json);
-      next();
-      return;
+function applyConvertedLatexResult(item, res, summary, actionId) {
+  if (!res || !res.ok || res.status !== 200) {
+    summary.skipped++;
+    var status = res ? res.status : 0;
+    var errText = (res && res.error) || "conversion failed";
+    summary.errors.push(status === 422 ? "Unsupported or invalid LaTeX: " + item.match.latex : "Bridge error " + status + ": " + errText);
+    return;
+  }
+  var source = item.source;
+  var match = item.match;
+  var fontPt = item.font_pt;
+  var bounds = boundOf(charactersRange(source.full, match.start, match.end - match.start), source.shape);
+  var replacer = spanReplacer(source.full, match.start, match.raw);
+  var ctx = {
+    actionId: actionId,
+    operation: "toggle_tex",
+    suppressAlert: true,
+    slide: source.slide,
+    left: bounds.left,
+    top: bounds.top,
+    latex: match.latex,
+    fontPt: fontPt,
+    removeSpan: function () {
+      replacer.removeSpan();
+      ctx.inlineRange = charactersRange(source.full, match.start, 0);
+    },
+    restoreSpan: replacer.restoreSpan,
+    afterInsert: function (placed) {
+      if (!placed.inline) dropEmptyTextbox(source.shape, source.full);
     }
-    var bounds = boundOf(charactersRange(source.full, match.start, match.end - match.start), source.shape);
-    var replacer = spanReplacer(source.full, match.start, match.raw);
-    var ctx = {
-      slide: source.slide,
-      left: bounds.left,
-      top: bounds.top,
-      latex: match.latex,
-      fontPt: fontPt,
-      removeSpan: function () {
-        replacer.removeSpan();
-        ctx.inlineRange = charactersRange(source.full, match.start, 0);
-      },
-      restoreSpan: replacer.restoreSpan,
-      afterInsert: function (placed) {
-        if (!placed.inline) dropEmptyTextbox(source.shape, source.full);
-      }
-    };
-    var waitData = {
-      status: "ready",
-      target_mode: mode,
-      mathml: json.mathml,
-      latex: json.latex || match.latex,
-      emf_path: json.emf_path,
-      png_path: json.png_path,
-      pptx_path: json.pptx_path,
-      width_pt: json.width_pt,
-      height_pt: json.height_pt,
-      depth_pt: json.depth_pt,
-      font_pt: fontPt
-    };
-    if (HandleSessionResult(waitData, ctx)) {
-      summary.converted++;
-    } else {
-      summary.skipped++;
-      summary.errors.push("Could not insert converted equation for: " + match.latex);
-    }
-    next();
-  });
-}
-
-/** Convert every LaTeX match in `source` (descending offsets keep earlier spans valid). */
-function convertTextMatches(source, matches, mode, summary, done) {
-  var ordered = matches.slice().sort(function (left, right) { return right.start - left.start; });
-  runSequential(ordered, function (match, next) {
-    convertLatexMatch(source, match, mode, summary, next);
-  }, done);
+  };
+  var waitData = {
+    status: "ready",
+    target_mode: "mathtype",
+    mathml: res.mathml,
+    latex: res.latex || match.latex,
+    emf_path: res.emf_path,
+    png_path: res.png_path,
+    pptx_path: res.pptx_path,
+    width_pt: res.width_pt,
+    height_pt: res.height_pt,
+    depth_pt: res.depth_pt,
+    font_pt: fontPt
+  };
+  if (HandleSessionResult(waitData, ctx)) {
+    summary.converted++;
+  } else {
+    summary.skipped++;
+    summary.errors.push("Could not insert converted equation for: " + match.latex);
+  }
 }
 
 function ToggleLatex() {
   wpsLog("ToggleLatex clicked");
-  var selection = getSelection();
-  var type = selectionType(selection);
-  var shapes = selectedShapes(selection);
-  var summary = newSummary();
-  var equationShapes = [];
-  var textSources = [];
+  var actionId = newActionId();
+  try {
+    var selection = getSelection();
+    var type = selectionType(selection);
+    var shapes = selectedShapes(selection);
+    var summary = newSummary();
+    var equationShapes = [];
+    var pendingTextScans = [];
 
-  if (type === PP_SELECTION_TEXT) {
-    var text = textContext(selection);
-    if (text && text.shape && readMeta(text.shape)) {
-      equationShapes.push(text.shape);
-    } else if (text) {
-      var fullText = "";
-      try { fullText = String(text.full.Text || ""); } catch (_) {}
-      var matches;
-      if (text.length > 0) {
-        matches = findAllLatexMatches(fullText.slice(text.start, text.start + text.length)).map(function (match) {
-          return { start: match.start + text.start, end: match.end + text.start, raw: match.raw, latex: match.latex, isDisplay: match.isDisplay };
-        });
-      } else {
-        var enclosing = findEnclosingLatex(fullText, text.start);
-        matches = enclosing ? [enclosing] : [];
+    if (type === PP_SELECTION_TEXT) {
+      var text = textContext(selection);
+      var textShapeMeta = (text && text.shape) ? readMeta(text.shape) : null;
+      if (textShapeMeta) {
+        equationShapes.push({ shape: text.shape, meta: textShapeMeta });
+      } else if (text) {
+        var fullText = "";
+        try { fullText = String(text.full.Text || ""); } catch (_) {}
+        if (text.length > 0) {
+          var selectedSlice = fullText.slice(text.start, text.start + text.length);
+          if (hasDelimitedLatexCue(selectedSlice)) {
+            pendingTextScans.push({
+              source: text,
+              scanText: selectedSlice,
+              mode: "delimited",
+              offset: text.start
+            });
+          }
+        } else if (hasDelimitedLatexCue(fullText)) {
+          pendingTextScans.push({
+            source: text,
+            scanText: fullText,
+            mode: "caret",
+            caret_utf16: text.start,
+            offset: 0
+          });
+        }
       }
-      if (matches.length > 0) textSources.push({ source: text, matches: matches });
-    }
-  } else {
-    for (var i = 0; i < shapes.length; i++) {
-      if (readMeta(shapes[i])) {
-        equationShapes.push(shapes[i]);
-        continue;
-      }
-      var frameText = shapeText(shapes[i]);
-      if (!frameText) continue;
-      var frame = shapes[i].TextFrame.TextRange;
-      var found = findAllLatexMatches(frameText);
-      if (found.length > 0) {
-        textSources.push({
+    } else {
+      for (var i = 0; i < shapes.length; i++) {
+        var shapeMeta = readMeta(shapes[i]);
+        if (shapeMeta) {
+          equationShapes.push({ shape: shapes[i], meta: shapeMeta });
+          continue;
+        }
+        var frameText = shapeText(shapes[i]);
+        if (!frameText || !hasDelimitedLatexCue(frameText)) continue;
+        var frame = shapes[i].TextFrame.TextRange;
+        pendingTextScans.push({
           source: { selection: frame, full: frame, shape: shapes[i], start: 0, length: frameText.length, slide: shapeSlide(shapes[i]) },
-          matches: found
+          scanText: frameText,
+          mode: "delimited",
+          offset: 0
         });
       }
     }
-  }
 
-  if (equationShapes.length === 0 && textSources.length === 0) {
-    reportSummary(summary);
-    return;
-  }
-
-  function finish() {
-    reportSummary(summary);
-  }
-  function convertText() {
-    if (textSources.length === 0) {
-      finish();
+    if (equationShapes.length === 0 && pendingTextScans.length === 0) {
+      reportSummary(summary);
       return;
     }
+
+    function finish() {
+      reportSummary(summary);
+    }
+
+    function convertText(textSources) {
+      if (textSources.length === 0) {
+        finish();
+        return;
+      }
+      var textItems = [];
+      for (var sIdx = 0; sIdx < textSources.length; sIdx++) {
+        var entry = textSources[sIdx];
+        var fontPt = getSlideFontSize(entry.source.selection);
+        var ordered = entry.matches.slice().sort(function (left, right) { return right.start - left.start; });
+        for (var mIdx = 0; mIdx < ordered.length; mIdx++) {
+          var match = ordered[mIdx];
+          textItems.push({
+            id: String(textItems.length),
+            data: match.raw,
+            from: "latex",
+            to: "picture",
+            font_pt: fontPt,
+            source: entry.source,
+            match: match
+          });
+        }
+      }
+      summary.found += textItems.length;
+      convertSnippetsChunked(
+        actionId,
+        "toggle_tex",
+        textItems,
+        function (chunk, resultsById, chunkError) {
+          if (chunkError) {
+            reportClientError({
+              action_id: actionId,
+              operation: "toggle_tex",
+              stage: "convert_snippets",
+              message: chunkError.message
+            });
+            for (var cIdx = 0; cIdx < chunk.length; cIdx++) {
+              summary.skipped++;
+              summary.errors.push("Bridge error " + chunkError.status + ": " + chunkError.message);
+            }
+            return;
+          }
+          for (var cIdx2 = 0; cIdx2 < chunk.length; cIdx2++) {
+            var chunkEntry = chunk[cIdx2];
+            applyConvertedLatexResult(chunkEntry.item, resultsById[chunkEntry.payload.id], summary, actionId);
+          }
+        },
+        finish
+      );
+    }
+
+    function convertShapes(textSources) {
+      if (equationShapes.length === 0) {
+        convertText(textSources);
+        return;
+      }
+      var selectConvertedBox = equationShapes.length === 1;
+      var directShapes = [];
+      var mathmlShapeItems = [];
+      for (var sIdx = 0; sIdx < equationShapes.length; sIdx++) {
+        var eqEntry = equationShapes[sIdx];
+        var shape = eqEntry.shape;
+        var meta = eqEntry.meta;
+        summary.found++;
+        if (meta.latex) {
+          directShapes.push({ shape: shape, meta: meta, latex: meta.latex });
+        } else if (meta.mathml) {
+          mathmlShapeItems.push({
+            id: String(mathmlShapeItems.length),
+            data: meta.mathml,
+            from: "mathml",
+            to: "latex",
+            font_pt: meta.fontPt,
+            shape: shape,
+            meta: meta
+          });
+        } else {
+          summary.skipped++;
+          summary.errors.push("No LaTeX source stored for an equation shape.");
+        }
+      }
+      for (var dIdx = 0; dIdx < directShapes.length; dIdx++) {
+        applyEquationShapeToLatex(
+          directShapes[dIdx].shape,
+          directShapes[dIdx].meta,
+          directShapes[dIdx].latex,
+          summary,
+          actionId,
+          selectConvertedBox
+        );
+      }
+      if (mathmlShapeItems.length === 0) {
+        convertText(textSources);
+        return;
+      }
+      convertSnippetsChunked(
+        actionId,
+        "toggle_tex",
+        mathmlShapeItems,
+        function (chunk, resultsById, chunkError) {
+          if (chunkError) {
+            reportClientError({
+              action_id: actionId,
+              operation: "toggle_tex",
+              stage: "convert_snippets",
+              message: chunkError.message
+            });
+            for (var cIdx = 0; cIdx < chunk.length; cIdx++) {
+              summary.skipped++;
+              summary.errors.push("Bridge error " + chunkError.status + ": " + chunkError.message);
+            }
+            return;
+          }
+          for (var cIdx2 = 0; cIdx2 < chunk.length; cIdx2++) {
+            var entry = chunk[cIdx2];
+            var res = resultsById[entry.payload.id];
+            var resolvedLatex = (res && res.ok && res.status === 200 && res.result) ? String(res.result) : "";
+            applyEquationShapeToLatex(entry.item.shape, entry.item.meta, resolvedLatex, summary, actionId, selectConvertedBox);
+          }
+        },
+        function () {
+          convertText(textSources);
+        }
+      );
+    }
+
     ensureBridgeRunning(function () {
-      getTargetMode(function (mode) {
-        runSequential(textSources, function (entry, next) {
-          convertTextMatches(entry.source, entry.matches, mode, summary, next);
-        }, finish);
+      if (pendingTextScans.length === 0) {
+        convertShapes([]);
+        return;
+      }
+      var scanMatches = new Array(pendingTextScans.length);
+      var scanErrors = new Array(pendingTextScans.length);
+      runWithConcurrency(pendingTextScans, MAX_ANALYZE_CONCURRENCY, function (scan, index, next) {
+        analyzeLatexRemote(scan.scanText, { mode: scan.mode, caret_utf16: scan.caret_utf16 }, function (err, analysis) {
+          if (err) {
+            reportClientError({
+              action_id: actionId,
+              operation: "toggle_tex",
+              stage: "analyze_latex",
+              message: err,
+              context_preview: scan.scanText
+            });
+            scanErrors[index] = "LaTeX analysis failed: " + err;
+            next();
+            return;
+          }
+          var matches = [];
+          if (scan.mode === "caret") {
+            if (typeof analysis.enclosing_index === "number" && analysis.matches[analysis.enclosing_index]) {
+              matches = [normalizeLatexMatch(analysis.matches[analysis.enclosing_index], 0)];
+            }
+          } else {
+            matches = analysis.matches.map(function (item) {
+              return normalizeLatexMatch(item, scan.offset);
+            });
+          }
+          if (matches.length > 0) {
+            scanMatches[index] = { source: scan.source, matches: matches };
+          }
+          next();
+        });
+      }, function () {
+        var textSources = [];
+        for (var idx = 0; idx < pendingTextScans.length; idx++) {
+          if (scanErrors[idx]) summary.errors.push(scanErrors[idx]);
+          if (scanMatches[idx]) textSources.push(scanMatches[idx]);
+        }
+        if (equationShapes.length === 0 && textSources.length === 0) {
+          if (summary.errors.length > 0) {
+            alert("Failed to analyze LaTeX in selection:\n" + summary.errors.slice(0, 3).join("\n"));
+          } else {
+            reportSummary(summary);
+          }
+          return;
+        }
+        convertShapes(textSources);
       });
     });
+  } catch (err) {
+    var errMsg = err && err.message ? err.message : String(err);
+    wpsLog("ToggleLatex error: " + errMsg);
+    reportClientError({
+      action_id: actionId,
+      operation: "toggle_tex",
+      stage: "toggle_prepare",
+      message: errMsg
+    });
+    alert("Toggle LaTeX failed: " + errMsg);
   }
-  if (equationShapes.length === 0) {
-    convertText();
-    return;
-  }
-  ensureBridgeRunning(function () {
-    runSequential(equationShapes, function (shape, next) {
-      equationShapeToLatex(shape, summary, next);
-    }, convertText);
-  });
 }
 
 // ---------------------------------------------------------------------------

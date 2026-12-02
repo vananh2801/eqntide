@@ -161,15 +161,70 @@ function makeEnv(options = {}) {
     pictureCalls: [], insertedFiles: [], slidesDeleted: 0, pending: 0, health: 200, waitData: MATHTYPE_READY,
     rejectEmf: false, failInsertFromFile: false, clickedUris: [], shellExecuted: []
   }, options);
+  env.analyzeLatex = env.analyzeLatex || function (body) {
+    const text = String((body && body.text) || '');
+    const maxLen = typeof body.max_match_len === 'number' ? body.max_match_len : 2000;
+    const regex = /(\$\$[\s\S]*?\$\$)|(\\\[[\s\S]*?\\\])|(\\\([^\r\n\u0007]*?\\\))|(\$(?:\\[^\r\n]|[^\\$\r\n])+?\$)/g;
+    const matches = [];
+    let found;
+    while ((found = regex.exec(text)) !== null) {
+      const raw = found[0];
+      let slashes = 0;
+      let idx = found.index;
+      while (idx > 0 && text.charAt(--idx) === '\\') slashes++;
+      if (raw[0] === '$' && slashes % 2 === 1) {
+        regex.lastIndex = found.index + 1;
+        continue;
+      }
+      if (raw.length > maxLen || /[\u0001\u0007\uFFFC]/.test(raw)) continue;
+      let delimiter = '$';
+      let inner = raw.slice(1, -1).trim();
+      if (raw.startsWith('$$')) { delimiter = '$$'; inner = raw.slice(2, -2).trim(); }
+      else if (raw.startsWith('\\[')) { delimiter = '\\['; inner = raw.slice(2, -2).trim(); }
+      else if (raw.startsWith('\\(')) { delimiter = '\\('; inner = raw.slice(2, -2).trim(); }
+      if (!inner) continue;
+      matches.push({ utf16_start: found.index, utf16_end: found.index + raw.length, raw, latex: inner, delimiter });
+    }
+    let enclosing_index = null;
+    if (typeof body.caret_utf16 === 'number') {
+      const pos = body.caret_utf16;
+      const foundIdx = matches.findIndex(item => pos >= item.utf16_start && pos <= item.utf16_end);
+      if (foundIdx >= 0) enclosing_index = foundIdx;
+    }
+    return { status: 200, json: { status: 'ok', matches, enclosing_index, is_bare_latex: false } };
+  };
   env.route = env.route || function (method, url, body) {
     const pathName = url.replace('http://127.0.0.1:17890', '').split('?')[0];
     if (method === 'GET' && pathName === '/health') return { status: env.health, json: { status: 'ok' } };
     if (method === 'GET' && pathName === '/target') return { status: 200, json: { status: 'ok', target_mode: env.target } };
+    if (method === 'POST' && pathName === '/analyze/latex') return env.analyzeLatex(body || {});
+    if (method === 'POST' && pathName === '/diagnostics/client-error') return { status: 200, json: { status: 'ok' } };
     if (method === 'POST' && pathName === '/session/open') {
       return { status: 200, json: { status: 'ok', session_id: 's1', mathml: body.format === 'mathml' ? body.data : '<math/>', latex: body.format === 'latex' ? body.data : undefined } };
     }
     if (method === 'GET' && pathName === '/session/s1/wait') return { status: 200, json: env.waitData };
     if (method === 'POST' && pathName === '/convert/snippet') return env.snippet(body);
+    if (method === 'POST' && pathName === '/convert/snippets') {
+      const items = (body && Array.isArray(body.items)) ? body.items : [];
+      let converted = 0;
+      let skipped = 0;
+      let errors = 0;
+      const results = items.map((item, idx) => {
+        const reply = env.snippet(item);
+        const id = item.id !== undefined ? String(item.id) : String(idx);
+        if (reply.status === 200) {
+          converted++;
+          return Object.assign({}, reply.json, { id, ok: true, status: 200 });
+        }
+        if (reply.status === 422) skipped++;
+        else errors++;
+        return { id, ok: false, status: reply.status, error: (reply.json && reply.json.error) || 'error' };
+      });
+      return {
+        status: 200,
+        json: { status: 'ok', action_id: body.action_id, summary: { found: items.length, converted, skipped, errors }, results }
+      };
+    }
     return { status: 200, json: {} };
   };
   env.snippet = env.snippet || function (body) {
@@ -665,9 +720,12 @@ test('ToggleLatex turns a selected EqnTide picture into a $...$ textbox at its c
   host.selection = host.shapeSelection([box]);
   c.ToggleLatex();
   await settle(env);
-  const convert = requestsTo(env, 'POST', '/convert/snippet').pop().body;
-  assert.equal(convert.to, 'picture');
-  assert.equal(convert.data, '$x^2$');
+  const convertReq = requestsTo(env, 'POST', '/convert/snippets').pop().body;
+  assert.equal(convertReq.source_app, 'wps_slides');
+  assert.equal(convertReq.operation, 'toggle_tex');
+  assert.ok(convertReq.action_id);
+  assert.equal(convertReq.items[0].to, 'picture');
+  assert.equal(convertReq.items[0].data, '$x^2$');
   assert.equal(host.main.list.length, 1, 'formula-only textbox removed');
   assert.equal(host.main.list[0].kind, 'picture');
   assert.equal(host.main.list[0].tagMap.get('EQNTIDE_LATEX'), 'x^2');
@@ -681,7 +739,7 @@ test('ToggleLatex uses pictures when the shared target is OMML', async () => {
   host.selection = host.shapeSelection([box]);
   c.ToggleLatex();
   await settle(env);
-  assert.equal(requestsTo(env, 'POST', '/convert/snippet')[0].body.to, 'picture');
+  assert.equal(requestsTo(env, 'POST', '/convert/snippets')[0].body.items[0].to, 'picture');
   assert.deepEqual(env.clipboard, []);
 });
 
@@ -718,11 +776,139 @@ test('ToggleLatex skips escaped \\$ and implausibly long spans', async () => {
   host.selection = host.shapeSelection([box]);
   c.ToggleLatex();
   await settle(env);
-  assert.equal(requestsTo(env, 'POST', '/convert/snippet').length, 0);
-  assert.equal(c.findAllLatexMatches('\\$5 and \\$6').length, 0);
-  assert.equal(c.findAllLatexMatches('$' + 'x'.repeat(2100) + '$').length, 0);
-  assert.equal(c.findAllLatexMatches('pay \\$5 or $a+b$')[0].latex, 'a+b');
+  assert.equal(requestsTo(env, 'POST', '/analyze/latex').length, 1);
+  assert.equal(requestsTo(env, 'POST', '/convert/snippets').length, 0);
   assert.equal(env.alerts.length, 1, 'reports nothing found');
+});
+
+test('hasDelimitedLatexCue skips lone $ and lone backslash for delimited/caret but never bare_check', async () => {
+  const { c, env, host } = setup({ target: 'mathtype' });
+  const loneDollar = host.addShape(host.main, 'textbox', 10, 10, 200, 30);
+  loneDollar.text = 'Price is $5 only';
+  const loneSlash = host.addShape(host.main, 'textbox', 10, 50, 200, 30);
+  loneSlash.text = 'C:\\Users\\demo\\file';
+  host.selection = host.shapeSelection([loneDollar, loneSlash]);
+  c.ToggleLatex();
+  await settle(env);
+  assert.equal(requestsTo(env, 'POST', '/analyze/latex').length, 0);
+  assert.equal(requestsTo(env, 'POST', '/convert/snippets').length, 0);
+
+  let bareResult = null;
+  c.analyzeLatexRemote('Price is $5 only', { mode: 'delimited' }, (err, res) => {
+    assert.equal(err, null);
+    assert.equal(res.matches.length, 0);
+  });
+  c.analyzeLatexRemote('C:\\Users\\demo\\file', { mode: 'caret', caret_utf16: 3 }, (err, res) => {
+    assert.equal(err, null);
+    assert.equal(res.matches.length, 0);
+  });
+  await settle(env);
+  assert.equal(requestsTo(env, 'POST', '/analyze/latex').length, 0);
+
+  c.analyzeLatexRemote('x^2 + 1 = 0', { mode: 'bare_check' }, (err, res) => {
+    assert.equal(err, null);
+    bareResult = res;
+  });
+  c.analyzeLatexRemote('inline \\(a+b\\) and \\[c+d\\]', { mode: 'delimited' }, (err, res) => {
+    assert.equal(err, null);
+    assert.equal(res.matches.length, 2);
+  });
+  await settle(env);
+  assert.equal(requestsTo(env, 'POST', '/analyze/latex').length, 2);
+  assert.ok(bareResult);
+});
+
+test('ToggleLatex preserves reverse-offset replacement across multiple multi-formula textboxes', async () => {
+  const { c, env, host } = setup({ target: 'mathtype' });
+  const proseBox = host.addShape(host.main, 'textbox', 10, 10, 300, 30);
+  proseBox.text = 'Start $a$ middle $b$ end';
+  const pureBox = host.addShape(host.main, 'textbox', 10, 60, 300, 30);
+  pureBox.text = '$c$ $d$';
+  host.selection = host.shapeSelection([proseBox, pureBox]);
+  c.ToggleLatex();
+  await settle(env);
+  const convertReqs = requestsTo(env, 'POST', '/convert/snippets');
+  assert.equal(convertReqs.length, 1);
+  assert.deepEqual(convertReqs[0].body.items.map(item => item.data), ['$b$', '$a$', '$d$', '$c$']);
+  assert.equal(proseBox.text, 'Start  middle  end');
+  assert.equal(host.main.list.includes(proseBox), true);
+  assert.equal(host.main.list.includes(pureBox), false, 'formula-only textbox deleted after both spans convert');
+  assert.equal(host.main.list.filter(shape => shape.kind === 'picture').length, 4);
+  assert.deepEqual(env.alerts, []);
+});
+
+test('ToggleLatex caches readMeta once per equation shape and skips Select when toggling multiple shapes', async () => {
+  const { c, env, host } = setup({ target: 'mathtype' });
+  const pic1 = tagEquation(host, host.addShape(host.main, 'picture', 10, 10, 30, 18),
+    { mode: 'mathtype', mathml: '<math><mi>a</mi></math>', latex: 'a' });
+  const pic2 = tagEquation(host, host.addShape(host.main, 'picture', 10, 60, 30, 18),
+    { mode: 'mathtype', mathml: '<math><mi>b</mi></math>', latex: 'b' });
+  const originalReadMeta = c.readMeta;
+  let readMetaCalls = 0;
+  c.readMeta = function (shape) {
+    readMetaCalls++;
+    return originalReadMeta(shape);
+  };
+  let selectCalls = 0;
+  const origAddTextbox = host.main.Shapes.AddTextbox.bind(host.main.Shapes);
+  host.main.Shapes.AddTextbox = function (...args) {
+    const tb = origAddTextbox(...args);
+    tb.Select = () => { selectCalls++; host.selected = tb; };
+    return tb;
+  };
+  host.selection = host.shapeSelection([pic1, pic2]);
+  c.ToggleLatex();
+  await settle(env);
+  assert.equal(readMetaCalls, 2, 'readMeta must be called once per selected shape');
+  assert.equal(selectCalls, 0, 'Select() must be skipped when converting multiple equation shapes');
+  assert.equal(host.main.list.filter(shape => shape.kind === 'textbox').length, 2);
+  assert.deepEqual(env.alerts, []);
+});
+
+test('ToggleLatex batches 20 textboxes in 1 snippet chunk and bounds /analyze/latex concurrency to <= 8 preserving order', async () => {
+  const { c, env, host } = setup({ target: 'mathtype' });
+  assert.equal(c.MAX_BATCH_CHUNK_ITEMS, 32);
+  assert.equal(c.MAX_BATCH_CHUNK_BYTES, 2 * 1024 * 1024);
+
+  const boxes = [];
+  for (let i = 0; i < 20; i++) {
+    const box = host.addShape(host.main, 'textbox', 20, 20 + i * 25, 200, 20);
+    box.text = `$x_${i}$`;
+    boxes.push(box);
+  }
+  let activeAnalyze = 0;
+  let maxActiveAnalyze = 0;
+  const origAnalyze = c.analyzeLatexRemote;
+  c.analyzeLatexRemote = function (text, options, callback) {
+    activeAnalyze++;
+    if (activeAnalyze > maxActiveAnalyze) maxActiveAnalyze = activeAnalyze;
+    const delayMatch = /\$x_(\d+)\$/.exec(text);
+    const delaySteps = delayMatch ? (20 - Number(delayMatch[1])) % 5 : 0;
+    origAnalyze(text, options, (err, res) => {
+      if (delaySteps > 0) {
+        c.setTimeout(() => { activeAnalyze--; callback(err, res); }, delaySteps);
+      } else {
+        activeAnalyze--;
+        callback(err, res);
+      }
+    });
+  };
+
+  host.selection = host.shapeSelection(boxes);
+  c.ToggleLatex();
+  for (let round = 0; round < 30; round++) {
+    await settle(env);
+    if (env.timers.length > 0) flushTimers(env);
+  }
+  await settle(env);
+
+  assert.ok(maxActiveAnalyze >= 2 && maxActiveAnalyze <= 8, 'expected bounded concurrency 2..8, got ' + maxActiveAnalyze);
+  const convertReqs = requestsTo(env, 'POST', '/convert/snippets');
+  assert.equal(convertReqs.length, 1, 'all 20 textboxes fit in 1 batch chunk of size 32');
+  assert.deepEqual(convertReqs[0].body.items.map(item => item.data), boxes.map((_, i) => `$x_${i}$`));
+  assert.equal(host.main.list.filter(shape => shape.kind === 'picture').length, 20);
+  assert.equal(host.main.list.filter(shape => shape.kind === 'textbox').length, 0);
+  assert.deepEqual(env.alerts, []);
 });
 
 (async () => {

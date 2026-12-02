@@ -158,8 +158,8 @@ console.log('WPS continuation formatting tests passed');
   const document = fixture('Tìm $x$\r', { 4: { Name: 'Arial', Size: 72, Bold: -1, Italic: 0 } });
   const selection = { Start: 5, End: 5, Range: document.Range(5, 5), Font: { Size: 72 } };
   context.wps = { Application: { ActiveDocument: document, Selection: selection } };
-  context.detectEnclosingLatexAtCursor = () => ({
-    range: document.Range(4, 7), text: '$x$', start: 4, end: 7, strictlyInside: true
+  context.detectEnclosingLatexAtCursor = (_doc, _sel, callback) => callback(null, {
+    range: document.Range(4, 7), text: '$x$', latex: 'x', start: 4, end: 7, strictlyInside: true
   });
   context.ensureBridgeRunning = callback => callback();
   context.ajaxPost = (url, body, callback) => callback(200, JSON.stringify({ result: '<package/>' }));

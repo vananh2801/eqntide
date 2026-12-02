@@ -30,13 +30,129 @@ function mockToggleProgress(c) {
   return { pane, messages };
 }
 
+function mockAnalyzeLatex(req) {
+  const text = String((req && req.text) || '');
+  const mode = (req && req.mode) || 'delimited';
+  const maxLen = typeof (req && req.max_match_len) === 'number' ? req.max_match_len : 2000;
+  const trimmed = text.trim();
+  const isBeginEnv = trimmed.indexOf('\\begin') === 0 && /\\end\{[^}]+\}\s*$/.test(trimmed);
+  let isBare = false;
+  if (trimmed && trimmed.length <= 1000 && !/[\u0001\uFFFC\u0007\t]/.test(trimmed) &&
+      (!/[\r\n\u000B]/.test(trimmed) || isBeginEnv)) {
+    const markers = ['\\frac', '\\dfrac', '\\sqrt', '\\sum', '\\int', '\\alpha', '\\beta', '\\gamma', '\\times', '\\pm', '\\le', '\\ge', '\\ne'];
+    if ((trimmed.startsWith('$') && trimmed.endsWith('$') && trimmed.replace(/\$/g, '').trim()) ||
+        (trimmed.startsWith('\\[') && trimmed.endsWith('\\]') && trimmed.slice(2, -2).trim()) ||
+        (trimmed.startsWith('\\(') && trimmed.endsWith('\\)') && trimmed.slice(2, -2).trim()) ||
+        isBeginEnv || markers.some(marker => trimmed.includes(marker))) {
+      isBare = true;
+    } else if (trimmed.length <= 120 && trimmed.includes('=') && /[+\-^_]/.test(trimmed)) {
+      const proseWords = trimmed.match(/[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]{3,}/g);
+      isBare = !proseWords || proseWords.length < 3;
+    }
+  }
+  if (mode === 'bare_check') {
+    return { status: 'ok', matches: [], enclosing_index: null, is_bare_latex: isBare };
+  }
+  const regex = /(\$\$[\s\S]*?\$\$)|(\\\[[\s\S]*?\\\])|(\\\([^\r\n\u0007\u000B]*?\\\))|(\$(?:\\[^\r\n]|[^\\$\r\n])+?\$)/g;
+  const matches = [];
+  let found;
+  while ((found = regex.exec(text)) !== null) {
+    const raw = found[0];
+    let slashes = 0;
+    let idx = found.index;
+    while (idx > 0 && text.charAt(--idx) === '\\') slashes++;
+    if (raw[0] === '$' && slashes % 2 === 1) {
+      regex.lastIndex = found.index + 1;
+      continue;
+    }
+    if (raw.length > maxLen || /[\u0001\uFFFC\u0007]/.test(raw) || /(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)/.test(raw)) {
+      continue;
+    }
+    let delimiter = '$';
+    let inner = raw.slice(1, -1).trim();
+    if (raw.startsWith('$$')) { delimiter = '$$'; inner = raw.slice(2, -2).trim(); }
+    else if (raw.startsWith('\\[')) { delimiter = '\\['; inner = raw.slice(2, -2).trim(); }
+    else if (raw.startsWith('\\(')) { delimiter = '\\('; inner = raw.slice(2, -2).trim(); }
+    if (!inner) continue;
+    matches.push({ utf16_start: found.index, utf16_end: found.index + raw.length, raw, latex: inner, delimiter });
+  }
+  let enclosing_index = null;
+  if (typeof (req && req.caret_utf16) === 'number') {
+    const caret = req.caret_utf16;
+    const matchIdx = matches.findIndex(item => caret >= item.utf16_start && caret <= item.utf16_end);
+    if (matchIdx >= 0) enclosing_index = matchIdx;
+  }
+  return { status: 'ok', matches, enclosing_index, is_bare_latex: isBare };
+}
+
+function makeBatchReply(req, convertItem) {
+  const items = (req && Array.isArray(req.items)) ? req.items : [];
+  let converted = 0;
+  let skipped = 0;
+  let errors = 0;
+  const results = items.map((item, idx) => {
+    const id = item.id !== undefined ? String(item.id) : String(idx);
+    const reply = convertItem(item, idx, req);
+    const status = reply.status || 200;
+    if (status === 200) {
+      converted++;
+      return Object.assign({}, reply.body || {}, { id, ok: true, status: 200 });
+    }
+    if (status === 422) skipped++;
+    else errors++;
+    return { id, ok: false, status, error: (reply.body && reply.body.error) || reply.error || ('HTTP ' + status) };
+  });
+  return {
+    status: 'ok',
+    action_id: req && req.action_id,
+    summary: { found: items.length, converted, skipped, errors },
+    results
+  };
+}
+
+function mockBridgeAjax(convertItem, extra = {}) {
+  return (url, payload, callback) => {
+    const pathName = url.replace('http://127.0.0.1:17890', '').split('?')[0];
+    if (pathName === '/diagnostics/client-error' || pathName === '/log') {
+      if (extra.onDiagnostic && pathName === '/diagnostics/client-error') {
+        extra.onDiagnostic(JSON.parse(payload));
+      }
+      callback(200, JSON.stringify({ status: 'ok' }));
+      return;
+    }
+    const req = payload ? JSON.parse(payload) : {};
+    if (pathName === '/analyze/latex') {
+      callback(200, JSON.stringify(mockAnalyzeLatex(req)));
+      return;
+    }
+    if (pathName === '/convert/snippets') {
+      if (extra.onBatch) return extra.onBatch(req, callback);
+      callback(200, JSON.stringify(makeBatchReply(req, convertItem)));
+      return;
+    }
+    if (pathName === '/convert/snippet') {
+      if (extra.onSnippet) return extra.onSnippet(req, callback);
+      const reply = convertItem(req, 0, req);
+      callback(reply.status || 200, JSON.stringify(reply.body || {}));
+      return;
+    }
+    if (extra.onOther) return extra.onOther(pathName, req, callback);
+    callback(200, '{}');
+  };
+}
+
 {
   const c = controller();
   const fragment = String.raw`0,25\text{\$}$`;
-  assert.equal(c.findAllLatexMatches(fragment).length, 0);
-  assert.equal(c.findEnclosingLatexInPara(fragment, fragment.length - 2), null);
   const valid = String.raw`$0,25\text{\$}$`;
-  assert.equal(c.findAllLatexMatches(fragment + '\r' + valid)[0].raw, valid);
+  c.ajaxPost = mockBridgeAjax(() => ({ status: 200, body: {} }));
+  let analyzed = null;
+  c.analyzeLatexRemote(fragment + '\r' + valid, { mode: 'delimited' }, (err, res) => {
+    assert.equal(err, null);
+    analyzed = res;
+  });
+  assert.equal(analyzed.matches.length, 1);
+  assert.equal(analyzed.matches[0].raw, valid);
   let viewportPage = 9;
   let refreshes = 0;
   const zoom = { set Percentage(_value) { viewportPage = 1; } };
@@ -88,6 +204,7 @@ for (const source of [String.raw`\dfrac{1}{2}`, String.raw`$\dfrac{1}{2}$`, Stri
   let captured;
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.ensureBridgeRunning = callback => callback();
+  c.ajaxPost = mockBridgeAjax(() => ({ status: 200, body: {} }));
   c.batchLatexToMathType = (actualDoc, actualSelection, matches) => {
     assert.equal(actualDoc, doc);
     assert.equal(actualSelection, selection);
@@ -262,7 +379,7 @@ for (const branch of ['single', 'selected', 'batch']) {
   selection.Range = doc.Range(21, 21);
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.ensureBridgeRunning = callback => callback();
-  c.ajaxPost = (url, body, callback) => callback(200, JSON.stringify({ result: '\\frac{1}{2}x=3' }));
+  c.ajaxPost = mockBridgeAjax(() => ({ status: 200, body: { result: '\\frac{1}{2}x=3' } }));
   const targets = [{ start: 20, end: 35, xml: '<m:oMath/>', isDisplay: false }];
   if (branch === 'single') {
     c.findEquationTarget = () => doc.Range(20, 35);
@@ -299,14 +416,12 @@ for (const branch of ['single', 'selected', 'batch']) {
     replaced.push({ start: targetRange.Start, end: targetRange.End, text: targetRange.Text, result: convData.result });
     return {};
   };
-  c.ajaxPost = (url, body, callback) => {
-    const req = JSON.parse(body);
-    if (req.data.includes('verticalstrike')) {
-      callback(422, JSON.stringify({ status: 'error', error: 'Vertical strike is not supported in MathType' }));
-    } else {
-      callback(200, JSON.stringify({ result: '<pkg/>' }));
+  c.ajaxPost = mockBridgeAjax(item => {
+    if (item.data.includes('verticalstrike')) {
+      return { status: 422, body: { status: 'error', error: 'Vertical strike is not supported in MathType' } };
     }
-  };
+    return { status: 200, body: { result: '<pkg/>' } };
+  });
   c.ToggleLatex();
   assert.equal(replaced.length, 1);
   assert.equal(replaced[0].text, '$\\frac{1}{2}$');
@@ -590,7 +705,7 @@ console.log('WPS taskpane upgrade regression tests passed');
       }
     }
   };
-  c.ajaxPost = (url, body, cb) => cb(200, JSON.stringify({ result: '\\frac{\\pi}{3}' }));
+  c.ajaxPost = mockBridgeAjax(() => ({ status: 200, body: { result: '\\frac{\\pi}{3}' } }));
   c.ToggleLatex();
   assert.equal(text, 'Prefix $\\frac{\\pi}{3}$ suffix\r');
   assert.equal(toggleCursor, oleStart + '$\\frac{\\pi}{3}$'.length);
@@ -784,7 +899,8 @@ for (const markup of ['<w:drawing/>', '<o:OLEObject ProgID="Equation.DSMT4"/>'])
     };
     const doc = { Content: { End: 10 }, Range: () => ({ Text: ' ', InlineShapes: shapes }) };
     c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
-    c.ensureBridgeRunning = () => assert.fail('an adjacent object must not trigger conversion');
+    c.ensureBridgeRunning = cb => cb();
+    c.ajaxPost = mockBridgeAjax(() => assert.fail('an adjacent object must not trigger conversion'));
     const alerts = [];
     c.alert = message => alerts.push(message);
     c.ToggleLatex();
@@ -839,7 +955,7 @@ for (const markup of ['<w:drawing/>', '<o:OLEObject ProgID="Equation.DSMT4"/>'])
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.ensureBridgeRunning = cb => cb();
   const pkg = '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/></pkg:package>';
-  c.ajaxPost = (url, body, cb) => cb(200, JSON.stringify({ result: pkg }));
+  c.ajaxPost = mockBridgeAjax(() => ({ status: 200, body: { result: pkg } }));
   c.ToggleLatex();
   const ole = '<' + 'OLE_26_CHARS_PLACEHOLDER' + '>';
   assert.equal(selection.Font.Size, 72, 'batch Toggle TeX must restore source size at collapsed caret');
@@ -893,10 +1009,10 @@ for (const markup of ['<w:drawing/>', '<o:OLEObject ProgID="Equation.DSMT4"/>'])
     insertedRange = { start: rng.Start, end: rng.End, text: docText.slice(rng.Start, rng.End) };
     return {};
   };
-  c.ajaxPost = (url, body, cb) => {
-    convertedLatex = JSON.parse(body).data;
-    cb(200, JSON.stringify({ result: '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/></pkg:package>' }));
-  };
+  c.ajaxPost = mockBridgeAjax(item => {
+    convertedLatex = item.data;
+    return { status: 200, body: { result: '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/></pkg:package>' } };
+  });
   c.ToggleLatex();
   assert.equal(convertedLatex, '\\frac{3\\pi}{4}');
   assert.deepEqual(insertedRange, { start: targetStart, end: targetEnd, text: '$\\frac{3\\pi}{4}$' });
@@ -938,12 +1054,11 @@ console.log('WPS MathType OLE range, fallback, and error-diagnostic tests passed
   };
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.ensureBridgeRunning = cb => cb();
-  c.ajaxPost = (url, body, cb) => {
-    const req = JSON.parse(body);
-    sentFonts.push(req.font_pt);
-    assert.ok(req.font_pt >= 1 && req.font_pt <= 200, 'font_pt must never be wdUndefined 9999999');
-    cb(200, JSON.stringify({ result: '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/></pkg:package>' }));
-  };
+  c.ajaxPost = mockBridgeAjax(item => {
+    sentFonts.push(item.font_pt);
+    assert.ok(item.font_pt >= 1 && item.font_pt <= 200, 'font_pt must never be wdUndefined 9999999');
+    return { status: 200, body: { result: '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/></pkg:package>' } };
+  });
   c.ToggleLatex();
   assert.deepEqual(sentFonts, [12, 12]);
   assert.equal(text, 'Cho M và M xong.\r');
@@ -1202,38 +1317,46 @@ for (const platform of ['Linux x86_64', 'Win32']) {
   c.ensureBridgeRunning = cb => cb();
 
   const pending = [];
-  let maxInFlight = 0;
-  let totalSent = 0;
-  c.ajaxPost = (url, body, cb) => {
-    totalSent++;
-    pending.push(cb);
-    if (pending.length > maxInFlight) maxInFlight = pending.length;
-  };
+  const batchRequests = [];
+  c.ajaxPost = mockBridgeAjax(
+    () => ({ status: 200, body: { result: '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/></pkg:package>' } }),
+    {
+      onBatch(req, cb) {
+        batchRequests.push(req);
+        pending.push({ req, cb });
+      }
+    }
+  );
 
   c.ToggleLatex();
   assert.equal(pane.DockPosition, 3);
   assert.equal(pane.Visible, true);
   c.ToggleLatex();
   assert.ok(rangeCalls < 200, `cumShift + chunked scan must avoid O(N^2) COM calls (got ${rangeCalls})`);
-  assert.equal(maxInFlight, 8, 'must cap concurrent HTTP requests to 8');
-  const response = JSON.stringify({ result: '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/></pkg:package>' });
-  const first = pending.shift();
-  pending.pop()(200, response);
-  timers.shift()();
-  assert.equal(imported.length, 0, 'later ready results must wait for the next target');
-  assert.equal(totalSent, 8, 'completed results still occupy a slot');
-  first(200, response);
-  assert.equal(imported.length, 0, 'HTTP callback must yield before document writes');
-  timers.shift()();
-  assert.deepEqual(imported, ['$x_34$'], 'first replacement happens while requests are pending');
-  assert.equal(totalSent, 9, 'retiring the first item refills one slot');
+  assert.equal(pending.length, 1, 'must dispatch one bounded batch chunk at a time');
+  assert.equal(batchRequests[0].items.length, 8, 'first chunk must be capped at 8 items');
+  assert.equal(batchRequests[0].source_app, 'wps_writer');
+  assert.equal(batchRequests[0].operation, 'toggle_tex');
+  const firstActionId = batchRequests[0].action_id;
+  assert.ok(firstActionId);
+  const pkg = '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/></pkg:package>';
+  const firstBatch = pending.shift();
+  firstBatch.cb(200, JSON.stringify(makeBatchReply(firstBatch.req, () => ({ status: 200, body: { result: pkg } }))));
+  assert.equal(imported.length, 8, 'first 8-item chunk applies cleanly in one DOM slice');
+  assert.equal(imported[0], '$x_34$');
+  assert.equal(batchRequests.length, 1, 'second chunk waits until first chunk DOM replacement completes');
   c.ToggleLatex();
-  assert.equal(totalSent, 9, 'a second toggle cannot start while the first batch is active');
+  assert.equal(batchRequests.length, 1, 'a second toggle cannot start while the first batch is active');
   while (pending.length || timers.length) {
-    while (pending.length) pending.shift()(200, response);
+    while (pending.length) {
+      const next = pending.shift();
+      next.cb(200, JSON.stringify(makeBatchReply(next.req, () => ({ status: 200, body: { result: pkg } }))));
+    }
     if (timers.length) timers.shift()();
   }
-  assert.equal(totalSent, formulaCount);
+  assert.equal(batchRequests.length, 5, '35 items split into four 8-item chunks + 3');
+  assert.equal(batchRequests[4].items.length, 3);
+  assert.equal(batchRequests[4].action_id, firstActionId, 'all chunks of one click share one action_id');
   assert.ok(!docText.includes('$x_'), 'all 35 formulas must be converted');
   assert.deepEqual(imported, Array.from({ length: formulaCount }, (_, i) => `$x_${formulaCount - 1 - i}$`));
   assert.equal(collapses, 0, 'LaTeX batch must leave the selection alone');
@@ -1258,10 +1381,10 @@ console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift test
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   const targets = c.findAllEquationTargetsInRange(selection.Range, doc);
   assert.equal(targets[0].end, 5, 'replacement remains limited to the object marker');
-  c.ajaxPost = (_url, payload, done) => {
-    assert.equal(JSON.parse(payload).data, ole);
-    done(200, '{"result":"x^2"}');
-  };
+  c.ajaxPost = mockBridgeAjax(item => {
+    assert.equal(item.data, ole);
+    return { status: 200, body: { result: 'x^2' } };
+  });
   c.replaceEquationWithLatex = (_doc, start, end, text) => replacements.push([start, end, text]);
   c.batchEquationToLatex(doc, selection, targets);
   assert.deepEqual(replacements, [[4, 5, '$x^2$']]);
@@ -1282,7 +1405,6 @@ console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift test
 {
   const c = controller();
   const oldObjects = [];
-  const responses = [];
   const written = [];
   const alerts = [];
   let generation = 0;
@@ -1303,23 +1425,21 @@ console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift test
   } };
   const selection = { Range: { OMaths: { Count: 2, Item: index => oldObjects[index - 1] } } };
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
-  c.ajaxPost = (_url, _payload, done) => { responses.push(done); };
+  c.ajaxPost = mockBridgeAjax((_item, idx) => ({ status: 200, body: { result: idx === 0 ? 'y' : 'x' } }));
   c.replaceEquationWithLatex = (_doc, start) => { written.push(start); generation++; };
   c.alert = message => alerts.push(message);
   c.batchEquationToLatex(doc, selection, c.findAllEquationTargetsInRange(selection.Range, doc));
-  responses[1](200, '{"result":"x"}');
-  responses[0](200, '{"result":"y"}');
   assert.deepEqual(written, [6, 2]);
   assert.match(alerts[0], /Found: 2[\s\S]*Converted: 2/);
 }
 
-// Equation-to-LaTeX extracts XML as the window advances and writes before the final request.
+// Equation-to-LaTeX extracts XML lazily per chunk and writes in reverse order without retaining XML.
 {
   const c = controller();
   const pending = [];
   const written = [];
   const reads = [];
-  const targets = Array.from({ length: 12 }, (_, start) => ({ start, end: start + 1, isOmml: false }));
+  const targets = Array.from({ length: 35 }, (_, start) => ({ start, end: start + 1, isOmml: false }));
   const doc = { Range(start) {
     return {
       get WordOpenXML() { reads.push(start); return '<m:oMath>' + start + '</m:oMath>'; },
@@ -1327,33 +1447,36 @@ console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift test
     };
   } };
   let collapses = 0;
-  const selection = { Start: 0, End: 12, Collapse() { collapses++; } };
+  const selection = { Start: 0, End: 35, Collapse() { collapses++; } };
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.alert = () => {};
   c.replaceEquationWithLatex = (_doc, start) => written.push(start);
-  c.ajaxPost = (_url, _payload, done) => { pending.push(done); };
+  c.ajaxPost = mockBridgeAjax(
+    () => ({ status: 200, body: { result: 'x' } }),
+    {
+      onBatch(req, cb) { pending.push({ req, cb }); }
+    }
+  );
   c.batchEquationToLatex(doc, selection, targets);
-  assert.deepEqual(reads, [11, 10, 9, 8, 7, 6, 5, 4]);
-  const first = pending.shift();
-  const response = '{"result":"x"}';
-  pending.shift()(200, response);
-  assert.deepEqual(written, []);
+  // First chunk reads only the top 8 targets lazily before sending.
   assert.equal(reads.length, 8);
-  first(200, response);
-  assert.deepEqual(written, [11, 10]);
-  assert.deepEqual(reads.slice(8), [11, 3, 10, 2]);
-  while (pending.length) pending.shift()(200, response);
-  assert.deepEqual(written, Array.from({ length: 12 }, (_, index) => 11 - index));
+  assert.equal(reads[0], 34);
+  assert.equal(reads[7], 27);
+  assert.equal(pending.length, 1);
+  while (pending.length) {
+    const next = pending.shift();
+    next.cb(200, JSON.stringify(makeBatchReply(next.req, () => ({ status: 200, body: { result: 'x' } }))));
+  }
+  assert.deepEqual(written, Array.from({ length: 35 }, (_, index) => 34 - index));
   assert.equal(collapses, 0, 'equation batch must leave the selection alone');
   assert.ok(targets.every(target => !('xml' in target) && !('latex' in target)));
 }
 
-// A same-length user edit stops the active window and cancels outstanding requests.
+// A same-length user edit stops the active batch without replacing invalidated targets.
 {
   const c = controller();
   const callbacks = [];
   const alerts = [];
-  let aborted = 0;
   let text = '$x$ $y$ $z$';
   const doc = {
     get Content() { return { End: text.length }; },
@@ -1366,16 +1489,17 @@ console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift test
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   const { pane } = mockToggleProgress(c);
   c.ensureBridgeRunning = done => done();
-  c.ajaxPost = (_url, _payload, done) => {
-    callbacks.push(done);
-    return { abort() { aborted++; done(0, ''); } };
-  };
+  c.ajaxPost = mockBridgeAjax(
+    () => ({ status: 200, body: { result: 'unused' } }),
+    {
+      onBatch(req, done) { callbacks.push({ req, done }); }
+    }
+  );
   c.alert = message => alerts.push(message);
   c.ToggleLatex();
   text = text.replace('$z$', '$w$');
   c.onDocumentChange();
-  callbacks[0](200, '{"result":"unused"}');
-  assert.equal(aborted, 2);
+  callbacks[0].done(200, JSON.stringify(makeBatchReply(callbacks[0].req, () => ({ status: 200, body: { result: 'unused' } }))));
   assert.equal(pane.Visible, false);
   assert.equal(c.g_latexBatchActive, false);
   assert.equal(text, '$x$ $y$ $w$');
@@ -1413,7 +1537,7 @@ for (const hostBehavior of ['insert', 'no-op import', 'no-op delete']) {
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.alert = message => alerts.push(message);
   c.ensureBridgeRunning = ready => ready();
-  c.ajaxPost = (_url, _body, done) => done(200, JSON.stringify({ result: '<o:OLEObject ProgID="Equation.DSMT4"/>' }));
+  c.ajaxPost = mockBridgeAjax(() => ({ status: 200, body: { result: '<o:OLEObject ProgID="Equation.DSMT4"/>' } }));
   c.ToggleLatex();
   if (hostBehavior === 'insert') {
     assert.equal(text, 'OLE# M and M #OLE');
@@ -1430,7 +1554,6 @@ for (const hostBehavior of ['insert', 'no-op import', 'no-op delete']) {
 for (const failure of ['unchanged', 'deleted', 'unrestorable', 'noop']) {
   const c = controller();
   const alerts = [];
-  const pending = [];
   const imports = [];
   const source = '$a$ $b$ $c$ $d$';
   let text = source;
@@ -1469,12 +1592,13 @@ for (const failure of ['unchanged', 'deleted', 'unrestorable', 'noop']) {
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   const { pane, messages } = mockToggleProgress(c);
   c.ensureBridgeRunning = cb => cb();
-  c.ajaxPost = (_url, body, cb) => pending.push([JSON.parse(body).data, cb]);
+  c.ajaxPost = mockBridgeAjax(item => (
+    item.data === 'a' || item.data === 'd'
+      ? { status: 422, body: { error: 'unsupported' } }
+      : { status: 200, body: { result: '<o:OLEObject ProgID="Equation.DSMT4"/>' } }
+  ));
 
   c.ToggleLatex();
-  for (const [latex, cb] of pending) {
-    cb(latex === 'a' || latex === 'd' ? 422 : 200, JSON.stringify({ result: '<o:OLEObject ProgID="Equation.DSMT4"/>' }));
-  }
   const stopped = failure === 'unrestorable';
   assert.deepEqual(imports, stopped ? ['$c$'] : ['$c$', '$b$']);
   assert.equal(text, stopped ? '$a$ $b$ X $d$' : '$a$ # $c$ $d$');
@@ -1551,6 +1675,7 @@ for (const failure of ['unchanged', 'deleted', 'unrestorable', 'noop']) {
   let eqCalled = false;
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.ensureBridgeRunning = cb => cb();
+  c.ajaxPost = mockBridgeAjax(() => ({ status: 200, body: {} }));
   c.findAllEquationTargetsInRange = () => fakeEq;
   c.batchLatexToMathType = () => { latexCalled = true; };
   c.batchEquationToLatex = (_d, _s, targets) => {
@@ -1563,10 +1688,15 @@ for (const failure of ['unchanged', 'deleted', 'unrestorable', 'noop']) {
 
   // Even without equations, multi-paragraph prose with '=' and '-' must not become one equation,
   // and stray $$ across blank lines must not swallow multiple paragraphs.
-  assert.equal(c.isLatexText(examText), false);
-  assert.equal(c.isLatexText('Câu 10: Cho cấp số cộng với u_1 = 3 và u_2 = 5 - 1'), false);
-  assert.equal(c.isLatexText('x^2 + 1 = 0'), true);
-  assert.equal(c.findAllLatexMatches('$$start\r\n\r\nmiddle\r\n\r\nend$$').length, 0);
+  const checkAnalyze = (txt, mode) => {
+    let out;
+    c.analyzeLatexRemote(txt, { mode }, (err, res) => { assert.equal(err, null); out = res; });
+    return out;
+  };
+  assert.equal(checkAnalyze(examText, 'bare_check').is_bare_latex, false);
+  assert.equal(checkAnalyze('Câu 10: Cho cấp số cộng với u_1 = 3 và u_2 = 5 - 1', 'bare_check').is_bare_latex, false);
+  assert.equal(checkAnalyze('x^2 + 1 = 0', 'bare_check').is_bare_latex, true);
+  assert.equal(checkAnalyze('$$start\r\n\r\nmiddle\r\n\r\nend$$', 'delimited').matches.length, 0);
 }
 console.log('WPS Ctrl+A full-document prose vs equation priority tests passed');
 
@@ -1618,17 +1748,16 @@ console.log('WPS Ctrl+A full-document prose vs equation priority tests passed');
   const pending = [];
   let alerts = [];
   c.alert = message => alerts.push(message);
-  c.ajaxPost = (_u, _b, cb) => pending.push(cb);
+  c.ajaxPost = mockBridgeAjax((_item, idx) => (
+    idx === 0 ? { status: 422, body: { error: 'unsupported' } } : { status: 200, body: { result: 'x^2' } }
+  ));
   c.batchEquationToLatex(doc, {}, targets);
-  assert.equal(pane.Visible, true);
-  pending[1](200, JSON.stringify({ result: 'x^2' }));
-  assert.equal(docText, 'A # # B', 'out-of-order results wait for their turn');
-  pending[0](422, '');
   assert.equal(extraWordOpenXmlReads, 3, 'read XML at dispatch and verify only the successful target');
   assert.ok(targets.every(item => !('xml' in item) && !('latex' in item)), 'target metadata retains no payload or result');
   assert.equal(docText, 'A $x^2$ # B');
   assert.equal(pane.Visible, false);
-  assert.deepEqual(messages, ['Replacing with LaTeX (0 / 2)…', null]);
+  assert.equal(messages[0], 'Replacing with LaTeX (0 / 2)…');
+  assert.equal(messages.at(-1), null);
   assert.match(alerts[0], /Found: 2[\s\S]*Converted: 1[\s\S]*Skipped\/Errors: 1/);
 }
 {
@@ -1785,12 +1914,12 @@ console.log('WPS Flat OPC compaction & taskpane bounded-concurrency tests passed
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.ensureBridgeRunning = callback => callback();
   c.alert = message => alerts.push(message);
-  c.ajaxPost = (_url, body, done) => {
-    const xml = JSON.parse(body).data;
+  c.ajaxPost = mockBridgeAjax(item => {
+    const xml = item.data;
     requested.push(xml);
-    if (xml.includes('ProgID="Equation.DSMT4"')) done(422, '{}');
-    else done(200, '{"result":"x"}');
-  };
+    if (xml.includes('ProgID="Equation.DSMT4"')) return { status: 422, body: {} };
+    return { status: 200, body: { result: 'x' } };
+  });
   c.replaceEquationWithLatex = (_doc, start) => replaced.push(start);
   c.ToggleLatex();
   assert.equal(requested.length, 4);
@@ -1931,7 +2060,7 @@ console.log('WPS Flat OPC compaction & taskpane bounded-concurrency tests passed
   c.ensureBridgeRunning = cb => cb();
   c.alert = () => {};
   const pkg = '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/></pkg:package>';
-  c.ajaxPost = (_u, _b, cb) => cb(200, JSON.stringify({ result: pkg, width_pt: 10, height_pt: 10, depth_pt: 0 }));
+  c.ajaxPost = mockBridgeAjax(() => ({ status: 200, body: { result: pkg, width_pt: 10, height_pt: 10, depth_pt: 0 } }));
 
   // 1. InsertMathTypeEquation
   assert.equal(c.InsertMathTypeEquation({ flat_opc: pkg, width_pt: 10, height_pt: 10, depth_pt: 0 }), true);
@@ -1944,7 +2073,8 @@ console.log('WPS Flat OPC compaction & taskpane bounded-concurrency tests passed
   text = '$a=1$ $b=2$';
   selection.Start = 0; selection.End = text.length; selection.Text = text;
   selection.Range = doc.Range(0, text.length);
-  c.batchLatexToMathType(doc, selection, c.findAllLatexMatches(text), { start: 0, end: text.length, fontPt: 12 });
+  const batchMatches = mockAnalyzeLatex({ text, mode: 'delimited' }).matches.map(item => c.normalizeLatexMatch(item, 0));
+  c.batchLatexToMathType(doc, selection, batchMatches, { start: 0, end: text.length, fontPt: 12 });
   while (timers.length) timers.shift()();
   assert.deepEqual(calls, ['fields.update', 'refresh']);
 
@@ -2082,16 +2212,11 @@ console.log('WPS Fields.Update post-insert refresh regression tests passed');
   c.wps = { Application: { ActiveDocument: doc, Selection: { Start: 0, End: 100 } } };
   mockToggleProgress(c);
   c.alert = msg => alerts.push(msg);
-  c.ajaxPost = (_url, _payload, done) => {
-    callbacks.push(done);
-    return { abort() { done(0, ''); } };
-  };
+  c.ajaxPost = mockBridgeAjax(() => ({ status: 200, body: { result: 'x' } }));
   c.batchEquationToLatex(doc, c.wps.Application.Selection, targets);
-  // First slot returns 200 OK; second slot gets aborted with status 0 during finish(error).
-  callbacks[0](200, '{"result":"x"}');
   assert.equal(alerts.length, 1);
   assert.match(alerts[0], /The equation changed during Toggle LaTeX at 20\./);
-  assert.equal(alerts[0].includes('HTTP 0'), false, 'aborted sibling request must not append HTTP 0');
+  assert.equal(alerts[0].includes('HTTP 0'), false, 'signature abort must not append HTTP 0');
 }
 {
   // findToggleObjectAt falls back cleanly when binary search hits a broken item;

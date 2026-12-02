@@ -17,6 +17,16 @@ MODULE_NAME = "EqnTideMacros"  # Must differ from PROJECT_NAME to avoid VBE name
 _VBA_PROJECT_VERSION = 0x00B5  # Office 2016+ VBA7.1; empty cache forces Word to compile source
 
 if not UI_ONLY:
+    try:
+        import ms_ovba  # noqa: F401
+        import olefile  # noqa: F401
+        import oletools  # noqa: F401
+    except ImportError:
+        from pathlib import Path
+        for site_dir in sorted(Path.home().glob(".local/lib/python*/site-packages"), reverse=True):
+            if (site_dir / "ms_ovba").is_dir() and str(site_dir) not in sys.path:
+                sys.path.insert(0, str(site_dir))
+
     from excel_press import CompressedVBA
     from filetime_compat import patch_filetime
 
