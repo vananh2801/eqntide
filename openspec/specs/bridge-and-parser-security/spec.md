@@ -18,7 +18,7 @@ The local HTTP bridge SHALL require every incoming request to include a `Host` h
 - **THEN** the bridge MUST reject the request with HTTP 403 and MUST NOT emit wildcard `Access-Control-Allow-Origin: *`
 
 #### Scenario: Unauthenticated API request is rejected while synchronized clients succeed
-- **WHEN** a client calls `/session/open`, `/session/:id`, `/session/:id/update`, `/convert/snippet`, `/convert/document`, or `/window/show` without a valid per-user token
+- **WHEN** a client calls `/session/open`, `/session/:id`, `/session/:id/update`, `/convert/snippet`, `/convert/flat-opc-batch`, or `/window/show` without a valid per-user token
 - **THEN** the bridge MUST return HTTP 401
 - **AND WHEN** the Desktop app, Word VBA template, or WPS JS Add-in supplies the current user's token
 - **THEN** the bridge MUST accept the request and return normal conversion/session responses
@@ -49,12 +49,12 @@ The bridge SHALL NOT expose an arbitrary OS launcher endpoint (`/open/folder`), 
 - **WHEN** a client calls `POST /session/nonexistent-id/update`
 - **THEN** the bridge MUST reject the request with HTTP 404 without creating any `.emf`, `.png`, or `.pptx` file in the system temporary directory
 
-### Requirement: Document conversion endpoint restricts output targets
-The `/convert/document` endpoint SHALL verify that both the input path and any specified output path have a `.docx` extension (case-insensitive) and resolve to regular writable document targets without corrupting non-DOCX files.
+### Requirement: Bridge removes HTTP document-mutation endpoint
+The local HTTP bridge SHALL NOT expose `POST /convert/document` for mutating `.docx` files on disk over HTTP, while preserving in-process `.docx` validation and conversion services for `eqntide-cli` and `eqntide-desktop`.
 
-#### Scenario: Non-DOCX output path is rejected
-- **WHEN** a client calls `POST /convert/document` with a `.docx` input and an `output_path` ending in `.exe`, `.bat`, or `.txt`
-- **THEN** the bridge MUST reject the request with HTTP 400 without writing the output file
+#### Scenario: Removed document conversion route returns not found
+- **WHEN** a client sends an authenticated request to `POST /convert/document`
+- **THEN** the bridge MUST return HTTP 404 without reading or modifying any `.docx` file on disk
 
 ### Requirement: Bridge bounds request sizes, concurrency, wait timeouts, and stale state
 The bridge SHALL enforce an upper bound on HTTP request body size, bounded request concurrency, a clamped maximum long-poll timeout, and periodic cleanup of expired sessions and temporary `.emf`, `.png`, and `.pptx` session and snippet preview files.
