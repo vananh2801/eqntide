@@ -117,7 +117,7 @@ def desktop_entry(executable):
     return f"""[Desktop Entry]
 Type=Application
 Name=EqnTide
-Comment=Equation editor and DOCX converter
+Comment=Equation editor, DOCX converter, and Office/WPS bridge
 Exec={executable} %u
 Icon=eqntide
 Terminal=false
@@ -279,7 +279,7 @@ def main():
                 "Replaces: eqn-tide, eqntide-native-preview\n"
                 "Provides: eqn-tide, eqntide-native-preview\n"
                 "Depends: libc6, libgcc-s1, libgl1, libx11-6, libxcb1, libxkbcommon0, libwayland-client0, libdbus-1-3, xdg-desktop-portal, zenity, python3\n"
-                "Description: EqnTide native Rust equation editor and DOCX converter\n"
+                "Description: EqnTide native Rust equation editor, DOCX converter, and Office/WPS bridge\n"
             )
             (control / "postinst").write_text('#!/bin/sh\nset -e\nif [ "$1" = configure ]; then\n' + SESSION_POSTINSTALL + 'fi\nexit 0\n')
             (control / "postinst").chmod(0o755)
@@ -299,7 +299,7 @@ def main():
             spec.write_text(f"""Name: eqntide
 Version: {rpm_ver}
 Release: {rpm_rel}
-Summary: Native Rust equation editor and DOCX converter
+Summary: Native Rust equation editor, DOCX converter, and Office/WPS bridge
 License: MIT
 Provides: eqn-tide = %{{version}}-%{{release}}
 Provides: eqntide-native-preview = %{{version}}-%{{release}}
@@ -310,7 +310,7 @@ Requires: libX11.so.6()(64bit), libxcb.so.1()(64bit), libxkbcommon.so.0()(64bit)
 # SONAME capabilities also cover dynamically loaded UI libraries regardless
 # of distribution-specific package names (e.g. Fedora 45 split Wayland).
 %description
-EqnTide equation editor and DOCX conversion tools.
+EqnTide equation editor, DOCX conversion tools, and Office/WPS add-in bridge.
 %install
 mkdir -p %{{buildroot}}
 cp -a {tree}/usr {tree}/etc %{{buildroot}}/

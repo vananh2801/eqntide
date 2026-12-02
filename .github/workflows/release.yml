@@ -16,26 +16,32 @@ permissions:
   contents: read
 
 jobs:
-  packages:
-    uses: ./.github/workflows/build-native.yml
+  checks:
+    uses: ./.github/workflows/ci.yml
 
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: packages
+    needs: checks
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
           pattern: eqntide-*
           path: dist
           merge-multiple: true
+      - name: Verify complete release asset set
+        run: python scripts/check_release.py --artifacts dist
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true
           files: |
             dist/*/*/*.tar.gz
             dist/*/*/*.deb

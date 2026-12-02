@@ -24,7 +24,7 @@ fi
 write_unit() {
 cat <<EOF
 [Unit]
-Description=EqnTide local bridge for Word and WPS
+Description=EqnTide local bridge for Office and WPS
 PartOf=graphical-session.target
 After=graphical-session.target
 
