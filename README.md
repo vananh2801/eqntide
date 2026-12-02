@@ -112,12 +112,13 @@ Start `eqntide-desktop` or `eqntide-cli --server` before opening an add-in:
 | `Tab` / `Shift+Tab` | Move between structural placeholders |
 | `\` in canvas | Open native LaTeX command popup (`↑/↓`, `Tab`/`Enter`, `Esc`) |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo (includes source-sync and matrix edits) |
-| `Ctrl+S` | Save & return equation to Word/WPS (or save MathML standalone) |
+| `Ctrl+S` | Save & return equation to Word/PowerPoint/WPS (or save MathML standalone) |
 
-- **Editing & Live LaTeX:** Typing in the LaTeX source field updates the canvas after a `180 ms` debounce; invalid drafts keep the last valid formula visible and report the error in the status bar. Extended commands (`\dfrac`, `\tfrac`, `\sfrac`, `\atopfrac`, `\prescript`, `\overset`, `\underset`, `\limits`, `\nolimits`, `\enclose{notation}{body}`, `\boxed`, `\cancel`, `\bcancel`, `\xcancel`) are mapped in [src/catalog.rs](src/catalog.rs).
+- **Editing & Live LaTeX:** Typing in the LaTeX source field updates the canvas after a `180 ms` debounce; invalid drafts keep the last valid formula visible and report the error in the status bar. Extended commands (`\dfrac`, `\tfrac`, `\sfrac`, `\atopfrac`, `\prescript`, `\overset`, `\underset`, `\limits`, `\nolimits`, `\enclose{notation}{body}`, `\boxed`, `\cancel`, `\bcancel`, `\xcancel`) are mapped in [src/catalog/mod.rs](src/catalog/mod.rs).
 - **Output Modes (MathType vs. OMML):**
   - **Documents (Word & WPS Writer):** With **MathType** selected, Word and WPS insert an `Equation.DSMT4` OLE object paired with a vector EMF preview (both carry identical MTEF streams). With **OMML** selected, native Office math XML (`<m:oMath>`) is inserted.
   - **Slides (PowerPoint & WPS Presentation):** With **MathType** selected, equations are inserted as floating vector EMF pictures (`Shapes.AddPicture`, with automatic PNG fallback on WPS if needed) carrying embedded `AppsMFCC` MTEF plus `Tags` and `AlternativeText` metadata. PowerPoint and WPS Slides currently support MathType-compatible EMF/PNG picture output. Native OMML insertion and editing are disabled in these presentation hosts. The desktop OMML button is disabled during their sessions and shows the corresponding host limitation.
+- **Font Size & Canvas Zoom:** Footer **Font size** (`pt`) sets exported equation sizing independently from **Zoom** (`%`, canvas magnification only).
 - **Batch DOCX:** Converts folders safely using an output suffix by default; **Overwrite original documents** writes to a temporary sibling file before committing.
 - **Graphics Backend Flags:** GPU-less VMs (`Basic Render Driver`, `llvmpipe`, `lavapipe`) automatically fall back to CPU 2D software rendering. Override via `--software` / `EQNTIDE_RENDERER=software`, `--wgpu` / `EQNTIDE_RENDERER=wgpu`, or `--vsync`.
 
@@ -136,7 +137,7 @@ eqntide-cli input.docx -r --math-font "Cambria Math"
 # Upgrade legacy Equation.3 / MTEF equations to modern MathType or OMML
 eqntide-cli legacy.docx --upgrade --upgrade-target mathtype
 
-# Run the standalone HTTP bridge for Word/WPS add-ins
+# Run the standalone HTTP bridge for Office/WPS add-ins
 eqntide-cli --server
 ```
 
@@ -157,10 +158,10 @@ eqntide-cli --server
 
 ### Rust Library (`eqntide`)
 
-Use the `v1.4.0` Git tag in your `Cargo.toml` dependencies:
+Use the `v1.5.0` Git tag in your `Cargo.toml` dependencies:
 
 ```toml
-eqntide = { git = "https://github.com/vananh2801/eqntide.git", tag = "v1.4.0" }
+eqntide = { git = "https://github.com/vananh2801/eqntide.git", tag = "v1.5.0" }
 ```
 
 Then call the conversion API from Rust:
@@ -209,7 +210,7 @@ cargo build --workspace --release --locked
 
 ```bash
 # Rebuild Word / PowerPoint VBA add-ins after editing EqnTide.bas
-python3 -m pip install -r word-template/requirements.txt
+python3 -m pip install -r word-template/test-requirements.txt
 python3 word-template/build_dotm.py
 python3 powerpoint-template/build_ppam.py
 
@@ -225,7 +226,7 @@ $version = python scripts/package_native.py --print-version
 makensis "/DPACKAGE_DIR=$((Resolve-Path "dist/windows/$version").Path)" scripts/installer.nsi
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) runs workspace tests, `clippy`, `cargo-deny`, JS/PowerShell/Python checks, and packages Linux/Windows artifacts on PRs to `main`, manual dispatch, or `v*` tags. On Linux with `cargo-xwin` and NSIS configured, you can also cross-build Windows binaries with `cargo xwin build --workspace --release --locked --target x86_64-pc-windows-msvc`.
+GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) runs workspace tests, `clippy`, rustdoc with warnings denied, `cargo-deny`, JS/PowerShell/Python checks, and packages Linux/Windows artifacts on PRs to `main`, manual dispatch, or `v*` tags. Packaging rebuilds and validates both Word `.dotm` and PowerPoint `.ppam`. Tagged releases run the same CI gates and verify the tag/version plus all four expected assets (Linux TAR.GZ/DEB/RPM and Windows Setup) before publishing. On Linux with `cargo-xwin` and NSIS configured, you can also cross-build Windows binaries with `cargo xwin build --workspace --release --locked --target x86_64-pc-windows-msvc`.
 
 > **Release versioning & tags:** Before tagging a release, keep clean `X.Y.Z` versions synchronized across `Cargo.toml`, `desktop/Cargo.toml`, and `crates/eqntide-editor/Cargo.toml` (never add pre-release suffixes like `-beta.1` inside `Cargo.toml`, as `.deb`/`.rpm` packaging and desktop SemVer checks expect `X.Y.Z`). Clean tags (`vX.Y.Z`) publish as **Latest** stable releases (`prerelease: false`), while hyphenated tags (`vX.Y.Z-beta.1`, `vX.Y.Z-rc.1`) automatically publish as pre-releases (`prerelease: true`) and include the pre-release suffix in packaged asset filenames.
 
@@ -233,7 +234,7 @@ GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) r
 
 ## Documentation & Known Issues
 
-- **[KNOWN_ISSUES.md](KNOWN_ISSUES.md)**: Documents host-specific caveats and implemented workarounds — including WPS Writer temporarily hiding outside equations after `Range.InsertXML` (mitigated via `View.ShowFieldCodes` refresh), automatic CPU 2D software renderer fallback on GPU-less Windows/Linux VMs, and intentional XML CRLF entity handling.
+- **[KNOWN_ISSUES.md](KNOWN_ISSUES.md)**: Documents host-specific caveats and implemented workarounds — including PowerPoint and WPS Slides restricting output to MathType-compatible pictures (native OMML disabled), WPS Writer temporarily hiding outside equations after `Range.InsertXML` (mitigated via `View.ShowFieldCodes` refresh), automatic CPU 2D software renderer fallback on GPU-less Windows/Linux VMs, and intentional XML CRLF entity handling.
 - **[tests/TESTING.md](tests/TESTING.md)**: Documents the 4-tier test suite (`run_all.sh --quick` / `--visual`), Rust conversion matrix, Python DOTM/packaging tests, mocked WPS JS tests, and white-background PNG visual layout exports under `target/test_exports/visual/`.
 - **[CODING_CONVENTIONS.md](CODING_CONVENTIONS.md)**: Documents the coding rules on this repository. Follow it before adding pull requests.
 
