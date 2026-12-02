@@ -27,7 +27,16 @@ impl Layout {
                 return self.integral_with_limits(base_node, sub_node, sup_node, em, ctx);
             }
             if delimiter::is_eval_bar_base(base_node) {
-                return self.evaluation_bar(sub_node, sup_node, 0.85 * em, 0.65 * em, em, ctx);
+                let (eval_box, _) = self.evaluation_bar_with_base(
+                    Some(base_node),
+                    sub_node,
+                    sup_node,
+                    0.85 * em,
+                    0.65 * em,
+                    em,
+                    ctx,
+                )?;
+                return Ok(eval_box);
             }
             if base_node.tag == "mrow" && base_node.children.len() >= 2 {
                 let first = &base_node.children[0];
@@ -42,14 +51,30 @@ impl Layout {
                     let half_span = (inner.asc - axis).max(inner.desc + axis).max(0.675 * em);
                     let bar_asc = axis + half_span;
                     let bar_desc = half_span - axis;
-                    let mut eval_box =
-                        self.evaluation_bar(sub_node, sup_node, bar_asc, bar_desc, em, ctx)?;
-                    eval_box.mark(last);
+                    let (eval_box, (bar_w, bar_actual_asc, bar_actual_desc)) = self
+                        .evaluation_bar_with_base(
+                            Some(last),
+                            sub_node,
+                            sup_node,
+                            bar_asc,
+                            bar_desc,
+                            em,
+                            ctx,
+                        )?;
                     let mut layout_box = LBox::default();
                     layout_box.place(&inner, 0.0, 0.0);
                     let gap = if inner.w > 0.0 { 0.06 * em } else { 0.0 };
                     layout_box.place(&eval_box, inner.w + gap, 0.0);
                     layout_box.w = inner.w + gap + eval_box.w;
+                    layout_box.hits.push(boxes::RawHit {
+                        carets: Vec::new(),
+                        key: base_node as *const _ as usize,
+                        x: 0.0,
+                        y: 0.0,
+                        w: inner.w + gap + bar_w,
+                        asc: inner.asc.max(bar_actual_asc),
+                        desc: inner.desc.max(bar_actual_desc),
+                    });
                     return Ok(layout_box);
                 }
             }
@@ -76,7 +101,7 @@ impl Layout {
         Ok(self.attach_scripts(base, sub, sup, em, ctx))
     }
 
-    /// Lay out `<mmultiscripts>` tensor prescripts before `base`.
+    /// Lay out `<mmultiscripts>` tensor prescripts, base, and postscripts.
     pub(super) fn prescripts(
         &mut self,
         node: &MathNode,
@@ -85,7 +110,13 @@ impl Layout {
     ) -> Result<LBox> {
         let base = match node.children.first() {
             Some(child) => self.node(child, em, ctx)?,
-            None => LBox::default(),
+            None => return Ok(LBox::default()),
+        };
+        let base_metrics = LBox {
+            w: base.w,
+            asc: base.asc,
+            desc: base.desc,
+            ..Default::default()
         };
         let constants = self.font_set.constants();
         let sub_ctx = ctx.for_subscript();
@@ -93,48 +124,120 @@ impl Layout {
         let sub_em = em * ctx.rel_scale(sub_ctx, constants);
         let sup_em = em * ctx.rel_scale(sup_ctx, constants);
 
-        let mut pre_sub: Option<LBox> = None;
-        let mut pre_sup: Option<LBox> = None;
-        if let Some(mp_idx) = node
+        let mp_idx = node
             .children
             .iter()
-            .position(|child| child.tag == "mprescripts")
-        {
-            if let Some(sub_node) = node.children.get(mp_idx + 1) {
-                if sub_node.tag != "none"
-                    && (!sub_node.children.is_empty() || !sub_node.text.trim().is_empty())
-                {
-                    pre_sub = Some(self.node(sub_node, sub_em, sub_ctx)?);
-                }
-            }
-            if let Some(sup_node) = node.children.get(mp_idx + 2) {
-                if sup_node.tag != "none"
-                    && (!sup_node.children.is_empty() || !sup_node.text.trim().is_empty())
-                {
-                    pre_sup = Some(self.node(sup_node, sup_em, sup_ctx)?);
-                }
-            }
-        }
-        let sub_w = pre_sub.as_ref().map_or(0.0, |sub_box| sub_box.w);
-        let sup_w = pre_sup.as_ref().map_or(0.0, |sup_box| sup_box.w);
-        let pre_w = sub_w.max(sup_w);
-        if pre_w == 0.0 {
-            return Ok(base);
-        }
-
-        let (sub_y, sup_y) =
-            self.script_vertical_offsets(&base, pre_sub.as_ref(), pre_sup.as_ref(), em, ctx, false);
+            .position(|child| child.tag == "mprescripts");
+        let post_end = mp_idx.unwrap_or(node.children.len());
+        let post_slice = if node.children.len() > 1 {
+            &node.children[1..post_end]
+        } else {
+            &[]
+        };
+        let pre_slice = match mp_idx {
+            Some(idx) => &node.children[idx + 1..],
+            None => &[],
+        };
 
         let mut layout_box = LBox::default();
-        if let (Some(sub_box), Some(y)) = (&pre_sub, sub_y) {
-            layout_box.place(sub_box, pre_w - sub_box.w, y);
+        let mut cursor_x = 0.0;
+        let mut has_prescripts = false;
+        for pair in pre_slice.chunks(2) {
+            let (pre_sub, empty_sub) = self.multiscript_slot(pair.first(), sub_em, sub_ctx)?;
+            let (pre_sup, empty_sup) = self.multiscript_slot(pair.get(1), sup_em, sup_ctx)?;
+            let pair_w = pre_sub
+                .as_ref()
+                .map_or(0.0, |sub_box| sub_box.w)
+                .max(pre_sup.as_ref().map_or(0.0, |sup_box| sup_box.w));
+            let (sub_y, sup_y) = self.script_vertical_offsets(
+                &base_metrics,
+                pre_sub.as_ref(),
+                pre_sup.as_ref(),
+                em,
+                ctx,
+                false,
+            );
+            if has_prescripts && (pre_sub.is_some() || pre_sup.is_some()) {
+                cursor_x += 0.03 * em;
+            }
+            if let (Some(sub_box), Some(y)) = (&pre_sub, sub_y) {
+                layout_box.place(sub_box, cursor_x + pair_w - sub_box.w, y);
+                has_prescripts = true;
+            } else if let Some(empty_box) = &empty_sub {
+                layout_box.place(empty_box, cursor_x, 0.0);
+            }
+            if let (Some(sup_box), Some(y)) = (&pre_sup, sup_y) {
+                layout_box.place(sup_box, cursor_x + pair_w - sup_box.w, y);
+                has_prescripts = true;
+            } else if let Some(empty_box) = &empty_sup {
+                layout_box.place(empty_box, cursor_x, 0.0);
+            }
+            cursor_x += pair_w;
         }
-        if let (Some(sup_box), Some(y)) = (&pre_sup, sup_y) {
-            layout_box.place(sup_box, pre_w - sup_box.w, y);
+
+        let base_x = if has_prescripts {
+            cursor_x + 0.03 * em
+        } else {
+            cursor_x
+        };
+
+        let mut post_pairs = post_slice.chunks(2);
+        let mut body = match post_pairs.next() {
+            Some(pair) => {
+                let (post_sub, empty_sub) = self.multiscript_slot(pair.first(), sub_em, sub_ctx)?;
+                let (post_sup, empty_sup) = self.multiscript_slot(pair.get(1), sup_em, sup_ctx)?;
+                let mut attached = if post_sub.is_some() || post_sup.is_some() {
+                    self.attach_scripts(base, post_sub, post_sup, em, ctx)
+                } else {
+                    base
+                };
+                if let Some(empty_box) = &empty_sub {
+                    attached.place(empty_box, base_metrics.w, 0.0);
+                }
+                if let Some(empty_box) = &empty_sup {
+                    attached.place(empty_box, base_metrics.w, 0.0);
+                }
+                attached
+            }
+            None => base,
+        };
+
+        for pair in post_pairs {
+            let (post_sub, empty_sub) = self.multiscript_slot(pair.first(), sub_em, sub_ctx)?;
+            let (post_sup, empty_sup) = self.multiscript_slot(pair.get(1), sup_em, sup_ctx)?;
+            let pair_x = body.w;
+            if let Some(empty_box) = &empty_sub {
+                body.place(empty_box, pair_x, 0.0);
+            }
+            if let Some(empty_box) = &empty_sup {
+                body.place(empty_box, pair_x, 0.0);
+            }
+            if post_sub.is_none() && post_sup.is_none() {
+                continue;
+            }
+            let (sub_y, sup_y) = self.script_vertical_offsets(
+                &base_metrics,
+                post_sub.as_ref(),
+                post_sup.as_ref(),
+                em,
+                ctx,
+                false,
+            );
+            let pair_w = post_sub
+                .as_ref()
+                .map_or(0.0, |sub_box| sub_box.w)
+                .max(post_sup.as_ref().map_or(0.0, |sup_box| sup_box.w));
+            if let (Some(sub_box), Some(y)) = (&post_sub, sub_y) {
+                body.place(sub_box, pair_x, y);
+            }
+            if let (Some(sup_box), Some(y)) = (&post_sup, sup_y) {
+                body.place(sup_box, pair_x, y);
+            }
+            body.w = pair_x + pair_w + constants.space_after_script * em;
         }
-        let base_x = pre_w + 0.03 * em;
-        layout_box.place(&base, base_x, 0.0);
-        layout_box.w = base_x + base.w;
+
+        layout_box.place(&body, base_x, 0.0);
+        layout_box.w = base_x + body.w;
         Ok(layout_box)
     }
 
@@ -287,6 +390,27 @@ impl Layout {
         }
 
         (sub_y, sup_y)
+    }
+
+    /// Lay out one `<mmultiscripts>` script slot, separating visible scripts from empty non-`<none/>` rows.
+    fn multiscript_slot(
+        &mut self,
+        slot: Option<&MathNode>,
+        slot_em: f32,
+        slot_ctx: MathContext,
+    ) -> Result<(Option<LBox>, Option<LBox>)> {
+        let Some(child) = slot else {
+            return Ok((None, None));
+        };
+        if matches!(child.tag.as_str(), "none" | "mprescripts") {
+            return Ok((None, None));
+        }
+        let slot_box = self.node(child, slot_em, slot_ctx)?;
+        if child.children.is_empty() && child.text.trim().is_empty() {
+            Ok((None, Some(slot_box)))
+        } else {
+            Ok((Some(slot_box), None))
+        }
     }
 }
 

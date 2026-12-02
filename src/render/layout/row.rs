@@ -88,23 +88,33 @@ impl Layout {
                         is_large_op: false,
                     });
                 }
-                "mtext"
-                    if kid
-                        .text
-                        .chars()
-                        .all(|ch| crate::symbols::misc::unicode_space_em(ch).is_some()) =>
-                {
-                    let width: f32 = kid
-                        .text
-                        .chars()
-                        .filter_map(crate::symbols::misc::unicode_space_em)
-                        .sum();
+                "mtext" if !kid.text.is_empty() && text_clean.is_empty() => {
+                    let face = if kid.attr("mathvariant") == Some("bold") {
+                        Face::VectorMatrix
+                    } else {
+                        Face::Text
+                    };
+                    let mut x = 0.0;
+                    let mut carets = vec![x];
+                    for ch in kid.text.chars() {
+                        x += crate::symbols::misc::unicode_space_em(ch).map_or_else(
+                            || self.font_set.advance_styled(face, ch, em, ssty),
+                            |space_em| space_em * em,
+                        );
+                        carets.push(x);
+                    }
+                    let mut layout_box = LBox {
+                        w: x,
+                        ..Default::default()
+                    };
+                    layout_box.mark_with_carets(kid, carets);
+                    if let Some(hit) = layout_box.hits.last_mut() {
+                        hit.asc = 0.72 * em;
+                        hit.desc = 0.22 * em;
+                    }
                     atoms.push(Atom {
                         class: Class::Ord,
-                        layout_box: LBox {
-                            w: width * em,
-                            ..Default::default()
-                        },
+                        layout_box,
                         delim: None,
                         fence_role: FenceRole::Neutral,
                         stretch: StretchPolicy::None,
@@ -212,7 +222,16 @@ impl Layout {
                             "msup" => (None, kid.children.get(1)),
                             _ => (kid.children.get(1), kid.children.get(2)),
                         };
-                        self.evaluation_bar(sub_node, sup_node, bar_asc, bar_desc, em, ctx)?
+                        self.evaluation_bar_with_base(
+                            kid.children.first(),
+                            sub_node,
+                            sup_node,
+                            bar_asc,
+                            bar_desc,
+                            em,
+                            ctx,
+                        )?
+                        .0
                     } else {
                         self.node(kid, em, ctx)?
                     };

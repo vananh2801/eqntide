@@ -348,6 +348,7 @@ impl Layout {
     }
 
     /// Build an evaluation bar (`|_{sub}^{sup}`) stretching across `(asc, desc)`.
+    #[cfg(test)]
     pub(super) fn evaluation_bar(
         &mut self,
         sub_node: Option<&MathNode>,
@@ -357,14 +358,41 @@ impl Layout {
         em: f32,
         ctx: MathContext,
     ) -> Result<LBox> {
+        let (layout_box, _) =
+            self.evaluation_bar_with_base(None, sub_node, sup_node, asc, desc, em, ctx)?;
+        Ok(layout_box)
+    }
+
+    /// Build an evaluation bar (`|_{sub}^{sup}`) stretching across `(asc, desc)`,
+    /// marking `bar_node` strictly on the bar bounds and returning `(combined_box, (bar_w, bar_asc, bar_desc))`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn evaluation_bar_with_base(
+        &mut self,
+        bar_node: Option<&MathNode>,
+        sub_node: Option<&MathNode>,
+        sup_node: Option<&MathNode>,
+        asc: f32,
+        desc: f32,
+        em: f32,
+        ctx: MathContext,
+    ) -> Result<(LBox, (f32, f32, f32))> {
         let span = (asc + desc).max(1.35 * em);
         let center = (desc - asc) / 2.0;
         let actual_asc = (span / 2.0 - center).max(asc);
         let actual_desc = (span / 2.0 + center).max(desc);
 
-        let bar_box = self
+        let mut bar_box = self
             .stretchy_delimiter('|', actual_asc, actual_desc, em)
             .unwrap_or_else(|| self.glyph('|', Face::Symbol, em));
+        let bar_metrics = (bar_box.w, bar_box.asc, bar_box.desc);
+        if let Some(node) = bar_node {
+            if node.tag == "mrow" && node.children.len() == 1 {
+                bar_box.mark_with_carets(node, Vec::new());
+                bar_box.mark_with_carets(&node.children[0], vec![0.0, bar_box.w]);
+            } else {
+                bar_box.mark_with_carets(node, vec![0.0, bar_box.w]);
+            }
+        }
 
         let constants = self.font_set.constants();
         let sub_ctx = ctx.for_subscript();
@@ -392,7 +420,7 @@ impl Layout {
         };
 
         if sub.is_none() && sup.is_none() {
-            return Ok(bar_box);
+            return Ok((bar_box, bar_metrics));
         }
 
         let script_x = bar_box.w + 0.04 * em;
@@ -443,7 +471,7 @@ impl Layout {
             out.place(sup_box, script_x, y);
         }
 
-        Ok(out)
+        Ok((out, bar_metrics))
     }
 
     /// Exact (unrounded) ink box of `ch` at `em`: `(asc, desc, xmin, xmax)` in pixels.

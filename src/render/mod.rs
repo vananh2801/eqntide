@@ -988,4 +988,246 @@ mod interactive_tests {
             plus.y + plus.height
         );
     }
+
+    #[test]
+    fn unwrapped_top_level_mrow_emits_main_baseline_hit_region() {
+        let math = MathNode::parse("<math><mrow><mfrac><mn>1</mn><mn>2</mn></mfrac></mrow></math>")
+            .unwrap();
+        let preview = render_interactive(&math, 12.0).unwrap();
+        let root = preview
+            .regions
+            .iter()
+            .find(|region| region.path.is_empty())
+            .expect("missing root HitRegion");
+        let top_mrow = preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0])
+            .expect("missing unwrapped top-level <mrow> HitRegion at path [0]");
+        let numerator = preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0, 0, 0])
+            .expect("missing numerator HitRegion");
+        let denominator = preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0, 0, 1])
+            .expect("missing denominator HitRegion");
+
+        assert!(
+            (top_mrow.baseline - root.baseline).abs() < 0.05,
+            "top-level <mrow> baseline ({}) must match main equation baseline ({}), not numerator ({})",
+            top_mrow.baseline,
+            root.baseline,
+            numerator.baseline
+        );
+        assert!(
+            numerator.baseline < top_mrow.baseline && top_mrow.baseline < denominator.baseline,
+            "expected numerator ({}) < main baseline ({}) < denominator ({})",
+            numerator.baseline,
+            top_mrow.baseline,
+            denominator.baseline
+        );
+        assert!(top_mrow.width > 0.0 && top_mrow.height > 0.0);
+
+        let empty_wrapped = MathNode::parse("<math><mrow/></math>").unwrap();
+        let empty_preview = render_interactive(&empty_wrapped, 12.0).unwrap();
+        let empty_root = empty_preview
+            .regions
+            .iter()
+            .find(|region| region.path.is_empty())
+            .unwrap();
+        let empty_mrow = empty_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0])
+            .expect("missing empty unwrapped <mrow> HitRegion at path [0]");
+        assert!((empty_mrow.baseline - empty_root.baseline).abs() < 0.05);
+    }
+
+    #[test]
+    fn evaluation_bar_base_and_limits_have_distinct_hit_regions() {
+        // 1. Trailing evaluation bar: `x|_{0}^{1}`
+        let trailing = MathNode::parse(
+            "<math><mi>x</mi><msubsup><mo>|</mo><mn>0</mn><mn>1</mn></msubsup></math>",
+        )
+        .unwrap();
+        let trailing_preview = render_interactive(&trailing, 12.0).unwrap();
+        let trailing_root = trailing_preview
+            .regions
+            .iter()
+            .find(|region| region.path.is_empty())
+            .unwrap();
+        let base_x = trailing_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0])
+            .expect("missing base x HitRegion");
+        let eval_struct = trailing_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [1])
+            .expect("missing msubsup HitRegion");
+        let bar = trailing_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [1, 0])
+            .expect("missing evaluation bar <mo> HitRegion");
+        let lower = trailing_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [1, 1])
+            .expect("missing lower limit HitRegion");
+        let upper = trailing_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [1, 2])
+            .expect("missing upper limit HitRegion");
+
+        assert!((bar.baseline - trailing_root.baseline).abs() < 0.05);
+        assert!(bar.x >= base_x.x + base_x.width - 0.1);
+        assert!(
+            bar.x + bar.width <= lower.x + 0.05 && bar.x + bar.width <= upper.x + 0.05,
+            "bar right edge ({}) must not swallow limit starts (lower={}, upper={})",
+            bar.x + bar.width,
+            lower.x,
+            upper.x
+        );
+        assert!(bar.width < eval_struct.width);
+        assert!(upper.baseline < bar.baseline && bar.baseline < lower.baseline);
+
+        // 2. Fenced evaluation-bar base row: `\left. x \right|_{0}^{1}`
+        let fenced = MathNode::parse(
+            r#"<math><msubsup><mrow><mo form="prefix" stretchy="true"></mo><mi>x</mi><mo form="postfix" stretchy="true">|</mo></mrow><mn>0</mn><mn>1</mn></msubsup></math>"#,
+        )
+        .unwrap();
+        let fenced_preview = render_interactive(&fenced, 12.0).unwrap();
+        let fenced_root = fenced_preview
+            .regions
+            .iter()
+            .find(|region| region.path.is_empty())
+            .unwrap();
+        let base_row = fenced_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0, 0])
+            .expect("missing fenced eval-bar base <mrow> HitRegion");
+        let inner_x = fenced_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0, 0, 1])
+            .expect("missing inner x HitRegion");
+        let fenced_bar = fenced_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0, 0, 2])
+            .expect("missing fenced eval-bar <mo> HitRegion");
+        let fenced_lower = fenced_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0, 1])
+            .expect("missing fenced lower limit HitRegion");
+        let fenced_upper = fenced_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0, 2])
+            .expect("missing fenced upper limit HitRegion");
+
+        assert!(
+            (base_row.baseline - fenced_root.baseline).abs() < 0.05,
+            "fenced eval-bar base <mrow> baseline ({}) must match main baseline ({})",
+            base_row.baseline,
+            fenced_root.baseline
+        );
+        assert!(
+            base_row.x + base_row.width <= fenced_lower.x + 0.05
+                && base_row.x + base_row.width <= fenced_upper.x + 0.05,
+            "base <mrow> right edge ({}) must not swallow limits (lower={}, upper={})",
+            base_row.x + base_row.width,
+            fenced_lower.x,
+            fenced_upper.x
+        );
+        assert!(
+            fenced_bar.x >= inner_x.x + inner_x.width - 0.1
+                && fenced_bar.x + fenced_bar.width <= fenced_lower.x + 0.05
+                && fenced_bar.x + fenced_bar.width <= fenced_upper.x + 0.05,
+            "fenced bar [{}, {}] must sit strictly between inner_x right ({}) and limits ({}, {})",
+            fenced_bar.x,
+            fenced_bar.x + fenced_bar.width,
+            inner_x.x + inner_x.width,
+            fenced_lower.x,
+            fenced_upper.x
+        );
+        assert!(
+            fenced_upper.baseline < base_row.baseline && base_row.baseline < fenced_lower.baseline
+        );
+    }
+
+    #[test]
+    fn whitespace_only_mtext_has_line_height_and_caret_positions() {
+        for (text, expected_chars) in [
+            ("\u{2009}", 1usize),
+            ("  ", 2usize),
+            ("\u{00A0}\u{2009}", 2usize),
+        ] {
+            let math = MathNode::with_children("math", vec![MathNode::leaf("mtext", text)]);
+            let preview = render_interactive(&math, 12.0).unwrap();
+            let region = preview
+                .regions
+                .iter()
+                .find(|entry| entry.path == [0])
+                .unwrap_or_else(|| panic!("missing HitRegion for whitespace mtext {text:?}"));
+
+            assert!(
+                region.width > 0.0,
+                "whitespace mtext {text:?} must have positive width"
+            );
+            assert!(
+                region.height > 0.0,
+                "whitespace mtext {text:?} must have non-zero line height"
+            );
+            assert!(
+                region.y < region.baseline && region.y + region.height > region.baseline,
+                "whitespace mtext {text:?} box [{}, {}] must span baseline {}",
+                region.y,
+                region.y + region.height,
+                region.baseline
+            );
+            assert_eq!(
+                region.carets.len(),
+                expected_chars + 1,
+                "whitespace mtext {text:?} must emit char_count + 1 caret stops"
+            );
+            assert!((region.carets[0] - region.x).abs() < 0.01);
+            assert!((*region.carets.last().unwrap() - (region.x + region.width)).abs() < 0.01);
+            for window in region.carets.windows(2) {
+                assert!(
+                    window[1] > window[0],
+                    "whitespace mtext {text:?} carets must strictly increase: {:?}",
+                    region.carets
+                );
+            }
+        }
+
+        // Also verify whitespace-only `<mtext>` laid out directly inside a structural slot.
+        let in_frac = MathNode::with_children(
+            "math",
+            vec![MathNode::with_children(
+                "mfrac",
+                vec![
+                    MathNode::leaf("mtext", "\u{2009}"),
+                    MathNode::leaf("mn", "2"),
+                ],
+            )],
+        );
+        let frac_preview = render_interactive(&in_frac, 12.0).unwrap();
+        let num_region = frac_preview
+            .regions
+            .iter()
+            .find(|entry| entry.path == [0, 0])
+            .expect("missing fraction numerator whitespace mtext HitRegion");
+        assert!(num_region.height > 0.0 && num_region.width > 0.0);
+        assert_eq!(num_region.carets.len(), 2);
+    }
 }

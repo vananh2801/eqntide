@@ -247,11 +247,15 @@ pub(crate) fn layout_math(math: &MathNode, font_pt: f32) -> Result<(LBox, f32)> 
         font_set: fonts(),
         depth: 0,
     };
-    let children: &[MathNode] = match math.children.as_slice() {
-        [only] if only.tag == "mrow" => &only.children,
-        all => all,
-    };
-    let layout_box = layout.row(children, em, MathContext::DISPLAY)?;
+    let (children, unwrapped_mrow): (&[MathNode], Option<&MathNode>) =
+        match math.children.as_slice() {
+            [only] if only.tag == "mrow" => (&only.children, Some(only)),
+            all => (all, None),
+        };
+    let mut layout_box = layout.row(children, em, MathContext::DISPLAY)?;
+    if let Some(mrow) = unwrapped_mrow {
+        layout_box.mark(mrow);
+    }
     Ok((layout_box, em))
 }
 
