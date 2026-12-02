@@ -562,8 +562,6 @@ function GetImage(control) {
       return "assets/icons/edit-32.png";
     case "btnToggleLatex":
       return "assets/icons/tex-32.png";
-    case "btnUpgradeLegacy":
-      return "assets/icons/arrow-big-up-lines-32.png";
     case "btnBatchConverter":
       return "assets/icons/file-type-docx-32.png";
     default:
@@ -589,9 +587,6 @@ function OnAction(control) {
         break;
       case "btnToggleLatex":
         ToggleLatex();
-        break;
-      case "btnUpgradeLegacy":
-        UpgradeLegacyEquations();
         break;
       case "btnBatchConverter":
         OpenBatchConverter();
@@ -3436,149 +3431,8 @@ function ToggleLatex() {
   }
 }
 
-function isWindowsClient(filePath) {
-  try {
-    if (typeof navigator !== "undefined") {
-      if (/win/i.test(navigator.platform || "") || /windows/i.test(navigator.userAgent || "")) {
-        return true;
-      }
-    }
-  } catch (_) {}
-  if (typeof filePath === "string" && (/^[a-zA-Z]:[\\/]/.test(filePath) || /^\\\\/.test(filePath))) {
-    return true;
-  }
-  return false;
-}
-
-function isDocumentOpenInApp(app, filePath) {
-  try {
-    if (!app || !app.Documents || !filePath) return false;
-    var target = String(filePath).toLowerCase();
-    for (var i = 1; i <= app.Documents.Count; i++) {
-      var d = app.Documents.Item(i);
-      if (d && d.FullName && String(d.FullName).toLowerCase() === target) {
-        return true;
-      }
-    }
-  } catch (_) {}
-  return false;
-}
-
-function reopenDocumentInApp(app, filePath) {
-  var targetApp = app;
-  try {
-    if (!targetApp || !targetApp.Documents || typeof targetApp.Documents.Open !== "function") {
-      if (typeof wps !== "undefined" && wps) {
-        targetApp = (typeof wps.WpsApplication === "function") ? wps.WpsApplication() : wps.Application;
-      }
-    }
-  } catch (_) {}
-  var opened = targetApp.Documents.Open(filePath);
-  try {
-    if (opened && typeof opened.Activate === "function") opened.Activate();
-  } catch (_) {}
-  return opened;
-}
-
 /**
- * 4. Upgrade Legacy Equations in Document:
- * Utilizes WPS FullName direct disk conversion or in-memory scanning.
- */
-function UpgradeLegacyEquations() {
-  try {
-    var app = wps.Application;
-    var doc = app.ActiveDocument;
-
-    // Feature Bonus for WPS: If document is saved on disk, offer instant high-speed conversion
-    if (doc && doc.FullName && doc.FullName.toLowerCase().endsWith(".docx")) {
-      var filePath = doc.FullName;
-      var confirmMsg = "Document is saved at:\n" + filePath + "\n\nDo you want to run instant Rust batch conversion directly on this file?";
-      if (confirm(confirmMsg)) {
-        if (doc.ReadOnly) {
-          alert("This document is read-only. Save a writable copy before upgrading it.");
-          return;
-        }
-        var upgradeTarget = confirm("Click [OK] to upgrade to Modern MathType 7 (OLE DSMT4 + EMF-MTEF).\n\nClick [Cancel] to upgrade to Modern Native OMML (<m:oMath>).") ? "upgrade_mathtype" : "upgrade_omml";
-        var needsPreClose = isWindowsClient(filePath);
-        ensureBridgeRunning(function () {
-          var tempBlankDoc = null;
-          try {
-            doc.Save();
-            if (doc.Saved === false) {
-              alert("WPS did not save the document. Upgrade cancelled.");
-              return;
-            }
-            if (needsPreClose) {
-              // Keep WPS Writer alive (avoid unloading the add-in/window) when closing the only open document.
-              if (app.Documents && app.Documents.Count <= 1 && typeof app.Documents.Add === "function") {
-                try { tempBlankDoc = app.Documents.Add(); } catch (_) { tempBlankDoc = null; }
-              }
-              doc.Close(false);
-              if (isDocumentOpenInApp(app, filePath)) {
-                try { if (tempBlankDoc) tempBlankDoc.Close(false); } catch (_) {}
-                alert("WPS did not close the document. Close it manually or use the taskpane upgrader.");
-                return;
-              }
-            }
-          } catch (prepErr) {
-            try { if (tempBlankDoc) tempBlankDoc.Close(false); } catch (_) {}
-            alert("Cannot prepare document for upgrade: " + prepErr);
-            return;
-          }
-
-          ajaxPost(
-            BRIDGE_URL + "/convert/document",
-            JSON.stringify({
-              input_path: filePath,
-              target: upgradeTarget
-            }),
-            function (status, responseText) {
-              if (needsPreClose) {
-                var reopenErr = null;
-                try {
-                  reopenDocumentInApp(app, filePath);
-                } catch (openErr) {
-                  reopenErr = openErr;
-                }
-                try { if (tempBlankDoc) tempBlankDoc.Close(false); } catch (_) {}
-                if (status === 200) {
-                  var res = JSON.parse(responseText);
-                  var okMsg = "Instant Upgrade Succeeded!\n\nFound: " + res.found + "\nUpgraded: " + res.converted + "\nErrors: " + res.errors;
-                  if (reopenErr) okMsg += "\n\nPlease reopen the file at: " + filePath;
-                  alert(okMsg);
-                } else {
-                  var msg = "Document conversion failed: " + responseText;
-                  if (reopenErr) msg += "\n\nOpen the saved document at: " + filePath;
-                  alert(msg);
-                }
-              } else {
-                if (status === 200) {
-                  var resLinux = JSON.parse(responseText);
-                  alert("Instant Upgrade Succeeded!\n\nFound: " + resLinux.found + "\nUpgraded: " + resLinux.converted + "\nErrors: " + resLinux.errors);
-                  try {
-                    doc.Close(false);
-                    reopenDocumentInApp(app, filePath);
-                  } catch (_) {}
-                } else {
-                  alert("Document conversion failed: " + responseText);
-                }
-              }
-            }
-          );
-        });
-        return;
-      }
-    }
-
-    // Fallback: Open Taskpane for in-memory / selection upgrade
-    OpenTaskpane();
-  } catch (err) {
-    OpenTaskpane();
-  }
-}
-
-/**
- * 5. Open Desktop Batch Converter
+ * 4. Open Desktop Batch Converter
  */
 function OpenBatchConverter() {
   LaunchDesktopEditor("batch");
@@ -3798,23 +3652,6 @@ function InsertMathTypeEquation(waitData) {
     g_lastInsertError = (err && err.message) ? err.message : String(err);
     wpsLog("InsertMathTypeEquation: unhandled error: " + g_lastInsertError);
     return false;
-  }
-}
-
-/**
- * Helper: Open Taskpane in WPS
- */
-function OpenTaskpane() {
-  try {
-    if (typeof wps.CreateTaskpane === "function") {
-      var tp = wps.CreateTaskpane("taskpane.html");
-      tp.DockPosition = 2; // Right
-      tp.Show();
-    } else {
-      window.open("taskpane.html", "_blank", "width=380,height=600");
-    }
-  } catch (e) {
-    window.open("taskpane.html", "_blank", "width=380,height=600");
   }
 }
 

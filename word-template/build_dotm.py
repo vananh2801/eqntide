@@ -320,7 +320,6 @@ RIBBON_IMAGES = (
     ("iconInsertEq", "images/pencil-plus.png", "assets/icons/generated/office-ribbon/pencil-plus-32.png"),
     ("iconEditEq", "images/edit.png", "assets/icons/generated/office-ribbon/edit-32.png"),
     ("iconToggleLatex", "images/tex.png", "assets/icons/generated/office-ribbon/tex-32.png"),
-    ("iconUpgradeMt", "images/arrow-big-up-lines.png", "assets/icons/generated/office-ribbon/arrow-big-up-lines-32.png"),
     ("iconBatchConv", "images/file-type-docx.png", "assets/icons/generated/office-ribbon/file-type-docx-32.png"),
 )
 
@@ -452,7 +451,6 @@ vba_data_xml = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <wne:mcd wne:macroName="{p_up}.{m_up}.INSERTEQUATIONMACRO" wne:name="{PROJECT_NAME}.{MODULE_NAME}.InsertEquationMacro" wne:bEncrypt="00" wne:cmg="56"/>
     <wne:mcd wne:macroName="{p_up}.{m_up}.EDITEQUATIONMACRO" wne:name="{PROJECT_NAME}.{MODULE_NAME}.EditEquationMacro" wne:bEncrypt="00" wne:cmg="56"/>
     <wne:mcd wne:macroName="{p_up}.{m_up}.TOGGLELATEXMACRO" wne:name="{PROJECT_NAME}.{MODULE_NAME}.ToggleLatexMacro" wne:bEncrypt="00" wne:cmg="56"/>
-    <wne:mcd wne:macroName="{p_up}.{m_up}.UPGRADEMATHTYPEMACRO" wne:name="{PROJECT_NAME}.{MODULE_NAME}.UpgradeMathTypeMacro" wne:bEncrypt="00" wne:cmg="56"/>
     <wne:mcd wne:macroName="{p_up}.{m_up}.BATCHCONVERTERMACRO" wne:name="{PROJECT_NAME}.{MODULE_NAME}.BatchConverterMacro" wne:bEncrypt="00" wne:cmg="56"/>
   </wne:mcds>
 </wne:vbaSuppData>"""
@@ -488,8 +486,7 @@ customui14_xml = r"""<customUI xmlns="http://schemas.microsoft.com/office/2009/0
           <button id="btnEditEquation" label="Edit Equation" size="large" image="iconEditEq" onAction="RibbonEditEquation" screentip="Edit Equation" supertip="Reads the selected equation (OMML or MathType) and opens it in the editor." />
           <button id="btnToggleLatex" label="Toggle LaTeX" size="large" image="iconToggleLatex" onAction="RibbonToggleLatex" screentip="Toggle LaTeX (Alt + \)" supertip="Converts selected $...$ or \[...\] text into a native equation, or selected equation into LaTeX text." />
         </group>
-        <group id="EqnTideToolsGroup" label="Tools &amp; Upgrade">
-          <button id="btnUpgradeMathType" label="Upgrade MathType" size="large" image="iconUpgradeMt" onAction="RibbonUpgradeMathType" screentip="Upgrade Legacy Equations" supertip="Upgrades all legacy MathType equations in this document." />
+        <group id="EqnTideToolsGroup" label="Tools">
           <button id="btnBatchConverter" label="Batch Converter" size="large" image="iconBatchConv" onAction="RibbonBatchConverter" screentip="Batch Converter" supertip="Launches the desktop batch document converter for bulk .docx processing." />
         </group>
       </tab>

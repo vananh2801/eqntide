@@ -219,14 +219,6 @@
     }
   },
   "ribbon": {
-    "arrow-big-up-lines": {
-      "color": "#1D78B8",
-      "mirror_path": "wps-addin/assets/icons/arrow-big-up-lines-32.png",
-      "path": "assets/icons/generated/office-ribbon/arrow-big-up-lines-32.png",
-      "png_sha256": "7f1a79919ea0edbadc4886759990c92f2eb18e7ae447025c17da78be3215080c",
-      "size": 32,
-      "svg_sha256": "55689aa281f2c2be38f9666603642bc188330fa83024628b9592cb6395ec5c20"
-    },
     "edit": {
       "color": "#1D78B8",
       "mirror_path": "wps-addin/assets/icons/edit-32.png",

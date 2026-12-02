@@ -51,7 +51,7 @@ class WordRibbon(unittest.TestCase):
         self.assertIsNotNone(tab)
         self.assertEqual(tab.attrib['id'], 'EqnTideTab')
         buttons = self.ribbon.findall('.//r:button', ns)
-        self.assertGreaterEqual(len(buttons), 5)
+        self.assertEqual(len(buttons), 4)
         for button in buttons:
             callback = button.attrib['onAction']
             self.assertIn(f'Public Sub {callback}(control As IRibbonControl)', self.modules['EqnTideMacros'])
@@ -70,14 +70,17 @@ class WordRibbon(unittest.TestCase):
         self.assertIn('"/diagnostics/client-error"', source)
         self.assertNotIn('VBScript.RegExp', source)
 
-    def test_upgrade_releases_word_file_before_bridge_and_reopens_on_error(self):
-        macro = self.modules['EqnTideMacros'].split('Public Sub UpgradeMathTypeMacro()', 1)[1].split('End Sub', 1)[0]
-        close = macro.index('doc.Close 0')
-        send = macro.index('http.send payload')
-        self.assertLess(macro.index('If Not doc.Saved Then'), close)
-        self.assertLess(close, send)
-        self.assertGreater(macro.index('Documents.Open docPath'), send)
-        self.assertIn('Documents.Open docPath', macro.split('UpgradeError:', 1)[1])
+    def test_upgrade_macro_and_route_are_removed(self):
+        source = self.modules['EqnTideMacros']
+        self.assertNotIn('UpgradeMathTypeMacro', source)
+        self.assertNotIn('RibbonUpgradeMathType', source)
+        self.assertNotIn('/convert/document', source)
+        ns = {'r': 'http://schemas.microsoft.com/office/2009/07/customui'}
+        button_ids = {b.attrib['id'] for b in self.ribbon.findall('.//r:button', ns)}
+        self.assertEqual(button_ids, {'btnInsertEquation', 'btnEditEquation', 'btnToggleLatex', 'btnBatchConverter'})
+        with zipfile.ZipFile(ROOT / 'word-template/EqnTide.dotm') as package:
+            vba_data = package.read('word/vbaData.xml').decode('utf-8')
+        self.assertNotIn('UPGRADEMATHTYPEMACRO', vba_data)
 
     def test_toggle_latex_declares_word_constants_for_option_explicit(self):
         source = self.modules['EqnTideMacros']

@@ -83,11 +83,10 @@ RIBBON_ICONS = (
     "pencil-plus",
     "edit",
     "tex",
-    "arrow-big-up-lines",
     "file-type-docx",
 )
 
-# Ribbon icons mirrored into the WPS Presentation add-in (no legacy-upgrade button).
+# Ribbon icons mirrored into the WPS Presentation add-in.
 WPS_SLIDES_RIBBON_ICONS = (
     "pencil-plus",
     "edit",

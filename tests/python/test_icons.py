@@ -25,7 +25,7 @@ class RenderedIconsTests(unittest.TestCase):
 
     def test_expected_icon_counts_and_dimensions(self):
         self.assertEqual(len(render_icons.DESKTOP_ICONS), 31)
-        self.assertEqual(len(render_icons.RIBBON_ICONS), 5)
+        self.assertEqual(len(render_icons.RIBBON_ICONS), 4)
         expected_svgs = set(render_icons.DESKTOP_ICONS) | set(render_icons.RIBBON_ICONS)
         actual_svgs = {p.stem for p in render_icons.SVG_DIR.glob("*.svg")}
         self.assertEqual(actual_svgs, expected_svgs)
@@ -66,7 +66,6 @@ class RenderedIconsTests(unittest.TestCase):
             "btnInsertEquation": "images/pencil-plus.png",
             "btnEditEquation": "images/edit.png",
             "btnToggleLatex": "images/tex.png",
-            "btnUpgradeMathType": "images/arrow-big-up-lines.png",
             "btnBatchConverter": "images/file-type-docx.png",
         }
         with zipfile.ZipFile(ROOT / "word-template/EqnTide.dotm") as z:

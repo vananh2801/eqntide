@@ -98,7 +98,6 @@ jobs:
       - name: Add-in JavaScript syntax & WPS tests
         run: |
           node --check wps-addin/main.js
-          node --check wps-addin/taskpane.js
           node --check wps-slides-addin/main.js
           npm ci --prefix tests/wps
           npm test --prefix tests/wps

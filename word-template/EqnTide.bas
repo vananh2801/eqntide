@@ -85,10 +85,6 @@ Public Sub RibbonToggleLatex(control As IRibbonControl)
     ToggleLatexMacro
 End Sub
 
-Public Sub RibbonUpgradeMathType(control As IRibbonControl)
-    UpgradeMathTypeMacro
-End Sub
-
 Public Sub RibbonBatchConverter(control As IRibbonControl)
     BatchConverterMacro
 End Sub
@@ -789,103 +785,6 @@ End Sub
 
 Public Sub EditEquationMacro()
     EditInNativeDesktop True
-End Sub
-
-Public Sub UpgradeMathTypeMacro()
-    On Error GoTo UpgradeError
-
-    Dim doc As Object
-    Set doc = ActiveDocument
-    If doc Is Nothing Then
-        MsgBox "No active document found.", vbExclamation, "EqnTide"
-        Exit Sub
-    End If
-
-    ' Check if document is saved on disk as .docx
-    Dim docPath As String
-    docPath = doc.FullName
-    If Len(doc.Path) = 0 Or LCase(Right(doc.Name, 5)) <> ".docx" Then
-        Dim answer As VbMsgBoxResult
-        answer = MsgBox("To upgrade all legacy MathType equations with the high-speed converter, please save your document as a .docx file first." & vbCrLf & vbCrLf & _
-                        "Would you like to open the Batch Document Converter instead?", vbYesNo + vbInformation, "EqnTide")
-        If answer = vbYes Then
-            BatchConverterMacro
-        End If
-        Exit Sub
-    End If
-
-    Dim confirmMsg As String
-    confirmMsg = "Upgrade all legacy MathType equations in:" & vbCrLf & docPath & vbCrLf & vbCrLf & _
-                 "Click [Yes] to upgrade to Modern MathType 7 (OLE DSMT4 + EMF-MTEF)." & vbCrLf & _
-                 "Click [No] to upgrade to Native Word OMML (<m:oMath>)." & vbCrLf & _
-                 "Click [Cancel] to abort."
-
-    Dim choice As VbMsgBoxResult
-    choice = MsgBox(confirmMsg, vbYesNoCancel + vbQuestion, "EqnTide - Upgrade Equations")
-    If choice = vbCancel Then Exit Sub
-
-    Dim targetMode As String
-    If choice = vbYes Then
-        targetMode = "upgrade_mathtype"
-    Else
-        targetMode = "upgrade_omml"
-    End If
-
-    If doc.ReadOnly Then
-        MsgBox "This document is read-only. Save a writable copy before upgrading it.", vbInformation, "EqnTide"
-        Exit Sub
-    End If
-    Dim reopenNeeded As Boolean
-    Dim http As Object
-    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
-    http.Open "POST", BRIDGE_ROOT & "/convert/document", False
-    http.setRequestHeader "Content-Type", "application/json"
-    SetBridgeTokenHeader http
-
-    Dim payload As String
-    payload = "{""input_path"":" & JsonEscape(docPath) & ",""target"":" & JsonEscape(targetMode) & "}"
-    doc.Save
-    If Not doc.Saved Then Err.Raise vbObjectError + 110, , "Word did not save the document."
-    doc.Close 0
-    Dim openDoc As Object
-    For Each openDoc In Application.Documents
-        If StrComp(openDoc.FullName, docPath, vbTextCompare) = 0 Then
-            Err.Raise vbObjectError + 111, , "Word did not close the document."
-        End If
-    Next openDoc
-    reopenNeeded = True
-    http.send payload
-
-    Documents.Open docPath
-    reopenNeeded = False
-    If http.Status = 200 Then
-        Dim resp As String
-        resp = http.responseText
-        Dim found As String, converted As String, errors As String
-        found = ExtractJsonField(resp, "found")
-        converted = ExtractJsonField(resp, "converted")
-        errors = ExtractJsonField(resp, "errors")
-
-        MsgBox "Upgrade Succeeded!" & vbCrLf & vbCrLf & _
-               "Equations Found: " & found & vbCrLf & _
-               "Successfully Upgraded: " & converted & vbCrLf & _
-               "Errors: " & errors, vbInformation, "EqnTide"
-    Else
-        MsgBox "Bridge Server returned HTTP " & http.Status & ": " & http.responseText, vbExclamation, "EqnTide"
-    End If
-    Exit Sub
-
-UpgradeError:
-    Dim detail As String
-    detail = Err.Description
-    If reopenNeeded Then
-        On Error Resume Next
-        Err.Clear
-        Documents.Open docPath
-        If Err.Number <> 0 Then detail = detail & vbCrLf & "Open the saved document at: " & docPath
-        On Error GoTo 0
-    End If
-    MsgBox "Cannot upgrade equations: " & detail, vbExclamation, "EqnTide"
 End Sub
 
 Public Sub BatchConverterMacro()

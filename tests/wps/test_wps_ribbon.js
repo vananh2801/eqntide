@@ -91,25 +91,28 @@ const toggleLatex = Array.from(xml.getElementsByTagName('button')).find(n => n.g
 assert.equal(toggleLatex.getAttribute('label'), 'Toggle LaTeX');
 assert.equal(toggleLatex.hasAttribute('getLabel'), false);
 
-// Ribbon GetImage resolves distinct PNG assets per control ID and taskpane renders Tabler SVGs.
+// Ribbon GetImage resolves distinct PNG assets per control ID; legacy upgrade & taskpane are removed.
 {
   const { c } = setup();
   const expected = {
     btnInsertEquation: 'assets/icons/pencil-plus-32.png',
     btnEditEquation: 'assets/icons/edit-32.png',
     btnToggleLatex: 'assets/icons/tex-32.png',
-    btnUpgradeLegacy: 'assets/icons/arrow-big-up-lines-32.png',
     btnBatchConverter: 'assets/icons/file-type-docx-32.png'
   };
+  const buttons = Array.from(xml.getElementsByTagName('button')).map(n => n.getAttribute('id'));
+  assert.deepEqual(buttons, Object.keys(expected));
   for (const [id, relPath] of Object.entries(expected)) {
     assert.equal(c.GetImage({ Id: id }), relPath, `GetImage(${id})`);
     assert.ok(fs.existsSync(path.join(__dirname, '../../wps-addin', relPath)), `Missing ${relPath}`);
   }
+  assert.equal(c.GetImage({ Id: 'btnUpgradeLegacy' }), 'assets/icon-32.png');
   assert.equal(c.GetImage({ Id: 'unknown' }), 'assets/icon-32.png');
-
-  const taskpaneHtml = fs.readFileSync(path.join(__dirname, '../../wps-addin/taskpane.html'), 'utf8');
-  assert.match(taskpaneHtml, /id="btn-start-upgrade"[\s\S]*?<svg[\s\S]*?<\/svg>/);
-  assert.match(taskpaneHtml, /id="btn-disk-upgrade"[\s\S]*?<svg[\s\S]*?<\/svg>/);
+  assert.equal(c.UpgradeLegacyEquations, undefined);
+  assert.equal(c.OpenTaskpane, undefined);
+  for (const removed of ['taskpane.html', 'taskpane.css', 'taskpane.js']) {
+    assert.equal(fs.existsSync(path.join(__dirname, '../../wps-addin', removed)), false, `${removed} must be removed`);
+  }
 }
 
 // Bridge token header X-EqnTide-Token is sent on API calls (and skipped on /health).
@@ -134,7 +137,7 @@ assert.equal(toggleLatex.hasAttribute('getLabel'), false);
     return { ctx, sent };
   }
 
-  for (const rel of ['main.js', 'taskpane.js']) {
+  for (const rel of ['main.js']) {
     const { ctx, sent } = makeXhrCtx(rel);
     ctx.ajaxGet('http://127.0.0.1:17890/health', () => {});
     ctx.ajaxGet('http://127.0.0.1:17890/session/abc/wait', () => {});
