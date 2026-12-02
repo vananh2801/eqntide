@@ -9,8 +9,35 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const DEFAULT_TARGET_MODE: &str = "omml";
 const SNIPPET_TEMP_PREFIX: &str = "eqntide_snippet_";
 const SNIPPET_SWEEP_INTERVAL_SECS: u64 = 60;
+const MAX_DIAGNOSTIC_PREVIEW_CHARS: usize = 2048;
 
 static LAST_SNIPPET_SWEEP_SECS: AtomicU64 = AtomicU64::new(0);
+
+/// Callback invoked whenever the bridge records a [`DiagnosticEvent`].
+pub type DiagnosticCallback = Arc<dyn Fn(&DiagnosticEvent) + Send + Sync + 'static>;
+
+/// Structured diagnostic event emitted on conversion/session errors and client-error reports.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiagnosticEvent {
+    /// Origin of the event (`"server"` or `"client"`).
+    pub source: String,
+    /// Optional client action identifier correlating requests from one user click.
+    pub action_id: Option<String>,
+    /// Optional bridge session identifier.
+    pub session_id: Option<String>,
+    /// Optional add-in host identifier (`"word"`, `"powerpoint"`, `"wps_writer"`, `"wps_slides"`).
+    pub source_app: Option<String>,
+    /// Optional operation (`"insert"`, `"edit"`, `"toggle_tex"`, etc.).
+    pub operation: Option<String>,
+    /// Pipeline or host stage where the error occurred.
+    pub stage: String,
+    /// Optional HTTP-style status code associated with the error.
+    pub status: Option<u16>,
+    /// Human-readable diagnostic message.
+    pub message: String,
+    /// Optional bounded payload/context preview.
+    pub context_preview: Option<String>,
+}
 
 /// Current lifecycle state of an equation editing session.
 #[derive(Debug, Clone)]
@@ -62,6 +89,10 @@ pub struct SessionData {
     pub initial_font_pt: Option<f32>,
     /// Add-in host used to restrict unsupported output modes.
     pub source_app: Option<String>,
+    /// Optional client action identifier correlating requests from one user action.
+    pub action_id: Option<String>,
+    /// Tracked session operation (`"insert"` or `"edit"`).
+    pub operation: String,
     pub target_mode: String,
     pub created_at: Instant,
     pub state: SessionState,
@@ -78,6 +109,8 @@ pub struct SessionEntry {
 pub struct SessionManager {
     sessions: Arc<Mutex<HashMap<String, Arc<SessionEntry>>>>,
     target_mode: Arc<Mutex<String>>,
+    diagnostic_hook: Arc<Mutex<Option<DiagnosticCallback>>>,
+    error_recorder: crate::diagnostics::ErrorReportRecorder,
 }
 
 impl Default for SessionManager {
@@ -97,6 +130,72 @@ impl SessionManager {
         SessionManager {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             target_mode: Arc::new(Mutex::new(initial_target)),
+            diagnostic_hook: Arc::new(Mutex::new(None)),
+            error_recorder: crate::diagnostics::ErrorReportRecorder::new(),
+        }
+    }
+
+    /// Override or clear the directory where bridge error report bundles are written.
+    pub fn set_error_report_dir(&self, dir: Option<PathBuf>) {
+        self.error_recorder.set_export_root(dir);
+    }
+
+    /// Access the shared [`crate::diagnostics::ErrorReportRecorder`] used by the bridge.
+    pub fn error_report_recorder(&self) -> &crate::diagnostics::ErrorReportRecorder {
+        &self.error_recorder
+    }
+
+    /// Install or clear an internal diagnostic callback invoked on errors and client reports.
+    pub fn set_diagnostic_hook(&self, hook: Option<DiagnosticCallback>) {
+        *lock_unpoisoned(&self.diagnostic_hook) = hook;
+    }
+
+    /// Record an error report bundle entry correlated with `event` (`session:<id>` or `action:<id>`).
+    pub(crate) fn record_diagnostic_report(
+        &self,
+        event: &DiagnosticEvent,
+        context: crate::diagnostics::ReportContext,
+        entry: crate::diagnostics::ReportEntry,
+    ) -> Option<PathBuf> {
+        let key = crate::diagnostics::correlation_key_for(
+            event.action_id.as_deref(),
+            event.session_id.as_deref(),
+        );
+        self.error_recorder
+            .record_correlated(key.as_deref(), context, entry)
+    }
+
+    /// Log a [`DiagnosticEvent`] and forward it to any registered diagnostic hook.
+    pub fn emit_diagnostic(&self, event: DiagnosticEvent) {
+        let is_server_500 = event.status.is_some_and(|code| code >= 500);
+        if is_server_500 {
+            log::error!(
+                "[Diagnostic:{}] stage={} status={:?} action_id={:?} session_id={:?} source_app={:?} operation={:?} msg={}",
+                event.source,
+                event.stage,
+                event.status,
+                event.action_id,
+                event.session_id,
+                event.source_app,
+                event.operation,
+                event.message
+            );
+        } else {
+            log::warn!(
+                "[Diagnostic:{}] stage={} status={:?} action_id={:?} session_id={:?} source_app={:?} operation={:?} msg={}",
+                event.source,
+                event.stage,
+                event.status,
+                event.action_id,
+                event.session_id,
+                event.source_app,
+                event.operation,
+                event.message
+            );
+        }
+        let hook = lock_unpoisoned(&self.diagnostic_hook).clone();
+        if let Some(callback) = hook {
+            callback(&event);
         }
     }
 
@@ -174,7 +273,65 @@ impl SessionManager {
         target_mode: &str,
         source_app: Option<String>,
     ) -> String {
-        let id = uuid::Uuid::new_v4().to_string();
+        let is_empty = initial_mathml.trim().is_empty()
+            && initial_latex
+                .as_deref()
+                .is_none_or(|latex| latex.trim().is_empty());
+        let operation = infer_session_operation(None, is_empty);
+        self.create_session_with_context(
+            initial_mathml,
+            initial_latex,
+            initial_font_pt,
+            target_mode,
+            source_app,
+            None,
+            operation,
+        )
+    }
+
+    /// Allocate a fresh session UUID before registering session state.
+    pub(super) fn next_session_id() -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+
+    /// Open a session with full correlation metadata (`source_app`, `action_id`, `operation`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn create_session_with_context(
+        &self,
+        initial_mathml: String,
+        initial_latex: Option<String>,
+        initial_font_pt: Option<f32>,
+        target_mode: &str,
+        source_app: Option<String>,
+        action_id: Option<String>,
+        operation: String,
+    ) -> String {
+        let id = Self::next_session_id();
+        self.create_session_with_context_and_id(
+            id,
+            initial_mathml,
+            initial_latex,
+            initial_font_pt,
+            target_mode,
+            source_app,
+            action_id,
+            operation,
+        )
+    }
+
+    /// Open a session under a pre-allocated `id` with full correlation metadata.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn create_session_with_context_and_id(
+        &self,
+        id: String,
+        initial_mathml: String,
+        initial_latex: Option<String>,
+        initial_font_pt: Option<f32>,
+        target_mode: &str,
+        source_app: Option<String>,
+        action_id: Option<String>,
+        operation: String,
+    ) -> String {
         let entry = Arc::new(SessionEntry {
             data: Mutex::new(SessionData {
                 id: id.clone(),
@@ -187,6 +344,8 @@ impl SessionManager {
                     target_mode.to_owned()
                 },
                 source_app,
+                action_id,
+                operation,
                 created_at: Instant::now(),
                 state: SessionState::Waiting,
             }),
@@ -224,6 +383,61 @@ impl SessionManager {
         let entry = sessions.get(id)?;
         let data = lock_unpoisoned(&entry.data);
         data.source_app.clone()
+    }
+
+    /// Return the tracked operation (`"insert"` or `"edit"`) for a session.
+    pub fn operation(&self, id: &str) -> Option<String> {
+        let sessions = lock_unpoisoned(&self.sessions);
+        let entry = sessions.get(id)?;
+        let data = lock_unpoisoned(&entry.data);
+        Some(data.operation.clone())
+    }
+
+    /// Return the client action identifier associated with a session, if any.
+    pub fn action_id(&self, id: &str) -> Option<String> {
+        let sessions = lock_unpoisoned(&self.sessions);
+        let entry = sessions.get(id)?;
+        let data = lock_unpoisoned(&entry.data);
+        data.action_id.clone()
+    }
+
+    /// Return the configured target mode associated with a session, if any.
+    pub(super) fn session_target_mode(&self, id: &str) -> Option<String> {
+        let sessions = lock_unpoisoned(&self.sessions);
+        let entry = sessions.get(id)?;
+        let data = lock_unpoisoned(&entry.data);
+        Some(data.target_mode.clone())
+    }
+
+    /// Return the initial font size associated with a session, if any.
+    pub(super) fn session_font_pt(&self, id: &str) -> Option<f32> {
+        let sessions = lock_unpoisoned(&self.sessions);
+        let entry = sessions.get(id)?;
+        let data = lock_unpoisoned(&entry.data);
+        data.initial_font_pt
+    }
+
+    /// Merge optional correlation metadata provided on a session update call.
+    pub(super) fn update_session_metadata(
+        &self,
+        id: &str,
+        action_id: Option<&str>,
+        operation: Option<&str>,
+    ) {
+        let entry = {
+            let sessions = lock_unpoisoned(&self.sessions);
+            let Some(entry) = sessions.get(id) else {
+                return;
+            };
+            Arc::clone(entry)
+        };
+        let mut data = lock_unpoisoned(&entry.data);
+        if let Some(action) = action_id.map(str::trim).filter(|val| !val.is_empty()) {
+            data.action_id = Some(action.to_owned());
+        }
+        if let Some(op) = operation.map(str::trim).filter(|val| !val.is_empty()) {
+            data.operation = op.to_owned();
+        }
     }
 
     /// Target and lifecycle metadata used by native editors. Existing getters stay compatible.
@@ -408,6 +622,47 @@ impl SessionManager {
     }
 }
 
+/// Infer session operation (`"insert"` when initial data is empty, else `"edit"`) unless explicitly set.
+pub(crate) fn infer_session_operation(explicit: Option<&str>, data_is_empty: bool) -> String {
+    if let Some(op) = explicit.map(str::trim).filter(|val| !val.is_empty()) {
+        return op.to_owned();
+    }
+    if data_is_empty {
+        "insert".to_owned()
+    } else {
+        "edit".to_owned()
+    }
+}
+
+/// Truncate a diagnostic preview string cleanly at a char boundary.
+pub(crate) fn truncate_diagnostic_preview(text: &str) -> String {
+    let mut chars = text.chars();
+    let prefix: String = chars.by_ref().take(MAX_DIAGNOSTIC_PREVIEW_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{prefix}...")
+    } else {
+        prefix
+    }
+}
+
+/// Decode `ole_base64`, `emf_base64`, or `wmf_base64` input into a binary payload tuple.
+pub(crate) fn decode_diagnostic_binary_payload(
+    data: &str,
+    format: &str,
+) -> Option<(String, Vec<u8>)> {
+    let trimmed = data.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let filename = match format {
+        "ole_base64" => "ole.bin",
+        "emf_base64" => "equation.emf",
+        "wmf_base64" => "equation.wmf",
+        _ => return None,
+    };
+    crate::docx::base64_decode(trimmed).map(|bytes| (filename.to_owned(), bytes))
+}
+
 /// Read the persisted `"target"` field from `settings.json`, falling back to `"omml"`.
 pub(crate) fn load_target_mode_from_settings(path: &Path) -> String {
     let Ok(raw) = std::fs::read_to_string(path) else {
@@ -514,156 +769,4 @@ fn is_snippet_temp_file(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn poisoned_sessions_map_recovers_across_all_operations() {
-        let mgr = SessionManager::new();
-        let pre_id = mgr.create_session("<math/>".into(), Some("x".into()), Some(12.0));
-
-        // Poison the outer sessions mutex.
-        let sessions_arc = Arc::clone(&mgr.sessions);
-        let _ = std::thread::spawn(move || {
-            let _guard = sessions_arc.lock().unwrap();
-            panic!("intentional poison of sessions map");
-        })
-        .join();
-        assert!(mgr.sessions.is_poisoned());
-
-        let new_id = mgr.create_session_with_target(
-            "<math><mi>y</mi></math>".into(),
-            Some("y".into()),
-            Some(11.0),
-            "mathtype",
-        );
-        assert!(mgr.get_latest_session_id().is_some());
-        assert_eq!(mgr.get_initial_mathml(&pre_id).as_deref(), Some("<math/>"));
-        assert_eq!(
-            mgr.get_session(&new_id),
-            Some((
-                "<math><mi>y</mi></math>".into(),
-                Some("y".into()),
-                Some(11.0)
-            ))
-        );
-        assert_eq!(mgr.metadata(&new_id), Some(("mathtype".into(), "waiting")));
-        assert!(mgr
-            .update_session(
-                &pre_id,
-                "<math/>".into(),
-                "opc".into(),
-                "<omml/>".into(),
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
-            .is_ok());
-        assert!(matches!(
-            mgr.wait_session(&pre_id, Duration::from_millis(50)),
-            Some(SessionState::Ready { .. })
-        ));
-        assert!(mgr.cancel_session(&new_id).is_ok());
-        assert!(matches!(
-            mgr.wait_session(&new_id, Duration::from_millis(50)),
-            Some(SessionState::Cancelled)
-        ));
-        assert!(mgr.remove_session(&pre_id));
-        mgr.cleanup_stale(Duration::from_secs(60));
-    }
-
-    #[test]
-    fn poisoned_session_entry_data_recovers_and_cleans_emf() {
-        let mgr = SessionManager::new();
-        let id = mgr.create_session("<math><mi>z</mi></math>".into(), None, None);
-
-        let entry = {
-            let lock = lock_unpoisoned(&mgr.sessions);
-            Arc::clone(lock.get(&id).unwrap())
-        };
-
-        // Poison the inner SessionEntry.data mutex.
-        let _ = std::thread::spawn(move || {
-            let _guard = entry.data.lock().unwrap();
-            panic!("intentional poison of session entry data");
-        })
-        .join();
-
-        assert_eq!(mgr.get_latest_session_id().as_deref(), Some(id.as_str()));
-        assert_eq!(
-            mgr.get_initial_mathml(&id).as_deref(),
-            Some("<math><mi>z</mi></math>")
-        );
-        assert_eq!(
-            mgr.get_session(&id),
-            Some(("<math><mi>z</mi></math>".into(), None, None))
-        );
-        assert_eq!(mgr.metadata(&id), Some(("omml".into(), "waiting")));
-
-        // Wait should time out cleanly even on a poisoned mutex.
-        assert!(mgr.wait_session(&id, Duration::from_millis(10)).is_none());
-
-        let emf_path =
-            std::env::temp_dir().join(format!("eqntide-poison-test-{}.emf", uuid::Uuid::new_v4()));
-        std::fs::write(&emf_path, b"emf").unwrap();
-
-        assert!(mgr
-            .update_session(
-                &id,
-                "<math/>".into(),
-                "opc".into(),
-                "<omml/>".into(),
-                Some(emf_path.to_string_lossy().into_owned()),
-                None,
-                None,
-                None,
-                None,
-            )
-            .is_ok());
-        assert!(matches!(
-            mgr.wait_session(&id, Duration::from_millis(10)),
-            Some(SessionState::Ready { .. })
-        ));
-
-        // cleanup_stale(ZERO) evicts the poisoned entry and removes its EMF file.
-        std::thread::sleep(Duration::from_millis(2));
-        mgr.cleanup_stale(Duration::ZERO);
-        assert!(!emf_path.exists());
-        assert!(mgr.get_session(&id).is_none());
-        assert!(!mgr.remove_session(&id));
-
-        // Also test cancel_session on an entry poisoned while Ready.
-        let id2 = mgr.create_session("<math/>".into(), None, None);
-        let emf2 = std::env::temp_dir().join(format!(
-            "eqntide-poison-cancel-{}.emf",
-            uuid::Uuid::new_v4()
-        ));
-        std::fs::write(&emf2, b"emf2").unwrap();
-        mgr.update_session(
-            &id2,
-            "<math/>".into(),
-            "opc".into(),
-            "<omml/>".into(),
-            Some(emf2.to_string_lossy().into_owned()),
-            None,
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-        let entry2 = {
-            let lock = lock_unpoisoned(&mgr.sessions);
-            Arc::clone(lock.get(&id2).unwrap())
-        };
-        let _ = std::thread::spawn(move || {
-            let _guard = entry2.data.lock().unwrap();
-            panic!("intentional poison before cancel");
-        })
-        .join();
-        assert!(mgr.cancel_session(&id2).is_ok());
-        assert!(!emf2.exists());
-        assert!(mgr.remove_session(&id2));
-    }
-}
+mod tests;

@@ -33,7 +33,7 @@ use crate::MathNode;
 
 use super::consts::*;
 use super::job::element_at;
-use super::options::{ConversionSummary, ToOmmlOptions};
+use super::options::{ConversionSummary, EquationDiagnostic, ToOmmlOptions};
 use super::package::{Package, PartLookup};
 
 const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -58,6 +58,14 @@ enum OmmlConvertOutcome {
     Skipped(&'static str),
 }
 
+struct FailureDetail {
+    stage: &'static str,
+    error: Error,
+    payload_kind: Option<String>,
+    text_payload: Option<String>,
+    binary_payload: Option<(String, Vec<u8>)>,
+}
+
 enum ToOmmlPrepared {
     NoOp,
     AlternateContent {
@@ -65,12 +73,13 @@ enum ToOmmlPrepared {
         img_rids: Vec<String>,
         outcome: Result<OmmlConvertOutcome>,
         fallback_omml: Option<Element>,
+        failure_detail: Option<Box<FailureDetail>>,
     },
     OleRun(Vec<OleRunEntryOutcome>),
     MetafileRun {
         rid: String,
         kind_str: &'static str,
-        outcome: Result<OmmlConvertOutcome>,
+        outcome: std::result::Result<OmmlConvertOutcome, Box<FailureDetail>>,
     },
 }
 
@@ -87,7 +96,7 @@ enum OleRunEntryOutcome {
         kept: Element,
     },
     Failed {
-        err: Error,
+        detail: Box<FailureDetail>,
         kept: Element,
     },
 }
@@ -118,14 +127,26 @@ pub fn convert_to_omml_with_cancel(
     options: &ToOmmlOptions,
     cancel: Option<&AtomicBool>,
 ) -> Result<ConversionSummary> {
+    let (summary, _) = convert_to_omml_with_diagnostics(input_path, output_path, options, cancel)?;
+    Ok(summary)
+}
+
+/// Like [`convert_to_omml_with_cancel`], returning structured per-equation failure diagnostics.
+pub fn convert_to_omml_with_diagnostics(
+    input_path: impl AsRef<Path>,
+    output_path: impl AsRef<Path>,
+    options: &ToOmmlOptions,
+    cancel: Option<&AtomicBool>,
+) -> Result<(ConversionSummary, Vec<EquationDiagnostic>)> {
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(Error::Cancelled);
     }
     let package = Package::open(input_path.as_ref())?;
-    let (mut package, summary) = convert_package_to_omml_with_cancel(package, options, cancel)?;
+    let (mut package, summary, diagnostics) =
+        convert_package_to_omml_with_cancel_and_diagnostics(package, options, cancel)?;
     package.write_to_file_atomic(output_path.as_ref(), cancel)?;
     log::info!("Saved → {}", output_path.as_ref().display());
-    Ok(summary)
+    Ok((summary, diagnostics))
 }
 
 /// Convert every MathType equation (OLE or WMF) in a `.docx` held in memory to OMML.
@@ -147,21 +168,43 @@ pub fn convert_bytes_to_omml_with_cancel(
     options: &ToOmmlOptions,
     cancel: Option<&AtomicBool>,
 ) -> Result<(Vec<u8>, ConversionSummary)> {
+    let (bytes, summary, _) = convert_bytes_to_omml_with_diagnostics(input, options, cancel)?;
+    Ok((bytes, summary))
+}
+
+/// Like [`convert_bytes_to_omml_with_cancel`], returning structured per-equation failure diagnostics.
+pub fn convert_bytes_to_omml_with_diagnostics(
+    input: &[u8],
+    options: &ToOmmlOptions,
+    cancel: Option<&AtomicBool>,
+) -> Result<(Vec<u8>, ConversionSummary, Vec<EquationDiagnostic>)> {
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(Error::Cancelled);
     }
     let package = Package::read(input)?;
-    let (package, summary) = convert_package_to_omml_with_cancel(package, options, cancel)?;
-    Ok((package.write()?, summary))
+    let (package, summary, diagnostics) =
+        convert_package_to_omml_with_cancel_and_diagnostics(package, options, cancel)?;
+    Ok((package.write()?, summary, diagnostics))
 }
 
 // ── Package & Part Orchestration ─────────────────────────────────────────────
 
+#[allow(dead_code)]
 fn convert_package_to_omml_with_cancel(
-    mut package: Package,
+    package: Package,
     options: &ToOmmlOptions,
     cancel: Option<&AtomicBool>,
 ) -> Result<(Package, ConversionSummary)> {
+    let (package, summary, _) =
+        convert_package_to_omml_with_cancel_and_diagnostics(package, options, cancel)?;
+    Ok((package, summary))
+}
+
+fn convert_package_to_omml_with_cancel_and_diagnostics(
+    mut package: Package,
+    options: &ToOmmlOptions,
+    cancel: Option<&AtomicBool>,
+) -> Result<(Package, ConversionSummary, Vec<EquationDiagnostic>)> {
     if !package.contains(DOC_XML_PATH) {
         return Err(Error::MissingPart(DOC_XML_PATH.into()));
     }
@@ -178,6 +221,7 @@ fn convert_package_to_omml_with_cancel(
 
     let content_parts = discover_content_parts(&package);
     let mut summary = ConversionSummary::default();
+    let mut diagnostics = Vec::new();
     let mut candidate_files_to_remove: HashSet<String> = HashSet::new();
 
     for xml_path in content_parts {
@@ -189,6 +233,7 @@ fn convert_package_to_omml_with_cancel(
             &xml_path,
             &effective_opts,
             &mut summary,
+            &mut diagnostics,
             &mut candidate_files_to_remove,
             cancel,
         )?;
@@ -201,7 +246,7 @@ fn convert_package_to_omml_with_cancel(
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(Error::Cancelled);
     }
-    Ok((package, summary))
+    Ok((package, summary, diagnostics))
 }
 
 fn read_document_math_font(package: &mut Package) -> Option<String> {
@@ -220,6 +265,7 @@ fn convert_content_part(
     xml_path: &str,
     options: &ToOmmlOptions,
     summary: &mut ConversionSummary,
+    diagnostics: &mut Vec<EquationDiagnostic>,
     candidate_files_to_remove: &mut HashSet<String>,
     cancel: Option<&AtomicBool>,
 ) -> Result<()> {
@@ -234,9 +280,11 @@ fn convert_content_part(
     rewrite_part_parallel(
         &mut doc_root,
         package,
+        xml_path,
         &rel_map,
         options,
         summary,
+        diagnostics,
         &mut converted_rids,
         cancel,
     )?;
@@ -350,12 +398,15 @@ fn read_part_relationships(
 
 // ── Parallel Preparation & XML Tree Rewriting ────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 fn rewrite_part_parallel(
     doc_root: &mut Element,
     package: &mut Package,
+    xml_path: &str,
     rel_map: &HashMap<String, String>,
     options: &ToOmmlOptions,
     summary: &mut ConversionSummary,
+    diagnostics: &mut Vec<EquationDiagnostic>,
     converted_rids: &mut HashSet<String>,
     cancel: Option<&AtomicBool>,
 ) -> Result<()> {
@@ -441,6 +492,7 @@ fn rewrite_part_parallel(
                     img_rids,
                     outcome,
                     fallback_omml,
+                    failure_detail,
                 } => {
                     summary.found += 1;
                     let eq_num = summary.found;
@@ -476,6 +528,9 @@ fn rewrite_part_parallel(
                                 log::error!(
                                     "Equation {eq_num}: failed to convert AlternateContent MathType object"
                                 );
+                                if let Some(detail) = failure_detail {
+                                    push_failure_diagnostic(diagnostics, eq_num, xml_path, *detail);
+                                }
                             }
                         }
                     }
@@ -509,11 +564,12 @@ fn rewrite_part_parallel(
                                 );
                                 replacements.push(kept);
                             }
-                            OleRunEntryOutcome::Failed { err, kept } => {
+                            OleRunEntryOutcome::Failed { detail, kept } => {
                                 summary.found += 1;
                                 let eq_num = summary.found;
                                 summary.errors += 1;
-                                log::error!("Equation {eq_num}: {err}");
+                                log::error!("Equation {eq_num}: {}", detail.error);
+                                push_failure_diagnostic(diagnostics, eq_num, xml_path, *detail);
                                 replacements.push(kept);
                             }
                         }
@@ -547,9 +603,10 @@ fn rewrite_part_parallel(
                                 "Equation {eq_num}: {reason} is not supported in OMML ({kind_str} {rid}), skipping"
                             );
                         }
-                        Err(err) => {
+                        Err(detail) => {
                             summary.errors += 1;
-                            log::error!("Equation {eq_num}: {err}");
+                            log::error!("Equation {eq_num}: {}", detail.error);
+                            push_failure_diagnostic(diagnostics, eq_num, xml_path, *detail);
                         }
                     }
                 }
@@ -679,11 +736,24 @@ fn prepare_to_omml_item(
             } else {
                 None
             };
+            let failure_detail = match (&outcome, &fallback_omml) {
+                (Err(err), None) => Some(Box::new(build_ole_failure_detail(
+                    ole_rid.as_deref(),
+                    &img_rids,
+                    lookup,
+                    rel_map,
+                    element,
+                    Error::InvalidOle(err.to_string()),
+                    stage_for_ole_error(err),
+                ))),
+                _ => None,
+            };
             Ok(ToOmmlPrepared::AlternateContent {
                 ole_rid,
                 img_rids,
                 outcome,
                 fallback_omml,
+                failure_detail,
             })
         }
         ToOmmlWorkKind::OleRun => {
@@ -735,8 +805,12 @@ fn prepare_to_omml_item(
                             });
                         }
                         Err(err) => {
+                            let stage = stage_for_ole_error(&err);
+                            let detail = Box::new(build_ole_failure_detail(
+                                ole_rid, &img_rids, lookup, rel_map, obj, err, stage,
+                            ));
                             entries.push(OleRunEntryOutcome::Failed {
-                                err,
+                                detail,
                                 kept: make_kept(),
                             });
                         }
@@ -767,10 +841,16 @@ fn prepare_to_omml_item(
                         reason,
                         kept: run_el.clone(),
                     },
-                    Err(err) => OleRunEntryOutcome::Failed {
-                        err,
-                        kept: run_el.clone(),
-                    },
+                    Err(err) => {
+                        let stage = stage_for_ole_error(&err);
+                        let detail = Box::new(build_ole_failure_detail(
+                            ole_rid, &img_rids, lookup, rel_map, run_el, err, stage,
+                        ));
+                        OleRunEntryOutcome::Failed {
+                            detail,
+                            kept: run_el.clone(),
+                        }
+                    }
                 };
                 Ok(ToOmmlPrepared::OleRun(vec![entry]))
             }
@@ -794,13 +874,26 @@ fn prepare_to_omml_item(
                     continue;
                 };
                 let kind_str = if is_wmf { "WMF" } else { "EMF" };
-                let outcome = mtef_to_mathml(&mtef_bytes)
-                    .ok_or_else(|| {
+                let outcome = match mtef_to_mathml(&mtef_bytes) {
+                    Some(mathml) => {
+                        convert_mathml_to_omml_checked(&mathml, options).map_err(|err| {
+                            Box::new(build_metafile_failure_detail(
+                                "omml_encode",
+                                target_path,
+                                img_bytes,
+                                err,
+                            ))
+                        })
+                    }
+                    None => Err(Box::new(build_metafile_failure_detail(
+                        "metafile_decode",
+                        target_path,
+                        img_bytes,
                         Error::InvalidMtef(format!(
                             "failed to decode {kind_str} MTEF in {target_path}"
-                        ))
-                    })
-                    .and_then(|mathml| convert_mathml_to_omml_checked(&mathml, options));
+                        )),
+                    ))),
+                };
                 return Ok(ToOmmlPrepared::MetafileRun {
                     rid,
                     kind_str,
@@ -810,6 +903,97 @@ fn prepare_to_omml_item(
             Ok(ToOmmlPrepared::NoOp)
         }
     }
+}
+
+fn push_failure_diagnostic(
+    diagnostics: &mut Vec<EquationDiagnostic>,
+    eq_num: usize,
+    xml_path: &str,
+    detail: FailureDetail,
+) {
+    diagnostics.push(EquationDiagnostic {
+        equation_index: eq_num,
+        part_name: xml_path.to_owned(),
+        stage: detail.stage.to_owned(),
+        message: detail.error.to_string(),
+        payload_kind: detail.payload_kind,
+        text_payload: detail.text_payload,
+        binary_payload: detail.binary_payload,
+    });
+}
+
+fn stage_for_ole_error(error: &Error) -> &'static str {
+    match error {
+        Error::InvalidOle(_) | Error::MissingPart(_) => "ole_lookup",
+        Error::InvalidMtef(_) => "mtef_decode",
+        Error::Xml(_) | Error::TooDeep => "omml_encode",
+        _ => "ole_to_omml",
+    }
+}
+
+fn build_ole_failure_detail(
+    ole_rid: Option<&str>,
+    img_rids: &[String],
+    lookup: &PartLookup<'_>,
+    rel_map: &HashMap<String, String>,
+    fallback_element: &Element,
+    error: Error,
+    stage: &'static str,
+) -> FailureDetail {
+    let ole_payload = ole_rid.and_then(|rid| {
+        let part_path = rel_map.get(rid)?;
+        let bytes = lookup.get(part_path)?;
+        Some((part_basename(part_path, "ole.bin"), bytes.to_vec()))
+    });
+    let binary_payload = ole_payload.or_else(|| {
+        img_rids.iter().find_map(|rid| {
+            let part_path = rel_map.get(rid)?;
+            let bytes = lookup.get(part_path)?;
+            Some((part_basename(part_path, "equation.emf"), bytes.to_vec()))
+        })
+    });
+    let (payload_kind, text_payload) = if binary_payload.is_none() {
+        (
+            Some("xml".to_owned()),
+            Some(crate::xml::to_string(fallback_element)),
+        )
+    } else {
+        (None, None)
+    };
+    FailureDetail {
+        stage,
+        error,
+        payload_kind,
+        text_payload,
+        binary_payload,
+    }
+}
+
+fn build_metafile_failure_detail(
+    stage: &'static str,
+    target_path: &str,
+    img_bytes: &[u8],
+    error: Error,
+) -> FailureDetail {
+    FailureDetail {
+        stage,
+        error,
+        payload_kind: None,
+        text_payload: None,
+        binary_payload: Some((
+            part_basename(target_path, "equation.emf"),
+            img_bytes.to_vec(),
+        )),
+    }
+}
+
+fn part_basename(part_path: &str, fallback: &str) -> String {
+    part_path
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(fallback)
+        .to_owned()
 }
 
 fn splice_at_path(root: &mut Element, path: &[usize], replacements: Vec<Element>) {
@@ -1042,507 +1226,4 @@ pub(crate) fn cleanup_unreferenced_files(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::docx::{convert_bytes_with, EmbedMode, Options, PreviewFormat};
-    use std::io::{Cursor, Write};
-
-    fn make_minimal_omml_docx(omml_xml: &str) -> Vec<u8> {
-        let ct = r#"<?xml version="1.0" encoding="UTF-8"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-</Types>"#;
-        let doc = format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
-  <w:body><w:p>{omml_xml}</w:p></w:body>
-</w:document>"#
-        );
-        let mut zip_writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let file_opts = zip::write::SimpleFileOptions::default();
-        zip_writer
-            .start_file("[Content_Types].xml", file_opts)
-            .unwrap();
-        zip_writer.write_all(ct.as_bytes()).unwrap();
-        zip_writer
-            .start_file("word/document.xml", file_opts)
-            .unwrap();
-        zip_writer.write_all(doc.as_bytes()).unwrap();
-        zip_writer.finish().unwrap().into_inner()
-    }
-
-    #[test]
-    fn relationships_resolve_relative_targets_and_skip_external_resources() {
-        let rels = xml::parse(
-            br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId1" Target="media/equation.emf"/>
-<Relationship Id="rId2" Target="../embeddings/equation.bin"/>
-<Relationship Id="rId3" Target="https://example.test/equation" TargetMode="External"/>
-</Relationships>"#,
-        )
-        .unwrap();
-
-        let map = build_rel_map(&rels, "word/header1.xml");
-        assert_eq!(map.get("rId1"), Some(&"word/media/equation.emf".to_owned()));
-        assert_eq!(map.get("rId2"), Some(&"embeddings/equation.bin".to_owned()));
-        assert!(!map.contains_key("rId3"));
-    }
-
-    #[test]
-    fn test_docx_convert_standalone_emf_with_mtef_to_omml() {
-        let node = crate::mathml::MathNode::with_children(
-            "math",
-            vec![crate::mathml::MathNode::leaf("mi", "z")],
-        );
-        let preview = crate::render::emf::render_emf(&node, 12.0).unwrap();
-
-        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-            xmlns:v="urn:schemas-microsoft-com:vml">
-  <w:body>
-    <w:p>
-      <w:r>
-        <w:pict>
-          <v:shape id="_x0000_i1025" style="width:10pt;height:10pt">
-            <v:imagedata r:id="rId1"/>
-          </v:shape>
-        </w:pict>
-      </w:r>
-    </w:p>
-  </w:body>
-</w:document>"#;
-
-        let rels_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/equation1.emf"/>
-</Relationships>"#;
-
-        let ct_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-  <Default Extension="emf" ContentType="image/x-emf"/>
-</Types>"#;
-
-        let mut zip_writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let file_opts = zip::write::SimpleFileOptions::default();
-        zip_writer
-            .start_file("[Content_Types].xml", file_opts)
-            .unwrap();
-        zip_writer.write_all(ct_xml.as_bytes()).unwrap();
-        zip_writer
-            .start_file("word/document.xml", file_opts)
-            .unwrap();
-        zip_writer.write_all(doc_xml.as_bytes()).unwrap();
-        zip_writer
-            .start_file("word/_rels/document.xml.rels", file_opts)
-            .unwrap();
-        zip_writer.write_all(rels_xml.as_bytes()).unwrap();
-        zip_writer
-            .start_file("word/media/equation1.emf", file_opts)
-            .unwrap();
-        zip_writer.write_all(&preview.emf).unwrap();
-        let src_docx = zip_writer.finish().unwrap().into_inner();
-
-        let (omml_docx, summary) = convert_bytes_to_omml(&src_docx).unwrap();
-        assert_eq!(summary.found, 1);
-        assert_eq!(summary.converted, 1);
-        assert_eq!(summary.errors, 0);
-
-        let package = Package::read(&omml_docx).unwrap();
-        let doc_el = xml::parse(package.get("word/document.xml").unwrap()).unwrap();
-        let omaths: Vec<_> = doc_el
-            .iter()
-            .into_iter()
-            .filter(|element| element.is(NS_M, "oMath"))
-            .collect();
-        assert_eq!(omaths.len(), 1);
-    }
-
-    #[test]
-    fn test_docx_roundtrip_preview_and_fallback_modes() {
-        let omml = r#"<m:oMath><m:f><m:num><m:r><m:t>x</m:t></m:r><m:r><m:t>+</m:t></m:r><m:r><m:t>1</m:t></m:r></m:num><m:den><m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e><m:r><m:t>y</m:t></m:r></m:e></m:rad></m:den></m:f></m:oMath>"#;
-        let src_docx = make_minimal_omml_docx(omml);
-
-        // 1. Convert OMML -> MathType (Preview mode)
-        let (mt_docx, sum1) = convert_bytes_with(&src_docx, &Options::default()).unwrap();
-        assert_eq!(sum1.found, 1);
-        assert_eq!(sum1.converted, 1);
-
-        // 2. Convert MathType -> OMML with math_font
-        let (omml_docx, sum2) = convert_bytes_to_omml_with(
-            &mt_docx,
-            &ToOmmlOptions {
-                math_font: Some("Cambria Math".into()),
-            },
-        )
-        .unwrap();
-        assert_eq!(sum2.found, 1);
-        assert_eq!(sum2.converted, 1);
-        assert_eq!(sum2.errors, 0);
-
-        // Verify oleObject1.bin and preview image were cleaned up
-        let package = Package::read(&omml_docx).unwrap();
-        assert!(!package.contains("word/embeddings/oleObject1.bin"));
-        let doc_el = xml::parse(package.get("word/document.xml").unwrap()).unwrap();
-        let omaths: Vec<_> = doc_el
-            .iter()
-            .into_iter()
-            .filter(|element| element.is(NS_M, "oMath"))
-            .collect();
-        assert_eq!(omaths.len(), 1);
-        assert!(omaths[0].find(NS_M, "f").is_some());
-
-        // 3. Also test OmmlFallback mode -> OMML
-        let (fb_docx, _) = convert_bytes_with(
-            &src_docx,
-            &Options {
-                mode: EmbedMode::OmmlFallback,
-                font_pt: 12.0,
-                preview: PreviewFormat::Emf,
-            },
-        )
-        .unwrap();
-        let (_, sum3) = convert_bytes_to_omml(&fb_docx).unwrap();
-        assert_eq!(sum3.found, 1);
-        assert_eq!(sum3.converted, 1);
-    }
-
-    #[test]
-    fn test_docx_to_omml_skips_unsupported_ole_and_preserves_resources() {
-        let convertible = crate::service::parse_latex_to_mathml(r"\frac{a}{b}").unwrap();
-        let unsupported = crate::service::parse_latex_to_mathml(r"\enclose{longdiv}{144}").unwrap();
-
-        let make_ole_and_emf = |math: &MathNode| -> (Vec<u8>, Vec<u8>) {
-            let eq_bytes = crate::mtef::encode::mathml_to_mtef_bytes(math).unwrap();
-            let native = crate::mtef::make_equation_native(&eq_bytes);
-            let ole_bin = crate::ole::make_ole(&native).unwrap();
-            let complete_mtef = crate::mtef::build_mtef(&eq_bytes);
-            let preview =
-                crate::render::emf::render_emf_with_mtef(math, 12.0, Some(&complete_mtef)).unwrap();
-            (ole_bin, preview.emf)
-        };
-
-        let (ole1, emf1) = make_ole_and_emf(&convertible);
-        let (ole2, emf2) = make_ole_and_emf(&unsupported);
-
-        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-            xmlns:v="urn:schemas-microsoft-com:vml"
-            xmlns:o="urn:schemas-microsoft-com:office:office">
-  <w:body>
-    <w:p>
-      <w:r><w:object><v:shape id="_x0000_i1025" style="width:10pt;height:10pt"><v:imagedata r:id="rIdImg1"/></v:shape><o:OLEObject Type="Embed" ProgID="Equation.DSMT4" ShapeID="_x0000_i1025" r:id="rIdOle1"/></w:object></w:r>
-      <w:r><w:object><v:shape id="_x0000_i1026" style="width:10pt;height:10pt"><v:imagedata r:id="rIdImg2"/></v:shape><o:OLEObject Type="Embed" ProgID="Equation.DSMT4" ShapeID="_x0000_i1026" r:id="rIdOle2"/></w:object></w:r>
-    </w:p>
-  </w:body>
-</w:document>"#;
-
-        let rels_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rIdOle1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/oleObject1.bin"/>
-  <Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/equation1.emf"/>
-  <Relationship Id="rIdOle2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/oleObject2.bin"/>
-  <Relationship Id="rIdImg2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/equation2.emf"/>
-</Relationships>"#;
-
-        let ct_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-  <Default Extension="emf" ContentType="image/x-emf"/>
-  <Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/>
-</Types>"#;
-
-        let mut zip_writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let file_opts = zip::write::SimpleFileOptions::default();
-        zip_writer
-            .start_file("[Content_Types].xml", file_opts)
-            .unwrap();
-        zip_writer.write_all(ct_xml.as_bytes()).unwrap();
-        zip_writer
-            .start_file("word/document.xml", file_opts)
-            .unwrap();
-        zip_writer.write_all(doc_xml.as_bytes()).unwrap();
-        zip_writer
-            .start_file("word/_rels/document.xml.rels", file_opts)
-            .unwrap();
-        zip_writer.write_all(rels_xml.as_bytes()).unwrap();
-        zip_writer
-            .start_file("word/embeddings/oleObject1.bin", file_opts)
-            .unwrap();
-        zip_writer.write_all(&ole1).unwrap();
-        zip_writer
-            .start_file("word/media/equation1.emf", file_opts)
-            .unwrap();
-        zip_writer.write_all(&emf1).unwrap();
-        zip_writer
-            .start_file("word/embeddings/oleObject2.bin", file_opts)
-            .unwrap();
-        zip_writer.write_all(&ole2).unwrap();
-        zip_writer
-            .start_file("word/media/equation2.emf", file_opts)
-            .unwrap();
-        zip_writer.write_all(&emf2).unwrap();
-        let src_docx = zip_writer.finish().unwrap().into_inner();
-
-        let (omml_docx, summary) = convert_bytes_to_omml(&src_docx).unwrap();
-        assert_eq!(summary.found, 2);
-        assert_eq!(summary.converted, 1);
-        assert_eq!(summary.skipped, 1);
-        assert_eq!(summary.errors, 0);
-
-        let package = Package::read(&omml_docx).unwrap();
-        assert!(!package.contains("word/embeddings/oleObject1.bin"));
-        assert!(!package.contains("word/media/equation1.emf"));
-        assert!(package.contains("word/embeddings/oleObject2.bin"));
-        assert!(package.contains("word/media/equation2.emf"));
-
-        let doc_el = xml::parse(package.get("word/document.xml").unwrap()).unwrap();
-        let omaths: Vec<_> = doc_el
-            .iter()
-            .into_iter()
-            .filter(|element| element.is(NS_M, "oMath"))
-            .collect();
-        assert_eq!(omaths.len(), 1);
-        assert!(omaths[0].find(NS_M, "f").is_some());
-        let oles: Vec<_> = doc_el
-            .iter()
-            .into_iter()
-            .filter(|element| element.local == "OLEObject")
-            .collect();
-        assert_eq!(oles.len(), 1);
-    }
-
-    #[test]
-    fn test_docx_to_omml_skips_unsupported_standalone_emf() {
-        let unsupported =
-            crate::service::parse_latex_to_mathml(r"\enclose{roundedbox}{x+y}").unwrap();
-        let eq_bytes = crate::mtef::encode::mathml_to_mtef_bytes(&unsupported).unwrap();
-        let mtef = crate::mtef::build_mtef(&eq_bytes);
-        let preview =
-            crate::render::emf::render_emf_with_mtef(&unsupported, 12.0, Some(&mtef)).unwrap();
-
-        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-            xmlns:v="urn:schemas-microsoft-com:vml">
-  <w:body><w:p><w:r><w:pict><v:shape id="_x0000_i1025" style="width:10pt;height:10pt"><v:imagedata r:id="rId1"/></v:shape></w:pict></w:r></w:p></w:body>
-</w:document>"#;
-        let rels_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/equation1.emf"/>
-</Relationships>"#;
-        let ct_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-  <Default Extension="emf" ContentType="image/x-emf"/>
-</Types>"#;
-
-        let mut zip_writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let file_opts = zip::write::SimpleFileOptions::default();
-        zip_writer
-            .start_file("[Content_Types].xml", file_opts)
-            .unwrap();
-        zip_writer.write_all(ct_xml.as_bytes()).unwrap();
-        zip_writer
-            .start_file("word/document.xml", file_opts)
-            .unwrap();
-        zip_writer.write_all(doc_xml.as_bytes()).unwrap();
-        zip_writer
-            .start_file("word/_rels/document.xml.rels", file_opts)
-            .unwrap();
-        zip_writer.write_all(rels_xml.as_bytes()).unwrap();
-        zip_writer
-            .start_file("word/media/equation1.emf", file_opts)
-            .unwrap();
-        zip_writer.write_all(&preview.emf).unwrap();
-        let src_docx = zip_writer.finish().unwrap().into_inner();
-
-        let (omml_docx, summary) = convert_bytes_to_omml(&src_docx).unwrap();
-        assert_eq!(summary.found, 1);
-        assert_eq!(summary.converted, 0);
-        assert_eq!(summary.skipped, 1);
-        assert_eq!(summary.errors, 0);
-
-        let package = Package::read(&omml_docx).unwrap();
-        assert!(package.contains("word/media/equation1.emf"));
-        let doc_el = xml::parse(package.get("word/document.xml").unwrap()).unwrap();
-        assert_eq!(
-            doc_el
-                .iter()
-                .into_iter()
-                .filter(|element| element.is(NS_M, "oMath"))
-                .count(),
-            0
-        );
-    }
-
-    #[test]
-    fn test_docx_to_omml_honors_settings_math_font_and_defaults_to_cambria_math() {
-        let omml = r#"<m:oMath><m:f><m:num><m:r><m:t>x</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>"#;
-        let src_docx = make_minimal_omml_docx(omml);
-        let (mt_docx, _) = convert_bytes_with(&src_docx, &Options::default()).unwrap();
-
-        // 1. Default conversion without settings.xml emits Cambria Math on m:r and m:ctrlPr
-        let (default_omml_docx, _) = convert_bytes_to_omml(&mt_docx).unwrap();
-        let pkg_default = Package::read(&default_omml_docx).unwrap();
-        let doc_default =
-            String::from_utf8(pkg_default.get("word/document.xml").unwrap().to_vec()).unwrap();
-        assert!(doc_default.contains(r#"w:ascii="Cambria Math""#));
-        assert!(doc_default.contains("m:ctrlPr"));
-
-        // 2. Document with word/settings.xml <m:mathFont m:val="Latin Modern Math"/> is honored
-        let mut pkg_with_settings = Package::read(&mt_docx).unwrap();
-        let settings_xml = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
-  <m:mathPr><m:mathFont m:val="Latin Modern Math"/></m:mathPr>
-</w:settings>"#;
-        pkg_with_settings.set("word/settings.xml", settings_xml.to_vec());
-        let mt_with_settings = pkg_with_settings.write().unwrap();
-
-        let (honored_omml_docx, _) = convert_bytes_to_omml(&mt_with_settings).unwrap();
-        let pkg_honored = Package::read(&honored_omml_docx).unwrap();
-        let doc_honored =
-            String::from_utf8(pkg_honored.get("word/document.xml").unwrap().to_vec()).unwrap();
-        assert!(doc_honored.contains(r#"w:ascii="Latin Modern Math""#));
-        assert!(!doc_honored.contains("Cambria Math"));
-    }
-
-    #[test]
-    fn unreadable_relationships_abort_in_place_cleanup() {
-        let src = make_minimal_omml_docx("<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>");
-        let (mt, _) = convert_bytes_with(&src, &Options::default()).unwrap();
-        let mut package = Package::read(&mt).unwrap();
-        package.set(
-            "customXml/_rels/item1.xml.rels",
-            b"<Relationships><broken></Relationships>".to_vec(),
-        );
-        let original = package.write().unwrap();
-        let path = std::env::temp_dir().join(format!("eqntide-rels-{}.docx", uuid::Uuid::new_v4()));
-        std::fs::write(&path, &original).unwrap();
-        assert!(matches!(convert_to_omml(&path, &path), Err(Error::Xml(_))));
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn multi_object_run_at_chunk_boundary_keeps_later_sibling_paths() {
-        let src = make_minimal_omml_docx("<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>");
-        let (mt, _) = convert_bytes_with(&src, &Options::default()).unwrap();
-        let mut package = Package::read(&mt).unwrap();
-        let mut root = package.load_xml(DOC_XML_PATH).unwrap().unwrap();
-        let run = root
-            .iter()
-            .into_iter()
-            .find(|element| element.is(NS_W, "r") && element.find(NS_W, "object").is_some())
-            .unwrap()
-            .clone();
-        let mut para = Element::new(Some(NS_W), Some("w"), "p");
-        for _ in 1..TO_OMML_CHUNK_SIZE {
-            para.push(run.clone());
-        }
-        let mut double = run.clone();
-        double.push(run.find(NS_W, "object").unwrap().clone());
-        para.push(double);
-        let mut link = Element::new(Some(NS_W), Some("w"), "hyperlink");
-        link.push(run.clone());
-        para.push(link);
-        para.push(run);
-        let mut body = Element::new(Some(NS_W), Some("w"), "body");
-        body.push(para);
-        root.children.clear();
-        root.push(body);
-        package.set(DOC_XML_PATH, xml::to_bytes(&root));
-
-        let (mut out, summary) =
-            convert_package_to_omml_with_cancel(package, &ToOmmlOptions::default(), None).unwrap();
-        assert_eq!(summary.converted, TO_OMML_CHUNK_SIZE + 3);
-        let result = out.load_xml(DOC_XML_PATH).unwrap().unwrap();
-        let para = result.find(NS_W, "body").unwrap().find(NS_W, "p").unwrap();
-        let mut children = para.elements();
-        for _ in 0..=TO_OMML_CHUNK_SIZE {
-            assert!(children.next().unwrap().is(NS_M, "oMath"));
-        }
-        assert!(children.next().unwrap().find(NS_M, "oMath").is_some());
-        assert!(children.next().unwrap().is(NS_M, "oMath"));
-        assert!(children.next().is_none());
-    }
-
-    #[test]
-    fn test_chunked_mathtype_to_omml_over_300_equations_matches_bytes_and_cleans_orphans() {
-        let mut body = String::new();
-        for _ in 0..300 {
-            body.push_str("<w:p><m:oMath><m:r><m:t>x</m:t></m:r><m:r><m:t>+</m:t></m:r><m:r><m:t>1</m:t></m:r></m:oMath></w:p>");
-        }
-        let doc_xml = format!(
-            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
-  <w:body>{body}</w:body>
-</w:document>"#
-        );
-        let ct_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-</Types>"#;
-
-        let mut zip_writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let file_opts = zip::write::SimpleFileOptions::default();
-        zip_writer
-            .start_file("[Content_Types].xml", file_opts)
-            .unwrap();
-        zip_writer.write_all(ct_xml.as_bytes()).unwrap();
-        zip_writer
-            .start_file("word/document.xml", file_opts)
-            .unwrap();
-        zip_writer.write_all(doc_xml.as_bytes()).unwrap();
-        zip_writer
-            .start_file("word/media/untouched.png", file_opts)
-            .unwrap();
-        zip_writer.write_all(b"keep-image").unwrap();
-        let omml_src = zip_writer.finish().unwrap().into_inner();
-
-        let (mt_docx, sum1) = convert_bytes_with(&omml_src, &Options::default()).unwrap();
-        assert_eq!(sum1.converted, 300);
-
-        let (bytes_omml, sum_bytes) = convert_bytes_to_omml(&mt_docx).unwrap();
-        assert_eq!(sum_bytes.found, 300);
-        assert_eq!(sum_bytes.converted, 300);
-        assert_eq!(sum_bytes.errors, 0);
-
-        let dir = std::env::temp_dir().join(format!("eqntide_chunked_m2o_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let mt_path = dir.join("mt.docx");
-        let omml_path = dir.join("omml.docx");
-        std::fs::write(&mt_path, &mt_docx).unwrap();
-
-        let sum_file = convert_to_omml(&mt_path, &omml_path).unwrap();
-        assert_eq!(sum_file, sum_bytes);
-
-        let pkg_bytes = Package::read(&bytes_omml).unwrap();
-        let pkg_file = Package::read(&std::fs::read(&omml_path).unwrap()).unwrap();
-        assert_eq!(pkg_bytes.part_names(), pkg_file.part_names());
-        assert_eq!(
-            pkg_file.get("word/document.xml"),
-            pkg_bytes.get("word/document.xml")
-        );
-        assert_eq!(
-            pkg_file.get("word/media/untouched.png").unwrap(),
-            b"keep-image"
-        );
-        assert!(!pkg_file.contains("word/embeddings/oleObject1.bin"));
-        assert!(!pkg_file.contains("word/media/equation1.emf"));
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+mod tests;

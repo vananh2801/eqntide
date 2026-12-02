@@ -601,6 +601,7 @@ fn matrix_service_snippet_conversions_and_422_guards() {
                 from: from_fmt.into(),
                 to: to_fmt.into(),
                 font_pt: 12.0,
+                ..Default::default()
             })
             .unwrap_or_else(|e| panic!("convert_snippet({from_fmt} -> {to_fmt}) failed: {e}"));
 
@@ -638,6 +639,7 @@ fn matrix_service_snippet_conversions_and_422_guards() {
         from: "latex".into(),
         to: "unknown_target".into(),
         font_pt: 12.0,
+        ..Default::default()
     })
     .unwrap_err();
     assert_eq!(err.status, 400);
@@ -648,6 +650,7 @@ fn matrix_service_snippet_conversions_and_422_guards() {
         from: "latex".into(),
         to: "omml".into(),
         font_pt: 12.0,
+        ..Default::default()
     })
     .unwrap_err();
     assert_eq!(err_422.status, 422);

@@ -48,6 +48,7 @@ fn dfrac_converts_through_both_office_toggle_targets() {
             from: "latex".into(),
             to: to.into(),
             font_pt: 12.0,
+            ..Default::default()
         })
         .unwrap();
         let recovered = flat_opc_to_mathml(&response.result).unwrap();
@@ -209,6 +210,7 @@ fn convert_snippet_rejects_target_unsupported_constructs_with_422() {
                 from: "latex".into(),
                 to: to.into(),
                 font_pt: 12.0,
+                ..Default::default()
             })
             .unwrap_err();
             assert_eq!(err.status, 422, "{source} -> {to}: {}", err.message);
@@ -227,6 +229,7 @@ fn convert_snippet_rejects_target_unsupported_constructs_with_422() {
                 from: "latex".into(),
                 to: to.into(),
                 font_pt: 12.0,
+                ..Default::default()
             })
             .unwrap_err();
             assert_eq!(err.status, 422, "{source} -> {to}: {}", err.message);
@@ -244,6 +247,7 @@ fn convert_snippet_rejects_target_unsupported_constructs_with_422() {
             from: "latex".into(),
             to: "flat_opc_mathtype".into(),
             font_pt: 12.0,
+            ..Default::default()
         })
         .expect(source);
         assert!(res.result.contains("Equation.DSMT4"));
@@ -258,6 +262,7 @@ fn convert_snippet_rejects_target_unsupported_constructs_with_422() {
         from: "mathml".into(),
         to: "latex".into(),
         font_pt: 12.0,
+        ..Default::default()
     })
     .unwrap();
     assert!(rev.result.contains("longdiv"));
@@ -392,6 +397,7 @@ fn convert_snippet_rejects_non_finite_or_out_of_range_font_pt() {
             from: "latex".into(),
             to: "emf".into(),
             font_pt: bad,
+            ..Default::default()
         })
         .unwrap_err();
         assert_eq!(err.status, 400, "font_pt={bad}");
@@ -658,6 +664,7 @@ fn convert_snippet_picture_emits_emf_png_dimensions_and_metadata() {
         from: "latex".into(),
         to: "picture".into(),
         font_pt: 18.0,
+        ..Default::default()
     })
     .expect("picture snippet conversion");
 
@@ -693,6 +700,7 @@ fn convert_snippet_pptx_omml_emits_valid_single_slide_package() {
         from: "latex".into(),
         to: "pptx_omml".into(),
         font_pt: 18.0,
+        ..Default::default()
     })
     .expect("pptx_omml snippet conversion");
 
@@ -752,6 +760,7 @@ fn convert_snippet_slide_targets_enforce_font_and_compatibility_validation() {
                 from: "latex".into(),
                 to: target.into(),
                 font_pt: bad_font,
+                ..Default::default()
             })
             .unwrap_err();
             assert_eq!(err.status, 400, "target={target} font={bad_font}");
@@ -764,6 +773,7 @@ fn convert_snippet_slide_targets_enforce_font_and_compatibility_validation() {
             from: "latex".into(),
             to: "pptx_omml".into(),
             font_pt: 18.0,
+            ..Default::default()
         })
         .unwrap_err();
         assert_eq!(err.status, 422, "{unsupported_omml}");
@@ -774,7 +784,406 @@ fn convert_snippet_slide_targets_enforce_font_and_compatibility_validation() {
         from: "latex".into(),
         to: "picture".into(),
         font_pt: 18.0,
+        ..Default::default()
     })
     .unwrap_err();
     assert_eq!(err.status, 422);
+}
+
+#[test]
+fn convert_snippets_parallel_preserves_order_and_isolates_errors() {
+    use crate::bridge::{ConvertSnippetBatchItem, ConvertSnippetsRequest};
+
+    let req = ConvertSnippetsRequest {
+        action_id: Some("act-batch-1".into()),
+        source_app: Some("word".into()),
+        operation: Some("toggle_tex".into()),
+        items: vec![
+            ConvertSnippetBatchItem {
+                id: Some("first".into()),
+                data: r"x^2 + 1".into(),
+                from: "latex".into(),
+                to: "omml".into(),
+                font_pt: 12.0,
+            },
+            ConvertSnippetBatchItem {
+                id: None,
+                data: r"\enclose{longdiv}{144}".into(),
+                from: "latex".into(),
+                to: "omml".into(),
+                font_pt: 12.0,
+            },
+            ConvertSnippetBatchItem {
+                id: Some("bad-font".into()),
+                data: r"y+1".into(),
+                from: "latex".into(),
+                to: "omml".into(),
+                font_pt: 0.0,
+            },
+            ConvertSnippetBatchItem {
+                id: Some("last".into()),
+                data: "<math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>".into(),
+                from: "mathml".into(),
+                to: "latex".into(),
+                font_pt: 12.0,
+            },
+        ],
+    };
+
+    let resp = convert_snippets(&req).expect("batch conversion succeeds");
+    assert_eq!(resp.status, "ok");
+    assert_eq!(resp.action_id.as_deref(), Some("act-batch-1"));
+    assert_eq!(resp.summary.found, 4);
+    assert_eq!(resp.summary.converted, 2);
+    assert_eq!(resp.summary.skipped, 1);
+    assert_eq!(resp.summary.errors, 1);
+    assert_eq!(resp.results.len(), 4);
+
+    assert_eq!(resp.results[0].id, "first");
+    assert!(resp.results[0].ok);
+    assert_eq!(resp.results[0].status, 200);
+    assert!(resp.results[0]
+        .result
+        .as_deref()
+        .is_some_and(|xml| xml.contains("oMath")));
+
+    // Omitted `id` defaults to its 0-based index string.
+    assert_eq!(resp.results[1].id, "1");
+    assert!(!resp.results[1].ok);
+    assert_eq!(resp.results[1].status, 422);
+    assert!(resp.results[1].error.is_some());
+
+    assert_eq!(resp.results[2].id, "bad-font");
+    assert!(!resp.results[2].ok);
+    assert_eq!(resp.results[2].status, 400);
+    assert!(resp.results[2].error.is_some());
+
+    assert_eq!(resp.results[3].id, "last");
+    assert!(resp.results[3].ok);
+    assert_eq!(resp.results[3].status, 200);
+    assert_eq!(resp.results[3].result.as_deref(), Some(r"\frac{a}{b}"));
+}
+
+#[test]
+fn convert_snippets_rejects_empty_and_oversized_batches() {
+    use crate::bridge::{ConvertSnippetBatchItem, ConvertSnippetsRequest};
+
+    let empty_err = convert_snippets(&ConvertSnippetsRequest {
+        action_id: None,
+        source_app: None,
+        operation: None,
+        items: Vec::new(),
+    })
+    .unwrap_err();
+    assert_eq!(empty_err.status, 400);
+
+    let oversized_items = (0..=MAX_BATCH_SNIPPETS)
+        .map(|idx| ConvertSnippetBatchItem {
+            id: Some(idx.to_string()),
+            data: "x+1".into(),
+            from: "latex".into(),
+            to: "picture".into(),
+            font_pt: 18.0,
+        })
+        .collect();
+    let oversized_err = convert_snippets(&ConvertSnippetsRequest {
+        action_id: None,
+        source_app: None,
+        operation: None,
+        items: oversized_items,
+    })
+    .unwrap_err();
+    assert_eq!(oversized_err.status, 400);
+}
+
+#[test]
+fn convert_snippets_picture_and_pptx_targets_populate_artifacts() {
+    use crate::bridge::{ConvertSnippetBatchItem, ConvertSnippetsRequest};
+
+    let resp = convert_snippets(&ConvertSnippetsRequest {
+        action_id: Some("act-slide-1".into()),
+        source_app: Some("powerpoint".into()),
+        operation: Some("toggle_tex".into()),
+        items: vec![
+            ConvertSnippetBatchItem {
+                id: Some("pic".into()),
+                data: r"\frac{1}{2}".into(),
+                from: "latex".into(),
+                to: "picture".into(),
+                font_pt: 18.0,
+            },
+            ConvertSnippetBatchItem {
+                id: Some("pptx".into()),
+                data: r"x^2+y^2".into(),
+                from: "latex".into(),
+                to: "pptx_omml".into(),
+                font_pt: 18.0,
+            },
+        ],
+    })
+    .expect("slide batch succeeds");
+    assert_eq!(resp.summary.converted, 2);
+
+    let pic = &resp.results[0];
+    assert_eq!(pic.target_mode.as_deref(), Some("mathtype"));
+    assert!(pic.width_pt.is_some_and(|val| val > 0.0));
+    assert!(pic.height_pt.is_some_and(|val| val > 0.0));
+    assert!(pic.depth_pt.is_some());
+    let emf_path = pic.emf_path.as_deref().expect("emf_path");
+    let png_path = pic.png_path.as_deref().expect("png_path");
+    assert!(std::path::Path::new(emf_path).is_file());
+    assert!(std::path::Path::new(png_path).is_file());
+    let _ = std::fs::remove_file(emf_path);
+    let _ = std::fs::remove_file(png_path);
+
+    let pptx = &resp.results[1];
+    assert_eq!(pptx.target_mode.as_deref(), Some("omml"));
+    assert!(pptx
+        .omml
+        .as_deref()
+        .is_some_and(|xml| xml.contains("m:oMath")));
+    let pptx_path = pptx.pptx_path.as_deref().expect("pptx_path");
+    assert!(std::path::Path::new(pptx_path).is_file());
+    let _ = std::fs::remove_file(pptx_path);
+}
+
+fn slice_utf16(text: &str, start: usize, end: usize) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    String::from_utf16(&units[start..end]).expect("valid UTF-16 slice")
+}
+
+#[test]
+fn vietnamese_and_escaped_dollar_offsets_match_utf16() {
+    let text = r"Giá \$5, công thức $x+1$ và \[y^2\]";
+    let matches = scan_delimited_latex(text, DEFAULT_MAX_MATCH_LEN);
+    assert_eq!(matches.len(), 2);
+    assert_eq!(matches[0].raw, "$x+1$");
+    assert_eq!(matches[0].latex, "x+1");
+    assert_eq!(matches[0].delimiter, "$");
+    assert_eq!(matches[1].raw, r"\[y^2\]");
+    assert_eq!(matches[1].latex, "y^2");
+    assert_eq!(matches[1].delimiter, r"\[");
+
+    for item in &matches {
+        assert_eq!(
+            slice_utf16(text, item.utf16_start, item.utf16_end),
+            item.raw
+        );
+    }
+}
+
+#[test]
+fn astral_symbols_and_diacritics_yield_exact_utf16_offsets() {
+    let text = r"Biểu thức 😀 𝐀: $a+b$, $$c^2$$, \(d_1\), và \[\frac{1}{2}\]";
+    let matches = scan_delimited_latex(text, DEFAULT_MAX_MATCH_LEN);
+    assert_eq!(matches.len(), 4);
+    assert_eq!(matches[0].delimiter, "$");
+    assert_eq!(matches[1].delimiter, "$$");
+    assert_eq!(matches[2].delimiter, r"\(");
+    assert_eq!(matches[3].delimiter, r"\[");
+
+    // Emoji and mathematical bold A each consume 2 UTF-16 code units.
+    let expected_first_start = "Biểu thức 😀 𝐀: ".encode_utf16().count();
+    assert_eq!(matches[0].utf16_start, expected_first_start);
+    assert_eq!(
+        matches[0].utf16_end,
+        expected_first_start + "$a+b$".encode_utf16().count()
+    );
+    for item in &matches {
+        assert_eq!(
+            slice_utf16(text, item.utf16_start, item.utf16_end),
+            item.raw
+        );
+    }
+}
+
+#[test]
+fn escaped_dollar_and_backslash_parity_rules() {
+    // Odd backslash counts escape `$`; even backslash counts leave `$` active.
+    let text = r"a \$5 b \\$x+1$ c \\\$9 d $p \$ q$ e $$r \$ s$$ f \[u \\] v \\\]";
+    let matches = scan_delimited_latex(text, DEFAULT_MAX_MATCH_LEN);
+    assert_eq!(matches.len(), 4, "matches={matches:?}");
+    assert_eq!(matches[0].raw, "$x+1$");
+    assert_eq!(matches[1].raw, r"$p \$ q$");
+    assert_eq!(matches[1].latex, r"p \$ q");
+    assert_eq!(matches[2].raw, r"$$r \$ s$$");
+    assert_eq!(matches[2].latex, r"r \$ s");
+    assert_eq!(matches[3].raw, r"\[u \\] v \\\]");
+    assert_eq!(matches[3].latex, r"u \\] v \\");
+    for item in &matches {
+        assert_eq!(
+            slice_utf16(text, item.utf16_start, item.utf16_end),
+            item.raw
+        );
+    }
+
+    // Escaped opening bracket `\\[` is literal, not a delimiter.
+    let escaped_bracket = r"\\[not math\] and \[real\]";
+    let bracket_matches = scan_delimited_latex(escaped_bracket, DEFAULT_MAX_MATCH_LEN);
+    assert_eq!(bracket_matches.len(), 1);
+    assert_eq!(bracket_matches[0].latex, "real");
+}
+
+#[test]
+fn caret_lookup_selects_only_enclosing_formula_and_boundaries() {
+    use crate::bridge::AnalyzeLatexRequest;
+
+    let text = "Đầu tiên $x+1$ sau đó $$y^2 + z^2$$ kết thúc";
+    let first_start = "Đầu tiên ".encode_utf16().count();
+    let second_start = "Đầu tiên $x+1$ sau đó ".encode_utf16().count();
+    let second_end = second_start + "$$y^2 + z^2$$".encode_utf16().count();
+
+    let inside_second = analyze_latex(&AnalyzeLatexRequest {
+        text: text.into(),
+        caret_utf16: Some(second_start + 4),
+        mode: Some("caret".into()),
+        max_match_len: None,
+    })
+    .unwrap();
+    assert_eq!(inside_second.matches.len(), 2);
+    assert_eq!(inside_second.enclosing_index, Some(1));
+
+    // Exact boundaries belong to the enclosing match.
+    let at_start = analyze_latex(&AnalyzeLatexRequest {
+        text: text.into(),
+        caret_utf16: Some(second_start),
+        mode: Some("caret".into()),
+        max_match_len: None,
+    })
+    .unwrap();
+    assert_eq!(at_start.enclosing_index, Some(1));
+
+    let at_end = analyze_latex(&AnalyzeLatexRequest {
+        text: text.into(),
+        caret_utf16: Some(second_end),
+        mode: Some("caret".into()),
+        max_match_len: None,
+    })
+    .unwrap();
+    assert_eq!(at_end.enclosing_index, Some(1));
+
+    // Between formulas returns None.
+    let between = analyze_latex(&AnalyzeLatexRequest {
+        text: text.into(),
+        caret_utf16: Some(first_start + "$x+1$".len() + 2),
+        mode: Some("caret".into()),
+        max_match_len: None,
+    })
+    .unwrap();
+    assert_eq!(between.enclosing_index, None);
+
+    // `bare_check` skips delimited scanning and caret enclosure.
+    let bare = analyze_latex(&AnalyzeLatexRequest {
+        text: r"\frac{1}{2}".into(),
+        caret_utf16: Some(2),
+        mode: Some("bare_check".into()),
+        max_match_len: None,
+    })
+    .unwrap();
+    assert!(bare.matches.is_empty());
+    assert_eq!(bare.enclosing_index, None);
+    assert!(bare.is_bare_latex);
+}
+
+#[test]
+fn rejects_control_chars_double_breaks_inline_newlines_empty_and_overlong() {
+    let cases = [
+        "$\u{0001}x$",
+        "$\u{FFFC}x$",
+        "$\u{0007}x$",
+        "$\u{000B}x$",
+        "$x\ny$",
+        "$x\ry$",
+        "\\(x\ny\\)",
+        "$$\u{0001}x$$",
+        "$$\u{FFFC}x$$",
+        "$$\u{0007}x$$",
+        "$$x\n\ny$$",
+        "$$x\r\ry$$",
+        "$$x\r\n  \t \r\ny$$",
+        "\\[x\n\ny\\]",
+        "$$",
+        "$$$$",
+        "$   $",
+        r"\[\]",
+        r"\(  \)",
+    ];
+    for bad in cases {
+        assert!(
+            scan_delimited_latex(bad, DEFAULT_MAX_MATCH_LEN).is_empty(),
+            "expected no matches for {bad:?}"
+        );
+    }
+
+    // Single line break inside display math is allowed.
+    let multiline_display = "$$a +\nb$$";
+    let display_matches = scan_delimited_latex(multiline_display, DEFAULT_MAX_MATCH_LEN);
+    assert_eq!(display_matches.len(), 1);
+    assert_eq!(display_matches[0].latex, "a +\nb");
+
+    // Stray inline `$` across newline does not swallow a later valid formula.
+    let stray_inline = "Price is $5\nNext line $x+1$";
+    let recovered = scan_delimited_latex(stray_inline, DEFAULT_MAX_MATCH_LEN);
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].latex, "x+1");
+
+    // Enforce `max_match_len` and embedded anchors without corrupting following formulas.
+    let overlong = format!("${}$ and $ok$", "x".repeat(30));
+    let limited = scan_delimited_latex(&overlong, 10);
+    assert_eq!(limited.len(), 1);
+    assert_eq!(limited[0].latex, "ok");
+
+    let anchored = "$\u{0001}x$ and $ok$";
+    let anchored_matches = scan_delimited_latex(anchored, DEFAULT_MAX_MATCH_LEN);
+    assert_eq!(anchored_matches.len(), 1);
+    assert_eq!(anchored_matches[0].latex, "ok");
+}
+
+#[test]
+fn bare_latex_heuristic_classifies_formulas_and_rejects_prose() {
+    for positive in [
+        r"\frac{a}{b}",
+        r"\sqrt{x+1}",
+        r"\alpha + \beta",
+        r"x^2 + 1 = 0",
+        r"$x+1$",
+        r"\[a+b\]",
+        r"\(c+d\)",
+        "\\begin{aligned}\nx &= 1 \\\\\ny &= 2\n\\end{aligned}",
+    ] {
+        assert!(is_bare_latex(positive), "expected bare LaTeX: {positive:?}");
+    }
+
+    for negative in [
+        "",
+        "   ",
+        "$$",
+        "Plain English sentence without math",
+        "Giá trị biểu thức x + 1 = 2",
+        "This sentence has x + 1 = 2",
+        "x + 1 = 2\nsecond paragraph",
+        "x + 1 = 2\twith tab",
+        "\u{0001}x+1=2",
+        "\u{FFFC}x+1=2",
+        &format!("\\frac{{{}}}{{2}}", "x".repeat(1005)),
+    ] {
+        assert!(
+            !is_bare_latex(negative),
+            "expected non-bare text: {negative:?}"
+        );
+    }
+}
+
+#[test]
+fn analyze_latex_rejects_unknown_mode_with_400() {
+    use crate::bridge::AnalyzeLatexRequest;
+
+    let err = analyze_latex(&AnalyzeLatexRequest {
+        text: "$x$".into(),
+        caret_utf16: None,
+        mode: Some("invalid_mode".into()),
+        max_match_len: None,
+    })
+    .unwrap_err();
+    assert_eq!(err.status, 400);
 }

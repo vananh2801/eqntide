@@ -29,24 +29,27 @@
 //!
 //! # Modules
 //!
-//! | Module      | Role                                                    |
-//! |-------------|---------------------------------------------------------|
-//! | [`docx`]    | `.docx` package handling and both conversion pipelines  |
-//! | [`bridge`]  | local HTTP bridge server for Word/WPS Add-ins & desktop   |
-//! | [`omml`]    | OMML ⇄ MathML                                           |
-//! | [`mtef`]    | MathML ⇄ MTEF binary                                    |
-//! | [`ole`]     | OLE compound file & WMF wrapper/extractor for MTEF      |
-//! | [`render`]  | preview picture (layout grouped by MathType palettes)   |
-//! | [`symbols`] | shared symbol tables (one module per MathType palette)  |
-//! | [`mathml`]  | the intermediate MathML tree                            |
-//! | [`xml`]     | small XML tree used for the `.docx` parts               |
-//! | [`cli`]     | command-line front end                                  |
+//! | Module          | Role                                                    |
+//! |-----------------|---------------------------------------------------------|
+//! | [`docx`]        | `.docx` package handling, Flat OPC, and batch pipelines |
+//! | [`service`]     | shared LaTeX scanning, snippet, and document services   |
+//! | [`diagnostics`] | privacy-safe error report bundle export and retention   |
+//! | [`bridge`]      | local HTTP bridge server for Office/WPS Add-ins & UI    |
+//! | [`omml`]        | OMML ⇄ MathML                                           |
+//! | [`mtef`]        | MathML ⇄ MTEF binary                                    |
+//! | [`ole`]         | OLE compound file & WMF wrapper/extractor for MTEF      |
+//! | [`render`]      | preview picture (layout grouped by MathType palettes)   |
+//! | [`symbols`]     | shared symbol tables (one module per MathType palette)  |
+//! | [`mathml`]      | the intermediate MathML tree                            |
+//! | [`xml`]         | small XML tree used for the `.docx` parts               |
+//! | [`cli`]         | command-line front end                                  |
 
 #![forbid(unsafe_code)]
 
 pub mod bridge;
 pub mod catalog;
 pub mod cli;
+pub mod diagnostics;
 pub mod docx;
 pub mod error;
 pub mod mathml;
@@ -65,11 +68,13 @@ pub use bridge::{
 };
 pub use docx::{
     base64_decode, base64_encode, convert, convert_bytes, convert_bytes_to_omml,
-    convert_bytes_to_omml_with, convert_bytes_with, convert_to_omml, convert_to_omml_with,
-    convert_with, flat_opc_to_mathml, mathml_to_flat_opc, upgrade_legacy_mathtype_bytes,
-    upgrade_legacy_mathtype_bytes_with, upgrade_legacy_mathtype_docx,
-    upgrade_legacy_mathtype_docx_with, ConversionSummary, EmbedMode, FlatOpcMode, Options,
-    PreviewFormat, ToOmmlOptions, UpgradeOptions, UpgradeTarget,
+    convert_bytes_to_omml_with, convert_bytes_to_omml_with_diagnostics, convert_bytes_with,
+    convert_bytes_with_diagnostics, convert_to_omml, convert_to_omml_with,
+    convert_to_omml_with_diagnostics, convert_with, convert_with_diagnostics, flat_opc_to_mathml,
+    mathml_to_flat_opc, upgrade_legacy_mathtype_bytes, upgrade_legacy_mathtype_bytes_with,
+    upgrade_legacy_mathtype_docx, upgrade_legacy_mathtype_docx_with, ConversionSummary, EmbedMode,
+    EquationDiagnostic, FlatOpcMode, Options, PreviewFormat, ToOmmlOptions, UpgradeOptions,
+    UpgradeTarget,
 };
 pub use error::{Error, Result};
 pub use mathml::MathNode;
@@ -86,6 +91,9 @@ pub use omml::{check_omml_unsupported, check_omml_unsupported_latex};
 pub use render::emf::{render_emf, render_emf_with_mtef};
 pub use render::svg::{render_svg, SvgPreview};
 pub use render::{render_alpha_at, render_alpha_fit, render_preview, AlphaMask, Preview};
+
+/// Crate version (also what `--version` prints).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Convenience helper: convert a MathType OLE `.bin` payload directly to an `<m:oMath>` XML string.
 pub fn ole_to_omml_xml(ole_data: &[u8]) -> Result<String> {
@@ -111,6 +119,3 @@ pub fn emf_to_omml_xml(emf_data: &[u8]) -> Result<String> {
         .ok_or_else(|| Error::InvalidMtef("could not decode MTEF from EMF data".into()))?;
     mathml_to_omml_xml(&mathml)
 }
-
-/// Crate version (also what `--version` prints).
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");

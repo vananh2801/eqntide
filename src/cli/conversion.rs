@@ -3,18 +3,20 @@
 use std::path::Path;
 
 use crate::docx::{
-    convert_to_omml_with, convert_with, upgrade_legacy_mathtype_docx_with, ConversionSummary,
-    EmbedMode, Options, PreviewFormat, ToOmmlOptions, UpgradeOptions, UpgradeTarget,
+    convert_to_omml_with_diagnostics, convert_with_diagnostics, upgrade_legacy_mathtype_docx_with,
+    ConversionSummary, EmbedMode, EquationDiagnostic, Options, PreviewFormat, ToOmmlOptions,
+    UpgradeOptions, UpgradeTarget,
 };
 use crate::error::Result as ConvResult;
 
 use super::{Args, PreviewArg, UpgradeTargetArg};
 
-pub(super) fn convert_single_file(
+/// Convert one `.docx` file according to the parsed CLI options and return any equation diagnostics.
+pub(super) fn convert_single_file_with_diagnostics(
     source: &Path,
     destination: &Path,
     args: &Args,
-) -> ConvResult<ConversionSummary> {
+) -> ConvResult<(ConversionSummary, Vec<EquationDiagnostic>)> {
     if let Some(parent) = destination.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
@@ -33,7 +35,8 @@ pub(super) fn convert_single_file(
                 .clone()
                 .or_else(|| UpgradeOptions::default().math_font),
         };
-        upgrade_legacy_mathtype_docx_with(source, destination, &options)
+        let summary = upgrade_legacy_mathtype_docx_with(source, destination, &options)?;
+        Ok((summary, Vec::new()))
     } else if args.to_omml {
         let options = ToOmmlOptions {
             math_font: args
@@ -41,7 +44,7 @@ pub(super) fn convert_single_file(
                 .clone()
                 .or_else(|| ToOmmlOptions::default().math_font),
         };
-        convert_to_omml_with(source, destination, &options)
+        convert_to_omml_with_diagnostics(source, destination, &options, None)
     } else {
         let options = Options {
             mode: if args.omml_fallback {
@@ -55,6 +58,6 @@ pub(super) fn convert_single_file(
                 PreviewArg::Png => PreviewFormat::Png,
             },
         };
-        convert_with(source, destination, &options)
+        convert_with_diagnostics(source, destination, &options, None)
     }
 }

@@ -1379,3 +1379,1007 @@ fn document_sessions_save_omml_without_a_temp_directory() {
     }
     server.session_manager().remove_session(&session_id);
 }
+
+#[test]
+fn centralized_compute_and_diagnostic_routes_enforce_auth_host_and_origin() {
+    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+
+    for (path, body) in [
+        ("/analyze/latex", r#"{"text":"$x$"}"#),
+        ("/convert/snippets", r#"{"items":[{"data":"x+1"}]}"#),
+        (
+            "/diagnostics/client-error",
+            r#"{"stage":"test","message":"err"}"#,
+        ),
+    ] {
+        // Missing token -> 401
+        let unauth = format!(
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        assert_eq!(send_raw_http(addr, &unauth).status, 401, "unauth {path}");
+
+        // Wrong token -> 401
+        let wrong = format!(
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: wrong-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        assert_eq!(send_raw_http(addr, &wrong).status, 401, "wrong {path}");
+
+        // Spoofed Host -> 403
+        let bad_host = format!(
+            "POST {path} HTTP/1.1\r\nHost: attacker.example:{}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            addr.port(),
+            body.len()
+        );
+        assert_eq!(send_raw_http(addr, &bad_host).status, 403, "host {path}");
+
+        // Untrusted Origin -> 403
+        let bad_origin = format!(
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nOrigin: https://evil.example\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        assert_eq!(
+            send_raw_http(addr, &bad_origin).status,
+            403,
+            "origin {path}"
+        );
+    }
+}
+
+#[test]
+fn analyze_latex_http_route_returns_utf16_offsets_caret_and_bare_status() {
+    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+    let post = |body: &str| {
+        send_raw_http(
+            addr,
+            &format!(
+                "POST /analyze/latex HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    };
+
+    let sample = r"Giá \$5 😀, công thức $x+1$ và \[y^2\]";
+    let caret_inside_second = r"Giá \$5 😀, công thức $x+1$ và \[y".encode_utf16().count();
+    let payload = serde_json::json!({
+        "text": sample,
+        "caret_utf16": caret_inside_second,
+        "mode": "caret"
+    })
+    .to_string();
+    let resp = post(&payload);
+    assert_eq!(resp.status, 200, "{}", resp.body);
+    let parsed: AnalyzeLatexResponse = serde_json::from_str(&resp.body).unwrap();
+    assert_eq!(parsed.status, "ok");
+    assert_eq!(parsed.matches.len(), 2);
+    assert_eq!(parsed.enclosing_index, Some(1));
+    assert!(!parsed.is_bare_latex);
+    let units: Vec<u16> = sample.encode_utf16().collect();
+    for item in &parsed.matches {
+        assert_eq!(
+            String::from_utf16(&units[item.utf16_start..item.utf16_end]).unwrap(),
+            item.raw
+        );
+    }
+
+    // Bare check mode
+    let bare_resp = post(r#"{"text":"\\frac{1}{2}","mode":"bare_check"}"#);
+    assert_eq!(bare_resp.status, 200);
+    let bare_parsed: AnalyzeLatexResponse = serde_json::from_str(&bare_resp.body).unwrap();
+    assert!(bare_parsed.matches.is_empty());
+    assert!(bare_parsed.is_bare_latex);
+
+    // Invalid mode -> 400; malformed JSON -> 400
+    assert_eq!(post(r#"{"text":"$x$","mode":"nope"}"#).status, 400);
+    assert_eq!(post("{").status, 400);
+}
+
+#[test]
+fn convert_snippets_http_route_runs_in_parallel_enforces_limits_and_emits_diagnostics() {
+    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+    let events = Arc::new(std::sync::Mutex::new(
+        Vec::<super::super::DiagnosticEvent>::new(),
+    ));
+    let events_clone = Arc::clone(&events);
+    server
+        .session_manager()
+        .set_diagnostic_hook(Some(Arc::new(move |event| {
+            events_clone.lock().unwrap().push(event.clone());
+        })));
+
+    let post = |body: &str| {
+        send_raw_http(
+            addr,
+            &format!(
+                "POST /convert/snippets HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    };
+
+    // 1. Mixed valid, 422 unsupported, and 400 invalid font_pt items preserve order and isolate errors.
+    let mixed = serde_json::json!({
+        "action_id": "act-http-batch",
+        "source_app": "wps_writer",
+        "operation": "toggle_tex",
+        "items": [
+            {"id": "a", "data": "x+1", "from": "latex", "to": "omml", "font_pt": 12.0},
+            {"id": "b", "data": r"\enclose{longdiv}{144}", "from": "latex", "to": "omml", "font_pt": 12.0},
+            {"id": "c", "data": "y+2", "from": "latex", "to": "omml", "font_pt": 0.0},
+            {"id": "d", "data": r"\frac{1}{2}", "from": "latex", "to": "omml", "font_pt": 12.0}
+        ]
+    })
+    .to_string();
+    let resp = post(&mixed);
+    assert_eq!(resp.status, 200, "{}", resp.body);
+    let parsed: ConvertSnippetsResponse = serde_json::from_str(&resp.body).unwrap();
+    assert_eq!(parsed.status, "ok");
+    assert_eq!(parsed.action_id.as_deref(), Some("act-http-batch"));
+    assert_eq!(
+        parsed.summary,
+        ConvertSnippetsSummary {
+            found: 4,
+            converted: 2,
+            skipped: 1,
+            errors: 1,
+        }
+    );
+    let ids: Vec<&str> = parsed.results.iter().map(|item| item.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b", "c", "d"]);
+    assert!(parsed.results[0].ok);
+    assert_eq!(parsed.results[1].status, 422);
+    assert_eq!(parsed.results[2].status, 400);
+    assert!(parsed.results[3].ok);
+
+    // Failed items emitted structured server diagnostic events under the action_id.
+    {
+        let recorded = events.lock().unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(recorded.iter().all(|event| event.source == "server"
+            && event.stage == "convert_snippets"
+            && event.action_id.as_deref() == Some("act-http-batch")
+            && event.source_app.as_deref() == Some("wps_writer")
+            && event.operation.as_deref() == Some("toggle_tex")));
+    }
+
+    // 2. Empty batch, malformed JSON, and oversized batch (> MAX_BATCH_SNIPPETS) return 400.
+    assert_eq!(post(r#"{"items":[]}"#).status, 400);
+    assert_eq!(post("{bad json").status, 400);
+
+    let too_many_items: Vec<_> = (0..=crate::service::MAX_BATCH_SNIPPETS)
+        .map(|idx| serde_json::json!({"id": idx.to_string(), "data": "x+1", "from": "latex", "to": "picture"}))
+        .collect();
+    let oversized_body = serde_json::json!({"items": too_many_items}).to_string();
+    let oversized_resp = post(&oversized_body);
+    assert_eq!(oversized_resp.status, 400, "{}", oversized_resp.body);
+}
+
+#[test]
+fn session_open_get_update_tracks_operation_and_legacy_requests_succeed() {
+    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+    let post = |path: &str, body: &str| {
+        send_raw_http(
+            addr,
+            &format!(
+                "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    };
+    let get = |path: &str| {
+        send_raw_http(
+            addr,
+            &format!(
+                "GET {path} HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nConnection: close\r\n\r\n"
+            ),
+        )
+    };
+
+    // 1. Legacy open with empty data infers "insert"; non-empty data infers "edit".
+    let open_insert = post("/session/open", r#"{"data":"","format":"mathml"}"#);
+    assert_eq!(open_insert.status, 200);
+    let insert_sid = serde_json::from_str::<SessionOpenResponse>(&open_insert.body)
+        .unwrap()
+        .session_id;
+    let insert_meta: serde_json::Value =
+        serde_json::from_str(&get(&format!("/session/{insert_sid}")).body).unwrap();
+    assert_eq!(insert_meta["operation"], "insert");
+
+    let open_edit = post(
+        "/session/open",
+        r#"{"data":"<math><mi>x</mi></math>","format":"mathml","action_id":"act-edit-1","source_app":"word"}"#,
+    );
+    assert_eq!(open_edit.status, 200);
+    let edit_sid = serde_json::from_str::<SessionOpenResponse>(&open_edit.body)
+        .unwrap()
+        .session_id;
+    let edit_meta: serde_json::Value =
+        serde_json::from_str(&get(&format!("/session/{edit_sid}")).body).unwrap();
+    assert_eq!(edit_meta["operation"], "edit");
+    assert_eq!(edit_meta["action_id"], "act-edit-1");
+
+    // Subsequent update without operation keeps the tracked "edit" operation.
+    let upd = post(
+        &format!("/session/{edit_sid}/update"),
+        r#"{"mathml":"<math><mi>z</mi></math>","target_mode":"omml"}"#,
+    );
+    assert_eq!(upd.status, 200);
+    let after_meta: serde_json::Value =
+        serde_json::from_str(&get(&format!("/session/{edit_sid}")).body).unwrap();
+    assert_eq!(after_meta["operation"], "edit");
+    assert_eq!(after_meta["action_id"], "act-edit-1");
+    server.session_manager().remove_session(&insert_sid);
+    server.session_manager().remove_session(&edit_sid);
+}
+
+#[test]
+fn client_error_route_validates_bounds_correlates_session_and_emits_diagnostic() {
+    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+    let events = Arc::new(std::sync::Mutex::new(
+        Vec::<super::super::DiagnosticEvent>::new(),
+    ));
+    let events_clone = Arc::clone(&events);
+    server
+        .session_manager()
+        .set_diagnostic_hook(Some(Arc::new(move |event| {
+            events_clone.lock().unwrap().push(event.clone());
+        })));
+
+    let post = |path: &str, body: &str| {
+        send_raw_http(
+            addr,
+            &format!(
+                "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    };
+
+    // 1. Empty stage/message or malformed JSON rejected with 400.
+    for bad in [
+        r#"{"stage":"","message":"boom"}"#,
+        r#"{"stage":"dom_insert","message":"   "}"#,
+        "{",
+    ] {
+        assert_eq!(post("/diagnostics/client-error", bad).status, 400, "{bad}");
+    }
+    assert!(events.lock().unwrap().is_empty());
+
+    // 2. Submitting with session_id backfills action_id/source_app/operation from session and truncates long fields.
+    let open = post(
+        "/session/open",
+        r#"{"data":"<math><mi>x</mi></math>","format":"mathml","action_id":"act-sess-9","source_app":"word"}"#,
+    );
+    let sid = serde_json::from_str::<SessionOpenResponse>(&open.body)
+        .unwrap()
+        .session_id;
+
+    let long_preview = "v".repeat(3000);
+    let client_payload = serde_json::json!({
+        "session_id": sid,
+        "stage": "dom_insert",
+        "message": "Word COM rejected InsertXML",
+        "context_preview": long_preview
+    })
+    .to_string();
+    let resp = post("/diagnostics/client-error", &client_payload);
+    assert_eq!(resp.status, 200, "{}", resp.body);
+    let status: StatusResponse = serde_json::from_str(&resp.body).unwrap();
+    assert_eq!(status.status, "ok");
+
+    let recorded = events.lock().unwrap();
+    assert_eq!(recorded.len(), 1);
+    let event = &recorded[0];
+    assert_eq!(event.source, "client");
+    assert_eq!(event.action_id.as_deref(), Some("act-sess-9"));
+    assert_eq!(event.session_id.as_deref(), Some(sid.as_str()));
+    assert_eq!(event.source_app.as_deref(), Some("word"));
+    assert_eq!(event.operation.as_deref(), Some("edit"));
+    assert_eq!(event.stage, "dom_insert");
+    assert_eq!(event.message, "Word COM rejected InsertXML");
+    assert!(event
+        .context_preview
+        .as_deref()
+        .is_some_and(|preview| preview.ends_with("...") && preview.len() < 2100));
+    server.session_manager().remove_session(&sid);
+}
+
+fn list_report_bundles(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|ft| ft.is_dir()))
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(crate::diagnostics::BUNDLE_PREFIX))
+        })
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+#[test]
+fn bridge_error_reports_group_toggle_tex_by_action_id_and_decode_binary_payloads() {
+    let report_root = tempfile::tempdir().unwrap();
+    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    server
+        .session_manager()
+        .set_error_report_dir(Some(report_root.path().to_path_buf()));
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+
+    let post = |path: &str, body: &str| {
+        send_raw_http(
+            addr,
+            &format!(
+                "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    };
+
+    let ole_a = crate::docx::base64_encode(b"BAD-OLE-ITEM-A");
+    let ole_b = crate::docx::base64_encode(b"BAD-OLE-ITEM-B");
+    let batch_body = serde_json::json!({
+        "action_id": "act-toggle-42",
+        "source_app": "word",
+        "operation": "toggle_tex",
+        "items": [
+            { "id": "eq1", "data": ole_a, "from": "ole_base64", "to": "latex", "font_pt": 12.0 },
+            { "id": "eq2", "data": ole_b, "from": "ole_base64", "to": "latex", "font_pt": 12.0 }
+        ]
+    })
+    .to_string();
+    let batch_resp = post("/convert/snippets", &batch_body);
+    assert_eq!(batch_resp.status, 200, "{}", batch_resp.body);
+
+    // Follow up with a client-side error sharing the same action_id, carrying token + user path.
+    let client_body = serde_json::json!({
+        "action_id": "act-toggle-42",
+        "source_app": "word",
+        "operation": "toggle_tex",
+        "stage": "dom_insert",
+        "message": format!("Insert failed for /home/alice/private/exam.docx with token {token}")
+    })
+    .to_string();
+    let client_resp = post("/diagnostics/client-error", &client_body);
+    assert_eq!(client_resp.status, 200, "{}", client_resp.body);
+
+    let bundles = list_report_bundles(report_root.path());
+    assert_eq!(
+        bundles.len(),
+        1,
+        "chunked Toggle TeX + client error with same action_id must share one bundle"
+    );
+    let bundle_name = bundles[0].file_name().unwrap().to_string_lossy();
+    assert!(bundle_name.ends_with("_toggle-tex"), "{bundle_name}");
+
+    let payloads = bundles[0].join("payloads");
+    assert_eq!(
+        std::fs::read(payloads.join("ole.bin")).unwrap(),
+        b"BAD-OLE-ITEM-A"
+    );
+    assert_eq!(
+        std::fs::read(payloads.join("ole_2.bin")).unwrap(),
+        b"BAD-OLE-ITEM-B"
+    );
+
+    let markdown = std::fs::read_to_string(bundles[0].join(format!("{bundle_name}.md"))).unwrap();
+    assert!(markdown.contains("**Total Errors:** 3"));
+    assert!(markdown.contains("payloads/ole.bin"));
+    assert!(markdown.contains("payloads/ole_2.bin"));
+    assert!(!markdown.contains(&token));
+    assert!(!markdown.contains("/home/alice"));
+    assert!(!markdown.contains("alice"));
+}
+
+#[test]
+fn bridge_error_reports_group_insert_and_edit_by_session_id() {
+    let report_root = tempfile::tempdir().unwrap();
+    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    server
+        .session_manager()
+        .set_error_report_dir(Some(report_root.path().to_path_buf()));
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+
+    let post = |path: &str, body: &str| {
+        send_raw_http(
+            addr,
+            &format!(
+                "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    };
+
+    // 1. Edit session: /session/open parse failure + /session/:id/update failure + client-error.
+    let bad_ole = crate::docx::base64_encode(b"CORRUPT-SESSION-OLE");
+    let open_edit = post(
+        "/session/open",
+        &serde_json::json!({
+            "data": bad_ole,
+            "format": "ole_base64",
+            "source_app": "word",
+            "target_mode": "omml"
+        })
+        .to_string(),
+    );
+    assert_eq!(open_edit.status, 200, "{}", open_edit.body);
+    let edit_sid = serde_json::from_str::<SessionOpenResponse>(&open_edit.body)
+        .unwrap()
+        .session_id;
+
+    let bad_update = post(
+        &format!("/session/{edit_sid}/update"),
+        r#"{"mathml":"<math><broken","target_mode":"omml"}"#,
+    );
+    assert_eq!(bad_update.status, 422);
+
+    let client_err = post(
+        "/diagnostics/client-error",
+        &serde_json::json!({
+            "session_id": edit_sid,
+            "stage": "dom_insert",
+            "message": "Word COM error during edit save"
+        })
+        .to_string(),
+    );
+    assert_eq!(client_err.status, 200);
+
+    // 2. Insert session: empty open -> update rejected in PowerPoint for OMML target.
+    let open_insert = post(
+        "/session/open",
+        r#"{"data":"","format":"mathml","source_app":"powerpoint","target_mode":"mathtype"}"#,
+    );
+    assert_eq!(open_insert.status, 200);
+    let insert_sid = serde_json::from_str::<SessionOpenResponse>(&open_insert.body)
+        .unwrap()
+        .session_id;
+    let bad_ppt_update = post(
+        &format!("/session/{insert_sid}/update"),
+        r#"{"mathml":"<math><mi>x</mi></math>","target_mode":"omml"}"#,
+    );
+    assert_eq!(bad_ppt_update.status, 422);
+
+    let bundles = list_report_bundles(report_root.path());
+    assert_eq!(bundles.len(), 2);
+
+    let edit_bundle = bundles
+        .iter()
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with("_edit")
+        })
+        .expect("expected edit bundle");
+    let edit_name = edit_bundle.file_name().unwrap().to_string_lossy();
+    let edit_md = std::fs::read_to_string(edit_bundle.join(format!("{edit_name}.md"))).unwrap();
+    assert!(edit_md.contains("**Total Errors:** 3"));
+    assert_eq!(
+        std::fs::read(edit_bundle.join("payloads").join("ole.bin")).unwrap(),
+        b"CORRUPT-SESSION-OLE"
+    );
+
+    let insert_bundle = bundles
+        .iter()
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with("_insert")
+        })
+        .expect("expected insert bundle");
+    let insert_name = insert_bundle.file_name().unwrap().to_string_lossy();
+    let insert_md =
+        std::fs::read_to_string(insert_bundle.join(format!("{insert_name}.md"))).unwrap();
+    assert!(insert_md.contains("**Total Errors:** 1"));
+    assert!(!insert_bundle.join("payloads").exists());
+
+    server.session_manager().remove_session(&edit_sid);
+    server.session_manager().remove_session(&insert_sid);
+}
+
+#[test]
+fn bridge_convert_document_exports_for_omml_mathtype_and_excludes_upgrade() {
+    let report_root = tempfile::tempdir().unwrap();
+    let work_dir = tempfile::tempdir().unwrap();
+    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    server
+        .session_manager()
+        .set_error_report_dir(Some(report_root.path().to_path_buf()));
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+
+    let post = |path: &str, body: &str| {
+        send_raw_http(
+            addr,
+            &format!(
+                "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    };
+
+    // 1. Legacy upgrade targets MUST NOT export error report bundles even on failure.
+    let invalid_docx = work_dir.path().join("broken_upgrade.docx");
+    std::fs::write(&invalid_docx, b"corrupt zip bytes").unwrap();
+    for target in ["upgrade_omml", "upgrade_mathtype"] {
+        let out_path = work_dir.path().join(format!("out_{target}.docx"));
+        let resp = post(
+            "/convert/document",
+            &serde_json::json!({
+                "input_path": invalid_docx.to_string_lossy(),
+                "output_path": out_path.to_string_lossy(),
+                "target": target
+            })
+            .to_string(),
+        );
+        assert_eq!(resp.status, 500, "{}", resp.body);
+    }
+    assert!(list_report_bundles(report_root.path()).is_empty());
+
+    // 2. Normal convert-omml run with corrupt OLE exports one bundle with oleObject1.bin and basename only.
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+  <w:body><w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p></w:body>
+</w:document>"#;
+    let ct_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+    let mut zip_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip_writer = zip::ZipWriter::new(&mut zip_buf);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip_writer.start_file("[Content_Types].xml", opts).unwrap();
+        zip_writer.write_all(ct_xml.as_bytes()).unwrap();
+        zip_writer.start_file("word/document.xml", opts).unwrap();
+        zip_writer.write_all(doc_xml.as_bytes()).unwrap();
+        zip_writer.finish().unwrap();
+    }
+    let (mt_bytes, _) =
+        crate::docx::convert_bytes_with(&zip_buf.into_inner(), &crate::docx::Options::default())
+            .unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(mt_bytes)).unwrap();
+    let mut corrupt_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut corrupt_buf);
+        let opts = zip::write::SimpleFileOptions::default();
+        for index in 0..archive.len() {
+            let mut file = archive.by_index(index).unwrap();
+            let name = file.name().unwrap().into_owned();
+            writer.start_file(&name, opts).unwrap();
+            if name == "word/embeddings/oleObject1.bin" {
+                writer.write_all(b"BRIDGE-BAD-OLE").unwrap();
+            } else if name == "word/media/equation1.emf" {
+                writer.write_all(b"NO-MTEF").unwrap();
+            } else {
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes).unwrap();
+                writer.write_all(&bytes).unwrap();
+            }
+        }
+        writer.finish().unwrap();
+    }
+    let in_doc = work_dir.path().join("private_exam.docx");
+    let out_doc = work_dir.path().join("private_exam_omml.docx");
+    std::fs::write(&in_doc, corrupt_buf.into_inner()).unwrap();
+
+    let resp = post(
+        "/convert/document",
+        &serde_json::json!({
+            "input_path": in_doc.to_string_lossy(),
+            "output_path": out_doc.to_string_lossy(),
+            "target": "omml"
+        })
+        .to_string(),
+    );
+    assert_eq!(resp.status, 200, "{}", resp.body);
+
+    let bundles = list_report_bundles(report_root.path());
+    assert_eq!(bundles.len(), 1);
+    let bname = bundles[0].file_name().unwrap().to_string_lossy();
+    assert!(bname.ends_with("_convert-omml"), "{bname}");
+    assert_eq!(
+        std::fs::read(bundles[0].join("payloads").join("oleObject1.bin")).unwrap(),
+        b"BRIDGE-BAD-OLE"
+    );
+    let md = std::fs::read_to_string(bundles[0].join(format!("{bname}.md"))).unwrap();
+    assert!(md.contains("`private_exam.docx`"));
+    assert!(!md.contains(&work_dir.path().to_string_lossy().to_string()));
+}
+
+#[test]
+fn flat_opc_batch_endpoint_security_validation_mixed_inline_shapes_and_omaths() {
+    let report_root = tempfile::tempdir().unwrap();
+    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    server
+        .session_manager()
+        .set_error_report_dir(Some(report_root.path().to_path_buf()));
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+
+    let post_with = |host: &str, origin_hdr: &str, tok_hdr: &str, body: &str| {
+        send_raw_http(
+            addr,
+            &format!(
+                "POST /convert/flat-opc-batch HTTP/1.1\r\nHost: {host}\r\n{origin_hdr}{tok_hdr}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    };
+    let auth_hdr = format!("{BRIDGE_TOKEN_HEADER}: {token}\r\n");
+
+    // 1. Security checks: untrusted Host -> 403, untrusted Origin -> 403, missing/wrong token -> 401.
+    assert_eq!(post_with("evil.example", "", &auth_hdr, "{}").status, 403);
+    assert_eq!(
+        post_with(
+            &addr.to_string(),
+            "Origin: https://evil.example\r\n",
+            &auth_hdr,
+            "{}"
+        )
+        .status,
+        403
+    );
+    assert_eq!(post_with(&addr.to_string(), "", "", "{}").status, 401);
+    assert_eq!(
+        post_with(
+            &addr.to_string(),
+            "",
+            &format!("{BRIDGE_TOKEN_HEADER}: wrong-token\r\n"),
+            "{}"
+        )
+        .status,
+        401
+    );
+
+    // 2. Request validation: empty flat_opc and unknown target_kind -> 400.
+    let empty_body = serde_json::json!({
+        "flat_opc": "   ",
+        "target_kind": "omaths"
+    })
+    .to_string();
+    assert_eq!(
+        post_with(&addr.to_string(), "", &auth_hdr, &empty_body).status,
+        400
+    );
+    let bad_kind_body = serde_json::json!({
+        "flat_opc": "<pkg:package/>",
+        "target_kind": "shapes"
+    })
+    .to_string();
+    assert_eq!(
+        post_with(&addr.to_string(), "", &auth_hdr, &bad_kind_body).status,
+        400
+    );
+
+    // 3. OMaths batch over HTTP with AlternateContent (Choice-only) and bloated styles.xml.
+    let omath_pkg = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">
+  <pkg:part pkg:name="/word/styles.xml" pkg:contentType="application/xml">
+    <pkg:xmlData><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>skip</m:t></m:r></m:oMath></w:styles></pkg:xmlData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml">
+    <pkg:xmlData>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                  xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"
+                  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+        <w:body><w:p>
+          <m:oMath><m:r><m:t>x+1</m:t></m:r></m:oMath>
+          <mc:AlternateContent>
+            <mc:Choice Requires="w14"><m:oMath><m:r><m:t>y+2</m:t></m:r></m:oMath></mc:Choice>
+            <mc:Fallback><m:oMath><m:r><m:t>ignored</m:t></m:r></m:oMath></mc:Fallback>
+          </mc:AlternateContent>
+        </w:p></w:body>
+      </w:document>
+    </pkg:xmlData>
+  </pkg:part>
+</pkg:package>"#;
+
+    let omath_req = serde_json::json!({
+        "flat_opc": omath_pkg,
+        "target_kind": "omaths",
+        "expected_count": 2,
+        "action_id": "act-omath-ok",
+        "source_app": "word",
+        "operation": "toggle_tex"
+    })
+    .to_string();
+    let omath_resp = post_with(&addr.to_string(), "", &auth_hdr, &omath_req);
+    assert_eq!(omath_resp.status, 200, "{}", omath_resp.body);
+    let omath_parsed: ConvertFlatOpcBatchResponse = serde_json::from_str(&omath_resp.body).unwrap();
+    assert_eq!(omath_parsed.status, "ok");
+    assert_eq!(omath_parsed.extracted_count, 2);
+    assert_eq!(omath_parsed.items.len(), 2);
+    assert_eq!(omath_parsed.items[0].latex.as_deref(), Some("x+1"));
+    assert_eq!(omath_parsed.items[1].latex.as_deref(), Some("y+2"));
+
+    // 4. Mixed inline_shapes over HTTP: valid equation, PNG in AlternateContent, floating anchor
+    // (ignored), corrupt EMF equation, and corrupt OLE equation -> single correlated bundle with both binaries.
+    let math_ok = crate::MathNode::parse("<math><mi>a</mi><mo>+</mo><mi>b</mi></math>").unwrap();
+    let mtef_ok = crate::mathml_to_mtef_bytes(&math_ok).unwrap();
+    let ole_ok = crate::ole::make_ole(&crate::mtef::make_equation_native(&mtef_ok)).unwrap();
+    let complete_ok = crate::mtef::build_mtef(&mtef_ok);
+    let emf_ok = crate::render_emf_with_mtef(&math_ok, 12.0, Some(&complete_ok)).unwrap();
+
+    let mixed_pkg = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">
+  <pkg:part pkg:name="/word/_rels/document.xml.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml">
+    <pkg:xmlData>
+      <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        <Relationship Id="rIdOle1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/ok.bin"/>
+        <Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/ok.emf"/>
+        <Relationship Id="rIdPng" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/photo.png"/>
+        <Relationship Id="rIdBadEmf" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/bad.emf"/>
+        <Relationship Id="rIdBadOle" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/bad.bin"/>
+      </Relationships>
+    </pkg:xmlData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml">
+    <pkg:xmlData>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                  xmlns:v="urn:schemas-microsoft-com:vml"
+                  xmlns:o="urn:schemas-microsoft-com:office:office"
+                  xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                  xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
+                  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+        <w:body><w:p>
+          <w:r><w:object><v:shape id="s1" o:ole=""><v:imagedata r:id="rIdImg1"/></v:shape><o:OLEObject ProgID="Equation.DSMT4" r:id="rIdOle1"/></w:object></w:r>
+          <w:r><w:drawing><wp:anchor><wp:docPr id="9" name="Floating"/></wp:anchor></w:drawing></w:r>
+          <w:r>
+            <mc:AlternateContent>
+              <mc:Choice Requires="wps">
+                <w:drawing><wp:inline><wp:docPr id="2" name="Photo"/><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rIdPng"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>
+              </mc:Choice>
+              <mc:Fallback><w:pict><v:shape id="fb"><v:imagedata r:id="rIdPng"/></v:shape></w:pict></mc:Fallback>
+            </mc:AlternateContent>
+          </w:r>
+          <w:r><w:pict><v:shape id="s3" alt="EqnTide equation"><v:imagedata r:id="rIdBadEmf"/></v:shape></w:pict></w:r>
+          <w:r><w:object><v:shape id="s4" o:ole=""/><o:OLEObject ProgID="Equation.DSMT4" r:id="rIdBadOle"/></w:object></w:r>
+        </w:p></w:body>
+      </w:document>
+    </pkg:xmlData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/embeddings/ok.bin" pkg:contentType="application/vnd.openxmlformats-officedocument.oleObject"><pkg:binaryData>{}</pkg:binaryData></pkg:part>
+  <pkg:part pkg:name="/word/media/ok.emf" pkg:contentType="image/x-emf"><pkg:binaryData>{}</pkg:binaryData></pkg:part>
+  <pkg:part pkg:name="/word/media/photo.png" pkg:contentType="image/png"><pkg:binaryData>{}</pkg:binaryData></pkg:part>
+  <pkg:part pkg:name="/word/media/bad.emf" pkg:contentType="image/x-emf"><pkg:binaryData>{}</pkg:binaryData></pkg:part>
+  <pkg:part pkg:name="/word/embeddings/bad.bin" pkg:contentType="application/vnd.openxmlformats-officedocument.oleObject"><pkg:binaryData>{}</pkg:binaryData></pkg:part>
+</pkg:package>"#,
+        crate::docx::base64_encode(&ole_ok),
+        crate::docx::base64_encode(&emf_ok.emf),
+        crate::docx::base64_encode(b"\x89PNG\r\n\x1a\n"),
+        crate::docx::base64_encode(b"HTTP-CORRUPT-EMF"),
+        crate::docx::base64_encode(b"HTTP-CORRUPT-OLE"),
+    );
+
+    let mixed_req = serde_json::json!({
+        "flat_opc": mixed_pkg,
+        "target_kind": "inline_shapes",
+        "expected_count": 4,
+        "action_id": "act-mixed-batch",
+        "source_app": "word",
+        "operation": "toggle_tex"
+    })
+    .to_string();
+    let mixed_resp = post_with(&addr.to_string(), "", &auth_hdr, &mixed_req);
+    assert_eq!(mixed_resp.status, 200, "{}", mixed_resp.body);
+    let parsed: ConvertFlatOpcBatchResponse = serde_json::from_str(&mixed_resp.body).unwrap();
+    assert_eq!(parsed.status, "ok");
+    assert_eq!(parsed.extracted_count, 4);
+    assert_eq!(parsed.items.len(), 4);
+    assert!(parsed.items[0].is_equation && parsed.items[0].ok);
+    assert_eq!(parsed.items[0].latex.as_deref(), Some("a+b"));
+    assert!(!parsed.items[1].is_equation && !parsed.items[1].ok);
+    assert!(parsed.items[2].is_equation && !parsed.items[2].ok);
+    assert!(parsed.items[3].is_equation && !parsed.items[3].ok);
+
+    let bundles = list_report_bundles(report_root.path());
+    let correlated = bundles
+        .iter()
+        .find(|dir| dir.join("payloads").join("ole.bin").exists())
+        .expect("expected correlated action bundle with ole.bin");
+    assert_eq!(
+        std::fs::read(correlated.join("payloads").join("ole.bin")).unwrap(),
+        b"HTTP-CORRUPT-OLE"
+    );
+    assert_eq!(
+        std::fs::read(correlated.join("payloads").join("equation.emf")).unwrap(),
+        b"HTTP-CORRUPT-EMF"
+    );
+
+    // 5. WPS "mathtype" still writes a temp .emf file, while Word "flat_opc_mathtype" does not.
+    let wps_resp = crate::service::convert_snippet(&ConvertSnippetRequest {
+        data: r"x+1".into(),
+        from: "latex".into(),
+        to: "mathtype".into(),
+        font_pt: 12.0,
+        ..Default::default()
+    })
+    .unwrap();
+    let emf_path = wps_resp
+        .emf_path
+        .expect("WPS mathtype target must still populate emf_path");
+    assert!(std::path::Path::new(&emf_path).exists());
+    let _ = std::fs::remove_file(&emf_path);
+
+    let word_resp = crate::service::convert_snippet(&ConvertSnippetRequest {
+        data: r"x+1".into(),
+        from: "latex".into(),
+        to: "flat_opc_mathtype".into(),
+        font_pt: 12.0,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(word_resp.emf_path.is_none());
+    assert!(word_resp.width_pt.is_some_and(|val| val > 0.0));
+    assert!(word_resp.height_pt.is_some_and(|val| val > 0.0));
+    assert!(word_resp.depth_pt.is_some());
+}
+
+#[test]
+fn flat_opc_batch_route_enforces_auth_handles_mismatch_and_records_failures() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    fn send_http(addr: std::net::SocketAddr, raw_req: &str) -> (u16, String) {
+        let mut stream = TcpStream::connect(addr).expect("connect");
+        stream.write_all(raw_req.as_bytes()).expect("write");
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).expect("read");
+        let text = String::from_utf8_lossy(&buf);
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|code| code.parse::<u16>().ok())
+            .unwrap_or(0);
+        (status, body.to_owned())
+    }
+
+    let report_root = tempfile::tempdir().unwrap();
+    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    server
+        .session_manager()
+        .set_error_report_dir(Some(report_root.path().to_path_buf()));
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+
+    // Missing token -> 401
+    let unauth_req = format!(
+        "POST /convert/flat-opc-batch HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+    );
+    assert_eq!(send_http(addr, &unauth_req).0, 401);
+
+    let pkg = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">
+  <pkg:part pkg:name="/word/_rels/document.xml.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml">
+    <pkg:xmlData>
+      <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        <Relationship Id="rIdBad" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/bad.bin"/>
+      </Relationships>
+    </pkg:xmlData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml">
+    <pkg:xmlData>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                  xmlns:v="urn:schemas-microsoft-com:vml"
+                  xmlns:o="urn:schemas-microsoft-com:office:office">
+        <w:body>
+          <w:p>
+            <w:r>
+              <w:object>
+                <v:shape id="s1" o:ole=""/>
+                <o:OLEObject ProgID="Equation.DSMT4" r:id="rIdBad"/>
+              </w:object>
+            </w:r>
+          </w:p>
+        </w:body>
+      </w:document>
+    </pkg:xmlData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/embeddings/bad.bin" pkg:contentType="application/vnd.openxmlformats-officedocument.oleObject">
+    <pkg:binaryData>{}</pkg:binaryData>
+  </pkg:part>
+</pkg:package>"#,
+        crate::docx::base64_encode(b"BAD-BATCH-OLE")
+    );
+
+    let mismatch_body = serde_json::json!({
+        "flat_opc": pkg,
+        "target_kind": "inline_shapes",
+        "expected_count": 2,
+        "action_id": "act-mismatch",
+        "source_app": "word",
+        "operation": "toggle_tex"
+    })
+    .to_string();
+    let mismatch_req = format!(
+        "POST /convert/flat-opc-batch HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{mismatch_body}",
+        mismatch_body.len()
+    );
+    let (status, resp_body) = send_http(addr, &mismatch_req);
+    assert_eq!(status, 200);
+    let parsed: ConvertFlatOpcBatchResponse = serde_json::from_str(&resp_body).unwrap();
+    assert_eq!(parsed.status, "mismatch");
+    assert_eq!(parsed.extracted_count, 1);
+    assert!(parsed.items.is_empty());
+    assert_eq!(std::fs::read_dir(report_root.path()).unwrap().count(), 0);
+
+    let ok_body = serde_json::json!({
+        "flat_opc": pkg,
+        "target_kind": "inline_shapes",
+        "expected_count": 1,
+        "action_id": "act-fail-ole",
+        "source_app": "word",
+        "operation": "toggle_tex"
+    })
+    .to_string();
+    let ok_req = format!(
+        "POST /convert/flat-opc-batch HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ok_body}",
+        ok_body.len()
+    );
+    let (status, resp_body) = send_http(addr, &ok_req);
+    assert_eq!(status, 200);
+    let parsed: ConvertFlatOpcBatchResponse = serde_json::from_str(&resp_body).unwrap();
+    assert_eq!(parsed.status, "ok");
+    assert_eq!(parsed.extracted_count, 1);
+    assert_eq!(parsed.items.len(), 1);
+    assert!(parsed.items[0].is_equation);
+    assert!(!parsed.items[0].ok);
+    assert!(parsed.items[0].error.is_some());
+
+    let bundles: Vec<_> = std::fs::read_dir(report_root.path())
+        .unwrap()
+        .filter_map(|entry| entry.ok().map(|item| item.path()))
+        .collect();
+    assert_eq!(bundles.len(), 1);
+    assert_eq!(
+        std::fs::read(bundles[0].join("payloads").join("ole.bin")).unwrap(),
+        b"BAD-BATCH-OLE"
+    );
+}
+
+#[test]
+fn flat_opc_mathtype_snippet_avoids_temp_emf_and_populates_dimensions() {
+    let resp = crate::service::convert_snippet(&ConvertSnippetRequest {
+        data: r"\frac{x}{2}".into(),
+        from: "latex".into(),
+        to: "flat_opc_mathtype".into(),
+        font_pt: 12.0,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(resp.emf_path.is_none());
+    assert!(resp.result.contains("Equation.DSMT4"));
+    assert!(resp.width_pt.is_some_and(|val| val > 0.0));
+    assert!(resp.height_pt.is_some_and(|val| val > 0.0));
+    assert!(resp.depth_pt.is_some());
+}

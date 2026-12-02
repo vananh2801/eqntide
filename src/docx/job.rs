@@ -32,40 +32,46 @@ pub(super) struct Picture {
 
 // ── Tree helpers ──────────────────────────────────────────────────────────────
 
-/// Document-order paths (child indices) of every `m:oMath` below `e`.
+/// Document-order paths (child indices) of every `m:oMath` below `element`.
 ///
 /// Nested `m:oMath` elements are not collected (the schema forbids them, and
 /// the outer equation already covers their content).
-pub(super) fn collect_omath_paths(e: &Element, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
-    if e.is(NS_M, "oMath") {
+pub(super) fn collect_omath_paths(
+    element: &Element,
+    path: &mut Vec<usize>,
+    out: &mut Vec<Vec<usize>>,
+) {
+    if element.is(NS_M, "oMath") {
         out.push(path.clone());
         return;
     }
-    for (i, n) in e.children.iter().enumerate() {
-        if let Node::Element(c) = n {
+    for (i, child_node) in element.children.iter().enumerate() {
+        if let Node::Element(child_el) = child_node {
             path.push(i);
-            collect_omath_paths(c, path, out);
+            collect_omath_paths(child_el, path, out);
             path.pop();
         }
     }
 }
 
+/// Look up an immutable [`Element`] at `path` (sequence of child indices) beneath `root`.
 pub(super) fn element_at<'a>(root: &'a Element, path: &[usize]) -> Option<&'a Element> {
     let mut cur = root;
     for &i in path {
         match cur.children.get(i)? {
-            Node::Element(c) => cur = c,
+            Node::Element(child_el) => cur = child_el,
             _ => return None,
         }
     }
     Some(cur)
 }
 
+/// Look up a mutable [`Element`] at `path` (sequence of child indices) beneath `root`.
 pub(super) fn element_at_mut<'a>(root: &'a mut Element, path: &[usize]) -> Option<&'a mut Element> {
     let mut cur = root;
     for &i in path {
         match cur.children.get_mut(i)? {
-            Node::Element(c) => cur = c,
+            Node::Element(child_el) => cur = child_el,
             _ => return None,
         }
     }
@@ -74,6 +80,7 @@ pub(super) fn element_at_mut<'a>(root: &'a mut Element, path: &[usize]) -> Optio
 
 // ── Conversion state ──────────────────────────────────────────────────────────
 
+/// Mutable state for converting equations across one `.docx` XML part.
 pub(super) struct Job {
     pub(super) doc_root: Element,
     pub(super) rels_root: Element,
@@ -91,12 +98,14 @@ pub(super) struct Job {
 
 const EQUATION_CHUNK_SIZE: usize = 128;
 
+/// Immutable per-equation work item handed to the parallel Rayon preparation pass.
 pub(super) struct EquationWorkItem<'a> {
     pub(super) eq_num: usize,
     pub(super) target_path: Vec<usize>,
     pub(super) omath: &'a Element,
 }
 
+/// CPU-only conversion result produced for one `m:oMath` element before DOM assembly.
 pub(super) enum PreparedOutcome {
     Converted {
         ole_bin: Vec<u8>,
@@ -104,11 +113,22 @@ pub(super) enum PreparedOutcome {
         omath_fallback: Option<Box<Element>>,
     },
     Skipped(&'static str),
+    Failed {
+        stage: &'static str,
+        error: Error,
+        omml_xml: String,
+    },
 }
 
+/// Pre-chunk inspection result distinguishing valid equation work from early skips or failures.
 pub(super) enum CollectedItem {
     Skipped(&'static str, usize),
-    Failed(usize, Error),
+    Failed {
+        eq_num: usize,
+        stage: &'static str,
+        error: Error,
+        omml_xml: Option<String>,
+    },
 }
 
 fn prepare_equation(
@@ -116,18 +136,38 @@ fn prepare_equation(
     opts: Options,
     cancel: Option<&AtomicBool>,
 ) -> Result<PreparedOutcome> {
-    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(Error::Cancelled);
     }
 
     // 1. OMML → MathML
-    let mathml = omml_to_mathml(omath)?;
+    let mathml = match omml_to_mathml(omath) {
+        Ok(mathml) => mathml,
+        Err(Error::Cancelled) => return Err(Error::Cancelled),
+        Err(error) => {
+            return Ok(PreparedOutcome::Failed {
+                stage: "omml_to_mathml",
+                error,
+                omml_xml: crate::xml::to_string(omath),
+            });
+        }
+    };
     if let Some(reason) = crate::mtef::check_mathtype_unsupported(&mathml) {
         return Ok(PreparedOutcome::Skipped(reason));
     }
 
     // 2. MathML → MTEF binary
-    let eq_bytes = mathml_to_mtef_bytes(&mathml)?;
+    let eq_bytes = match mathml_to_mtef_bytes(&mathml) {
+        Ok(bytes) => bytes,
+        Err(Error::Cancelled) => return Err(Error::Cancelled),
+        Err(error) => {
+            return Ok(PreparedOutcome::Failed {
+                stage: "mtef_encode",
+                error,
+                omml_xml: crate::xml::to_string(omath),
+            });
+        }
+    };
     if eq_bytes.is_empty() {
         return Ok(PreparedOutcome::Skipped("empty content"));
     }
@@ -136,35 +176,54 @@ fn prepare_equation(
     let native_stream = make_equation_native(&eq_bytes);
 
     // 4. Equation Native stream → OLE compound file
-    let ole_bin = make_ole(&native_stream)?;
+    let ole_bin = match make_ole(&native_stream) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return Ok(PreparedOutcome::Failed {
+                stage: "ole_build",
+                error,
+                omml_xml: crate::xml::to_string(omath),
+            });
+        }
+    };
 
     // 4b. Preview picture (Word/WPS show the object through it).
     let preview = match opts.mode {
-        EmbedMode::Preview => Some(match opts.preview {
-            PreviewFormat::Png => {
-                let p = render_preview(&mathml, opts.font_pt)?;
-                Picture {
-                    data: p.png,
+        EmbedMode::Preview => {
+            let preview_res = match opts.preview {
+                PreviewFormat::Png => render_preview(&mathml, opts.font_pt).map(|pic| Picture {
+                    data: pic.png,
                     ext: "png",
                     content_type: "image/png",
-                    width_pt: p.width_pt,
-                    height_pt: p.height_pt,
-                    depth_pt: p.depth_pt,
+                    width_pt: pic.width_pt,
+                    height_pt: pic.height_pt,
+                    depth_pt: pic.depth_pt,
+                }),
+                PreviewFormat::Emf => {
+                    let complete_mtef = crate::mtef::build_mtef(&eq_bytes);
+                    render_emf_with_mtef(&mathml, opts.font_pt, Some(&complete_mtef)).map(|pic| {
+                        Picture {
+                            data: pic.emf,
+                            ext: "emf",
+                            content_type: "image/x-emf",
+                            width_pt: pic.width_pt,
+                            height_pt: pic.height_pt,
+                            depth_pt: pic.depth_pt,
+                        }
+                    })
+                }
+            };
+            match preview_res {
+                Ok(pic) => Some(pic),
+                Err(error) => {
+                    return Ok(PreparedOutcome::Failed {
+                        stage: "preview_render",
+                        error,
+                        omml_xml: crate::xml::to_string(omath),
+                    });
                 }
             }
-            PreviewFormat::Emf => {
-                let complete_mtef = crate::mtef::build_mtef(&eq_bytes);
-                let p = render_emf_with_mtef(&mathml, opts.font_pt, Some(&complete_mtef))?;
-                Picture {
-                    data: p.emf,
-                    ext: "emf",
-                    content_type: "image/x-emf",
-                    width_pt: p.width_pt,
-                    height_pt: p.height_pt,
-                    depth_pt: p.depth_pt,
-                }
-            }
-        }),
+        }
         EmbedMode::OmmlFallback => None,
     };
 
@@ -182,6 +241,7 @@ fn prepare_equation(
 }
 
 impl Job {
+    /// Allocate the next unique relationship ID (`rIdOle*`) for an embedded OLE `.bin` part.
     pub(super) fn new_rel_id(&mut self) -> String {
         loop {
             let rid = format!("rIdOle{}", self.next_ole_rid);
@@ -192,6 +252,7 @@ impl Job {
         }
     }
 
+    /// Allocate the next unique relationship ID (`rIdImg*`) for a preview image part.
     pub(super) fn new_img_rel_id(&mut self) -> String {
         loop {
             let rid = format!("rIdImg{}", self.next_img_rid);
@@ -204,6 +265,7 @@ impl Job {
 
     /// Collect equations, run pure CPU conversion in bounded parallel chunks,
     /// and assemble DOM/package sequentially per chunk to cap peak memory.
+    #[allow(dead_code)]
     pub(super) fn convert_part_equations(
         &mut self,
         xml_path: &str,
@@ -211,9 +273,29 @@ impl Job {
         global_eq_num: &mut usize,
         cancel: Option<&AtomicBool>,
     ) -> Result<()> {
+        let mut ignored = Vec::new();
+        self.convert_part_equations_with_diagnostics(
+            xml_path,
+            paths,
+            global_eq_num,
+            cancel,
+            &mut ignored,
+        )
+    }
+
+    /// Collect equations, run pure CPU conversion in bounded parallel chunks,
+    /// assemble DOM/package sequentially per chunk, and append structured error diagnostics.
+    pub(super) fn convert_part_equations_with_diagnostics(
+        &mut self,
+        xml_path: &str,
+        paths: &[Vec<usize>],
+        global_eq_num: &mut usize,
+        cancel: Option<&AtomicBool>,
+        diagnostics: &mut Vec<EquationDiagnostic>,
+    ) -> Result<()> {
         let opts = self.opts;
         for chunk_paths in paths.chunks(EQUATION_CHUNK_SIZE) {
-            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
                 return Err(Error::Cancelled);
             }
 
@@ -230,28 +312,34 @@ impl Job {
                     *global_eq_num += 1;
                     let eq_num = *global_eq_num;
                     let omath = match element_at(doc_ref, path) {
-                        Some(e) if e.is(NS_M, "oMath") => e,
+                        Some(elem) if elem.is(NS_M, "oMath") => elem,
                         _ => {
-                            collected.push(CollectedItem::Failed(
+                            collected.push(CollectedItem::Failed {
                                 eq_num,
-                                Error::Xml("equation node is no longer in the tree".into()),
-                            ));
+                                stage: "omml_collect",
+                                error: Error::Xml("equation node is no longer in the tree".into()),
+                                omml_xml: None,
+                            });
                             continue;
                         }
                     };
 
                     let Some((_, parent_path)) = path.split_last() else {
-                        collected.push(CollectedItem::Failed(
+                        collected.push(CollectedItem::Failed {
                             eq_num,
-                            Error::Xml("equation is the document root".into()),
-                        ));
+                            stage: "omml_collect",
+                            error: Error::Xml("equation is the document root".into()),
+                            omml_xml: Some(crate::xml::to_string(omath)),
+                        });
                         continue;
                     };
                     let Some(parent) = element_at(doc_ref, parent_path) else {
-                        collected.push(CollectedItem::Failed(
+                        collected.push(CollectedItem::Failed {
                             eq_num,
-                            Error::Xml("equation has no parent".into()),
-                        ));
+                            stage: "omml_collect",
+                            error: Error::Xml("equation has no parent".into()),
+                            omml_xml: Some(crate::xml::to_string(omath)),
+                        });
                         continue;
                     };
                     let target_path: Vec<usize> = if parent.local == "oMathPara" {
@@ -263,10 +351,12 @@ impl Job {
                             continue;
                         }
                         if parent_path.is_empty() {
-                            collected.push(CollectedItem::Failed(
+                            collected.push(CollectedItem::Failed {
                                 eq_num,
-                                Error::Xml("oMathPara is the document root".into()),
-                            ));
+                                stage: "omml_collect",
+                                error: Error::Xml("oMathPara is the document root".into()),
+                                omml_xml: Some(crate::xml::to_string(omath)),
+                            });
                             continue;
                         }
                         parent_path.to_vec()
@@ -298,7 +388,7 @@ impl Job {
                 }
             }
 
-            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
                 return Err(Error::Cancelled);
             }
 
@@ -306,21 +396,23 @@ impl Job {
             let mut pre_iter = collected.into_iter().peekable();
 
             loop {
-                let next_pre_eq = pre_iter.peek().map(|c| match c {
-                    CollectedItem::Skipped(_, n) | CollectedItem::Failed(n, _) => *n,
+                let next_pre_eq = pre_iter.peek().map(|item| match item {
+                    CollectedItem::Skipped(_, num) | CollectedItem::Failed { eq_num: num, .. } => {
+                        *num
+                    }
                 });
                 let next_work_eq = work_iter.peek().map(|((eq_num, _), _)| *eq_num);
 
                 match (next_pre_eq, next_work_eq) {
                     (None, None) => break,
-                    (Some(p), Some(w)) if p < w => {
+                    (Some(pre_num), Some(work_num)) if pre_num < work_num => {
                         if let Some(item) = pre_iter.next() {
-                            self.apply_collected_item(xml_path, item);
+                            self.apply_collected_item(xml_path, item, diagnostics);
                         }
                     }
                     (Some(_), None) => {
                         if let Some(item) = pre_iter.next() {
-                            self.apply_collected_item(xml_path, item);
+                            self.apply_collected_item(xml_path, item, diagnostics);
                         }
                     }
                     _ => {
@@ -339,7 +431,7 @@ impl Job {
                                 preview,
                                 omath_fallback,
                             }) => {
-                                if let Err(e) = self.assemble_converted(
+                                if let Err(err) = self.assemble_converted(
                                     eq_num,
                                     &target_path,
                                     ole_bin,
@@ -347,13 +439,48 @@ impl Job {
                                     omath_fallback.as_deref(),
                                 ) {
                                     self.summary.errors += 1;
-                                    log::error!("Equation {eq_num} ({xml_path}): {e}");
+                                    log::error!("Equation {eq_num} ({xml_path}): {err}");
+                                    diagnostics.push(EquationDiagnostic {
+                                        equation_index: eq_num,
+                                        part_name: xml_path.to_owned(),
+                                        stage: "docx_assemble".to_owned(),
+                                        message: err.to_string(),
+                                        payload_kind: None,
+                                        text_payload: None,
+                                        binary_payload: None,
+                                    });
                                 }
                             }
-                            Err(Error::Cancelled) => return Err(Error::Cancelled),
-                            Err(e) => {
+                            Ok(PreparedOutcome::Failed {
+                                stage,
+                                error,
+                                omml_xml,
+                            }) => {
                                 self.summary.errors += 1;
-                                log::error!("Equation {eq_num} ({xml_path}): {e}");
+                                log::error!("Equation {eq_num} ({xml_path}): {error}");
+                                diagnostics.push(EquationDiagnostic {
+                                    equation_index: eq_num,
+                                    part_name: xml_path.to_owned(),
+                                    stage: stage.to_owned(),
+                                    message: error.to_string(),
+                                    payload_kind: Some("omml".to_owned()),
+                                    text_payload: Some(omml_xml),
+                                    binary_payload: None,
+                                });
+                            }
+                            Err(Error::Cancelled) => return Err(Error::Cancelled),
+                            Err(err) => {
+                                self.summary.errors += 1;
+                                log::error!("Equation {eq_num} ({xml_path}): {err}");
+                                diagnostics.push(EquationDiagnostic {
+                                    equation_index: eq_num,
+                                    part_name: xml_path.to_owned(),
+                                    stage: "omml_to_mathtype".to_owned(),
+                                    message: err.to_string(),
+                                    payload_kind: None,
+                                    text_payload: None,
+                                    binary_payload: None,
+                                });
                             }
                         }
                     }
@@ -364,15 +491,34 @@ impl Job {
         Ok(())
     }
 
-    fn apply_collected_item(&mut self, xml_path: &str, item: CollectedItem) {
+    fn apply_collected_item(
+        &mut self,
+        xml_path: &str,
+        item: CollectedItem,
+        diagnostics: &mut Vec<EquationDiagnostic>,
+    ) {
         match item {
             CollectedItem::Skipped(msg, eq_num) => {
                 self.summary.skipped += 1;
                 log::warn!("Equation {eq_num}: {msg}");
             }
-            CollectedItem::Failed(eq_num, e) => {
+            CollectedItem::Failed {
+                eq_num,
+                stage,
+                error,
+                omml_xml,
+            } => {
                 self.summary.errors += 1;
-                log::error!("Equation {eq_num} ({xml_path}): {e}");
+                log::error!("Equation {eq_num} ({xml_path}): {error}");
+                diagnostics.push(EquationDiagnostic {
+                    equation_index: eq_num,
+                    part_name: xml_path.to_owned(),
+                    stage: stage.to_owned(),
+                    message: error.to_string(),
+                    payload_kind: omml_xml.as_ref().map(|_| "omml".to_owned()),
+                    text_payload: omml_xml,
+                    binary_payload: None,
+                });
             }
         }
     }

@@ -10,7 +10,7 @@ mod conversion;
 mod dispatch;
 mod paths;
 
-use conversion::convert_single_file;
+use conversion::convert_single_file_with_diagnostics;
 use dispatch::run_conversion;
 use paths::{collect_docx_files_recursive, default_dir_output, default_file_output, is_docx_file};
 
@@ -84,6 +84,10 @@ pub(super) struct Args {
     /// Maximum parallel worker threads for batch and equation conversion (default: all CPU cores)
     #[arg(short = 'j', long, value_name = "N", value_parser = parse_jobs)]
     jobs: Option<usize>,
+
+    /// Directory where error report bundles are saved on conversion failure
+    #[arg(long, value_name = "DIR")]
+    error_report_dir: Option<PathBuf>,
 }
 
 /// `--upgrade-target` values.
@@ -101,21 +105,23 @@ pub(super) enum PreviewArg {
     Png,
 }
 
-fn parse_jobs(s: &str) -> Result<usize, String> {
-    let v: usize = s
+fn parse_jobs(raw: &str) -> Result<usize, String> {
+    let count: usize = raw
         .parse()
-        .map_err(|_| format!("'{s}' is not a positive integer"))?;
-    if v >= 1 {
-        Ok(v)
+        .map_err(|_| format!("'{raw}' is not a positive integer"))?;
+    if count >= 1 {
+        Ok(count)
     } else {
         Err("jobs must be at least 1".into())
     }
 }
 
-fn parse_font_size(s: &str) -> Result<f32, String> {
-    let v: f32 = s.parse().map_err(|_| format!("'{s}' is not a number"))?;
-    if (4.0..=72.0).contains(&v) {
-        Ok(v)
+fn parse_font_size(raw: &str) -> Result<f32, String> {
+    let size: f32 = raw
+        .parse()
+        .map_err(|_| format!("'{raw}' is not a number"))?;
+    if (4.0..=72.0).contains(&size) {
+        Ok(size)
     } else {
         Err("font size must be between 4 and 72 points".into())
     }
@@ -171,15 +177,15 @@ where
     T: Into<OsString> + Clone,
 {
     let args = match Args::try_parse_from(args) {
-        Ok(a) => a,
-        Err(e) => {
-            let text = e.render().to_string();
-            if e.use_stderr() {
+        Ok(parsed) => parsed,
+        Err(parse_err) => {
+            let text = parse_err.render().to_string();
+            if parse_err.use_stderr() {
                 let _ = write!(err, "{text}");
             } else {
                 let _ = write!(out, "{text}");
             }
-            return e.exit_code();
+            return parse_err.exit_code();
         }
     };
 
@@ -191,6 +197,15 @@ where
         let _ = writeln!(out, "Starting local bridge server on http://{addr} ...");
         match crate::bridge::start_bridge_server(&addr) {
             Ok(handle) => {
+                if let Some(ref dir) = args.error_report_dir {
+                    if let Some(resolved) =
+                        crate::diagnostics::resolve_error_report_dir(Some(dir.as_path()))
+                    {
+                        handle
+                            .session_manager()
+                            .set_error_report_dir(Some(resolved));
+                    }
+                }
                 let _ = writeln!(
                     out,
                     "Bridge server running on http://{addr}. Press Ctrl+C to stop."
@@ -200,8 +215,8 @@ where
                 }
                 return 0;
             }
-            Err(e) => {
-                let _ = writeln!(err, "Error: failed to start bridge server: {e}");
+            Err(server_err) => {
+                let _ = writeln!(err, "Error: failed to start bridge server: {server_err}");
                 return 1;
             }
         }
@@ -537,5 +552,222 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&temp_root);
+    }
+
+    fn make_corrupt_ole_docx(bad_ole_bytes: &[u8]) -> Vec<u8> {
+        use std::io::{Cursor, Read as _, Write as _};
+        let src = make_minimal_docx("<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>");
+        let (mt_docx, _) =
+            crate::docx::convert_bytes_with(&src, &crate::docx::Options::default()).unwrap();
+        let mut archive = zip::ZipArchive::new(Cursor::new(mt_docx)).unwrap();
+        let mut out_buf = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut out_buf);
+            let opts = zip::write::SimpleFileOptions::default();
+            for index in 0..archive.len() {
+                let mut file = archive.by_index(index).unwrap();
+                let name = file.name().unwrap().into_owned();
+                writer.start_file(&name, opts).unwrap();
+                if name == "word/embeddings/oleObject1.bin" {
+                    writer.write_all(bad_ole_bytes).unwrap();
+                } else if name == "word/media/equation1.emf" {
+                    writer.write_all(b"NO-MTEF-EMF").unwrap();
+                } else {
+                    let mut bytes = Vec::new();
+                    file.read_to_end(&mut bytes).unwrap();
+                    writer.write_all(&bytes).unwrap();
+                }
+            }
+            writer.finish().unwrap();
+        }
+        out_buf.into_inner()
+    }
+
+    fn list_bundle_dirs(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return Vec::new();
+        };
+        let mut dirs: Vec<std::path::PathBuf> = entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|ft| ft.is_dir()))
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(crate::diagnostics::BUNDLE_PREFIX))
+            })
+            .collect();
+        dirs.sort();
+        dirs
+    }
+
+    #[test]
+    fn test_cli_error_report_single_file_and_clean_run_no_bundle() {
+        let temp = tempfile::tempdir().unwrap();
+        let reports_dir = temp.path().join("reports");
+
+        // 1. Successful conversion writes zero error report bundles.
+        let ok_in = temp.path().join("clean.docx");
+        let ok_out = temp.path().join("clean_out.docx");
+        std::fs::write(
+            &ok_in,
+            make_minimal_docx("<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"),
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let ok_code = run_with_io(
+            [
+                "eqntide-cli",
+                ok_in.to_str().unwrap(),
+                "-o",
+                ok_out.to_str().unwrap(),
+                "--error-report-dir",
+                reports_dir.to_str().unwrap(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(ok_code, 0, "stderr: {}", String::from_utf8_lossy(&err));
+        assert!(!String::from_utf8_lossy(&err).contains("Error report saved:"));
+        assert!(list_bundle_dirs(&reports_dir).is_empty());
+
+        // 2. Failing conversion exports one convert-mathtype bundle and prints its path to stderr.
+        let bad_in = temp.path().join("failing_exam.docx");
+        let bad_out = temp.path().join("failing_exam_out.docx");
+        let wide_omml = format!(
+            "<m:oMath><m:r><m:t>{}</m:t></m:r></m:oMath>",
+            "W".repeat(300)
+        );
+        std::fs::write(&bad_in, make_minimal_docx(&wide_omml)).unwrap();
+        out.clear();
+        err.clear();
+        let fail_code = run_with_io(
+            [
+                "eqntide-cli",
+                bad_in.to_str().unwrap(),
+                "-o",
+                bad_out.to_str().unwrap(),
+                "--preview",
+                "png",
+                "--error-report-dir",
+                reports_dir.to_str().unwrap(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(fail_code, 1);
+        let stderr = String::from_utf8_lossy(&err);
+        assert!(
+            stderr.contains("Error report saved:"),
+            "expected report notice in stderr: {stderr}"
+        );
+
+        let bundles = list_bundle_dirs(&reports_dir);
+        assert_eq!(bundles.len(), 1);
+        let bundle_name = bundles[0].file_name().unwrap().to_string_lossy();
+        assert!(bundle_name.ends_with("_convert-mathtype"), "{bundle_name}");
+        assert!(!bundles[0].join("payloads").exists());
+
+        let markdown =
+            std::fs::read_to_string(bundles[0].join(format!("{bundle_name}.md"))).unwrap();
+        assert!(markdown.contains("`failing_exam.docx`"));
+        assert!(!markdown.contains(&temp.path().to_string_lossy().to_string()));
+    }
+
+    #[test]
+    fn test_cli_error_report_directory_batch_groups_one_bundle_and_deduplicates_ole_payloads() {
+        let temp = tempfile::tempdir().unwrap();
+        let input_dir = temp.path().join("batch_in");
+        let output_dir = temp.path().join("batch_out");
+        let reports_dir = temp.path().join("reports");
+        std::fs::create_dir_all(&input_dir).unwrap();
+
+        std::fs::write(
+            input_dir.join("doc_a.docx"),
+            make_corrupt_ole_docx(b"CORRUPT-OLE-A"),
+        )
+        .unwrap();
+        std::fs::write(
+            input_dir.join("doc_b.docx"),
+            make_corrupt_ole_docx(b"CORRUPT-OLE-B"),
+        )
+        .unwrap();
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_with_io(
+            [
+                "eqntide-cli",
+                input_dir.to_str().unwrap(),
+                "-o",
+                output_dir.to_str().unwrap(),
+                "--to-omml",
+                "--error-report-dir",
+                reports_dir.to_str().unwrap(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 1);
+        let stderr = String::from_utf8_lossy(&err);
+        assert!(stderr.contains("Error report saved:"), "stderr: {stderr}");
+
+        let bundles = list_bundle_dirs(&reports_dir);
+        assert_eq!(
+            bundles.len(),
+            1,
+            "batch run must produce exactly one bundle"
+        );
+        let bundle_name = bundles[0].file_name().unwrap().to_string_lossy();
+        assert!(bundle_name.ends_with("_convert-omml"), "{bundle_name}");
+
+        let payloads = bundles[0].join("payloads");
+        assert!(payloads.join("oleObject1.bin").is_file());
+        assert!(payloads.join("oleObject1_2.bin").is_file());
+        let saved_contents = [
+            std::fs::read(payloads.join("oleObject1.bin")).unwrap(),
+            std::fs::read(payloads.join("oleObject1_2.bin")).unwrap(),
+        ];
+        assert!(saved_contents.contains(&b"CORRUPT-OLE-A".to_vec()));
+        assert!(saved_contents.contains(&b"CORRUPT-OLE-B".to_vec()));
+
+        let markdown =
+            std::fs::read_to_string(bundles[0].join(format!("{bundle_name}.md"))).unwrap();
+        assert!(markdown.contains("`doc_a.docx`"));
+        assert!(markdown.contains("`doc_b.docx`"));
+        assert!(markdown.contains("payloads/oleObject1.bin"));
+        assert!(markdown.contains("payloads/oleObject1_2.bin"));
+        assert!(!markdown.contains(&input_dir.to_string_lossy().to_string()));
+    }
+
+    #[test]
+    fn test_cli_upgrade_never_exports_error_report_bundle() {
+        let temp = tempfile::tempdir().unwrap();
+        let reports_dir = temp.path().join("reports");
+        let bad_in = temp.path().join("corrupt.docx");
+        let bad_out = temp.path().join("upgraded.docx");
+        std::fs::write(&bad_in, b"not a valid zip archive").unwrap();
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_with_io(
+            [
+                "eqntide-cli",
+                bad_in.to_str().unwrap(),
+                "-o",
+                bad_out.to_str().unwrap(),
+                "--upgrade",
+                "--upgrade-target",
+                "omml",
+                "--error-report-dir",
+                reports_dir.to_str().unwrap(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 1);
+        assert!(!String::from_utf8_lossy(&err).contains("Error report saved:"));
+        assert!(list_bundle_dirs(&reports_dir).is_empty());
     }
 }

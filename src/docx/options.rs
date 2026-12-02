@@ -106,3 +106,25 @@ pub struct ConversionSummary {
     /// Equations that failed to convert (left in their original form).
     pub errors: usize,
 }
+
+/// Structured failure detail captured for a single equation during DOCX conversion.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EquationDiagnostic {
+    /// 1-based equation index within the document conversion run.
+    pub equation_index: usize,
+    /// Package XML part containing the failing equation (e.g. `"word/document.xml"`).
+    pub part_name: String,
+    /// Pipeline stage where the failure occurred (e.g. `"omml_to_mathml"`, `"ole_decode"`).
+    pub stage: String,
+    /// Human-readable diagnostic error message.
+    pub message: String,
+    /// Optional label describing `text_payload` (e.g. `"omml"`, `"xml"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_kind: Option<String>,
+    /// Optional serialized equation XML/text payload for reproduction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_payload: Option<String>,
+    /// Optional binary payload `(suggested_filename, raw_bytes)` (e.g. `("oleObject1.bin", ...)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary_payload: Option<(String, Vec<u8>)>,
+}

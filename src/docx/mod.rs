@@ -18,7 +18,7 @@
 //! | `job`        | per-equation work: OMML → MathML → MTEF → OLE (+ picture) |
 //! | `pipeline`   | public `convert*` entry points (OMML → MathType)          |
 //! | `to_omml`    | public `convert_to_omml*` entry points (MathType → OMML)  |
-//! | `flat_opc`   | single-equation Flat OPC (`pkg:package`) packager & parser|
+//! | `flat_opc`   | single-equation & bulk Flat OPC (`pkg:package`) packager/parser |
 
 mod consts;
 mod discovery;
@@ -33,22 +33,26 @@ mod upgrade;
 
 pub use discovery::{collect_docx_files_recursive, is_docx_file};
 
+pub(crate) use flat_opc::mathml_to_flat_opc_with_metrics;
 pub use flat_opc::{
-    base64_decode, base64_encode, flat_opc_to_mathml, mathml_to_flat_opc, FlatOpcMode,
+    base64_decode, base64_encode, extract_flat_opc_equations_in_order, flat_opc_to_mathml,
+    mathml_to_flat_opc, FlatOpcBatchExtractOutcome, FlatOpcDiagnosticPayload, FlatOpcExtractedItem,
+    FlatOpcMode, FlatOpcTargetKind,
 };
 pub use ole_xml::{make_object_run, make_ole_xml, make_reset_run, sanitize_document_baselines};
 pub use options::{
-    ConversionSummary, EmbedMode, Options, PreviewFormat, ToOmmlOptions, UpgradeOptions,
-    UpgradeTarget,
+    ConversionSummary, EmbedMode, EquationDiagnostic, Options, PreviewFormat, ToOmmlOptions,
+    UpgradeOptions, UpgradeTarget,
 };
 pub use package::{add_relationship, ensure_content_type, ensure_default_extension};
 pub use pipeline::{
-    convert, convert_bytes, convert_bytes_with, convert_bytes_with_cancel, convert_with,
-    convert_with_cancel,
+    convert, convert_bytes, convert_bytes_with, convert_bytes_with_cancel,
+    convert_bytes_with_diagnostics, convert_with, convert_with_cancel, convert_with_diagnostics,
 };
 pub use to_omml::{
     convert_bytes_to_omml, convert_bytes_to_omml_with, convert_bytes_to_omml_with_cancel,
-    convert_to_omml, convert_to_omml_with, convert_to_omml_with_cancel,
+    convert_bytes_to_omml_with_diagnostics, convert_to_omml, convert_to_omml_with,
+    convert_to_omml_with_cancel, convert_to_omml_with_diagnostics,
 };
 
 pub use upgrade::{

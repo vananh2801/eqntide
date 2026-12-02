@@ -10,8 +10,9 @@
 //!         ├─► `/target` -> shared output mode (`omml` / `mathtype`)
 //!         ├─► `/session/*` -> `session_routes` (open / long-poll wait / update / cancel)
 //!         ├─► `/window/show` -> `DesktopWindowRequest` callback or spawned UI
-//!         ├─► `/convert/{snippet,document}` -> `convert_routes` (`crate::service`)
-//!         └─► `/log` -> diagnostic log sink
+//!         ├─► `/analyze/latex` -> `convert_routes` (`crate::service::analyze_latex`)
+//!         ├─► `/convert/{snippet,snippets,flat-opc-batch,document}` -> `convert_routes` (`crate::service`)
+//!         └─► `/diagnostics/client-error`, `/log` -> diagnostic sink & log
 //! ```
 
 mod addin_assets;
@@ -19,9 +20,6 @@ mod auth;
 mod convert_routes;
 mod http;
 mod session_routes;
-
-#[cfg(test)]
-mod tests;
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -39,7 +37,10 @@ pub use auth::{
     load_or_create_bridge_token_in, user_data_dir,
 };
 use auth::{constant_time_eq, generate_random_token, is_valid_token_format};
-use convert_routes::{handle_document_conversion, handle_snippet_conversion};
+use convert_routes::{
+    handle_analyze_latex, handle_client_error, handle_document_conversion,
+    handle_flat_opc_batch_conversion, handle_snippet_conversion, handle_snippets_conversion,
+};
 use http::{
     body_error_response, empty_cors_response, error_response, get_header, health_response,
     is_cors_preflight, json_response, read_body, respond,
@@ -212,6 +213,9 @@ pub fn start_bridge_server_with_token(
 
     let server_arc = Arc::new(server);
     let session_mgr = SessionManager::new();
+    session_mgr
+        .error_report_recorder()
+        .register_secret(&auth_token);
     let running = Arc::new(AtomicBool::new(true));
     let active_requests = Arc::new(AtomicUsize::new(0));
     let active_for_server = Arc::clone(&active_requests);
@@ -379,10 +383,30 @@ fn handle_http_request(
             let _ = req.respond(resp);
         }
 
-        // Preserve `/convert` alongside `/convert/snippet` for legacy VBA templates.
-        (Method::Post, "/convert/snippet" | "/convert") => handle_snippet_conversion(req, origin),
+        (Method::Post, "/analyze/latex") => {
+            handle_analyze_latex(req, &session_mgr, origin);
+        }
 
-        (Method::Post, "/convert/document") => handle_document_conversion(req, origin),
+        // Preserve `/convert` alongside `/convert/snippet` for legacy VBA templates.
+        (Method::Post, "/convert/snippet" | "/convert") => {
+            handle_snippet_conversion(req, &session_mgr, origin);
+        }
+
+        (Method::Post, "/convert/snippets") => {
+            handle_snippets_conversion(req, &session_mgr, origin);
+        }
+
+        (Method::Post, "/convert/flat-opc-batch") => {
+            handle_flat_opc_batch_conversion(req, &session_mgr, origin);
+        }
+
+        (Method::Post, "/convert/document") => {
+            handle_document_conversion(req, &session_mgr, origin);
+        }
+
+        (Method::Post, "/diagnostics/client-error") => {
+            handle_client_error(req, &session_mgr, origin);
+        }
 
         _ => {
             let resp = error_response(404, "not found", origin);
@@ -463,3 +487,6 @@ pub(super) fn reap_desktop_child(mut child: std::process::Child) -> JoinHandle<(
         }
     })
 }
+
+#[cfg(test)]
+mod tests;

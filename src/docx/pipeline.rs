@@ -60,14 +60,26 @@ pub fn convert_with_cancel(
     options: &Options,
     cancel: Option<&AtomicBool>,
 ) -> Result<ConversionSummary> {
+    let (summary, _) = convert_with_diagnostics(input_path, output_path, options, cancel)?;
+    Ok(summary)
+}
+
+/// Like [`convert_with_cancel`], returning structured per-equation failure diagnostics.
+pub fn convert_with_diagnostics(
+    input_path: impl AsRef<Path>,
+    output_path: impl AsRef<Path>,
+    options: &Options,
+    cancel: Option<&AtomicBool>,
+) -> Result<(ConversionSummary, Vec<EquationDiagnostic>)> {
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(Error::Cancelled);
     }
     let package = Package::open(input_path.as_ref())?;
-    let (mut package, summary) = convert_package_with_cancel(package, options, cancel)?;
+    let (mut package, summary, diagnostics) =
+        convert_package_with_cancel_and_diagnostics(package, options, cancel)?;
     package.write_to_file_atomic(output_path.as_ref(), cancel)?;
     log::info!("Saved → {}", output_path.as_ref().display());
-    Ok(summary)
+    Ok((summary, diagnostics))
 }
 
 /// Convert every OMML equation in a `.docx` held in memory.
@@ -90,21 +102,32 @@ pub fn convert_bytes_with_cancel(
     options: &Options,
     cancel: Option<&AtomicBool>,
 ) -> Result<(Vec<u8>, ConversionSummary)> {
+    let (bytes, summary, _) = convert_bytes_with_diagnostics(input, options, cancel)?;
+    Ok((bytes, summary))
+}
+
+/// Like [`convert_bytes_with_cancel`], returning structured per-equation failure diagnostics.
+pub fn convert_bytes_with_diagnostics(
+    input: &[u8],
+    options: &Options,
+    cancel: Option<&AtomicBool>,
+) -> Result<(Vec<u8>, ConversionSummary, Vec<EquationDiagnostic>)> {
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(Error::Cancelled);
     }
     let package = Package::read(input)?;
-    let (package, summary) = convert_package_with_cancel(package, options, cancel)?;
-    Ok((package.write()?, summary))
+    let (package, summary, diagnostics) =
+        convert_package_with_cancel_and_diagnostics(package, options, cancel)?;
+    Ok((package.write()?, summary, diagnostics))
 }
 
 // ── Package Conversion Pipeline ──────────────────────────────────────────────
 
-fn convert_package_with_cancel(
+fn convert_package_with_cancel_and_diagnostics(
     mut package: Package,
     options: &Options,
     cancel: Option<&AtomicBool>,
-) -> Result<(Package, ConversionSummary)> {
+) -> Result<(Package, ConversionSummary, Vec<EquationDiagnostic>)> {
     if !package.contains(DOC_XML_PATH) {
         return Err(Error::MissingPart(DOC_XML_PATH.into()));
     }
@@ -138,6 +161,7 @@ fn convert_package_with_cancel(
     };
 
     let mut global_eq_num = 0usize;
+    let mut diagnostics = Vec::new();
 
     for xml_path in parts {
         if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
@@ -169,7 +193,13 @@ fn convert_package_with_cancel(
         job.next_img_rid = 1;
         job.summary.found += paths.len();
 
-        job.convert_part_equations(&xml_path, &paths, &mut global_eq_num, cancel)?;
+        job.convert_part_equations_with_diagnostics(
+            &xml_path,
+            &paths,
+            &mut global_eq_num,
+            cancel,
+            &mut diagnostics,
+        )?;
 
         super::ole_xml::sanitize_document_baselines(&mut job.doc_root);
         job.pkg.set(&xml_path, xml::to_bytes(&job.doc_root));
@@ -190,7 +220,7 @@ fn convert_package_with_cancel(
     } = job;
     pkg.set(CT_PATH, xml::to_bytes(&ct_root));
 
-    Ok((pkg, summary))
+    Ok((pkg, summary, diagnostics))
 }
 
 fn discover_omml_parts(package: &Package) -> Vec<String> {
@@ -488,5 +518,75 @@ mod tests {
         assert!(!pkg_file.contains("word/embeddings/oleObject300.bin"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn convert_bytes_with_diagnostics_captures_failing_omml_payload_and_clean_returns_empty() {
+        // 1. Clean document produces zero diagnostics.
+        let clean_docx = make_test_docx_body(
+            "<w:p><m:oMath><m:r><m:t>x</m:t></m:r><m:r><m:t>+</m:t></m:r><m:r><m:t>1</m:t></m:r></m:oMath></w:p>",
+        );
+        let (_, clean_summary, clean_diags) =
+            convert_bytes_with_diagnostics(&clean_docx, &Options::default(), None).unwrap();
+        assert_eq!(clean_summary.converted, 1);
+        assert_eq!(clean_summary.errors, 0);
+        assert!(clean_diags.is_empty());
+
+        // 2. One valid equation + one wide equation exceeding PNG preview width limit.
+        let oversized_omml = format!(
+            "<m:oMath><m:r><m:t>{}</m:t></m:r></m:oMath>",
+            "W".repeat(300)
+        );
+        let mixed_body = format!(
+            "<w:p><m:oMath><m:r><m:t>a</m:t></m:r></m:oMath></w:p>\
+             <w:p>{oversized_omml}</w:p>"
+        );
+        let mixed_docx = make_test_docx_body(&mixed_body);
+        let png_opts = Options {
+            preview: PreviewFormat::Png,
+            ..Options::default()
+        };
+        let (_, summary, diagnostics) =
+            convert_bytes_with_diagnostics(&mixed_docx, &png_opts, None).unwrap();
+
+        assert_eq!(summary.found, 2);
+        assert_eq!(summary.converted, 1);
+        assert_eq!(summary.errors, 1);
+        assert_eq!(diagnostics.len(), 1);
+
+        let diag = &diagnostics[0];
+        assert_eq!(diag.equation_index, 2);
+        assert_eq!(diag.part_name, DOC_XML_PATH);
+        assert_eq!(diag.stage, "preview_render");
+        assert_eq!(diag.payload_kind.as_deref(), Some("omml"));
+        assert!(diag
+            .text_payload
+            .as_deref()
+            .is_some_and(|xml| xml.contains("oMath") && xml.contains("WWWW")));
+        assert!(diag.binary_payload.is_none());
+    }
+
+    fn make_test_docx_body(body_xml: &str) -> Vec<u8> {
+        let doc_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+  <w:body>{body_xml}</w:body>
+</w:document>"#
+        );
+        let ct_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+
+        let mut zip_writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        zip_writer.start_file("[Content_Types].xml", opts).unwrap();
+        std::io::Write::write_all(&mut zip_writer, ct_xml.as_bytes()).unwrap();
+        zip_writer.start_file("word/document.xml", opts).unwrap();
+        std::io::Write::write_all(&mut zip_writer, doc_xml.as_bytes()).unwrap();
+        zip_writer.finish().unwrap().into_inner()
     }
 }

@@ -8,14 +8,22 @@
 //!                         │           │
 //!                         └──▶ normalize_latex_integrals ──▶ MathNode tree
 //!
+//!   latex_scan::analyze_latex ──▶ delimited UTF-16 spans / caret enclosure / bare cues
+//!
 //!   decode_input_to_mathml (latex / flat_opc / omml / mathml / ole / emf / wmf)
 //!          │
-//!          ├──▶ convert_snippet  ──▶ flat_opc_* / omml / mathml / latex / emf / png
-//!          └──▶ convert_document(_with_cancel) ──▶ docx::{to_omml, pipeline, upgrade}
+//!          ├──▶ convert_snippet / convert_snippets  ──▶ flat_opc_* / omml / mathml / latex / emf / png / pptx
+//!          ├──▶ convert_flat_opc_batch              ──▶ docx::flat_opc (streaming + Rayon decode)
+//!          └──▶ convert_document(_with_cancel)      ──▶ docx::{to_omml, pipeline, upgrade}
 //! ```
 
+use rayon::prelude::*;
+
 use crate::bridge::{
-    ConvertDocumentRequest, ConvertDocumentResponse, ConvertSnippetRequest, ConvertSnippetResponse,
+    ConvertDocumentRequest, ConvertDocumentResponse, ConvertFlatOpcBatchRequest,
+    ConvertFlatOpcBatchResponse, ConvertSnippetBatchResult, ConvertSnippetRequest,
+    ConvertSnippetResponse, ConvertSnippetsRequest, ConvertSnippetsResponse,
+    ConvertSnippetsSummary, FlatOpcBatchItem,
 };
 use crate::mtef::decode::{mtef_to_mathml, ole_to_mathml};
 use crate::ole::{extract_mtef_from_emf, extract_mtef_from_wmf};
@@ -25,10 +33,21 @@ use crate::{
 };
 
 mod latex_extensions;
+pub mod latex_scan;
 mod pptx_omml;
 
-#[cfg(test)]
-mod tests;
+/// Maximum number of snippet items allowed in a single `POST /convert/snippets` batch.
+pub const MAX_BATCH_SNIPPETS: usize = 256;
+
+pub use latex_scan::{analyze_latex, is_bare_latex, scan_delimited_latex, DEFAULT_MAX_MATCH_LEN};
+
+/// Per-item failure diagnostic produced during bulk Flat OPC equation extraction.
+#[derive(Debug, Clone)]
+pub(crate) struct FlatOpcBatchFailure {
+    pub equation_index: usize,
+    pub message: String,
+    pub payload: Option<FlatOpcDiagnosticPayload>,
+}
 
 /// Error returned by document and snippet conversion services, paired with an
 /// HTTP-compatible status code (`400`, `404`, `422`, `499`, `500`).
@@ -165,6 +184,15 @@ pub fn convert_document_with_cancel(
     req: &ConvertDocumentRequest,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> std::result::Result<ConvertDocumentResponse, ServiceError> {
+    convert_document_with_cancel_and_diagnostics(req, cancel).map(|(response, _)| response)
+}
+
+/// Like [`convert_document_with_cancel`], also returning structured per-equation failure
+/// diagnostics for `OMML <-> MathType` targets (empty for legacy `upgrade` targets).
+pub fn convert_document_with_cancel_and_diagnostics(
+    req: &ConvertDocumentRequest,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> std::result::Result<(ConvertDocumentResponse, Vec<EquationDiagnostic>), ServiceError> {
     if req.input_path.contains('\0')
         || req
             .output_path
@@ -210,11 +238,11 @@ pub fn convert_document_with_cancel(
     } else {
         PreviewFormat::Emf
     };
-    let summary = match req.target.as_str() {
+    let (summary, diagnostics) = match req.target.as_str() {
         "omml" | "mathtype_to_omml" => {
-            convert_to_omml_with_cancel(input, output, &ToOmmlOptions::default(), cancel)
+            convert_to_omml_with_diagnostics(input, output, &ToOmmlOptions::default(), cancel)
         }
-        "mathtype" | "omml_to_mathtype" => convert_with_cancel(
+        "mathtype" | "omml_to_mathtype" => convert_with_diagnostics(
             input,
             output,
             &Options {
@@ -235,6 +263,7 @@ pub fn convert_document_with_cancel(
                 },
                 cancel,
             )
+            .map(|summary| (summary, Vec::new()))
         }
         "upgrade_mathtype" | "legacy_to_mathtype" | "upgrade_modern_mathtype" => {
             upgrade_legacy_mathtype_docx_with_cancel(
@@ -247,6 +276,7 @@ pub fn convert_document_with_cancel(
                 },
                 cancel,
             )
+            .map(|summary| (summary, Vec::new()))
         }
         other => {
             return Err(ServiceError::new(
@@ -259,14 +289,17 @@ pub fn convert_document_with_cancel(
         crate::Error::Cancelled => ServiceError::new(499, "document conversion cancelled"),
         other => ServiceError::new(500, format!("document conversion error: {other}")),
     })?;
-    Ok(ConvertDocumentResponse {
-        status: "ok".into(),
-        found: summary.found,
-        converted: summary.converted,
-        skipped: summary.skipped,
-        errors: summary.errors,
-        output_path: output.into(),
-    })
+    Ok((
+        ConvertDocumentResponse {
+            status: "ok".into(),
+            found: summary.found,
+            converted: summary.converted,
+            skipped: summary.skipped,
+            errors: summary.errors,
+            output_path: output.into(),
+        },
+        diagnostics,
+    ))
 }
 
 /// Convert a single equation snippet between supported formats (`omml`, `mathtype`,
@@ -306,7 +339,22 @@ pub fn convert_snippet(
             }
             mathml_to_flat_opc(&math, FlatOpcMode::ModernOmml, req.font_pt)
         }
-        "flat_opc_mathtype" | "mathtype" => {
+        "flat_opc_mathtype" => {
+            if let Some(reason) = crate::mtef::check_mathtype_unsupported(&math) {
+                return Err(ServiceError::new(
+                    422,
+                    format!("{reason} is not supported in MathType"),
+                ));
+            }
+            mathml_to_flat_opc_with_metrics(&math, FlatOpcMode::ModernMathtypeOleEmf, req.font_pt)
+                .map(|packaged| {
+                    response.width_pt = packaged.width_pt;
+                    response.height_pt = packaged.height_pt;
+                    response.depth_pt = packaged.depth_pt;
+                    packaged.xml
+                })
+        }
+        "mathtype" => {
             if let Some(reason) = crate::mtef::check_mathtype_unsupported(&math) {
                 return Err(ServiceError::new(
                     422,
@@ -414,6 +462,184 @@ pub fn convert_snippet(
     Ok(response)
 }
 
+/// Convert a batch of equation snippets in parallel via Rayon while preserving input order
+/// and isolating per-item errors (`422` counted as skipped, `400`/`500` as errors).
+pub fn convert_snippets(
+    req: &ConvertSnippetsRequest,
+) -> std::result::Result<ConvertSnippetsResponse, ServiceError> {
+    if req.items.is_empty() {
+        return Err(ServiceError::new(400, "items must not be empty"));
+    }
+    if req.items.len() > MAX_BATCH_SNIPPETS {
+        return Err(ServiceError::new(
+            400,
+            format!(
+                "batch size {} exceeds maximum of {MAX_BATCH_SNIPPETS} items",
+                req.items.len()
+            ),
+        ));
+    }
+
+    let results: Vec<ConvertSnippetBatchResult> = req
+        .items
+        .par_iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            let item_id = item
+                .id
+                .clone()
+                .filter(|id| !id.is_empty())
+                .unwrap_or_else(|| idx.to_string());
+            let single_req = ConvertSnippetRequest {
+                action_id: req.action_id.clone(),
+                source_app: req.source_app.clone(),
+                operation: req.operation.clone(),
+                data: item.data.clone(),
+                from: item.from.clone(),
+                to: item.to.clone(),
+                font_pt: item.font_pt,
+            };
+            match convert_snippet(&single_req) {
+                Ok(resp) => ConvertSnippetBatchResult {
+                    id: item_id,
+                    ok: true,
+                    status: 200,
+                    result: Some(resp.result),
+                    target_mode: resp.target_mode,
+                    emf_path: resp.emf_path,
+                    png_path: resp.png_path,
+                    pptx_path: resp.pptx_path,
+                    omml: resp.omml,
+                    mathml: resp.mathml,
+                    latex: resp.latex,
+                    width_pt: resp.width_pt,
+                    height_pt: resp.height_pt,
+                    depth_pt: resp.depth_pt,
+                    error: None,
+                },
+                Err(err) => ConvertSnippetBatchResult {
+                    id: item_id,
+                    ok: false,
+                    status: err.status,
+                    result: None,
+                    target_mode: None,
+                    emf_path: None,
+                    png_path: None,
+                    pptx_path: None,
+                    omml: None,
+                    mathml: None,
+                    latex: None,
+                    width_pt: None,
+                    height_pt: None,
+                    depth_pt: None,
+                    error: Some(err.message),
+                },
+            }
+        })
+        .collect();
+
+    let found = results.len();
+    let converted = results.iter().filter(|item| item.ok).count();
+    let skipped = results
+        .iter()
+        .filter(|item| !item.ok && item.status == 422)
+        .count();
+    let errors = results
+        .iter()
+        .filter(|item| !item.ok && item.status != 422)
+        .count();
+
+    Ok(ConvertSnippetsResponse {
+        status: "ok".into(),
+        action_id: req.action_id.clone(),
+        summary: ConvertSnippetsSummary {
+            found,
+            converted,
+            skipped,
+            errors,
+        },
+        results,
+    })
+}
+
+/// Extract and decode equations or inline shapes in exact document order from a
+/// multi-equation Word Flat OPC XML package.
+pub fn convert_flat_opc_batch(
+    req: &ConvertFlatOpcBatchRequest,
+) -> std::result::Result<ConvertFlatOpcBatchResponse, ServiceError> {
+    convert_flat_opc_batch_with_diagnostics(req).map(|(response, _)| response)
+}
+
+/// Like [`convert_flat_opc_batch`], also returning failure payloads for confirmed
+/// equation containers whose decoding failed.
+pub(crate) fn convert_flat_opc_batch_with_diagnostics(
+    req: &ConvertFlatOpcBatchRequest,
+) -> std::result::Result<(ConvertFlatOpcBatchResponse, Vec<FlatOpcBatchFailure>), ServiceError> {
+    if req.flat_opc.trim().is_empty() {
+        return Err(ServiceError::new(400, "flat_opc must not be empty"));
+    }
+    let kind = match req.target_kind.as_str() {
+        "omaths" => FlatOpcTargetKind::OMaths,
+        "inline_shapes" => FlatOpcTargetKind::InlineShapes,
+        other => {
+            return Err(ServiceError::new(
+                400,
+                format!("unknown target_kind '{other}' (expected 'inline_shapes' or 'omaths')"),
+            ))
+        }
+    };
+
+    let outcome = extract_flat_opc_equations_in_order(&req.flat_opc, kind, req.expected_count)
+        .map_err(|err| {
+            ServiceError::new(422, format!("failed to parse Flat OPC package: {err}"))
+        })?;
+
+    match outcome {
+        FlatOpcBatchExtractOutcome::Mismatch { extracted_count } => Ok((
+            ConvertFlatOpcBatchResponse {
+                status: "mismatch".into(),
+                extracted_count,
+                items: Vec::new(),
+            },
+            Vec::new(),
+        )),
+        FlatOpcBatchExtractOutcome::Ok {
+            extracted_count,
+            items,
+        } => {
+            let mut wire_items = Vec::with_capacity(items.len());
+            let mut failures = Vec::new();
+            for (idx, item) in items.into_iter().enumerate() {
+                if item.is_equation && !item.ok {
+                    let message = item
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "equation decoding failed".into());
+                    failures.push(FlatOpcBatchFailure {
+                        equation_index: idx + 1,
+                        message,
+                        payload: item.diagnostic_payload,
+                    });
+                }
+                wire_items.push(FlatOpcBatchItem {
+                    is_equation: item.is_equation,
+                    ok: item.ok,
+                    latex: item.latex,
+                    error: item.error,
+                });
+            }
+            Ok((
+                ConvertFlatOpcBatchResponse {
+                    status: "ok".into(),
+                    extracted_count,
+                    items: wire_items,
+                },
+                failures,
+            ))
+        }
+    }
+}
+
 /// Normalize environments and run `latex2mathml` with XML fixups for `latex_extensions`.
 pub(super) fn parse_standard(clean: &str) -> crate::error::Result<MathNode> {
     // Imported LaTeX environments have equivalent native table representations.
@@ -505,3 +731,6 @@ fn normalize_latex_integrals(node: &mut MathNode) {
         normalize_latex_integrals(child);
     }
 }
+
+#[cfg(test)]
+mod tests;
