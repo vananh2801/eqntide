@@ -46,7 +46,8 @@ third-party open-source projects and standards:
    License: MIT License
    Description:
      VBA macro compression/decompression helper used at build time to generate
-     the Microsoft Word global template (`word-template/EqnTide.dotm`).
+     the Microsoft Word global template (`word-template/EqnTide.dotm`) and
+     Microsoft PowerPoint global add-in (`powerpoint-template/EqnTide.ppam`).
 
 5. STIX Fonts Project (STIX Two Text & STIX Two Math)
    Official Project: https://github.com/stipub/stixfonts
@@ -86,7 +87,7 @@ third-party open-source projects and standards:
    Description:
      Curated outline SVG icons in `assets/icons/sources/tabler/` and derived
      rasterized PNG icons used across the native desktop UI, Microsoft Word
-     Ribbon template, and WPS Office add-in.
+     and PowerPoint Ribbon add-ins, and WPS Writer & Presentation add-ins.
 
 9. ayu & ayu-colors (including Zed Editor's Ayu theme port)
    Official Projects:

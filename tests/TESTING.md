@@ -16,10 +16,12 @@ tests/
 │   ├── test_icons.py               # Kiểm tra icon Ribbon (Word / PowerPoint / WPS Writer & Slides) đồng bộ từ Tabler SVG
 │   ├── test_native_integration.py  # Test đóng gói installer, WPS Writer+Slides config merge, Linux service/session
 │   ├── test_powerpoint_ribbon.py   # Test nội dung EqnTide.ppam (PresentationML, VBA stream, Win32 PtrSafe, Ribbon)
+│   ├── test_release_validation.py  # Test tag/version và đủ bộ asset trước khi publish
 │   ├── test_vba_filetime.py        # Test helper FILETIME cho build_dotm.py / build_ppam.py
 │   └── test_word_ribbon.py         # Test nội dung EqnTide.dotm (VBA stream, class module, Flat OPC cleanup)
 └── wps/
     ├── package.json
+    ├── test_caret_formatting.js      # Test giữ định dạng font/kích thước tiếp nối quanh công thức
     ├── test_wps_insertion.js       # Test Insert / Edit / Toggle LaTeX / Taskpane Upgrade (không xuống dòng thừa)
     ├── test_wps_ribbon.js          # Test tự động bật tab Ribbon EqnTide khi chọn công thức
     └── test_wps_slides.js          # Test WPS Presentation (wpp) Insert / Edit / Toggle LaTeX (EMF/PNG, chặn OMML và giữ nguyên slide/clipboard)
