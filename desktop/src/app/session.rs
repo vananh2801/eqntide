@@ -1,12 +1,12 @@
 //! Launch/URI dispatch, Office add-in session lifecycle, save/cancel submission, and close draining.
 
 use super::{App, Intent};
-use crate::{runtime, Event};
+use crate::{runtime, settings, Event};
 use eframe::egui;
 use eqntide::{bridge::DesktopWindowRequest, MathNode};
 use eqntide_editor::Editor;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -50,12 +50,35 @@ impl App {
                                         target_mode: action.target_mode.clone(),
                                     });
                                 }
-                                Err(err) => self.status = err.to_string(),
+                                Err(err) => {
+                                    let msg = err.to_string();
+                                    let saved = self.record_editor_error(
+                                        "uri_decode",
+                                        &msg,
+                                        action.session_id.as_deref(),
+                                        None,
+                                        None,
+                                        Some("uri"),
+                                        Some(&arg),
+                                    );
+                                    self.status = format_status_with_report(msg, saved.as_deref());
+                                }
                             }
                         }
                     }
                     Ok(_) => self.status = "Unsupported EqnTide URI command".into(),
-                    Err(err) => self.status = err.into(),
+                    Err(err) => {
+                        let saved = self.record_editor_error(
+                            "uri_parse",
+                            err,
+                            None,
+                            None,
+                            None,
+                            Some("uri"),
+                            Some(&arg),
+                        );
+                        self.status = format_status_with_report(err, saved.as_deref());
+                    }
                 }
             } else {
                 let path = PathBuf::from(arg);
@@ -106,6 +129,8 @@ impl App {
             self.active_editor_focus = self.startup_focus;
             self.pending_focus_restore = Some(self.startup_focus);
             if request.session_id.is_empty() {
+                self.session_operation = None;
+                self.session_source_app = None;
                 if self.load_math(
                     request.mathml.as_deref().unwrap_or(""),
                     request.latex.as_deref(),
@@ -134,6 +159,28 @@ impl App {
 
     /// Loads MathML (or fallback LaTeX) and font size into `editor`, resetting dirty baselines.
     pub(super) fn load_math(&mut self, xml: &str, latex: Option<&str>, font: Option<f32>) -> bool {
+        self.load_math_with_session(xml, latex, font, None)
+    }
+
+    /// Loads MathML (or fallback LaTeX) with optional Office session correlation for error export.
+    pub(super) fn load_math_with_session(
+        &mut self,
+        xml: &str,
+        latex: Option<&str>,
+        font: Option<f32>,
+        session_ctx: Option<(&str, Option<&str>, Option<&str>)>,
+    ) -> bool {
+        let (session_id, session_op, source_app) = match session_ctx {
+            Some((id, op, app_name)) => (Some(id), op, app_name),
+            None => (None, None, None),
+        };
+        let (payload_label, payload_text) = if !xml.trim().is_empty() {
+            (Some("mathml"), Some(xml))
+        } else if let Some(latex_src) = latex.filter(|src| !src.trim().is_empty()) {
+            (Some("latex"), Some(latex_src))
+        } else {
+            (None, None)
+        };
         let result = if !xml.trim().is_empty() {
             MathNode::parse(xml)
         } else if let Some(latex_src) = latex.filter(|src| !src.trim().is_empty()) {
@@ -154,7 +201,16 @@ impl App {
                         self.pending_focus_restore = Some(self.startup_focus);
                     }
                     Err(err) => {
-                        self.status = err.into();
+                        let saved = self.record_editor_error(
+                            "load_math",
+                            err,
+                            session_id,
+                            session_op,
+                            source_app,
+                            payload_label,
+                            payload_text,
+                        );
+                        self.status = format_status_with_report(err, saved.as_deref());
                         return false;
                     }
                 }
@@ -170,10 +226,114 @@ impl App {
                 true
             }
             Err(err) => {
-                self.status = format!("Could not load equation; existing document retained: {err}");
+                let err_text = err.to_string();
+                let saved = self.record_editor_error(
+                    "load_math",
+                    &err_text,
+                    session_id,
+                    session_op,
+                    source_app,
+                    payload_label,
+                    payload_text,
+                );
+                let base =
+                    format!("Could not load equation; existing document retained: {err_text}");
+                self.status = format_status_with_report(base, saved.as_deref());
                 false
             }
         }
+    }
+
+    /// Synchronizes the configured `error_report_dir` with desktop and hosted bridge recorders.
+    pub(super) fn sync_error_report_dir(&self) {
+        let custom_dir = self
+            .persisted
+            .error_report_dir
+            .as_deref()
+            .and_then(settings::sanitize_error_report_dir)
+            .map(PathBuf::from);
+        self.error_recorder.set_export_root(custom_dir.clone());
+        if let Some(ref server) = self.bridge {
+            server.session_manager().set_error_report_dir(custom_dir);
+        }
+    }
+
+    /// Records a standalone or Office-session editor failure into `eqntide::diagnostics`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn record_editor_error(
+        &self,
+        stage: &str,
+        message: &str,
+        session_id_override: Option<&str>,
+        operation_override: Option<&str>,
+        source_app_override: Option<&str>,
+        text_payload_label: Option<&str>,
+        text_payload: Option<&str>,
+    ) -> Option<PathBuf> {
+        let custom_dir = self
+            .persisted
+            .error_report_dir
+            .as_deref()
+            .and_then(settings::sanitize_error_report_dir)
+            .map(PathBuf::from);
+        if cfg!(test) && custom_dir.is_none() {
+            return None;
+        }
+        let active_session = session_id_override.or(self.session.as_deref());
+        let correlation_key = eqntide::diagnostics::correlation_key_for(None, active_session);
+        let operation = operation_override
+            .filter(|op| !op.trim().is_empty())
+            .or_else(|| {
+                active_session.and_then(|_| {
+                    self.session_operation
+                        .as_deref()
+                        .filter(|op| !op.trim().is_empty())
+                })
+            })
+            .unwrap_or_else(|| {
+                if active_session.is_some() && self.saved_empty {
+                    "insert"
+                } else {
+                    "edit"
+                }
+            });
+        let runner = source_app_override
+            .filter(|app_name| !app_name.trim().is_empty())
+            .or_else(|| {
+                self.session_source_app
+                    .as_deref()
+                    .filter(|app_name| !app_name.trim().is_empty())
+            })
+            .unwrap_or("desktop");
+        let context = eqntide::diagnostics::ReportContext {
+            operation: operation.to_owned(),
+            runner: Some(runner.to_owned()),
+            target_mode: Some(self.target.clone()),
+            font_pt: Some(self.font_pt),
+        };
+        let entry = eqntide::diagnostics::ReportEntry {
+            stage: stage.to_owned(),
+            message: message.to_owned(),
+            document_name: None,
+            part_name: None,
+            equation_index: None,
+            status: None,
+            source: Some("desktop".to_owned()),
+            text_payload_label: text_payload_label.map(str::to_owned),
+            text_payload: text_payload.map(str::to_owned),
+            binary_payload: None,
+        };
+        let recorder = self
+            .bridge
+            .as_ref()
+            .map(|server| server.session_manager().error_report_recorder())
+            .unwrap_or(&self.error_recorder);
+        if let Some(dir_path) = custom_dir {
+            if recorder.resolve_export_root().as_ref() != Some(&dir_path) {
+                recorder.set_export_root(Some(dir_path));
+            }
+        }
+        recorder.record_correlated(correlation_key.as_deref(), context, entry)
     }
 
     /// Explain why OMML is unavailable for the active Office session, if restricted.
@@ -267,6 +427,7 @@ impl App {
         });
     }
 
+    /// Flush persisted settings and start the bounded close-drain timer before closing the window.
     pub(super) fn begin_close(&mut self, ctx: &egui::Context) {
         self.flush_settings();
         self.close_deadline = Some(Instant::now() + Duration::from_secs(3));
@@ -275,6 +436,7 @@ impl App {
         ctx.request_repaint();
     }
 
+    /// Close the native viewport once pending bridge HTTP responses finish or the deadline expires.
     pub(super) fn drain_before_close(&mut self, ctx: &egui::Context) {
         if let Some(deadline) = self.close_deadline {
             let now = Instant::now();
@@ -347,6 +509,7 @@ impl App {
         })
     }
 
+    /// Return the currently selected MathML subtree, or the full equation when no selection is active.
     pub(super) fn selected_equation(&self) -> MathNode {
         let math = self
             .editor
@@ -362,5 +525,17 @@ impl App {
     /// Copies the selected equation (or full equation if empty selection) to the clipboard as LaTeX.
     pub(super) fn copy_selection_latex(&self, ctx: &egui::Context) {
         ctx.copy_text(self.selected_equation().to_latex());
+    }
+}
+
+/// Appends a saved error report bundle path to a status message when diagnostics were written.
+pub(super) fn format_status_with_report(
+    base: impl Into<String>,
+    bundle_dir: Option<&Path>,
+) -> String {
+    let base = base.into();
+    match bundle_dir {
+        Some(dir_path) => format!("{base} — Error report saved: {}", dir_path.display()),
+        None => base,
     }
 }

@@ -389,7 +389,7 @@ pub fn convert_item(
     timestamp: &str,
 ) -> Result<eqntide::bridge::ConvertDocumentResponse, String> {
     match convert_item_with_cancel(item, target, font_pt, overwrite, timestamp, None) {
-        BatchItemOutcome::Finished(res) => res,
+        BatchItemOutcome::Finished { result, .. } => result,
         BatchItemOutcome::Cancelled => Err("document conversion cancelled".into()),
     }
 }
@@ -454,6 +454,7 @@ pub fn run_worker_stdio() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Spawn a background worker thread (or subprocess outside tests) to convert `items`.
+#[allow(dead_code)]
 pub fn run_items(
     items: Vec<(usize, BatchItem)>,
     target: String,
@@ -463,10 +464,36 @@ pub fn run_items(
     stop: Arc<AtomicBool>,
     tx: Sender<Event>,
 ) {
+    run_items_with_error_report_dir(items, target, font_pt, overwrite, timestamp, stop, tx, None);
+}
+
+/// Spawn a background worker thread (or subprocess outside tests) to convert `items`,
+/// exporting `OMML <-> MathType` errors into a single consolidated report bundle.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_items_with_error_report_dir(
+    items: Vec<(usize, BatchItem)>,
+    target: String,
+    font_pt: f32,
+    overwrite: bool,
+    timestamp: String,
+    stop: Arc<AtomicBool>,
+    tx: Sender<Event>,
+    custom_error_report_dir: Option<PathBuf>,
+) {
     std::thread::spawn(move || {
+        let mut report = batch_report_session(&target, font_pt, custom_error_report_dir.as_deref());
+
         #[cfg(not(test))]
-        let ran_worker =
-            run_via_worker_subprocess(&items, &target, font_pt, overwrite, &timestamp, &stop, &tx);
+        let ran_worker = run_via_worker_subprocess(
+            &items,
+            &target,
+            font_pt,
+            overwrite,
+            &timestamp,
+            &stop,
+            &tx,
+            &mut report,
+        );
         #[cfg(test)]
         let ran_worker = false;
 
@@ -478,10 +505,20 @@ pub fn run_items(
                 overwrite,
                 &timestamp,
                 &stop,
-                |orig_idx, res| {
+                |orig_idx, res, diagnostics| {
+                    if let Some(item) = items
+                        .iter()
+                        .find(|(idx, _)| *idx == orig_idx)
+                        .map(|(_, item)| item)
+                    {
+                        record_batch_item_outcome(&mut report, item, &res, &diagnostics);
+                    }
                     let _ = tx.send(Event::Batch(orig_idx, res));
                 },
             );
+        }
+        if let Some(bundle_dir) = report.as_ref().and_then(|session| session.bundle_dir()) {
+            let _ = tx.send(Event::BatchReportSaved(bundle_dir.to_path_buf()));
         }
         let _ = tx.send(Event::BatchDone);
     });
@@ -537,7 +574,10 @@ impl DirNode {
 }
 
 enum BatchItemOutcome {
-    Finished(Result<eqntide::bridge::ConvertDocumentResponse, String>),
+    Finished {
+        result: Result<eqntide::bridge::ConvertDocumentResponse, String>,
+        diagnostics: Vec<eqntide::docx::EquationDiagnostic>,
+    },
     Cancelled,
 }
 
@@ -555,7 +595,80 @@ enum WorkerEvent {
     Item {
         orig_idx: usize,
         result: Result<eqntide::bridge::ConvertDocumentResponse, String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        diagnostics: Vec<eqntide::docx::EquationDiagnostic>,
     },
+}
+
+fn batch_report_session(
+    target: &str,
+    font_pt: f32,
+    custom_error_report_dir: Option<&Path>,
+) -> Option<eqntide::diagnostics::BatchReportSession> {
+    if cfg!(test) && custom_error_report_dir.is_none() {
+        return None;
+    }
+    let (operation, target_mode, report_font_pt) = match target {
+        "omml" => ("convert-omml", "omml", None),
+        "mathtype" => ("convert-mathtype", "mathtype", Some(font_pt)),
+        // Legacy upgrade targets are explicitly excluded from error report export.
+        _ => return None,
+    };
+    Some(eqntide::diagnostics::BatchReportSession::from_override(
+        custom_error_report_dir,
+        eqntide::diagnostics::ReportContext {
+            operation: operation.to_owned(),
+            runner: Some("desktop-batch".to_owned()),
+            target_mode: Some(target_mode.to_owned()),
+            font_pt: report_font_pt,
+        },
+    ))
+}
+
+fn record_batch_item_outcome(
+    report: &mut Option<eqntide::diagnostics::BatchReportSession>,
+    item: &BatchItem,
+    result: &Result<eqntide::bridge::ConvertDocumentResponse, String>,
+    diagnostics: &[eqntide::docx::EquationDiagnostic],
+) {
+    let Some(session) = report.as_mut() else {
+        return;
+    };
+    match result {
+        Ok(outcome) => {
+            for diag in diagnostics {
+                session.record_equation_diagnostic(&item.input, diag);
+            }
+            if outcome.errors > 0 && diagnostics.is_empty() {
+                session.record(eqntide::diagnostics::ReportEntry {
+                    stage: "convert_document".to_owned(),
+                    message: format!("{} equation(s) failed to convert", outcome.errors),
+                    document_name: Some(eqntide::diagnostics::safe_document_name(&item.input)),
+                    part_name: None,
+                    equation_index: None,
+                    status: None,
+                    source: Some("desktop-batch".to_owned()),
+                    text_payload_label: None,
+                    text_payload: None,
+                    binary_payload: None,
+                });
+            }
+        }
+        Err(err) => {
+            session.record(eqntide::diagnostics::ReportEntry {
+                stage: "convert_document".to_owned(),
+                message: err.clone(),
+                document_name: Some(eqntide::diagnostics::safe_document_name(&item.input)),
+                part_name: None,
+                equation_index: None,
+                status: None,
+                source: Some("desktop-batch".to_owned()),
+                text_payload_label: None,
+                text_payload: None,
+                binary_payload: None,
+            });
+        }
+    }
 }
 
 fn convert_item_with_cancel(
@@ -571,17 +684,20 @@ fn convert_item_with_cancel(
     }
     let output = item_output_path(item, target, overwrite, timestamp);
     if !overwrite && output.exists() {
-        return BatchItemOutcome::Finished(Err(format!(
-            "Output already exists: {}",
-            output.display()
-        )));
+        return BatchItemOutcome::Finished {
+            result: Err(format!("Output already exists: {}", output.display())),
+            diagnostics: Vec::new(),
+        };
     }
     let parent = output
         .parent()
         .filter(|parent_path| !parent_path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     if let Err(err) = std::fs::create_dir_all(parent) {
-        return BatchItemOutcome::Finished(Err(err.to_string()));
+        return BatchItemOutcome::Finished {
+            result: Err(err.to_string()),
+            diagnostics: Vec::new(),
+        };
     }
     let temp = match tempfile::Builder::new()
         .prefix(".eqntide-")
@@ -589,34 +705,54 @@ fn convert_item_with_cancel(
         .tempfile_in(parent)
     {
         Ok(temp_file) => temp_file,
-        Err(err) => return BatchItemOutcome::Finished(Err(err.to_string())),
+        Err(err) => {
+            return BatchItemOutcome::Finished {
+                result: Err(err.to_string()),
+                diagnostics: Vec::new(),
+            };
+        }
     };
-    let mut response = match eqntide::service::convert_document_with_cancel(
-        &eqntide::bridge::ConvertDocumentRequest {
-            input_path: item.input.to_string_lossy().into_owned(),
-            output_path: Some(temp.path().to_string_lossy().into_owned()),
-            target: target.into(),
-            preview: "emf".into(),
-            font_pt,
-        },
-        stop,
-    ) {
-        Ok(converted) => converted,
-        Err(err) if err.status == 499 => return BatchItemOutcome::Cancelled,
-        Err(err) => return BatchItemOutcome::Finished(Err(err.to_string())),
-    };
+    let (mut response, diagnostics) =
+        match eqntide::service::convert_document_with_cancel_and_diagnostics(
+            &eqntide::bridge::ConvertDocumentRequest {
+                input_path: item.input.to_string_lossy().into_owned(),
+                output_path: Some(temp.path().to_string_lossy().into_owned()),
+                target: target.into(),
+                preview: "emf".into(),
+                font_pt,
+            },
+            stop,
+        ) {
+            Ok(converted) => converted,
+            Err(err) if err.status == 499 => return BatchItemOutcome::Cancelled,
+            Err(err) => {
+                return BatchItemOutcome::Finished {
+                    result: Err(err.to_string()),
+                    diagnostics: Vec::new(),
+                };
+            }
+        };
     if stop.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return BatchItemOutcome::Cancelled;
     }
     if overwrite {
         if let Err(err) = temp.persist(&output) {
-            return BatchItemOutcome::Finished(Err(err.to_string()));
+            return BatchItemOutcome::Finished {
+                result: Err(err.to_string()),
+                diagnostics,
+            };
         }
     } else if let Err(err) = temp.persist_noclobber(&output) {
-        return BatchItemOutcome::Finished(Err(err.to_string()));
+        return BatchItemOutcome::Finished {
+            result: Err(err.to_string()),
+            diagnostics,
+        };
     }
     response.output_path = output.to_string_lossy().into_owned();
-    BatchItemOutcome::Finished(Ok(response))
+    BatchItemOutcome::Finished {
+        result: Ok(response),
+        diagnostics,
+    }
 }
 
 fn process_items_sequential(
@@ -626,16 +762,22 @@ fn process_items_sequential(
     overwrite: bool,
     timestamp: &str,
     stop: &AtomicBool,
-    mut on_item: impl FnMut(usize, Result<eqntide::bridge::ConvertDocumentResponse, String>),
+    mut on_item: impl FnMut(
+        usize,
+        Result<eqntide::bridge::ConvertDocumentResponse, String>,
+        Vec<eqntide::docx::EquationDiagnostic>,
+    ),
 ) {
     for (orig_idx, item) in items {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        if let BatchItemOutcome::Finished(res) =
-            convert_item_with_cancel(item, target, font_pt, overwrite, timestamp, Some(stop))
+        if let BatchItemOutcome::Finished {
+            result,
+            diagnostics,
+        } = convert_item_with_cancel(item, target, font_pt, overwrite, timestamp, Some(stop))
         {
-            on_item(*orig_idx, res);
+            on_item(*orig_idx, result, diagnostics);
         }
     }
 }
@@ -648,8 +790,12 @@ fn execute_worker_request<W: Write>(req: &WorkerRequest, mut writer: W, stop: &A
         req.overwrite,
         &req.timestamp,
         stop,
-        |orig_idx, result| {
-            if let Ok(line) = serde_json::to_string(&WorkerEvent::Item { orig_idx, result }) {
+        |orig_idx, result, diagnostics| {
+            if let Ok(line) = serde_json::to_string(&WorkerEvent::Item {
+                orig_idx,
+                result,
+                diagnostics,
+            }) {
                 let _ = writeln!(writer, "{line}");
                 let _ = writer.flush();
             }
@@ -674,6 +820,7 @@ fn run_worker_lines<R: BufRead, W: Write>(
 }
 
 #[cfg(not(test))]
+#[allow(clippy::too_many_arguments)]
 fn run_via_worker_subprocess(
     items: &[(usize, BatchItem)],
     target: &str,
@@ -682,6 +829,7 @@ fn run_via_worker_subprocess(
     timestamp: &str,
     stop: &Arc<AtomicBool>,
     tx: &Sender<Event>,
+    report: &mut Option<eqntide::diagnostics::BatchReportSession>,
 ) -> bool {
     use std::process::{Command, Stdio};
     use std::sync::Mutex;
@@ -751,7 +899,19 @@ fn run_via_worker_subprocess(
 
     let reader = BufReader::new(child_stdout);
     for line in reader.lines().map_while(Result::ok) {
-        if let Ok(WorkerEvent::Item { orig_idx, result }) = serde_json::from_str(&line) {
+        if let Ok(WorkerEvent::Item {
+            orig_idx,
+            result,
+            diagnostics,
+        }) = serde_json::from_str(&line)
+        {
+            if let Some(item) = items
+                .iter()
+                .find(|(idx, _)| *idx == orig_idx)
+                .map(|(_, item)| item)
+            {
+                record_batch_item_outcome(report, item, &result, &diagnostics);
+            }
             let _ = tx.send(Event::Batch(orig_idx, result));
         }
     }
@@ -1154,11 +1314,213 @@ mod tests {
         let out_line = String::from_utf8(out_bytes).unwrap();
         let ev: WorkerEvent = serde_json::from_str(out_line.trim()).unwrap();
         match ev {
-            WorkerEvent::Item { orig_idx, result } => {
+            WorkerEvent::Item {
+                orig_idx, result, ..
+            } => {
                 assert_eq!(orig_idx, 7);
                 assert_eq!(result.unwrap().converted, 1);
             }
         }
         assert!(output_path(&worker_doc, "mathtype").is_file());
+    }
+
+    fn make_test_docx() -> Vec<u8> {
+        use std::io::{Cursor, Write as _};
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("[Content_Types].xml", opts).unwrap();
+        zip.write_all(br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>"#).unwrap();
+        zip.start_file("word/document.xml", opts).unwrap();
+        zip.write_all(br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body><w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p></w:body></w:document>"#).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    fn make_corrupt_ole_docx(bad_ole: &[u8]) -> Vec<u8> {
+        use std::io::{Cursor, Read as _, Write as _};
+        let src = make_test_docx();
+        let (mt_docx, _) = eqntide::convert_bytes_with(&src, &eqntide::Options::default()).unwrap();
+        let mut archive = zip::ZipArchive::new(Cursor::new(mt_docx)).unwrap();
+        let mut out_buf = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut out_buf);
+            let opts = zip::write::SimpleFileOptions::default();
+            for index in 0..archive.len() {
+                let mut file = archive.by_index(index).unwrap();
+                let name = file.name().unwrap().into_owned();
+                writer.start_file(&name, opts).unwrap();
+                if name == "word/embeddings/oleObject1.bin" {
+                    writer.write_all(bad_ole).unwrap();
+                } else if name == "word/media/equation1.emf" {
+                    writer.write_all(b"NO-MTEF-EMF").unwrap();
+                } else {
+                    let mut bytes = Vec::new();
+                    file.read_to_end(&mut bytes).unwrap();
+                    writer.write_all(&bytes).unwrap();
+                }
+            }
+            writer.finish().unwrap();
+        }
+        out_buf.into_inner()
+    }
+
+    fn list_report_bundles(root: &Path) -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return Vec::new();
+        };
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|ft| ft.is_dir()))
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(eqntide::diagnostics::BUNDLE_PREFIX))
+            })
+            .collect();
+        dirs.sort();
+        dirs
+    }
+
+    #[test]
+    fn batch_error_report_exports_for_omml_mathtype_and_excludes_upgrades() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let report_root = tempfile::tempdir().unwrap();
+
+        // 1. Clean mathtype batch run emits no BatchReportSaved and creates no bundle.
+        let clean_doc = work_dir.path().join("clean.docx");
+        std::fs::write(&clean_doc, make_test_docx()).unwrap();
+        let (raw_tx, rx) = std::sync::mpsc::channel();
+        run_items_with_error_report_dir(
+            vec![(0, BatchItem::file(clean_doc))],
+            "mathtype".into(),
+            12.0,
+            false,
+            String::new(),
+            Arc::new(AtomicBool::new(false)),
+            crate::EventSender::new(raw_tx),
+            Some(report_root.path().to_path_buf()),
+        );
+        let mut saved_clean = None;
+        for ev in rx {
+            match ev {
+                Event::BatchReportSaved(path) => saved_clean = Some(path),
+                Event::BatchDone => break,
+                _ => {}
+            }
+        }
+        assert!(saved_clean.is_none());
+        assert!(list_report_bundles(report_root.path()).is_empty());
+
+        // 2. Failing multi-file OMML batch run consolidates both files into ONE convert-omml bundle.
+        let doc_a = work_dir.path().join("exam_a.docx");
+        let doc_b = work_dir.path().join("exam_b.docx");
+        std::fs::write(&doc_a, make_corrupt_ole_docx(b"DESKTOP-OLE-A")).unwrap();
+        std::fs::write(&doc_b, make_corrupt_ole_docx(b"DESKTOP-OLE-B")).unwrap();
+
+        let (raw_tx2, rx2) = std::sync::mpsc::channel();
+        run_items_with_error_report_dir(
+            vec![
+                (0, BatchItem::file(doc_a.clone())),
+                (1, BatchItem::file(doc_b.clone())),
+            ],
+            "omml".into(),
+            12.0,
+            false,
+            String::new(),
+            Arc::new(AtomicBool::new(false)),
+            crate::EventSender::new(raw_tx2),
+            Some(report_root.path().to_path_buf()),
+        );
+        let mut saved_bundle: Option<PathBuf> = None;
+        for ev in rx2 {
+            match ev {
+                Event::BatchReportSaved(path) => saved_bundle = Some(path),
+                Event::BatchDone => break,
+                _ => {}
+            }
+        }
+        let bundle_dir = saved_bundle.expect("failing OMML batch should emit BatchReportSaved");
+        let bundles = list_report_bundles(report_root.path());
+        assert_eq!(bundles, vec![bundle_dir.clone()]);
+        let bundle_name = bundle_dir.file_name().unwrap().to_string_lossy();
+        assert!(bundle_name.ends_with("_convert-omml"), "{bundle_name}");
+        assert!(bundle_dir.join("payloads").join("oleObject1.bin").is_file());
+        assert!(bundle_dir
+            .join("payloads")
+            .join("oleObject1_2.bin")
+            .is_file());
+        let markdown =
+            std::fs::read_to_string(bundle_dir.join(format!("{bundle_name}.md"))).unwrap();
+        assert!(markdown.contains("`exam_a.docx`"));
+        assert!(markdown.contains("`exam_b.docx`"));
+        assert!(!markdown.contains(&work_dir.path().to_string_lossy().to_string()));
+
+        // 3. Headless --batch-worker returns structured diagnostics over stdio JSON.
+        let worker_bad = work_dir.path().join("worker_bad.docx");
+        std::fs::write(&worker_bad, make_corrupt_ole_docx(b"WORKER-OLE-BAD")).unwrap();
+        let worker_req = WorkerRequest {
+            items: vec![(3, BatchItem::file(worker_bad))],
+            target: "omml".into(),
+            font_pt: 12.0,
+            overwrite: false,
+            timestamp: String::new(),
+        };
+        let mut in_bytes = serde_json::to_vec(&worker_req).unwrap();
+        in_bytes.push(b'\n');
+        let mut out_bytes = Vec::new();
+        run_worker_lines(
+            std::io::Cursor::new(in_bytes),
+            &mut out_bytes,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let worker_ev: WorkerEvent =
+            serde_json::from_str(String::from_utf8(out_bytes).unwrap().trim()).unwrap();
+        match worker_ev {
+            WorkerEvent::Item {
+                orig_idx,
+                result,
+                diagnostics,
+            } => {
+                assert_eq!(orig_idx, 3);
+                assert_eq!(result.unwrap().errors, 1);
+                assert_eq!(diagnostics.len(), 1);
+                assert_eq!(
+                    diagnostics[0].binary_payload,
+                    Some(("oleObject1.bin".to_owned(), b"WORKER-OLE-BAD".to_vec()))
+                );
+            }
+        }
+
+        // 4. Legacy upgrade targets MUST NOT export error report bundles.
+        let upgrade_reports = tempfile::tempdir().unwrap();
+        let broken_doc = work_dir.path().join("broken_upgrade.docx");
+        std::fs::write(&broken_doc, b"not a zip").unwrap();
+        for target in ["upgrade_omml", "upgrade_mathtype"] {
+            let (raw_tx3, rx3) = std::sync::mpsc::channel();
+            run_items_with_error_report_dir(
+                vec![(0, BatchItem::file(broken_doc.clone()))],
+                target.into(),
+                12.0,
+                false,
+                String::new(),
+                Arc::new(AtomicBool::new(false)),
+                crate::EventSender::new(raw_tx3),
+                Some(upgrade_reports.path().to_path_buf()),
+            );
+            let mut upgrade_saved = None;
+            for ev in rx3 {
+                match ev {
+                    Event::BatchReportSaved(path) => upgrade_saved = Some(path),
+                    Event::BatchDone => break,
+                    _ => {}
+                }
+            }
+            assert!(
+                upgrade_saved.is_none(),
+                "upgrade target {target} must not emit BatchReportSaved"
+            );
+        }
+        assert!(list_report_bundles(upgrade_reports.path()).is_empty());
     }
 }

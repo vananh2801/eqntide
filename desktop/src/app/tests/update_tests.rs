@@ -219,3 +219,76 @@ fn about_repository_hyperlink_and_browser_links_feature_are_wired() {
         "Cargo.lock must resolve webbrowser under egui-winit so OpenUrl opens the browser"
     );
 }
+
+#[test]
+fn about_error_reports_and_support_controls_persist_reset_and_open_issue_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let custom_dir = dir.path().join("custom-error-reports");
+    std::fs::create_dir_all(&custom_dir).unwrap();
+
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    ctx.set_theme(egui::Theme::Dark);
+    let mut app = super::helpers::app();
+    app.settings_path = Some(settings_path.clone());
+    app.tab = 3;
+
+    // 1. Default render shows (default) hint, Error Reports buttons, Support button, and opens NO URL.
+    let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let default_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let default_texts = all_texts(&default_out);
+    assert!(
+        default_texts.iter().any(|text| text.contains("(default)")),
+        "expected default hint in About tab: {default_texts:?}"
+    );
+    assert!(default_texts.iter().any(|text| text == "Choose folder…"));
+    assert!(default_texts.iter().any(|text| text == "Open folder"));
+    assert!(default_texts.iter().any(|text| text == "Reset default"));
+    assert!(default_texts
+        .iter()
+        .any(|text| text == "Report an Issue on GitHub"));
+    assert!(!default_out
+        .platform_output
+        .commands
+        .iter()
+        .any(|cmd| matches!(cmd, egui::OutputCommand::OpenUrl(_))));
+
+    // 2. Receiving Event::ErrorReportDir updates display and persists immediately to settings.json.
+    app.tx
+        .send(Event::ErrorReportDir(custom_dir.clone()))
+        .unwrap();
+    app.process_events(&ctx);
+    assert_eq!(
+        app.persisted.error_report_dir.as_deref(),
+        Some(custom_dir.to_string_lossy().as_ref())
+    );
+    let persisted = crate::settings::Settings::load_from_path(&settings_path);
+    assert_eq!(persisted.error_report_dir, app.persisted.error_report_dir);
+
+    let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let custom_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let custom_texts = all_texts(&custom_out);
+    assert!(custom_texts
+        .iter()
+        .any(|text| text == &custom_dir.display().to_string()));
+    assert!(!custom_texts.iter().any(|text| text.contains("(default)")));
+
+    // 3. Clicking Reset default clears error_report_dir and persists immediately.
+    let reset_pos = find_text_center(&custom_out, |text| text == "Reset default");
+    let _ = run_ui_pass_frame(&ctx, &mut app, click_events(reset_pos));
+    assert_eq!(app.persisted.error_report_dir, None);
+    let reloaded = crate::settings::Settings::load_from_path(&settings_path);
+    assert_eq!(reloaded.error_report_dir, None);
+
+    // 4. Clicking Report an Issue on GitHub opens the validated pre-filled GitHub issue URL.
+    let after_reset = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let report_pos = find_text_center(&after_reset, |text| text == "Report an Issue on GitHub");
+    let clicked_out = run_ui_pass_frame(&ctx, &mut app, click_events(report_pos));
+    let expected_url = crate::update::build_github_issue_url(
+        crate::version::app_version(),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    );
+    assert!(has_open_url(&clicked_out, &expected_url));
+}

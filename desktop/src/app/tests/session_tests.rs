@@ -1071,3 +1071,76 @@ fn finish_equation_modal_keyboard_navigation_and_enter_activation() {
         assert!(app.stop.load(std::sync::atomic::Ordering::Relaxed));
     }
 }
+
+#[test]
+fn desktop_editor_errors_group_by_session_id_and_surface_report_status_without_polluting_default() {
+    let ctx = egui::Context::default();
+
+    // 1. Without an explicit error_report_dir in cfg!(test), failures never write to real user dirs.
+    let mut isolated_app = super::helpers::app();
+    assert!(!isolated_app.load_math("<math><broken", None, None));
+    assert!(!isolated_app.status.contains("Error report saved:"));
+
+    // 2. With an explicit temp error_report_dir and active Office session, errors group into one bundle.
+    let report_root = tempfile::tempdir().unwrap();
+    let mut app = super::helpers::app();
+    app.persisted.error_report_dir = Some(report_root.path().to_string_lossy().into_owned());
+    app.sync_error_report_dir();
+    app.session = Some("sess-desktop-99".into());
+    app.session_operation = Some("edit".into());
+    app.session_source_app = Some("word".into());
+
+    app.render_key = 7;
+    app.tx
+        .send(Event::Render(7, Err("font glyph missing".into())))
+        .unwrap();
+    app.process_events(&ctx);
+    assert!(
+        app.status.contains("Error report saved:"),
+        "status={}",
+        app.status
+    );
+
+    app.tx
+        .send(Event::Finished(Err("bridge timeout".into())))
+        .unwrap();
+    app.process_events(&ctx);
+    assert!(
+        app.status.contains("Error report saved:"),
+        "status={}",
+        app.status
+    );
+
+    let bundles: Vec<_> = std::fs::read_dir(report_root.path())
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|ft| ft.is_dir()))
+        .map(|entry| entry.path())
+        .collect();
+    assert_eq!(
+        bundles.len(),
+        1,
+        "both session errors must share one bundle"
+    );
+    let bname = bundles[0].file_name().unwrap().to_string_lossy();
+    assert!(bname.ends_with("_edit"), "{bname}");
+    let md = std::fs::read_to_string(bundles[0].join(format!("{bname}.md"))).unwrap();
+    assert!(md.contains("**Total Errors:** 2"));
+    assert!(md.contains("font glyph missing"));
+    assert!(md.contains("bridge timeout"));
+
+    // 3. BatchReportSaved + BatchDone surfaces the saved report path in status.
+    let fake_bundle = report_root
+        .path()
+        .join("eqntide-error_20260615_120000_convert-omml");
+    app.tx
+        .send(Event::BatchReportSaved(fake_bundle.clone()))
+        .unwrap();
+    app.tx.send(Event::BatchDone).unwrap();
+    app.process_events(&ctx);
+    assert!(app.status.contains("Batch finished."));
+    assert!(app.status.contains("Error report saved:"));
+    assert!(app
+        .status
+        .contains("eqntide-error_20260615_120000_convert-omml"));
+}

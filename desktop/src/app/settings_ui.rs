@@ -43,6 +43,7 @@ impl App {
         self.shortcut_conflict = None;
         self.persisted = settings;
         self.settings_dirty = false;
+        self.sync_error_report_dir();
         if let Some(ctx) = egui_ctx {
             ctx.set_theme(self.persisted.theme.to_egui());
             self.sync_accent_style(ctx);

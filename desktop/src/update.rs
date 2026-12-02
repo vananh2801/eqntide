@@ -6,10 +6,12 @@ use std::time::Duration;
 
 /// Public GitHub Releases page used as a safe fallback link.
 pub(crate) const GITHUB_RELEASES_PAGE_URL: &str = "https://github.com/vananh2801/eqntide/releases";
+const GITHUB_NEW_ISSUE_URL: &str = "https://github.com/vananh2801/eqntide/issues/new";
 const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/vananh2801/eqntide/releases/latest";
 const ALLOWED_RELEASE_URL_PREFIX: &str = "https://github.com/vananh2801/eqntide/";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_GITHUB_ISSUE_URL_LEN: usize = 1500;
 
 /// Metadata for a newer stable GitHub Release validated for browser handoff.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +64,33 @@ pub(crate) fn spawn_update_check(tx: Sender<Event>, seq: u64) {
 /// Returns `true` when `url` is a clean HTTPS link under the EqnTide GitHub repository.
 pub(crate) fn is_trusted_release_url(url: &str) -> bool {
     url.starts_with(ALLOWED_RELEASE_URL_PREFIX) && !url.chars().any(char::is_whitespace)
+}
+
+/// Builds a percent-encoded pre-filled GitHub new-issue URL validated as a trusted EqnTide link.
+pub(crate) fn build_github_issue_url(version: &str, os: &str, arch: &str) -> String {
+    let safe_version = truncate_chars(version.trim(), 64);
+    let safe_os = truncate_chars(os.trim(), 32);
+    let safe_arch = truncate_chars(arch.trim(), 32);
+    let title = format!("Bug report (EqnTide {safe_version})");
+    let body = format!(
+        "**Environment**\n\
+         - EqnTide version: {safe_version}\n\
+         - OS / Arch: {safe_os} ({safe_arch})\n\n\
+         **Steps to reproduce**\n\
+         1. \n\
+         2. \n\n\
+         **Expected vs actual behavior**\n\n\n\
+         **Error report bundle**\n\
+         If EqnTide saved a bundle in About -> Error Reports, please zip and attach the relevant folder."
+    );
+    let url = format!(
+        "{GITHUB_NEW_ISSUE_URL}?title={}&body={}",
+        percent_encode_query_component(&title),
+        percent_encode_query_component(&body),
+    );
+    debug_assert!(is_trusted_release_url(&url));
+    debug_assert!(url.len() < MAX_GITHUB_ISSUE_URL_LEN);
+    url
 }
 
 /// Fetches release JSON from `api_url` and evaluates whether a newer stable update exists.
@@ -173,6 +202,26 @@ fn select_windows_setup_url(payload: &serde_json::Value) -> Option<String> {
             None
         }
     })
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> &str {
+    match text.char_indices().nth(max_chars) {
+        Some((idx, _)) => &text[..idx],
+        None => text,
+    }
+}
+
+fn percent_encode_query_component(text: &str) -> String {
+    use std::fmt::Write;
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
 }
 
 #[cfg(test)]
@@ -360,5 +409,31 @@ mod tests {
         assert!(missing_err.contains("No published stable release"));
 
         server.join().unwrap();
+    }
+
+    #[test]
+    fn github_issue_url_is_trusted_percent_encoded_and_bounded() {
+        let url = build_github_issue_url("1.5.0-beta.1", "windows", "x86_64");
+        assert!(url.starts_with("https://github.com/vananh2801/eqntide/issues/new?title="));
+        assert!(is_trusted_release_url(&url));
+        assert!(
+            url.len() < MAX_GITHUB_ISSUE_URL_LEN,
+            "url len={}",
+            url.len()
+        );
+        assert!(!url.chars().any(char::is_whitespace));
+        assert!(url.contains("1.5.0-beta.1"));
+        assert!(url.contains("windows"));
+        assert!(url.contains("x86_64"));
+        assert!(url.contains("Error%20Reports"));
+
+        // Special query characters in inputs must be percent-encoded cleanly.
+        let special = build_github_issue_url("1.5.0 & #?%", "linux / test", "aarch64");
+        assert!(is_trusted_release_url(&special));
+        assert!(special.len() < MAX_GITHUB_ISSUE_URL_LEN);
+        assert!(special.contains("%26"));
+        assert!(special.contains("%23"));
+        assert!(special.contains("%3F"));
+        assert!(special.contains("%25"));
     }
 }

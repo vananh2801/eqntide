@@ -2,7 +2,7 @@
 
 use super::App;
 use crate::{
-    batch, runtime,
+    batch, runtime, settings,
     theme::{self, ThemeTokens},
     ui::{self, icons::UI_ICON_SIZE},
     Event,
@@ -150,6 +150,7 @@ impl App {
                     self.batch_run_target = target.into();
                     self.batch_run_overwrite = self.batch_overwrite;
                     self.batch_run_timestamp = timestamp.clone();
+                    self.batch_error_report_path = None;
                     self.stop.store(false, Ordering::Relaxed);
                     for (idx, _) in &selected_items {
                         if let Some(log) = self.batch_logs.get_mut(*idx) {
@@ -159,7 +160,13 @@ impl App {
                             row_state.last_output = None;
                         }
                     }
-                    batch::run_items(
+                    let error_report_dir = self
+                        .persisted
+                        .error_report_dir
+                        .as_deref()
+                        .and_then(settings::sanitize_error_report_dir)
+                        .map(PathBuf::from);
+                    batch::run_items_with_error_report_dir(
                         selected_items,
                         target.into(),
                         self.font_pt,
@@ -167,6 +174,7 @@ impl App {
                         timestamp,
                         Arc::clone(&self.stop),
                         self.tx.clone(),
+                        error_report_dir,
                     );
                 }
                 if ui
@@ -360,6 +368,7 @@ impl App {
         });
     }
 
+    /// Paint divider lines and folder-tree guide connectors behind a batch queue row.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn paint_batch_row_chrome(
         ui: &egui::Ui,
@@ -628,6 +637,7 @@ impl App {
         );
     }
 
+    /// Resize per-row selection state and log vectors to match `self.files`.
     pub(super) fn sync_batch_row_state(&mut self) {
         let len = self.files.len();
         if self.batch_rows.len() < len {
@@ -643,6 +653,7 @@ impl App {
         }
     }
 
+    /// Return the number of queued `.docx` items currently selected for batch conversion.
     pub(super) fn selected_batch_count(&self) -> usize {
         self.batch_rows
             .iter()
@@ -651,6 +662,7 @@ impl App {
             .count()
     }
 
+    /// Append a unique batch item to the queue, returning `false` if the input path was already queued.
     pub(super) fn push_batch_item(&mut self, item: batch::BatchItem) -> bool {
         if let Some(idx) = self
             .files
@@ -668,6 +680,7 @@ impl App {
         true
     }
 
+    /// Expand dropped or picked `.docx` file and directory paths into the batch queue.
     pub(super) fn add_files(&mut self, paths: Vec<PathBuf>) {
         if self.batch_running {
             return;

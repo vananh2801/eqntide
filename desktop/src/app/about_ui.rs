@@ -1,11 +1,13 @@
-//! Desktop About view and on-demand update controls.
+//! Desktop About view, on-demand update controls, error report folder settings, and GitHub issue reporting.
 
 use super::App;
 use crate::{
+    runtime,
     theme::{self, ThemeTokens},
     ui::{self, icons::UI_ICON_SIZE},
     update::{self, UpdateState},
     version::app_version,
+    Event,
 };
 use eframe::egui::{self, Vec2};
 
@@ -79,12 +81,12 @@ impl App {
                             ui.label(desc);
                         });
                     });
-                    ui.add_space(theme::SPACE_XL);
+                    ui.add_space(theme::SPACE_XS);
                     ui::widgets::section_separator(ui, tokens);
-                    ui.add_space(theme::SPACE_MD);
+                    ui.add_space(theme::SPACE_XS);
                     egui::Grid::new("about-info")
                         .num_columns(2)
-                        .spacing([theme::SPACE_XL, theme::SPACE_MD])
+                        .spacing([theme::SPACE_XL, theme::SPACE_XS])
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.add(author_icon);
@@ -107,10 +109,18 @@ impl App {
                             ui.hyperlink(env!("CARGO_PKG_REPOSITORY"));
                             ui.end_row();
                         });
-                    ui.add_space(theme::SPACE_XL);
+                    ui.add_space(theme::SPACE_XS);
                     ui::widgets::section_separator(ui, tokens);
-                    ui.add_space(theme::SPACE_MD);
+                    ui.add_space(theme::SPACE_XS);
                     self.draw_about_updates(ui, tokens);
+                    ui.add_space(theme::SPACE_XS);
+                    ui::widgets::section_separator(ui, tokens);
+                    ui.add_space(theme::SPACE_XS);
+                    self.draw_about_error_reports(ui, tokens);
+                    ui.add_space(theme::SPACE_XS);
+                    ui::widgets::section_separator(ui, tokens);
+                    ui.add_space(theme::SPACE_XS);
+                    self.draw_about_support(ui, tokens);
                 });
             },
         );
@@ -195,6 +205,91 @@ impl App {
                             .open_url(egui::OpenUrl::new_tab(update::GITHUB_RELEASES_PAGE_URL));
                     }
                 });
+            }
+        }
+    }
+
+    fn draw_about_error_reports(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
+        let has_custom = self.persisted.error_report_dir.is_some();
+        let active_dir = self.persisted.resolved_error_report_dir();
+        let path_text = match &active_dir {
+            Some(dir_path) if has_custom => dir_path.display().to_string(),
+            Some(dir_path) => format!("{} (default)", dir_path.display()),
+            None => "Unavailable (default)".to_owned(),
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Error Reports:");
+            ui.label(egui::RichText::new(path_text).color(tokens.text_muted));
+        });
+        ui.add_space(theme::SPACE_XS);
+        ui.horizontal_wrapped(|ui| {
+            if ui::widgets::icon_standard_button(
+                ui,
+                &mut self.ui_icons,
+                tokens,
+                "folder-open",
+                "Choose folder…",
+            )
+            .clicked()
+            {
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                        let _ = tx.send(Event::ErrorReportDir(folder));
+                    }
+                });
+            }
+            if ui
+                .add_enabled(
+                    active_dir.is_some(),
+                    egui::Button::new("Open folder").min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
+                )
+                .clicked()
+            {
+                if let Some(dir_path) = active_dir.as_deref() {
+                    if let Err(err) = std::fs::create_dir_all(dir_path)
+                        .map_err(|err| err.to_string())
+                        .and_then(|()| runtime::open_folder(dir_path))
+                    {
+                        self.status = format!("Could not open error reports folder: {err}");
+                    }
+                }
+            }
+            if ui
+                .add_enabled(
+                    has_custom,
+                    egui::Button::new("Reset default")
+                        .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
+                )
+                .clicked()
+            {
+                self.persisted.error_report_dir = None;
+                self.settings_dirty = true;
+                self.sync_error_report_dir();
+                self.flush_settings();
+            }
+        });
+    }
+
+    fn draw_about_support(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
+        ui.strong("Support");
+        ui.add_space(theme::SPACE_XS);
+        if ui::widgets::icon_standard_button(
+            ui,
+            &mut self.ui_icons,
+            tokens,
+            "brand-github",
+            "Report an Issue on GitHub",
+        )
+        .clicked()
+        {
+            let issue_url = update::build_github_issue_url(
+                app_version(),
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+            );
+            if update::is_trusted_release_url(&issue_url) {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(issue_url));
             }
         }
     }

@@ -170,6 +170,9 @@ pub(crate) struct Settings {
     pub(crate) palette_shortcuts: BTreeMap<String, Option<String>>,
     pub(crate) batch_target: usize,
     pub(crate) batch_overwrite: bool,
+    /// Optional custom directory where exported error report bundles are saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) error_report_dir: Option<String>,
 }
 
 impl Default for Settings {
@@ -192,6 +195,7 @@ impl Default for Settings {
             palette_shortcuts: BTreeMap::new(),
             batch_target: 0,
             batch_overwrite: false,
+            error_report_dir: None,
         }
     }
 }
@@ -220,6 +224,7 @@ impl<'de> Deserialize<'de> for Settings {
             palette_shortcuts: BTreeMap<String, Option<String>>,
             batch_target: usize,
             batch_overwrite: bool,
+            error_report_dir: Option<String>,
         }
 
         impl Default for RawSettings {
@@ -243,6 +248,7 @@ impl<'de> Deserialize<'de> for Settings {
                     palette_shortcuts: defaults.palette_shortcuts,
                     batch_target: defaults.batch_target,
                     batch_overwrite: defaults.batch_overwrite,
+                    error_report_dir: defaults.error_report_dir,
                 }
             }
         }
@@ -252,6 +258,10 @@ impl<'de> Deserialize<'de> for Settings {
             .background_image
             .as_deref()
             .and_then(sanitize_background_filename);
+        let sanitized_error_report_dir = raw
+            .error_report_dir
+            .as_deref()
+            .and_then(sanitize_error_report_dir);
         let background_mode = match raw.background_mode {
             Some(mode) => mode,
             None => {
@@ -281,6 +291,7 @@ impl<'de> Deserialize<'de> for Settings {
             palette_shortcuts: raw.palette_shortcuts,
             batch_target: raw.batch_target,
             batch_overwrite: raw.batch_overwrite,
+            error_report_dir: sanitized_error_report_dir,
         })
     }
 }
@@ -290,6 +301,21 @@ impl Settings {
     pub(crate) fn default_path() -> Option<PathBuf> {
         ProjectDirs::from("com", "eqntide", "EqnTide")
             .map(|dirs| dirs.config_dir().join("settings.json"))
+    }
+
+    /// Locate the platform-standard default error report folder (`<data_local_dir>/error-reports`).
+    pub(crate) fn default_error_report_dir() -> Option<PathBuf> {
+        ProjectDirs::from("com", "eqntide", "EqnTide")
+            .map(|dirs| dirs.data_local_dir().join("error-reports"))
+    }
+
+    /// Resolve the active error report directory from `error_report_dir` or the platform default.
+    pub(crate) fn resolved_error_report_dir(&self) -> Option<PathBuf> {
+        self.error_report_dir
+            .as_deref()
+            .and_then(sanitize_error_report_dir)
+            .map(PathBuf::from)
+            .or_else(Self::default_error_report_dir)
     }
 
     /// Clamp fields to valid ranges and normalize fallbacks by value.
@@ -379,6 +405,11 @@ impl Settings {
         } else {
             DEFAULT_CANVAS_OPACITY
         };
+
+        self.error_report_dir = self
+            .error_report_dir
+            .as_deref()
+            .and_then(sanitize_error_report_dir);
     }
 
     /// Return the deduplicated list of canonical palette snippets from `recent_palette`.
@@ -426,6 +457,15 @@ impl Settings {
         temp.persist(path).map_err(|err| err.error)?;
         Ok(())
     }
+}
+
+/// Accept only non-empty, null-byte-free, absolute directory paths for error reports.
+pub(crate) fn sanitize_error_report_dir(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || !Path::new(trimmed).is_absolute() {
+        return None;
+    }
+    Some(trimmed.to_owned())
 }
 
 /// Accept only single-component filenames without directory separators or traversal.
@@ -788,6 +828,7 @@ mod tests {
             palette_shortcuts,
             batch_target: 99,
             batch_overwrite: true,
+            error_report_dir: Some("  relative/error-reports  ".into()),
         }
         .sanitized();
 
@@ -816,6 +857,7 @@ mod tests {
         );
         assert_eq!(raw.batch_target, 0);
         assert!(raw.batch_overwrite);
+        assert_eq!(raw.error_report_dir, None);
 
         let non_finite = Settings {
             zoom: f32::NAN,
@@ -962,6 +1004,12 @@ mod tests {
             ]),
             batch_target: 2,
             batch_overwrite: true,
+            error_report_dir: Some(
+                dir.path()
+                    .join("custom-reports")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
         };
         original.save_to_path(&path).unwrap();
 
@@ -1122,5 +1170,59 @@ mod tests {
         // Clearing removes the managed file.
         remove_managed_background_file(&settings_path, &second.filename);
         assert!(!second_path.exists());
+    }
+
+    #[test]
+    fn error_report_dir_round_trip_and_invalid_path_sanitization() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings_path = dir.path().join("settings.json");
+        let custom_dir = dir.path().join("my-error-reports");
+
+        // 1. Default omits error_report_dir when serialized and resolves to platform default.
+        let default_settings = Settings::default();
+        assert_eq!(default_settings.error_report_dir, None);
+        assert_eq!(
+            default_settings.resolved_error_report_dir(),
+            Settings::default_error_report_dir()
+        );
+        let default_json = serde_json::to_string(&default_settings).unwrap();
+        assert!(!default_json.contains("error_report_dir"));
+
+        // 2. Valid absolute path persists atomically and restores across restarts.
+        let saved = Settings {
+            error_report_dir: Some(format!("  {}  ", custom_dir.display())),
+            ..Settings::default()
+        }
+        .sanitized();
+        assert_eq!(
+            saved.error_report_dir.as_deref(),
+            Some(custom_dir.to_string_lossy().as_ref())
+        );
+        assert_eq!(saved.resolved_error_report_dir(), Some(custom_dir.clone()));
+        saved.save_to_path(&settings_path).unwrap();
+
+        let reloaded = Settings::load_from_path(&settings_path);
+        assert_eq!(reloaded.error_report_dir, saved.error_report_dir);
+        assert_eq!(reloaded.resolved_error_report_dir(), Some(custom_dir));
+
+        // 3. Blank, relative, or null-byte stored paths normalize safely to None.
+        let with_null = format!("{}/bad\\u0000dir", dir.path().display());
+        for raw_json in [
+            r#"{"error_report_dir": ""}"#.to_owned(),
+            r#"{"error_report_dir": "   \t  "}"#.to_owned(),
+            r#"{"error_report_dir": "relative/error-reports"}"#.to_owned(),
+            format!(r#"{{"error_report_dir": "{with_null}"}}"#),
+        ] {
+            std::fs::write(&settings_path, &raw_json).unwrap();
+            let loaded = Settings::load_from_path(&settings_path);
+            assert_eq!(
+                loaded.error_report_dir, None,
+                "expected None for {raw_json}"
+            );
+            assert_eq!(
+                loaded.resolved_error_report_dir(),
+                Settings::default_error_report_dir()
+            );
+        }
     }
 }

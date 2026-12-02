@@ -1,6 +1,8 @@
 //! Background event draining, debounced LaTeX parsing, and async raster render sync.
 
-use super::{App, GpuProfile, Intent, CANVAS_FONT_PT, PLACEHOLDER_ATTR};
+use super::{
+    session::format_status_with_report, App, GpuProfile, Intent, CANVAS_FONT_PT, PLACEHOLDER_ATTR,
+};
 use crate::{
     batch, commands,
     update::{self, UpdateCheckOutcome, UpdateState},
@@ -40,6 +42,7 @@ impl App {
                         }
                         .into();
                         self.bridge = handle;
+                        self.sync_error_report_dir();
                         self.bridge_ready = true;
                         self.sync_bridge_target();
                         let args = std::mem::take(&mut self.startup);
@@ -90,7 +93,20 @@ impl App {
                                 self.rendered = Some(rendered);
                             }
                             Err(err) => {
-                                self.status = format!("Render error: {err}");
+                                let xml = self.editor.math().to_xml();
+                                let saved = self.record_editor_error(
+                                    "render",
+                                    &err,
+                                    None,
+                                    None,
+                                    None,
+                                    Some("mathml"),
+                                    Some(&xml),
+                                );
+                                self.status = format_status_with_report(
+                                    format!("Render error: {err}"),
+                                    saved.as_deref(),
+                                );
                                 self.texture = None;
                                 self.rendered = None;
                             }
@@ -114,10 +130,13 @@ impl App {
                                 );
                                 continue;
                             }
-                            if self.load_math(
+                            let session_op = value["operation"].as_str();
+                            let source_app = value["source_app"].as_str();
+                            if self.load_math_with_session(
                                 value["mathml"].as_str().unwrap_or(""),
                                 value["latex"].as_str(),
                                 value["font_pt"].as_f64().map(|font| font as f32),
+                                Some((&id, session_op, source_app)),
                             ) {
                                 if let Some(mode) = value["target_mode"]
                                     .as_str()
@@ -126,21 +145,22 @@ impl App {
                                     self.target = mode.into();
                                     self.saved_mode = self.target.clone();
                                 }
-                                self.session_omml_disabled_reason =
-                                    match value["source_app"].as_str() {
-                                        Some("wps_slides") => {
-                                            Some("OMML insertion is not supported in WPS Slides.")
-                                        }
-                                        Some("powerpoint") => {
-                                            Some("OMML insertion is not supported in PowerPoint.")
-                                        }
-                                        _ => None,
-                                    };
+                                self.session_omml_disabled_reason = match source_app {
+                                    Some("wps_slides") => {
+                                        Some("OMML insertion is not supported in WPS Slides.")
+                                    }
+                                    Some("powerpoint") => {
+                                        Some("OMML insertion is not supported in PowerPoint.")
+                                    }
+                                    _ => None,
+                                };
                                 if self.session_omml_disabled_reason.is_some() {
                                     self.target = "mathtype".into();
                                     self.saved_mode = self.target.clone();
                                 }
                                 self.session = Some(id);
+                                self.session_operation = session_op.map(str::to_owned);
+                                self.session_source_app = source_app.map(str::to_owned);
                                 if !self.queue.is_empty() && self.pending.is_none() {
                                     self.pending = Some(Intent::Next);
                                 }
@@ -148,7 +168,19 @@ impl App {
                             }
                         }
                         Err(err) => {
-                            self.status = format!("Session {id} unavailable: {err}");
+                            let saved = self.record_editor_error(
+                                "session_fetch",
+                                &err,
+                                Some(&id),
+                                None,
+                                None,
+                                None,
+                                None,
+                            );
+                            self.status = format_status_with_report(
+                                format!("Session {id} unavailable: {err}"),
+                                saved.as_deref(),
+                            );
                         }
                     }
                 }
@@ -164,6 +196,8 @@ impl App {
                             self.saved_mode = self.target.clone();
                             self.draft_dirty = false;
                             let had_session = self.session.take().is_some();
+                            self.session_operation = None;
+                            self.session_source_app = None;
                             if matches!(self.pending, Some(Intent::Close)) {
                                 self.begin_close(ctx);
                             } else if !self.queue.is_empty() {
@@ -176,7 +210,17 @@ impl App {
                             }
                         }
                         Err(err) => {
-                            self.status = err;
+                            let xml = self.editor.math().to_xml();
+                            let saved = self.record_editor_error(
+                                "session_finish",
+                                &err,
+                                None,
+                                None,
+                                None,
+                                Some("mathml"),
+                                Some(&xml),
+                            );
+                            self.status = format_status_with_report(err, saved.as_deref());
                             self.pending = None;
                         }
                     }
@@ -237,6 +281,9 @@ impl App {
                         *row = log;
                     }
                 }
+                Event::BatchReportSaved(path) => {
+                    self.batch_error_report_path = Some(path);
+                }
                 Event::BatchDone => {
                     self.batch_running = false;
                     for row in &mut self.batch_logs {
@@ -244,12 +291,15 @@ impl App {
                             *row = "Stopped".into();
                         }
                     }
-                    self.status = if self.stop.load(Ordering::Relaxed) {
+                    let base_status = if self.stop.load(Ordering::Relaxed) {
                         "Batch stopped."
                     } else {
                         "Batch finished."
-                    }
-                    .into();
+                    };
+                    self.status = format_status_with_report(
+                        base_status,
+                        self.batch_error_report_path.as_deref(),
+                    );
                 }
                 Event::UpdateCheck(seq, result) => {
                     if seq == self.update_check_seq {
@@ -261,6 +311,14 @@ impl App {
                             Err(err) => UpdateState::Error(err),
                         };
                     }
+                }
+                Event::ErrorReportDir(path) => {
+                    self.persisted.error_report_dir = path
+                        .to_str()
+                        .and_then(crate::settings::sanitize_error_report_dir);
+                    self.settings_dirty = true;
+                    self.sync_error_report_dir();
+                    self.flush_settings();
                 }
             }
         }

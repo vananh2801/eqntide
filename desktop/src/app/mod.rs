@@ -12,7 +12,7 @@
 //!  EventSender<Event> ──► Receiver<Event> (tx / rx)
 //!        │                     ▲
 //!        ▼                     │ Launch, Window, Bridge, Render, Latex,
-//!  App::draw_ui(ui)            │ Session, Finished, Paths, Background*, Batch*, UpdateCheck
+//!  App::draw_ui(ui)            │ Session, Finished, Paths, ErrorReportDir, Background*, Batch*, UpdateCheck
 //!    ├── process_events() ─────┘
 //!    ├── take_save_shortcut() / close guard
 //!    ├── sync_render() ──────► eqntide::render::render_interactive_alpha_scaled
@@ -20,7 +20,7 @@
 //!    │                           ├── draw_editor()       (palette + canvas + latex + keyboard)
 //!    │                           ├── draw_batch_tab()    (folder tree / batch worker progress)
 //!    │                           ├── draw_settings_tab() (theme, background, startup focus, shortcuts)
-//!    │                           └── draw_about_tab()    (version, links, manual update check)
+//!    │                           └── draw_about_tab()    (version, updates, error reports dir, issue link)
 //!    ├── draw_dialogs() / draw_matrix_dialog()
 //!    ├── request_latex_parse() ──► debounced background parse -> Event::Latex
 //!    └── drain_before_close() / flush_settings()
@@ -158,6 +158,10 @@ pub struct App {
     pub(super) bridge_status: String,
     /// Active Office editing session ID, if opened from Word/PowerPoint.
     pub(super) session: Option<String>,
+    /// Operation slug (`"insert"` or `"edit"`) for the active Office session.
+    pub(super) session_operation: Option<String>,
+    /// Office host application (`"word"`, `"powerpoint"`, `"wps_writer"`, etc.) for the active session.
+    pub(super) session_source_app: Option<String>,
     /// Session ID currently being fetched in the background.
     pub(super) loading_session: Option<String>,
     /// Pending window/session requests waiting behind an active or dirty equation.
@@ -296,6 +300,10 @@ pub struct App {
     pub(super) batch_running: bool,
     /// Cooperative cancellation flag shared with the batch worker.
     pub(super) stop: Arc<AtomicBool>,
+    /// Saved error report bundle directory from the latest batch conversion run, if any.
+    pub(super) batch_error_report_path: Option<PathBuf>,
+    /// Correlated error report recorder for standalone and external-bridge editor failures.
+    pub(super) error_recorder: eqntide::diagnostics::ErrorReportRecorder,
 
     // ── Persisted Settings, Appearance & Focus ───────────────────────────────
     /// Resolved on-disk path to `settings.json` (None in isolated unit tests).
@@ -449,6 +457,8 @@ impl App {
             latex_error: None,
             command_error: None,
             session: None,
+            session_operation: None,
+            session_source_app: None,
             loading_session: None,
             queue: VecDeque::new(),
             startup: args,
@@ -497,6 +507,8 @@ impl App {
             batch_run_timestamp: String::new(),
             batch_running: false,
             stop: Arc::new(AtomicBool::new(false)),
+            batch_error_report_path: None,
+            error_recorder: eqntide::diagnostics::ErrorReportRecorder::new(),
             warning_cache: None,
             keyboard_handled: false,
             settings_path: None,

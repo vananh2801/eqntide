@@ -85,8 +85,10 @@ pub enum Event {
         usize,
         Result<eqntide::bridge::ConvertDocumentResponse, String>,
     ),
+    BatchReportSaved(std::path::PathBuf),
     BatchDone,
     UpdateCheck(u64, Result<update::UpdateCheckOutcome, String>),
+    ErrorReportDir(std::path::PathBuf),
 }
 
 /// Returns the per-user log file path inside the EqnTide data directory, creating it if needed.
