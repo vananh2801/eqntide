@@ -48,14 +48,16 @@ impl Editor {
         Ok(Self::new(math))
     }
 
-    /// Creates a new editor initialized with `math` and places the caret at the root start.
+    /// Creates a new editor initialized with `math` and places the caret at the first canonical stop.
     pub fn new(math: &MathNode) -> Self {
         let mut next_id = 1;
         let root = import_math_node(math, &mut next_id);
-        let caret = Caret {
+        let fallback = Caret {
             node: root.id,
             offset: 0,
         };
+        let (stops, _) = root.canonical_stops();
+        let caret = stops.first().copied().unwrap_or(fallback);
         Self {
             state: Snapshot {
                 root,
@@ -282,10 +284,11 @@ impl Editor {
     pub fn replace(&mut self, math: &MathNode) {
         self.transact(|editor| {
             editor.state.root = import_math_node(math, &mut editor.next_id);
-            editor.state.caret = Caret {
+            let raw_end = Caret {
                 node: editor.root().id,
                 offset: editor.root().children.len(),
             };
+            editor.state.caret = editor.canonicalize_caret(raw_end).unwrap_or(raw_end);
             editor.state.anchor = None;
         });
     }

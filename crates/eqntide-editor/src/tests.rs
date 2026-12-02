@@ -1279,4 +1279,526 @@ mod regression_tests {
             }
         );
     }
+
+    #[test]
+    fn decorative_and_invisible_operators_are_skipped_while_ordinary_operators_remain_navigable() {
+        let make_mo = |text: &str, attrs: &[(&str, &str)]| {
+            let mut math_node = MathNode::leaf("mo", text);
+            for &(key, value) in attrs {
+                math_node.set_attr(key, value);
+            }
+            let editor = Editor::new(&MathNode::with_children("math", vec![math_node]));
+            editor.root().children[0].clone()
+        };
+
+        // Fence delimiter refinement: stretchy/form fence delimiters vs non-fence operators.
+        assert!(make_mo("(", &[("stretchy", "true"), ("form", "prefix")]).is_fence_delimiter());
+        assert!(make_mo(")", &[("stretchy", "true"), ("form", "postfix")]).is_fence_delimiter());
+        assert!(make_mo("", &[("stretchy", "true"), ("form", "postfix")]).is_fence_delimiter());
+        assert!(make_mo("|", &[("stretchy", "true")]).is_fence_delimiter());
+        assert!(make_mo("|", &[("form", "infix")]).is_fence_delimiter());
+        assert!(make_mo("\u{2329}", &[("stretchy", "true")]).is_fence_delimiter());
+        assert!(!make_mo("(", &[("stretchy", "false"), ("form", "prefix")]).is_fence_delimiter());
+        assert!(!make_mo("-", &[("form", "prefix")]).is_fence_delimiter());
+        assert!(!make_mo("+", &[("form", "infix")]).is_fence_delimiter());
+        assert!(!make_mo("\u{2192}", &[("stretchy", "true")]).is_fence_delimiter());
+        assert!(!make_mo("∫", &[("stretchy", "true")]).is_fence_delimiter());
+        assert!(!make_mo("\u{2061}", &[]).is_fence_delimiter());
+        assert!(!make_mo("", &[]).is_fence_delimiter());
+
+        // Decorative and invisible `<mo>` nodes must never appear in canonical stops.
+        let decorative_cases = [
+            (
+                "hat accent",
+                "<math><mover accent=\"true\"><mi>x</mi><mo>^</mo></mover></math>",
+                vec![0, 1],
+            ),
+            (
+                "vec accent",
+                "<math><mover accent=\"true\"><mi>x</mi><mo>\u{20D7}</mo></mover></math>",
+                vec![0, 1],
+            ),
+            (
+                "overline",
+                "<math><mover accent=\"true\"><mrow><mi>A</mi><mi>B</mi></mrow><mo>\u{00AF}</mo></mover></math>",
+                vec![0, 1],
+            ),
+            (
+                "underbrace",
+                "<math><munder><mrow><mi>A</mi><mi>B</mi></mrow><mo>\u{23DF}</mo></munder></math>",
+                vec![0, 1],
+            ),
+            (
+                "underline",
+                "<math><munder><mrow><mi>A</mi><mi>B</mi></mrow><mo>_</mo></munder></math>",
+                vec![0, 1],
+            ),
+            (
+                "labeled right arrow",
+                "<math><mover><mo>\u{2192}</mo><mi>a</mi></mover></math>",
+                vec![0, 0],
+            ),
+            (
+                "labeled bidirectional arrow",
+                "<math><munderover><mo>\u{2190}</mo><mi>b</mi><mi>a</mi></munderover></math>",
+                vec![0, 0],
+            ),
+            (
+                "trailing evaluation bar",
+                "<math><mi>x</mi><msubsup><mo>|</mo><mn>0</mn><mn>1</mn></msubsup></math>",
+                vec![1, 0],
+            ),
+            (
+                "fenced evaluation bar",
+                "<math><msubsup><mrow><mo form=\"prefix\" stretchy=\"true\"></mo><mi>x</mi><mo form=\"postfix\" stretchy=\"true\">|</mo></mrow><mn>0</mn><mn>1</mn></msubsup></math>",
+                vec![0, 0, 2],
+            ),
+            (
+                "OMML invisible function application",
+                "<math><mrow><mi>sin</mi><mo>\u{2061}</mo><mi>x</mi></mrow></math>",
+                vec![0, 1],
+            ),
+            (
+                "empty zero-width mo",
+                "<math><mi>a</mi><mo></mo><mi>b</mi></math>",
+                vec![1],
+            ),
+        ];
+
+        for (label, xml, skipped_path) in decorative_cases {
+            let editor = Editor::new(&MathNode::parse(xml).unwrap());
+            let skipped_id = editor.root().at(&skipped_path).id;
+            let stops = editor.canonical_stops();
+            assert!(
+                !stops.iter().any(|stop| stop.node == skipped_id),
+                "{label}: decorative/invisible <mo> must not appear in canonical stops: {stops:?}"
+            );
+            assert!(
+                !stops.is_empty(),
+                "{label}: expression must still expose editable stops"
+            );
+        }
+
+        // Ordinary operators (`+`, `=`, `\sum`, `\int`, plain `mover`) must remain navigable.
+        let ordinary_cases = [
+            (
+                "infix plus and equals",
+                "<math><mi>x</mi><mo>+</mo><mi>y</mi><mo>=</mo><mi>z</mi></math>",
+                vec![vec![1], vec![3]],
+            ),
+            (
+                "summation operator",
+                "<math><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover></math>",
+                vec![vec![0, 0], vec![0, 1, 1]],
+            ),
+            (
+                "integral operator",
+                "<math><msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup></math>",
+                vec![vec![0, 0]],
+            ),
+            (
+                "plain mover with identifier over-script",
+                "<math><mover><mi>x</mi><mi>a</mi></mover></math>",
+                vec![vec![0, 0], vec![0, 1]],
+            ),
+            (
+                "plain mover with non-accent operator over-script",
+                "<math><mover><mi>x</mi><mo>+</mo></mover></math>",
+                vec![vec![0, 0], vec![0, 1]],
+            ),
+        ];
+
+        for (label, xml, required_paths) in ordinary_cases {
+            let editor = Editor::new(&MathNode::parse(xml).unwrap());
+            let stops = editor.canonical_stops();
+            for required_path in required_paths {
+                let required_id = editor.root().at(&required_path).id;
+                assert!(
+                    stops.iter().any(|stop| stop.node == required_id),
+                    "{label}: ordinary node at {required_path:?} must remain navigable in {stops:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mroot_and_mmultiscripts_traverse_in_visual_left_to_right_order() {
+        // 1. `<mroot>`: degree (`3`) is traversed before radicand (`x`).
+        let mut root_editor = Editor::new(
+            &MathNode::parse("<math><mroot><mi>x</mi><mn>3</mn></mroot></math>").unwrap(),
+        );
+        let math_id = root_editor.root().id;
+        let radicand_id = root_editor.root().children[0].children[0].id;
+        let degree_id = root_editor.root().children[0].children[1].id;
+        let expected_mroot = vec![
+            Caret {
+                node: math_id,
+                offset: 0,
+            },
+            Caret {
+                node: degree_id,
+                offset: 0,
+            },
+            Caret {
+                node: degree_id,
+                offset: 1,
+            },
+            Caret {
+                node: radicand_id,
+                offset: 0,
+            },
+            Caret {
+                node: radicand_id,
+                offset: 1,
+            },
+            Caret {
+                node: math_id,
+                offset: 1,
+            },
+        ];
+        assert_eq!(root_editor.canonical_stops(), expected_mroot);
+
+        root_editor.move_caret(Move::Home, false);
+        let mut forward = vec![root_editor.caret()];
+        for _ in 1..expected_mroot.len() {
+            root_editor.move_caret(Move::Right, false);
+            forward.push(root_editor.caret());
+        }
+        assert_eq!(forward, expected_mroot);
+
+        let mut backward = vec![root_editor.caret()];
+        for _ in 1..expected_mroot.len() {
+            root_editor.move_caret(Move::Left, false);
+            backward.push(root_editor.caret());
+        }
+        backward.reverse();
+        assert_eq!(backward, expected_mroot);
+
+        // Backspace from start of radicand moves to end of degree; Delete reverses it.
+        root_editor.set_caret(
+            Caret {
+                node: radicand_id,
+                offset: 0,
+            },
+            false,
+        );
+        root_editor.delete(true);
+        assert_eq!(
+            root_editor.caret(),
+            Caret {
+                node: degree_id,
+                offset: 1,
+            }
+        );
+        root_editor.delete(false);
+        assert_eq!(
+            root_editor.caret(),
+            Caret {
+                node: radicand_id,
+                offset: 0,
+            }
+        );
+
+        // 2. `<mmultiscripts>`: prescripts before base before postscripts, skipping `<mprescripts/>` and `<none/>`.
+        let mut multi_editor = Editor::new(
+            &MathNode::parse(
+                "<math><mmultiscripts><mi>X</mi><mi>b</mi><mi>a</mi><mprescripts/><mi>d</mi><mi>c</mi></mmultiscripts></math>",
+            )
+            .unwrap(),
+        );
+        let multi_root_id = multi_editor.root().id;
+        let multi = &multi_editor.root().children[0];
+        let base_id = multi.children[0].id;
+        let post_sub_id = multi.children[1].id;
+        let post_sup_id = multi.children[2].id;
+        let mprescripts_id = multi.children[3].id;
+        let pre_sub_id = multi.children[4].id;
+        let pre_sup_id = multi.children[5].id;
+
+        let expected_multi = vec![
+            Caret {
+                node: multi_root_id,
+                offset: 0,
+            },
+            Caret {
+                node: pre_sub_id,
+                offset: 0,
+            },
+            Caret {
+                node: pre_sub_id,
+                offset: 1,
+            },
+            Caret {
+                node: pre_sup_id,
+                offset: 0,
+            },
+            Caret {
+                node: pre_sup_id,
+                offset: 1,
+            },
+            Caret {
+                node: base_id,
+                offset: 0,
+            },
+            Caret {
+                node: base_id,
+                offset: 1,
+            },
+            Caret {
+                node: post_sub_id,
+                offset: 0,
+            },
+            Caret {
+                node: post_sub_id,
+                offset: 1,
+            },
+            Caret {
+                node: post_sup_id,
+                offset: 0,
+            },
+            Caret {
+                node: post_sup_id,
+                offset: 1,
+            },
+            Caret {
+                node: multi_root_id,
+                offset: 1,
+            },
+        ];
+        assert_eq!(multi_editor.canonical_stops(), expected_multi);
+        assert!(!expected_multi
+            .iter()
+            .any(|stop| stop.node == mprescripts_id));
+
+        // Backspace from start of base moves to end of prescript; Delete reverses it.
+        multi_editor.set_caret(
+            Caret {
+                node: base_id,
+                offset: 0,
+            },
+            false,
+        );
+        multi_editor.delete(true);
+        assert_eq!(
+            multi_editor.caret(),
+            Caret {
+                node: pre_sup_id,
+                offset: 1,
+            }
+        );
+        multi_editor.delete(false);
+        assert_eq!(
+            multi_editor.caret(),
+            Caret {
+                node: base_id,
+                offset: 0,
+            }
+        );
+
+        // `<none/>` placeholders inside `<mmultiscripts>` are skipped cleanly.
+        let sparse_multi = Editor::new(
+            &MathNode::parse(
+                "<math><mmultiscripts><mi>X</mi><none/><mi>a</mi><mprescripts/><mi>d</mi><none/></mmultiscripts></math>",
+            )
+            .unwrap(),
+        );
+        let sparse_node = &sparse_multi.root().children[0];
+        let none_post_id = sparse_node.children[1].id;
+        let none_pre_id = sparse_node.children[5].id;
+        let sparse_stops = sparse_multi.canonical_stops();
+        assert!(!sparse_stops
+            .iter()
+            .any(|stop| stop.node == none_post_id || stop.node == none_pre_id));
+        let sparse_nodes: Vec<NodeId> = sparse_stops.iter().map(|stop| stop.node).collect();
+        let pre_pos = sparse_nodes
+            .iter()
+            .position(|&node_id| node_id == sparse_node.children[4].id)
+            .unwrap();
+        let base_pos = sparse_nodes
+            .iter()
+            .position(|&node_id| node_id == sparse_node.children[0].id)
+            .unwrap();
+        let post_pos = sparse_nodes
+            .iter()
+            .position(|&node_id| node_id == sparse_node.children[2].id)
+            .unwrap();
+        assert!(pre_pos < base_pos && base_pos < post_pos);
+    }
+
+    #[test]
+    fn initial_caret_and_canonicalize_helpers_enforce_canonical_stops() {
+        // 1. Empty `<math><mrow/></math>` initializes on the inner `<mrow>` placeholder stop.
+        let empty_wrapped = MathNode::parse("<math><mrow/></math>").unwrap();
+        let mut editor = Editor::new(&empty_wrapped);
+        let math_id = editor.root().id;
+        let mrow_id = editor.root().children[0].id;
+        let expected_placeholder = Caret {
+            node: mrow_id,
+            offset: 0,
+        };
+        assert_eq!(editor.caret(), expected_placeholder);
+        assert!(editor.is_canonical_caret(expected_placeholder));
+        assert!(!editor.is_canonical_caret(Caret {
+            node: math_id,
+            offset: 0,
+        }));
+        assert_eq!(
+            editor.canonicalize_caret(Caret {
+                node: math_id,
+                offset: 0,
+            }),
+            Some(expected_placeholder)
+        );
+        assert_eq!(
+            editor.canonicalize_caret(Caret {
+                node: math_id,
+                offset: 1,
+            }),
+            Some(expected_placeholder)
+        );
+
+        // `set_caret` normalizes empty wrapper row boundaries to the canonical placeholder stop.
+        editor.set_caret(
+            Caret {
+                node: math_id,
+                offset: 0,
+            },
+            false,
+        );
+        assert_eq!(editor.caret(), expected_placeholder);
+
+        // `replace` normalizes the trailing caret on empty wrapped trees too.
+        editor.replace(&empty_wrapped);
+        let replaced_mrow_id = editor.root().children[0].id;
+        assert_eq!(
+            editor.caret(),
+            Caret {
+                node: replaced_mrow_id,
+                offset: 0,
+            }
+        );
+        editor.insert_text("a");
+        assert_eq!(editor.math().children[0].children[0].text, "a");
+
+        // 2. Structural container, decorative operator, and fence delimiter canonicalization.
+        let frac_editor = Editor::new(
+            &MathNode::parse("<math><mfrac><mn>1</mn><mn>2</mn></mfrac></math>").unwrap(),
+        );
+        let frac_id = frac_editor.root().children[0].id;
+        let num_id = frac_editor.root().children[0].children[0].id;
+        let den_id = frac_editor.root().children[0].children[1].id;
+        assert!(!frac_editor.is_canonical_caret(Caret {
+            node: frac_id,
+            offset: 0,
+        }));
+        assert_eq!(
+            frac_editor.canonicalize_caret(Caret {
+                node: frac_id,
+                offset: 0,
+            }),
+            Some(Caret {
+                node: num_id,
+                offset: 0,
+            })
+        );
+        assert_eq!(
+            frac_editor.canonicalize_caret(Caret {
+                node: frac_id,
+                offset: 1,
+            }),
+            Some(Caret {
+                node: den_id,
+                offset: 0,
+            })
+        );
+        assert_eq!(
+            frac_editor.canonicalize_caret(Caret {
+                node: frac_id,
+                offset: 2,
+            }),
+            Some(Caret {
+                node: den_id,
+                offset: 1,
+            })
+        );
+        assert_eq!(
+            frac_editor.canonicalize_caret(Caret {
+                node: frac_id,
+                offset: 3,
+            }),
+            None
+        );
+        assert_eq!(
+            frac_editor.canonicalize_caret(Caret {
+                node: 999_999,
+                offset: 0,
+            }),
+            None
+        );
+
+        let accent_editor = Editor::new(
+            &MathNode::parse("<math><mover accent=\"true\"><mi>x</mi><mo>^</mo></mover></math>")
+                .unwrap(),
+        );
+        let hat_id = accent_editor.root().children[0].children[1].id;
+        let canonical_from_hat = accent_editor
+            .canonicalize_caret(Caret {
+                node: hat_id,
+                offset: 0,
+            })
+            .expect("accent operator should canonicalize to a valid stop");
+        assert!(accent_editor.is_canonical_caret(canonical_from_hat));
+        assert_ne!(canonical_from_hat.node, hat_id);
+
+        let fence_editor = Editor::new(
+            &MathNode::parse(
+                r#"<math><mrow><mo form="prefix" stretchy="true">(</mo><mi>x</mi><mo form="postfix" stretchy="true">)</mo></mrow></math>"#,
+            )
+            .unwrap(),
+        );
+        let fence_root_id = fence_editor.root().id;
+        let open_id = fence_editor.root().children[0].children[0].id;
+        let inner_x_id = fence_editor.root().children[0].children[1].id;
+        let close_id = fence_editor.root().children[0].children[2].id;
+        assert_eq!(
+            fence_editor.canonicalize_caret(Caret {
+                node: open_id,
+                offset: 0,
+            }),
+            Some(Caret {
+                node: fence_root_id,
+                offset: 0,
+            })
+        );
+        assert_eq!(
+            fence_editor.canonicalize_caret(Caret {
+                node: open_id,
+                offset: 1,
+            }),
+            Some(Caret {
+                node: inner_x_id,
+                offset: 0,
+            })
+        );
+        assert_eq!(
+            fence_editor.canonicalize_caret(Caret {
+                node: close_id,
+                offset: 0,
+            }),
+            Some(Caret {
+                node: inner_x_id,
+                offset: 1,
+            })
+        );
+        assert_eq!(
+            fence_editor.canonicalize_caret(Caret {
+                node: close_id,
+                offset: 1,
+            }),
+            Some(Caret {
+                node: fence_root_id,
+                offset: 1,
+            })
+        );
+    }
 }

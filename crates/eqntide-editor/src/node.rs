@@ -41,11 +41,37 @@ impl Node {
 
     /// Returns `true` if this `<mo>` acts as a stretchy or prefix/infix/postfix fence delimiter.
     pub fn is_fence_delimiter(&self) -> bool {
-        self.tag == "mo"
-            && self.attrs.iter().any(|(key, value)| {
-                (key == "stretchy" && value == "true")
-                    || (key == "form" && matches!(value.as_str(), "prefix" | "infix" | "postfix"))
-            })
+        if self.tag != "mo" {
+            return false;
+        }
+        let mut is_stretchy = false;
+        let mut is_non_stretchy = false;
+        let mut has_edge_form = false;
+        let mut has_infix_form = false;
+        for (key, value) in &self.attrs {
+            match (key.as_str(), value.as_str()) {
+                ("stretchy", "true") => is_stretchy = true,
+                ("stretchy", "false") => is_non_stretchy = true,
+                ("form", "prefix" | "postfix") => has_edge_form = true,
+                ("form", "infix") => has_infix_form = true,
+                _ => {}
+            }
+        }
+        if is_non_stretchy {
+            return false;
+        }
+        let trimmed = self.text.trim();
+        if trimmed.is_empty() {
+            return is_stretchy || has_edge_form;
+        }
+        (is_stretchy || has_edge_form || has_infix_form) && is_delimiter_text(trimmed)
+    }
+
+    /// Returns the value of attribute `name` if present.
+    pub(crate) fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs
+            .iter()
+            .find_map(|(key, value)| (key == name).then_some(value.as_str()))
     }
 
     /// Converts this editor subtree back into a [`MathNode`] AST without losing attributes or opaque nodes.
@@ -211,4 +237,18 @@ pub(crate) fn clear_as_tag(node: &mut Node, tag: &str) {
     node.text.clear();
     node.attrs.clear();
     node.children.clear();
+}
+
+/// Returns `true` if `trimmed` is a single recognized fence delimiter character.
+fn is_delimiter_text(trimmed: &str) -> bool {
+    let mut chars = trimmed.chars();
+    match (chars.next(), chars.next()) {
+        (Some(ch), None) => {
+            eqntide::symbols::is_open(ch)
+                || eqntide::symbols::is_close(ch)
+                || eqntide::symbols::is_bar(ch)
+                || matches!(ch, '\u{2329}' | '\u{232A}')
+        }
+        _ => false,
+    }
 }
