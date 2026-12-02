@@ -162,10 +162,18 @@ for (const suffix of [', after equation.\r', '\rNext paragraph.\r', ' , keep whi
 }
 // MathType must import the OLE+EMF package even if an emf_path is supplied.
 for (const editing of [false, true]) {
-for (const font of [12, 30]) {
-for (const depth of [0, 4.24, 9.75]) {
+for (const font of [12, 24, 30, 48, 72]) {
+for (const [depth, position] of [[0, -0], [0.24, -0], [0.25, -0.5], [0.26, -0.5],
+  [2.74, -2.5], [2.75, -3], [4.24, -4], [4.25, -4.5], [9.75, -10], [10.25, -10.5]]) {
+for (const withPackagePosition of [false, true]) {
   const c = controller();
   const shapeFont = {};
+  let positionWrites = 0;
+  let hostPosition = position;
+  if (withPackagePosition) Object.defineProperty(shapeFont, 'Position', {
+    get() { return hostPosition; },
+    set(value) { positionWrites++; hostPosition = Math.trunc(value); }
+  });
   let text = 'abc' + (editing ? '#' : '') + ',suffix';
   let imported = null;
   const pic = { Range: { Start: 3, End: 4, Font: shapeFont } };
@@ -181,13 +189,18 @@ for (const depth of [0, 4.24, 9.75]) {
     };
   } };
   const target = doc.Range(3, editing ? 4 : 3);
-  const packageXml = '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/><pkg:binaryData>OLE+EMF</pkg:binaryData></pkg:package>';
+  const equationXml = '<o:OLEObject ProgID="Equation.DSMT4"/>';
+  const packageXml = '<pkg:package>' + (withPackagePosition
+    ? '<w:r><w:rPr><w:position w:val="' + (position * 2) + '"/></w:rPr><w:object>' + equationXml + '</w:object></w:r>'
+    : equationXml) + '<pkg:binaryData>OLE+EMF</pkg:binaryData></pkg:package>';
   const result = c.insertMathTypeAtDocRange(doc, target,
     { result: packageXml, emf_path: '/test.emf', depth_pt: depth, font_pt: font }, false);
   assert.equal(result, pic);
   assert.equal(imported, packageXml);
   assert.equal(text, 'abc#,suffix');
-  assert.equal(shapeFont.Position, -Number((depth + font * 0.045).toFixed(1)));
+  assert.equal(shapeFont.Position, position, 'Insert/Edit must match Word at half-point boundaries for every font size');
+  assert.equal(positionWrites, 0, 'An imported XML position must bypass a host API that truncates half-points');
+}
 }
 }
 }
@@ -347,6 +360,20 @@ function taskpaneController(targetValue, scopeValue) {
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../wps-addin/taskpane.js'), 'utf8'), context);
   return { context, elements, windowObj };
+}
+
+for (const context of [controller(), taskpaneController('mathtype', 'document').context]) {
+  const object = '<w:object><o:OLEObject ProgID="Equation.DSMT4"/></w:object>';
+  const reset = '<w:r><w:rPr><w:position w:val="0"/></w:rPr><w:t>text</w:t></w:r>';
+  assert.equal(context.hasMathTypePackagePosition(reset + '<w:r>' + object + '</w:r>'), false,
+    'prose position must not suppress the equation fallback');
+  assert.equal(context.hasMathTypePackagePosition('<w:r><w:rPr><w:sz w:val="26"/></w:rPr>' + object + '</w:r>' + reset), false);
+  for (const position of [0, -39]) {
+    const xml = '<w:r w:rsidR="1234"><w:rPr><w:rFonts w:ascii="Times New Roman"/>' +
+      "<w:position w:val='" + position + "'/><w:sz w:val=\"26\"/></w:rPr>" + object + '</w:r>';
+    assert.equal(context.hasMathTypePackagePosition(xml), true,
+      'explicit zero and half-point positions on the object run must be preserved');
+  }
 }
 
 for (const scope of ['document', 'selection']) {
@@ -600,6 +627,7 @@ for (const atDocEnd of [false, true]) {
         Delete() { text = text.slice(0, this.Start) + text.slice(this.End); },
         InsertXML(xml) {
           assert.match(xml, /<w:sz w:val="144"\s*\/>/, 'imported object must persist 72pt for caret re-entry');
+          assert.match(xml, /<w:position w:val="-8"\s*\/>/, 'retain the shared Word XML position');
           insertedAt = this.Start;
           const payload = ' ' + newOle + '\r';
           text = text.slice(0, this.Start) + payload + text.slice(this.End);
@@ -622,16 +650,24 @@ for (const atDocEnd of [false, true]) {
   assert.equal(c.wps.Application.Selection.Font.Size, 72);
   assert.equal(insertedAt, editStart);
   assert.equal(text, 'Start  ' + newOle + suffix);
-  assert.equal(shapeFont.Position, -Number((4 + 24 * 0.045).toFixed(1)));
+  assert.equal(shapeFont.Position, undefined, 'the existing XML position must not be reassigned through the host API');
   assert.equal(pic.Width, 24);
   assert.equal(pic.Height, 14);
 }
 
 // 3. Taskpane insertUpgradedFlatOpcAtRange also falls back to doc.InlineShapes with +1 offset tolerance.
-{
+for (const fontPt of [12, 72]) {
+for (const [depthPt, position] of [[2, -2], [2.25, -2.5], [2.74, -2.5], [2.75, -3], [10.25, -10.5]]) {
+for (const withPackagePosition of [false, true]) {
   const { context, windowObj } = taskpaneController('mathtype', 'document');
   let text = 'Alpha # omega.\r';
   const shapeFont = {};
+  let positionWrites = 0;
+  let hostPosition = position;
+  if (withPackagePosition) Object.defineProperty(shapeFont, 'Position', {
+    get() { return hostPosition; },
+    set(value) { positionWrites++; hostPosition = Math.trunc(value); }
+  });
   const newPic = { Range: { Start: 7, End: 8, Font: shapeFont } };
   const doc = {
     get Content() { return { End: text.length }; },
@@ -654,17 +690,22 @@ for (const atDocEnd of [false, true]) {
     }
   };
   windowObj.wps = { Application: { ActiveDocument: doc, Selection: {} } };
-  const mathtypeXml = '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/></pkg:package>';
+  const equationXml = '<o:OLEObject ProgID="Equation.DSMT4"/>';
+  const mathtypeXml = '<pkg:package>' + (withPackagePosition
+    ? '<w:r><w:rPr><w:position w:val="' + (position * 2) + '"/></w:rPr><w:object>' + equationXml + '</w:object></w:r>'
+    : equationXml) + '</pkg:package>';
   const ok = context.insertUpgradedFlatOpcAtRange(
     doc,
     doc.Range(6, 7),
-    { result: mathtypeXml, width_pt: 18, height_pt: 11, depth_pt: 2 },
-    'flat_opc_mathtype',
-    12
+    { result: mathtypeXml, width_pt: 18, height_pt: 11, depth_pt: depthPt, font_pt: fontPt },
+    'flat_opc_mathtype'
   );
   assert.equal(ok, true);
   assert.equal(newPic.Width, 18);
-  assert.equal(shapeFont.Position, -Number((2 + 12 * 0.045).toFixed(1)));
+  assert.equal(shapeFont.Position, position, 'Taskpane upgrade must use Word half-point rounding');
+  assert.equal(positionWrites, 0, 'Taskpane must preserve the XML position without host rounding');
+}
+}
 }
 
 // 4. Separate InsertXML success with unexposed InlineShape (logs warning, no fatal alert)
@@ -1475,6 +1516,21 @@ for (const failure of ['unchanged', 'deleted', 'unrestorable', 'noop']) {
   assert.equal(c.formatMathTypePackageForWps(equation, metadata, 12), null);
   assert.equal(c.formatMathTypePackageForWps(xml, { ...metadata, width_pt: 0 }, 12), null);
   assert.equal(c.formatMathTypePackageForWps(xml, metadata, 9999999), null);
+  for (const fontPt of [12, 24, 48, 72]) {
+    for (const [depthPt, positionHalfPoints] of [[0, 0], [0.24, 0], [0.25, -1], [0.26, -1],
+      [2.74, -5], [2.75, -6], [4.24, -8], [4.25, -9], [9.75, -20], [10.25, -21]]) {
+      const formatted = c.formatMathTypePackageForWps(xml, { ...metadata, depth_pt: depthPt }, fontPt);
+      const document = new DOMParser().parseFromString(
+        '<root xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage" xmlns:w="' + nsW +
+        '" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"' +
+        ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' + formatted + '</root>',
+        'application/xml');
+      const position = document.getElementsByTagNameNS(nsW, 'position');
+      assert.equal(position.length, 1);
+      assert.equal(Number(position[0].getAttributeNS(nsW, 'val')), positionHalfPoints,
+        'Direct batch must persist the same half-point position as Word, independent of font size');
+    }
+  }
 }
 
 // 10. Ctrl+A across a multi-page exam containing prose with '=', '-', and equations must convert

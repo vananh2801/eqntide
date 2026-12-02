@@ -586,7 +586,13 @@ function findInsertedOMathByPos(doc, omathRange, insertPos) {
   return null;
 }
 
-function insertUpgradedFlatOpcAtRange(doc, targetRange, convData, targetMode, fallbackFontPt) {
+// Only inspect the object run; a prose reset run is not equation placement.
+function hasMathTypePackagePosition(xml) {
+  var objectRun = /<w:r(?:\s[^>]*)?>\s*<w:rPr(?:\s[^>]*)?>((?:(?!<\/w:rPr>)[\s\S])*)<\/w:rPr>\s*<w:object[ >]/.exec(xml);
+  return !!objectRun && /<w:position\b[^>]*\bw:val=["']-?\d+["']/.test(objectRun[1]);
+}
+
+function insertUpgradedFlatOpcAtRange(doc, targetRange, convData, targetMode) {
   var packageXml = convData && (convData.flat_opc || convData.result);
   if (!doc || !targetRange || !packageXml || typeof targetRange.InsertXML !== "function") {
     return false;
@@ -613,6 +619,7 @@ function insertUpgradedFlatOpcAtRange(doc, targetRange, convData, targetMode, fa
   }
   var suffix = doc.Range(targetRange.End, Math.min(targetRange.End + 32, originalEnd)).Text;
 
+  var usePackagePosition = hasMathTypePackagePosition(packageXml);
   targetRange.InsertXML(packageXml);
 
   var newEnd = getDocEnd(doc);
@@ -657,9 +664,9 @@ function insertUpgradedFlatOpcAtRange(doc, targetRange, convData, targetMode, fa
           pic.Height = convData.height_pt;
         }
 
-        var docFontSize = (typeof fallbackFontPt === "number" && fallbackFontPt > 0) ? fallbackFontPt : 12.0;
         var depthPt = (typeof convData.depth_pt === "number") ? convData.depth_pt : 0;
-        var pos = -Number((depthPt + docFontSize * 0.045).toFixed(1));
+        // Match Word's half-point position without a host-specific offset.
+        var pos = -Math.round(depthPt * 2) / 2;
         var actualStart = (pic.Range && typeof pic.Range.Start === "number") ? pic.Range.Start : insertPos;
         var shapeEnd = (pic.Range && typeof pic.Range.End === "number" && pic.Range.End > actualStart)
           ? pic.Range.End
@@ -679,12 +686,15 @@ function insertUpgradedFlatOpcAtRange(doc, targetRange, convData, targetMode, fa
           try { doc.Range(shapeEnd, shapeEnd + 1).Delete(); } catch (_) { break; }
         }
         var shapeRange = doc.Range(actualStart, shapeEnd);
-        if (shapeRange && shapeRange.Font) {
-          shapeRange.Font.Position = pos;
+        // Preserve the shared Word XML position; the host API can lose half-points.
+        if (!usePackagePosition) {
+          if (shapeRange && shapeRange.Font) {
+            shapeRange.Font.Position = pos;
+          }
+          try {
+            if (pic.Range && pic.Range.Font) pic.Range.Font.Position = pos;
+          } catch (_) {}
         }
-        try {
-          if (pic.Range && pic.Range.Font) pic.Range.Font.Position = pos;
-        } catch (_) {}
 
         try {
           var para = shapeRange.Paragraphs ? shapeRange.Paragraphs.Item(1) : null;
@@ -881,7 +891,7 @@ btnStartUpgrade.addEventListener("click", function () {
             if (!targetItem.convData) return;
             try {
               var targetRange = doc.Range(targetItem.start, targetItem.end);
-              if (insertUpgradedFlatOpcAtRange(doc, targetRange, targetItem.convData, targetMode, targetItem.fontPt)) {
+              if (insertUpgradedFlatOpcAtRange(doc, targetRange, targetItem.convData, targetMode)) {
                 upgradedCount++;
                 statUpgraded.textContent = String(upgradedCount);
               } else {

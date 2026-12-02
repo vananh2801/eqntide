@@ -1407,19 +1407,20 @@ function formatMathTypePackageForWps(xml, data, fontPt) {
   var shape = /<v:shape (id="[^"]+" type="#_x0000_t75") style="width:[^"]+" o:ole="">/;
   if (!run.test(xml) || !object.test(xml) || !shape.test(xml)) return null;
 
-  // WPS Font.Position accepts whole points. OOXML stores the same value in half-points.
-  var drop = Math.trunc(Number((Number(data.depth_pt) + fontPt * 0.045).toFixed(1)));
-  return xml.replace(run, '<w:r><w:rPr><w:position w:val="' + (-2 * drop) + '"/></w:rPr>')
+  // Match Word's make_object_run: store the renderer depth in half-points.
+  var positionHalfPoints = -Math.round(Number(data.depth_pt) * 2);
+  return xml.replace(run, '<w:r><w:rPr><w:position w:val="' + positionHalfPoints + '"/></w:rPr>')
     .replace(object, '<w:object w:dxaOrig="' + width + '" w:dyaOrig="' + height + '">')
     .replace(shape, '<v:shape $1 style="width:' + (width / 20) + 'pt;height:' + (height / 20) +
       'pt" alt="EqnTide equation" o:ole="">');
 }
 
-/**
- * Insert vector EMF picture with embedded MTEF at specified doc range.
- * Applies baseline alignment (Font.Position), sanitizes paragraph mark,
- * and optionally places cursor after shape.
- */
+// Only inspect the object run; a prose reset run is not equation placement.
+function hasMathTypePackagePosition(xml) {
+  var objectRun = /<w:r(?:\s[^>]*)?>\s*<w:rPr(?:\s[^>]*)?>((?:(?!<\/w:rPr>)[\s\S])*)<\/w:rPr>\s*<w:object[ >]/.exec(xml);
+  return !!objectRun && /<w:position\b[^>]*\bw:val=["']-?\d+["']/.test(objectRun[1]);
+}
+
 // Persist host prose formatting on the generated object run, so caret re-entry
 // inherits it from the document instead of reverting to the default style.
 function persistMathTypeContinuation(xml, snapshot) {
@@ -1477,6 +1478,7 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
   var formattedPackage = batch && batch.direct ? formatMathTypePackageForWps(packageXml, waitData, batch.fontPt) : null;
   if (formattedPackage) packageXml = formattedPackage;
   packageXml = persistMathTypeContinuation(packageXml, continuationFont);
+  var usePackagePosition = hasMathTypePackagePosition(packageXml);
   var insertPos = targetRange.Start;
   var targetEnd = trimTrailingBreaks(doc, insertPos, targetRange.End);
   if (targetEnd !== targetRange.End) {
@@ -1592,21 +1594,11 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
 
     // Set baseline position on the inserted shape range
     var shapeRange = doc.Range(actualStart, shapeEnd);
-    if (!formattedPackage) {
-      var docFontSize = batch ? batch.fontPt : 12.0;
-      if (typeof waitData.font_pt === "number" && waitData.font_pt > 0) {
-        docFontSize = waitData.font_pt;
-      } else if (!batch) {
-        try {
-          if (targetRange && targetRange.Font && targetRange.Font.Size > 0) {
-            docFontSize = targetRange.Font.Size;
-          } else if (range && range.Font && range.Font.Size > 0) {
-            docFontSize = range.Font.Size;
-          }
-        } catch (_) {}
-      }
+    // Preserve the shared Word XML position; the host API can lose half-points.
+    if (!usePackagePosition) {
       var depthPt = (typeof waitData.depth_pt === "number") ? waitData.depth_pt : 0;
-      var pos = -Number((depthPt + docFontSize * 0.045).toFixed(1));
+      // Match Word's half-point position without a host-specific offset.
+      var pos = -Math.round(depthPt * 2) / 2;
       var shapeFont = shapeRange && shapeRange.Font;
       if (shapeFont) {
         shapeFont.Position = pos;
