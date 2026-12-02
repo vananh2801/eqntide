@@ -59,8 +59,8 @@ class WordRibbon(unittest.TestCase):
 
     def test_packaged_word_output_policy_uses_dual_mathtype_package(self):
         source = self.modules['EqnTideMacros']
-        self.assertIn('CallBridgeEx(rawLatex, "latex", "flat_opc_mathtype"', source)
-        self.assertIn('CallBridge(cleanLatex, "latex", "flat_opc_mathtype")', source)
+        self.assertIn('CallBridgeEx(rawLatex, "latex", "flat_opc_mathtype", False, errKind, lastHttpErr, EquationFontSize(subRng))', source)
+        self.assertIn('CallBridge(cleanLatex, "latex", "flat_opc_mathtype", EquationFontSize(sel.Range))', source)
         self.assertNotIn('"flat_opc_omml"', source)
         self.assertIn('""target_mode"":""mathtype""', source)
         self.assertIn('CallBridgeEx(CompactFlatOpc(shapeXml), "flat_opc", "latex"', source)
@@ -108,7 +108,8 @@ class WordRibbon(unittest.TestCase):
         self.assertIn('Private Sub InsertFlatOpcInline(', source)
         self.assertEqual(source.count('.InsertXML'), 1)
         self.assertIn('target.InsertXML flatOpc', source)
-        self.assertIn('InsertFlatOpcInline subRng, flatOpc, False', source)
+        self.assertIn('atCaret = (scope.Start = scope.End)', source)
+        self.assertIn('InsertFlatOpcInline subRng, flatOpc, atCaret', source)
         self.assertIn('InsertFlatOpcInline sel.Range.Duplicate, opc, True', source)
         self.assertIn('InsertFlatOpcInline target, flatOpc, True', source)
         self.assertIn('If actualSuffix = suffix Then', source)
