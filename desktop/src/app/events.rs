@@ -388,7 +388,7 @@ impl App {
                 node.attrs.clear();
                 return;
             }
-            if node.children.is_empty() && matches!(node.tag.as_str(), "math" | "mtd") {
+            if node.children.is_empty() && matches!(node.tag.as_str(), "math" | "mtd" | "msqrt") {
                 let mut slot = MathNode::leaf("mi", "□");
                 slot.attrs.push((PLACEHOLDER_ATTR.into(), "true".into()));
                 node.children.push(slot);

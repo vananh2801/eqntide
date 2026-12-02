@@ -10,6 +10,9 @@ use eframe::egui::{self, Pos2, Rect, Stroke, Vec2};
 use eqntide_editor::Caret;
 use std::time::{Duration, Instant};
 
+const CARET_ASCENDER_RATIO: f32 = 0.85;
+const CARET_DESCENDER_RATIO: f32 = 0.20;
+
 impl App {
     /// Renders the central editor workspace: equation canvas and bottom LaTeX source box.
     pub(super) fn draw_editor(&mut self, ui: &mut egui::Ui) {
@@ -402,6 +405,7 @@ impl App {
             return Some(region.clone());
         }
         let mut result: Option<eqntide::render::HitRegion> = None;
+        let mut best_path: Option<&[usize]> = None;
         for region in rendered
             .preview
             .regions
@@ -415,8 +419,18 @@ impl App {
                 out.y = out.y.min(region.y);
                 out.width = right - out.x;
                 out.height = bottom - out.y;
+                if best_path.is_none_or(|best| {
+                    (region.path.len(), region.path.as_slice()) < (best.len(), best)
+                }) {
+                    best_path = Some(&region.path);
+                    out.baseline = region.baseline;
+                }
             } else {
-                result = Some(region.clone());
+                best_path = Some(&region.path);
+                let mut merged = region.clone();
+                merged.path = path.clone();
+                merged.carets.clear();
+                result = Some(merged);
             }
         }
         result
@@ -485,40 +499,51 @@ impl App {
             return CANVAS_FONT_PT;
         };
         let mut node = self.editor.root();
-        let mut em = CANVAS_FONT_PT;
-        let mut display = true;
+        let mut style = CaretMathStyle::Display;
         for &child_idx in &path {
-            let ds = node
-                .attrs
-                .iter()
-                .find(|(attr_name, _)| attr_name == "displaystyle")
-                .map(|(_, attr_val)| attr_val.as_str());
+            let ds = node_attr(node, "displaystyle");
             match node.tag.as_str() {
                 "mstyle" => {
-                    if ds == Some("false") {
-                        display = false;
-                    } else if ds == Some("true") {
-                        display = true;
+                    style = match ds {
+                        Some("false") => CaretMathStyle::Text,
+                        Some("true") => CaretMathStyle::Display,
+                        _ => style,
+                    };
+                    if let Some(level) = node_attr(node, "scriptlevel") {
+                        style = style.apply_scriptlevel(level, ds);
                     }
                 }
                 "mfrac" => {
-                    if ds == Some("false") || !display {
-                        em *= 0.71;
-                    }
-                    display = false;
+                    let frac_style = match ds {
+                        Some("false") => CaretMathStyle::Text,
+                        Some("true") => CaretMathStyle::Display,
+                        _ => style,
+                    };
+                    style = if ds == Some("false") {
+                        frac_style.for_script()
+                    } else {
+                        frac_style.for_fraction()
+                    };
                 }
                 "msub" | "msup" | "msubsup" | "munder" | "mover" | "munderover"
                     if child_idx >= 1 =>
                 {
-                    em *= 0.71;
-                    display = false;
+                    style = style.for_script();
+                }
+                "mmultiscripts" if child_idx >= 1 => {
+                    let is_script_slot = node
+                        .children
+                        .get(child_idx)
+                        .is_some_and(|child| !matches!(child.tag.as_str(), "mprescripts" | "none"));
+                    if is_script_slot {
+                        style = style.for_script();
+                    }
                 }
                 "mroot" if child_idx == 1 => {
-                    em *= 0.71;
-                    display = false;
+                    style = CaretMathStyle::ScriptScript;
                 }
-                "msqrt" => {
-                    display = false;
+                "mtable" if !style.is_script() => {
+                    style = CaretMathStyle::Text;
                 }
                 _ => {}
             }
@@ -527,7 +552,13 @@ impl App {
             };
             node = next;
         }
-        em.max(CANVAS_FONT_PT * 0.45)
+        let constants = eqntide::render::font::fonts().constants();
+        let scale_factor = match style {
+            CaretMathStyle::Display | CaretMathStyle::Text => 1.0,
+            CaretMathStyle::Script => constants.script_percent_scale_down,
+            CaretMathStyle::ScriptScript => constants.script_script_percent_scale_down,
+        };
+        CANVAS_FONT_PT * scale_factor
     }
 
     /// Computes the screen-space caret bar rectangle for the active editor selection/cursor.
@@ -535,48 +566,60 @@ impl App {
         let caret = self.editor.caret();
         let node = self.editor.node(caret.node)?;
         let region = self.hit_region(caret.node)?;
-        let is_placeholder =
-            caret.node != self.editor.root().id && node.text.is_empty() && node.children.is_empty();
+        let is_placeholder = self.is_placeholder_node(caret.node);
         if is_placeholder {
-            let inset_x = (region.width * 0.5).min(2.5 / scale);
-            let inset_y = (2.0 / scale).min(region.height * 0.25);
-            let top = region.y + inset_y;
-            let height = (region.height - 2.0 * inset_y).max(4.0 / scale);
+            let slot_region = self.placeholder_region(caret.node).unwrap_or(region);
+            let inset_x = (slot_region.width * 0.5).min(2.5 / scale);
+            let inset_y = (2.0 / scale).min(slot_region.height * 0.25);
+            let top = slot_region.y + inset_y;
+            let height = (slot_region.height - 2.0 * inset_y).max(4.0 / scale);
             return Some(Rect::from_min_size(
-                origin + Vec2::new((region.x + inset_x) * scale, top * scale),
+                origin + Vec2::new((slot_region.x + inset_x) * scale, top * scale),
                 Vec2::new(1.0, height * scale),
             ));
         }
-        let raw_x = if node.is_token() {
-            if region.carets.len() == node.text.chars().count() + 1 {
-                region.carets[caret.offset.min(region.carets.len() - 1)]
-            } else {
-                region.x
-                    + region.width * caret.offset as f32 / node.text.chars().count().max(1) as f32
-            }
-        } else if let Some(previous_text) = caret
-            .offset
-            .checked_sub(1)
-            .and_then(|index| node.children.get(index))
-            .filter(|child| child.tag == "mtext")
-            .and_then(|child| self.hit_region(child.id))
-        {
-            previous_text.x + previous_text.width
-        } else if let Some(child) = node.children.get(caret.offset) {
-            self.hit_region(child.id)
-                .map_or(region.x, |child_region| child_region.x)
-        } else if let Some(child) = node.children.last() {
-            self.hit_region(child.id)
-                .map_or(region.x + region.width, |child_region| {
-                    child_region.x + child_region.width
-                })
-        } else {
-            region.x
-        };
+        let raw_x = self.resolve_caret_x(caret, node, &region);
         let x = self.selection_caret_x(origin, scale).unwrap_or(raw_x);
         let em_pt = self.caret_font_pt(caret.node);
-        let top = region.baseline - 0.72 * em_pt;
-        let height = (0.72 + 0.22) * em_pt;
+        let default_top = region.baseline - CARET_ASCENDER_RATIO * em_pt;
+        let default_bottom = region.baseline + CARET_DESCENDER_RATIO * em_pt;
+        let (top, height) = if let Some(emb) = self.active_embellishment_base() {
+            let (mut allowed_top, mut allowed_bottom) = self.clamp_vertical_to_embellishment(
+                &emb,
+                region.baseline,
+                scale,
+                default_top,
+                default_bottom,
+            );
+            if allowed_bottom <= allowed_top {
+                allowed_top = default_top;
+                allowed_bottom = default_bottom;
+            }
+            let bottom_pad = if emb.under.is_some() {
+                0.03 * em_pt
+            } else {
+                0.06 * em_pt
+            };
+            let mut fitted_top = (region.y - 0.04 * em_pt).clamp(allowed_top, allowed_bottom);
+            let mut fitted_bottom =
+                (region.y + region.height + bottom_pad).clamp(allowed_top, allowed_bottom);
+            let min_height = (0.35 * em_pt).min((allowed_bottom - allowed_top).max(0.0));
+            if fitted_bottom - fitted_top < min_height {
+                let center = (fitted_top + fitted_bottom) * 0.5;
+                fitted_top = (center - min_height * 0.5)
+                    .clamp(allowed_top, (allowed_bottom - min_height).max(allowed_top));
+                fitted_bottom = (fitted_top + min_height).min(allowed_bottom);
+            }
+            (fitted_top, fitted_bottom - fitted_top)
+        } else if let Some((emb_top, emb_bottom)) =
+            self.adjacent_embellishment_vertical_bounds(caret, node)
+        {
+            let top = default_top.min(emb_top);
+            let bottom = default_bottom.max(emb_bottom);
+            (top, bottom - top)
+        } else {
+            (default_top, default_bottom - default_top)
+        };
         Some(Rect::from_min_size(
             origin + Vec2::new(x * scale, top * scale),
             Vec2::new(1.0, (height * scale).max(6.0)),
@@ -586,20 +629,45 @@ impl App {
     /// Maps a screen-space pointer coordinate to the deepest matching structural [`Caret`].
     pub(super) fn hit_test_caret(&self, pos: Pos2, origin: Pos2, scale: f32) -> Option<Caret> {
         let rendered = self.rendered.as_ref()?;
-        let point = (pos - origin) / scale;
+        let point = ((pos - origin) / scale).to_pos2();
+        let contains = |region: &eqntide::render::HitRegion, margin: f32| {
+            point.x >= region.x - margin
+                && point.x <= region.x + region.width + margin
+                && point.y >= region.y - margin
+                && point.y <= region.y + region.height + margin
+        };
         let matched = rendered
             .preview
             .regions
             .iter()
-            .filter(|region| {
-                point.x >= region.x - 1.0
-                    && point.x <= region.x + region.width + 1.0
-                    && point.y >= region.y - 1.0
-                    && point.y <= region.y + region.height + 1.0
-            })
-            .max_by_key(|region| region.path.len());
+            .filter(|region| contains(region, 0.0))
+            .max_by_key(|region| region.path.len())
+            .or_else(|| {
+                rendered
+                    .preview
+                    .regions
+                    .iter()
+                    .filter(|region| contains(region, 1.0))
+                    .max_by_key(|region| region.path.len())
+            });
         let Some(matched) = matched else {
-            return self.editor.trailing_caret_in(self.editor.root().id);
+            let root_id = self.editor.root().id;
+            let root_region = self.hit_region(root_id).or_else(|| {
+                rendered
+                    .preview
+                    .regions
+                    .iter()
+                    .find(|region| region.path.is_empty())
+                    .cloned()
+            });
+            if root_region.is_some_and(|root| point.x < root.x) {
+                return self.editor.canonical_stops().into_iter().next();
+            }
+            return self
+                .editor
+                .trailing_caret_in(root_id)
+                .and_then(|caret| self.editor.canonicalize_caret(caret))
+                .or_else(|| self.editor.canonical_stops().into_iter().last());
         };
         let mut path = matched.path.clone();
         let id = loop {
@@ -617,14 +685,36 @@ impl App {
                     .is_some_and(|node| node.is_opaque())
                 {
                     id = ancestor;
+                    path.truncate(depth);
                     break;
                 }
             }
         }
         let node = self.editor.node(id)?;
         // Unknown elements are selected atomically, never flattened into text.
-        let offset = if node.is_token() {
-            if matched.carets.len() == node.text.chars().count() + 1 {
+        if node.is_opaque() {
+            return Some(Caret {
+                node: id,
+                offset: 0,
+            });
+        }
+        if node.is_fence_delimiter() {
+            return self.fence_delimiter_click_caret(id, &path, matched, point.x);
+        }
+        if node.is_token() {
+            let stops = self.editor.canonical_stops();
+            if !stops.iter().any(|stop| stop.node == id) {
+                return self
+                    .nearest_canonical_stop(&stops, Some(&path), point)
+                    .or_else(|| {
+                        self.editor.canonicalize_caret(Caret {
+                            node: id,
+                            offset: 0,
+                        })
+                    });
+            }
+            let char_count = node.text.chars().count();
+            let offset = if matched.carets.len() == char_count + 1 {
                 matched
                     .carets
                     .iter()
@@ -636,11 +726,23 @@ impl App {
                     })
                     .map_or(0, |(idx, _)| idx)
             } else {
-                ((point.x - matched.x) / matched.width.max(1.0) * node.text.chars().count() as f32)
+                ((point.x - matched.x) / matched.width.max(1.0) * char_count as f32)
                     .round()
-                    .clamp(0.0, node.text.chars().count() as f32) as usize
+                    .clamp(0.0, char_count as f32) as usize
+            };
+            return Some(Caret { node: id, offset });
+        }
+        if node.is_row() {
+            if node.children.is_empty() {
+                let candidate = Caret {
+                    node: id,
+                    offset: 0,
+                };
+                return self
+                    .editor
+                    .canonicalize_caret(candidate)
+                    .or(Some(candidate));
             }
-        } else if node.is_row() {
             let offset = node
                 .children
                 .iter()
@@ -649,12 +751,22 @@ impl App {
                         .is_some_and(|region| point.x < region.x + region.width / 2.0)
                 })
                 .unwrap_or(node.children.len());
-            if let (Some(prev_child), Some(next_child)) = (
-                offset.checked_sub(1).and_then(|idx| node.children.get(idx)),
-                node.children.get(offset),
-            ) {
-                if let (Some(prev_region), Some(next_region)) = (
-                    self.hit_region(prev_child.id),
+            if offset == 0 {
+                let candidate = Caret {
+                    node: id,
+                    offset: 0,
+                };
+                return self
+                    .editor
+                    .canonicalize_caret(candidate)
+                    .or(Some(candidate));
+            }
+            if let Some(next_child) = node.children.get(offset) {
+                if let (Some((prev_child, prev_region)), Some(next_region)) = (
+                    node.children[..offset]
+                        .iter()
+                        .rev()
+                        .find_map(|child| self.hit_region(child.id).map(|region| (child, region))),
                     self.hit_region(next_child.id),
                 ) {
                     let gap_midpoint = (prev_region.x + prev_region.width + next_region.x) * 0.5;
@@ -662,32 +774,59 @@ impl App {
                         && prev_child.is_token()
                         && !prev_child.is_fence_delimiter()
                     {
-                        return Some(Caret {
+                        let candidate = Caret {
                             node: prev_child.id,
                             offset: prev_child.text.chars().count(),
-                        });
+                        };
+                        return self
+                            .editor
+                            .canonicalize_caret(candidate)
+                            .or(Some(candidate));
                     }
                 }
             }
             if offset == node.children.len() {
-                if let Some(caret) = self.editor.trailing_caret_in(id) {
-                    return Some(caret);
-                }
+                let trailing = self
+                    .editor
+                    .trailing_caret_in(id)
+                    .unwrap_or(Caret { node: id, offset });
+                return self.editor.canonicalize_caret(trailing).or(Some(trailing));
             }
-            offset
-        } else {
-            0
-        };
-        Some(Caret { node: id, offset })
+            let candidate = Caret { node: id, offset };
+            let next_child = &node.children[offset];
+            if next_child.is_fence_delimiter() || self.hit_region(next_child.id).is_none() {
+                return self
+                    .editor
+                    .canonicalize_caret(candidate)
+                    .or(Some(candidate));
+            }
+            return Some(candidate);
+        }
+        let stops = self.editor.canonical_stops();
+        self.nearest_canonical_stop(&stops, Some(&path), point)
+            .or_else(|| {
+                self.editor.canonicalize_caret(Caret {
+                    node: id,
+                    offset: 0,
+                })
+            })
     }
 
     /// Moves the caret up or down across stacked fractions, scripts, roots, matrix rows, or baselines.
     pub(super) fn move_caret_vertically(&mut self, down: bool, extend: bool) {
-        let Some(current) = self.hit_region(self.editor.caret().node) else {
+        let caret = self.editor.caret();
+        let Some(node) = self.editor.node(caret.node) else {
             return;
         };
-        let x = current.x + current.width / 2.0;
-        if let Some(mut path) = self.editor.path(self.editor.caret().node) {
+        let Some(current) = self
+            .placeholder_region(caret.node)
+            .or_else(|| self.hit_region(caret.node))
+        else {
+            return;
+        };
+        let x = self.resolve_caret_x(caret, node, &current);
+        let stops = self.editor.canonical_stops();
+        if let Some(mut path) = self.editor.path(caret.node) {
             while let Some(index) = path.pop() {
                 let Some(parent_id) = self.editor.id_at_path(&path) else {
                     break;
@@ -709,16 +848,36 @@ impl App {
                     ("msubsup" | "munderover", 1, false) | ("msubsup" | "munderover", 2, true) => {
                         Some(0)
                     }
+                    ("mmultiscripts", _, _) => mmultiscripts_vertical_target(parent, index, down),
                     _ => None,
                 };
+                let is_mtr = parent.tag == "mtr";
+                let alt_munderover_id = if parent.tag == "munderover" && target_index == Some(0) {
+                    let opposite = match (index, down) {
+                        (1, false) => Some(2),
+                        (2, true) => Some(1),
+                        _ => None,
+                    };
+                    opposite
+                        .and_then(|alt_idx| parent.children.get(alt_idx))
+                        .map(|child| child.id)
+                } else {
+                    None
+                };
                 if let Some(target) = target_index
-                    .and_then(|child_idx| parent.children.get(child_idx))
+                    .and_then(|target_idx| parent.children.get(target_idx))
                     .map(|child| child.id)
                 {
-                    self.enter_subtree(target, x, extend);
-                    return;
+                    if self.enter_subtree(target, x, Some(down), extend, &stops) {
+                        return;
+                    }
+                    if let Some(alt_id) = alt_munderover_id {
+                        if self.enter_subtree(alt_id, x, Some(down), extend, &stops) {
+                            return;
+                        }
+                    }
                 }
-                if parent.tag == "mtr" {
+                if is_mtr {
                     let column = index;
                     if let Some(row) = path.pop() {
                         if let Some(table) = self
@@ -737,8 +896,9 @@ impl App {
                                     .and_then(|row_node| row_node.children.get(column))
                                 {
                                     let id = cell.id;
-                                    self.enter_subtree(id, x, extend);
-                                    return;
+                                    if self.enter_subtree(id, x, Some(down), extend, &stops) {
+                                        return;
+                                    }
                                 }
                             }
                         }
@@ -763,33 +923,45 @@ impl App {
             })
             .filter_map(|region| {
                 let id = self.editor.id_at_path(&region.path)?;
-                let node = self.editor.node(id)?;
-                if !node.is_token() && !(node.is_row() && node.children.is_empty()) {
+                let target_node = self.editor.node(id)?;
+                if !is_vertical_target_node(target_node, &stops) {
                     return None;
                 }
-                let score = (region.baseline - current.baseline).abs() * 3.0
-                    + (region.x + region.width / 2.0 - x).abs();
-                Some((
-                    score,
-                    Caret {
-                        node: id,
-                        offset: 0,
-                    },
-                ))
+                let active_region = self
+                    .placeholder_region(id)
+                    .unwrap_or_else(|| region.clone());
+                let (offset, target_x) = nearest_offset_and_x(target_node, &active_region, x);
+                let score =
+                    (active_region.baseline - current.baseline).abs() * 3.0 + (target_x - x).abs();
+                Some((score, Caret { node: id, offset }))
             })
             .min_by(|first, second| first.0.total_cmp(&second.0));
-        if let Some((_, caret)) = candidate {
-            self.editor.set_caret(caret, extend);
+        if let Some((_, next_caret)) = candidate {
+            self.editor.set_caret(next_caret, extend);
         }
     }
 
-    /// Places the caret at the closest stop inside subtree `id` horizontally aligned with `x`.
-    pub(super) fn enter_subtree(&mut self, id: u64, x: f32, extend: bool) {
+    /// Places the caret at the closest stop inside subtree `id` aligned with `x`,
+    /// preferring the vertically closest entry slot when `from_above` is set.
+    pub(super) fn enter_subtree(
+        &mut self,
+        id: u64,
+        x: f32,
+        from_above: Option<bool>,
+        extend: bool,
+        stops: &[Caret],
+    ) -> bool {
+        if let Some(down) = from_above {
+            if let Some(caret) = self.directed_subtree_caret(id, x, down, stops) {
+                self.editor.set_caret(caret, extend);
+                return true;
+            }
+        }
         let Some(path) = self.editor.path(id) else {
-            return;
+            return false;
         };
         let Some(rendered) = &self.rendered else {
-            return;
+            return false;
         };
         let target = rendered
             .preview
@@ -799,23 +971,15 @@ impl App {
             .filter_map(|region| {
                 let node_id = self.editor.id_at_path(&region.path)?;
                 let node = self.editor.node(node_id)?;
-                if !node.is_token() && !(node.is_row() && node.children.is_empty()) {
+                if !is_vertical_target_node(node, stops) {
                     return None;
                 }
-                let offset = if node.is_token() {
-                    region
-                        .carets
-                        .iter()
-                        .enumerate()
-                        .min_by(|(_, left_x), (_, right_x)| {
-                            (**left_x - x).abs().total_cmp(&(**right_x - x).abs())
-                        })
-                        .map_or(0, |(idx, _)| idx.min(node.text.chars().count()))
-                } else {
-                    0
-                };
+                let active_region = self
+                    .placeholder_region(node_id)
+                    .unwrap_or_else(|| region.clone());
+                let (offset, target_x) = nearest_offset_and_x(node, &active_region, x);
                 Some((
-                    (region.x + region.width / 2.0 - x).abs(),
+                    (target_x - x).abs(),
                     Caret {
                         node: node_id,
                         offset,
@@ -825,6 +989,9 @@ impl App {
             .min_by(|first, second| first.0.total_cmp(&second.0));
         if let Some((_, caret)) = target {
             self.editor.set_caret(caret, extend);
+            true
+        } else {
+            false
         }
     }
 
@@ -932,8 +1099,20 @@ impl App {
             let container = self.editor.node(container_id)?;
             if let Some(child_idx) = head_path.get(container_depth).copied() {
                 if let Some(child) = container.children.get(child_idx) {
-                    if matches!(child.tag.as_str(), "mfrac" | "mroot" | "msqrt")
-                        && head_path.len() > container_depth + 1
+                    if matches!(
+                        child.tag.as_str(),
+                        "mfrac"
+                            | "mroot"
+                            | "msqrt"
+                            | "msup"
+                            | "msub"
+                            | "msubsup"
+                            | "munder"
+                            | "mover"
+                            | "munderover"
+                            | "mmultiscripts"
+                            | "mtable"
+                    ) && head_path.len() > container_depth + 1
                     {
                         return None;
                     }
@@ -948,7 +1127,7 @@ impl App {
         Some((target_screen_x - origin.x) / scale)
     }
 
-    /// Returns `true` if `left` precedes or equals `right` in structural pre-order.
+    /// Returns `true` if `left` precedes or equals `right` in visual left-to-right order.
     fn is_caret_at_or_before(
         &self,
         left: Caret,
@@ -966,13 +1145,12 @@ impl App {
             .count();
         match (left_path.get(common), right_path.get(common)) {
             (Some(&left_idx), Some(&right_idx)) => {
-                let is_mroot = self
+                if let Some(parent) = self
                     .editor
                     .id_at_path(&left_path[..common])
                     .and_then(|id| self.editor.node(id))
-                    .is_some_and(|node| node.tag == "mroot");
-                if is_mroot {
-                    left_idx >= right_idx
+                {
+                    visual_child_order(parent, left_idx) <= visual_child_order(parent, right_idx)
                 } else {
                     left_idx <= right_idx
                 }
@@ -980,6 +1158,522 @@ impl App {
             (None, Some(&right_idx)) => left.offset <= right_idx,
             (Some(&left_idx), None) => left_idx < right.offset,
             (None, None) => left.offset <= right.offset,
+        }
+    }
+
+    /// Returns the injected placeholder `HitRegion` for an empty slot node `id`, if any.
+    fn placeholder_region(&self, id: u64) -> Option<eqntide::render::HitRegion> {
+        let path = self.editor.path(id)?;
+        let rendered = self.rendered.as_ref()?;
+        rendered
+            .placeholders
+            .iter()
+            .find(|slot| {
+                slot.path == path
+                    || (slot.path.len() == path.len() + 1
+                        && slot.path.starts_with(&path)
+                        && slot.path.last() == Some(&0))
+            })
+            .cloned()
+    }
+
+    /// Resolves the horizontal caret coordinate (in equation points) within `node` and `region`.
+    fn resolve_caret_x(
+        &self,
+        caret: Caret,
+        node: &eqntide_editor::Node,
+        region: &eqntide::render::HitRegion,
+    ) -> f32 {
+        if caret.node != self.editor.root().id && node.text.is_empty() && node.children.is_empty() {
+            let slot_region = self.placeholder_region(caret.node);
+            let active_region = slot_region.as_ref().unwrap_or(region);
+            return active_region.x + (active_region.width * 0.5).min(2.5);
+        }
+        if node.is_token() {
+            let char_count = node.text.chars().count();
+            return if region.carets.len() == char_count + 1 {
+                region.carets[caret.offset.min(region.carets.len() - 1)]
+            } else {
+                region.x + region.width * caret.offset as f32 / char_count.max(1) as f32
+            };
+        }
+        if let Some(previous_text) = caret
+            .offset
+            .checked_sub(1)
+            .and_then(|index| node.children.get(index))
+            .filter(|child| child.tag == "mtext")
+            .and_then(|child| self.hit_region(child.id))
+        {
+            return previous_text.x + previous_text.width;
+        }
+        let clamped_offset = caret.offset.min(node.children.len());
+        if let Some(child_region) = node
+            .children
+            .get(clamped_offset)
+            .and_then(|child| self.hit_region(child.id))
+        {
+            return child_region.x;
+        }
+        if let Some(prev_region) = node.children[..clamped_offset]
+            .iter()
+            .rev()
+            .find_map(|child| self.hit_region(child.id))
+        {
+            return prev_region.x + prev_region.width;
+        }
+        if let Some(next_region) = node
+            .children
+            .get(clamped_offset + 1..)
+            .into_iter()
+            .flatten()
+            .find_map(|child| self.hit_region(child.id))
+        {
+            return next_region.x;
+        }
+        if clamped_offset >= node.children.len() && !node.children.is_empty() {
+            region.x + region.width
+        } else {
+            region.x
+        }
+    }
+
+    /// Maps a click on a `FenceDelimiter` token to its enclosing fence's outside or inside boundary stop.
+    fn fence_delimiter_click_caret(
+        &self,
+        id: u64,
+        path: &[usize],
+        matched: &eqntide::render::HitRegion,
+        point_x: f32,
+    ) -> Option<Caret> {
+        let node = self.editor.node(id)?;
+        let Some(&child_idx) = path.last() else {
+            return self.editor.canonicalize_caret(Caret {
+                node: id,
+                offset: 0,
+            });
+        };
+        let parent_path = &path[..path.len() - 1];
+        let parent_id = self.editor.id_at_path(parent_path)?;
+        let parent = self.editor.node(parent_id)?;
+        let form = node_attr(node, "form");
+        let is_left_half = point_x < matched.x + matched.width * 0.5;
+        let is_prefix = form == Some("prefix") || (form.is_none() && child_idx == 0);
+        let is_postfix = form == Some("postfix")
+            || (form.is_none() && child_idx + 1 == parent.children.len() && child_idx > 0);
+        let candidate = if is_prefix {
+            if is_left_half {
+                self.enclosing_boundary_caret(parent_path, parent_id, 0)
+            } else {
+                Caret {
+                    node: parent_id,
+                    offset: (child_idx + 1).min(parent.children.len()),
+                }
+            }
+        } else if is_postfix {
+            if is_left_half {
+                Caret {
+                    node: parent_id,
+                    offset: child_idx,
+                }
+            } else {
+                self.enclosing_boundary_caret(parent_path, parent_id, parent.children.len())
+            }
+        } else if is_left_half {
+            Caret {
+                node: parent_id,
+                offset: child_idx,
+            }
+        } else {
+            Caret {
+                node: parent_id,
+                offset: (child_idx + 1).min(parent.children.len()),
+            }
+        };
+        self.editor.canonicalize_caret(candidate).or_else(|| {
+            self.nearest_canonical_stop(
+                &self.editor.canonical_stops(),
+                Some(parent_path),
+                Pos2::new(point_x, matched.baseline),
+            )
+        })
+    }
+
+    fn enclosing_boundary_caret(
+        &self,
+        row_path: &[usize],
+        row_id: u64,
+        fallback_offset: usize,
+    ) -> Caret {
+        if let Some(&row_idx) = row_path.last() {
+            if let Some(grandparent_id) = self.editor.id_at_path(&row_path[..row_path.len() - 1]) {
+                let offset = if fallback_offset == 0 {
+                    row_idx
+                } else {
+                    row_idx + 1
+                };
+                return Caret {
+                    node: grandparent_id,
+                    offset,
+                };
+            }
+        }
+        Caret {
+            node: row_id,
+            offset: fallback_offset,
+        }
+    }
+
+    /// Picks the canonical stop nearest `point` in `(vertical_distance, horizontal_distance)` order.
+    fn nearest_canonical_stop(
+        &self,
+        stops: &[Caret],
+        prefix_path: Option<&[usize]>,
+        point: Pos2,
+    ) -> Option<Caret> {
+        let mut scoped: Vec<Caret> = if let Some(prefix) = prefix_path {
+            stops
+                .iter()
+                .copied()
+                .filter(|stop| {
+                    self.editor
+                        .path(stop.node)
+                        .is_some_and(|stop_path| stop_path.starts_with(prefix))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if scoped.is_empty() {
+            if let Some(prefix) = prefix_path {
+                if let Some(&child_idx) = prefix.last() {
+                    if let Some(parent_id) = self.editor.id_at_path(&prefix[..prefix.len() - 1]) {
+                        for offset in [child_idx, child_idx + 1] {
+                            if let Some(stop) = self.editor.canonicalize_caret(Caret {
+                                node: parent_id,
+                                offset,
+                            }) {
+                                if !scoped.contains(&stop) {
+                                    scoped.push(stop);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let candidates = if scoped.is_empty() { stops } else { &scoped };
+        candidates
+            .iter()
+            .copied()
+            .filter_map(|stop| {
+                let node = self.editor.node(stop.node)?;
+                let region = self
+                    .placeholder_region(stop.node)
+                    .or_else(|| self.hit_region(stop.node))?;
+                let stop_x = self.resolve_caret_x(stop, node, &region);
+                let em_pt = self.caret_font_pt(stop.node);
+                let top_y = region.y.min(region.baseline - 0.72 * em_pt);
+                let bottom_y = (region.y + region.height).max(region.baseline + 0.22 * em_pt);
+                let dy = if point.y < top_y {
+                    top_y - point.y
+                } else if point.y > bottom_y {
+                    point.y - bottom_y
+                } else {
+                    0.0
+                };
+                let dx = (stop_x - point.x).abs();
+                Some(((dy, dx), stop))
+            })
+            .min_by(|(first_dist, _), (second_dist, _)| {
+                first_dist
+                    .0
+                    .total_cmp(&second_dist.0)
+                    .then_with(|| first_dist.1.total_cmp(&second_dist.1))
+            })
+            .map(|(_, stop)| stop)
+            .or_else(|| candidates.first().copied())
+    }
+
+    /// Recursively locates the vertically closest editable target inside `id` aligned with `x`.
+    fn directed_subtree_caret(
+        &self,
+        id: u64,
+        x: f32,
+        from_above: bool,
+        stops: &[Caret],
+    ) -> Option<Caret> {
+        let node = self.editor.node(id)?;
+        if is_vertical_target_node(node, stops) {
+            let region = self
+                .placeholder_region(id)
+                .or_else(|| self.hit_region(id))?;
+            let (offset, _) = nearest_offset_and_x(node, &region, x);
+            return Some(Caret { node: id, offset });
+        }
+        match node.tag.as_str() {
+            "mfrac" => {
+                let order: &[usize] = if from_above { &[0, 1] } else { &[1, 0] };
+                for &child_idx in order {
+                    if let Some(child) = node.children.get(child_idx) {
+                        if let Some(caret) =
+                            self.directed_subtree_caret(child.id, x, from_above, stops)
+                        {
+                            return Some(caret);
+                        }
+                    }
+                }
+                None
+            }
+            "mtable" => {
+                let mut rows: Vec<&eqntide_editor::Node> = node.children.iter().collect();
+                if !from_above {
+                    rows.reverse();
+                }
+                for row in rows {
+                    let mut cells: Vec<(f32, &eqntide_editor::Node)> = row
+                        .children
+                        .iter()
+                        .filter_map(|cell| {
+                            let region = self.hit_region(cell.id)?;
+                            Some((dx_to_region(&region, x), cell))
+                        })
+                        .collect();
+                    cells.sort_by(|first, second| first.0.total_cmp(&second.0));
+                    for (_, cell) in cells {
+                        if let Some(caret) =
+                            self.directed_subtree_caret(cell.id, x, from_above, stops)
+                        {
+                            return Some(caret);
+                        }
+                    }
+                }
+                None
+            }
+            "mover" | "munder" | "munderover" => {
+                let order: &[usize] = match (node.tag.as_str(), from_above) {
+                    ("mover", true) => &[1, 0],
+                    ("mover", false) => &[0, 1],
+                    ("munder", true) => &[0, 1],
+                    ("munder", false) => &[1, 0],
+                    ("munderover", true) => &[2, 0, 1],
+                    ("munderover", false) => &[1, 0, 2],
+                    _ => &[],
+                };
+                for &child_idx in order {
+                    if let Some(child) = node.children.get(child_idx) {
+                        if let Some(caret) =
+                            self.directed_subtree_caret(child.id, x, from_above, stops)
+                        {
+                            return Some(caret);
+                        }
+                    }
+                }
+                None
+            }
+            _ => {
+                let mut candidates: Vec<(f32, f32, &eqntide_editor::Node)> = node
+                    .children
+                    .iter()
+                    .filter_map(|child| {
+                        let region = self.hit_region(child.id)?;
+                        let vertical_key = if from_above {
+                            region.baseline
+                        } else {
+                            -region.baseline
+                        };
+                        Some((dx_to_region(&region, x), vertical_key, child))
+                    })
+                    .collect();
+                candidates.sort_by(|first, second| {
+                    first
+                        .0
+                        .total_cmp(&second.0)
+                        .then_with(|| first.1.total_cmp(&second.1))
+                });
+                for (_, _, child) in candidates {
+                    if let Some(caret) = self.directed_subtree_caret(child.id, x, from_above, stops)
+                    {
+                        return Some(caret);
+                    }
+                }
+                if node.is_row() {
+                    return stops.iter().find(|stop| stop.node == id).copied();
+                }
+                None
+            }
+        }
+    }
+
+    /// Clamps `[top, bottom]` inside any rendered decorative over/under regions relative to `baseline`.
+    fn clamp_vertical_to_embellishment(
+        &self,
+        emb: &ActiveEmbellishment<'_>,
+        baseline: f32,
+        scale: f32,
+        mut top: f32,
+        mut bottom: f32,
+    ) -> (f32, f32) {
+        if let Some(over_region) = emb.over.and_then(|over| self.hit_region(over.id)) {
+            if over_region.y + over_region.height < baseline {
+                top = top.max(over_region.y + over_region.height + 0.5 / scale);
+            }
+        }
+        if let Some(under_region) = emb.under.and_then(|under| self.hit_region(under.id)) {
+            if under_region.y > baseline {
+                bottom = bottom.min(under_region.y - 0.5 / scale);
+            }
+        }
+        (top, bottom)
+    }
+
+    /// Returns `true` when `id` denotes a non-root empty placeholder node.
+    fn is_placeholder_node(&self, id: u64) -> bool {
+        id != self.editor.root().id
+            && self
+                .editor
+                .node(id)
+                .is_some_and(|node| node.text.is_empty() && node.children.is_empty())
+    }
+
+    /// Returns the union `(min_y, max_y)` of any decorative embellishments immediately
+    /// adjacent to `caret` in equation coordinates.
+    fn adjacent_embellishment_vertical_bounds(
+        &self,
+        caret: Caret,
+        node: &eqntide_editor::Node,
+    ) -> Option<(f32, f32)> {
+        let mut siblings: [Option<&eqntide_editor::Node>; 2] = [None, None];
+        if !node.is_token() {
+            siblings[0] = caret
+                .offset
+                .checked_sub(1)
+                .and_then(|idx| node.children.get(idx));
+            siblings[1] = node.children.get(caret.offset);
+        } else if let Some(mut path) = self.editor.path(caret.node) {
+            if let Some(child_idx) = path.pop() {
+                if let Some(parent) = self
+                    .editor
+                    .id_at_path(&path)
+                    .and_then(|parent_id| self.editor.node(parent_id))
+                {
+                    if caret.offset == 0 {
+                        siblings[0] = child_idx
+                            .checked_sub(1)
+                            .and_then(|idx| parent.children.get(idx));
+                    }
+                    if caret.offset == node.text.chars().count() {
+                        siblings[1] = parent.children.get(child_idx + 1);
+                    }
+                }
+            }
+        }
+        let mut bounds: Option<(f32, f32)> = None;
+        for sibling in siblings.into_iter().flatten() {
+            if !is_decorative_embellishment(sibling) {
+                continue;
+            }
+            let Some(emb_region) = self.hit_region(sibling.id) else {
+                continue;
+            };
+            let emb_top = emb_region.y;
+            let emb_bottom = emb_region.y + emb_region.height;
+            bounds = Some(match bounds {
+                Some((min_y, max_y)) => (min_y.min(emb_top), max_y.max(emb_bottom)),
+                None => (emb_top, emb_bottom),
+            });
+        }
+        bounds
+    }
+
+    /// Finds the innermost enclosing `mover`/`munder`/`munderover` ancestor whose base contains
+    /// the active caret and carries at least one decorative accent/bar/brace script.
+    fn active_embellishment_base(&self) -> Option<ActiveEmbellishment<'_>> {
+        let caret = self.editor.caret();
+        let path = self.editor.path(caret.node)?;
+        for depth in (0..path.len()).rev() {
+            let parent_id = self.editor.id_at_path(&path[..depth])?;
+            let parent = self.editor.node(parent_id)?;
+            if path[depth] != 0 || !is_decorative_embellishment(parent) {
+                continue;
+            }
+            let (under_idx, over_idx) = match parent.tag.as_str() {
+                "munder" => (Some(1), None),
+                "mover" => (None, Some(1)),
+                "munderover" => (Some(1), Some(2)),
+                _ => (None, None),
+            };
+            let under = under_idx
+                .filter(|&idx| parent.is_decorative_under_over_child(idx))
+                .and_then(|idx| parent.children.get(idx));
+            let over = over_idx
+                .filter(|&idx| parent.is_decorative_under_over_child(idx))
+                .and_then(|idx| parent.children.get(idx));
+            if over.is_some() || under.is_some() {
+                return Some(ActiveEmbellishment { over, under });
+            }
+        }
+        None
+    }
+}
+
+struct ActiveEmbellishment<'a> {
+    over: Option<&'a eqntide_editor::Node>,
+    under: Option<&'a eqntide_editor::Node>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CaretMathStyle {
+    Display,
+    Text,
+    Script,
+    ScriptScript,
+}
+
+impl CaretMathStyle {
+    fn is_script(self) -> bool {
+        matches!(self, Self::Script | Self::ScriptScript)
+    }
+
+    fn for_fraction(self) -> Self {
+        match self {
+            Self::Display | Self::Text => Self::Text,
+            Self::Script | Self::ScriptScript => self,
+        }
+    }
+
+    fn for_script(self) -> Self {
+        match self {
+            Self::Display | Self::Text => Self::Script,
+            Self::Script | Self::ScriptScript => Self::ScriptScript,
+        }
+    }
+
+    fn apply_scriptlevel(self, raw: &str, displaystyle: Option<&str>) -> Self {
+        let trimmed = raw.trim();
+        let current_level: i32 = match self {
+            Self::Display | Self::Text => 0,
+            Self::Script => 1,
+            Self::ScriptScript => 2,
+        };
+        let next_level = if trimmed.starts_with('+') || trimmed.starts_with('-') {
+            trimmed
+                .parse::<i32>()
+                .map_or(current_level, |delta| (current_level + delta).max(0))
+        } else {
+            trimmed
+                .parse::<i32>()
+                .map_or(current_level, |abs| abs.max(0))
+        };
+        match next_level {
+            0 => {
+                if displaystyle == Some("true") || matches!(self, Self::Display) {
+                    Self::Display
+                } else {
+                    Self::Text
+                }
+            }
+            1 => Self::Script,
+            _ => Self::ScriptScript,
         }
     }
 }
@@ -997,4 +1691,123 @@ fn anchored_canvas_scroll_offset(
     let raw_offset = pad + (old_offset + cursor_in_viewport - pad) * ratio - cursor_in_viewport;
     let max_offset = (content_size - viewport_size).max(Vec2::ZERO);
     raw_offset.clamp(Vec2::ZERO, max_offset)
+}
+
+fn is_decorative_embellishment(node: &eqntide_editor::Node) -> bool {
+    matches!(node.tag.as_str(), "mover" | "munder" | "munderover")
+        && !node.is_decorative_under_over_child(0)
+        && (1..node.children.len()).any(|idx| node.is_decorative_under_over_child(idx))
+}
+
+fn node_attr<'a>(node: &'a eqntide_editor::Node, name: &str) -> Option<&'a str> {
+    node.attrs
+        .iter()
+        .find(|(attr_name, _)| attr_name == name)
+        .map(|(_, attr_val)| attr_val.as_str())
+}
+
+fn mmultiscripts_vertical_target(
+    parent: &eqntide_editor::Node,
+    index: usize,
+    down: bool,
+) -> Option<usize> {
+    if index == 0 {
+        return None;
+    }
+    let mp_idx = parent
+        .children
+        .iter()
+        .position(|child| child.tag == "mprescripts");
+    let (group_start, group_end) = match mp_idx {
+        Some(mp) if index > mp => (mp + 1, parent.children.len()),
+        Some(mp) => (1, mp),
+        None => (1, parent.children.len()),
+    };
+    let rel = index - group_start;
+    let target = if rel.is_multiple_of(2) && !down {
+        index + 1
+    } else if !rel.is_multiple_of(2) && down {
+        index - 1
+    } else {
+        return None;
+    };
+    (target >= group_start
+        && target < group_end
+        && parent
+            .children
+            .get(target)
+            .is_some_and(|child| !matches!(child.tag.as_str(), "mprescripts" | "none")))
+    .then_some(target)
+}
+
+fn is_vertical_target_node(node: &eqntide_editor::Node, stops: &[Caret]) -> bool {
+    if node.is_fence_delimiter() {
+        return false;
+    }
+    if node.is_row() && node.children.is_empty() {
+        return true;
+    }
+    node.is_token() && stops.iter().any(|stop| stop.node == node.id)
+}
+
+fn nearest_offset_and_x(
+    node: &eqntide_editor::Node,
+    region: &eqntide::render::HitRegion,
+    target_x: f32,
+) -> (usize, f32) {
+    if !node.is_token() {
+        return (0, region.x + region.width * 0.5);
+    }
+    let char_count = node.text.chars().count();
+    if region.carets.len() == char_count + 1 {
+        let (offset, caret_x) = region
+            .carets
+            .iter()
+            .enumerate()
+            .min_by(|(_, left_x), (_, right_x)| {
+                (**left_x - target_x)
+                    .abs()
+                    .total_cmp(&(**right_x - target_x).abs())
+            })
+            .map_or((0, region.x), |(idx, caret_x)| (idx, *caret_x));
+        return (offset.min(char_count), caret_x);
+    }
+    if char_count == 0 {
+        return (0, region.x + region.width * 0.5);
+    }
+    let offset = ((target_x - region.x) / region.width.max(1.0) * char_count as f32)
+        .round()
+        .clamp(0.0, char_count as f32) as usize;
+    let caret_x = region.x + region.width * offset as f32 / char_count as f32;
+    (offset, caret_x)
+}
+
+fn dx_to_region(region: &eqntide::render::HitRegion, x: f32) -> f32 {
+    if x < region.x {
+        region.x - x
+    } else if x > region.x + region.width {
+        x - (region.x + region.width)
+    } else {
+        0.0
+    }
+}
+
+fn visual_child_order(parent: &eqntide_editor::Node, child_idx: usize) -> (u8, usize) {
+    match parent.tag.as_str() {
+        "mroot" => (0, usize::MAX - child_idx),
+        "mmultiscripts" => {
+            let mp_idx = parent
+                .children
+                .iter()
+                .position(|child| child.tag == "mprescripts");
+            if mp_idx.is_some_and(|mp| child_idx > mp) {
+                (0, child_idx)
+            } else if child_idx == 0 {
+                (1, 0)
+            } else {
+                (2, child_idx)
+            }
+        }
+        _ => (0, child_idx),
+    }
 }

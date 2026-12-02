@@ -3454,3 +3454,1337 @@ fn canvas_preview_and_geometry_ignore_output_font_size() {
         }
     }
 }
+
+#[test]
+fn caret_after_wrapped_dfrac_stays_on_main_baseline_across_omml_and_mtef_roundtrips() {
+    let ctx = egui::Context::default();
+    let origin = Pos2::new(40.0, 40.0);
+    let parsed = eqntide::service::parse_latex_to_mathml(r"\dfrac{1}{2}").unwrap();
+    let direct_wrapped = MathNode::parse(
+        r#"<math><mrow><mfrac displaystyle="true"><mn>1</mn><mn>2</mn></mfrac></mrow></math>"#,
+    )
+    .unwrap();
+    let omml_roundtrip =
+        eqntide::omml::omml_to_mathml(&eqntide::omml::mathml_to_omml(&parsed).unwrap()).unwrap();
+    let mtef_bytes = eqntide::mathml_to_mtef_bytes(&parsed).unwrap();
+    let mtef_roundtrip = eqntide::mtef_to_mathml(&eqntide::mtef::build_mtef(&mtef_bytes))
+        .expect("decode MTEF dfrac");
+
+    for (label, math) in [
+        ("direct wrapped <math><mrow><mfrac>", direct_wrapped),
+        ("OMML round-trip", omml_roundtrip),
+        ("MTEF round-trip", mtef_roundtrip),
+    ] {
+        let mut app = super::helpers::app();
+        assert!(app.load_math(&math.to_xml(), None, None), "{label}");
+        app.sync_render(&ctx);
+        let scale = app.zoom * 96.0 / 72.0;
+
+        // Navigate right past the fraction to the trailing stop.
+        app.editor.move_caret(Move::End, false);
+        let caret_rect = app
+            .caret_rect(origin, scale)
+            .unwrap_or_else(|| panic!("{label}: missing trailing caret_rect"));
+
+        let root_region = app
+            .hit_region(app.editor.root().id)
+            .expect("root HitRegion");
+        fn find_tag<'a>(
+            node: &'a eqntide_editor::Node,
+            tag: &str,
+        ) -> Option<&'a eqntide_editor::Node> {
+            if node.tag == tag {
+                return Some(node);
+            }
+            node.children.iter().find_map(|child| find_tag(child, tag))
+        }
+        let frac_node = find_tag(app.editor.root(), "mfrac").unwrap_or_else(|| {
+            panic!(
+                "{label}: missing <mfrac> node in {}",
+                app.editor.math().to_xml()
+            )
+        });
+        let num_region = app
+            .hit_region(frac_node.children[0].id)
+            .expect("numerator HitRegion");
+        let den_region = app
+            .hit_region(frac_node.children[1].id)
+            .expect("denominator HitRegion");
+
+        let main_baseline_screen = origin.y + root_region.baseline * scale;
+        let num_baseline_screen = origin.y + num_region.baseline * scale;
+        let den_baseline_screen = origin.y + den_region.baseline * scale;
+        let caret_mid_y = caret_rect.center().y;
+        let expected_top = origin.y + (root_region.baseline - 0.85 * CANVAS_FONT_PT) * scale;
+        let expected_bottom = origin.y + (root_region.baseline + 0.20 * CANVAS_FONT_PT) * scale;
+
+        assert!(
+            (caret_rect.top() - expected_top).abs() < 1.5
+                && (caret_rect.bottom() - expected_bottom).abs() < 1.5,
+            "{label}: trailing caret [{}, {}] must align with main baseline band [{expected_top}, {expected_bottom}] (main={main_baseline_screen}, num={num_baseline_screen}, den={den_baseline_screen})",
+            caret_rect.top(),
+            caret_rect.bottom()
+        );
+        assert!(
+            caret_mid_y > num_baseline_screen && caret_mid_y < den_baseline_screen,
+            "{label}: caret center y ({caret_mid_y}) must lie between numerator ({num_baseline_screen}) and denominator ({den_baseline_screen})"
+        );
+        let frac_region = app.hit_region(frac_node.id).expect("fraction HitRegion");
+        assert!(
+            caret_rect.left() >= origin.x + (frac_region.x + frac_region.width - 1.0) * scale,
+            "{label}: trailing caret x ({}) must sit to the right of fraction bar ({})",
+            caret_rect.left(),
+            origin.x + (frac_region.x + frac_region.width) * scale
+        );
+    }
+
+    // Verify `hit_region` fallback baseline merging prefers the shallowest matching descendant.
+    let mut fallback_app = super::helpers::app();
+    assert!(fallback_app.load_math(
+        "<math><mrow><mfrac><mn>1</mn><mn>2</mn></mfrac><mi>x</mi></mrow></math>",
+        None,
+        None,
+    ));
+    fallback_app.sync_render(&ctx);
+    let mrow_id = fallback_app.editor.root().children[0].id;
+    let x_id = fallback_app.editor.root().children[0].children[1].id;
+    let num_id = fallback_app.editor.root().children[0].children[0].children[0].id;
+    let x_baseline = fallback_app.hit_region(x_id).unwrap().baseline;
+    let num_baseline = fallback_app.hit_region(num_id).unwrap().baseline;
+    // Remove the exact `[0]` hit region to exercise fallback merging directly.
+    fallback_app
+        .rendered
+        .as_mut()
+        .unwrap()
+        .preview
+        .regions
+        .retain(|region| region.path != [0]);
+    let merged_mrow = fallback_app
+        .hit_region(mrow_id)
+        .expect("merged fallback HitRegion");
+    assert!(
+        (merged_mrow.baseline - x_baseline).abs() < 0.05
+            && (merged_mrow.baseline - num_baseline).abs() > 2.0,
+        "fallback merged baseline ({}) must pick shallowest descendant ({x_baseline}) instead of deep numerator ({num_baseline})",
+        merged_mrow.baseline
+    );
+}
+
+#[test]
+fn caret_before_zero_hit_sibling_resolves_from_adjacent_visible_sibling() {
+    let ctx = egui::Context::default();
+    let origin = Pos2::new(40.0, 40.0);
+
+    // 1. Single-sided fence `\left\{ x \right.` with empty postfix `<mo>`
+    let mut fence_app = super::helpers::app();
+    assert!(fence_app.load_math(
+        r#"<math><mrow><mo stretchy="true" form="prefix">{</mo><mi>x</mi><mo stretchy="true" form="postfix"></mo></mrow></math>"#,
+        None,
+        None,
+    ));
+    fence_app.sync_render(&ctx);
+    let scale = fence_app.zoom * 96.0 / 72.0;
+    let fence_row_id = fence_app.editor.root().children[0].id;
+    let x_id = fence_app.editor.root().children[0].children[1].id;
+    let x_region = fence_app.hit_region(x_id).expect("x region");
+    let fence_region = fence_app.hit_region(fence_row_id).expect("fence region");
+    fence_app.editor.set_caret(
+        Caret {
+            node: fence_row_id,
+            offset: 2,
+        },
+        false,
+    );
+    let caret_rect = fence_app.caret_rect(origin, scale).expect("caret rect");
+    let caret_x_pt = (caret_rect.left() - origin.x) / scale;
+    assert!(
+        (caret_x_pt - (x_region.x + x_region.width)).abs() < 0.25,
+        "caret before empty postfix delimiter ({caret_x_pt}) must resolve to x right edge ({}), not row left ({})",
+        x_region.x + x_region.width,
+        fence_region.x
+    );
+
+    // 2. `\begin{cases}` with empty postfix `<mo>` after `<mtable>`
+    let mut cases_app = super::helpers::app();
+    assert!(cases_app.load_math(
+        r#"<math><mrow><mo stretchy="true" form="prefix">{</mo><mtable><mtr><mtd><mi>x</mi></mtd></mtr><mtr><mtd><mi>y</mi></mtd></mtr></mtable><mo stretchy="true" form="postfix"></mo></mrow></math>"#,
+        None,
+        None,
+    ));
+    cases_app.sync_render(&ctx);
+    let cases_scale = cases_app.zoom * 96.0 / 72.0;
+    let cases_row_id = cases_app.editor.root().children[0].id;
+    let table_id = cases_app.editor.root().children[0].children[1].id;
+    let table_region = cases_app.hit_region(table_id).expect("table region");
+    cases_app.editor.set_caret(
+        Caret {
+            node: cases_row_id,
+            offset: 2,
+        },
+        false,
+    );
+    let cases_caret = cases_app
+        .caret_rect(origin, cases_scale)
+        .expect("cases caret rect");
+    let cases_caret_x = (cases_caret.left() - origin.x) / cases_scale;
+    assert!(
+        (cases_caret_x - (table_region.x + table_region.width)).abs() < 0.25,
+        "caret before empty cases delimiter ({cases_caret_x}) must resolve to table right edge ({})",
+        table_region.x + table_region.width
+    );
+
+    // 3. OMML function `<mrow><mi>sin</mi><mo>\u{2061}</mo><mi>x</mi></mrow>`
+    let mut fn_app = super::helpers::app();
+    assert!(fn_app.load_math(
+        "<math><mrow><mi>sin</mi><mo>\u{2061}</mo><mi>x</mi></mrow></math>",
+        None,
+        None,
+    ));
+    fn_app.sync_render(&ctx);
+    let fn_scale = fn_app.zoom * 96.0 / 72.0;
+    let fn_row_id = fn_app.editor.root().children[0].id;
+    let sin_id = fn_app.editor.root().children[0].children[0].id;
+    let sin_region = fn_app.hit_region(sin_id).expect("sin region");
+    fn_app.editor.set_caret(
+        Caret {
+            node: fn_row_id,
+            offset: 1,
+        },
+        false,
+    );
+    let fn_caret = fn_app.caret_rect(origin, fn_scale).expect("fn caret rect");
+    let fn_caret_x = (fn_caret.left() - origin.x) / fn_scale;
+    assert!(
+        (fn_caret_x - (sin_region.x + sin_region.width)).abs() < 0.25,
+        "caret before invisible U+2061 ({fn_caret_x}) must resolve to sin right edge ({}), not row left ({})",
+        sin_region.x + sin_region.width,
+        sin_region.x
+    );
+}
+
+#[test]
+fn caret_font_pt_matches_math_context_scaling_and_selection_caret_x_exempts_nested_slots() {
+    let ctx = egui::Context::default();
+    let constants = eqntide::render::font::fonts().constants();
+    let script_pt = CANVAS_FONT_PT * constants.script_percent_scale_down;
+    let script_script_pt = CANVAS_FONT_PT * constants.script_script_percent_scale_down;
+
+    // 1. Display/text fraction stays full size (including under `\sqrt` and nested fractions).
+    let mut app = super::helpers::app();
+    assert!(app.load_math(
+        r#"<math><msqrt><mfrac><mn>1</mn><mfrac><mn>2</mn><mn>3</mn></mfrac></mfrac></msqrt></math>"#,
+        None,
+        None,
+    ));
+    let num_one_id = app.editor.root().children[0].children[0].children[0].id;
+    let nested_two_id = app.editor.root().children[0].children[0].children[1].children[0].id;
+    assert!((app.caret_font_pt(num_one_id) - CANVAS_FONT_PT).abs() < 0.05);
+    assert!((app.caret_font_pt(nested_two_id) - CANVAS_FONT_PT).abs() < 0.05);
+
+    // 2. Inline `displaystyle="false"` fraction and fraction inside superscript scale to `Script`.
+    assert!(app.load_math(
+        r#"<math><mfrac displaystyle="false"><mn>1</mn><mn>2</mn></mfrac><msup><mi>x</mi><mfrac><mn>3</mn><mn>4</mn></mfrac></msup></math>"#,
+        None,
+        None,
+    ));
+    let inline_num_id = app.editor.root().children[0].children[0].id;
+    let sup_frac_num_id = app.editor.root().children[1].children[1].children[0].id;
+    assert!((app.caret_font_pt(inline_num_id) - script_pt).abs() < 0.05);
+    assert!((app.caret_font_pt(sup_frac_num_id) - script_pt).abs() < 0.05);
+
+    // 3. `<mroot>` degree uses `ScriptScript`, radicand stays full size.
+    assert!(app.load_math(
+        "<math><mroot><mi>x</mi><mn>3</mn></mroot></math>",
+        None,
+        None
+    ));
+    let radicand_id = app.editor.root().children[0].children[0].id;
+    let degree_id = app.editor.root().children[0].children[1].id;
+    assert!((app.caret_font_pt(radicand_id) - CANVAS_FONT_PT).abs() < 0.05);
+    assert!((app.caret_font_pt(degree_id) - script_script_pt).abs() < 0.05);
+
+    // 4. `<mmultiscripts>` scripts scale to `Script`, base stays full size.
+    assert!(app.load_math(
+        "<math><mmultiscripts><mi>X</mi><mi>b</mi><mi>a</mi><mprescripts/><mi>d</mi><mi>c</mi></mmultiscripts></math>",
+        None,
+        None,
+    ));
+    let multi = &app.editor.root().children[0];
+    assert!((app.caret_font_pt(multi.children[0].id) - CANVAS_FONT_PT).abs() < 0.05);
+    assert!((app.caret_font_pt(multi.children[1].id) - script_pt).abs() < 0.05);
+    assert!((app.caret_font_pt(multi.children[2].id) - script_pt).abs() < 0.05);
+    assert!((app.caret_font_pt(multi.children[4].id) - script_pt).abs() < 0.05);
+    assert!((app.caret_font_pt(multi.children[5].id) - script_pt).abs() < 0.05);
+
+    // 5. `<mstyle scriptlevel="...">` scales appropriately.
+    assert!(app.load_math(
+        r#"<math><mstyle scriptlevel="1"><mi>a</mi></mstyle><mstyle scriptlevel="2"><mi>b</mi></mstyle></math>"#,
+        None,
+        None,
+    ));
+    let level1_id = app.editor.root().children[0].children[0].id;
+    let level2_id = app.editor.root().children[1].children[0].id;
+    assert!((app.caret_font_pt(level1_id) - script_pt).abs() < 0.05);
+    assert!((app.caret_font_pt(level2_id) - script_script_pt).abs() < 0.05);
+
+    // 6. `selection_caret_x` exempts nested script and table slots so inner carets stay on their slot X.
+    let origin = Pos2::new(40.0, 40.0);
+    assert!(app.load_math(
+        "<math><msup><mi>x</mi><mn>12</mn></msup><mo>+</mo><mi>y</mi></math>",
+        None,
+        None,
+    ));
+    app.sync_render(&ctx);
+    let scale = app.zoom * 96.0 / 72.0;
+    let sup_id = app.editor.root().children[0].children[1].id;
+    let y_id = app.editor.root().children[2].id;
+    app.editor.set_caret(
+        Caret {
+            node: y_id,
+            offset: 1,
+        },
+        false,
+    );
+    app.editor.set_caret(
+        Caret {
+            node: sup_id,
+            offset: 1,
+        },
+        true,
+    );
+    let sup_region = app.hit_region(sup_id).expect("sup region");
+    let expected_inner_x = origin.x + sup_region.carets[1] * scale;
+    let active_caret = app.caret_rect(origin, scale).expect("caret rect");
+    assert!(
+        (active_caret.left() - expected_inner_x).abs() < 0.5,
+        "selection head inside superscript must stay at inner offset x ({expected_inner_x}), got {}",
+        active_caret.left()
+    );
+
+    assert!(app.load_math(
+        "<math><mtable><mtr><mtd><mi>ab</mi></mtd><mtd><mi>cd</mi></mtd></mtr></mtable><mo>+</mo><mi>z</mi></math>",
+        None,
+        None,
+    ));
+    app.sync_render(&ctx);
+    let cell_cd_id = app.editor.root().children[0].children[0].children[1].children[0].id;
+    let z_id = app.editor.root().children[2].id;
+    app.editor.set_caret(
+        Caret {
+            node: z_id,
+            offset: 1,
+        },
+        false,
+    );
+    app.editor.set_caret(
+        Caret {
+            node: cell_cd_id,
+            offset: 1,
+        },
+        true,
+    );
+    let cell_region = app.hit_region(cell_cd_id).expect("cell region");
+    let expected_cell_x = origin.x + cell_region.carets[1] * scale;
+    let table_caret = app.caret_rect(origin, scale).expect("table caret rect");
+    assert!(
+        (table_caret.left() - expected_cell_x).abs() < 0.5,
+        "selection head inside table cell must stay at cell offset x ({expected_cell_x}), got {}",
+        table_caret.left()
+    );
+}
+
+#[test]
+fn deleting_inside_sqrt_renders_placeholder_box_and_positions_caret_under_vinculum() {
+    let ctx = egui::Context::default();
+    let origin = Pos2::new(40.0, 40.0);
+    let mut app = super::helpers::app();
+    assert!(app.load_math("<math><msqrt><mi>x</mi></msqrt></math>", None, None));
+    app.sync_render(&ctx);
+
+    let x_id = app.editor.root().children[0].children[0].id;
+    app.editor.set_caret(
+        Caret {
+            node: x_id,
+            offset: 1,
+        },
+        false,
+    );
+    app.editor.delete(true);
+    app.mark_canvas_changed();
+    app.sync_render(&ctx);
+
+    let msqrt_node = &app.editor.root().children[0];
+    assert_eq!(msqrt_node.tag, "msqrt");
+    assert!(msqrt_node.children.is_empty());
+    let msqrt_id = msqrt_node.id;
+    assert_eq!(
+        app.editor.caret(),
+        Caret {
+            node: msqrt_id,
+            offset: 0,
+        }
+    );
+
+    let rendered = app.rendered.as_ref().expect("rendered empty sqrt");
+    let slot = rendered
+        .placeholders
+        .iter()
+        .find(|placeholder| placeholder.path == [0, 0])
+        .expect("empty <msqrt/> must inject a dashed placeholder box at [0, 0]");
+    let msqrt_region = app.hit_region(msqrt_id).expect("msqrt region");
+    assert!(
+        slot.x > msqrt_region.x + 2.0,
+        "placeholder ({}) must sit to the right of the radical hook ({})",
+        slot.x,
+        msqrt_region.x
+    );
+
+    let scale = app.zoom * 96.0 / 72.0;
+    let caret_rect = app
+        .caret_rect(origin, scale)
+        .expect("sqrt placeholder caret");
+    let slot_left = origin.x + slot.x * scale;
+    let slot_right = origin.x + (slot.x + slot.width) * scale;
+    let slot_top = origin.y + slot.y * scale;
+    let slot_bottom = origin.y + (slot.y + slot.height) * scale;
+    assert!(
+        caret_rect.left() >= slot_left && caret_rect.left() <= slot_right,
+        "caret x ({}) must sit inside placeholder [{slot_left}, {slot_right}] rather than over radical hook",
+        caret_rect.left()
+    );
+    assert!(
+        caret_rect.top() >= slot_top && caret_rect.bottom() <= slot_bottom,
+        "caret y [{}, {}] must sit inside placeholder [{slot_top}, {slot_bottom}]",
+        caret_rect.top(),
+        caret_rect.bottom()
+    );
+
+    // Clicking the placeholder lands inside `<msqrt>` and typing restores `\sqrt{y}`.
+    let click_pos = Pos2::new(
+        (slot_left + slot_right) * 0.5,
+        (slot_top + slot_bottom) * 0.5,
+    );
+    let clicked = app
+        .hit_test_caret(click_pos, origin, scale)
+        .expect("click empty sqrt placeholder");
+    assert_eq!(
+        clicked,
+        Caret {
+            node: msqrt_id,
+            offset: 0,
+        }
+    );
+    app.editor.set_caret(clicked, false);
+    app.handle_canvas_text("y");
+    assert_eq!(app.editor.math().to_latex(), r"\sqrt{y}");
+}
+
+#[test]
+fn hit_test_caret_canonicalizes_fences_structural_gaps_and_margin_clicks() {
+    let ctx = egui::Context::default();
+    let origin = Pos2::new(60.0, 40.0);
+
+    // 1. Clicking stretchy fence delimiters maps to canonical outside/inside boundary stops.
+    let mut fence_app = super::helpers::app();
+    assert!(fence_app.load_math(
+        r#"<math><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow></math>"#,
+        None,
+        None,
+    ));
+    fence_app.sync_render(&ctx);
+    let scale = fence_app.zoom * 96.0 / 72.0;
+    let root_id = fence_app.editor.root().id;
+    let open_id = fence_app.editor.root().children[0].children[0].id;
+    let x_id = fence_app.editor.root().children[0].children[1].id;
+    let close_id = fence_app.editor.root().children[0].children[2].id;
+    let open_region = fence_app.hit_region(open_id).expect("open paren region");
+    let close_region = fence_app.hit_region(close_id).expect("close paren region");
+
+    let click_pt = |pt_x: f32, pt_y: f32| origin + Vec2::new(pt_x * scale, pt_y * scale);
+    let open_left = fence_app
+        .hit_test_caret(
+            click_pt(
+                open_region.x + open_region.width * 0.2,
+                open_region.baseline,
+            ),
+            origin,
+            scale,
+        )
+        .expect("open left");
+    let open_right = fence_app
+        .hit_test_caret(
+            click_pt(
+                open_region.x + open_region.width * 0.8,
+                open_region.baseline,
+            ),
+            origin,
+            scale,
+        )
+        .expect("open right");
+    let close_left = fence_app
+        .hit_test_caret(
+            click_pt(
+                close_region.x + close_region.width * 0.2,
+                close_region.baseline,
+            ),
+            origin,
+            scale,
+        )
+        .expect("close left");
+    let close_right = fence_app
+        .hit_test_caret(
+            click_pt(
+                close_region.x + close_region.width * 0.8,
+                close_region.baseline,
+            ),
+            origin,
+            scale,
+        )
+        .expect("close right");
+
+    assert_eq!(
+        open_left,
+        Caret {
+            node: root_id,
+            offset: 0
+        }
+    );
+    assert_eq!(
+        open_right,
+        Caret {
+            node: x_id,
+            offset: 0
+        }
+    );
+    assert_eq!(
+        close_left,
+        Caret {
+            node: x_id,
+            offset: 1
+        }
+    );
+    assert_eq!(
+        close_right,
+        Caret {
+            node: root_id,
+            offset: 1
+        }
+    );
+    for caret in [open_left, open_right, close_left, close_right] {
+        assert!(fence_app.editor.is_canonical_caret(caret));
+    }
+
+    // 2. Clicking structural container gaps resolves to a valid canonical stop (never the container).
+    let structural_cases = [
+        (
+            "mfrac bar",
+            "<math><mfrac><mn>1</mn><mn>2</mn></mfrac></math>",
+            vec![0],
+        ),
+        (
+            "mtable gutter",
+            "<math><mtable><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr><mtr><mtd><mi>c</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable></math>",
+            vec![0],
+        ),
+        (
+            "mroot hook",
+            "<math><mroot><mi>x</mi><mn>3</mn></mroot></math>",
+            vec![0],
+        ),
+        (
+            "msup gap",
+            "<math><msup><mi>x</mi><mn>2</mn></msup></math>",
+            vec![0],
+        ),
+        (
+            "msub gap",
+            "<math><msub><mi>x</mi><mn>0</mn></msub></math>",
+            vec![0],
+        ),
+        (
+            "msubsup gap",
+            "<math><msubsup><mi>x</mi><mn>0</mn><mn>2</mn></msubsup></math>",
+            vec![0],
+        ),
+        (
+            "menclose border",
+            r#"<math><menclose notation="box"><mi>x</mi></menclose></math>"#,
+            vec![0],
+        ),
+        (
+            "mstyle wrapper",
+            r#"<math><mstyle displaystyle="true"><mi>x</mi></mstyle></math>"#,
+            vec![0],
+        ),
+        (
+            "mspace gap",
+            r#"<math><mi>a</mi><mspace width="1em"/><mi>b</mi></math>"#,
+            vec![1],
+        ),
+    ];
+
+    for (label, xml, container_path) in structural_cases {
+        let mut struct_app = super::helpers::app();
+        assert!(struct_app.load_math(xml, None, None), "{label}");
+        struct_app.sync_render(&ctx);
+        let struct_scale = struct_app.zoom * 96.0 / 72.0;
+        let container_id = struct_app
+            .editor
+            .id_at_path(&container_path)
+            .unwrap_or_else(|| panic!("{label}: missing container id"));
+        let container_region = struct_app
+            .hit_region(container_id)
+            .unwrap_or_else(|| panic!("{label}: missing container region"));
+        // Probe multiple points across the structural box (top-left border, center, bottom-right border).
+        for (fx, fy) in [(0.05, 0.5), (0.5, 0.5), (0.5, 0.05), (0.95, 0.5)] {
+            let click_pos = origin
+                + Vec2::new(
+                    (container_region.x + container_region.width * fx) * struct_scale,
+                    (container_region.y + container_region.height * fy) * struct_scale,
+                );
+            let caret = struct_app
+                .hit_test_caret(click_pos, origin, struct_scale)
+                .unwrap_or_else(|| panic!("{label}: click ({fx}, {fy}) returned None"));
+            let target = struct_app.editor.node(caret.node).expect("valid node");
+            assert!(
+                !target.is_fence_delimiter(),
+                "{label}: click must not land on fence delimiter"
+            );
+            assert!(
+                target.is_token() || target.is_row(),
+                "{label}: click must land on editable token/row, got <{}>",
+                target.tag
+            );
+            assert_ne!(
+                caret.node, container_id,
+                "{label}: click must not linger on structural container <{}>",
+                target.tag
+            );
+        }
+    }
+
+    // Clicking the evaluation bar `|` redirects to an editable stop (never `<mo>|</mo>`).
+    let mut eval_app = super::helpers::app();
+    assert!(eval_app.load_math(
+        "<math><mi>x</mi><msubsup><mo>|</mo><mn>0</mn><mn>1</mn></msubsup></math>",
+        None,
+        None,
+    ));
+    eval_app.sync_render(&ctx);
+    let eval_scale = eval_app.zoom * 96.0 / 72.0;
+    let bar_id = eval_app.editor.root().children[1].children[0].id;
+    let bar_region = eval_app.hit_region(bar_id).expect("eval bar region");
+    let bar_click = origin
+        + Vec2::new(
+            (bar_region.x + bar_region.width * 0.5) * eval_scale,
+            bar_region.baseline * eval_scale,
+        );
+    let bar_caret = eval_app
+        .hit_test_caret(bar_click, origin, eval_scale)
+        .expect("eval bar click");
+    assert_ne!(bar_caret.node, bar_id);
+    assert!(eval_app.editor.is_canonical_caret(bar_caret));
+
+    // 3. Left-margin clicks map to the leading canonical stop; right-margin clicks map to trailing.
+    let mut margin_app = super::helpers::app();
+    assert!(margin_app.load_math("<math><mi>x</mi><mo>+</mo><mn>1</mn></math>", None, None));
+    margin_app.sync_render(&ctx);
+    let margin_scale = margin_app.zoom * 96.0 / 72.0;
+    let root_region = margin_app
+        .hit_region(margin_app.editor.root().id)
+        .expect("root region");
+    let stops = margin_app.editor.canonical_stops();
+
+    let left_margin = Pos2::new(
+        origin.x + (root_region.x - 18.0) * margin_scale,
+        origin.y + root_region.baseline * margin_scale,
+    );
+    let right_margin = Pos2::new(
+        origin.x + (root_region.x + root_region.width + 18.0) * margin_scale,
+        origin.y + root_region.baseline * margin_scale,
+    );
+    assert_eq!(
+        margin_app.hit_test_caret(left_margin, origin, margin_scale),
+        stops.first().copied(),
+        "left-margin click must map to leading canonical stop"
+    );
+    assert_eq!(
+        margin_app.hit_test_caret(right_margin, origin, margin_scale),
+        stops.last().copied(),
+        "right-margin click must map to trailing canonical stop"
+    );
+
+    // 4. Exact containment (`0pt`) wins over `1pt` tolerance on deeper adjacent children.
+    let mut exact_app = super::helpers::app();
+    assert!(exact_app.load_math(
+        "<math><mi>x</mi><mo>+</mo><mfrac><mn>1</mn><mn>2</mn></mfrac></math>",
+        None,
+        None,
+    ));
+    exact_app.sync_render(&ctx);
+    let exact_scale = exact_app.zoom * 96.0 / 72.0;
+    let plus_id = exact_app.editor.root().children[1].id;
+    let plus_region = exact_app.hit_region(plus_id).expect("plus region");
+    let inside_plus = origin
+        + Vec2::new(
+            (plus_region.x + plus_region.width * 0.9) * exact_scale,
+            plus_region.baseline * exact_scale,
+        );
+    let plus_caret = exact_app
+        .hit_test_caret(inside_plus, origin, exact_scale)
+        .expect("inside plus click");
+    assert_eq!(plus_caret.node, plus_id);
+}
+
+#[test]
+fn vertical_navigation_anchors_on_caret_x_skips_fences_and_enters_closest_nested_level() {
+    let ctx = egui::Context::default();
+
+    // 1. Caret-x anchoring preserves horizontal alignment near right and left ends.
+    let mut frac_app = super::helpers::app();
+    assert!(frac_app.load_math(
+        "<math><mfrac><mi>abcdef</mi><mi>ghijkl</mi></mfrac></math>",
+        None,
+        None,
+    ));
+    frac_app.sync_render(&ctx);
+    let num_id = frac_app.editor.root().children[0].children[0].id;
+    let den_id = frac_app.editor.root().children[0].children[1].id;
+    frac_app.editor.set_caret(
+        Caret {
+            node: num_id,
+            offset: 5,
+        },
+        false,
+    );
+    frac_app.move_caret_vertically(true, false);
+    assert_eq!(frac_app.editor.caret().node, den_id);
+    assert!(
+        frac_app.editor.caret().offset >= 4,
+        "ArrowDown from right end of numerator must land near right end of denominator, got offset {}",
+        frac_app.editor.caret().offset
+    );
+
+    frac_app.editor.set_caret(
+        Caret {
+            node: den_id,
+            offset: 1,
+        },
+        false,
+    );
+    frac_app.move_caret_vertically(false, false);
+    assert_eq!(frac_app.editor.caret().node, num_id);
+    assert!(
+        frac_app.editor.caret().offset <= 2,
+        "ArrowUp from left end of denominator must land near left end of numerator, got offset {}",
+        frac_app.editor.caret().offset
+    );
+
+    // 2. Nested fraction `\frac{a}{\frac{1}{2}}` enters vertically closest level first.
+    let mut nested_down = super::helpers::app();
+    assert!(nested_down.load_math(
+        "<math><mfrac><mi>a</mi><mfrac><mn>1</mn><mn>2</mn></mfrac></mfrac></math>",
+        None,
+        None,
+    ));
+    nested_down.sync_render(&ctx);
+    let top_a = nested_down.editor.root().children[0].children[0].id;
+    let inner_1 = nested_down.editor.root().children[0].children[1].children[0].id;
+    let inner_2 = nested_down.editor.root().children[0].children[1].children[1].id;
+    nested_down.editor.set_caret(
+        Caret {
+            node: top_a,
+            offset: 0,
+        },
+        false,
+    );
+    nested_down.move_caret_vertically(true, false);
+    assert_eq!(
+        nested_down.editor.caret().node,
+        inner_1,
+        "ArrowDown from `a` must enter vertically closer inner numerator `1`, not `2`"
+    );
+    nested_down.move_caret_vertically(true, false);
+    assert_eq!(nested_down.editor.caret().node, inner_2);
+    nested_down.move_caret_vertically(false, false);
+    assert_eq!(nested_down.editor.caret().node, inner_1);
+    nested_down.move_caret_vertically(false, false);
+    assert_eq!(nested_down.editor.caret().node, top_a);
+
+    // Symmetric upward entry: `\frac{\frac{1}{2}}{a}` from `a` enters `2` before `1`.
+    let mut nested_up = super::helpers::app();
+    assert!(nested_up.load_math(
+        "<math><mfrac><mfrac><mn>1</mn><mn>2</mn></mfrac><mi>a</mi></mfrac></math>",
+        None,
+        None,
+    ));
+    nested_up.sync_render(&ctx);
+    let up_inner_2 = nested_up.editor.root().children[0].children[0].children[1].id;
+    let bot_a = nested_up.editor.root().children[0].children[1].id;
+    nested_up.editor.set_caret(
+        Caret {
+            node: bot_a,
+            offset: 0,
+        },
+        false,
+    );
+    nested_up.move_caret_vertically(false, false);
+    assert_eq!(
+        nested_up.editor.caret().node,
+        up_inner_2,
+        "ArrowUp from `a` must enter vertically closer inner denominator `2`, not `1`"
+    );
+
+    // 3. Vertical movement never lands on a `FenceDelimiter` token.
+    let mut fenced_frac = super::helpers::app();
+    assert!(fenced_frac.load_math(
+        r#"<math><mfrac><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow><mi>yyyyyy</mi></mfrac></math>"#,
+        None,
+        None,
+    ));
+    fenced_frac.sync_render(&ctx);
+    let inner_x_id = fenced_frac.editor.root().children[0].children[0].children[1].id;
+    let wide_den_id = fenced_frac.editor.root().children[0].children[1].id;
+    fenced_frac.editor.set_caret(
+        Caret {
+            node: wide_den_id,
+            offset: 0,
+        },
+        false,
+    );
+    fenced_frac.move_caret_vertically(false, false);
+    let landed = fenced_frac.editor.caret();
+    assert!(
+        !fenced_frac
+            .editor
+            .node(landed.node)
+            .unwrap()
+            .is_fence_delimiter(),
+        "ArrowUp must never land on a FenceDelimiter"
+    );
+    assert_eq!(landed.node, inner_x_id);
+
+    // 4. `<mmultiscripts>` vertical navigation and visual selection ordering (prescripts -> base -> postscripts).
+    let mut multi_app = super::helpers::app();
+    assert!(multi_app.load_math(
+        "<math><mmultiscripts><mi>X</mi><mi>b</mi><mi>a</mi><mprescripts/><mi>d</mi><mi>c</mi></mmultiscripts><mo>+</mo><mi>y</mi></math>",
+        None,
+        None,
+    ));
+    multi_app.sync_render(&ctx);
+    let multi = &multi_app.editor.root().children[0];
+    let post_sub_id = multi.children[1].id;
+    let post_sup_id = multi.children[2].id;
+    let pre_sub_id = multi.children[4].id;
+    let pre_sup_id = multi.children[5].id;
+    let origin = Pos2::new(40.0, 40.0);
+    let multi_scale = multi_app.zoom * 96.0 / 72.0;
+
+    // Selecting forward from prescript `d` to `+y` keeps the caret on the trailing right edge of `+y`,
+    // and reversing from `y` into prescript `d` stays aligned with the inner prescript slot.
+    let y_id = multi_app.editor.root().children[2].id;
+    multi_app.editor.set_caret(
+        Caret {
+            node: pre_sub_id,
+            offset: 0,
+        },
+        false,
+    );
+    multi_app.editor.set_caret(
+        Caret {
+            node: y_id,
+            offset: 1,
+        },
+        true,
+    );
+    let sel_rect = multi_app
+        .selection_rect(origin, multi_scale)
+        .expect("selection rect from prescript to y");
+    let fwd_caret = multi_app
+        .caret_rect(origin, multi_scale)
+        .expect("forward selection caret");
+    assert!(
+        (fwd_caret.left() - sel_rect.right()).abs() < 1.0,
+        "forward selection from prescript to y must keep caret at selection right edge ({}), got {}",
+        sel_rect.right(),
+        fwd_caret.left()
+    );
+
+    multi_app.editor.set_caret(
+        Caret {
+            node: pre_sub_id,
+            offset: 0,
+        },
+        false,
+    );
+    multi_app.move_caret_vertically(false, false);
+    assert_eq!(multi_app.editor.caret().node, pre_sup_id);
+    multi_app.move_caret_vertically(true, false);
+    assert_eq!(multi_app.editor.caret().node, pre_sub_id);
+
+    multi_app.editor.set_caret(
+        Caret {
+            node: post_sub_id,
+            offset: 0,
+        },
+        false,
+    );
+    multi_app.move_caret_vertically(false, false);
+    assert_eq!(multi_app.editor.caret().node, post_sup_id);
+    multi_app.move_caret_vertically(true, false);
+    assert_eq!(multi_app.editor.caret().node, post_sub_id);
+}
+
+#[test]
+fn cross_layer_caret_invariant_sweep_across_structures_and_roundtrips() {
+    let ctx = egui::Context::default();
+    let origin = Pos2::new(60.0, 50.0);
+
+    enum CaseInput {
+        Latex(&'static str),
+        MathMl(&'static str),
+    }
+
+    let cases = [
+        ("fraction", CaseInput::Latex(r"\frac{1}{2}")),
+        ("dfrac", CaseInput::Latex(r"\dfrac{1}{2}")),
+        ("nested fraction", CaseInput::Latex(r"\frac{a}{\frac{1}{2}}")),
+        ("hat accent", CaseInput::Latex(r"\hat{x}")),
+        ("vec accent", CaseInput::Latex(r"\vec{x}")),
+        ("overline", CaseInput::Latex(r"\overline{AB}")),
+        ("underbrace", CaseInput::Latex(r"\underbrace{AB}_{k}")),
+        ("labeled right arrow", CaseInput::Latex(r"\xrightarrow{a}")),
+        ("labeled arrow with sub/sup", CaseInput::Latex(r"\xleftarrow[b]{a}")),
+        ("trailing eval bar", CaseInput::Latex(r"x|_{0}^{1}")),
+        ("fenced eval bar", CaseInput::Latex(r"\left. x \right|_{0}^{1}")),
+        ("function sin x", CaseInput::Latex(r"\sin x")),
+        (
+            "OMML function with U+2061",
+            CaseInput::MathMl("<math><mrow><mi>sin</mi><mo>\u{2061}</mo><mi>x</mi></mrow></math>"),
+        ),
+        ("single-sided fence", CaseInput::Latex(r"\left\{ x \right.")),
+        (
+            "cases environment",
+            CaseInput::Latex(r"\begin{cases} x & 1 \\ y & 2 \end{cases}"),
+        ),
+        ("nth root", CaseInput::Latex(r"\sqrt[3]{x}")),
+        (
+            "mmultiscripts",
+            CaseInput::MathMl(
+                "<math><mmultiscripts><mi>X</mi><mi>b</mi><mi>a</mi><mprescripts/><mi>d</mi><mi>c</mi></mmultiscripts></math>",
+            ),
+        ),
+        (
+            "matrix table",
+            CaseInput::Latex(r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}"),
+        ),
+        ("empty msqrt", CaseInput::MathMl("<math><msqrt/></math>")),
+        (
+            "empty wrapped mrow",
+            CaseInput::MathMl("<math><mrow/></math>"),
+        ),
+        (
+            "whitespace mtext",
+            CaseInput::MathMl(
+                "<math><mi>a</mi><mtext>\u{2009}</mtext><mtext>  </mtext><mi>b</mi></math>",
+            ),
+        ),
+    ];
+
+    for (label, input) in cases {
+        let base_math = match input {
+            CaseInput::Latex(latex) => eqntide::service::parse_latex_to_mathml(latex)
+                .unwrap_or_else(|err| panic!("{label}: LaTeX parse failed: {err}")),
+            CaseInput::MathMl(xml) => MathNode::parse(xml)
+                .unwrap_or_else(|err| panic!("{label}: MathML parse failed: {err}")),
+        };
+
+        let mut variants: Vec<(&str, MathNode)> = vec![("direct", base_math.clone())];
+        if let Ok(omml_elem) = eqntide::omml::mathml_to_omml(&base_math) {
+            if let Ok(decoded) = eqntide::omml::omml_to_mathml(&omml_elem) {
+                if !decoded.children.is_empty() {
+                    variants.push(("OMML", decoded));
+                }
+            }
+        }
+        if let Ok(mtef_bytes) = eqntide::mathml_to_mtef_bytes(&base_math) {
+            if let Some(decoded) = eqntide::mtef_to_mathml(&eqntide::mtef::build_mtef(&mtef_bytes))
+            {
+                if !decoded.children.is_empty() {
+                    variants.push(("MTEF", decoded));
+                }
+            }
+        }
+
+        for (variant, math) in variants {
+            let mut app = super::helpers::app();
+            assert!(
+                app.load_math(&math.to_xml(), None, None),
+                "{label} ({variant}): load_math failed"
+            );
+            app.sync_render(&ctx);
+            let scale = app.zoom * 96.0 / 72.0;
+            let rendered = app
+                .rendered
+                .as_ref()
+                .unwrap_or_else(|| panic!("{label} ({variant}): missing rendered preview"));
+            let eq_w = rendered.preview.preview.width_pt * scale;
+            let eq_h = rendered.preview.preview.height_pt * scale;
+
+            // Initial caret must always be canonical.
+            assert!(
+                app.editor.is_canonical_caret(app.editor.caret()),
+                "{label} ({variant}): initial caret {:?} is not canonical",
+                app.editor.caret()
+            );
+
+            let stops = app.editor.canonical_stops();
+            assert!(
+                !stops.is_empty(),
+                "{label} ({variant}): canonical_stops must not be empty"
+            );
+
+            // Forward and backward ArrowRight / ArrowLeft sweeps must traverse every stop once.
+            app.editor.move_caret(Move::Home, false);
+            let mut forward = vec![app.editor.caret()];
+            for _ in 1..stops.len() {
+                app.editor.move_caret(Move::Right, false);
+                forward.push(app.editor.caret());
+            }
+            assert_eq!(
+                forward, stops,
+                "{label} ({variant}): ArrowRight sweep diverged from canonical_stops"
+            );
+            let mut backward = vec![app.editor.caret()];
+            for _ in 1..stops.len() {
+                app.editor.move_caret(Move::Left, false);
+                backward.push(app.editor.caret());
+            }
+            backward.reverse();
+            assert_eq!(
+                backward, stops,
+                "{label} ({variant}): ArrowLeft sweep did not reverse ArrowRight"
+            );
+
+            // Every canonical stop must have a valid HitRegion, non-origin caret_rect,
+            // accurate baseline straddling, and valid click round-trip.
+            for (stop_idx, &stop) in stops.iter().enumerate() {
+                let stop_node = app
+                    .editor
+                    .node(stop.node)
+                    .unwrap_or_else(|| panic!("{label} ({variant}): stop {stop_idx} missing node"));
+                assert!(
+                    !stop_node.is_fence_delimiter(),
+                    "{label} ({variant}): canonical stop {stop_idx} landed on FenceDelimiter"
+                );
+                let stop_tag = stop_node.tag.clone();
+                let is_placeholder = stop.node != app.editor.root().id
+                    && stop_node.text.is_empty()
+                    && stop_node.children.is_empty();
+                let region = app.hit_region(stop.node).unwrap_or_else(|| {
+                    panic!(
+                        "{label} ({variant}): stop {stop_idx} ({stop:?}, <{stop_tag}>) has no HitRegion"
+                    )
+                });
+                app.editor.set_caret(stop, false);
+                let rect = app.caret_rect(origin, scale).unwrap_or_else(|| {
+                    panic!("{label} ({variant}): stop {stop_idx} ({stop:?}) has no caret_rect")
+                });
+                assert!(
+                    rect.left().is_finite()
+                        && rect.top().is_finite()
+                        && rect.height().is_finite()
+                        && rect.height() >= 4.0,
+                    "{label} ({variant}): stop {stop_idx} produced invalid caret_rect {rect:?}"
+                );
+                assert!(
+                    rect.left() >= origin.x - 4.0 && rect.left() <= origin.x + eq_w + 6.0,
+                    "{label} ({variant}): stop {stop_idx} ({stop:?}) caret x={} out of equation bounds [{}, {}]",
+                    rect.left(),
+                    origin.x,
+                    origin.x + eq_w
+                );
+                assert!(
+                    rect.bottom() >= origin.y - 4.0 && rect.top() <= origin.y + eq_h + 6.0,
+                    "{label} ({variant}): stop {stop_idx} ({stop:?}) caret y=[{}, {}] out of equation bounds [{}, {}]",
+                    rect.top(),
+                    rect.bottom(),
+                    origin.y,
+                    origin.y + eq_h
+                );
+                if !is_placeholder {
+                    let baseline_screen = origin.y + region.baseline * scale;
+                    assert!(
+                        rect.top() < baseline_screen && rect.bottom() > baseline_screen,
+                        "{label} ({variant}): stop {stop_idx} ({stop:?}) caret [{}, {}] does not straddle baseline {baseline_screen}",
+                        rect.top(),
+                        rect.bottom()
+                    );
+                }
+                if stop_idx > 0 && eq_w > 2.0 {
+                    let dist_from_origin = (rect.min - origin).length();
+                    assert!(
+                        dist_from_origin > 0.5,
+                        "{label} ({variant}): stop {stop_idx} ({stop:?}) teleported to canvas origin"
+                    );
+                }
+
+                // Clicking at the rendered caret must always resolve to an editable token or row.
+                let clicked = app
+                    .hit_test_caret(rect.center(), origin, scale)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{label} ({variant}): hit_test_caret at stop {stop_idx} ({:?}) returned None",
+                            rect.center()
+                        )
+                    });
+                let clicked_node = app
+                    .editor
+                    .node(clicked.node)
+                    .expect("clicked node must exist");
+                assert!(
+                    !clicked_node.is_fence_delimiter(),
+                    "{label} ({variant}): click at stop {stop_idx} landed on FenceDelimiter"
+                );
+                assert!(
+                    clicked_node.is_token() || clicked_node.is_row(),
+                    "{label} ({variant}): click at stop {stop_idx} landed on structural <{}>",
+                    clicked_node.tag
+                );
+                app.editor.set_caret(clicked, false);
+                assert!(
+                    app.caret_rect(origin, scale).is_some(),
+                    "{label} ({variant}): clicked caret {clicked:?} failed to resolve caret_rect"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn embellishment_base_caret_height_fits_base_under_accent() {
+    let ctx = egui::Context::default();
+    let origin = Pos2::new(60.0, 50.0);
+
+    // 1. Over-accents (`\hat{x}`, `\vec{x}`, `\overline{AB}`): caret inside the base is strictly
+    // shorter than the outside main-row caret and stays strictly below the over-accent top.
+    for (label, latex) in [
+        ("hat", r"\hat{x}"),
+        ("vec", r"\vec{x}"),
+        ("overline", r"\overline{AB}"),
+    ] {
+        let math = eqntide::service::parse_latex_to_mathml(latex).unwrap();
+        let mut app = super::helpers::app();
+        assert!(app.load_math(&math.to_xml(), None, None), "{label}");
+        app.sync_render(&ctx);
+        let scale = app.zoom * 96.0 / 72.0;
+
+        app.editor.move_caret(Move::Home, false);
+        let outside_before = app.caret_rect(origin, scale).expect("outside before");
+        app.editor.move_caret(Move::End, false);
+        let outside_after = app.caret_rect(origin, scale).expect("outside after");
+
+        app.editor.move_caret(Move::Home, false);
+        app.editor.move_caret(Move::Right, false);
+        let inside_rect = app.caret_rect(origin, scale).expect("inside base");
+        assert!(
+            inside_rect.height() < outside_before.height() - 1.0
+                && inside_rect.height() < outside_after.height() - 1.0,
+            "{label}: caret height inside base ({}) must be strictly shorter than outside ({}, {})",
+            inside_rect.height(),
+            outside_before.height(),
+            outside_after.height()
+        );
+        let mover_id = app.editor.root().children[0].id;
+        let mover_region = app.hit_region(mover_id).expect("mover region");
+        assert!(
+            inside_rect.top() > origin.y + mover_region.y * scale + 0.5,
+            "{label}: caret top inside base ({}) must stay strictly below over-accent top ({})",
+            inside_rect.top(),
+            origin.y + mover_region.y * scale
+        );
+    }
+
+    // 2. Under-accents (`\underline{x}`, `\underbrace{AB}_{n}`): caret inside the base is strictly
+    // shorter than outside and stays strictly above the underbar/underbrace.
+    for (label, latex) in [
+        ("underline", r"\underline{x}"),
+        ("underbrace", r"\underbrace{AB}_{n}"),
+    ] {
+        let math = eqntide::service::parse_latex_to_mathml(latex).unwrap();
+        let mut under_app = super::helpers::app();
+        assert!(under_app.load_math(&math.to_xml(), None, None), "{label}");
+        under_app.sync_render(&ctx);
+        let under_scale = under_app.zoom * 96.0 / 72.0;
+
+        under_app.editor.move_caret(Move::Home, false);
+        let outside_before = under_app
+            .caret_rect(origin, under_scale)
+            .expect("outside before");
+        under_app.editor.move_caret(Move::End, false);
+        let outside_after = under_app
+            .caret_rect(origin, under_scale)
+            .expect("outside after");
+
+        under_app.editor.move_caret(Move::Home, false);
+        under_app.editor.move_caret(Move::Right, false);
+        let inside_rect = under_app.caret_rect(origin, under_scale).expect("inside");
+        let under_wrapper_id = under_app.editor.root().children[0].id;
+        let under_wrapper = under_app
+            .hit_region(under_wrapper_id)
+            .expect("munder region");
+        let base_region = under_app
+            .hit_region(under_app.editor.caret().node)
+            .expect("base region");
+        assert!(
+            inside_rect.height() < outside_before.height() - 1.0
+                && inside_rect.height() < outside_after.height() - 1.0,
+            "{label}: inside caret height ({}) must be strictly shorter than outside ({}, {})",
+            inside_rect.height(),
+            outside_before.height(),
+            outside_after.height()
+        );
+        let underbar_top_approx =
+            origin.y + (base_region.y + base_region.height + 0.05 * CANVAS_FONT_PT) * under_scale;
+        assert!(
+            inside_rect.bottom() < underbar_top_approx
+                && inside_rect.bottom()
+                    < origin.y + (under_wrapper.y + under_wrapper.height) * under_scale - 1.0,
+            "{label}: inside caret bottom ({}) must stay strictly above underbar/underbrace ({underbar_top_approx})",
+            inside_rect.bottom()
+        );
+    }
+
+    // 3. `\widehat{ABC}` (both standalone and token-adjacent `a\widehat{ABC}b`): outside carets
+    // expand vertically to cover the `\widehat` roof, while inside carets stay neatly under it.
+    let widehat_math = eqntide::service::parse_latex_to_mathml(r"\widehat{ABC}").unwrap();
+    let mut widehat_app = super::helpers::app();
+    assert!(widehat_app.load_math(&widehat_math.to_xml(), None, None));
+    widehat_app.sync_render(&ctx);
+    let widehat_scale = widehat_app.zoom * 96.0 / 72.0;
+    let widehat_mover_id = widehat_app.editor.root().children[0].id;
+    let widehat_mover_region = widehat_app
+        .hit_region(widehat_mover_id)
+        .expect("widehat mover region");
+    let widehat_roof_top = origin.y + widehat_mover_region.y * widehat_scale;
+
+    widehat_app.editor.move_caret(Move::Home, false);
+    let widehat_before = widehat_app
+        .caret_rect(origin, widehat_scale)
+        .expect("widehat before");
+    widehat_app.editor.move_caret(Move::End, false);
+    let widehat_after = widehat_app
+        .caret_rect(origin, widehat_scale)
+        .expect("widehat after");
+    widehat_app.editor.move_caret(Move::Home, false);
+    widehat_app.editor.move_caret(Move::Right, false);
+    let widehat_inside = widehat_app
+        .caret_rect(origin, widehat_scale)
+        .expect("widehat inside");
+
+    assert!(
+        widehat_before.top() <= widehat_roof_top + 0.5
+            && widehat_after.top() <= widehat_roof_top + 0.5,
+        "outside \\widehat{{ABC}} carets ({}, {}) must reach at least the mover roof ({widehat_roof_top})",
+        widehat_before.top(),
+        widehat_after.top()
+    );
+    assert!(
+        widehat_inside.top() > widehat_roof_top + 0.5
+            && widehat_inside.height() < widehat_before.height() - 1.0
+            && widehat_inside.height() < widehat_after.height() - 1.0,
+        "inside \\widehat{{ABC}} caret (top={}, h={}) must stay below roof ({widehat_roof_top}) and shorter than outside ({}, {})",
+        widehat_inside.top(),
+        widehat_inside.height(),
+        widehat_before.height(),
+        widehat_after.height()
+    );
+
+    // Token-adjacent stops in `a\widehat{ABC}b` (`a|\widehat{ABC}b` and `a\widehat{ABC}|b`).
+    let adj_math = eqntide::service::parse_latex_to_mathml(r"a\widehat{ABC}b").unwrap();
+    let mut adj_app = super::helpers::app();
+    assert!(adj_app.load_math(&adj_math.to_xml(), None, None));
+    adj_app.sync_render(&ctx);
+    let adj_scale = adj_app.zoom * 96.0 / 72.0;
+    let adj_a_id = adj_app.editor.root().children[0].id;
+    let adj_mover_id = adj_app.editor.root().children[1].id;
+    let adj_b_id = adj_app.editor.root().children[2].id;
+    let adj_mover_region = adj_app
+        .hit_region(adj_mover_id)
+        .expect("adj widehat mover region");
+    let adj_roof_top = origin.y + adj_mover_region.y * adj_scale;
+
+    adj_app.editor.set_caret(
+        Caret {
+            node: adj_a_id,
+            offset: 1,
+        },
+        false,
+    );
+    let adj_before = adj_app
+        .caret_rect(origin, adj_scale)
+        .expect("caret after a before widehat");
+    adj_app.editor.set_caret(
+        Caret {
+            node: adj_b_id,
+            offset: 0,
+        },
+        false,
+    );
+    let adj_after = adj_app
+        .caret_rect(origin, adj_scale)
+        .expect("caret before b after widehat");
+    assert!(
+        adj_before.top() <= adj_roof_top + 0.5 && adj_after.top() <= adj_roof_top + 0.5,
+        "token-adjacent carets around \\widehat{{ABC}} ({}, {}) must expand to cover roof ({adj_roof_top})",
+        adj_before.top(),
+        adj_after.top()
+    );
+
+    // 4. Normal flat `ABC` uses balanced `0.85 / 0.20` caret ratios (top clearly above cap height).
+    let mut flat_app = super::helpers::app();
+    assert!(flat_app.load_math("<math><mi>A</mi><mi>B</mi><mi>C</mi></math>", None, None));
+    flat_app.sync_render(&ctx);
+    let flat_scale = flat_app.zoom * 96.0 / 72.0;
+    flat_app.editor.move_caret(Move::End, false);
+    let flat_c_id = flat_app.editor.root().children[2].id;
+    let flat_c_region = flat_app.hit_region(flat_c_id).expect("C region");
+    let flat_caret = flat_app.caret_rect(origin, flat_scale).expect("flat caret");
+    let flat_expected_top =
+        origin.y + (flat_c_region.baseline - 0.85 * CANVAS_FONT_PT) * flat_scale;
+    let flat_expected_bottom =
+        origin.y + (flat_c_region.baseline + 0.20 * CANVAS_FONT_PT) * flat_scale;
+    assert!(
+        (flat_caret.top() - flat_expected_top).abs() < 0.5
+            && (flat_caret.bottom() - flat_expected_bottom).abs() < 0.5,
+        "flat ABC caret [{}, {}] must match 0.85/0.20 ratios [{flat_expected_top}, {flat_expected_bottom}]",
+        flat_caret.top(),
+        flat_caret.bottom()
+    );
+    assert!(
+        flat_caret.top() < origin.y + flat_c_region.y * flat_scale - 0.5,
+        "flat ABC caret top ({}) must rise clearly above cap height ({})",
+        flat_caret.top(),
+        origin.y + flat_c_region.y * flat_scale
+    );
+
+    // 5. Labeled arrows (`\xrightarrow{a}`) are excluded from embellishment-base shrinking
+    // and retain standard script-scaled caret height inside their label.
+    let arrow_math = eqntide::service::parse_latex_to_mathml(r"\xrightarrow{a}").unwrap();
+    let mut arrow_app = super::helpers::app();
+    assert!(arrow_app.load_math(&arrow_math.to_xml(), None, None));
+    arrow_app.sync_render(&ctx);
+    let arrow_scale = arrow_app.zoom * 96.0 / 72.0;
+    arrow_app.editor.move_caret(Move::Home, false);
+    arrow_app.editor.move_caret(Move::Right, false);
+    let label_node_id = arrow_app.editor.caret().node;
+    let expected_height = (0.85 + 0.20) * arrow_app.caret_font_pt(label_node_id) * arrow_scale;
+    let label_caret = arrow_app
+        .caret_rect(origin, arrow_scale)
+        .expect("arrow label caret");
+    assert!(
+        (label_caret.height() - expected_height).abs() < 0.5,
+        "labeled arrow label caret ({}) must keep standard script caret height ({expected_height})",
+        label_caret.height()
+    );
+}
