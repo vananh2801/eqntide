@@ -1,0 +1,38 @@
+# Tasks
+
+## 1. Measurement data and DOCX extraction
+
+- [x] 1.1 Define a versioned case/measurement manifest with raw units, normalized points, provenance, nullable unknowns, host metadata, and stable case ids; add validation tests for missing depth, missing host cells, invalid units, and mixed text/equation sizes.
+- [x] 1.2 Implement read-only DOCX extraction for OLE relationships and field spans, run/paragraph/style/default properties, displayed dimensions, EMF physical frame, and scale; add small synthetic fixtures proving half-point/twip/EMU/0.01mm conversion, inherited versus explicit position, scaled shapes, and ambiguity handling. Verify source hashes remain unchanged after extraction.
+- [x] 1.3 Document and test the extraction command and output schema, including ordinary pictures, unresolved properties, and native MathType equations without authoritative depth; verify unknown baseline is never reported as zero.
+
+- [x] 1.4 Support intake of an existing user-provided MathType DOCX and optional matching PDF without requiring regeneration; verify a read-only inventory records available metadata, source hashes, usable cases, and missing controlled cases without extracting application code.
+
+- [x] 1.5 Extend read-only preview geometry extraction to WMF placeable headers using documented bounds and units-per-inch; retain checksum/raw metadata and explicit unknown reasons for standard WMF or malformed headers. Test non-default units, signed bounds, invalid checksum/units/truncation, DOCX scale integration, unchanged source hashes, and rerun the user sample inventory.
+
+## 2. Reproducible equation corpus
+
+- [x] 2.1 Add the seven-case core manifest (excluding multi-row matrices and `\begin{aligned}` systems of equations) at 12/24/48/72pt and an opt-in exporter using existing renderer/service APIs to record actual frame dimensions and depth; add tests matching exported depth to renderer output, ensuring padding is counted once and generation does not change normal conversion behavior.
+- [x] 2.2 Produce the core baseline comparison sheets with stable row ids, before/after prose, and an equation-level baseline probe; render and inspect generated artifacts using the relevant document/PDF skills. Deliver the 28-row core corpus (excluding multi-row matrices and `\begin{aligned}` systems; any earlier 32-row historical Word bundle retains matrix rows as out-of-scope/non-gating) and a deterministic mapping between rows and measurement records.
+- [x] 2.3 Provide a host collection checklist for Word/Windows, available WPS Windows/Linux builds, and optional native MathType reference creation; include exact source/font settings, app versions, source hashes, PDF export settings, save/reopen copies, and a coverage manifest. Verify a dry run produces a usable measurement bundle and clearly labels unavailable references.
+
+## 3. Host quantization and baseline observations
+
+- [x] 3.1 Add an opt-in requested-position sweep over -2..+2pt by 0.25pt for simple/display-fraction at 12/72pt, with host instructions to collect API readback and saved XML; verify the analyzer distinguishes requested, observed, and persisted positions and reports the observed quantum without assuming whole-point support.
+- [x] 3.2 Implement calibrated observation import and baseline error reporting in points using body text baselines and a known equation probe transform; add synthetic tests for positive/negative offsets, non-unit image scale, uncertainty propagation, and rejection of uncalibrated screenshot pixels. Deliver an annotated sample showing how the equation baseline was established independently of ink bounds.
+- [x] 3.3 Collect or import the core host bundles for the seven in-scope inline structures (28 rows, excluding multi-row matrices and `\begin{aligned}` systems of equations), preserving DOCX, actual host-exported PDF, representative screen observations, and manifests; verify each available cell links to raw evidence and every unavailable host/reference is explicitly listed rather than filled with assumed data.
+
+## 4. Controlled comparisons and recommendation
+
+- [x] 4.1 Extend the controlled subset across font families/styles, separate text/equation sizes, and 50/100/150 percent image scale; add tests for scale normalization and field separation and deliver case-matched comparisons with font substitutions identified.
+- [x] 4.2 Verify Insert, Edit, single/batch Toggle TeX, paragraph-end/table-cell placement, save/reopen, navigation, and continued typing on available hosts; deliver a result matrix including WPS direct versus normal insertion paths and separate fixed-line-spacing clipping observations. Confirm font size/bold/italic and surrounding text retain the previously validated behavior; record unavailable host checks explicitly.
+- [x] 4.3 Compare geometry-only, current policies, and candidate offset models with the design's training/hold-out split across the seven in-scope inline structures (excluding multi-row matrices and `\begin{aligned}` systems of equations); add synthetic analysis tests with a known offset and host quantum, and deliver signed/absolute residual summaries and uncertainty by host/path/font without changing production coefficients.
+- [x] 4.4 Deliver the calibration report with reproducible commands, raw evidence links, fitted coefficients or an explicit inconclusive result, missing measurements, and a recommendation for a later production change. Verify conclusions use held-out cases, do not claim coverage for absent hosts, and trace every model parameter to measured outputs or publicly documented format parameters rather than MathType implementation code.
+- [x] 4.5 Implement the project cross-host display acceptance assessment separately from stored DOCX correctness for in-scope inline equations (excluding multi-row matrices and `\begin{aligned}` systems of equations as out-of-scope/non-gating): require maximum per-equation extreme difference <=0.5pt and median representative difference <=0.25pt, grouped by host/build, path, size, font/style and scale. For vector comparisons use each equation's maximum absolute point difference as its extreme and absolute signed-point median as its representative; baseline comparison uses the absolute baseline-offset difference for both. Retain PDF/screen and method distinctions, policy provenance, uncertainty and incomplete cells. Test inclusive boundaries, either limit exceeded, equation weighting, failed subgroups hidden by pooling, -38 versus expected -39 stored half-points, independent content/formatting failure, boundary-straddling uncertainty, out-of-scope multi-row matrix/`\begin{aligned}` exclusion, and uncalibrated evidence. Reassess the supplied Word/WPS pairs and update the report without inferring absolute baseline accuracy or marking outstanding host/lifecycle coverage complete.
+
+## 5. Integration verification
+
+- [x] 5.1 Review touched code using eqntide-precommit and run all mandatory workspace gates, applicable Python checks, and WPS regression checks if add-in diagnostics are touched; verify zero warnings and no default rendering/placement changes.
+- [x] 5.2 Run strict OpenSpec validation and rerun the documented diagnostic workflow on clean fixture copies; verify reproducible normalized results, retained raw evidence, preserved source hashes, and explicit coverage limitations.
+
+- [x] 5.3 Review the delivered model, fixtures, dependencies, and provenance record against the independent-implementation boundary; verify no MathType source, extracted template macros, decompiled code, or internal algorithm implementation is used or redistributed by this workflow.
