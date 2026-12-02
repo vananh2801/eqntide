@@ -50,7 +50,7 @@ A standalone, high-performance **bidirectional math equation converter and edito
 
 | Path | Description |
 | --- | --- |
-| `src/`, `Cargo.toml` | Core Rust conversion engine, MTEF/OMML/OLE codecs, STIX renderer, HTTP bridge, and `eqntide-cli`. |
+| `src/`, `Cargo.toml` | Core Rust conversion engine, MTEF/OMML/OLE codecs, STIX renderer, centralized LaTeX scanner/batch services, privacy-safe diagnostics exporter, HTTP bridge, and `eqntide-cli`. |
 | `crates/eqntide-editor/` | Shared structural equation editor state, caret/selection model, templates, and undo/redo engine. |
 | `desktop/` | Native Rust desktop app (`eqntide-desktop`) built with `egui` / `eframe` and CPU software fallback. |
 | `word-template/` | Microsoft Word global VBA template (`EqnTide.dotm`) and Python builder (`build_dotm.py`). |
@@ -91,13 +91,15 @@ Start `eqntide-desktop` or `eqntide-cli --server` before opening an add-in:
 ### Troubleshooting & Bridge Diagnostics
 
 - **Verify local bridge:** Open or curl `http://127.0.0.1:17890/health` (expects JSON with `"status":"ok"`). Only one process can bind port `17890`.
+- **Authenticated bridge endpoints:** Office/WPS add-ins send `X-EqnTide-Token` to `/target`, `/session/*`, `/window/show`, `/analyze/latex` (linear-time delimited LaTeX scan with UTF-16 offsets and bare-formula detection), `/convert/snippet`, `/convert/snippets` (parallel batch up to 256 items), `/convert/flat-opc-batch` (streaming document-order OMath/InlineShape extraction), `/convert/document`, and `/diagnostics/client-error`.
+- **Privacy-safe error report bundles:** Failed conversions or add-in operations write correlated Markdown + binary/XML diagnostic bundles under `<data_local_dir>/error-reports/eqntide-error_<YYYYMMDD_HHMMSS>_<operation>/` (configurable via **About → Error Reports** in Desktop or `--error-report-dir` in CLI). Home paths, usernames, and auth tokens are automatically redacted, only document basenames are kept, and at most 50 bundles are retained.
 - **Linux service logs:**
   ```bash
   systemctl --user status eqntide.service
   journalctl --user -u eqntide.service -n 50 --no-pager
   ```
 - **Windows bridge logs:** Stored under `%LOCALAPPDATA%\EqnTide\logs`. Run `scripts\install-bridge-startup.ps1` to repair login startup (or `-Uninstall` to remove it).
-- **Privacy:** All conversion and UI sessions run locally on `127.0.0.1`; no background cloud service or telemetry is used. Clicking **Check for updates** in **About** performs an on-demand HTTPS lookup against GitHub Releases.
+- **Privacy & Issue Reporting:** All conversion, UI sessions, and error reports stay local; no background cloud service or telemetry is used. Clicking **Check for updates** in **About** performs an on-demand HTTPS lookup against GitHub Releases, and **Report an Issue on GitHub** opens a pre-filled GitHub issue form with your EqnTide version and OS/architecture.
 
 ---
 
@@ -120,6 +122,7 @@ Start `eqntide-desktop` or `eqntide-cli --server` before opening an add-in:
   - **Slides (PowerPoint & WPS Presentation):** With **MathType** selected, equations are inserted as floating vector EMF pictures (`Shapes.AddPicture`, with automatic PNG fallback on WPS if needed) carrying embedded `AppsMFCC` MTEF plus `Tags` and `AlternativeText` metadata. PowerPoint and WPS Slides currently support MathType-compatible EMF/PNG picture output. Native OMML insertion and editing are disabled in these presentation hosts. The desktop OMML button is disabled during their sessions and shows the corresponding host limitation.
 - **Font Size & Canvas Zoom:** Footer **Font size** (`pt`) sets exported equation sizing independently from **Zoom** (`%`, canvas magnification only).
 - **Batch DOCX:** Converts folders safely using an output suffix by default; **Overwrite original documents** writes to a temporary sibling file before committing.
+- **About & Error Reports:** The **About** tab lets you check for updates on demand, choose/open/reset the local **Error Reports** folder (synced with the bridge and CLI via `settings.json`), and open a pre-filled **Report an Issue on GitHub** form.
 - **Graphics Backend Flags:** GPU-less VMs (`Basic Render Driver`, `llvmpipe`, `lavapipe`) automatically fall back to CPU 2D software rendering. Override via `--software` / `EQNTIDE_RENDERER=software`, `--wgpu` / `EQNTIDE_RENDERER=wgpu`, or `--vsync`.
 
 ---
@@ -153,6 +156,7 @@ eqntide-cli --server
 | `--font-size <PT>` | Preview point size in MathType mode (`4`–`72`, default: `12`). |
 | `--omml-fallback` | Keep OMML visible via `mc:AlternateContent` with MathType stored in background. |
 | `-j, --jobs <N>` | Maximum parallel worker threads (default: all CPU cores). |
+| `--error-report-dir <DIR>` | Override directory where privacy-safe error report bundles are saved on conversion or bridge failure. |
 | `-s, --server` | Start local HTTP bridge (`--host 127.0.0.1`, `--port 17890`). |
 | `-v, --verbose` / `-q, --quiet` | Increase progress logging or suppress info output. |
 

@@ -30,19 +30,22 @@ eqntide/
 │   ├── structures.rs            # Templates, matrix resize, fence/row promotion
 │   └── tests.rs                 # Unit & regression test suite
 │
-├── src/                         # Core `eqntide` crate: codecs, render, DOCX, bridge, CLI
+├── src/                         # Core `eqntide` crate: codecs, render, DOCX, diagnostics, bridge, CLI
 │   ├── lib.rs                   # Pipeline overview & public API
-│   ├── bridge/server/           # mod, auth, http, session_routes, convert_routes, addin_assets, tests
+│   ├── bridge/                  # mod, protocol, uri
+│   │   ├── session/             # mod (SessionManager, diagnostics hook, temp sweep), tests
+│   │   └── server/              # mod, auth, http, session_routes, convert_routes, addin_assets, tests
 │   ├── catalog/                 # mod.rs (catalog! tables & builders), tests.rs
 │   ├── cli/                     # conversion, dispatch, paths
-│   ├── docx/                    # consts, discovery, flat_opc, job, ole_xml, options, package, pipeline, to_omml, upgrade, perf_tests
+│   ├── diagnostics/             # mod, bundle, config, recorder, redact, tests
+│   ├── docx/                    # consts, discovery, flat_opc/{mod, batch_extract, tests}, job, ole_xml, options, package, pipeline, to_omml/{mod, tests}, upgrade, perf_tests
 │   ├── mtef/
 │   │   ├── decode/              # mod, consts, stream, entry, parse, v5, v3, templates, characters, embellishment, tests
 │   │   ├── encode/              # mod, dispatch, fences, limits, records, structural, tokens, tests
 │   │   └── templates/           # mod, consts, basic, composite, slots, tests
 │   ├── omml/encode/             # mod, fences, scripts, normalization, nary, accents, font, tests
 │   ├── render/                  # mod, canvas, emf, png, svg, font/{metadata,selection,geometry}, layout/*.rs
-│   └── service/                 # mod.rs, latex_extensions.rs, tests.rs
+│   └── service/                 # mod.rs, latex_extensions.rs, latex_scan.rs, pptx_omml.rs, tests.rs
 │
 └── desktop/src/                 # `eqntide-desktop` crate: native egui/eframe application
     ├── main.rs                  # Entry point, CLI/worker dispatch, EventSender<Event>
@@ -66,7 +69,7 @@ eqntide/
     │   ├── batch_ui.rs          # Batch DOCX tab UI & folder tree controls
     │   ├── settings_ui.rs       # Settings tab, preferences persistence, appearance & opacity controls
     │   ├── shortcuts_ui.rs      # Settings keyboard shortcuts card, capture, and filtering
-    │   ├── about_ui.rs          # About tab & manual update controls
+    │   ├── about_ui.rs          # About tab, manual update controls, error reports folder, and GitHub issue link
     │   ├── dialogs.rs           # Custom matrix, shortcut conflict, and session confirmation modals
     │   └── tests/               # mod, helpers, session_tests, canvas_input_tests, layout_theme_tests, batch_settings_tests, palette_tests, shortcut_tests, update_tests, clipboard_tests
     └── {batch,commands,instance,palette,runtime,settings,shortcuts,software_painter,theme,update,version,wgpu_runner}.rs
@@ -155,7 +158,7 @@ All functions and methods use `snake_case` and follow consistent semantic prefix
 1. **English Only**: All `//!` module headers, `///` docstrings, and `//` inline comments must be written in concise, clear **English** *(preserve intentional Unicode math symbols, Greek characters, or multilingual strings only when they represent domain/test data)*.
 2. **Module Headers (`//!`)**:
    - Every non-test `.rs` file starts with a `//!` summary explaining its role.
-   - Major orchestration and pipeline modules (`src/lib.rs`, `crates/eqntide-editor/src/lib.rs`, `src/service/mod.rs`, `src/bridge/server/mod.rs`, `src/mtef/decode/mod.rs`, `src/omml/encode/mod.rs`, `src/render/mod.rs`, `src/docx/pipeline.rs`, `desktop/src/app/mod.rs`) include an ASCII data-flow diagram (`+`, `-`, `|`, `-->` or `──▶`).
+   - Major orchestration and pipeline modules (`src/lib.rs`, `crates/eqntide-editor/src/lib.rs`, `src/service/mod.rs`, `src/diagnostics/mod.rs`, `src/bridge/server/mod.rs`, `src/docx/flat_opc/mod.rs`, `src/mtef/decode/mod.rs`, `src/omml/encode/mod.rs`, `src/render/mod.rs`, `src/docx/pipeline.rs`, `desktop/src/app/mod.rs`) include an ASCII data-flow diagram (`+`, `-`, `|`, `-->` or `──▶`).
 3. **API & Field Docs (`///`)**:
    - Document all `pub`, `pub(crate)`, and `pub(super)` structs, enums, variants, constants, key fields, and core functions.
 4. **Clean Intra-Doc Links**:
@@ -166,7 +169,7 @@ All functions and methods use `snake_case` and follow consistent semantic prefix
 
 ## 6. Safety Invariants & Engineering Practices
 
-- **Atomic File Writes**: When writing `.docx` outputs, `settings.json`, or managed background images, stage into a `tempfile` inside the **same parent directory**, flush/`sync_all()` where required, and commit via `persist` or `persist_noclobber`. Never mutate destination or source files partially on failure or cancellation.
+- **Atomic File Writes**: When writing `.docx` outputs, `settings.json`, managed background images, or error report bundles (`<bundle>.md` and `payloads/*`), stage into a `tempfile` inside the **same parent directory**, flush/`sync_all()` where required, and commit via `persist` or `persist_noclobber`. Never mutate destination or source files partially on failure or cancellation.
 - **Cooperative Cancellation**: Background batch and conversion jobs accept `Option<&AtomicBool>` / `&Arc<AtomicBool>` (`*_with_cancel`) and check the flag before and between expensive steps.
 - **UI Thread Communication**: Background threads in `desktop/` report back solely via [`EventSender<Event>`](desktop/src/main.rs), which requests an `egui` repaint without sharing mutable UI locks.
 - **Isolated Tests**: Filesystem tests must use `tempfile::tempdir()` and leave zero artifacts outside temporary directories.
