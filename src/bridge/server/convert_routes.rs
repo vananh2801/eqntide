@@ -1,15 +1,13 @@
-//! Stateless LaTeX analysis, snippet/batch/document conversion, and client-error HTTP handlers.
-
-use std::path::Path;
+//! Stateless LaTeX analysis, snippet/batch conversion, and client-error HTTP handlers.
 
 use tiny_http::Request;
 
-use crate::diagnostics::{safe_document_name_str, BatchReportSession, ReportContext, ReportEntry};
+use crate::diagnostics::{ReportContext, ReportEntry};
 use crate::docx::FlatOpcDiagnosticPayload;
 
 use super::super::protocol::{
-    AnalyzeLatexRequest, ClientErrorRequest, ConvertDocumentRequest, ConvertFlatOpcBatchRequest,
-    ConvertSnippetRequest, ConvertSnippetsRequest, StatusResponse,
+    AnalyzeLatexRequest, ClientErrorRequest, ConvertFlatOpcBatchRequest, ConvertSnippetRequest,
+    ConvertSnippetsRequest, StatusResponse,
 };
 use super::super::session::{
     decode_diagnostic_binary_payload, truncate_diagnostic_preview, DiagnosticEvent, SessionManager,
@@ -355,105 +353,6 @@ pub(super) fn handle_flat_opc_batch_conversion(
     let _ = req.respond(response);
 }
 
-/// Convert a `.docx` file via `crate::service::convert_document_with_cancel_and_diagnostics`.
-pub(super) fn handle_document_conversion(
-    mut req: Request,
-    session_mgr: &SessionManager,
-    origin: Option<&str>,
-) {
-    let body = match read_body(&mut req) {
-        Ok(body) => body,
-        Err(err) => {
-            let _ = req.respond(body_error_response(err, origin));
-            return;
-        }
-    };
-    let response = match serde_json::from_str::<ConvertDocumentRequest>(&body) {
-        Ok(input) => {
-            match crate::service::convert_document_with_cancel_and_diagnostics(&input, None) {
-                Ok((output, diagnostics)) => {
-                    if !is_upgrade_target(&input.target)
-                        && (!diagnostics.is_empty() || output.errors > 0)
-                    {
-                        let (op_slug, target_mode, font_pt) = document_report_meta(&input);
-                        let export_root = session_mgr.error_report_recorder().resolve_export_root();
-                        let mut batch = BatchReportSession::new(
-                            export_root,
-                            ReportContext {
-                                operation: op_slug.to_owned(),
-                                runner: Some("bridge".to_owned()),
-                                target_mode: Some(target_mode.to_owned()),
-                                font_pt,
-                            },
-                        );
-                        let doc_path = Path::new(&input.input_path);
-                        for diag in &diagnostics {
-                            batch.record_equation_diagnostic(doc_path, diag);
-                        }
-                        if output.errors > 0 && diagnostics.is_empty() {
-                            batch.record(ReportEntry {
-                                stage: "convert_document".to_owned(),
-                                message: format!("{} equation(s) failed to convert", output.errors),
-                                document_name: Some(safe_document_name_str(&input.input_path)),
-                                part_name: None,
-                                equation_index: None,
-                                status: None,
-                                source: Some("server".to_owned()),
-                                text_payload_label: None,
-                                text_payload: None,
-                                binary_payload: None,
-                            });
-                        }
-                    }
-                    json_response(200, &output, origin)
-                }
-                Err(err) => {
-                    let event = DiagnosticEvent {
-                        source: "server".into(),
-                        action_id: None,
-                        session_id: None,
-                        source_app: None,
-                        operation: Some(input.target.clone()),
-                        stage: "convert_document".into(),
-                        status: Some(err.status),
-                        message: err.message.clone(),
-                        context_preview: Some(safe_document_name_str(&input.input_path)),
-                    };
-                    session_mgr.emit_diagnostic(event.clone());
-                    if !is_upgrade_target(&input.target) {
-                        let (op_slug, target_mode, font_pt) = document_report_meta(&input);
-                        let export_root = session_mgr.error_report_recorder().resolve_export_root();
-                        let mut batch = BatchReportSession::new(
-                            export_root,
-                            ReportContext {
-                                operation: op_slug.to_owned(),
-                                runner: Some("bridge".to_owned()),
-                                target_mode: Some(target_mode.to_owned()),
-                                font_pt,
-                            },
-                        );
-                        batch.record(ReportEntry {
-                            stage: "convert_document".to_owned(),
-                            message: err.message.clone(),
-                            document_name: Some(safe_document_name_str(&input.input_path)),
-                            part_name: None,
-                            equation_index: None,
-                            status: Some(err.status),
-                            source: Some("server".to_owned()),
-                            text_payload_label: None,
-                            text_payload: None,
-                            binary_payload: None,
-                        });
-                    }
-                    error_response(err.status, &err.message, origin)
-                }
-            }
-        }
-        Err(err) => error_response(400, &format!("invalid JSON payload: {err}"), origin),
-    };
-    let _ = req.respond(response);
-}
-
 /// Record a structured host-side error submission via `POST /diagnostics/client-error`.
 pub(super) fn handle_client_error(
     mut req: Request,
@@ -629,25 +528,6 @@ fn record_event_report(
         binary_payload,
     };
     session_mgr.record_diagnostic_report(event, context, entry);
-}
-
-fn is_upgrade_target(target: &str) -> bool {
-    matches!(
-        target,
-        "upgrade_omml"
-            | "legacy_to_omml"
-            | "upgrade_modern_omml"
-            | "upgrade_mathtype"
-            | "legacy_to_mathtype"
-            | "upgrade_modern_mathtype"
-    )
-}
-
-fn document_report_meta(req: &ConvertDocumentRequest) -> (&'static str, &'static str, Option<f32>) {
-    match req.target.as_str() {
-        "omml" | "mathtype_to_omml" => ("convert-omml", "omml", None),
-        _ => ("convert-mathtype", "mathtype", Some(req.font_pt)),
-    }
 }
 
 fn clean_opt(value: Option<&str>) -> Option<String> {

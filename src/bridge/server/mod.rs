@@ -11,7 +11,7 @@
 //!         ├─► `/session/*` -> `session_routes` (open / long-poll wait / update / cancel)
 //!         ├─► `/window/show` -> `DesktopWindowRequest` callback or spawned UI
 //!         ├─► `/analyze/latex` -> `convert_routes` (`crate::service::analyze_latex`)
-//!         ├─► `/convert/{snippet,snippets,flat-opc-batch,document}` -> `convert_routes` (`crate::service`)
+//!         ├─► `/convert/{snippet,snippets,flat-opc-batch}` -> `convert_routes` (`crate::service`)
 //!         └─► `/diagnostics/client-error`, `/log` -> diagnostic sink & log
 //! ```
 
@@ -38,8 +38,8 @@ pub use auth::{
 };
 use auth::{constant_time_eq, generate_random_token, is_valid_token_format};
 use convert_routes::{
-    handle_analyze_latex, handle_client_error, handle_document_conversion,
-    handle_flat_opc_batch_conversion, handle_snippet_conversion, handle_snippets_conversion,
+    handle_analyze_latex, handle_client_error, handle_flat_opc_batch_conversion,
+    handle_snippet_conversion, handle_snippets_conversion,
 };
 use http::{
     body_error_response, empty_cors_response, error_response, get_header, health_response,
@@ -398,10 +398,6 @@ fn handle_http_request(
 
         (Method::Post, "/convert/flat-opc-batch") => {
             handle_flat_opc_batch_conversion(req, &session_mgr, origin);
-        }
-
-        (Method::Post, "/convert/document") => {
-            handle_document_conversion(req, &session_mgr, origin);
         }
 
         (Method::Post, "/diagnostics/client-error") => {

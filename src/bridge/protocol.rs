@@ -335,7 +335,7 @@ pub struct StatusResponse {
     pub status: String,
 }
 
-/// Request payload for `POST /convert/document`.
+/// Request payload for in-process `.docx` conversion via `crate::service::convert_document*`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConvertDocumentRequest {
     pub input_path: String,
@@ -350,7 +350,7 @@ pub struct ConvertDocumentRequest {
     pub font_pt: f32,
 }
 
-/// Response returned by `POST /convert/document`.
+/// Response returned by in-process `.docx` conversion via `crate::service::convert_document*`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConvertDocumentResponse {
     pub status: String,

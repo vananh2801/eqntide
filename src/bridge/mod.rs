@@ -11,7 +11,7 @@
 //! * **Session Lifecycle Management:** Manages active equation sessions with
 //!   long-polling synchronization (`Condvar`) between the Add-in and Desktop GUI.
 //! * **Centralized Stateless Compute:** Exposes `/analyze/latex`, `/convert/snippet`,
-//!   `/convert/snippets`, `/convert/flat-opc-batch`, and `/convert/document`.
+//!   `/convert/snippets`, and `/convert/flat-opc-batch`.
 //! * **Correlated Error Reporting:** Accepts `/diagnostics/client-error` reports
 //!   and correlates server/client failures into privacy-safe report bundles.
 //! * **Custom URI Handler:** Parses `eqntide://open?...` URLs for launching

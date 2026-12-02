@@ -661,7 +661,6 @@ fn unauthenticated_and_wrong_token_requests_are_rejected_with_401() {
         ("POST", "/window/show", "{}"),
         ("POST", "/log", "hi"),
         ("POST", "/convert/snippet", "{}"),
-        ("POST", "/convert/document", "{}"),
     ] {
         let unauth = format!(
             "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -703,39 +702,24 @@ fn addin_static_serving_blocks_traversal_and_drive_prefixes() {
 }
 
 #[test]
-fn open_folder_removed_and_document_output_extension_validated() {
+fn open_folder_and_convert_document_routes_are_removed() {
     let server = start_bridge_server("127.0.0.1:0").unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
 
-    let body = r#"{"path":"/tmp"}"#;
+    let open_body = r#"{"path":"/tmp"}"#;
     let open_folder = format!(
-        "POST /open/folder HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
+        "POST /open/folder HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{open_body}",
+        open_body.len()
     );
     assert_eq!(send_raw_http(addr, &open_folder).status, 404);
 
-    let dir = std::env::temp_dir().join(format!(
-        "eqntide_doc_test_{}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let input_docx = dir.join("sample.docx");
-    std::fs::write(&input_docx, b"not-a-zip").unwrap();
-    let bad_out = dir.join("evil.bat");
-    let doc_body = serde_json::json!({
-        "input_path": input_docx.to_string_lossy(),
-        "output_path": bad_out.to_string_lossy(),
-        "target": "omml"
-    })
-    .to_string();
+    let doc_body = r#"{"input_path":"sample.docx","target":"upgrade_omml"}"#;
     let doc_req = format!(
         "POST /convert/document HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{doc_body}",
         doc_body.len()
     );
-    assert_eq!(send_raw_http(addr, &doc_req).status, 400);
-    assert!(!bad_out.exists());
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(send_raw_http(addr, &doc_req).status, 404);
 }
 
 #[test]
@@ -1120,7 +1104,7 @@ fn convert_snippet_http_slide_routes_and_invalid_session_no_temp_writes() {
         );
     }
 
-    // 2. HTTP /convert/snippet picture & pptx_omml responses + 400/422 validation + .docx-only /convert/document.
+    // 2. HTTP /convert/snippet picture & pptx_omml responses + 400/422 validation.
     let pic_body = r#"{"data":"x+1","from":"latex","to":"picture","font_pt":18.0}"#;
     let pic_resp = send_raw_http(
         addr,
@@ -1176,24 +1160,6 @@ fn convert_snippet_http_slide_routes_and_invalid_session_no_temp_writes() {
         ),
     );
     assert_eq!(bad_omml_resp.status, 422);
-
-    // /convert/document remains .docx-only.
-    let temp_dir = TestTempDir::new("eqntide_pptx_doc_reject");
-    let input_pptx = temp_dir.path().join("slides.pptx");
-    std::fs::write(&input_pptx, b"not-a-pptx").unwrap();
-    let doc_body = serde_json::json!({
-        "input_path": input_pptx.to_string_lossy(),
-        "target": "omml"
-    })
-    .to_string();
-    let doc_resp = send_raw_http(
-        addr,
-        &format!(
-            "POST /convert/document HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{doc_body}",
-            doc_body.len()
-        ),
-    );
-    assert_eq!(doc_resp.status, 400);
 }
 
 #[test]
@@ -1894,119 +1860,6 @@ fn bridge_error_reports_group_insert_and_edit_by_session_id() {
 
     server.session_manager().remove_session(&edit_sid);
     server.session_manager().remove_session(&insert_sid);
-}
-
-#[test]
-fn bridge_convert_document_exports_for_omml_mathtype_and_excludes_upgrade() {
-    let report_root = tempfile::tempdir().unwrap();
-    let work_dir = tempfile::tempdir().unwrap();
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
-    server
-        .session_manager()
-        .set_error_report_dir(Some(report_root.path().to_path_buf()));
-    let addr = server.addr();
-    let token = server.auth_token().to_owned();
-
-    let post = |path: &str, body: &str| {
-        send_raw_http(
-            addr,
-            &format!(
-                "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            ),
-        )
-    };
-
-    // 1. Legacy upgrade targets MUST NOT export error report bundles even on failure.
-    let invalid_docx = work_dir.path().join("broken_upgrade.docx");
-    std::fs::write(&invalid_docx, b"corrupt zip bytes").unwrap();
-    for target in ["upgrade_omml", "upgrade_mathtype"] {
-        let out_path = work_dir.path().join(format!("out_{target}.docx"));
-        let resp = post(
-            "/convert/document",
-            &serde_json::json!({
-                "input_path": invalid_docx.to_string_lossy(),
-                "output_path": out_path.to_string_lossy(),
-                "target": target
-            })
-            .to_string(),
-        );
-        assert_eq!(resp.status, 500, "{}", resp.body);
-    }
-    assert!(list_report_bundles(report_root.path()).is_empty());
-
-    // 2. Normal convert-omml run with corrupt OLE exports one bundle with oleObject1.bin and basename only.
-    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
-  <w:body><w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p></w:body>
-</w:document>"#;
-    let ct_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-</Types>"#;
-    let mut zip_buf = std::io::Cursor::new(Vec::new());
-    {
-        let mut zip_writer = zip::ZipWriter::new(&mut zip_buf);
-        let opts = zip::write::SimpleFileOptions::default();
-        zip_writer.start_file("[Content_Types].xml", opts).unwrap();
-        zip_writer.write_all(ct_xml.as_bytes()).unwrap();
-        zip_writer.start_file("word/document.xml", opts).unwrap();
-        zip_writer.write_all(doc_xml.as_bytes()).unwrap();
-        zip_writer.finish().unwrap();
-    }
-    let (mt_bytes, _) =
-        crate::docx::convert_bytes_with(&zip_buf.into_inner(), &crate::docx::Options::default())
-            .unwrap();
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(mt_bytes)).unwrap();
-    let mut corrupt_buf = std::io::Cursor::new(Vec::new());
-    {
-        let mut writer = zip::ZipWriter::new(&mut corrupt_buf);
-        let opts = zip::write::SimpleFileOptions::default();
-        for index in 0..archive.len() {
-            let mut file = archive.by_index(index).unwrap();
-            let name = file.name().unwrap().into_owned();
-            writer.start_file(&name, opts).unwrap();
-            if name == "word/embeddings/oleObject1.bin" {
-                writer.write_all(b"BRIDGE-BAD-OLE").unwrap();
-            } else if name == "word/media/equation1.emf" {
-                writer.write_all(b"NO-MTEF").unwrap();
-            } else {
-                let mut bytes = Vec::new();
-                file.read_to_end(&mut bytes).unwrap();
-                writer.write_all(&bytes).unwrap();
-            }
-        }
-        writer.finish().unwrap();
-    }
-    let in_doc = work_dir.path().join("private_exam.docx");
-    let out_doc = work_dir.path().join("private_exam_omml.docx");
-    std::fs::write(&in_doc, corrupt_buf.into_inner()).unwrap();
-
-    let resp = post(
-        "/convert/document",
-        &serde_json::json!({
-            "input_path": in_doc.to_string_lossy(),
-            "output_path": out_doc.to_string_lossy(),
-            "target": "omml"
-        })
-        .to_string(),
-    );
-    assert_eq!(resp.status, 200, "{}", resp.body);
-
-    let bundles = list_report_bundles(report_root.path());
-    assert_eq!(bundles.len(), 1);
-    let bname = bundles[0].file_name().unwrap().to_string_lossy();
-    assert!(bname.ends_with("_convert-omml"), "{bname}");
-    assert_eq!(
-        std::fs::read(bundles[0].join("payloads").join("oleObject1.bin")).unwrap(),
-        b"BRIDGE-BAD-OLE"
-    );
-    let md = std::fs::read_to_string(bundles[0].join(format!("{bname}.md"))).unwrap();
-    assert!(md.contains("`private_exam.docx`"));
-    assert!(!md.contains(&work_dir.path().to_string_lossy().to_string()));
 }
 
 #[test]
