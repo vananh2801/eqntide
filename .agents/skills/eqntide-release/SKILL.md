@@ -76,7 +76,6 @@ python3 scripts/render_icons.py --check
 python3 -m py_compile scripts/package_native.py scripts/check_release.py scripts/configure_wps.py scripts/install-session-addins.py word-template/build_dotm.py powerpoint-template/build_ppam.py
 python3 -m unittest discover -s tests/python -p "test_*.py"
 node --check wps-addin/main.js
-node --check wps-addin/taskpane.js
 node --check wps-slides-addin/main.js
 npm ci --prefix tests/wps
 npm test --prefix tests/wps

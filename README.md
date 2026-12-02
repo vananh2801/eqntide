@@ -55,7 +55,7 @@ A standalone, high-performance **bidirectional math equation converter and edito
 | `desktop/` | Native Rust desktop app (`eqntide-desktop`) built with `egui` / `eframe` and CPU software fallback. |
 | `word-template/` | Microsoft Word global VBA template (`EqnTide.dotm`) and Python builder (`build_dotm.py`). |
 | `powerpoint-template/` | Microsoft PowerPoint global VBA add-in (`EqnTide.ppam`) and Python builder (`build_ppam.py`). |
-| `wps-addin/` | WPS Writer (`wps`) JavaScript add-in, custom Ribbon UI, upgrade taskpane, and icons. |
+| `wps-addin/` | WPS Writer (`wps`) JavaScript add-in, custom Ribbon UI, and icons. |
 | `wps-slides-addin/` | WPS Presentation (`wpp`) JavaScript add-in, custom Ribbon UI, and icons. |
 | `scripts/` | Native package builder (`package_native.py`), NSIS installer (`installer.nsi`), icon renderer, and add-in setup scripts. |
 | `tests/` | Rust conversion matrix, Python packaging/DOTM tests, WPS Node.js tests, and `run_all.sh`. |
@@ -91,7 +91,7 @@ Start `eqntide-desktop` or `eqntide-cli --server` before opening an add-in:
 ### Troubleshooting & Bridge Diagnostics
 
 - **Verify local bridge:** Open or curl `http://127.0.0.1:17890/health` (expects JSON with `"status":"ok"`). Only one process can bind port `17890`.
-- **Authenticated bridge endpoints:** Office/WPS add-ins send `X-EqnTide-Token` to `/target`, `/session/*`, `/window/show`, `/analyze/latex` (linear-time delimited LaTeX scan with UTF-16 offsets and bare-formula detection), `/convert/snippet`, `/convert/snippets` (parallel batch up to 256 items), `/convert/flat-opc-batch` (streaming document-order OMath/InlineShape extraction), `/convert/document`, and `/diagnostics/client-error`.
+- **Authenticated bridge endpoints:** Office/WPS add-ins send `X-EqnTide-Token` to `/target`, `/session/*`, `/window/show`, `/analyze/latex` (linear-time delimited LaTeX scan with UTF-16 offsets and bare-formula detection), `/convert/snippet`, `/convert/snippets` (parallel batch up to 256 items), `/convert/flat-opc-batch` (streaming document-order OMath/InlineShape extraction), and `/diagnostics/client-error`.
 - **Privacy-safe error report bundles:** Failed conversions or add-in operations write correlated Markdown + binary/XML diagnostic bundles under `<data_local_dir>/error-reports/eqntide-error_<YYYYMMDD_HHMMSS>_<operation>/` (configurable via **About → Error Reports** in Desktop or `--error-report-dir` in CLI). Home paths, usernames, and auth tokens are automatically redacted, only document basenames are kept, and at most 50 bundles are retained.
 - **Linux service logs:**
   ```bash

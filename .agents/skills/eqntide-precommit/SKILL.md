@@ -63,6 +63,6 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 Also run applicable targeted checks when matching files changed:
 - `Cargo.toml`, `Cargo.lock`, or `deny.toml`: `cargo deny --all-features --workspace --locked check advisories licenses bans sources`
 - `scripts/` or `tests/python/`: compile changed Python files with `python3 -m py_compile <files>`, then run `python3 -m unittest discover -s tests/python -p "test_*.py"`.
-- `wps-addin/` or `wps-slides-addin/`: `node --check wps-addin/main.js`, `node --check wps-addin/taskpane.js`, and `node --check wps-slides-addin/main.js`; install test dependencies with `npm ci --prefix tests/wps` if absent, then run `npm test --prefix tests/wps`.
+- `wps-addin/` or `wps-slides-addin/`: `node --check wps-addin/main.js` and `node --check wps-slides-addin/main.js`; install test dependencies with `npm ci --prefix tests/wps` if absent, then run `npm test --prefix tests/wps`.
 - `word-template/` or `powerpoint-template/`: rebuild the affected `.dotm`/`.ppam` with its Python builder after VBA, builder, shared helper, or embedded Ribbon/icon changes; install `word-template/test-requirements.txt` and run Python discovery to verify packaged sources and Ribbon/VBA structure. `--ui-only` is insufficient for VBA changes.
 - `.github/workflows/*.yml`: validate YAML syntax

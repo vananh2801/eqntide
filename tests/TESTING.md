@@ -83,7 +83,6 @@ python3 -m unittest discover -s tests/python -p "test_*.py" -v
 **WPS Add-in Node.js (`tests/wps/`):**
 ```bash
 node --check wps-addin/main.js
-node --check wps-addin/taskpane.js
 node --check wps-slides-addin/main.js
 npm ci --prefix tests/wps
 npm test --prefix tests/wps
