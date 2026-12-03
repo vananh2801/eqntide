@@ -160,6 +160,8 @@ pub(crate) struct Settings {
     pub(crate) background_accent: Option<[u8; 3]>,
     pub(crate) startup_focus: StartupFocus,
     pub(crate) font_pt: f32,
+    /// Independent Batch DOCX size; None selects contextual Auto sizing.
+    pub(crate) batch_font_pt: Option<f32>,
     /// Monospace font size (pt) used inside the `LaTeX source` editor box.
     pub(crate) latex_font_pt: f32,
     pub(crate) target: String,
@@ -188,6 +190,7 @@ impl Default for Settings {
             background_accent: None,
             startup_focus: StartupFocus::Canvas,
             font_pt: DEFAULT_FONT_PT,
+            batch_font_pt: None,
             latex_font_pt: DEFAULT_LATEX_FONT_PT,
             target: DEFAULT_TARGET.into(),
             category: palette::DEFAULT_GROUP.into(),
@@ -216,6 +219,7 @@ impl<'de> Deserialize<'de> for Settings {
             background_accent: Option<[u8; 3]>,
             startup_focus: StartupFocus,
             font_pt: f32,
+            batch_font_pt: Option<f32>,
             latex_font_pt: f32,
             target: String,
             category: String,
@@ -241,6 +245,7 @@ impl<'de> Deserialize<'de> for Settings {
                     background_accent: defaults.background_accent,
                     startup_focus: defaults.startup_focus,
                     font_pt: defaults.font_pt,
+                    batch_font_pt: defaults.batch_font_pt,
                     latex_font_pt: defaults.latex_font_pt,
                     target: defaults.target,
                     category: defaults.category,
@@ -284,6 +289,7 @@ impl<'de> Deserialize<'de> for Settings {
             background_accent: raw.background_accent,
             startup_focus: raw.startup_focus,
             font_pt: raw.font_pt,
+            batch_font_pt: raw.batch_font_pt,
             latex_font_pt: raw.latex_font_pt,
             target: raw.target,
             category: raw.category,
@@ -332,6 +338,13 @@ impl Settings {
         } else {
             DEFAULT_ZOOM
         };
+
+        self.batch_font_pt = self
+            .batch_font_pt
+            .filter(|points| points.is_finite())
+            .map(|points| {
+                (points.clamp(*FONT_PT_RANGE.start(), *FONT_PT_RANGE.end()) * 2.0).round() / 2.0
+            });
 
         self.font_pt = if self.font_pt.is_finite() {
             let clamped = self
@@ -816,6 +829,7 @@ mod tests {
             background_accent: Some([40, 140, 220]),
             startup_focus: StartupFocus::Latex,
             font_pt: 81.3,
+            batch_font_pt: Some(999.0),
             latex_font_pt: 60.0,
             target: "latex".into(),
             category: "DoesNotExist".into(),
@@ -979,6 +993,18 @@ mod tests {
     }
 
     #[test]
+    fn sanitize_batch_target_preserves_valid_indices_and_clamps_invalid_indices() {
+        for (batch_target, expected) in [(0, 0), (1, 1), (2, 0), (3, 0), (99, 0)] {
+            let settings = Settings {
+                batch_target,
+                ..Settings::default()
+            }
+            .sanitized();
+            assert_eq!(settings.batch_target, expected);
+        }
+    }
+
+    #[test]
     fn atomic_round_trip_saves_and_reloads_all_fields() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("settings.json");
@@ -994,6 +1020,7 @@ mod tests {
             background_accent: Some([44, 152, 224]),
             startup_focus: StartupFocus::Latex,
             font_pt: 16.5,
+            batch_font_pt: Some(14.0),
             latex_font_pt: 19.5,
             target: "mathtype".into(),
             category: palette::RECENT_GROUP.into(),
@@ -1002,7 +1029,7 @@ mod tests {
                 (r"\frac{#?}{#?}".into(), None),
                 (r"\overrightarrow{#?}".into(), Some("Ctrl+Alt+V".into())),
             ]),
-            batch_target: 2,
+            batch_target: 1,
             batch_overwrite: true,
             error_report_dir: Some(
                 dir.path()
@@ -1223,6 +1250,30 @@ mod tests {
                 loaded.resolved_error_report_dir(),
                 Settings::default_error_report_dir()
             );
+        }
+    }
+    #[test]
+    fn batch_size_sanitizes_and_roundtrips_independently() {
+        for (size, expected) in [
+            (None, None),
+            (Some(14.0), Some(14.0)),
+            (Some(13.3), Some(13.5)),
+            (Some(999.0), Some(72.0)),
+            (Some(0.0), Some(*FONT_PT_RANGE.start())),
+            (Some(f32::NAN), None),
+            (Some(f32::INFINITY), None),
+        ] {
+            let settings = Settings {
+                batch_font_pt: size,
+                ..Settings::default()
+            }
+            .sanitized();
+            assert_eq!(settings.batch_font_pt, expected);
+            assert_eq!(settings.font_pt, DEFAULT_FONT_PT);
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("settings.json");
+            settings.save_to_path(&path).unwrap();
+            assert_eq!(Settings::load_from_path(&path).batch_font_pt, expected);
         }
     }
 }

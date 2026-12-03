@@ -21,12 +21,7 @@ use std::{
 };
 
 /// Supported batch conversion targets as `(id, display_label)` pairs.
-pub const TARGETS: &[(&str, &str)] = &[
-    ("omml", "MathType → OMML"),
-    ("mathtype", "OMML → MathType"),
-    ("upgrade_omml", "Legacy → modern OMML"),
-    ("upgrade_mathtype", "Legacy → modern MathType"),
-];
+pub const TARGETS: &[(&str, &str)] = &[("omml", "To OMML"), ("mathtype", "To Modern MathType")];
 
 /// Presentation mode used to list and select queued batch documents.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -384,7 +379,7 @@ pub fn item_output_path(
 pub fn convert_item(
     item: &BatchItem,
     target: &str,
-    font_pt: f32,
+    font_pt: Option<f32>,
     overwrite: bool,
     timestamp: &str,
 ) -> Result<eqntide::bridge::ConvertDocumentResponse, String> {
@@ -399,7 +394,7 @@ pub fn convert_item(
 pub fn convert_one(
     input: &Path,
     target: &str,
-    font_pt: f32,
+    font_pt: Option<f32>,
     overwrite: bool,
 ) -> Result<eqntide::bridge::ConvertDocumentResponse, String> {
     convert_item(
@@ -458,7 +453,7 @@ pub fn run_worker_stdio() -> Result<(), Box<dyn std::error::Error>> {
 pub fn run_items(
     items: Vec<(usize, BatchItem)>,
     target: String,
-    font_pt: f32,
+    font_pt: Option<f32>,
     overwrite: bool,
     timestamp: String,
     stop: Arc<AtomicBool>,
@@ -473,7 +468,7 @@ pub fn run_items(
 pub(crate) fn run_items_with_error_report_dir(
     items: Vec<(usize, BatchItem)>,
     target: String,
-    font_pt: f32,
+    font_pt: Option<f32>,
     overwrite: bool,
     timestamp: String,
     stop: Arc<AtomicBool>,
@@ -585,7 +580,7 @@ enum BatchItemOutcome {
 struct WorkerRequest {
     items: Vec<(usize, BatchItem)>,
     target: String,
-    font_pt: f32,
+    font_pt: Option<f32>,
     overwrite: bool,
     timestamp: String,
 }
@@ -602,16 +597,15 @@ enum WorkerEvent {
 
 fn batch_report_session(
     target: &str,
-    font_pt: f32,
+    font_pt: Option<f32>,
     custom_error_report_dir: Option<&Path>,
 ) -> Option<eqntide::diagnostics::BatchReportSession> {
     if cfg!(test) && custom_error_report_dir.is_none() {
         return None;
     }
     let (operation, target_mode, report_font_pt) = match target {
-        "omml" => ("convert-omml", "omml", None),
-        "mathtype" => ("convert-mathtype", "mathtype", Some(font_pt)),
-        // Legacy upgrade targets are explicitly excluded from error report export.
+        "omml" => ("convert-omml", "omml", font_pt),
+        "mathtype" => ("convert-mathtype", "mathtype", font_pt),
         _ => return None,
     };
     Some(eqntide::diagnostics::BatchReportSession::from_override(
@@ -674,7 +668,7 @@ fn record_batch_item_outcome(
 fn convert_item_with_cancel(
     item: &BatchItem,
     target: &str,
-    font_pt: f32,
+    font_pt: Option<f32>,
     overwrite: bool,
     timestamp: &str,
     stop: Option<&AtomicBool>,
@@ -758,7 +752,7 @@ fn convert_item_with_cancel(
 fn process_items_sequential(
     items: &[(usize, BatchItem)],
     target: &str,
-    font_pt: f32,
+    font_pt: Option<f32>,
     overwrite: bool,
     timestamp: &str,
     stop: &AtomicBool,
@@ -824,7 +818,7 @@ fn run_worker_lines<R: BufRead, W: Write>(
 fn run_via_worker_subprocess(
     items: &[(usize, BatchItem)],
     target: &str,
-    font_pt: f32,
+    font_pt: Option<f32>,
     overwrite: bool,
     timestamp: &str,
     stop: &Arc<AtomicBool>,
@@ -943,7 +937,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let input = directory.path().join("exposé_α.docx");
         std::fs::write(&input, b"not a docx").unwrap();
-        assert!(convert_one(&input, "omml", 12.0, true).is_err());
+        assert!(convert_one(&input, "omml", None, true).is_err());
         assert_eq!(std::fs::read(&input).unwrap(), b"not a docx");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     }
@@ -954,7 +948,7 @@ mod tests {
         let input = directory.path().join("input.docx");
         let output = output_path(&input, "omml");
         std::fs::write(&output, b"keep").unwrap();
-        assert!(convert_one(&input, "omml", 12.0, false)
+        assert!(convert_one(&input, "omml", None, false)
             .unwrap_err()
             .contains("already exists"));
         assert_eq!(std::fs::read(output).unwrap(), b"keep");
@@ -973,10 +967,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let input = directory.path().join("input.docx");
         std::fs::write(&input, &original).unwrap();
-        let result = convert_one(&input, "mathtype", 12.0, false).unwrap();
+        let result = convert_one(&input, "mathtype", None, false).unwrap();
         assert_eq!(result.converted, 1);
         assert_eq!(std::fs::read(&input).unwrap(), original);
-        let result = convert_one(&input, "mathtype", 12.0, true).unwrap();
+        let result = convert_one(&input, "mathtype", None, true).unwrap();
         assert_eq!(result.converted, 1);
         assert_ne!(std::fs::read(&input).unwrap(), original);
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
@@ -1036,7 +1030,7 @@ mod tests {
         );
 
         for item in &items {
-            let res = convert_item(item, "mathtype", 12.0, false, ts).unwrap();
+            let res = convert_item(item, "mathtype", None, false, ts).unwrap();
             assert_eq!(res.converted, 1);
         }
         assert!(expected_out_root.join("intro.docx").is_file());
@@ -1049,7 +1043,7 @@ mod tests {
         assert_eq!(std::fs::read(&nested_doc).unwrap(), original);
 
         // Overwrite replaces original files in place without creating a sibling directory.
-        let res_ow = convert_item(&items[1], "mathtype", 12.0, true, ts).unwrap();
+        let res_ow = convert_item(&items[1], "mathtype", None, true, ts).unwrap();
         assert_eq!(res_ow.output_path, nested_doc.to_string_lossy());
         assert_ne!(std::fs::read(&nested_doc).unwrap(), original);
     }
@@ -1226,7 +1220,7 @@ mod tests {
         run_items(
             items.clone(),
             "mathtype".into(),
-            12.0,
+            None,
             false,
             String::new(),
             stop,
@@ -1269,7 +1263,7 @@ mod tests {
         run_items(
             stop_items.clone(),
             "mathtype".into(),
-            12.0,
+            None,
             false,
             String::new(),
             stop_flag,
@@ -1298,7 +1292,7 @@ mod tests {
         let req = WorkerRequest {
             items: vec![(7, BatchItem::file(worker_doc.clone()))],
             target: "mathtype".into(),
-            font_pt: 12.0,
+            font_pt: Some(12.0),
             overwrite: false,
             timestamp: String::new(),
         };
@@ -1382,7 +1376,7 @@ mod tests {
     }
 
     #[test]
-    fn batch_error_report_exports_for_omml_mathtype_and_excludes_upgrades() {
+    fn batch_error_report_exports_for_both_smart_targets() {
         let work_dir = tempfile::tempdir().unwrap();
         let report_root = tempfile::tempdir().unwrap();
 
@@ -1393,7 +1387,7 @@ mod tests {
         run_items_with_error_report_dir(
             vec![(0, BatchItem::file(clean_doc))],
             "mathtype".into(),
-            12.0,
+            None,
             false,
             String::new(),
             Arc::new(AtomicBool::new(false)),
@@ -1424,7 +1418,7 @@ mod tests {
                 (1, BatchItem::file(doc_b.clone())),
             ],
             "omml".into(),
-            12.0,
+            None,
             false,
             String::new(),
             Arc::new(AtomicBool::new(false)),
@@ -1461,7 +1455,7 @@ mod tests {
         let worker_req = WorkerRequest {
             items: vec![(3, BatchItem::file(worker_bad))],
             target: "omml".into(),
-            font_pt: 12.0,
+            font_pt: Some(12.0),
             overwrite: false,
             timestamp: String::new(),
         };
@@ -1492,35 +1486,37 @@ mod tests {
             }
         }
 
-        // 4. Legacy upgrade targets MUST NOT export error report bundles.
-        let upgrade_reports = tempfile::tempdir().unwrap();
-        let broken_doc = work_dir.path().join("broken_upgrade.docx");
+        // 4. Document failures export a bundle for each smart target.
+        let failure_reports = tempfile::tempdir().unwrap();
+        let broken_doc = work_dir.path().join("broken.docx");
         std::fs::write(&broken_doc, b"not a zip").unwrap();
-        for target in ["upgrade_omml", "upgrade_mathtype"] {
+        for (target, _) in TARGETS {
             let (raw_tx3, rx3) = std::sync::mpsc::channel();
             run_items_with_error_report_dir(
                 vec![(0, BatchItem::file(broken_doc.clone()))],
-                target.into(),
-                12.0,
+                (*target).into(),
+                None,
                 false,
                 String::new(),
                 Arc::new(AtomicBool::new(false)),
                 crate::EventSender::new(raw_tx3),
-                Some(upgrade_reports.path().to_path_buf()),
+                Some(failure_reports.path().to_path_buf()),
             );
-            let mut upgrade_saved = None;
+            let mut failure_saved = None;
             for ev in rx3 {
                 match ev {
-                    Event::BatchReportSaved(path) => upgrade_saved = Some(path),
+                    Event::BatchReportSaved(path) => failure_saved = Some(path),
                     Event::BatchDone => break,
                     _ => {}
                 }
             }
-            assert!(
-                upgrade_saved.is_none(),
-                "upgrade target {target} must not emit BatchReportSaved"
-            );
+            let bundle_dir = failure_saved.expect("failed batch should emit BatchReportSaved");
+            let bundle_name = bundle_dir.file_name().unwrap().to_string_lossy();
+            assert!(bundle_name.ends_with(&format!("_convert-{target}")));
+            let markdown =
+                std::fs::read_to_string(bundle_dir.join(format!("{bundle_name}.md"))).unwrap();
+            assert!(markdown.contains("`broken.docx`"));
         }
-        assert!(list_report_bundles(upgrade_reports.path()).is_empty());
+        assert_eq!(list_report_bundles(failure_reports.path()).len(), 2);
     }
 }

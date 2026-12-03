@@ -106,6 +106,34 @@ impl App {
                         self.persisted.batch_target = self.batch_target;
                         self.settings_dirty = true;
                     }
+                    {
+                        let previous = self.batch_font_pt;
+                        let mut fixed = self.batch_font_pt.is_some();
+                        egui::ComboBox::from_id_salt("batch-font-mode")
+                            .selected_text(if fixed { "Size: Fixed" } else { "Size: Auto" })
+                            .popup_style(tokens.combo_popup_style())
+                            .show_ui(ui, |ui| {
+                                ui::widgets::with_selectable_style(ui, tokens, !fixed, |ui| {
+                                    ui.selectable_value(&mut fixed, false, "Size: Auto")
+                                });
+                                ui::widgets::with_selectable_style(ui, tokens, fixed, |ui| {
+                                    ui.selectable_value(&mut fixed, true, "Size: Fixed")
+                                });
+                            });
+                        if fixed {
+                            ui.add(
+                                egui::DragValue::new(&mut self.batch_fixed_font_pt)
+                                    .range(4.0..=72.0)
+                                    .speed(0.5)
+                                    .suffix(" pt"),
+                            );
+                        }
+                        self.batch_font_pt = fixed.then_some(self.batch_fixed_font_pt);
+                        if self.batch_font_pt != previous {
+                            self.persisted.batch_font_pt = self.batch_font_pt;
+                            self.settings_dirty = true;
+                        }
+                    }
                     if ui::widgets::accent_checkbox(
                         ui,
                         tokens,
@@ -169,7 +197,7 @@ impl App {
                     batch::run_items_with_error_report_dir(
                         selected_items,
                         target.into(),
-                        self.font_pt,
+                        self.batch_font_pt,
                         self.batch_overwrite,
                         timestamp,
                         Arc::clone(&self.stop),

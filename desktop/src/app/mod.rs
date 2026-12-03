@@ -282,6 +282,10 @@ pub struct App {
     pub(super) batch_logs: Vec<String>,
     /// Index into `batch::TARGETS` selected in the Batch tab.
     pub(super) batch_target: usize,
+    /// Independent Auto or Fixed batch sizing.
+    pub(super) batch_font_pt: Option<f32>,
+    /// Last fixed size retained when switching to Auto.
+    pub(super) batch_fixed_font_pt: f32,
     /// Whether Batch conversion overwrites source `.docx` files in place.
     pub(super) batch_overwrite: bool,
     /// Aggregate batch counters `[found, converted, skipped, errors]`.
@@ -498,6 +502,8 @@ impl App {
             batch_collapsed_dirs: HashSet::new(),
             batch_logs: vec![],
             batch_target: 0,
+            batch_font_pt: None,
+            batch_fixed_font_pt: settings::DEFAULT_FONT_PT,
             batch_overwrite: false,
             batch_totals: [0; 4],
             batch_completed: 0,

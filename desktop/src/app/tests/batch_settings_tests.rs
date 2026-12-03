@@ -19,7 +19,7 @@ fn with_settings_path_restores_all_persisted_preferences() {
         target: "mathtype".into(),
         category: palette::RECENT_GROUP.into(),
         recent_palette: vec![r"\alpha".into(), r"\frac{#?}{#?}".into()],
-        batch_target: 2,
+        batch_target: 1,
         batch_overwrite: true,
         ..Settings::default()
     };
@@ -44,7 +44,7 @@ fn with_settings_path_restores_all_persisted_preferences() {
     assert_eq!(restored.saved_mode, "mathtype");
     assert_eq!(restored.category, palette::RECENT_GROUP);
     assert_eq!(restored.recent_palette, vec![r"\alpha", r"\frac{#?}{#?}"]);
-    assert_eq!(restored.batch_target, 2);
+    assert_eq!(restored.batch_target, 1);
     assert!(restored.batch_overwrite);
     assert!(!restored.is_dirty());
     assert!(!restored.settings_dirty);
@@ -1944,4 +1944,52 @@ fn latex_font_pt_ctrl_wheel_persists_and_restores_across_restart() {
         })
         .expect("reloaded latex galley");
     assert_eq!(rendered_font, egui::FontId::monospace(14.5));
+}
+
+#[test]
+fn batch_smart_targets_and_persisted_index_bounds() {
+    assert_eq!(
+        batch::TARGETS,
+        &[("omml", "To OMML"), ("mathtype", "To Modern MathType")]
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    for (saved_index, expected_index) in [(0, 0), (1, 1), (2, 0), (3, 0), (99, 0)] {
+        std::fs::write(&path, format!(r#"{{"batch_target":{saved_index}}}"#)).unwrap();
+        let mut app = super::helpers::app();
+        app = app.with_settings_path(path.clone(), None);
+        assert_eq!(app.batch_target, expected_index);
+        assert_eq!(app.persisted.batch_target, expected_index);
+    }
+}
+
+#[test]
+fn batch_font_size_is_independent_and_persists() {
+    let mut app = super::helpers::app();
+    app.font_pt = 72.0;
+    assert_eq!(app.batch_font_pt, None);
+    app.batch_fixed_font_pt = 14.0;
+    for target in 0..batch::TARGETS.len() {
+        app.batch_target = target;
+        assert_eq!(app.batch_font_pt, None);
+        app.batch_font_pt = Some(14.0);
+        assert_eq!(app.font_pt, 72.0);
+        let ctx = egui::Context::default();
+        app.tab = 1;
+        let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        assert!(has_rendered_text(&output, "Size: Fixed"));
+        assert_eq!(app.batch_font_pt, Some(14.0));
+        assert_eq!(app.font_pt, 72.0);
+        app.batch_font_pt = None;
+    }
+    app.batch_fixed_font_pt = 14.0;
+    app.batch_font_pt = Some(app.batch_fixed_font_pt);
+    app.persisted.batch_font_pt = app.batch_font_pt;
+    assert_eq!(app.font_pt, 72.0);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("settings.json");
+    app.persisted.save_to_path(&path).unwrap();
+    let restored = super::helpers::app().with_settings_path(path, None);
+    assert_eq!(restored.batch_font_pt, Some(14.0));
+    assert_eq!(restored.batch_fixed_font_pt, 14.0);
 }
