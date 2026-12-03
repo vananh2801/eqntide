@@ -56,6 +56,21 @@ impl Job {
         diagnostics: &mut Vec<EquationDiagnostic>,
     ) -> Result<(HashSet<String>, HashSet<Vec<usize>>)> {
         let rel_map = build_rel_map(&self.rels_root, xml_path);
+        let mut shape_ids = self
+            .doc_root
+            .iter()
+            .into_iter()
+            .flat_map(|element| {
+                [
+                    element.attr(None, "id"),
+                    element.attr(Some(NS_O), "spid"),
+                    element.attr(None, "ShapeID"),
+                ]
+            })
+            .flatten()
+            .map(str::to_owned)
+            .collect();
+        let mut next_shape_index = 1025;
         let mut retired = HashSet::new();
         let mut replacements = HashSet::new();
         for chunk in items.chunks(CHUNK_SIZE) {
@@ -106,8 +121,9 @@ impl Job {
                         fallback,
                         rids,
                     } => {
+                        let shape_id = allocate_shape_id(&mut shape_ids, &mut next_shape_index);
                         self.assemble_converted(
-                            eq_num,
+                            &shape_id,
                             &item.target_path,
                             ole_bin,
                             preview,
@@ -146,7 +162,7 @@ impl Job {
 
     fn assemble_converted(
         &mut self,
-        eq_num: usize,
+        shape_id: &str,
         target_path: &[usize],
         ole_bin: Vec<u8>,
         preview: Option<Picture>,
@@ -177,7 +193,6 @@ impl Job {
         );
 
         // 8. Replace the equation node in the document tree.
-        let shape_id = format!("_x0000_i{}", 1024 + eq_num);
         let alt = match preview {
             Some(picture) => {
                 let mut img_name = format!("word/media/equation{}.{}", self.img_index, picture.ext);
@@ -202,7 +217,7 @@ impl Job {
                 make_object_run(
                     &rel_id,
                     &img_rid,
-                    &shape_id,
+                    shape_id,
                     &obj_id,
                     picture.width_pt,
                     picture.height_pt,
@@ -214,7 +229,7 @@ impl Job {
                 let omath = omath_fallback.ok_or_else(|| {
                     Error::Xml("missing omath fallback for equation without preview".into())
                 })?;
-                make_ole_xml(&rel_id, &shape_id, &obj_id, 914_400, 457_200, omath)
+                make_ole_xml(&rel_id, shape_id, &obj_id, 914_400, 457_200, omath)
             }
         };
 
@@ -230,6 +245,7 @@ impl Job {
         *target_slot = Node::Element(alt);
 
         self.summary.converted += 1;
+        let eq_num = self.summary.found;
         log::info!("Equation {eq_num}: converted → {bin_name}");
         Ok(())
     }
@@ -257,4 +273,14 @@ pub(super) fn element_at_mut<'a>(root: &'a mut Element, path: &[usize]) -> Optio
         }
     }
     Some(cur)
+}
+
+fn allocate_shape_id(existing_ids: &mut HashSet<String>, next_index: &mut usize) -> String {
+    loop {
+        let shape_id = format!("_x0000_i{}", *next_index);
+        *next_index += 1;
+        if existing_ids.insert(shape_id.clone()) {
+            return shape_id;
+        }
+    }
 }

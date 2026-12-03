@@ -4,6 +4,52 @@ use crate::docx::to_omml::{collect_referenced_rids, find_mathtype_ole_in_subtree
 use crate::omml::decode::NS_M;
 
 #[test]
+fn generated_shape_ids_do_not_collide_with_retained_drawings() {
+    let drawings = r#"<w:r><w:pict><v:shape id="_x0000_i1025"/><v:shape id="picture" o:spid="_x0000_i1026"/></w:pict></w:r>"#;
+    let source = source_package(&format!("{NATIVE}{NATIVE}{drawings}"));
+    for mode in [EmbedMode::Preview, EmbedMode::OmmlFallback] {
+        let (bytes, summary) = convert_bytes_with(
+            &source,
+            &Options {
+                mode,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(summary.converted, 2);
+        let package = Package::read(&bytes).unwrap();
+        let root = xml::parse(package.get(DOC_XML_PATH).unwrap()).unwrap();
+        let shapes: Vec<_> = root
+            .iter()
+            .into_iter()
+            .filter(|element| element.is(NS_V, "shape"))
+            .collect();
+        let ids: Vec<_> = shapes
+            .iter()
+            .filter_map(|shape| shape.attr(None, "id"))
+            .collect();
+        assert_eq!(ids.iter().copied().collect::<HashSet<_>>().len(), ids.len());
+        assert!(ids.contains(&"_x0000_i1025"));
+        assert!(ids.contains(&"picture"));
+        assert_eq!(
+            shapes
+                .iter()
+                .find(|shape| shape.attr(None, "id") == Some("picture"))
+                .unwrap()
+                .attr(Some(NS_O), "spid"),
+            Some("_x0000_i1026")
+        );
+        let equations = find_mathtype_ole_in_subtree(&root);
+        assert_eq!(equations.len(), 2);
+        for equation in equations {
+            let shape_id = equation.attr(None, "ShapeID").unwrap();
+            assert!(!["_x0000_i1025", "_x0000_i1026", "picture"].contains(&shape_id));
+            assert!(ids.contains(&shape_id));
+        }
+    }
+}
+
+#[test]
 fn mixed_three_formats_convert_in_order_and_retire_old_parts() {
     let source = mixed_document();
     let (bytes, summary, diagnostics) =

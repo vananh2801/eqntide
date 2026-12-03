@@ -15,8 +15,8 @@ fn math_text_runs_have_normal_text_properties() {
         let run = omml.find(NS_M, "r").unwrap();
         let props = run.find(NS_M, "rPr").unwrap();
         assert!(props.find(NS_M, "nor").is_some(), "{xml}");
-        let style = props.find(NS_M, "sty").unwrap();
-        assert_eq!(style.attr(Some(NS_M), "val"), Some("p"));
+        assert!(props.find(NS_M, "sty").is_none(), "{xml}");
+        assert!(props.find(NS_M, "scr").is_none(), "{xml}");
         let token = run.find(NS_M, "t").unwrap();
         assert_eq!(token.attr(Some(XML_NS), "space"), space);
         assert_eq!(token.text(), text);
@@ -31,14 +31,92 @@ fn math_text_runs_have_normal_text_properties() {
 fn default_token_styles_are_explicit_in_nested_equations() {
     let math = MathNode::parse("<math><mfrac><mn>1</mn><mn>2</mn></mfrac><mi>x</mi><mo>+</mo><mn>3</mn><mo>=</mo><mn>0</mn><mi>sin</mi><mtext>text</mtext><ms>string</ms></math>").unwrap();
     let omml = mathml_to_omml(&math).unwrap();
-    for run in omml.iter().into_iter().filter(|e| e.is(NS_M, "r")) {
+    for run in omml
+        .iter()
+        .into_iter()
+        .filter(|element| element.is(NS_M, "r"))
+    {
         let text = run.find(NS_M, "t").unwrap().text();
-        let style = run.find(NS_M, "rPr").unwrap().find(NS_M, "sty").unwrap();
+        let properties = run.find(NS_M, "rPr").unwrap();
+        if text == "text" {
+            assert!(properties.find(NS_M, "nor").is_some());
+            assert!(properties.find(NS_M, "sty").is_none());
+            continue;
+        }
+        let style = properties.find(NS_M, "sty").unwrap();
         assert_eq!(
             style.attr(Some(NS_M), "val"),
             Some(if text == "x" { "i" } else { "p" }),
             "run {text}"
         );
+    }
+}
+
+#[test]
+fn normal_text_variants_never_mix_math_style_properties() {
+    for variant in [
+        "normal",
+        "bold",
+        "italic",
+        "bold-italic",
+        "double-struck",
+        "bold-script",
+    ] {
+        let mut text = MathNode::leaf("mtext", "với x");
+        text.set_attr("mathvariant", variant);
+        let omml = mathml_to_omml(&text).unwrap();
+        let properties = omml.find(NS_M, "r").unwrap().find(NS_M, "rPr").unwrap();
+        assert!(properties.find(NS_M, "nor").is_some(), "{variant}");
+        assert!(properties.find(NS_M, "sty").is_none(), "{variant}");
+        assert!(properties.find(NS_M, "scr").is_none(), "{variant}");
+    }
+}
+
+#[test]
+fn empty_matrices_have_a_row_and_cell() {
+    for source in [
+        "<mtable/>",
+        "<mtable columnalign=\"left\"/>",
+        "<mtable><mtr/></mtable>",
+        "<mtable><mtr/><mtr/></mtable>",
+        "<mtable><mtr><mtd><mtable/></mtd></mtr></mtable>",
+    ] {
+        let math = MathNode::parse(source).unwrap();
+        let omml = mathml_to_omml(&math).unwrap();
+        for matrix in omml
+            .iter()
+            .into_iter()
+            .filter(|element| element.is(NS_M, "m"))
+        {
+            let rows = matrix.find_all(NS_M, "mr");
+            assert!(!rows.is_empty(), "{source}");
+            for row in rows {
+                assert!(row.find(NS_M, "e").is_some(), "{source}");
+            }
+        }
+        let decoded = omml_to_mathml(&omml).unwrap();
+        assert!(collect_text(&decoded).is_empty(), "{source}");
+        if source.contains("columnalign") {
+            let column = omml
+                .find(NS_M, "m")
+                .unwrap()
+                .find(NS_M, "mPr")
+                .unwrap()
+                .find(NS_M, "mcs")
+                .unwrap()
+                .find(NS_M, "mc")
+                .unwrap()
+                .find(NS_M, "mcPr")
+                .unwrap();
+            assert_eq!(
+                column.find(NS_M, "count").unwrap().attr(Some(NS_M), "val"),
+                Some("1")
+            );
+            assert_eq!(
+                column.find(NS_M, "mcJc").unwrap().attr(Some(NS_M), "val"),
+                Some("left")
+            );
+        }
     }
 }
 

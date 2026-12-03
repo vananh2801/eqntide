@@ -33,9 +33,6 @@ mod nary;
 mod normalization;
 mod scripts;
 
-#[cfg(test)]
-mod tests;
-
 pub use font::{apply_math_font, apply_math_font_size};
 
 use fences::{build_delimiter, classify_fence_char, is_stretchy_fence_mo, FenceKind};
@@ -259,13 +256,15 @@ impl MathmlEncoder {
         };
 
         if node.tag == "mtext" {
+            // CT_RPR chooses normal text or math script/style, never both.
             run_pr.push(m_el("nor"));
-        }
-        if let Some(scr_val) = script {
-            run_pr.push(m_val_el("scr", scr_val));
-        }
-        if let Some(sty_val) = style {
-            run_pr.push(m_val_el("sty", sty_val));
+        } else {
+            if let Some(scr_val) = script {
+                run_pr.push(m_val_el("scr", scr_val));
+            }
+            if let Some(sty_val) = style {
+                run_pr.push(m_val_el("sty", sty_val));
+            }
         }
         if !run_pr.is_empty() {
             run.push(run_pr);
@@ -352,7 +351,8 @@ impl MathmlEncoder {
             .filter(|row| row.tag == "mtr")
             .map(|row| row.children.iter().filter(|cell| cell.tag == "mtd").count())
             .max()
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .max(1);
 
         if let Some(alignment) = node.attr("columnalign") {
             let mut cols_spec = m_el("mcs");
@@ -394,6 +394,10 @@ impl MathmlEncoder {
                 col_count += 1;
             }
             matrix.push(mrow);
+        }
+        // CT_M and CT_MR require at least one row and one argument slot.
+        if matrix.find(NS_M, "mr").is_none() {
+            matrix.push(m_el_children("mr", vec![m_el("e")]));
         }
         Ok(matrix)
     }
@@ -499,3 +503,6 @@ pub(super) fn is_empty_node(node: &MathNode) -> bool {
     }
     node.children.iter().all(is_empty_node)
 }
+
+#[cfg(test)]
+mod tests;
