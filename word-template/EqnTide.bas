@@ -261,148 +261,25 @@ Public Sub ToggleLatexMacro()
     If bridgeAborted Or handled Then GoTo Cleanup
 
     Set scope = sel.Range.Duplicate
-    Dim omathsCol As Object, om As Object, mathRange As Object, omStart As Long
-    Set omathsCol = scope.OMaths
-    If omathsCol.Count = 0 And atCaret Then Set omathsCol = sel.OMaths
-    Dim omCount As Long, omIdx As Long
-    omCount = omathsCol.Count
-    If omCount > 0 Then
-        Dim omList() As Object
-        ReDim omList(1 To omCount)
-        omIdx = 0
-        For Each om In omathsCol
-            omIdx = omIdx + 1
-            If omIdx > UBound(omList) Then ReDim Preserve omList(1 To omIdx + 64)
-            Set omList(omIdx) = om
-            YieldIfNeeded m_LastYield
-        Next om
+    Dim origStart As Long, origEnd As Long, origStoryLen As Long
+    origStart = scope.Start
+    origEnd = scope.End
+    origStoryLen = scope.StoryLength
 
-        Dim omChunkObjs() As Object, omChunkRanges() As Object, omChunkStarts() As Long, omChunkItems() As String
-        ReDim omChunkObjs(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
-        ReDim omChunkRanges(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
-        ReDim omChunkStarts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
-        ReDim omChunkItems(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
-        Dim omChunkCount As Long, omChunkBytes As Long, omItemJson As String
-        omChunkCount = 0
-        omChunkBytes = 0
-
-        Dim omLastIdx As Long, omFirstIdx As Long, omSpanCount As Long
-        Dim omBatchRange As Object, omBatchXml As String, omRangeReady As Boolean, omBulkHandled As Boolean
-        Dim omStatus As String, omItems() As FlatOpcBatchItem, omItemCount As Long
-        Dim omErrKind As Long, omErrMsg As String, omChunkIdx As Long
-
-        omLastIdx = omIdx
-        Do While omLastIdx >= 1 And Not bridgeAborted
-            omFirstIdx = omLastIdx - MAX_SNIPPET_CHUNK_ITEMS + 1
-            If omFirstIdx < 1 Then omFirstIdx = 1
-            omSpanCount = omLastIdx - omFirstIdx + 1
-            batchFound = batchFound + omSpanCount
-            handled = True
-            omBulkHandled = False
-
-            If omSpanCount > 1 Then
-                omRangeReady = False
-                omBatchXml = ""
-                On Error Resume Next
-                Set omBatchRange = scope.Duplicate
-                If omList(omFirstIdx).Range.Start < omList(omLastIdx).Range.Start Then
-                    omBatchRange.SetRange omList(omFirstIdx).Range.Start, omList(omLastIdx).Range.End
-                    If Err.Number = 0 Then
-                        If omBatchRange.OMaths.Count = omSpanCount Then
-                            omBatchXml = CompactFlatOpc(omBatchRange.WordOpenXML)
-                            If Err.Number = 0 And Len(omBatchXml) > 0 And Len(omBatchXml) <= MAX_FLAT_OPC_BATCH_BYTES Then
-                                omRangeReady = True
-                            End If
-                        End If
-                    End If
-                End If
-                Err.Clear
-                On Error GoTo ErrorHandler
-
-                If omRangeReady Then
-                    If CallConvertFlatOpcBatch(actionId, omBatchXml, "omaths", omSpanCount, omStatus, omItems, omItemCount, omErrKind, omErrMsg) Then
-                        omBatchXml = ""
-                        If omStatus = "ok" And omItemCount = omSpanCount Then
-                            omBulkHandled = True
-                            For omChunkIdx = omSpanCount - 1 To 0 Step -1
-                                Set om = omList(omFirstIdx + omChunkIdx)
-                                If omItems(omChunkIdx).Ok And Len(omItems(omChunkIdx).LatexText) > 0 Then
-                                    Set mathRange = om.Range.Duplicate
-                                    omStart = mathRange.Start
-                                    om.Remove
-                                    mathRange.SetRange omStart, omStart
-                                    mathRange.Text = "$" & omItems(omChunkIdx).LatexText & "$"
-                                    mathRange.Font.Position = 0
-                                    mathRange.Font.Subscript = False
-                                    mathRange.Font.Superscript = False
-                                    batchConverted = batchConverted + 1
-                                ElseIf Len(omItems(omChunkIdx).ErrorText) > 0 Then
-                                    lastHttpErr = omItems(omChunkIdx).ErrorText
-                                End If
-                                stepCount = stepCount + 1
-                                UpdateProgressStatus m_LastStatus, stepCount, omIdx
-                                YieldIfNeeded m_LastYield
-                            Next omChunkIdx
-                        End If
-                    Else
-                        omBatchXml = ""
-                        If omErrKind = BRIDGE_ERR_CONNECT Then
-                            bridgeAborted = True
-                            Exit Do
-                        ElseIf Len(omErrMsg) > 0 Then
-                            lastHttpErr = omErrMsg
-                            ReportClientError actionId, "", "toggle_tex", "convert_flat_opc_omml", omErrMsg, ""
-                            MsgBox omErrMsg, vbExclamation, "EqnTide Bridge"
-                            bridgeAborted = True
-                            Exit Do
-                        End If
-                    End If
-                End If
-                omBatchXml = ""
-            End If
-
-            If Not omBulkHandled And Not bridgeAborted Then
-                For i = omLastIdx To omFirstIdx Step -1
-                    Set om = omList(i)
-                    Set mathRange = om.Range.Duplicate
-                    omStart = mathRange.Start
-                    omItemJson = BuildBatchItemJson(CStr(i), CompactFlatOpc(mathRange.WordOpenXML), "flat_opc", "latex", 12)
-                    If omChunkCount > 0 And (omChunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or omChunkBytes + Len(omItemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
-                        FlushWordOMathBatch actionId, omChunkObjs, omChunkRanges, omChunkStarts, omChunkItems, omChunkCount, omIdx, stepCount, batchConverted, bridgeAborted, lastHttpErr
-                        omChunkCount = 0
-                        omChunkBytes = 0
-                        If bridgeAborted Then Exit For
-                    End If
-                    Set omChunkObjs(omChunkCount) = om
-                    Set omChunkRanges(omChunkCount) = mathRange
-                    omChunkStarts(omChunkCount) = omStart
-                    omChunkItems(omChunkCount) = omItemJson
-                    omChunkCount = omChunkCount + 1
-                    omChunkBytes = omChunkBytes + Len(omItemJson)
-                    YieldIfNeeded m_LastYield
-                Next i
-                If omChunkCount > 0 And Not bridgeAborted Then
-                    FlushWordOMathBatch actionId, omChunkObjs, omChunkRanges, omChunkStarts, omChunkItems, omChunkCount, omIdx, stepCount, batchConverted, bridgeAborted, lastHttpErr
-                    omChunkCount = 0
-                    omChunkBytes = 0
-                End If
-            End If
-
-            omLastIdx = omFirstIdx - 1
-        Loop
-    End If
-    If bridgeAborted Then GoTo Cleanup
+    Dim omCountInitial As Long
+    omCountInitial = scope.OMaths.Count
+    If omCountInitial = 0 And atCaret Then omCountInitial = sel.OMaths.Count
 
     Dim shapesCol As Object, shape As Object, shapeRange As Object, shapeXml As String
     Set shapesCol = scope.InlineShapes
     If shapesCol.Count = 0 Then Set shapesCol = sel.InlineShapes
-    Dim rawShapeCount As Long
+    Dim rawShapeCount As Long, scanIdx As Long, totalProgress As Long
     rawShapeCount = shapesCol.Count
+    scanIdx = 0
     If rawShapeCount > 0 Then
         Dim allShapes() As Object
         ReDim allShapes(1 To rawShapeCount)
-        Dim scanIdx As Long, cls As Long
-        scanIdx = 0
+        Dim cls As Long
         For Each shape In shapesCol
             scanIdx = scanIdx + 1
             If scanIdx > UBound(allShapes) Then ReDim Preserve allShapes(1 To scanIdx + 64)
@@ -424,7 +301,7 @@ Public Sub ToggleLatexMacro()
         Dim shpStatus As String, shpItems() As FlatOpcBatchItem, shpItemCount As Long
         Dim shpErrKind As Long, shpErrMsg As String, shpChunkIdx As Long
 
-        stepCount = 0
+        totalProgress = scanIdx + omCountInitial
         shpLastIdx = scanIdx
         Do While shpLastIdx >= 1 And Not bridgeAborted
             shpFirstIdx = shpLastIdx - MAX_SNIPPET_CHUNK_ITEMS + 1
@@ -442,7 +319,7 @@ Public Sub ToggleLatexMacro()
 
             If Not hasCandidate Then
                 stepCount = stepCount + shpSpanCount
-                UpdateProgressStatus m_LastStatus, stepCount, scanIdx
+                UpdateProgressStatus m_LastStatus, stepCount, totalProgress
                 YieldIfNeeded m_LastYield
             Else
                 If shpSpanCount > 1 Then
@@ -486,7 +363,7 @@ Public Sub ToggleLatexMacro()
                                         End If
                                     End If
                                     stepCount = stepCount + 1
-                                    UpdateProgressStatus m_LastStatus, stepCount, scanIdx
+                                    UpdateProgressStatus m_LastStatus, stepCount, totalProgress
                                     YieldIfNeeded m_LastYield
                                 Next shpChunkIdx
                             End If
@@ -525,10 +402,10 @@ Public Sub ToggleLatexMacro()
                                 shapeXml = ""
                             End If
                             If Len(shapeXml) > 0 Then
-                                shpItemJson = BuildBatchItemJson(CStr(i), CompactFlatOpc(shapeXml), "flat_opc", "latex", 12)
+                                shpItemJson = BuildBatchItemJson(CStr(i), CompactFlatOpc(shapeXml), "flat_opc_mathtype", "latex", 12)
                                 shapeXml = ""
                                 If shpChunkCount > 0 And (shpChunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or shpChunkBytes + Len(shpItemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
-                                    FlushWordShapeBatch actionId, shpChunkRanges, shpChunkItems, shpChunkCount, scanIdx, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                                    FlushWordShapeBatch actionId, shpChunkRanges, shpChunkItems, shpChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr
                                     shpChunkCount = 0
                                     shpChunkBytes = 0
                                     If bridgeAborted Then Exit For
@@ -540,16 +417,16 @@ Public Sub ToggleLatexMacro()
                                 handled = True
                             Else
                                 stepCount = stepCount + 1
-                                UpdateProgressStatus m_LastStatus, stepCount, scanIdx
+                                UpdateProgressStatus m_LastStatus, stepCount, totalProgress
                             End If
                         Else
                             stepCount = stepCount + 1
-                            UpdateProgressStatus m_LastStatus, stepCount, scanIdx
+                            UpdateProgressStatus m_LastStatus, stepCount, totalProgress
                         End If
                         YieldIfNeeded m_LastYield
                     Next i
                     If shpChunkCount > 0 And Not bridgeAborted Then
-                        FlushWordShapeBatch actionId, shpChunkRanges, shpChunkItems, shpChunkCount, scanIdx, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                        FlushWordShapeBatch actionId, shpChunkRanges, shpChunkItems, shpChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr
                         shpChunkCount = 0
                         shpChunkBytes = 0
                     End If
@@ -559,11 +436,151 @@ Public Sub ToggleLatexMacro()
             shpLastIdx = shpFirstIdx - 1
         Loop
     End If
+    If bridgeAborted Then GoTo Cleanup
+
+    ' Restore scope with StoryLength delta so Pass 2 OMaths stays accurate after Pass 1 edits.
+    Dim newEnd As Long, storyLimit As Long
+    storyLimit = scope.StoryLength
+    newEnd = origEnd + (storyLimit - origStoryLen)
+    If newEnd < origStart Then newEnd = origStart
+    If newEnd > storyLimit Then newEnd = storyLimit
+    On Error Resume Next
+    scope.SetRange origStart, newEnd
+    If Err.Number <> 0 Then
+        Err.Clear
+        Set scope = sel.Range.Duplicate
+    End If
+    On Error GoTo ErrorHandler
+
+    Dim omathsCol As Object, om As Object, mathRange As Object, omStart As Long
+    Set omathsCol = scope.OMaths
+    If omathsCol.Count = 0 And atCaret Then Set omathsCol = sel.OMaths
+    Dim omCount As Long, omIdx As Long
+    omCount = omathsCol.Count
+    If omCount > 0 Then
+        Dim omList() As Object
+        ReDim omList(1 To omCount)
+        omIdx = 0
+        For Each om In omathsCol
+            omIdx = omIdx + 1
+            If omIdx > UBound(omList) Then ReDim Preserve omList(1 To omIdx + 64)
+            Set omList(omIdx) = om
+            YieldIfNeeded m_LastYield
+        Next om
+
+        Dim omChunkObjs() As Object, omChunkRanges() As Object, omChunkStarts() As Long, omChunkItems() As String
+        ReDim omChunkObjs(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+        ReDim omChunkRanges(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+        ReDim omChunkStarts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+        ReDim omChunkItems(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+        Dim omChunkCount As Long, omChunkBytes As Long, omItemJson As String
+        omChunkCount = 0
+        omChunkBytes = 0
+
+        Dim omLastIdx As Long, omFirstIdx As Long, omSpanCount As Long
+        Dim omBatchRange As Object, omBatchXml As String, omRangeReady As Boolean, omBulkHandled As Boolean
+        Dim omStatus As String, omItems() As FlatOpcBatchItem, omItemCount As Long
+        Dim omErrKind As Long, omErrMsg As String, omChunkIdx As Long
+
+        totalProgress = scanIdx + omIdx
+        omLastIdx = omIdx
+        Do While omLastIdx >= 1 And Not bridgeAborted
+            omFirstIdx = omLastIdx - MAX_SNIPPET_CHUNK_ITEMS + 1
+            If omFirstIdx < 1 Then omFirstIdx = 1
+            omSpanCount = omLastIdx - omFirstIdx + 1
+            batchFound = batchFound + omSpanCount
+            handled = True
+            omBulkHandled = False
+
+            If omSpanCount > 1 Then
+                omRangeReady = False
+                omBatchXml = ""
+                On Error Resume Next
+                Set omBatchRange = scope.Duplicate
+                If omList(omFirstIdx).Range.Start < omList(omLastIdx).Range.Start Then
+                    omBatchRange.SetRange omList(omFirstIdx).Range.Start, omList(omLastIdx).Range.End
+                    If Err.Number = 0 Then
+                        If omBatchRange.OMaths.Count = omSpanCount Then
+                            omBatchXml = CompactFlatOpc(omBatchRange.WordOpenXML)
+                            If Err.Number = 0 And Len(omBatchXml) > 0 And Len(omBatchXml) <= MAX_FLAT_OPC_BATCH_BYTES Then
+                                omRangeReady = True
+                            End If
+                        End If
+                    End If
+                End If
+                Err.Clear
+                On Error GoTo ErrorHandler
+
+                If omRangeReady Then
+                    If CallConvertFlatOpcBatch(actionId, omBatchXml, "omaths", omSpanCount, omStatus, omItems, omItemCount, omErrKind, omErrMsg) Then
+                        omBatchXml = ""
+                        If omStatus = "ok" And omItemCount = omSpanCount Then
+                            omBulkHandled = True
+                            For omChunkIdx = omSpanCount - 1 To 0 Step -1
+                                Set om = omList(omFirstIdx + omChunkIdx)
+                                If omItems(omChunkIdx).Ok And Len(omItems(omChunkIdx).LatexText) > 0 Then
+                                    ReplaceWordOMathWithLatex om, omItems(omChunkIdx).LatexText
+                                    batchConverted = batchConverted + 1
+                                ElseIf Len(omItems(omChunkIdx).ErrorText) > 0 Then
+                                    lastHttpErr = omItems(omChunkIdx).ErrorText
+                                End If
+                                stepCount = stepCount + 1
+                                UpdateProgressStatus m_LastStatus, stepCount, totalProgress
+                                YieldIfNeeded m_LastYield
+                            Next omChunkIdx
+                        End If
+                    Else
+                        omBatchXml = ""
+                        If omErrKind = BRIDGE_ERR_CONNECT Then
+                            bridgeAborted = True
+                            Exit Do
+                        ElseIf Len(omErrMsg) > 0 Then
+                            lastHttpErr = omErrMsg
+                            ReportClientError actionId, "", "toggle_tex", "convert_flat_opc_omml", omErrMsg, ""
+                            MsgBox omErrMsg, vbExclamation, "EqnTide Bridge"
+                            bridgeAborted = True
+                            Exit Do
+                        End If
+                    End If
+                End If
+                omBatchXml = ""
+            End If
+
+            If Not omBulkHandled And Not bridgeAborted Then
+                For i = omLastIdx To omFirstIdx Step -1
+                    Set om = omList(i)
+                    Set mathRange = om.Range.Duplicate
+                    omStart = mathRange.Start
+                    omItemJson = BuildBatchItemJson(CStr(i), CompactFlatOpc(mathRange.WordOpenXML), "flat_opc_omml", "latex", 12)
+                    If omChunkCount > 0 And (omChunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or omChunkBytes + Len(omItemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
+                        FlushWordOMathBatch actionId, omChunkObjs, omChunkRanges, omChunkStarts, omChunkItems, omChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                        omChunkCount = 0
+                        omChunkBytes = 0
+                        If bridgeAborted Then Exit For
+                    End If
+                    Set omChunkObjs(omChunkCount) = om
+                    Set omChunkRanges(omChunkCount) = mathRange
+                    omChunkStarts(omChunkCount) = omStart
+                    omChunkItems(omChunkCount) = omItemJson
+                    omChunkCount = omChunkCount + 1
+                    omChunkBytes = omChunkBytes + Len(omItemJson)
+                    YieldIfNeeded m_LastYield
+                Next i
+                If omChunkCount > 0 And Not bridgeAborted Then
+                    FlushWordOMathBatch actionId, omChunkObjs, omChunkRanges, omChunkStarts, omChunkItems, omChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                    omChunkCount = 0
+                    omChunkBytes = 0
+                End If
+            End If
+
+            omLastIdx = omFirstIdx - 1
+        Loop
+    End If
     If bridgeAborted Or handled Then GoTo Cleanup
     If atCaret Then
         MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
     Else
-        If shapesCol.Count > 0 Or omathsCol.Count > 0 Or Len(Trim$(txt)) = 0 Then
+        If rawShapeCount > 0 Or omCount > 0 Or Len(Trim$(txt)) = 0 Then
             MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
             GoTo Cleanup
         End If
@@ -682,6 +699,23 @@ Private Sub FlushWordLatexBatch( _
     Next idx
 End Sub
 
+Private Sub ReplaceWordOMathWithLatex(ByVal om As Object, ByVal latexStr As String)
+    Dim mathRange As Object, omStart As Long
+    Set mathRange = om.Range.Duplicate
+    omStart = mathRange.Start
+    TrimTrailingRangeBreaks mathRange
+    mathRange.Delete
+    On Error Resume Next
+    om.Remove
+    Err.Clear
+    On Error GoTo 0
+    mathRange.SetRange omStart, omStart
+    mathRange.Text = "$" & latexStr & "$"
+    mathRange.Font.Position = 0
+    mathRange.Font.Subscript = False
+    mathRange.Font.Superscript = False
+End Sub
+
 Private Sub FlushWordOMathBatch( _
     ByVal actionId As String, _
     ByRef chunkOms() As Object, _
@@ -708,18 +742,12 @@ Private Sub FlushWordOMathBatch( _
         Exit Sub
     End If
 
-    Dim applyCount As Long, idx As Long, mathRange As Object
+    Dim applyCount As Long, idx As Long
     applyCount = chunkCount
     If resultCount < applyCount Then applyCount = resultCount
     For idx = 0 To applyCount - 1
         If results(idx).Ok And Len(results(idx).ResultText) > 0 Then
-            Set mathRange = chunkRanges(idx)
-            chunkOms(idx).Remove
-            mathRange.SetRange chunkStarts(idx), chunkStarts(idx)
-            mathRange.Text = "$" & results(idx).ResultText & "$"
-            mathRange.Font.Position = 0
-            mathRange.Font.Subscript = False
-            mathRange.Font.Superscript = False
+            ReplaceWordOMathWithLatex chunkOms(idx), results(idx).ResultText
             batchConverted = batchConverted + 1
         ElseIf Len(results(idx).ErrorText) > 0 Then
             lastHttpErr = results(idx).ErrorText

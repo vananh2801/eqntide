@@ -1995,6 +1995,40 @@ function hasBatchEquationInXml(xml) {
 }
 
 /**
+ * Scan a range for native OMath equation targets only (without touching InlineShapes).
+ */
+function findOmmlTargetsInRange(range) {
+  var list = [];
+  if (!range) return list;
+  try {
+    var omaths = range.OMaths;
+    if ((!omaths || omaths.Count === 0) && wps.Application && wps.Application.Selection && wps.Application.Selection.OMaths) {
+      omaths = wps.Application.Selection.OMaths;
+    }
+    if (omaths && omaths.Count > 0) {
+      for (var j = 1; j <= omaths.Count; j++) {
+        var omath = omaths.Item(j);
+        if (!omath || !omath.Range) continue;
+        try {
+          var isDisp = false;
+          try { isDisp = (omath.ParentOMathPara !== null && typeof omath.ParentOMathPara !== "undefined"); } catch (_) {}
+          list.push({
+            start: omath.Range.Start,
+            end: omath.Range.End,
+            sourceObject: omath,
+            isDisplay: isDisp,
+            isOmml: true
+          });
+        } catch (_) {}
+      }
+    }
+  } catch (e) {
+    wpsLog("findOmmlTargetsInRange error: " + e);
+  }
+  return list;
+}
+
+/**
  * Scan a range for all equation targets (InlineShapes with MathType/OMML XML and native OMaths).
  * Returns lightweight target metadata sorted by start ascending.
  */
@@ -2027,21 +2061,6 @@ function findAllEquationTargetsInRange(range, doc) {
     } catch (_) {}
   }
 
-  function processOMath(omath) {
-    if (!omath || !omath.Range) return;
-    try {
-      var isDisp = false;
-      try { isDisp = (omath.ParentOMathPara !== null && typeof omath.ParentOMathPara !== "undefined"); } catch (_) {}
-      list.push({
-        start: omath.Range.Start,
-        end: omath.Range.End,
-        sourceObject: omath,
-        isDisplay: isDisp,
-        isOmml: true
-      });
-    } catch (_) {}
-  }
-
   // 1. Shapes from range.InlineShapes or selection.InlineShapes
   try {
     var shapes = range.InlineShapes;
@@ -2058,18 +2077,9 @@ function findAllEquationTargetsInRange(range, doc) {
   }
 
   // 2. OMaths from range.OMaths or selection.OMaths
-  try {
-    var omaths = range.OMaths;
-    if ((!omaths || omaths.Count === 0) && wps.Application && wps.Application.Selection && wps.Application.Selection.OMaths) {
-      omaths = wps.Application.Selection.OMaths;
-    }
-    if (omaths && omaths.Count > 0) {
-      for (var j = 1; j <= omaths.Count; j++) {
-        processOMath(omaths.Item(j));
-      }
-    }
-  } catch (e) {
-    wpsLog("findAllEquationTargetsInRange OMaths error: " + e);
+  var omList = findOmmlTargetsInRange(range);
+  for (var j = 0; j < omList.length; j++) {
+    list.push(omList[j]);
   }
 
   // Sort ascending by start offset
@@ -2587,8 +2597,13 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
   runNextChunk();
 }
 
-/** Replace a math node in the paragraph package, not its editable contents. */
-function ommlPackageToPlainText(xml, ordinal, latex) {
+/** Replace one or more math nodes in the paragraph package, not their editable contents. */
+function ommlPackageToPlainText(xml, ordinalOrReplacements, latex) {
+  var replacements = Array.isArray(ordinalOrReplacements)
+    ? ordinalOrReplacements.slice()
+    : [{ ordinal: ordinalOrReplacements, latex: latex }];
+  if (replacements.length === 0) return xml;
+  replacements.sort(function (a, b) { return b.ordinal - a.ordinal; });
   var nsPkg = "http://schemas.microsoft.com/office/2006/xmlPackage";
   var nsW = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
   var nsM = "http://schemas.openxmlformats.org/officeDocument/2006/math";
@@ -2605,26 +2620,37 @@ function ommlPackageToPlainText(xml, ordinal, latex) {
   }
   if (!documentPart) throw new Error("Missing paragraph document part");
   var maths = documentPart.getElementsByTagNameNS(nsM, "oMath");
-  var math = maths[ordinal];
-  if (!math) throw new Error("Cannot locate equation in paragraph XML");
-  var run = tree.createElementNS(nsW, "w:r");
-  var properties = tree.createElementNS(nsW, "w:rPr");
-  for (var j = 0; j < 2; j++) {
-    var property = tree.createElementNS(nsW, j === 0 ? "w:i" : "w:position");
-    property.setAttributeNS(nsW, "w:val", "0");
-    properties.appendChild(property);
+  var seenOrdinals = Object.create(null);
+  var deduped = [];
+  for (var idx = 0; idx < replacements.length; idx++) {
+    var repItem = replacements[idx];
+    if (seenOrdinals[repItem.ordinal]) continue;
+    seenOrdinals[repItem.ordinal] = true;
+    if (!maths[repItem.ordinal]) throw new Error("Cannot locate equation in paragraph XML");
+    deduped.push(repItem);
   }
-  run.appendChild(properties);
-  var text = tree.createElementNS(nsW, "w:t");
-  text.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
-  text.appendChild(tree.createTextNode(latex));
-  run.appendChild(text);
-  var container = math.parentNode;
-  if (container.namespaceURI === nsM && container.localName === "oMathPara" &&
-      container.getElementsByTagNameNS(nsM, "oMath").length === 1) {
-    container.parentNode.replaceChild(run, container);
-  } else {
-    container.replaceChild(run, math);
+  for (var k = 0; k < deduped.length; k++) {
+    var rep = deduped[k];
+    var math = maths[rep.ordinal];
+    var run = tree.createElementNS(nsW, "w:r");
+    var properties = tree.createElementNS(nsW, "w:rPr");
+    for (var j = 0; j < 2; j++) {
+      var property = tree.createElementNS(nsW, j === 0 ? "w:i" : "w:position");
+      property.setAttributeNS(nsW, "w:val", "0");
+      properties.appendChild(property);
+    }
+    run.appendChild(properties);
+    var text = tree.createElementNS(nsW, "w:t");
+    text.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
+    text.appendChild(tree.createTextNode(rep.latex));
+    run.appendChild(text);
+    var container = math.parentNode;
+    if (container.namespaceURI === nsM && container.localName === "oMathPara" &&
+        container.getElementsByTagNameNS(nsM, "oMath").length === 1) {
+      container.parentNode.replaceChild(run, container);
+    } else {
+      container.replaceChild(run, math);
+    }
   }
   return new XMLSerializer().serializeToString(tree);
 }
@@ -2768,6 +2794,56 @@ function readToggleEquationXml(doc, item) {
   return compactFlatOpcXml(xml || "");
 }
 
+function findOmmlParagraphOrdinal(paragraph, eqStart) {
+  if (!paragraph || !paragraph.OMaths) return -1;
+  var maths = paragraph.OMaths;
+  for (var i = 1; i <= maths.Count; i++) {
+    try {
+      if (maths.Item(i).Range.Start === eqStart) return i - 1;
+    } catch (_) {}
+  }
+  return -1;
+}
+
+function getOmmlParagraphInfo(doc, item) {
+  if (!doc || !item || item.isOmml === false) return null;
+  try {
+    var target = doc.Range(item.start, item.end);
+    var equation = findToggleEquationAt(doc, target, item.start, "OMaths");
+    if (!equation || !equation.Range) return null;
+    var eqStart = equation.Range.Start;
+    if (!target.Paragraphs || typeof target.Paragraphs.Item !== "function") return null;
+    var paraItem = target.Paragraphs.Item(1);
+    var paragraph = paraItem && paraItem.Range ? paraItem.Range : null;
+    if (!paragraph || typeof paragraph.Start !== "number" || typeof paragraph.End !== "number" ||
+        typeof paragraph.WordOpenXML !== "string") {
+      return null;
+    }
+    var ordinal = findOmmlParagraphOrdinal(paragraph, eqStart);
+    if (ordinal < 0) return null;
+    return {
+      paragraph: paragraph,
+      paraStart: paragraph.Start,
+      paraEnd: paragraph.End,
+      ordinal: ordinal,
+      eqStart: eqStart
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function trimTrailingTableMarkers(doc, paraStart, paraEnd) {
+  var pEnd = paraEnd;
+  while (pEnd > paraStart) {
+    try {
+      if (doc.Range(pEnd - 1, pEnd).Text !== "\u0007") break;
+      pEnd--;
+    } catch (_) { break; }
+  }
+  return pEnd;
+}
+
 function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, actionId) {
   actionId = actionId || newActionId();
   var continuationFont = {};
@@ -2777,7 +2853,26 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
   var lastNon422Error = "";
   var firstUnsupported = "";
 
-  var expectedEnd = getDocEnd(doc);
+  var origDocEnd = getDocEnd(doc);
+  var origSelStart = null;
+  var origSelEnd = null;
+  try {
+    if (selection && typeof selection.Start === "number") origSelStart = selection.Start;
+    else if (selection && selection.Range && typeof selection.Range.Start === "number") origSelStart = selection.Range.Start;
+    if (selection && typeof selection.End === "number") origSelEnd = selection.End;
+    else if (selection && selection.Range && typeof selection.Range.End === "number") origSelEnd = selection.Range.End;
+  } catch (_) {}
+
+  var phase1Targets = [];
+  var phase2InitialTargets = [];
+  for (var tIdx = 0; tIdx < eqTargets.length; tIdx++) {
+    if (eqTargets[tIdx].isOmml === false) phase1Targets.push(eqTargets[tIdx]);
+    else phase2InitialTargets.push(eqTargets[tIdx]);
+  }
+  phase1Targets.sort(function (a, b) { return b.start - a.start; });
+  phase2InitialTargets.sort(function (a, b) { return b.start - a.start; });
+
+  var expectedEnd = origDocEnd;
   var convertedCount = 0;
   var started = batchNow();
   var lastResponse = started;
@@ -2786,7 +2881,6 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
   var chunkCount = 0;
 
   report("Replacing with LaTeX", 0);
-  eqTargets.sort(function (a, b) { return b.start - a.start; });
 
   function completeBatch(error) {
     if (error) {
@@ -2827,7 +2921,25 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
     }
   }
 
-  function applyEquationEntry(entry) {
+  function cleanTrailingZwnjAndFormat(startPos, latexLen) {
+    try {
+      var afterPos = startPos + latexLen;
+      var nextChar = doc.Range(afterPos, afterPos + 1);
+      if (nextChar && nextChar.Text === "\u200c") {
+        nextChar.Delete();
+      }
+    } catch (_) {}
+    try {
+      var inserted = doc.Range(startPos, startPos + latexLen);
+      if (inserted && inserted.Font) {
+        inserted.Font.Position = 0;
+        inserted.Font.Subscript = false;
+        inserted.Font.Superscript = false;
+      }
+    } catch (_) {}
+  }
+
+  function applySingleEquationEntry(entry) {
     if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
       return "The document changed during Toggle LaTeX.";
     }
@@ -2889,12 +3001,200 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
     return null;
   }
 
+  function applyParagraphOmmlGroup(group) {
+    if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
+      return "The document changed during Toggle LaTeX.";
+    }
+    var writeStarted = batchNow();
+    var firstItem = group.items[0].entry.item;
+    try {
+      for (var vIdx = 0; vIdx < group.items.length; vIdx++) {
+        var verifyEntry = group.items[vIdx].entry;
+        var currentXml = readToggleEquationXml(doc, verifyEntry.item);
+        var currentSignature = toggleSourceSignature(currentXml, verifyEntry.item.isOmml);
+        if (currentSignature !== verifyEntry.signature) {
+          wpsLog("batchEquationToLatex: signature mismatch at " + verifyEntry.item.start +
+            " (before=" + verifyEntry.signature + ", after=" + currentSignature +
+            ", xmlLen=" + (currentXml ? currentXml.length : 0) + ")");
+          return "The equation changed during Toggle LaTeX at " + verifyEntry.item.start + ".";
+        }
+      }
+
+      var paragraph = group.paragraph;
+      try {
+        var liveTarget = doc.Range(firstItem.start, firstItem.end);
+        if (liveTarget && liveTarget.Paragraphs && typeof liveTarget.Paragraphs.Item === "function") {
+          var livePara = liveTarget.Paragraphs.Item(1);
+          if (livePara && livePara.Range && typeof livePara.Range.WordOpenXML === "string") {
+            paragraph = livePara.Range;
+          }
+        }
+      } catch (_) {}
+
+      var replacements = [];
+      for (var rIdx = 0; rIdx < group.items.length; rIdx++) {
+        var gEntry = group.items[rIdx].entry;
+        var gInfo = group.items[rIdx].info;
+        var gLatex = gEntry.item.isDisplay ? ("$$" + gEntry.latex + "$$") : ("$" + gEntry.latex + "$");
+        var liveOrdinal = findOmmlParagraphOrdinal(paragraph, gInfo.eqStart);
+        replacements.push({
+          ordinal: liveOrdinal >= 0 ? liveOrdinal : gInfo.ordinal,
+          latex: gLatex,
+          start: gEntry.item.start,
+          end: gEntry.item.end
+        });
+      }
+
+      if (firstWrite === null) firstWrite = batchNow();
+      g_latexBatchMutating = true;
+      var groupContinuationFont = continuationFontForRange(doc.Range(firstItem.start, firstItem.end), true);
+      var rewrittenXml = ommlPackageToPlainText(paragraph.WordOpenXML, replacements);
+      var pEnd = trimTrailingTableMarkers(doc, paragraph.Start, paragraph.End);
+      doc.Range(paragraph.Start, pEnd).InsertXML(rewrittenXml);
+      continuationFont = groupContinuationFont;
+
+      // Compute post-InsertXML offsets in ascending document order, then clean descending.
+      var ascending = replacements.slice().sort(function (a, b) { return a.start - b.start; });
+      var shift = 0;
+      var postSpans = [];
+      for (var aIdx = 0; aIdx < ascending.length; aIdx++) {
+        var span = ascending[aIdx];
+        var newStart = span.start + shift;
+        postSpans.push({ start: newStart, len: span.latex.length });
+        shift += span.latex.length - Math.max(0, span.end - span.start);
+      }
+      for (var dIdx = postSpans.length - 1; dIdx >= 0; dIdx--) {
+        cleanTrailingZwnjAndFormat(postSpans[dIdx].start, postSpans[dIdx].len);
+      }
+
+      expectedEnd = getDocEnd(doc);
+      convertedCount += group.items.length;
+    } catch (repErr) {
+      var repMsg = (repErr && repErr.message) ? repErr.message : String(repErr);
+      reportClientError({
+        action_id: actionId,
+        operation: "toggle_tex",
+        stage: "dom_replace",
+        message: repMsg
+      });
+      var allIntact = getDocEnd(doc) === expectedEnd;
+      if (allIntact) {
+        for (var cIdx = 0; cIdx < group.items.length; cIdx++) {
+          try {
+            var chkEntry = group.items[cIdx].entry;
+            if (toggleSourceSignature(readToggleEquationXml(doc, chkEntry.item), chkEntry.item.isOmml) !== chkEntry.signature) {
+              allIntact = false;
+              break;
+            }
+          } catch (_) {
+            allIntact = false;
+            break;
+          }
+        }
+      }
+      if (!allIntact) {
+        return "WPS changed the document while replacing at " + firstItem.start + ". Check that location before resuming conversion.";
+      }
+      wpsLog("batchEquationToLatex: paragraph replace failed at " + firstItem.start + ": " + repMsg);
+    } finally {
+      g_latexBatchMutating = false;
+      writeMs += batchNow() - writeStarted;
+    }
+    return null;
+  }
+
+  function buildApplyUnits(chunkEntries) {
+    if (phase !== 2) {
+      var singleUnits = [];
+      for (var sIdx = 0; sIdx < chunkEntries.length; sIdx++) {
+        singleUnits.push({ type: "single", entry: chunkEntries[sIdx], count: 1 });
+      }
+      return singleUnits;
+    }
+    var units = [];
+    for (var idx = 0; idx < chunkEntries.length; idx++) {
+      var entry = chunkEntries[idx];
+      if (!entry.latex) {
+        units.push({ type: "single", entry: entry, count: 1 });
+        continue;
+      }
+      var info = getOmmlParagraphInfo(doc, entry.item);
+      if (!info) {
+        units.push({ type: "single", entry: entry, count: 1 });
+        continue;
+      }
+      var prev = units.length > 0 ? units[units.length - 1] : null;
+      if (prev && prev.type === "omml_group" &&
+          prev.paraStart === info.paraStart && prev.paraEnd === info.paraEnd) {
+        prev.items.push({ entry: entry, info: info });
+        prev.count = prev.items.length;
+      } else {
+        units.push({
+          type: "omml_group",
+          paraStart: info.paraStart,
+          paraEnd: info.paraEnd,
+          paragraph: info.paragraph,
+          items: [{ entry: entry, info: info }],
+          count: 1
+        });
+      }
+    }
+    return units;
+  }
+
+  function applyUnit(unit) {
+    if (unit.type === "omml_group" && unit.items.length > 1) {
+      return applyParagraphOmmlGroup(unit);
+    }
+    var entry = unit.type === "omml_group" ? unit.items[0].entry : unit.entry;
+    return applySingleEquationEntry(entry);
+  }
+
+  var phase = phase1Targets.length > 0 ? 1 : 2;
+  var activeTargets = phase === 1 ? phase1Targets : phase2InitialTargets;
   var cursor = 0;
   var processedCount = 0;
 
+  function transitionToPhase2() {
+    if (phase2InitialTargets.length === 0) return false;
+    var updatedDocEnd = getDocEnd(doc);
+    var docDelta = updatedDocEnd - origDocEnd;
+    var nextTargets = [];
+    if (origSelStart !== null && origSelEnd !== null) {
+      var updatedSelEnd = origSelEnd + docDelta;
+      if (updatedDocEnd > 0 && updatedSelEnd > updatedDocEnd) updatedSelEnd = updatedDocEnd;
+      if (updatedSelEnd < origSelStart) updatedSelEnd = origSelStart;
+      try {
+        var updatedRange = doc.Range(origSelStart, updatedSelEnd);
+        if (updatedRange && typeof updatedRange.OMaths !== "undefined") {
+          nextTargets = findOmmlTargetsInRange(updatedRange);
+        } else {
+          nextTargets = phase2InitialTargets.slice();
+        }
+      } catch (reErr) {
+        wpsLog("batchEquationToLatex: Phase 2 re-resolve failed: " + reErr);
+        nextTargets = phase2InitialTargets.slice();
+      }
+    }
+    if (nextTargets.length === 0 && origSelStart === null && origSelEnd === null) {
+      nextTargets = phase2InitialTargets.slice();
+    }
+    if (nextTargets.length === 0) return false;
+    nextTargets.sort(function (a, b) { return b.start - a.start; });
+    phase = 2;
+    activeTargets = nextTargets;
+    cursor = 0;
+    return true;
+  }
+
   function scheduleNextChunk() {
-    if (cursor >= eqTargets.length) {
-      completeBatch(null);
+    if (cursor >= activeTargets.length) {
+      if (phase === 1 && transitionToPhase2()) {
+        if (typeof setTimeout === "function") setTimeout(runNextChunk, 0);
+        else runNextChunk();
+      } else {
+        completeBatch(null);
+      }
     } else if (typeof setTimeout === "function") {
       setTimeout(runNextChunk, 0);
     } else {
@@ -2907,8 +3207,12 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
       completeBatch("The document changed during Toggle LaTeX.");
       return;
     }
-    if (cursor >= eqTargets.length) {
-      completeBatch(null);
+    if (cursor >= activeTargets.length) {
+      if (phase === 1 && transitionToPhase2()) {
+        runNextChunk();
+      } else {
+        completeBatch(null);
+      }
       return;
     }
 
@@ -2916,8 +3220,8 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
     var payloadItems = [];
     var chunkBytes = 128;
 
-    while (cursor < eqTargets.length && chunkEntries.length < MAX_BATCH_CHUNK_ITEMS) {
-      var eq = eqTargets[cursor];
+    while (cursor < activeTargets.length && chunkEntries.length < MAX_BATCH_CHUNK_ITEMS) {
+      var eq = activeTargets[cursor];
       var payloadXml = null;
       try {
         payloadXml = readToggleEquationXml(doc, eq);
@@ -2947,10 +3251,12 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
         processedCount++;
         continue;
       }
+      var itemFrom = eq.isOmml === true ? "flat_opc_omml"
+        : (eq.isOmml === false ? "flat_opc_mathtype" : "auto");
       var itemPayload = {
-        id: String(cursor),
+        id: String(phase) + ":" + String(cursor),
         data: payloadXml,
-        from: "auto",
+        from: itemFrom,
         to: "latex",
         font_pt: 12.0
       };
@@ -3021,11 +3327,17 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
             }
           }
           var chunkBase = processedCount;
+          var applyUnits = buildApplyUnits(chunkEntries);
+          var doneEqs = 0;
           applyChunkProgressively(
-            chunkEntries,
-            applyEquationEntry,
-            function (doneInChunk) {
-              report("Replacing with LaTeX", chunkBase + doneInChunk);
+            applyUnits,
+            function (unit) {
+              var err = applyUnit(unit);
+              if (!err) doneEqs += unit.count;
+              return err;
+            },
+            function () {
+              report("Replacing with LaTeX", chunkBase + doneEqs);
             },
             function (domErr) {
               if (domErr) {
@@ -3138,11 +3450,19 @@ function ToggleLatex() {
                 var sXml = "";
                 try { sXml = singleEq.WordOpenXML || ""; } catch (_) {}
                 if (hasBatchEquationInXml(sXml)) {
+                  var singleIsOmml = false;
+                  try {
+                    if ((singleEq.OMaths && singleEq.OMaths.Count > 0) ||
+                        /<(?:[A-Za-z_][\w.-]*:)?oMath(?:\s|>)/.test(sXml)) {
+                      singleIsOmml = true;
+                    }
+                  } catch (_) {}
                   eqTargets.push({
                     start: singleEq.Start,
                     end: singleEq.End,
                     sourceRange: singleEq,
-                    isDisplay: false
+                    isDisplay: false,
+                    isOmml: singleIsOmml
                   });
                 }
               }
@@ -3254,6 +3574,15 @@ function ToggleLatex() {
           }
 
           if (eqXml && eqRange) {
+            var eqIsOmml = null;
+            try {
+              if (eqRange.OMaths && eqRange.OMaths.Count > 0) eqIsOmml = true;
+              else if (eqRange.InlineShapes && eqRange.InlineShapes.Count > 0) eqIsOmml = false;
+              else if (/<(?:[A-Za-z_][\w.-]*:)?oMath(?:\s|>)/.test(eqXml)) eqIsOmml = true;
+              else eqIsOmml = false;
+            } catch (_) {}
+            var eqFrom = eqIsOmml === true ? "flat_opc_omml"
+              : (eqIsOmml === false ? "flat_opc_mathtype" : "auto");
             var equationContinuationFont = continuationFontForRange(eqRange, true);
             wpsLog("ToggleLatex: converting single equation to LaTeX");
             ajaxPost(
@@ -3263,7 +3592,7 @@ function ToggleLatex() {
                 source_app: SOURCE_APP,
                 operation: "toggle_tex",
                 data: eqXml,
-                from: "auto",
+                from: eqFrom,
                 to: "latex"
               }),
               function (status, responseText) {
@@ -3283,7 +3612,7 @@ function ToggleLatex() {
                       var latexStr = isDisplay ? ("$$" + clean + "$$") : ("$" + clean + "$");
                       var rStart = eqRange.Start;
                       var rEnd = trimTrailingBreaks(doc, rStart, eqRange.End);
-                      var nextPos = replaceEquationWithLatex(doc, rStart, rEnd, latexStr);
+                      var nextPos = replaceEquationWithLatex(doc, rStart, rEnd, latexStr, eqIsOmml === null ? undefined : eqIsOmml);
 
                       // Clean up any trailing ZWNJ if present
                       try {

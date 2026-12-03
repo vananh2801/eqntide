@@ -237,6 +237,33 @@ class PowerPointRibbonTests(unittest.TestCase):
         self.assertIn("chunkFullTrs(idx).Characters(chunkStarts(idx), chunkLens(idx))", flush_fn)
         self.assertIn("ResolveTextRangeCoords subTr, chunkShapes(idx)", flush_fn)
 
+    def test_toggle_latex_skips_native_omml_without_aborting_mixed_selections(self):
+        source = self.vba_module
+        self.assertNotIn("ConvertMathZoneToLatex", source)
+        toggle_shapes = source.split("Private Sub ToggleSelectedShapes(", 1)[1].split("End Sub", 1)[0]
+        toggle_text = source.split("Private Sub ToggleSelectionText(", 1)[1].split("End Sub", 1)[0]
+
+        self.assertIn("skippedOmml = skippedOmml + 1", toggle_shapes)
+        self.assertNotIn("bridgeAborted = True", toggle_shapes)
+        self.assertNotIn("ReportClientError", toggle_shapes)
+        self.assertIn("If Not anyHandled Then", toggle_shapes)
+        self.assertIn("If skippedOmml > 0 Then", toggle_shapes)
+        self.assertIn("Native OMML equations are not supported in PowerPoint.", toggle_shapes)
+        self.assertLess(
+            toggle_shapes.index("FlushPptPictureBatch slide, actionId, picChunkShapes"),
+            toggle_shapes.index("If Not anyHandled Then"),
+        )
+        self.assertLess(
+            toggle_shapes.index("FlushPptLatexBatch slide, actionId, ltxChunkShapes"),
+            toggle_shapes.index("If Not anyHandled Then"),
+        )
+
+        self.assertIn("If hasOverlappingMathZone Then", toggle_text)
+        self.assertIn("Native OMML equations are not supported in PowerPoint.", toggle_text)
+        omml_branch = toggle_text.split("If hasOverlappingMathZone Then", 1)[1].split("End If", 1)[0]
+        self.assertNotIn("bridgeAborted = True", omml_branch)
+        self.assertNotIn("ReportClientError", omml_branch)
+
 
 if __name__ == "__main__":
     unittest.main()

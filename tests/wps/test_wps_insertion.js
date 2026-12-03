@@ -1442,7 +1442,7 @@ console.log('WPS Flat OPC compaction tests passed');
   c.replaceEquationWithLatex = (_doc, start) => replaced.push(start);
   c.ToggleLatex();
   assert.equal(requested.length, 4);
-  assert.deepEqual(replaced, [6, 4, 3]);
+  assert.deepEqual(replaced, [4, 3, 6]);
   assert.match(alerts[0], /Found: 4\nConverted: 3\nSkipped\/Errors: 1/);
 
   c.batchEquationToLatex(doc, selection, [targets[0]]);
@@ -1774,3 +1774,364 @@ console.log('WPS Fields.Update post-insert refresh regression tests passed');
   assert.equal(item.sourceEnd, 76, 'fallback must not shrink sourceEnd below full field range');
 }
 console.log('WPS CFB/EMF MTEF signature, HTTP-0 abort suppression, and fallback tests passed');
+
+// 13. Two-phase MathType-first + per-paragraph OMML grouping + explicit flat_opc hints.
+const nsPkgUri = 'http://schemas.microsoft.com/office/2006/xmlPackage';
+{
+  const c = controller();
+  const multiOmmlXml = '<pkg:package xmlns:pkg="' + nsPkgUri + '">' +
+    '<pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+    '<w:document xmlns:w="' + nsW + '" xmlns:m="' + nsM + '"><w:body><w:p>' +
+    '<m:oMath><m:r><m:t>a</m:t></m:r></m:oMath>' +
+    '<w:r><w:t xml:space="preserve"> and </w:t></w:r>' +
+    '<m:oMath><m:r><m:t>b</m:t></m:r></m:oMath>' +
+    '<w:r><w:t xml:space="preserve"> and </w:t></w:r>' +
+    '<m:oMath><m:r><m:t>c</m:t></m:r></m:oMath>' +
+    '</w:p></w:body></w:document></pkg:xmlData></pkg:part></pkg:package>';
+  const out = c.ommlPackageToPlainText(multiOmmlXml, [
+    { ordinal: 0, latex: '$a$' },
+    { ordinal: 2, latex: '$c$' }
+  ]);
+  const parsed = new DOMParser().parseFromString(out, 'application/xml');
+  assert.equal(parsed.getElementsByTagNameNS(nsM, 'oMath').length, 1);
+  assert.equal(parsed.getElementsByTagNameNS(nsM, 't')[0].textContent, 'b');
+  const texts = Array.from(parsed.getElementsByTagNameNS(nsW, 't')).map(node => node.textContent);
+  assert.ok(texts.includes('$a$'));
+  assert.ok(texts.includes('$c$'));
+}
+
+function makeMixedParagraphHost(paragraphsSpec) {
+  // Each paragraph in paragraphsSpec has { text, items: [{ kind: 'mt'|'omml', startInPara, endInPara, id, latex }] }
+  // Tokens in initial paragraph text: '#' for mt (1 char), 'OOOO' (4 chars) for omml.
+  const mtXml = id => '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+    '<w:document xmlns:w="' + nsW + '" xmlns:o="urn:schemas-microsoft-com:office:office"><w:body><w:p>' +
+    '<w:r><w:object><o:OLEObject ProgID="Equation.DSMT4" id="' + id + '"/></w:object></w:r>' +
+    '</w:p></w:body></w:document></pkg:xmlData></pkg:part></pkg:package>';
+  const ommlNode = id => '<m:oMath xmlns:m="' + nsM + '"><m:r><m:t>' + id + '</m:t></m:r></m:oMath>';
+
+  const paragraphs = paragraphsSpec.map(spec => ({
+    text: spec.text,
+    tokens: spec.tokens.map(t => Object.assign({}, t)),
+  }));
+
+  function buildParaXml(para) {
+    let body = '';
+    let pos = 0;
+    const sorted = para.tokens.slice().sort((a, b) => a.start - b.start);
+    for (const tok of sorted) {
+      if (tok.start > pos) {
+        body += '<w:r><w:t xml:space="preserve">' + para.text.slice(pos, tok.start) + '</w:t></w:r>';
+      }
+      if (tok.kind === 'mt') {
+        body += '<w:r><w:object><o:OLEObject ProgID="Equation.DSMT4" id="' + tok.id + '"/></w:object></w:r>';
+      } else {
+        body += ommlNode(tok.id);
+      }
+      pos = tok.end;
+    }
+    if (pos < para.text.length) {
+      body += '<w:r><w:t xml:space="preserve">' + para.text.slice(pos) + '</w:t></w:r>';
+    }
+    return '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+      '<w:document xmlns:w="' + nsW + '" xmlns:m="' + nsM + '" xmlns:o="urn:schemas-microsoft-com:office:office">' +
+      '<w:body><w:p>' + body + '</w:p></w:body></w:document></pkg:xmlData></pkg:part></pkg:package>';
+  }
+
+  function paraBounds() {
+    let offset = 0;
+    return paragraphs.map(p => {
+      const start = offset;
+      const end = offset + p.text.length;
+      offset = end + 1; // + '\r'
+      return { para: p, start, end };
+    });
+  }
+
+  function fullText() {
+    return paragraphs.map(p => p.text).join('\r');
+  }
+
+  const ops = [];
+  let inlineShapeScans = 0;
+
+  const doc = {
+    get Content() { return { End: fullText().length }; },
+    get InlineShapeScans() { return inlineShapeScans; },
+    Range(start, end) {
+      if (start === undefined) return { End: fullText().length };
+      const bounds = paraBounds();
+      function findParaForOffset(off) {
+        return bounds.find(b => off >= b.start && off <= b.end) || bounds[bounds.length - 1];
+      }
+      function collectTokens(kind) {
+        const out = [];
+        for (const b of bounds) {
+          for (const tok of b.para.tokens) {
+            if (tok.kind !== kind) continue;
+            const gStart = b.start + tok.start;
+            const gEnd = b.start + tok.end;
+            if (gStart >= start && gEnd <= end) {
+              out.push({
+                Range: {
+                  Start: gStart,
+                  End: gEnd,
+                  WordOpenXML: kind === 'mt' ? mtXml(tok.id) : '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData><w:p xmlns:w="' + nsW + '">' + ommlNode(tok.id) + '</w:p></pkg:xmlData></pkg:part></pkg:package>',
+                },
+                ParentOMathPara: null,
+              });
+            }
+          }
+        }
+        return { Count: out.length, Item: idx => out[idx - 1] };
+      }
+
+      const rangeObj = {
+        Start: start,
+        End: end,
+        Font: {},
+        get Text() { return fullText().slice(start, end); },
+        set Text(value) {
+          const b = findParaForOffset(start);
+          const lStart = start - b.start;
+          const lEnd = end - b.start;
+          const delta = value.length - (lEnd - lStart);
+          ops.push({ type: 'Text', start, end, value });
+          b.para.text = b.para.text.slice(0, lStart) + value + b.para.text.slice(lEnd);
+          b.para.tokens = b.para.tokens
+            .filter(tok => !(tok.start >= lStart && tok.end <= lEnd))
+            .map(tok => tok.start >= lEnd
+              ? Object.assign({}, tok, { start: tok.start + delta, end: tok.end + delta })
+              : tok);
+        },
+        get WordOpenXML() {
+          const match = bounds.find(b => start >= b.start && end <= b.end);
+          if (!match) return '';
+          const hit = match.para.tokens.find(tok => match.start + tok.start === start && match.start + tok.end === end);
+          if (!hit) return buildParaXml(match.para);
+          return hit.kind === 'mt' ? mtXml(hit.id) : '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData><w:p xmlns:w="' + nsW + '">' + ommlNode(hit.id) + '</w:p></pkg:xmlData></pkg:part></pkg:package>';
+        },
+        get InlineShapes() { if (end - start > 1) inlineShapeScans++; return collectTokens('mt'); },
+        get OMaths() { return collectTokens('omml'); },
+        Paragraphs: {
+          Item() {
+            const b = findParaForOffset(start);
+            return {
+              Range: {
+                Start: b.start,
+                End: b.end,
+                get WordOpenXML() { return buildParaXml(b.para); },
+                get OMaths() {
+                  const om = b.para.tokens.filter(t => t.kind === 'omml').map(t => ({
+                    Range: { Start: b.start + t.start, End: b.start + t.end }
+                  }));
+                  return { Count: om.length, Item: idx => om[idx - 1] };
+                }
+              }
+            };
+          }
+        },
+        InsertXML(xml) {
+          const b = bounds.find(x => x.start === start && x.end === end);
+          assert.ok(b, 'InsertXML must target exact paragraph bounds');
+          ops.push({ type: 'InsertXML', start, end });
+          const tree = new DOMParser().parseFromString(xml, 'application/xml');
+          const pNode = tree.getElementsByTagNameNS(nsW, 'p')[0];
+          let rebuilt = '';
+          const nextTokens = [];
+          for (let ci = 0; ci < pNode.childNodes.length; ci++) {
+            const child = pNode.childNodes[ci];
+            if (child.localName === 'oMath') {
+              const idNode = child.getElementsByTagNameNS(nsM, 't')[0];
+              const id = idNode ? idNode.textContent : 'om';
+              const sPos = rebuilt.length;
+              rebuilt += 'OOOO';
+              nextTokens.push({ kind: 'omml', id, start: sPos, end: rebuilt.length });
+            } else if (child.localName === 'r') {
+              const objs = child.getElementsByTagNameNS('urn:schemas-microsoft-com:office:office', 'OLEObject');
+              if (objs.length > 0) {
+                const id = objs[0].getAttribute('id');
+                const sPos = rebuilt.length;
+                rebuilt += '#';
+                nextTokens.push({ kind: 'mt', id, start: sPos, end: rebuilt.length });
+              } else {
+                const ts = child.getElementsByTagNameNS(nsW, 't');
+                for (let ti = 0; ti < ts.length; ti++) rebuilt += ts[ti].textContent;
+              }
+            }
+          }
+          b.para.text = rebuilt;
+          b.para.tokens = nextTokens;
+        },
+        Delete() {},
+        Select() {}
+      };
+      return rangeObj;
+    }
+  };
+  return { doc, fullText, ops };
+}
+
+for (const scenario of [
+  {
+    name: '[MathType] ... [OMML] same paragraph',
+    paras: [{
+      text: 'See # and OOOO!',
+      tokens: [
+        { kind: 'mt', id: 'mt1', start: 4, end: 5 },
+        { kind: 'omml', id: 'om1', start: 10, end: 14 }
+      ]
+    }],
+    expectedText: 'See $mt1$ and $om1$!',
+    expectedInsertXmlCount: 1,
+    expectedTextOps: 1,
+    expectedOrder: ['mt1', 'om1']
+  },
+  {
+    name: '[OMML] ... [MathType] same paragraph',
+    paras: [{
+      text: 'See OOOO and #!',
+      tokens: [
+        { kind: 'omml', id: 'om1', start: 4, end: 8 },
+        { kind: 'mt', id: 'mt1', start: 13, end: 14 }
+      ]
+    }],
+    expectedText: 'See $om1$ and $mt1$!',
+    expectedInsertXmlCount: 1,
+    expectedTextOps: 1,
+    expectedOrder: ['mt1', 'om1']
+  },
+  {
+    name: 'interleaved multi-equation paragraphs',
+    paras: [
+      {
+        text: 'P1 # + OOOO + # + OOOO.',
+        tokens: [
+          { kind: 'mt', id: 'mt1', start: 3, end: 4 },
+          { kind: 'omml', id: 'om1', start: 7, end: 11 },
+          { kind: 'mt', id: 'mt2', start: 14, end: 15 },
+          { kind: 'omml', id: 'om2', start: 18, end: 22 }
+        ]
+      },
+      {
+        text: 'P2 OOOO end',
+        tokens: [
+          { kind: 'omml', id: 'om3', start: 3, end: 7 }
+        ]
+      }
+    ],
+    expectedText: 'P1 $mt1$ + $om1$ + $mt2$ + $om2$.\rP2 $om3$ end',
+    expectedInsertXmlCount: 2, // 1 for paragraph 1 (grouped OMMLs), 1 for paragraph 2
+    expectedTextOps: 2,
+    expectedOrder: ['mt2', 'mt1', 'om3', 'om2', 'om1']
+  },
+  {
+    name: 'OMML-only same paragraph grouped into 1 InsertXML',
+    paras: [{
+      text: 'Only OOOO and OOOO.',
+      tokens: [
+        { kind: 'omml', id: 'om1', start: 5, end: 9 },
+        { kind: 'omml', id: 'om2', start: 14, end: 18 }
+      ]
+    }],
+    expectedText: 'Only $om1$ and $om2$.',
+    expectedInsertXmlCount: 1,
+    expectedTextOps: 0,
+    expectedOrder: ['om2', 'om1']
+  },
+  {
+    name: 'MathType-only selection',
+    paras: [{
+      text: 'Only # and #.',
+      tokens: [
+        { kind: 'mt', id: 'mt1', start: 5, end: 6 },
+        { kind: 'mt', id: 'mt2', start: 11, end: 12 }
+      ]
+    }],
+    expectedText: 'Only $mt1$ and $mt2$.',
+    expectedInsertXmlCount: 0,
+    expectedTextOps: 2,
+    expectedOrder: ['mt2', 'mt1']
+  }
+]) {
+  const c = controller();
+  const host = makeMixedParagraphHost(scenario.paras);
+  const alerts = [];
+  const sentFroms = [];
+  const actionIds = new Set();
+  c.alert = msg => alerts.push(msg);
+  c.ensureBridgeRunning = cb => cb();
+  const selEnd = host.fullText().length;
+  const selection = { Start: 0, End: selEnd, Text: host.fullText(), Range: host.doc.Range(0, selEnd) };
+  c.wps = { Application: { ActiveDocument: host.doc, Selection: selection } };
+  const { pane, messages } = mockToggleProgress(c);
+  c.ajaxPost = mockBridgeAjax(item => {
+    const omMatch = /<m:t>([^<]+)<\/m:t>/.exec(item.data);
+    const mtMatch = /id="([^"]+)"/.exec(item.data);
+    const id = omMatch ? omMatch[1] : (mtMatch ? mtMatch[1] : 'x');
+    sentFroms.push({ id, from: item.from });
+    return { status: 200, body: { result: id } };
+  }, {
+    onBatch(req, cb) {
+      actionIds.add(req.action_id);
+      cb(200, JSON.stringify(makeBatchReply(req, item => {
+        const omMatch = /<m:t>([^<]+)<\/m:t>/.exec(item.data);
+        const mtMatch = /id="([^"]+)"/.exec(item.data);
+        const id = omMatch ? omMatch[1] : (mtMatch ? mtMatch[1] : 'x');
+        sentFroms.push({ id, from: item.from });
+        return { status: 200, body: { result: id } };
+      })));
+    }
+  });
+  c.ToggleLatex();
+  assert.equal(host.fullText(), scenario.expectedText, scenario.name + ': final text');
+  assert.equal(host.doc.InlineShapeScans, 1, scenario.name + ': InlineShapes scanned only once before Phase 1');
+  assert.equal(host.ops.filter(o => o.type === 'InsertXML').length, scenario.expectedInsertXmlCount, scenario.name + ': InsertXML count');
+  assert.equal(host.ops.filter(o => o.type === 'Text').length, scenario.expectedTextOps, scenario.name + ': Text op count');
+  assert.deepEqual(sentFroms.map(x => x.id), scenario.expectedOrder, scenario.name + ': conversion order');
+  for (const entry of sentFroms) {
+    assert.equal(entry.from, entry.id.startsWith('om') ? 'flat_opc_omml' : 'flat_opc_mathtype', scenario.name + ': explicit from');
+  }
+  assert.equal(actionIds.size, 1, scenario.name + ': one action_id');
+  assert.equal(pane.Visible, false, scenario.name + ': progress hidden');
+  assert.equal(messages.at(-1), null, scenario.name + ': progress cleared');
+  assert.equal(alerts.length, 1, scenario.name + ': one summary alert');
+  const totalCount = scenario.expectedOrder.length;
+  assert.match(alerts[0], new RegExp(`Found: ${totalCount}[\\s\\S]*Converted: ${totalCount}[\\s\\S]*Skipped\\/Errors: 0`), scenario.name);
+}
+
+// Single-equation collapsed-cursor Toggle LaTeX sends explicit flat_opc_omml / flat_opc_mathtype.
+for (const isOmml of [true, false]) {
+  const c = controller();
+  const sentFroms = [];
+  const eqXml = isOmml
+    ? '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData><w:p xmlns:w="' + nsW + '" xmlns:m="' + nsM + '"><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p></pkg:xmlData></pkg:part></pkg:package>'
+    : '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData><w:p xmlns:w="' + nsW + '" xmlns:o="urn:schemas-microsoft-com:office:office"><w:r><w:object><o:OLEObject ProgID="Equation.DSMT4"/></w:object></w:r></w:p></pkg:xmlData></pkg:part></pkg:package>';
+  const eqRange = {
+    Start: 4,
+    End: 5,
+    WordOpenXML: eqXml,
+    OMaths: { Count: isOmml ? 1 : 0, Item: () => ({ Range: { Start: 4, End: 5 } }) },
+    InlineShapes: { Count: isOmml ? 0 : 1, Item: () => ({ Range: { Start: 4, End: 5 } }) },
+  };
+  const doc = {
+    Range(s, e) {
+      return {
+        Start: s, End: e, Font: {}, Text: '',
+        OMaths: { Count: 0 }, InlineShapes: { Count: 0 },
+        Select() {}, Delete() {}
+      };
+    }
+  };
+  const selection = { Start: 4, End: 4, Range: doc.Range(4, 4), Font: {}, Collapse() {} };
+  c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
+  c.ensureBridgeRunning = cb => cb();
+  c.findEquationTarget = () => eqRange;
+  c.replaceEquationWithLatex = () => 7;
+  c.ajaxPost = mockBridgeAjax(req => {
+    sentFroms.push(req.from);
+    return { status: 200, body: { result: 'x' } };
+  });
+  c.ToggleLatex();
+  assert.deepEqual(sentFroms, [isOmml ? 'flat_opc_omml' : 'flat_opc_mathtype']);
+}
+console.log('WPS two-phase MathType-first + grouped OMML + explicit flat_opc tests passed');

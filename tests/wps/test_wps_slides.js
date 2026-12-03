@@ -911,6 +911,90 @@ test('ToggleLatex batches 20 textboxes in 1 snippet chunk and bounds /analyze/la
   assert.deepEqual(env.alerts, []);
 });
 
+test('ToggleLatex safely skips tagged and untagged native OMML in mixed selections without probing TextRange2', async () => {
+  const { c, env, host } = setup({ target: 'mathtype' });
+  const picture = tagEquation(host, host.addShape(host.main, 'picture', 10, 10, 30, 18),
+    { mode: 'mathtype', mathml: '<math><mi>a</mi></math>', latex: 'a' });
+  const taggedOmml = tagEquation(host, host.addShape(host.main, 'textbox', 10, 40, 120, 24),
+    { mode: 'omml', mathml: '<math><mi>b</mi></math>', latex: 'b' });
+  taggedOmml.text = '1/2x';
+  Object.defineProperty(taggedOmml, 'TextRange2', {
+    get() { throw new Error('TextRange2 must never be probed'); }
+  });
+  const untaggedOmml = host.addShape(host.main, 'textbox', 10, 70, 120, 24);
+  untaggedOmml.text = 'x+y';
+  Object.defineProperty(untaggedOmml, 'TextRange2', {
+    get() { throw new Error('TextRange2 must never be probed'); }
+  });
+  const latexBox = host.addShape(host.main, 'textbox', 10, 100, 120, 24);
+  latexBox.text = '$z^2$';
+
+  host.selection = host.shapeSelection([picture, taggedOmml, untaggedOmml, latexBox]);
+  c.ToggleLatex();
+  await settle(env);
+
+  assert.equal(host.main.list.includes(picture), false, 'MathType picture converted to textbox');
+  assert.equal(host.main.list.includes(latexBox), false, 'delimited LaTeX textbox converted to picture');
+  assert.equal(host.main.list.includes(taggedOmml), true, 'tagged OMML shape untouched');
+  assert.equal(taggedOmml.text, '1/2x');
+  assert.equal(host.main.list.includes(untaggedOmml), true, 'untagged native OMML shape untouched');
+  assert.equal(untaggedOmml.text, 'x+y');
+  assert.ok(host.main.list.some(shape => shape.kind === 'textbox' && shape.text === '$a$'));
+  assert.ok(host.main.list.some(shape => shape.kind === 'picture' && shape.tagMap.get('EQNTIDE_LATEX') === 'z^2'));
+  assert.deepEqual(requestsTo(env, 'POST', '/diagnostics/client-error'), []);
+  assert.deepEqual(env.alerts, []);
+});
+
+test('ToggleLatex shows non-error notice when selection contains only tagged or untagged OMML', async () => {
+  // 1. Shape selection with only tagged OMML
+  {
+    const { c, env, host } = setup({ target: 'mathtype' });
+    const taggedOmml = tagEquation(host, host.addShape(host.main, 'textbox', 10, 40, 120, 24),
+      { mode: 'omml', mathml: '<math><mi>b</mi></math>', latex: 'b' });
+    taggedOmml.text = '1/2x';
+    Object.defineProperty(taggedOmml, 'TextRange2', {
+      get() { throw new Error('TextRange2 must never be probed'); }
+    });
+    host.selection = host.shapeSelection([taggedOmml]);
+    c.ToggleLatex();
+    await settle(env);
+    assert.equal(host.main.list.length, 1);
+    assert.equal(taggedOmml.text, '1/2x');
+    assert.deepEqual(requestsTo(env, 'POST', '/diagnostics/client-error'), []);
+    assert.deepEqual(env.alerts, ['Native OMML equations are not supported in WPS Slides.']);
+  }
+
+  // 2. Text selection inside a tagged OMML shape
+  {
+    const { c, env, host } = setup({ target: 'mathtype' });
+    const taggedOmml = tagEquation(host, host.addShape(host.main, 'textbox', 10, 40, 120, 24),
+      { mode: 'omml', mathml: '<math><mi>b</mi></math>', latex: 'b' });
+    taggedOmml.text = '1/2x';
+    host.selection = host.textSelection(taggedOmml, 0, 2);
+    c.ToggleLatex();
+    await settle(env);
+    assert.equal(taggedOmml.text, '1/2x');
+    assert.deepEqual(requestsTo(env, 'POST', '/diagnostics/client-error'), []);
+    assert.deepEqual(env.alerts, ['Native OMML equations are not supported in WPS Slides.']);
+  }
+
+  // 3. Shape selection with only untagged native OMML
+  {
+    const { c, env, host } = setup({ target: 'mathtype' });
+    const untaggedOmml = host.addShape(host.main, 'textbox', 10, 70, 120, 24);
+    untaggedOmml.text = 'x+y';
+    Object.defineProperty(untaggedOmml, 'TextRange2', {
+      get() { throw new Error('TextRange2 must never be probed'); }
+    });
+    host.selection = host.shapeSelection([untaggedOmml]);
+    c.ToggleLatex();
+    await settle(env);
+    assert.equal(untaggedOmml.text, 'x+y');
+    assert.deepEqual(requestsTo(env, 'POST', '/diagnostics/client-error'), []);
+    assert.deepEqual(env.alerts, ['No EqnTide equations or LaTeX formulas found in the selection.']);
+  }
+});
+
 (async () => {
   let failed = 0;
   for (const [name, fn] of tests) {

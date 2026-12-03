@@ -1434,12 +1434,17 @@ function ToggleLatex() {
     var summary = newSummary();
     var equationShapes = [];
     var pendingTextScans = [];
+    var skippedOmml = 0;
 
     if (type === PP_SELECTION_TEXT) {
       var text = textContext(selection);
       var textShapeMeta = (text && text.shape) ? readMeta(text.shape) : null;
       if (textShapeMeta) {
-        equationShapes.push({ shape: text.shape, meta: textShapeMeta });
+        if (textShapeMeta.mode === "omml") {
+          skippedOmml++;
+        } else {
+          equationShapes.push({ shape: text.shape, meta: textShapeMeta });
+        }
       } else if (text) {
         var fullText = "";
         try { fullText = String(text.full.Text || ""); } catch (_) {}
@@ -1467,7 +1472,11 @@ function ToggleLatex() {
       for (var i = 0; i < shapes.length; i++) {
         var shapeMeta = readMeta(shapes[i]);
         if (shapeMeta) {
-          equationShapes.push({ shape: shapes[i], meta: shapeMeta });
+          if (shapeMeta.mode === "omml") {
+            skippedOmml++;
+          } else {
+            equationShapes.push({ shape: shapes[i], meta: shapeMeta });
+          }
           continue;
         }
         var frameText = shapeText(shapes[i]);
@@ -1483,7 +1492,12 @@ function ToggleLatex() {
     }
 
     if (equationShapes.length === 0 && pendingTextScans.length === 0) {
-      reportSummary(summary);
+      if (skippedOmml > 0) {
+        g_lastToggleSummary = summary;
+        alert("Native OMML equations are not supported in WPS Slides.");
+      } else {
+        reportSummary(summary);
+      }
       return;
     }
 
@@ -1662,6 +1676,9 @@ function ToggleLatex() {
         if (equationShapes.length === 0 && textSources.length === 0) {
           if (summary.errors.length > 0) {
             alert("Failed to analyze LaTeX in selection:\n" + summary.errors.slice(0, 3).join("\n"));
+          } else if (skippedOmml > 0) {
+            g_lastToggleSummary = summary;
+            alert("Native OMML equations are not supported in WPS Slides.");
           } else {
             reportSummary(summary);
           }

@@ -209,6 +209,8 @@ Private Sub ToggleSelectionText( _
     If bridgeAborted Or handled Then Exit Sub
 
     ' Check for inline OMML MathZones overlapping the selection or cursor
+    Dim hasOverlappingMathZone As Boolean
+    hasOverlappingMathZone = False
     Dim mathZones As Object
     On Error Resume Next
     Set mathZones = parentShape.TextFrame2.TextRange.MathZones
@@ -218,36 +220,29 @@ Private Sub ToggleSelectionText( _
             Dim selStart As Long, selEnd As Long
             selStart = selTr.Start
             selEnd = selTr.Start + selTr.Length
-            Dim mzList() As Object
-            ReDim mzList(1 To mathZones.Count)
-            Dim mzCount As Long, idx As Long, mz As Object
+            Dim idx As Long, mz As Object
             Dim mzStart As Long, mzEnd As Long
-            mzCount = 0
             For idx = 1 To mathZones.Count
                 Set mz = parentShape.TextFrame2.TextRange.MathZones(idx, 1)
                 mzStart = mz.Start
                 mzEnd = mzStart + mz.Length
                 If atCaret Then
                     If caretPos >= mzStart And caretPos <= mzEnd Then
-                        mzCount = mzCount + 1
-                        Set mzList(mzCount) = mz
+                        hasOverlappingMathZone = True
+                        Exit For
                     End If
                 Else
                     If mzEnd > selStart And mzStart < selEnd Then
-                        mzCount = mzCount + 1
-                        Set mzList(mzCount) = mz
+                        hasOverlappingMathZone = True
+                        Exit For
                     End If
                 End If
             Next idx
-
-            If mzCount > 0 Then
-                For idx = mzCount To 1 Step -1
-                    ConvertMathZoneToLatex parentShape, mzList(idx), batchFound, batchConverted, bridgeAborted, lastHttpErr
-                    If bridgeAborted Then Exit Sub
-                Next idx
-                Exit Sub
-            End If
         End If
+    End If
+    If hasOverlappingMathZone Then
+        MsgBox "Native OMML equations are not supported in PowerPoint.", vbInformation, "EqnTide"
+        Exit Sub
     End If
 
     ' If non-empty selection without delimiters and without MathZones, check bare formula via bridge
@@ -341,6 +336,8 @@ Private Sub ToggleSelectedShapes( _
 
     Dim targetMode As String
     Dim anyHandled As Boolean
+    Dim skippedOmml As Long
+    skippedOmml = 0
     Dim shp As Object
     For idx = 1 To shpCount
         Set shp = shapes(idx)
@@ -388,17 +385,7 @@ Private Sub ToggleSelectedShapes( _
                 On Error GoTo 0
                 If Not mathZones Is Nothing Then
                     If mathZones.Count > 0 Then
-                        anyHandled = True
-                        Dim mzList() As Object
-                        ReDim mzList(1 To mathZones.Count)
-                        Dim mzIdx As Long
-                        For mzIdx = 1 To mathZones.Count
-                            Set mzList(mzIdx) = shp.TextFrame2.TextRange.MathZones(mzIdx, 1)
-                        Next mzIdx
-                        For mzIdx = mathZones.Count To 1 Step -1
-                            ConvertMathZoneToLatex shp, mzList(mzIdx), batchFound, batchConverted, bridgeAborted, lastHttpErr
-                            If bridgeAborted Then Exit Sub
-                        Next mzIdx
+                        skippedOmml = skippedOmml + 1
                     End If
                 End If
             End If
@@ -419,7 +406,11 @@ Private Sub ToggleSelectedShapes( _
     If bridgeAborted Then Exit Sub
 
     If Not anyHandled Then
-        MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
+        If skippedOmml > 0 Then
+            MsgBox "Native OMML equations are not supported in PowerPoint.", vbInformation, "EqnTide"
+        Else
+            MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
+        End If
     End If
 End Sub
 
@@ -750,19 +741,6 @@ Private Sub ReplacePictureShapeWithLatexTextbox( _
     tb.TextFrame.TextRange.Text = "$" & latexText & "$"
     tb.TextFrame.TextRange.Font.Size = fontPt
     On Error GoTo 0
-End Sub
-
-Private Sub ConvertMathZoneToLatex( _
-    ByVal parentShape As Object, _
-    ByVal mz As Object, _
-    ByRef batchFound As Long, _
-    ByRef batchConverted As Long, _
-    ByRef bridgeAborted As Boolean, _
-    ByRef lastHttpErr As String _
-)
-    MsgBox "Editing native OMML equations is not supported in PowerPoint.", vbInformation, "EqnTide"
-    bridgeAborted = True
-
 End Sub
 
 ' =========================================================================
