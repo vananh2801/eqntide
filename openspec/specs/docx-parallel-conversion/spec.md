@@ -7,7 +7,7 @@ Defines multi-core parallel conversion behavior inside `.docx` documents and acr
 ## Requirements
 
 ### Requirement: Deterministic parallel equation conversion within a document
-The `.docx` conversion pipelines (`OMML -> MathType`, `MathType -> OMML`, and `Legacy -> Modern MathType`) SHALL parallelize independent per-equation computation across available CPU cores while assembling the output package in deterministic document order.
+The `.docx` conversion pipelines (**To Modern MathType** and **To OMML**) SHALL parallelize independent per-equation computation across available CPU cores while assembling the output package in deterministic document order.
 
 #### Scenario: Multi-equation document produces deterministic output across parallel workers
 - **WHEN** a `.docx` document containing multiple equations across `word/document.xml` and related parts is converted with parallel execution enabled
@@ -36,7 +36,7 @@ Document conversion entry points used by interactive batch workflows SHALL suppo
 - **THEN** the conversion aborts cleanly without committing partial output to the destination path
 
 ### Requirement: Bounded-memory chunked parallel equation processing within a document
-The `.docx` conversion pipelines (`OMML -> MathType`, `MathType -> OMML`, and `Legacy -> Modern MathType`) SHALL process equations inside each XML part in bounded parallel chunks rather than materializing all prepared equation binaries, previews, and rewritten XML subtrees simultaneously, while producing deterministic output identical to unchunked execution.
+The `.docx` conversion pipelines (**To Modern MathType** and **To OMML**) SHALL process equations inside each XML part in bounded parallel chunks rather than materializing all prepared equation binaries, previews, and rewritten XML subtrees simultaneously, while producing deterministic output identical to unchunked execution.
 
 #### Scenario: Large multi-thousand-equation document executes in bounded chunks
 - **WHEN** a `.docx` document containing thousands of equations is converted using multi-core parallelism
