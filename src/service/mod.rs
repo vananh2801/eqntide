@@ -106,6 +106,14 @@ pub fn decode_input_to_mathml(data: &str, format: &str) -> crate::error::Result<
         return parse_latex_to_mathml(trimmed);
     }
 
+    if format == "flat_opc_omml" {
+        return flat_opc_to_mathml_with_kind(trimmed, FlatOpcInputKind::Omml);
+    }
+
+    if format == "flat_opc_mathtype" {
+        return flat_opc_to_mathml_with_kind(trimmed, FlatOpcInputKind::Mathtype);
+    }
+
     if format == "flat_opc" || trimmed.contains("<pkg:package") || trimmed.starts_with("<?xml") {
         return flat_opc_to_mathml(trimmed);
     }

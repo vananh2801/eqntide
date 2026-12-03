@@ -1500,4 +1500,45 @@ mod tests {
             assert_eq!(actual, expected, "input: {input}");
         }
     }
+
+    #[test]
+    fn plain_styled_omml_operator_and_number_runs_omit_spurious_mathrm() {
+        assert_eq!(
+            serialize(
+                r#"<math><mrow><mfrac><mn>1</mn><mn>2</mn></mfrac><mi>x</mi><mo mathvariant="normal">=</mo><mn mathvariant="normal">3</mn></mrow></math>"#
+            ),
+            r"\frac{1}{2}x=3"
+        );
+        assert_eq!(
+            serialize(
+                r#"<math><mrow><mo mathvariant="normal">=</mo><mi mathvariant="normal">sin</mi><mi>x</mi></mrow></math>"#
+            ),
+            r"=\sin x"
+        );
+        assert_eq!(
+            serialize(
+                r#"<math><mrow><mo>∫</mo><mi>x</mi><mspace width="0.166667em"/><mi mathvariant="normal">d</mi><mi>x</mi></mrow></math>"#
+            ),
+            r"\int x\,\mathrm{d}x"
+        );
+
+        let omml_xml = format!(
+            r#"<m:oMath xmlns:m="{}"><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f><m:r><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>=3</m:t></m:r></m:oMath>"#,
+            crate::omml::NS_M
+        );
+        let parsed = crate::xml::parse(omml_xml.as_bytes()).unwrap();
+        let math = crate::omml::omml_to_mathml(&parsed).unwrap();
+        let latex = mathml_to_latex(&math);
+        assert_eq!(latex, r"\frac{1}{2}x=3");
+        assert!(!latex.contains(r"\mathrm{=3}"));
+
+        let plain_arith_xml = format!(
+            r#"<m:oMath xmlns:m="{}"><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>1+2=3</m:t></m:r></m:oMath>"#,
+            crate::omml::NS_M
+        );
+        let arith_math =
+            crate::omml::omml_to_mathml(&crate::xml::parse(plain_arith_xml.as_bytes()).unwrap())
+                .unwrap();
+        assert_eq!(mathml_to_latex(&arith_math), "1+2=3");
+    }
 }

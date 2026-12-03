@@ -2236,3 +2236,114 @@ fn flat_opc_mathtype_snippet_avoids_temp_emf_and_populates_dimensions() {
     assert!(resp.height_pt.is_some_and(|val| val > 0.0));
     assert!(resp.depth_pt.is_some());
 }
+
+#[test]
+fn convert_snippet_and_snippets_disambiguate_mixed_flat_opc_with_explicit_from_hints() {
+    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+
+    let mt_math =
+        crate::MathNode::parse("<math><mfrac><mi>x</mi><mi>y</mi></mfrac></math>").unwrap();
+    let mtef_bytes = crate::mtef::encode::mathml_to_mtef_bytes(&mt_math).unwrap();
+    let ole_bytes = crate::ole::make_ole(&crate::mtef::make_equation_native(&mtef_bytes)).unwrap();
+    let complete_mtef = crate::mtef::build_mtef(&mtef_bytes);
+    let emf_pic = crate::render_emf_with_mtef(&mt_math, 12.0, Some(&complete_mtef)).unwrap();
+
+    let mixed_pkg = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">
+  <pkg:part pkg:name="/word/_rels/document.xml.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml">
+    <pkg:xmlData>
+      <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        <Relationship Id="rIdOle1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/oleObject1.bin"/>
+        <Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/equation1.emf"/>
+      </Relationships>
+    </pkg:xmlData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml">
+    <pkg:xmlData>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                  xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"
+                  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                  xmlns:v="urn:schemas-microsoft-com:vml"
+                  xmlns:o="urn:schemas-microsoft-com:office:office">
+        <w:body>
+          <w:p>
+            <w:r>
+              <w:object>
+                <v:shape id="s1" o:ole=""><v:imagedata r:id="rIdImg1"/></v:shape>
+                <o:OLEObject ProgID="Equation.DSMT4" r:id="rIdOle1"/>
+              </w:object>
+            </w:r>
+            <m:oMath><m:r><m:t>a+b</m:t></m:r></m:oMath>
+          </w:p>
+        </w:body>
+      </w:document>
+    </pkg:xmlData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/embeddings/oleObject1.bin" pkg:contentType="application/vnd.openxmlformats-officedocument.oleObject">
+    <pkg:binaryData>{}</pkg:binaryData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/media/equation1.emf" pkg:contentType="image/x-emf">
+    <pkg:binaryData>{}</pkg:binaryData>
+  </pkg:part>
+</pkg:package>"#,
+        crate::docx::base64_encode(&ole_bytes),
+        crate::docx::base64_encode(&emf_pic.emf),
+    );
+
+    let post = |path: &str, body: &str| {
+        send_raw_http(
+            addr,
+            &format!(
+                "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    };
+
+    for (from_hint, expected_latex) in [
+        ("flat_opc_omml", "a+b"),
+        ("flat_opc_mathtype", r"\frac{x}{y}"),
+        ("flat_opc", r"\frac{x}{y}"),
+        ("auto", r"\frac{x}{y}"),
+    ] {
+        let body = serde_json::json!({
+            "data": mixed_pkg,
+            "from": from_hint,
+            "to": "latex",
+            "font_pt": 12.0,
+        })
+        .to_string();
+        let resp = post("/convert/snippet", &body);
+        assert_eq!(resp.status, 200, "from={from_hint}, body={}", resp.body);
+        let parsed: ConvertSnippetResponse = serde_json::from_str(&resp.body).unwrap();
+        assert_eq!(parsed.result, expected_latex, "from={from_hint}");
+    }
+
+    let batch_body = serde_json::json!({
+        "action_id": "act-mixed-hints",
+        "source_app": "wps_writer",
+        "operation": "toggle_tex",
+        "items": [
+            {"id": "omml-item", "data": mixed_pkg, "from": "flat_opc_omml", "to": "latex", "font_pt": 12.0},
+            {"id": "mt-item", "data": mixed_pkg, "from": "flat_opc_mathtype", "to": "latex", "font_pt": 12.0},
+            {"id": "auto-item", "data": mixed_pkg, "from": "auto", "to": "latex", "font_pt": 12.0},
+        ]
+    })
+    .to_string();
+    let batch_resp = post("/convert/snippets", &batch_body);
+    assert_eq!(batch_resp.status, 200, "{}", batch_resp.body);
+    let parsed_batch: ConvertSnippetsResponse = serde_json::from_str(&batch_resp.body).unwrap();
+    assert_eq!(parsed_batch.summary.converted, 3);
+    assert_eq!(parsed_batch.results[0].result.as_deref(), Some("a+b"));
+    assert_eq!(
+        parsed_batch.results[1].result.as_deref(),
+        Some(r"\frac{x}{y}")
+    );
+    assert_eq!(
+        parsed_batch.results[2].result.as_deref(),
+        Some(r"\frac{x}{y}")
+    );
+}

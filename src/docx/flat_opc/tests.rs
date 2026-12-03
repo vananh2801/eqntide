@@ -234,11 +234,12 @@ fn test_flat_opc_emf_mtef_fallback() {
 fn test_raw_snippet_fallback() {
     let raw_omml = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:oMath><m:r><m:t>E=mc</m:t></m:r></m:oMath></w:p>"#;
     let recovered = flat_opc_to_mathml(raw_omml).expect("parse raw snippet");
-    let text_found = recovered
+    let tokens: Vec<(&str, &str)> = recovered.children[0]
+        .children
         .iter()
-        .into_iter()
-        .any(|node| node.text.contains("E=mc"));
-    assert!(text_found);
+        .map(|node| (node.tag.as_str(), node.text.as_str()))
+        .collect();
+    assert_eq!(tokens, [("mi", "E"), ("mo", "="), ("mi", "mc")]);
 }
 
 #[test]
@@ -648,4 +649,107 @@ fn bulk_extract_parallel_omaths_preserves_exact_document_order() {
             Some(format!("x+{}", idx + 1).as_str())
         );
     }
+}
+
+#[test]
+fn mixed_flat_opc_package_respects_omml_and_mathtype_kind_hints() {
+    let mt_math = MathNode::parse("<math><mfrac><mi>x</mi><mi>y</mi></mfrac></math>").unwrap();
+    let mtef_bytes = mathml_to_mtef_bytes(&mt_math).unwrap();
+    let ole_bytes = make_ole(&make_equation_native(&mtef_bytes)).unwrap();
+    let complete_mtef = crate::mtef::build_mtef(&mtef_bytes);
+    let emf_pic = render_emf_with_mtef(&mt_math, 12.0, Some(&complete_mtef)).unwrap();
+
+    let mixed_pkg = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">
+  <pkg:part pkg:name="/word/_rels/document.xml.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml">
+    <pkg:xmlData>
+      <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        <Relationship Id="rIdOle1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/oleObject1.bin"/>
+        <Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/equation1.emf"/>
+      </Relationships>
+    </pkg:xmlData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml">
+    <pkg:xmlData>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                  xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"
+                  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                  xmlns:v="urn:schemas-microsoft-com:vml"
+                  xmlns:o="urn:schemas-microsoft-com:office:office">
+        <w:body>
+          <w:p>
+            <w:r>
+              <w:object>
+                <v:shape id="s1" o:ole=""><v:imagedata r:id="rIdImg1"/></v:shape>
+                <o:OLEObject ProgID="Equation.DSMT4" r:id="rIdOle1"/>
+              </w:object>
+            </w:r>
+            <m:oMath><m:r><m:t>a+b</m:t></m:r></m:oMath>
+          </w:p>
+        </w:body>
+      </w:document>
+    </pkg:xmlData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/embeddings/oleObject1.bin" pkg:contentType="application/vnd.openxmlformats-officedocument.oleObject">
+    <pkg:binaryData>{}</pkg:binaryData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/media/equation1.emf" pkg:contentType="image/x-emf">
+    <pkg:binaryData>{}</pkg:binaryData>
+  </pkg:part>
+</pkg:package>"#,
+        base64_encode(&ole_bytes),
+        base64_encode(&emf_pic.emf),
+    );
+
+    // Explicit OMML hint extracts <m:oMath> and ignores sibling MathType OLE/EMF parts.
+    assert_eq!(
+        flat_opc_to_mathml_with_kind(&mixed_pkg, FlatOpcInputKind::Omml)
+            .unwrap()
+            .to_latex(),
+        "a+b"
+    );
+    // Explicit MathType hint extracts MathType EMF/OLE and ignores sibling <m:oMath>.
+    assert_eq!(
+        flat_opc_to_mathml_with_kind(&mixed_pkg, FlatOpcInputKind::Mathtype)
+            .unwrap()
+            .to_latex(),
+        r"\frac{x}{y}"
+    );
+    // Default auto mode remains backward-compatible (metafile -> ole -> omml).
+    assert_eq!(
+        flat_opc_to_mathml(&mixed_pkg).unwrap().to_latex(),
+        r"\frac{x}{y}"
+    );
+
+    // Mismatched explicit hint on single-kind package returns an error instead of cross-decoding.
+    let omml_only = mathml_to_flat_opc(
+        &MathNode::parse("<math><mi>a</mi><mo>+</mo><mi>b</mi></math>").unwrap(),
+        FlatOpcMode::ModernOmml,
+        12.0,
+    )
+    .unwrap();
+    let mathtype_only =
+        mathml_to_flat_opc(&mt_math, FlatOpcMode::ModernMathtypeOleEmf, 12.0).unwrap();
+    assert!(flat_opc_to_mathml_with_kind(&omml_only, FlatOpcInputKind::Mathtype).is_err());
+    assert!(flat_opc_to_mathml_with_kind(&mathtype_only, FlatOpcInputKind::Omml).is_err());
+
+    // Raw XML selection snippet with both <m:oMath> and <pkg:binaryData> honors explicit hints too.
+    let raw_mixed = format!(
+        r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:pkg="{NS_PKG}"><m:oMath><m:r><m:t>a+b</m:t></m:r></m:oMath><pkg:binaryData>{}</pkg:binaryData></w:p>"#,
+        base64_encode(&emf_pic.emf),
+    );
+    assert_eq!(
+        flat_opc_to_mathml_with_kind(&raw_mixed, FlatOpcInputKind::Omml)
+            .unwrap()
+            .to_latex(),
+        "a+b"
+    );
+    assert_eq!(
+        flat_opc_to_mathml_with_kind(&raw_mixed, FlatOpcInputKind::Mathtype)
+            .unwrap()
+            .to_latex(),
+        r"\frac{x}{y}"
+    );
+    assert_eq!(flat_opc_to_mathml(&raw_mixed).unwrap().to_latex(), "a+b");
 }

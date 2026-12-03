@@ -117,7 +117,7 @@ pub struct ConvertSnippetRequest {
     pub operation: Option<String>,
     /// Input data string.
     pub data: String,
-    /// Source format: "auto", "flat_opc", "omml", "mathml", "ole_base64", "emf_base64", "wmf_base64".
+    /// Source format: "auto", "flat_opc", "flat_opc_omml", "flat_opc_mathtype", "omml", "mathml", "ole_base64", "emf_base64", "wmf_base64".
     #[serde(default = "default_format")]
     pub from: String,
     /// Target format: "flat_opc_omml", "flat_opc_mathtype", "omml", "mathml", "latex", "emf", "png", "picture", "pptx_omml".

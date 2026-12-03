@@ -81,36 +81,118 @@ pub fn is_number(s: &str) -> bool {
     }
 }
 
+fn is_operator_char(ch: char) -> bool {
+    OPS.contains(ch)
+        || OP_ALIASES.contains(&ch)
+        || crate::symbols::sets::is_relation(ch)
+        || crate::symbols::sets::is_operator(ch)
+        || crate::symbols::logic::contains(ch)
+        || crate::symbols::relations::contains(ch)
+        || crate::symbols::arrows::contains(ch)
+        || crate::catalog::SYMBOLS.iter().any(|sym| {
+            sym.tag == "mo" && sym.glyph.chars().count() == 1 && sym.glyph.starts_with(ch)
+        })
+}
+
 /// `true` when every character is a known operator symbol.
 pub fn is_operator(s: &str) -> bool {
-    !s.is_empty()
-        && s.chars().all(|c| {
-            OPS.contains(c)
-                || OP_ALIASES.contains(&c)
-                || crate::symbols::sets::is_relation(c)
-                || crate::symbols::sets::is_operator(c)
-                || crate::symbols::logic::contains(c)
-                || crate::symbols::relations::contains(c)
-                || crate::symbols::arrows::contains(c)
-                || crate::catalog::SYMBOLS.iter().any(|sym| {
-                    sym.tag == "mo" && sym.glyph.chars().count() == 1 && sym.glyph.starts_with(c)
-                })
-        })
+    !s.is_empty() && s.chars().all(is_operator_char)
 }
 
 /// Classify a run of text as `<mn>`, `<mo>` or `<mi>`; `None` when blank.
 pub fn text_node(text: &str) -> Option<MathNode> {
-    let t = text.trim();
-    if t.is_empty() {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
         return None;
     }
-    Some(if is_number(t) {
-        MathNode::leaf("mn", t)
-    } else if is_operator(t) {
-        MathNode::leaf("mo", t)
+    Some(if is_number(trimmed) {
+        MathNode::leaf("mn", trimmed)
+    } else if is_operator(trimmed) {
+        MathNode::leaf("mo", trimmed)
     } else {
-        MathNode::leaf("mi", t)
+        MathNode::leaf("mi", trimmed)
     })
+}
+
+/// Tokenize a non-normal-text math run into `<mn>`, `<mo>`, and `<mi>` nodes.
+///
+/// Single-kind runs (`3.14`, `+`, `sin`, `x`) take a fast path and emit one node;
+/// mixed runs (`=3`, `+2x`, `1+2=3`, `(-1)`) split into distinct tokens.
+fn tokenize_math_run(text: &str) -> Vec<MathNode> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    if is_number(trimmed) && !trimmed.ends_with(['.', ',']) {
+        return vec![MathNode::leaf("mn", trimmed)];
+    }
+    if is_operator(trimmed) {
+        return vec![MathNode::leaf("mo", trimmed)];
+    }
+    if !trimmed
+        .chars()
+        .any(|ch| ch.is_ascii_digit() || is_operator_char(ch) || ch.is_whitespace())
+    {
+        return vec![MathNode::leaf("mi", trimmed)];
+    }
+
+    let chars: Vec<char> = trimmed.chars().collect();
+    let mut tokens = Vec::new();
+    let mut idx = 0;
+
+    while idx < chars.len() {
+        let ch = chars[idx];
+        if ch.is_whitespace() {
+            idx += 1;
+            continue;
+        }
+        if ch.is_ascii_digit()
+            || (ch == '.' && chars.get(idx + 1).is_some_and(char::is_ascii_digit))
+        {
+            let start = idx;
+            let mut seen_decimal = ch == '.';
+            idx += 1;
+            while idx < chars.len() {
+                let next = chars[idx];
+                if next.is_ascii_digit() {
+                    idx += 1;
+                } else if !seen_decimal
+                    && (next == '.' || next == ',')
+                    && chars.get(idx + 1).is_some_and(char::is_ascii_digit)
+                {
+                    seen_decimal = true;
+                    idx += 1;
+                } else {
+                    break;
+                }
+            }
+            let number: String = chars[start..idx].iter().collect();
+            tokens.push(MathNode::leaf("mn", &number));
+        } else if is_operator_char(ch) {
+            let mut operator = String::new();
+            operator.push(ch);
+            tokens.push(MathNode::leaf("mo", &operator));
+            idx += 1;
+        } else {
+            let start = idx;
+            idx += 1;
+            while idx < chars.len() {
+                let next = chars[idx];
+                if next.is_ascii_digit()
+                    || is_operator_char(next)
+                    || next.is_whitespace()
+                    || (next == '.' && chars.get(idx + 1).is_some_and(char::is_ascii_digit))
+                {
+                    break;
+                }
+                idx += 1;
+            }
+            let ident: String = chars[start..idx].iter().collect();
+            tokens.push(MathNode::leaf("mi", &ident));
+        }
+    }
+
+    tokens
 }
 
 /// If `el` has exactly one child return that child, else return `el`.
@@ -140,19 +222,26 @@ impl OmmlConverter {
     fn convert(&mut self, omml_root: &Element) -> Result<MathNode> {
         let mut row = mrow();
         for child in omml_root.elements() {
-            if let Some(r) = self.dispatch(child)? {
-                row.children.push(r);
-            }
+            self.dispatch_into(child, &mut row.children)?;
         }
         Ok(mel("math", vec![row]))
     }
 
-    fn dispatch(&mut self, node: &Element) -> Result<Option<MathNode>> {
+    fn dispatch_into(&mut self, node: &Element, out: &mut Vec<MathNode>) -> Result<()> {
         if self.depth >= MAX_DEPTH {
             return Err(Error::TooDeep);
         }
         self.depth += 1;
-        let result = self.dispatch_inner(node);
+        let result = if node.local == "r" {
+            out.extend(self.handle_r(node));
+            Ok(())
+        } else {
+            self.dispatch_inner(node).map(|maybe_node| {
+                if let Some(child_node) = maybe_node {
+                    out.push(child_node);
+                }
+            })
+        };
         self.depth -= 1;
         result
     }
@@ -161,7 +250,6 @@ impl OmmlConverter {
         // Like the Python original, dispatch on the local name only.
         match node.local.as_str() {
             "oMath" | "oMathPara" => Ok(Some(self.children_to_mrow(node)?)),
-            "r" => Ok(self.handle_r(node)),
             "t" => Ok(text_node(&node.text())),
             "f" => self.handle_f(node).map(Some),
             "rad" => self.handle_rad(node).map(Some),
@@ -232,9 +320,7 @@ impl OmmlConverter {
     fn children_to_mrow(&mut self, node: &Element) -> Result<MathNode> {
         let mut row = mrow();
         for child in node.elements() {
-            if let Some(r) = self.dispatch(child)? {
-                row.children.push(r);
-            }
+            self.dispatch_into(child, &mut row.children)?;
         }
         Ok(row)
     }
@@ -346,17 +432,17 @@ impl OmmlConverter {
 
     // ── Run ───────────────────────────────────────────────────────────────
 
-    fn handle_r(&mut self, node: &Element) -> Option<MathNode> {
+    fn handle_r(&mut self, node: &Element) -> Vec<MathNode> {
         let text = get_text(node);
         if text.is_empty() {
-            return None;
+            return Vec::new();
         }
         let r_pr = node.find(NS_M, "rPr");
         let is_nor = m_bool(r_pr, "nor");
         if !is_nor
             && text
                 .chars()
-                .all(|c| crate::symbols::misc::unicode_space_em(c).is_some())
+                .all(|ch| crate::symbols::misc::unicode_space_em(ch).is_some())
         {
             let width: f32 = text
                 .chars()
@@ -364,11 +450,11 @@ impl OmmlConverter {
                 .sum();
             let mut space = MathNode::new("mspace");
             space.set_attr("width", &format!("{width:.6}em"));
-            return Some(space);
+            return vec![space];
         }
         let sty = m_val(r_pr, "sty", None);
         let scr = m_val(r_pr, "scr", None);
-        let is_text_space = |c| matches!(c, ' ' | '\u{00A0}');
+        let is_text_space = |ch| matches!(ch, ' ' | '\u{00A0}');
 
         // Preserve explicit normal text, standalone spaces, and plain-style
         // text with spaces or non-ASCII Latin/Vietnamese letters.
@@ -380,14 +466,13 @@ impl OmmlConverter {
                 && scr.is_none()
                 && (text.contains(is_text_space) || crate::symbols::has_foreign_letters(&text)))
         {
-            let mut el = MathNode::leaf("mtext", &text);
+            let mut text_el = MathNode::leaf("mtext", &text);
             if matches!(sty.as_deref(), Some("b") | Some("bi")) {
-                el.set_attr("mathvariant", "bold");
+                text_el.set_attr("mathvariant", "bold");
             }
-            return Some(el);
+            return vec![text_el];
         }
 
-        let mut el = text_node(&text).unwrap_or_else(|| MathNode::leaf("mi", &text));
         let variant = match (scr.as_deref(), sty.as_deref()) {
             (Some("double-struck"), _) => Some("double-struck"),
             (Some("fraktur"), Some("b") | Some("bi")) => Some("bold-fraktur"),
@@ -402,10 +487,17 @@ impl OmmlConverter {
             (_, Some("p")) => Some("normal"),
             _ => None,
         };
-        if let Some(v) = variant {
-            el.set_attr("mathvariant", v);
+
+        let mut tokens = tokenize_math_run(&text);
+        if tokens.is_empty() {
+            tokens.push(MathNode::leaf("mi", &text));
         }
-        Some(el)
+        if let Some(variant_name) = variant {
+            for token in &mut tokens {
+                token.set_attr("mathvariant", variant_name);
+            }
+        }
+        tokens
     }
 
     // ── Fraction ──────────────────────────────────────────────────────────
@@ -931,5 +1023,102 @@ mod tests {
         assert_eq!(row.children[2], MathNode::leaf("mo", "∅"));
         assert_eq!(row.children[3], MathNode::leaf("mo", "⇒"));
         assert_eq!(row.children[4], MathNode::leaf("mo", "°"));
+    }
+
+    #[test]
+    fn mixed_math_runs_tokenize_while_preserving_decimals_functions_and_mtext() {
+        // Plain-styled "=3" inside "\frac{1}{2}x=3" flattens into parent <mrow> without \mathrm{=3}.
+        let frac_xml = format!(
+            r#"<m:oMath xmlns:m="{NS_M}"><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f><m:r><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>=3</m:t></m:r></m:oMath>"#
+        );
+        let frac_math = omml_to_mathml(&xml::parse(frac_xml.as_bytes()).unwrap()).unwrap();
+        let frac_row = &frac_math.children[0].children;
+        assert_eq!(frac_row.len(), 4);
+        assert_eq!(frac_row[0].tag, "mfrac");
+        assert_eq!(frac_row[1], MathNode::leaf("mi", "x"));
+        assert_eq!(frac_row[2].tag, "mo");
+        assert_eq!(frac_row[2].text, "=");
+        assert_eq!(frac_row[2].attr("mathvariant"), Some("normal"));
+        assert_eq!(frac_row[3].tag, "mn");
+        assert_eq!(frac_row[3].text, "3");
+        assert_eq!(frac_row[3].attr("mathvariant"), Some("normal"));
+        assert_eq!(frac_math.to_latex(), r"\frac{1}{2}x=3");
+
+        // Mixed runs split cleanly; decimals, single-kind runs, and trailing comma behave accurately.
+        for (props, text, expected_tokens) in [
+            ("", "+2x", vec![("mo", "+"), ("mn", "2"), ("mi", "x")]),
+            (
+                "",
+                "1+2=3",
+                vec![
+                    ("mn", "1"),
+                    ("mo", "+"),
+                    ("mn", "2"),
+                    ("mo", "="),
+                    ("mn", "3"),
+                ],
+            ),
+            (
+                "",
+                "(-1)",
+                vec![("mo", "("), ("mo", "-"), ("mn", "1"), ("mo", ")")],
+            ),
+            ("", "3,", vec![("mn", "3"), ("mo", ",")]),
+            (
+                r#"<m:sty m:val="p"/>"#,
+                "=.5",
+                vec![("mo", "="), ("mn", ".5")],
+            ),
+            ("", "3.14", vec![("mn", "3.14")]),
+            ("", "3,14", vec![("mn", "3,14")]),
+            (r#"<m:sty m:val="p"/>"#, "sin", vec![("mi", "sin")]),
+            (
+                "",
+                "1 + 2 = 3",
+                vec![
+                    ("mn", "1"),
+                    ("mo", "+"),
+                    ("mn", "2"),
+                    ("mo", "="),
+                    ("mn", "3"),
+                ],
+            ),
+            (r#"<m:nor/>"#, "1+2=3", vec![("mtext", "1+2=3")]),
+            (
+                r#"<m:sty m:val="p"/>"#,
+                "khi x=3",
+                vec![("mtext", "khi x=3")],
+            ),
+            ("", "\u{2009}", vec![("mspace", "")]),
+        ] {
+            let run_xml = format!(
+                r#"<m:oMath xmlns:m="{NS_M}"><m:r><m:rPr>{props}</m:rPr><m:t xml:space="preserve">{text}</m:t></m:r></m:oMath>"#
+            );
+            let math = omml_to_mathml(&xml::parse(run_xml.as_bytes()).unwrap()).unwrap();
+            let actual: Vec<(&str, &str)> = math.children[0]
+                .children
+                .iter()
+                .map(|node| (node.tag.as_str(), node.text.as_str()))
+                .collect();
+            assert_eq!(actual, expected_tokens, "run={run_xml}");
+        }
+
+        // Bold mixed run propagates mathvariant to every tokenized node.
+        let bold_xml = format!(
+            r#"<m:oMath xmlns:m="{NS_M}"><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>2x+1</m:t></m:r></m:oMath>"#
+        );
+        let bold_math = omml_to_mathml(&xml::parse(bold_xml.as_bytes()).unwrap()).unwrap();
+        for node in &bold_math.children[0].children {
+            assert_eq!(node.attr("mathvariant"), Some("bold"));
+        }
+        assert_eq!(bold_math.to_latex(), r"\mathbf{2x+1}");
+
+        // Plain-styled leading decimal mixed run "=.5" serializes without \mathrm.
+        let leading_dec_xml = format!(
+            r#"<m:oMath xmlns:m="{NS_M}"><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>=.5</m:t></m:r></m:oMath>"#
+        );
+        let leading_dec_math =
+            omml_to_mathml(&xml::parse(leading_dec_xml.as_bytes()).unwrap()).unwrap();
+        assert_eq!(leading_dec_math.to_latex(), "=.5");
     }
 }

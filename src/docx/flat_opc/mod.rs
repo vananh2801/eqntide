@@ -91,6 +91,17 @@ pub enum FlatOpcTargetKind {
     InlineShapes,
 }
 
+/// Explicit equation format preference when decoding a Flat OPC package or XML snippet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FlatOpcInputKind {
+    /// Auto-detect using the legacy priority (`metafile -> ole -> omml` for packages).
+    Auto,
+    /// Extract native Word OMML (`<m:oMath>`), ignoring MathType binary/OLE parts.
+    Omml,
+    /// Extract MathType metafile/OLE (`Equation.DSMT4` / embedded MTEF), ignoring `<m:oMath>`.
+    Mathtype,
+}
+
 /// Diagnostic payload captured when a confirmed equation inside a Flat OPC batch fails to decode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlatOpcDiagnosticPayload {
@@ -333,12 +344,21 @@ pub(crate) fn mathml_to_flat_opc_with_metrics(
 /// * Full Flat OPC packages with vector EMF or WMF images containing embedded MTEF (`AppsMFCC`).
 /// * Direct `<m:oMath>` or `<w:p>` selection snippets as a fallback.
 pub fn flat_opc_to_mathml(xml_str: &str) -> Result<MathNode> {
+    flat_opc_to_mathml_with_kind(xml_str, FlatOpcInputKind::Auto)
+}
+
+/// Parse a Flat OPC (`pkg:package`) XML string or raw Word XML selection snippet into MathML
+/// ([`MathNode`]), using `kind` to disambiguate mixed packages containing both OMML and MathType.
+pub(crate) fn flat_opc_to_mathml_with_kind(
+    xml_str: &str,
+    kind: FlatOpcInputKind,
+) -> Result<MathNode> {
     let root = xml::parse(xml_str.as_bytes())?;
 
     if root.is(NS_PKG, "package") || root.is(NS_PKG_LEGACY, "package") || root.local == "package" {
-        extract_from_package(&root)
+        extract_from_package(&root, kind)
     } else {
-        extract_from_raw_snippet(&root)
+        extract_from_raw_snippet(&root, kind)
     }
 }
 
@@ -649,14 +669,13 @@ fn metafile_math_in_document(
         })
 }
 
-fn document_math(parts: &HashMap<String, PartData>) -> Option<MathNode> {
-    let document = find_package_part(parts, "word/document.xml", "document.xml")?
-        .xml_data
-        .as_ref()?;
+fn document_mathtype_math(
+    document: &Element,
+    parts: &HashMap<String, PartData>,
+) -> Option<MathNode> {
     let relationships = document_relationships(parts);
     metafile_math_in_document(document, parts, &relationships)
         .or_else(|| ole_math_in_document(document, parts, &relationships))
-        .or_else(|| first_omml_math(document))
 }
 
 fn fallback_binary_math(parts: &HashMap<String, PartData>) -> Option<MathNode> {
@@ -677,7 +696,7 @@ fn fallback_xml_math(parts: &HashMap<String, PartData>) -> Option<MathNode> {
         .find_map(first_omml_math)
 }
 
-fn extract_from_package(pkg_el: &Element) -> Result<MathNode> {
+fn extract_from_package(pkg_el: &Element, kind: FlatOpcInputKind) -> Result<MathNode> {
     let mut parts: HashMap<String, PartData> = HashMap::new();
 
     for child in pkg_el.elements() {
@@ -686,23 +705,39 @@ fn extract_from_package(pkg_el: &Element) -> Result<MathNode> {
         }
     }
 
-    if let Some(math) = document_math(&parts)
-        .or_else(|| fallback_binary_math(&parts))
-        .or_else(|| fallback_xml_math(&parts))
-    {
-        return Ok(math);
+    let document = find_package_part(&parts, "word/document.xml", "document.xml")
+        .and_then(|part| part.xml_data.as_ref());
+
+    let math = match kind {
+        FlatOpcInputKind::Auto => document
+            .and_then(|doc| document_mathtype_math(doc, &parts).or_else(|| first_omml_math(doc)))
+            .or_else(|| fallback_binary_math(&parts))
+            .or_else(|| fallback_xml_math(&parts)),
+        FlatOpcInputKind::Omml => document
+            .and_then(first_omml_math)
+            .or_else(|| fallback_xml_math(&parts)),
+        FlatOpcInputKind::Mathtype => document
+            .and_then(|doc| document_mathtype_math(doc, &parts))
+            .or_else(|| fallback_binary_math(&parts)),
+    };
+
+    if let Some(math_node) = math {
+        return Ok(math_node);
     }
 
-    Err(Error::Xml(
-        "no math equation (<m:oMath>, OLE bin, or MTEF image) found in Flat OPC package".into(),
-    ))
+    let msg = match kind {
+        FlatOpcInputKind::Auto => {
+            "no math equation (<m:oMath>, OLE bin, or MTEF image) found in Flat OPC package"
+        }
+        FlatOpcInputKind::Omml => "no OMML equation (<m:oMath>) found in Flat OPC package",
+        FlatOpcInputKind::Mathtype => {
+            "no MathType equation (OLE bin or MTEF image) found in Flat OPC package"
+        }
+    };
+    Err(Error::Xml(msg.into()))
 }
 
-fn extract_from_raw_snippet(root: &Element) -> Result<MathNode> {
-    if let Some(math) = first_omml_math(root) {
-        return Ok(math);
-    }
-
+fn raw_snippet_binary_math(root: &Element) -> Option<MathNode> {
     let mut binaries = Vec::new();
     for el in root.iter() {
         if el.local == "binData" || el.local == "binaryData" {
@@ -722,17 +757,32 @@ fn extract_from_raw_snippet(root: &Element) -> Result<MathNode> {
         }
     }
     // The order of binary parts in a selection must not decide which copy wins.
-    if let Some(math) = binaries
+    binaries
         .iter()
         .find_map(|data| mathml_from_metafile(data))
         .or_else(|| binaries.iter().find_map(|data| mathml_from_binary(data)))
-    {
-        return Ok(math);
+}
+
+fn extract_from_raw_snippet(root: &Element, kind: FlatOpcInputKind) -> Result<MathNode> {
+    let math = match kind {
+        FlatOpcInputKind::Auto => first_omml_math(root).or_else(|| raw_snippet_binary_math(root)),
+        FlatOpcInputKind::Omml => first_omml_math(root),
+        FlatOpcInputKind::Mathtype => raw_snippet_binary_math(root),
+    };
+    if let Some(math_node) = math {
+        return Ok(math_node);
     }
 
-    Err(Error::Xml(
-        "no math equation (<m:oMath> or embedded MTEF) found in XML snippet".into(),
-    ))
+    let msg = match kind {
+        FlatOpcInputKind::Auto => {
+            "no math equation (<m:oMath> or embedded MTEF) found in XML snippet"
+        }
+        FlatOpcInputKind::Omml => "no OMML equation (<m:oMath>) found in XML snippet",
+        FlatOpcInputKind::Mathtype => {
+            "no MathType equation (embedded MTEF or OLE) found in XML snippet"
+        }
+    };
+    Err(Error::Xml(msg.into()))
 }
 
 #[cfg(test)]
