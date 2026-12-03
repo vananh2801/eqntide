@@ -1,15 +1,17 @@
 //! Public settings and result types of a conversion run.
 
+/// Default contextual font size when document properties provide no size.
+pub const DEFAULT_FONT_PT: f32 = 12.0;
+
 /// How each converted equation is written into `document.xml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EmbedMode {
     /// A bare MathType OLE object with a rendered preview picture — exactly
     /// what Word writes for a MathType equation. Word, WPS and LibreOffice all
-    /// *show* it (as the picture); MathType can edit it. The original OMML is
-    /// replaced.
+    /// *show* it (as the picture); MathType can edit it. The original equation is replaced.
     #[default]
     Preview,
-    /// Keep the original OMML visible: wrap the OLE object and the OMML in an
+    /// Keep native OMML visible (generated for OLE/metafile sources): wrap the OLE object and OMML in an
     /// `mc:AlternateContent` whose `Requires` makes Word choose the OMML. The
     /// OLE object is stored but never displayed.
     OmmlFallback,
@@ -25,70 +27,44 @@ pub enum PreviewFormat {
     Png,
 }
 
-/// Conversion settings for OMML → MathType (`convert*`).
+/// Conversion settings for mixed equations → Modern MathType (`convert*`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
     /// How equations are embedded.
     pub mode: EmbedMode,
-    /// Font size (points) the preview pictures are drawn at.
-    pub font_pt: f32,
+    /// Fixed preview size in points, or contextual Auto sizing with a 12 pt fallback.
+    pub font_pt: Option<f32>,
     /// Picture format of the previews (ignored in [`EmbedMode::OmmlFallback`]).
     pub preview: PreviewFormat,
+    /// Re-typeset existing Equation.DSMT objects alongside legacy and OMML equations.
+    pub retypeset_modern: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Options {
             mode: EmbedMode::Preview,
-            font_pt: 12.0,
+            font_pt: None,
             preview: PreviewFormat::Emf,
+            retypeset_modern: true,
         }
     }
 }
 
 /// Conversion settings for MathType → OMML (`convert_to_omml*`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ToOmmlOptions {
     /// Optional math font name (defaults to `"Cambria Math"`) to apply to `<m:r>` runs and `<m:ctrlPr>`.
     pub math_font: Option<String>,
+    /// Fixed size in points, or contextual Auto sizing with a 12 pt fallback.
+    pub font_pt: Option<f32>,
 }
 
 impl Default for ToOmmlOptions {
     fn default() -> Self {
         ToOmmlOptions {
             math_font: Some("Cambria Math".into()),
-        }
-    }
-}
-
-/// Target format for upgrading legacy MathType equations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum UpgradeTarget {
-    /// Modern MathType 7 format (default): upgrade MTEF 3.0/WMF/Equation.3 to genuine MathType 5.0 OLE (`Equation.DSMT4`)
-    /// with sharp vector EMF previews embedding MTEF in `EMR_COMMENT`.
-    #[default]
-    ModernMathType,
-    /// Modern Add-in format: convert legacy MathType/Equation 3.0 to native Word OMML (<m:oMath>).
-    ModernOmml,
-}
-
-/// Settings for upgrading legacy MathType equations in a `.docx`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct UpgradeOptions {
-    /// Target format for the upgraded equations.
-    pub target: UpgradeTarget,
-    /// Font size (points) for re-rendered preview pictures (used when `target == ModernMathType`).
-    pub font_pt: f32,
-    /// Optional math font name (e.g. `"Cambria Math"`) applied when `target == ModernOmml`.
-    pub math_font: Option<String>,
-}
-
-impl Default for UpgradeOptions {
-    fn default() -> Self {
-        UpgradeOptions {
-            target: UpgradeTarget::ModernMathType,
-            font_pt: 12.0,
-            math_font: Some("Cambria Math".into()),
+            font_pt: None,
         }
     }
 }

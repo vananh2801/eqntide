@@ -27,11 +27,12 @@ use crate::error::{Error, Result};
 use crate::mtef::decode::{mtef_to_mathml, ole_to_mathml};
 use crate::ole::{extract_mtef_from_emf, extract_mtef_from_wmf};
 use crate::omml::decode::NS_M;
-use crate::omml::encode::{apply_math_font, mathml_to_omml};
+use crate::omml::encode::{apply_math_font, apply_math_font_size, mathml_to_omml};
 use crate::xml::{self, Element, Node};
 use crate::MathNode;
 
 use super::consts::*;
+use super::font_size::DocumentFontStyles;
 use super::job::element_at;
 use super::options::{ConversionSummary, EquationDiagnostic, ToOmmlOptions};
 use super::package::{Package, PartLookup};
@@ -51,6 +52,7 @@ enum ToOmmlWorkKind {
 struct ToOmmlWorkRef {
     path: Vec<usize>,
     kind: ToOmmlWorkKind,
+    context_font_pt: f32,
 }
 
 enum OmmlConvertOutcome {
@@ -211,6 +213,7 @@ fn convert_package_to_omml_with_cancel_and_diagnostics(
 
     let effective_opts = if options.math_font.as_deref() == Some("Cambria Math") {
         ToOmmlOptions {
+            font_pt: options.font_pt,
             math_font: Some(
                 read_document_math_font(&mut package).unwrap_or_else(|| "Cambria Math".into()),
             ),
@@ -219,6 +222,7 @@ fn convert_package_to_omml_with_cancel_and_diagnostics(
         options.clone()
     };
 
+    let styles = DocumentFontStyles::from_root(package.load_xml("word/styles.xml")?.as_ref());
     let content_parts = discover_content_parts(&package);
     let mut summary = ConversionSummary::default();
     let mut diagnostics = Vec::new();
@@ -232,6 +236,7 @@ fn convert_package_to_omml_with_cancel_and_diagnostics(
             &mut package,
             &xml_path,
             &effective_opts,
+            &styles,
             &mut summary,
             &mut diagnostics,
             &mut candidate_files_to_remove,
@@ -260,10 +265,12 @@ fn read_document_math_font(package: &mut Package) -> Option<String> {
     (!font_name.is_empty()).then(|| font_name.to_owned())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn convert_content_part(
     package: &mut Package,
     xml_path: &str,
     options: &ToOmmlOptions,
+    styles: &DocumentFontStyles,
     summary: &mut ConversionSummary,
     diagnostics: &mut Vec<EquationDiagnostic>,
     candidate_files_to_remove: &mut HashSet<String>,
@@ -283,6 +290,7 @@ fn convert_content_part(
         xml_path,
         &rel_map,
         options,
+        styles,
         summary,
         diagnostics,
         &mut converted_rids,
@@ -405,6 +413,7 @@ fn rewrite_part_parallel(
     xml_path: &str,
     rel_map: &HashMap<String, String>,
     options: &ToOmmlOptions,
+    styles: &DocumentFontStyles,
     summary: &mut ConversionSummary,
     diagnostics: &mut Vec<EquationDiagnostic>,
     converted_rids: &mut HashSet<String>,
@@ -412,6 +421,9 @@ fn rewrite_part_parallel(
 ) -> Result<()> {
     let mut items = Vec::new();
     collect_to_omml_items(doc_root, &mut Vec::new(), &mut items);
+    for work in &mut items {
+        work.context_font_pt = styles.resolve(doc_root, &work.path);
+    }
     if items.is_empty() {
         return Ok(());
     }
@@ -463,14 +475,14 @@ fn rewrite_part_parallel(
                 chunk_refs
                     .iter()
                     .map(|(work, element)| {
-                        prepare_to_omml_item(work.kind, element, &lookup, rel_map, options, cancel)
+                        prepare_to_omml_item(work, element, &lookup, rel_map, options, cancel)
                     })
                     .collect()
             } else {
                 chunk_refs
                     .par_iter()
                     .map(|(work, element)| {
-                        prepare_to_omml_item(work.kind, element, &lookup, rel_map, options, cancel)
+                        prepare_to_omml_item(work, element, &lookup, rel_map, options, cancel)
                     })
                     .collect()
             }
@@ -632,6 +644,7 @@ fn collect_to_omml_items(element: &Element, path: &mut Vec<usize>, out: &mut Vec
         {
             out.push(ToOmmlWorkRef {
                 path: path.clone(),
+                context_font_pt: 12.0,
                 kind: ToOmmlWorkKind::AlternateContent,
             });
             path.pop();
@@ -641,6 +654,7 @@ fn collect_to_omml_items(element: &Element, path: &mut Vec<usize>, out: &mut Vec
             if !find_mathtype_ole_in_subtree(child_el).is_empty() {
                 out.push(ToOmmlWorkRef {
                     path: path.clone(),
+                    context_font_pt: 12.0,
                     kind: ToOmmlWorkKind::OleRun,
                 });
                 path.pop();
@@ -649,6 +663,7 @@ fn collect_to_omml_items(element: &Element, path: &mut Vec<usize>, out: &mut Vec
             if !collect_imagedata_rids(child_el).is_empty() {
                 out.push(ToOmmlWorkRef {
                     path: path.clone(),
+                    context_font_pt: 12.0,
                     kind: ToOmmlWorkKind::MetafileRun,
                 });
                 path.pop();
@@ -697,7 +712,7 @@ fn collect_chunk_part_paths<'a>(
 }
 
 fn prepare_to_omml_item(
-    kind: ToOmmlWorkKind,
+    work: &ToOmmlWorkRef,
     element: &Element,
     lookup: &PartLookup<'_>,
     rel_map: &HashMap<String, String>,
@@ -708,7 +723,14 @@ fn prepare_to_omml_item(
         return Err(Error::Cancelled);
     }
 
-    match kind {
+    let effective_font_pt = options.font_pt.unwrap_or(work.context_font_pt);
+    let sized_options = ToOmmlOptions {
+        font_pt: Some(effective_font_pt),
+        ..options.clone()
+    };
+    let original_options = options;
+    let options = &sized_options;
+    match work.kind {
         ToOmmlWorkKind::AlternateContent => {
             let ole_nodes = find_mathtype_ole_in_subtree(element);
             let ole_rid = ole_nodes[0]
@@ -730,6 +752,14 @@ fn prepare_to_omml_item(
                     .map(|mut omml| {
                         if let Some(ref font) = options.math_font {
                             apply_math_font(&mut omml, font);
+                        }
+                        if original_options.font_pt.is_some()
+                            || !omml
+                                .iter()
+                                .into_iter()
+                                .any(|element| element.is(NS_W, "sz"))
+                        {
+                            apply_math_font_size(&mut omml, effective_font_pt);
                         }
                         omml
                     })
@@ -1122,6 +1152,9 @@ fn convert_mathml_to_omml_checked(
     if let Some(ref font) = options.math_font {
         apply_math_font(&mut omml, font);
     }
+    if let Some(font_pt) = options.font_pt {
+        apply_math_font_size(&mut omml, font_pt);
+    }
     Ok(OmmlConvertOutcome::Converted(omml))
 }
 
@@ -1158,14 +1191,14 @@ fn obsolete_relationship_ids(root: &Element, converted: HashSet<String>) -> Hash
         .collect()
 }
 
-/// Collect all `rId*` attribute values still referenced inside an XML tree.
+/// Collect relationship attribute values still referenced inside an XML tree.
 pub(crate) fn collect_referenced_rids(root: &Element) -> HashSet<String> {
     let mut rids = HashSet::new();
     for element in root.iter() {
         for attr in &element.attrs {
-            if (attr.ns.as_deref() == Some(NS_R)
-                || matches!(attr.local.as_str(), "id" | "embed" | "link"))
-                && attr.value.starts_with("rId")
+            if attr.ns.as_deref() == Some(NS_R)
+                || (matches!(attr.local.as_str(), "id" | "embed" | "link")
+                    && attr.value.starts_with("rId"))
             {
                 rids.insert(attr.value.clone());
             }

@@ -3,7 +3,7 @@ use std::io::{Cursor, Write};
 use std::time::{Duration, Instant};
 
 use crate::docx::consts::*;
-use crate::docx::job::{collect_omath_paths, Job};
+use crate::docx::job::{collect_items, Job};
 use crate::docx::options::{ConversionSummary, Options, PreviewFormat};
 use crate::docx::package::{collect_override_part_names, Package};
 use crate::omml::encode::mathml_to_omml_xml;
@@ -22,8 +22,8 @@ const SAMPLE_LATEX: &[&str] = &[
 fn build_omml_docx(equation_count: usize) -> Vec<u8> {
     let sample_ommls: Vec<String> = SAMPLE_LATEX
         .iter()
-        .map(|l| {
-            let mml = parse_latex_to_mathml(l).expect("valid sample latex");
+        .map(|latex| {
+            let mml = parse_latex_to_mathml(latex).expect("valid sample latex");
             mathml_to_omml_xml(&mml).expect("valid omml")
         })
         .collect();
@@ -49,13 +49,13 @@ fn build_omml_docx(equation_count: usize) -> Vec<u8> {
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 </Types>"#;
 
-    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opts = zip::write::SimpleFileOptions::default();
-    w.start_file("[Content_Types].xml", opts).unwrap();
-    w.write_all(ct_xml.as_bytes()).unwrap();
-    w.start_file("word/document.xml", opts).unwrap();
-    w.write_all(doc_xml.as_bytes()).unwrap();
-    w.finish().unwrap().into_inner()
+    writer.start_file("[Content_Types].xml", opts).unwrap();
+    writer.write_all(ct_xml.as_bytes()).unwrap();
+    writer.start_file("word/document.xml", opts).unwrap();
+    writer.write_all(doc_xml.as_bytes()).unwrap();
+    writer.finish().unwrap().into_inner()
 }
 
 fn measure_phases(
@@ -77,10 +77,15 @@ fn measure_phases(
     let xml_parse = t1.elapsed();
 
     let mut paths = Vec::new();
-    collect_omath_paths(&doc_root, &mut Vec::new(), &mut paths);
+    collect_items(
+        &doc_root,
+        &mut Vec::new(),
+        &mut paths,
+        &super::font_size::DocumentFontStyles::default(),
+    );
     let existing_ids: HashSet<String> = rels_root
         .elements()
-        .filter_map(|c| c.attr(None, "Id").map(str::to_owned))
+        .filter_map(|child| child.attr(None, "Id").map(str::to_owned))
         .collect();
 
     let ct_overrides = collect_override_part_names(&ct_root);
@@ -100,8 +105,7 @@ fn measure_phases(
     };
 
     let t2 = Instant::now();
-    let mut global_eq_num = 0;
-    job.convert_part_equations(DOC_XML_PATH, &paths, &mut global_eq_num, None)
+    job.convert_part_equations_with_diagnostics(DOC_XML_PATH, &paths, None, &mut Vec::new())
         .unwrap();
     super::ole_xml::sanitize_document_baselines(&mut job.doc_root);
     let compute_and_dom = t2.elapsed();
@@ -144,7 +148,7 @@ fn perf_phase_breakdown_500_equations() {
         };
         let (zip_r, xml_p, comp, xml_s, zip_w) = measure_phases(&docx, &opts);
         let total = zip_r + xml_p + comp + xml_s + zip_w;
-        let pct = |d: Duration| 100.0 * d.as_secs_f64() / total.as_secs_f64();
+        let pct = |duration: Duration| 100.0 * duration.as_secs_f64() / total.as_secs_f64();
         eprintln!(
             "[500 eqs {label}] total={:.1}ms | zip_read={:.1}ms ({:.1}%) | xml_parse={:.1}ms ({:.1}%) | compute+dom={:.1}ms ({:.1}%) | xml_ser={:.1}ms ({:.1}%) | zip_write={:.1}ms ({:.1}%)",
             total.as_secs_f64() * 1e3,
@@ -166,9 +170,15 @@ fn proc_memory_kb() -> (Option<usize>, Option<usize>) {
     let mut hwm = None;
     for line in status.lines() {
         if let Some(rest) = line.strip_prefix("VmRSS:") {
-            rss = rest.split_whitespace().next().and_then(|s| s.parse().ok());
+            rss = rest
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse().ok());
         } else if let Some(rest) = line.strip_prefix("VmHWM:") {
-            hwm = rest.split_whitespace().next().and_then(|s| s.parse().ok());
+            hwm = rest
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse().ok());
         }
     }
     (rss, hwm)

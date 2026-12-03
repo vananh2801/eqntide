@@ -14,7 +14,7 @@
 //!          │
 //!          ├──▶ convert_snippet / convert_snippets  ──▶ flat_opc_* / omml / mathml / latex / emf / png / pptx
 //!          ├──▶ convert_flat_opc_batch              ──▶ docx::flat_opc (streaming + Rayon decode)
-//!          └──▶ convert_document(_with_cancel)      ──▶ docx::{to_omml, pipeline, upgrade}
+//!          └──▶ convert_document(_with_cancel)      ──▶ docx::{to_omml, pipeline} (omml / mathtype)
 //! ```
 
 use rayon::prelude::*;
@@ -196,7 +196,7 @@ pub fn convert_document_with_cancel(
 }
 
 /// Like [`convert_document_with_cancel`], also returning structured per-equation failure
-/// diagnostics for `OMML <-> MathType` targets (empty for legacy `upgrade` targets).
+/// diagnostics for both smart document targets.
 pub fn convert_document_with_cancel_and_diagnostics(
     req: &ConvertDocumentRequest,
     cancel: Option<&std::sync::atomic::AtomicBool>,
@@ -209,10 +209,19 @@ pub fn convert_document_with_cancel_and_diagnostics(
     {
         return Err(ServiceError::new(400, "invalid null byte in path"));
     }
-    if !req.font_pt.is_finite() || !(1.0..=200.0).contains(&req.font_pt) {
+    if req
+        .font_pt
+        .is_some_and(|points| !points.is_finite() || !(1.0..=200.0).contains(&points))
+    {
         return Err(ServiceError::new(
             400,
             "font_pt must be a finite number between 1.0 and 200.0",
+        ));
+    }
+    if !matches!(req.target.as_str(), "omml" | "mathtype") {
+        return Err(ServiceError::new(
+            400,
+            format!("unknown document target '{}'", req.target),
         ));
     }
     let input = std::path::Path::new(&req.input_path);
@@ -247,10 +256,16 @@ pub fn convert_document_with_cancel_and_diagnostics(
         PreviewFormat::Emf
     };
     let (summary, diagnostics) = match req.target.as_str() {
-        "omml" | "mathtype_to_omml" => {
-            convert_to_omml_with_diagnostics(input, output, &ToOmmlOptions::default(), cancel)
-        }
-        "mathtype" | "omml_to_mathtype" => convert_with_diagnostics(
+        "omml" => convert_to_omml_with_diagnostics(
+            input,
+            output,
+            &ToOmmlOptions {
+                font_pt: req.font_pt,
+                ..Default::default()
+            },
+            cancel,
+        ),
+        "mathtype" => convert_with_diagnostics(
             input,
             output,
             &Options {
@@ -260,32 +275,6 @@ pub fn convert_document_with_cancel_and_diagnostics(
             },
             cancel,
         ),
-        "upgrade_omml" | "legacy_to_omml" | "upgrade_modern_omml" => {
-            upgrade_legacy_mathtype_docx_with_cancel(
-                input,
-                output,
-                &UpgradeOptions {
-                    target: UpgradeTarget::ModernOmml,
-                    font_pt: req.font_pt,
-                    ..Default::default()
-                },
-                cancel,
-            )
-            .map(|summary| (summary, Vec::new()))
-        }
-        "upgrade_mathtype" | "legacy_to_mathtype" | "upgrade_modern_mathtype" => {
-            upgrade_legacy_mathtype_docx_with_cancel(
-                input,
-                output,
-                &UpgradeOptions {
-                    target: UpgradeTarget::ModernMathType,
-                    font_pt: req.font_pt,
-                    ..Default::default()
-                },
-                cancel,
-            )
-            .map(|summary| (summary, Vec::new()))
-        }
         other => {
             return Err(ServiceError::new(
                 400,

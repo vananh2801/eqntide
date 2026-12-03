@@ -15,9 +15,8 @@ use eqntide::service::{convert_snippet, decode_input_to_mathml, parse_latex_to_m
 use eqntide::xml;
 use eqntide::{
     base64_decode, base64_encode, convert_bytes_to_omml_with, convert_bytes_with, emf_to_omml_xml,
-    flat_opc_to_mathml, mathml_to_flat_opc, mathml_to_latex, ole_to_omml_xml,
-    upgrade_legacy_mathtype_bytes_with, EmbedMode, FlatOpcMode, MathNode, Options, PreviewFormat,
-    ToOmmlOptions, UpgradeOptions, UpgradeTarget,
+    flat_opc_to_mathml, mathml_to_flat_opc, mathml_to_latex, ole_to_omml_xml, EmbedMode,
+    FlatOpcMode, MathNode, Options, PreviewFormat, ToOmmlOptions,
 };
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
@@ -41,7 +40,10 @@ fn collect_tokens(node: &MathNode, out: &mut String) {
 fn assert_has_tokens(node: &MathNode, expected: &[&str], context: &str) {
     let mut flat = String::new();
     collect_tokens(node, &mut flat);
-    let compact: String = flat.chars().filter(|c| !c.is_whitespace()).collect();
+    let compact: String = flat
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
     for tok in expected {
         assert!(
             flat.contains(tok) || compact.contains(tok),
@@ -134,14 +136,15 @@ fn matrix_cases() -> Vec<MatrixCase> {
 #[test]
 fn matrix_full_format_roundtrip_across_palette_categories() {
     for case in matrix_cases() {
-        let math = parse_latex_to_mathml(case.latex)
-            .unwrap_or_else(|e| panic!("[{}] parse_latex_to_mathml failed: {e}", case.name));
+        let math = parse_latex_to_mathml(case.latex).unwrap_or_else(|error| {
+            panic!("[{}] parse_latex_to_mathml failed: {error}", case.name)
+        });
         assert_has_tokens(&math, case.expected_tokens, case.name);
 
         // 1. MathML XML roundtrip
         let mml_xml = math.to_xml();
         let mml_reparsed = MathNode::parse(&mml_xml)
-            .unwrap_or_else(|e| panic!("[{}] MathNode::parse failed: {e}", case.name));
+            .unwrap_or_else(|error| panic!("[{}] MathNode::parse failed: {error}", case.name));
         assert_has_tokens(
             &mml_reparsed,
             case.expected_tokens,
@@ -155,9 +158,9 @@ fn matrix_full_format_roundtrip_across_palette_categories() {
             "[{}] exported latex is empty",
             case.name
         );
-        let latex_reparsed = parse_latex_to_mathml(&exported_latex).unwrap_or_else(|e| {
+        let latex_reparsed = parse_latex_to_mathml(&exported_latex).unwrap_or_else(|error| {
             panic!(
-                "[{}] re-parsing exported latex `{exported_latex}` failed: {e}",
+                "[{}] re-parsing exported latex `{exported_latex}` failed: {error}",
                 case.name
             )
         });
@@ -169,12 +172,13 @@ fn matrix_full_format_roundtrip_across_palette_categories() {
 
         // 3. OMML <-> MathML <-> Flat OPC (when supported by OMML)
         if check_omml_unsupported(&math).is_none() {
-            let omml_xml = mathml_to_omml_xml(&math)
-                .unwrap_or_else(|e| panic!("[{}] mathml_to_omml_xml failed: {e}", case.name));
+            let omml_xml = mathml_to_omml_xml(&math).unwrap_or_else(|error| {
+                panic!("[{}] mathml_to_omml_xml failed: {error}", case.name)
+            });
             let omml_el = xml::parse(omml_xml.as_bytes()).expect("valid OMML XML");
             assert!(omml_el.local == "oMath" || omml_el.local == "oMathPara");
             let from_omml = omml_to_mathml(&omml_el)
-                .unwrap_or_else(|e| panic!("[{}] omml_to_mathml failed: {e}", case.name));
+                .unwrap_or_else(|error| panic!("[{}] omml_to_mathml failed: {error}", case.name));
             assert_has_tokens(
                 &from_omml,
                 case.expected_tokens,
@@ -182,11 +186,12 @@ fn matrix_full_format_roundtrip_across_palette_categories() {
             );
 
             let flat_omml = mathml_to_flat_opc(&math, FlatOpcMode::ModernOmml, 12.0)
-                .unwrap_or_else(|e| panic!("[{}] flat_opc OMML failed: {e}", case.name));
+                .unwrap_or_else(|error| panic!("[{}] flat_opc OMML failed: {error}", case.name));
             assert!(flat_omml.contains("<pkg:package"));
             assert!(flat_omml.contains("oMath"));
-            let from_flat_omml = flat_opc_to_mathml(&flat_omml)
-                .unwrap_or_else(|e| panic!("[{}] flat_opc_to_mathml OMML failed: {e}", case.name));
+            let from_flat_omml = flat_opc_to_mathml(&flat_omml).unwrap_or_else(|error| {
+                panic!("[{}] flat_opc_to_mathml OMML failed: {error}", case.name)
+            });
             assert_has_tokens(
                 &from_flat_omml,
                 case.expected_tokens,
@@ -196,8 +201,9 @@ fn matrix_full_format_roundtrip_across_palette_categories() {
 
         // 4. MathType MTEF <-> OLE <-> EMF <-> Flat OPC <-> OMML (when supported by MathType)
         if check_mathtype_unsupported(&math).is_none() {
-            let records = mathml_to_mtef_bytes(&math)
-                .unwrap_or_else(|e| panic!("[{}] mathml_to_mtef_bytes failed: {e}", case.name));
+            let records = mathml_to_mtef_bytes(&math).unwrap_or_else(|error| {
+                panic!("[{}] mathml_to_mtef_bytes failed: {error}", case.name)
+            });
             assert!(!records.is_empty());
             let full_mtef = build_mtef(&records);
             assert_eq!(full_mtef[0], 5, "[{}] expected MTEF v5", case.name);
@@ -213,7 +219,7 @@ fn matrix_full_format_roundtrip_across_palette_categories() {
             // OLE compound binary roundtrip
             let native_stream = make_equation_native(&records);
             let ole_bytes = make_ole(&native_stream)
-                .unwrap_or_else(|e| panic!("[{}] make_ole failed: {e}", case.name));
+                .unwrap_or_else(|error| panic!("[{}] make_ole failed: {error}", case.name));
             assert_eq!(
                 &ole_bytes[0..8],
                 &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]
@@ -233,8 +239,9 @@ fn matrix_full_format_roundtrip_across_palette_categories() {
             );
 
             // EMF with embedded MTEF roundtrip
-            let emf = render_emf_with_mtef(&math, 12.0, Some(&full_mtef))
-                .unwrap_or_else(|e| panic!("[{}] render_emf_with_mtef failed: {e}", case.name));
+            let emf = render_emf_with_mtef(&math, 12.0, Some(&full_mtef)).unwrap_or_else(|error| {
+                panic!("[{}] render_emf_with_mtef failed: {error}", case.name)
+            });
             assert!(emf.width_pt > 0.0 && emf.height_pt > 0.0);
             assert_eq!(&emf.emf[40..44], b" EMF");
             let emf_mtef = extract_mtef_from_emf(&emf.emf)
@@ -243,21 +250,28 @@ fn matrix_full_format_roundtrip_across_palette_categories() {
 
             // Cross OLE/EMF -> OMML helpers when OMML also supports the formula
             if check_omml_unsupported(&math).is_none() {
-                let omml_from_ole = ole_to_omml_xml(&ole_bytes)
-                    .unwrap_or_else(|e| panic!("[{}] ole_to_omml_xml failed: {e}", case.name));
+                let omml_from_ole = ole_to_omml_xml(&ole_bytes).unwrap_or_else(|error| {
+                    panic!("[{}] ole_to_omml_xml failed: {error}", case.name)
+                });
                 assert!(omml_from_ole.contains("oMath"));
-                let omml_from_emf = emf_to_omml_xml(&emf.emf)
-                    .unwrap_or_else(|e| panic!("[{}] emf_to_omml_xml failed: {e}", case.name));
+                let omml_from_emf = emf_to_omml_xml(&emf.emf).unwrap_or_else(|error| {
+                    panic!("[{}] emf_to_omml_xml failed: {error}", case.name)
+                });
                 assert!(omml_from_emf.contains("oMath"));
             }
 
             // Flat OPC MathType OLE+EMF roundtrip
             let flat_mt = mathml_to_flat_opc(&math, FlatOpcMode::ModernMathtypeOleEmf, 12.0)
-                .unwrap_or_else(|e| panic!("[{}] flat_opc MathType failed: {e}", case.name));
+                .unwrap_or_else(|error| {
+                    panic!("[{}] flat_opc MathType failed: {error}", case.name)
+                });
             assert!(flat_mt.contains("Equation.DSMT4"));
             assert!(flat_mt.contains("pkg:binaryData"));
-            let from_flat_mt = flat_opc_to_mathml(&flat_mt).unwrap_or_else(|e| {
-                panic!("[{}] flat_opc_to_mathml MathType failed: {e}", case.name)
+            let from_flat_mt = flat_opc_to_mathml(&flat_mt).unwrap_or_else(|error| {
+                panic!(
+                    "[{}] flat_opc_to_mathml MathType failed: {error}",
+                    case.name
+                )
             });
             assert_has_tokens(
                 &from_flat_mt,
@@ -268,12 +282,12 @@ fn matrix_full_format_roundtrip_across_palette_categories() {
 
         // 5. Visual raster (PNG) and vector (SVG) outputs
         let png = render_preview(&math, 12.0)
-            .unwrap_or_else(|e| panic!("[{}] render_preview PNG failed: {e}", case.name));
+            .unwrap_or_else(|error| panic!("[{}] render_preview PNG failed: {error}", case.name));
         assert!(png.png.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert!(png.width_pt > 0.0 && png.height_pt > 0.0);
 
         let svg = render_svg(&math, 12.0)
-            .unwrap_or_else(|e| panic!("[{}] render_svg failed: {e}", case.name));
+            .unwrap_or_else(|error| panic!("[{}] render_svg failed: {error}", case.name));
         assert!(svg.svg.contains("<svg") && svg.svg.contains("</svg>"));
         assert!(svg.width_pt > 0.0 && svg.height_pt > 0.0);
     }
@@ -297,11 +311,11 @@ fn matrix_legacy_fixtures_ole_and_emf_convert_cleanly() {
         assert_has_tokens(&from_ole, expected_tokens, &format!("fixture:{stem}:ole"));
 
         let omml_from_ole = ole_to_omml_xml(&ole_bytes)
-            .unwrap_or_else(|e| panic!("ole_to_omml_xml failed for {stem}: {e}"));
+            .unwrap_or_else(|error| panic!("ole_to_omml_xml failed for {stem}: {error}"));
         assert!(omml_from_ole.contains("oMath"));
 
         let omml_from_emf = emf_to_omml_xml(&emf_bytes)
-            .unwrap_or_else(|e| panic!("emf_to_omml_xml failed for {stem}: {e}"));
+            .unwrap_or_else(|error| panic!("emf_to_omml_xml failed for {stem}: {error}"));
         assert!(omml_from_emf.contains("oMath"));
 
         let mtef_ole = extract_mtef_from_ole(&ole_bytes).expect("extract mtef from ole");
@@ -309,7 +323,7 @@ fn matrix_legacy_fixtures_ole_and_emf_convert_cleanly() {
         assert!(
             mtef_ole
                 .windows(mtef_emf.len())
-                .any(|w| w == mtef_emf.as_slice()),
+                .any(|window| window == mtef_emf.as_slice()),
             "{stem}: legacy EMF bare MTEF records must match paired OLE stream"
         );
         let decoded = mtef_to_mathml(&mtef_ole).expect("decode mtef");
@@ -386,7 +400,7 @@ fn read_zip_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
 }
 
 #[test]
-fn matrix_docx_end_to_end_forward_reverse_and_upgrade() {
+fn matrix_docx_end_to_end_smart_targets() {
     let formulas = [
         r"\frac{-b \pm \sqrt{b^2 - 4ac}}{2a}",
         r"\int_{0}^{1} x^2 dx",
@@ -401,8 +415,9 @@ fn matrix_docx_end_to_end_forward_reverse_and_upgrade() {
         &src_docx,
         &Options {
             mode: EmbedMode::Preview,
-            font_pt: 12.0,
+            font_pt: None,
             preview: PreviewFormat::Emf,
+            ..Options::default()
         },
     )
     .expect("convert_bytes_with EMF");
@@ -413,15 +428,15 @@ fn matrix_docx_end_to_end_forward_reverse_and_upgrade() {
     let entries = read_zip_entries(&mt_emf_docx);
     let doc_xml = entries
         .iter()
-        .find(|(n, _)| n == "word/document.xml")
-        .map(|(_, d)| String::from_utf8(d.clone()).unwrap())
+        .find(|(name, _)| name == "word/document.xml")
+        .map(|(_, data)| String::from_utf8(data.clone()).unwrap())
         .unwrap();
     let doc_el = xml::parse(doc_xml.as_bytes()).unwrap();
     assert_eq!(
         doc_el
             .iter()
             .into_iter()
-            .filter(|e| e.is(NS_M, "oMath"))
+            .filter(|element| element.is(NS_M, "oMath"))
             .count(),
         0,
         "Preview mode must replace all oMath elements"
@@ -430,11 +445,11 @@ fn matrix_docx_end_to_end_forward_reverse_and_upgrade() {
 
     let bins: Vec<_> = entries
         .iter()
-        .filter(|(n, _)| n.starts_with("word/embeddings/") && n.ends_with(".bin"))
+        .filter(|(name, _)| name.starts_with("word/embeddings/") && name.ends_with(".bin"))
         .collect();
     let emfs: Vec<_> = entries
         .iter()
-        .filter(|(n, _)| n.starts_with("word/media/") && n.ends_with(".emf"))
+        .filter(|(name, _)| name.starts_with("word/media/") && name.ends_with(".emf"))
         .collect();
     assert_eq!(bins.len(), formulas.len());
     assert_eq!(emfs.len(), formulas.len());
@@ -451,8 +466,9 @@ fn matrix_docx_end_to_end_forward_reverse_and_upgrade() {
         &src_docx,
         &Options {
             mode: EmbedMode::Preview,
-            font_pt: 12.0,
+            font_pt: Some(12.0),
             preview: PreviewFormat::Png,
+            ..Options::default()
         },
     )
     .expect("convert_bytes_with PNG");
@@ -460,7 +476,7 @@ fn matrix_docx_end_to_end_forward_reverse_and_upgrade() {
     let png_entries = read_zip_entries(&mt_png_docx);
     let pngs: Vec<_> = png_entries
         .iter()
-        .filter(|(n, _)| n.starts_with("word/media/") && n.ends_with(".png"))
+        .filter(|(name, _)| name.starts_with("word/media/") && name.ends_with(".png"))
         .collect();
     assert_eq!(pngs.len(), formulas.len());
     for (_, data) in pngs {
@@ -472,16 +488,17 @@ fn matrix_docx_end_to_end_forward_reverse_and_upgrade() {
         &src_docx,
         &Options {
             mode: EmbedMode::OmmlFallback,
-            font_pt: 12.0,
+            font_pt: Some(12.0),
             preview: PreviewFormat::Emf,
+            ..Options::default()
         },
     )
     .expect("convert_bytes_with OmmlFallback");
     assert_eq!(summary_fb.converted, formulas.len());
     let fb_doc = read_zip_entries(&fallback_docx)
         .into_iter()
-        .find(|(n, _)| n == "word/document.xml")
-        .map(|(_, d)| String::from_utf8(d).unwrap())
+        .find(|(name, _)| name == "word/document.xml")
+        .map(|(_, data)| String::from_utf8(data).unwrap())
         .unwrap();
     assert!(fb_doc.contains("mc:AlternateContent"));
     assert!(fb_doc.contains("Equation.DSMT4"));
@@ -496,65 +513,45 @@ fn matrix_docx_end_to_end_forward_reverse_and_upgrade() {
     let rev_entries = read_zip_entries(&omml_back_docx);
     let rev_doc = rev_entries
         .iter()
-        .find(|(n, _)| n == "word/document.xml")
-        .map(|(_, d)| String::from_utf8(d.clone()).unwrap())
+        .find(|(name, _)| name == "word/document.xml")
+        .map(|(_, data)| String::from_utf8(data.clone()).unwrap())
         .unwrap();
     let rev_el = xml::parse(rev_doc.as_bytes()).unwrap();
     assert_eq!(
         rev_el
             .iter()
             .into_iter()
-            .filter(|e| e.is(NS_M, "oMath"))
+            .filter(|element| element.is(NS_M, "oMath"))
             .count(),
         formulas.len()
     );
     assert!(rev_doc.contains("Cambria Math"));
     assert!(rev_doc.contains("m:ctrlPr"));
     assert!(
-        !rev_entries
-            .iter()
-            .any(|(n, _)| n.starts_with("word/embeddings/") || n.starts_with("word/media/")),
+        !rev_entries.iter().any(
+            |(name, _)| name.starts_with("word/embeddings/") || name.starts_with("word/media/")
+        ),
         "orphaned OLE/media files must be cleaned up"
     );
 
-    // 5. Upgrade MathType -> ModernOmml & ModernMathType
-    let (up_omml_docx, up_omml_sum) = upgrade_legacy_mathtype_bytes_with(
+    // 5. Re-typeset existing MathType through the smart target API.
+    let (_, summary) = convert_bytes_with(&mt_emf_docx, &Options::default()).unwrap();
+    assert_eq!(summary.converted, formulas.len());
+    let (custom_font_docx, summary) = convert_bytes_to_omml_with(
         &mt_emf_docx,
-        &UpgradeOptions {
-            target: UpgradeTarget::ModernOmml,
-            font_pt: 12.0,
+        &ToOmmlOptions {
             math_font: Some("STIX Two Math".into()),
+            ..ToOmmlOptions::default()
         },
     )
-    .expect("upgrade to ModernOmml");
-    assert_eq!(up_omml_sum.found, formulas.len());
-    assert_eq!(up_omml_sum.converted, formulas.len());
-    let up_omml_doc = read_zip_entries(&up_omml_docx)
-        .into_iter()
-        .find(|(n, _)| n == "word/document.xml")
-        .map(|(_, d)| String::from_utf8(d).unwrap())
+    .unwrap();
+    assert_eq!(summary.converted, formulas.len());
+    let custom_font_entries = read_zip_entries(&custom_font_docx);
+    let document = custom_font_entries
+        .iter()
+        .find(|(name, _)| name == "word/document.xml")
         .unwrap();
-    assert!(up_omml_doc.contains("STIX Two Math"));
-
-    let (up_mt_docx, up_mt_sum) = upgrade_legacy_mathtype_bytes_with(
-        &mt_emf_docx,
-        &UpgradeOptions {
-            target: UpgradeTarget::ModernMathType,
-            font_pt: 14.0,
-            math_font: None,
-        },
-    )
-    .expect("upgrade to ModernMathType");
-    assert_eq!(up_mt_sum.found, formulas.len());
-    assert_eq!(up_mt_sum.converted, formulas.len());
-    let up_mt_entries = read_zip_entries(&up_mt_docx);
-    assert_eq!(
-        up_mt_entries
-            .iter()
-            .filter(|(n, _)| n.starts_with("word/embeddings/") && n.ends_with(".bin"))
-            .count(),
-        formulas.len()
-    );
+    assert!(String::from_utf8_lossy(&document.1).contains("STIX Two Math"));
 }
 
 #[test]
@@ -584,7 +581,7 @@ fn matrix_service_snippet_conversions_and_422_guards() {
 
     for (from_fmt, data) in inputs {
         let decoded = decode_input_to_mathml(data, from_fmt)
-            .unwrap_or_else(|e| panic!("decode_input_to_mathml({from_fmt}) failed: {e}"));
+            .unwrap_or_else(|error| panic!("decode_input_to_mathml({from_fmt}) failed: {error}"));
         assert_has_tokens(&decoded, &["x", "1", "2", "0", "π", "t"], from_fmt);
 
         for to_fmt in [
@@ -603,7 +600,9 @@ fn matrix_service_snippet_conversions_and_422_guards() {
                 font_pt: 12.0,
                 ..Default::default()
             })
-            .unwrap_or_else(|e| panic!("convert_snippet({from_fmt} -> {to_fmt}) failed: {e}"));
+            .unwrap_or_else(|error| {
+                panic!("convert_snippet({from_fmt} -> {to_fmt}) failed: {error}")
+            });
 
             if let Some(path) = res.emf_path {
                 assert!(Path::new(&path).exists(), "missing temp emf_path {path}");
@@ -654,4 +653,160 @@ fn matrix_service_snippet_conversions_and_422_guards() {
     })
     .unwrap_err();
     assert_eq!(err_422.status, 422);
+}
+
+#[test]
+fn matrix_mixed_document_smart_targets_and_modern_policy() {
+    let (modern, _) = convert_bytes_with(
+        &build_synthetic_omml_docx(&["z", "modern"]),
+        &Options::default(),
+    )
+    .unwrap();
+    let native = mathml_to_omml_xml(&parse_latex_to_mathml("native").unwrap()).unwrap();
+    let legacy = fs::read("tests/fixtures/legacy_preview/angle.ole").unwrap();
+    let legacy_preview = fs::read("tests/fixtures/legacy_preview/angle.emf").unwrap();
+    let mut entries = read_zip_entries(&modern);
+    for (name, data) in &mut entries {
+        if name == "word/document.xml" {
+            let document = String::from_utf8(data.clone()).unwrap();
+            *data = document
+                .replacen("Equation.DSMT4", "Equation.3", 1)
+                .replace("<w:body>", &format!("<w:body><w:p>{native}</w:p>"))
+                .into_bytes();
+        } else if name == "word/embeddings/oleObject1.bin" {
+            *data = legacy.clone();
+        } else if name == "word/media/equation1.emf" {
+            *data = legacy_preview.clone();
+        }
+    }
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in &entries {
+        writer
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(data).unwrap();
+    }
+    let mixed = writer.finish().unwrap().into_inner();
+    for retypeset_modern in [true, false] {
+        let (output, summary) = convert_bytes_with(
+            &mixed,
+            &Options {
+                retypeset_modern,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        let expected_count = if retypeset_modern { 3 } else { 2 };
+        assert_eq!(summary.found, expected_count);
+        assert_eq!(summary.converted, expected_count);
+        assert_eq!(summary.errors, 0);
+        let output_entries = read_zip_entries(&output);
+        let document = output_entries
+            .iter()
+            .find(|(name, _)| name == "word/document.xml")
+            .unwrap();
+        let document = String::from_utf8(document.1.clone()).unwrap();
+        assert_eq!(document.matches("Equation.DSMT4").count(), 3);
+        assert!(!document.contains("Equation.3"));
+        assert!(!document.contains("<m:oMath>"));
+        assert!(!output_entries
+            .iter()
+            .any(|(name, _)| name == "word/embeddings/oleObject1.bin"));
+        let original_modern = entries
+            .iter()
+            .find(|(name, _)| name == "word/embeddings/oleObject2.bin")
+            .unwrap();
+        if retypeset_modern {
+            assert!(!output_entries
+                .iter()
+                .any(|(name, _)| name == &original_modern.0));
+        } else {
+            assert!(output_entries.contains(original_modern));
+        }
+        let mut tokens = String::new();
+        for (name, data) in &output_entries {
+            if name.starts_with("word/embeddings/") {
+                collect_tokens(&ole_to_mathml(data).unwrap(), &mut tokens);
+            }
+        }
+        let tokens: String = tokens
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect();
+        for token in ["native", "O", "u", "v", "modern"] {
+            assert!(tokens.contains(token), "missing {token}: {tokens}");
+        }
+    }
+    let (output, summary) = convert_bytes_to_omml_with(&mixed, &ToOmmlOptions::default()).unwrap();
+    assert_eq!(summary.found, 2);
+    assert_eq!(summary.converted, 2);
+    assert_eq!(summary.errors, 0);
+    let output_entries = read_zip_entries(&output);
+    assert!(!output_entries
+        .iter()
+        .any(|(name, _)| name.starts_with("word/embeddings/") || name.starts_with("word/media/")));
+    let document = output_entries
+        .iter()
+        .find(|(name, _)| name == "word/document.xml")
+        .unwrap();
+    let root = xml::parse(&document.1).unwrap();
+    let equations: Vec<_> = root
+        .iter()
+        .into_iter()
+        .filter(|element| element.is(NS_M, "oMath"))
+        .collect();
+    assert_eq!(equations.len(), 3);
+    for (equation, expected) in
+        equations
+            .iter()
+            .zip([&["native"][..], &["O", "u", "v"], &["modern"]])
+    {
+        assert_has_tokens(
+            &omml_to_mathml(equation).unwrap(),
+            expected,
+            "mixed To OMML",
+        );
+    }
+    assert_eq!(
+        xml::to_string(equations[0]),
+        xml::to_string(&xml::parse(native.as_bytes()).unwrap())
+    );
+}
+
+#[test]
+fn matrix_auto_uses_document_context_and_fixed_size_overrides_it() {
+    let source = build_synthetic_omml_docx(&["x+1"]);
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, mut bytes) in read_zip_entries(&source) {
+        if name == "word/document.xml" {
+            let document = String::from_utf8(bytes).unwrap().replace(
+                "<w:p>",
+                r#"<w:p><w:pPr><w:rPr><w:sz w:val="32"/></w:rPr></w:pPr>"#,
+            );
+            bytes = document.into_bytes();
+        }
+        writer
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(&bytes).unwrap();
+    }
+    let source = writer.finish().unwrap().into_inner();
+    let preview = |font_pt| {
+        let (bytes, summary) = convert_bytes_with(
+            &source,
+            &Options {
+                font_pt,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(summary.converted, 1);
+        read_zip_entries(&bytes)
+            .into_iter()
+            .find(|(name, _)| name.ends_with(".emf"))
+            .unwrap()
+            .1
+    };
+    assert_eq!(preview(None), preview(Some(16.0)));
+    assert_ne!(preview(None), preview(Some(11.0)));
 }

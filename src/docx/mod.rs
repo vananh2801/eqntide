@@ -1,13 +1,21 @@
-//! Bidirectional OMML ⇄ MathType conversion pipeline for `.docx` files.
+//! Smart target-oriented equation conversion pipelines for `.docx` files.
 //!
-//! * **OMML → MathType** ([`convert`], [`convert_with`], [`convert_bytes`], [`convert_bytes_with`]):
-//!   Finds every `m:oMath` equation in a `.docx`, converts each to a MathType OLE
+//! * **To Modern MathType** ([`convert`], [`convert_with`], [`convert_bytes`], [`convert_bytes_with`]):
+//!   Finds OMML, legacy Equation Editor, metafile, and MathType equations in a `.docx`, converts each to a MathType OLE
 //!   object (`Equation.DSMT4`), and writes a new `.docx` with those objects
-//!   embedded in place of the original OMML equations.
-//! * **MathType → OMML** ([`convert_to_omml`], [`convert_to_omml_with`], [`convert_bytes_to_omml`], [`convert_bytes_to_omml_with`]):
+//!   embedded in place of the original equations, removing orphaned source parts.
+//! * **To OMML** ([`convert_to_omml`], [`convert_to_omml_with`], [`convert_bytes_to_omml`], [`convert_bytes_to_omml_with`]):
 //!   Finds every MathType OLE object (`Equation.DSMT4`, `Equation.3`, `Equation.2`)
-//!   and standalone WMF equation in a `.docx`, converts each to an `<m:oMath>`
+//!   and standalone WMF/EMF equations in a `.docx`, converts each to an `<m:oMath>`
 //!   element, and removes orphaned `.bin` and preview image files.
+//!
+//! ```text
+//! mixed story XML -> document-order collection -> chunks of 128
+//!   +-> OMML / legacy OLE / MathType / MTEF metafile -> Modern MathType
+//!   +-> legacy OLE / MathType / MTEF metafile        -> OMML
+//!   +-> failed or excluded sources                -> unchanged
+//! rewritten stories + relationships -> orphan cleanup -> atomic DOCX output
+//! ```
 //!
 //! | Module       | Responsibility                                            |
 //! |--------------|-----------------------------------------------------------|
@@ -15,21 +23,21 @@
 //! | `consts`     | namespaces, relationship types, package part names        |
 //! | `ole_xml`    | XML that embeds an OLE object (`w:object`, `v:shape`, …)  |
 //! | `package`    | zip entries, relationships and content types              |
-//! | `job`        | per-equation work: OMML → MathML → MTEF → OLE (+ picture) |
-//! | `pipeline`   | public `convert*` entry points (OMML → MathType)          |
+//! | `job`        | job/{sources, prepare}: mixed sources → MathML → OLE + picture |
+//! | `pipeline`   | public `convert*` entry points (mixed equations → Modern MathType)          |
 //! | `to_omml`    | public `convert_to_omml*` entry points (MathType → OMML)  |
 //! | `flat_opc`   | single-equation & bulk Flat OPC (`pkg:package`) packager/parser |
 
 mod consts;
 mod discovery;
 mod flat_opc;
+mod font_size;
 mod job;
 mod ole_xml;
 mod options;
 mod package;
 mod pipeline;
 mod to_omml;
-mod upgrade;
 
 pub use discovery::{collect_docx_files_recursive, is_docx_file};
 
@@ -44,7 +52,7 @@ pub(crate) use flat_opc::{
 pub use ole_xml::{make_object_run, make_ole_xml, make_reset_run, sanitize_document_baselines};
 pub use options::{
     ConversionSummary, EmbedMode, EquationDiagnostic, Options, PreviewFormat, ToOmmlOptions,
-    UpgradeOptions, UpgradeTarget,
+    DEFAULT_FONT_PT,
 };
 pub use package::{add_relationship, ensure_content_type, ensure_default_extension};
 pub use pipeline::{
@@ -57,11 +65,8 @@ pub use to_omml::{
     convert_to_omml_with_cancel, convert_to_omml_with_diagnostics,
 };
 
-pub use upgrade::{
-    upgrade_legacy_mathtype_bytes, upgrade_legacy_mathtype_bytes_with,
-    upgrade_legacy_mathtype_bytes_with_cancel, upgrade_legacy_mathtype_docx,
-    upgrade_legacy_mathtype_docx_with, upgrade_legacy_mathtype_docx_with_cancel,
-};
-
 #[cfg(test)]
 mod perf_tests;
+
+#[cfg(test)]
+pub(crate) mod test_support;

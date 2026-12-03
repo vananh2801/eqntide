@@ -36,7 +36,7 @@ mod scripts;
 #[cfg(test)]
 mod tests;
 
-pub use font::apply_math_font;
+pub use font::{apply_math_font, apply_math_font_size};
 
 use fences::{build_delimiter, classify_fence_char, is_stretchy_fence_mo, FenceKind};
 use normalization::{collect_text, normalize_mathml};

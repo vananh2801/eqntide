@@ -340,14 +340,14 @@ pub struct StatusResponse {
 pub struct ConvertDocumentRequest {
     pub input_path: String,
     pub output_path: Option<String>,
-    /// Target mode: "omml", "mathtype", "upgrade_omml", "upgrade_mathtype".
+    /// Smart conversion target: "omml" or "mathtype".
     #[serde(default = "default_doc_target")]
     pub target: String,
     /// Preview format for MathType: "emf" or "png".
     #[serde(default = "default_preview")]
     pub preview: String,
-    #[serde(default = "default_font_pt")]
-    pub font_pt: f32,
+    #[serde(default)]
+    pub font_pt: Option<f32>,
 }
 
 /// Response returned by in-process `.docx` conversion via `crate::service::convert_document*`.

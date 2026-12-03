@@ -48,13 +48,10 @@ fn run_in_pool<R: Send>(pool: Option<&rayon::ThreadPool>, work: impl FnOnce() ->
 }
 
 fn create_cli_report_session(args: &Args) -> Option<BatchReportSession> {
-    if args.upgrade {
-        return None;
-    }
-    let (operation, target_mode, font_pt) = if args.to_omml {
-        ("convert-omml", "omml", None)
+    let (operation, target_mode, font_pt) = if args.target() == super::TargetArg::Omml {
+        ("convert-omml", "omml", args.font_size.0)
     } else {
-        ("convert-mathtype", "mathtype", Some(args.font_size))
+        ("convert-mathtype", "mathtype", args.font_size.0)
     };
     Some(BatchReportSession::from_override(
         args.error_report_dir.as_deref(),
@@ -141,7 +138,7 @@ fn run_single_file(
                 output.clone()
             }
         }
-        None => default_file_output(input, args.to_omml, args.upgrade, args.upgrade_target),
+        None => default_file_output(input, args.target()),
     };
     let mut report = create_cli_report_session(args);
     let pool = build_job_pool(args.jobs);
@@ -186,9 +183,10 @@ fn run_directory(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    let output_dir = args.output.clone().unwrap_or_else(|| {
-        default_dir_output(input, args.to_omml, args.upgrade, args.upgrade_target)
-    });
+    let output_dir = args
+        .output
+        .clone()
+        .unwrap_or_else(|| default_dir_output(input, args.target()));
     let same_dir = input == output_dir
         || (input.canonicalize().ok().is_some()
             && input.canonicalize().ok() == output_dir.canonicalize().ok());

@@ -135,6 +135,7 @@ fn test_docx_roundtrip_preview_and_fallback_modes() {
         &mt_docx,
         &ToOmmlOptions {
             math_font: Some("Cambria Math".into()),
+            ..ToOmmlOptions::default()
         },
     )
     .unwrap();
@@ -159,8 +160,9 @@ fn test_docx_roundtrip_preview_and_fallback_modes() {
         &src_docx,
         &Options {
             mode: EmbedMode::OmmlFallback,
-            font_pt: 12.0,
+            font_pt: Some(12.0),
             preview: PreviewFormat::Emf,
+            ..Options::default()
         },
     )
     .unwrap();
@@ -542,4 +544,199 @@ fn convert_bytes_to_omml_with_diagnostics_captures_corrupt_ole_binary_payloads()
         diagnostics[1].binary_payload,
         Some(("oleObject2.bin".to_owned(), bad_ole_2))
     );
+}
+
+#[test]
+fn mixed_native_legacy_modern_and_wmf_convert_to_omml_and_remove_orphans() {
+    use crate::docx::test_support::{source_package, LEGACY, METAFILE, MODERN, NATIVE};
+    let source = source_package(&format!("{NATIVE}{LEGACY}{MODERN}{METAFILE}"));
+    let original = Package::read(&source).unwrap();
+    let original_root = xml::parse(original.get(DOC_XML_PATH).unwrap()).unwrap();
+    let original_omml = original_root
+        .iter()
+        .into_iter()
+        .find(|node| node.is(NS_M, "oMath"))
+        .unwrap()
+        .clone();
+    let (bytes, summary, diagnostics) =
+        convert_bytes_to_omml_with_diagnostics(&source, &ToOmmlOptions::default(), None).unwrap();
+    assert_eq!(
+        summary,
+        ConversionSummary {
+            found: 3,
+            converted: 3,
+            ..Default::default()
+        }
+    );
+    assert!(diagnostics.is_empty());
+    let package = Package::read(&bytes).unwrap();
+    let root = xml::parse(package.get(DOC_XML_PATH).unwrap()).unwrap();
+    let equations: Vec<_> = root
+        .iter()
+        .into_iter()
+        .filter(|node| node.is(NS_M, "oMath"))
+        .collect();
+    assert_eq!(equations.len(), 4);
+    assert_eq!(equations[0], &original_omml);
+    assert!(find_mathtype_ole_in_subtree(&root).is_empty());
+    for part in [
+        "word/embeddings/oleObject1.bin",
+        "word/embeddings/oleObject3.bin",
+        "word/media/equation2.emf",
+        "word/media/legacy.wmf",
+    ] {
+        assert!(!package.contains(part), "{part}");
+    }
+    assert!(collect_referenced_rids(&root).is_empty());
+    let ct = xml::parse(package.get(CT_PATH).unwrap()).unwrap();
+    assert!(!ct
+        .elements()
+        .any(|element| element.attr(None, "PartName") == Some("/word/embeddings/oleObject3.bin")));
+}
+
+fn sized_source(body: &str, styles: Option<&str>) -> Vec<u8> {
+    let mut package = Package::read(&crate::docx::test_support::source_package(body)).unwrap();
+    let math = MathNode::parse("<math><mfrac><mi>x</mi><mi>y</mi></mfrac></math>").unwrap();
+    let records = crate::mathml_to_mtef_bytes(&math).unwrap();
+    package.set(
+        "word/embeddings/oleObject1.bin",
+        crate::make_ole(&crate::make_equation_native(&records)).unwrap(),
+    );
+    // Use the fraction OLE directly rather than the fixture's variable preview.
+    package.remove("word/media/equation2.emf");
+    if let Some(styles) = styles {
+        package.set(
+            "word/styles.xml",
+            format!(r#"<w:styles xmlns:w="{NS_W}">{styles}</w:styles>"#).into_bytes(),
+        );
+    }
+    package.write().unwrap()
+}
+
+fn assert_equation_sizes(bytes: &[u8], expected: &[&str]) {
+    let mut package = Package::read(bytes).unwrap();
+    let root = package.load_xml(DOC_XML_PATH).unwrap().unwrap();
+    let equations: Vec<_> = root
+        .iter()
+        .into_iter()
+        .filter(|element| element.is(NS_M, "oMath"))
+        .collect();
+    assert_eq!(equations.len(), expected.len());
+    for (equation, expected_size) in equations.into_iter().zip(expected) {
+        let mut count = 0;
+        for element in equation
+            .iter()
+            .into_iter()
+            .filter(|element| element.is(NS_M, "r") || element.is(NS_M, "ctrlPr"))
+        {
+            count += 1;
+            let properties = element.find(NS_W, "rPr").unwrap();
+            for local in ["sz", "szCs"] {
+                assert_eq!(
+                    properties
+                        .find(NS_W, local)
+                        .unwrap()
+                        .attr(Some(NS_W), "val"),
+                    Some(*expected_size)
+                );
+            }
+        }
+        assert!(count > 0);
+        assert!(equation
+            .iter()
+            .into_iter()
+            .any(|element| element.is(NS_M, "ctrlPr")));
+    }
+}
+
+#[test]
+fn auto_omml_matches_visible_text_in_stale_fourteen_point_document() {
+    let body = format!(
+        r#"<w:pPr><w:rPr><w:sz w:val="28"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>before</w:t></w:r>{}<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>after</w:t></w:r>"#,
+        crate::docx::test_support::MODERN
+    );
+    let styles = r#"<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="28"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:sz w:val="28"/></w:rPr></w:style>"#;
+    let input = sized_source(&body, Some(styles));
+    let (output, summary) = convert_bytes_to_omml(&input).unwrap();
+    assert_eq!(summary.converted, 1);
+    assert_equation_sizes(&output, &["24"]);
+    let (output, _) = convert_bytes_to_omml_with(
+        &input,
+        &ToOmmlOptions {
+            font_pt: Some(11.0),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_equation_sizes(&output, &["22"]);
+}
+
+#[test]
+fn auto_omml_uses_heading_and_body_styles_and_fixed_overrides_both() {
+    let equation = crate::docx::test_support::MODERN;
+    let body = format!(
+        r#"<w:pPr><w:pStyle w:val="Heading"/></w:pPr>{equation}</w:p><w:p><w:pPr><w:pStyle w:val="Body"/></w:pPr>{equation}"#
+    );
+    let styles = r#"<w:style w:type="paragraph" w:styleId="Heading"><w:rPr><w:sz w:val="32"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Body"><w:rPr><w:sz w:val="26"/></w:rPr></w:style>"#;
+    let input = sized_source(&body, Some(styles));
+    let (output, _) = convert_bytes_to_omml(&input).unwrap();
+    assert_equation_sizes(&output, &["32", "26"]);
+    let (output, _) = convert_bytes_to_omml_with(
+        &input,
+        &ToOmmlOptions {
+            font_pt: Some(11.0),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_equation_sizes(&output, &["22", "22"]);
+}
+
+#[test]
+fn auto_omml_without_metadata_uses_twelve_points() {
+    let input = sized_source(crate::docx::test_support::MODERN, None);
+    let (output, _) = convert_bytes_to_omml(&input).unwrap();
+    assert_equation_sizes(&output, &["24"]);
+}
+
+#[test]
+fn alternate_content_fallback_preserves_size_in_auto_and_accepts_fixed_override() {
+    for size in [
+        "",
+        r#"<w:rPr><w:sz w:val="30"/><w:szCs w:val="30"/></w:rPr>"#,
+    ] {
+        let body = format!(
+            r#"<mc:AlternateContent><mc:Choice Requires="w">{}</mc:Choice><mc:Fallback><m:oMath><m:r>{size}<m:t>x</m:t></m:r></m:oMath></mc:Fallback></mc:AlternateContent>"#,
+            crate::docx::test_support::LEGACY
+        );
+        let mut package = Package::read(&crate::docx::test_support::source_package(&body)).unwrap();
+        package.set("word/embeddings/oleObject3.bin", b"broken".to_vec());
+        let input = package.write().unwrap();
+        for (font_pt, expected) in [
+            (None, if size.is_empty() { "24" } else { "30" }),
+            (Some(11.0), "22"),
+        ] {
+            let (output, summary) = convert_bytes_to_omml_with(
+                &input,
+                &ToOmmlOptions {
+                    font_pt,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(summary.converted, 1);
+            let mut output = Package::read(&output).unwrap();
+            let root = output.load_xml(DOC_XML_PATH).unwrap().unwrap();
+            for local in ["sz", "szCs"] {
+                assert_eq!(
+                    root.iter()
+                        .into_iter()
+                        .find(|element| element.is(NS_W, local))
+                        .unwrap()
+                        .attr(Some(NS_W), "val"),
+                    Some(expected)
+                );
+            }
+        }
+    }
 }

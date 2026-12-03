@@ -714,7 +714,7 @@ fn open_folder_and_convert_document_routes_are_removed() {
     );
     assert_eq!(send_raw_http(addr, &open_folder).status, 404);
 
-    let doc_body = r#"{"input_path":"sample.docx","target":"upgrade_omml"}"#;
+    let doc_body = r#"{"input_path":"sample.docx","target":"omml"}"#;
     let doc_req = format!(
         "POST /convert/document HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{doc_body}",
         doc_body.len()
@@ -2346,4 +2346,61 @@ fn convert_snippet_and_snippets_disambiguate_mixed_flat_opc_with_explicit_from_h
         parsed_batch.results[2].result.as_deref(),
         Some(r"\frac{x}{y}")
     );
+}
+
+#[test]
+fn document_protocol_uses_only_canonical_in_process_targets() {
+    let temp = tempfile::tempdir().unwrap();
+    let missing = temp.path().join("missing.docx");
+    for target in ["omml", "mathtype"] {
+        let payload = serde_json::json!({"input_path": missing, "target": target});
+        let request: crate::bridge::ConvertDocumentRequest =
+            serde_json::from_value(payload).unwrap();
+        assert_eq!(request.target, target);
+        // Valid targets proceed to input validation in the in-process service.
+        assert_eq!(
+            crate::service::convert_document(&request)
+                .unwrap_err()
+                .status,
+            404
+        );
+    }
+    for target in [
+        "upgrade_omml",
+        "upgrade_mathtype",
+        "legacy_to_omml",
+        "legacy_to_mathtype",
+        "upgrade_modern_omml",
+        "upgrade_modern_mathtype",
+        "mathtype_to_omml",
+        "omml_to_mathtype",
+    ] {
+        let payload = serde_json::json!({"input_path": missing, "target": target});
+        let request: crate::bridge::ConvertDocumentRequest =
+            serde_json::from_value(payload).unwrap();
+        assert_eq!(
+            crate::service::convert_document(&request)
+                .unwrap_err()
+                .status,
+            400,
+            "{target}"
+        );
+    }
+}
+
+#[test]
+fn document_request_accepts_auto_and_fixed_font_sizes() {
+    for (value, expected) in [
+        (serde_json::Value::Null, None),
+        (serde_json::json!(14.0), Some(14.0)),
+    ] {
+        let request: crate::bridge::ConvertDocumentRequest = serde_json::from_value(
+            serde_json::json!({"input_path": "input.docx", "font_pt": value}),
+        )
+        .unwrap();
+        assert_eq!(request.font_pt, expected);
+    }
+    let request: crate::bridge::ConvertDocumentRequest =
+        serde_json::from_value(serde_json::json!({"input_path": "input.docx"})).unwrap();
+    assert_eq!(request.font_pt, None);
 }

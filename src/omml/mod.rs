@@ -7,7 +7,7 @@ pub mod decode;
 pub mod encode;
 
 pub use decode::{is_number, is_operator, omml_to_mathml, text_node, NS_M};
-pub use encode::{apply_math_font, mathml_to_omml, mathml_to_omml_xml};
+pub use encode::{apply_math_font, apply_math_font_size, mathml_to_omml, mathml_to_omml_xml};
 
 /// Inspect a [`crate::MathNode`] tree for mathematical structures that are not natively supported
 /// in standard OMML (ECMA-376 / Word Office Math Markup Language).

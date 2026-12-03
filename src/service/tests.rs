@@ -1187,3 +1187,110 @@ fn analyze_latex_rejects_unknown_mode_with_400() {
     .unwrap_err();
     assert_eq!(err.status, 400);
 }
+
+#[test]
+fn document_conversion_rejects_every_obsolete_alias_with_400() {
+    for target in [
+        "upgrade_omml",
+        "upgrade_mathtype",
+        "legacy_to_omml",
+        "legacy_to_mathtype",
+        "upgrade_modern_omml",
+        "upgrade_modern_mathtype",
+        "mathtype_to_omml",
+        "omml_to_mathtype",
+    ] {
+        let request = ConvertDocumentRequest {
+            input_path: "missing.docx".into(),
+            output_path: None,
+            target: target.into(),
+            preview: "emf".into(),
+            font_pt: Some(12.0),
+        };
+        let error = convert_document(&request).unwrap_err();
+        assert_eq!(error.status, 400, "{target}");
+        assert!(error.message.contains("unknown document target"), "{error}");
+    }
+}
+
+#[test]
+fn document_conversion_canonical_targets_normalize_mixed_documents() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("mixed.docx");
+    std::fs::write(&source, crate::docx::test_support::mixed_document()).unwrap();
+    for (target, expected) in [("omml", 2), ("mathtype", 3)] {
+        let request = ConvertDocumentRequest {
+            input_path: source.to_string_lossy().into_owned(),
+            output_path: Some(
+                temp.path()
+                    .join(format!("{target}.docx"))
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            target: target.into(),
+            preview: "emf".into(),
+            font_pt: None,
+        };
+        let (response, diagnostics) =
+            convert_document_with_cancel_and_diagnostics(&request, None).unwrap();
+        assert_eq!(response.found, expected);
+        assert_eq!(response.converted, expected);
+        assert_eq!(response.errors, 0);
+        assert!(diagnostics.is_empty());
+    }
+}
+
+#[test]
+fn both_document_targets_return_legacy_binary_diagnostics() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("legacy.docx");
+    std::fs::write(
+        &source,
+        crate::docx::test_support::corrupt_legacy_document(),
+    )
+    .unwrap();
+    for target in ["omml", "mathtype"] {
+        let request = ConvertDocumentRequest {
+            input_path: source.to_string_lossy().into_owned(),
+            output_path: Some(
+                temp.path()
+                    .join(format!("{target}.docx"))
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            target: target.into(),
+            preview: "emf".into(),
+            font_pt: None,
+        };
+        let (response, diagnostics) =
+            convert_document_with_cancel_and_diagnostics(&request, None).unwrap();
+        assert_eq!(response.errors, 1);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].binary_payload.as_ref().unwrap().1,
+            b"CORRUPT-LEGACY"
+        );
+    }
+}
+
+#[test]
+fn document_font_size_protocol_and_validation() {
+    let request: ConvertDocumentRequest = serde_json::from_value(
+        serde_json::json!({"input_path": "missing.docx", "output_path": null}),
+    )
+    .unwrap();
+    assert_eq!(request.font_pt, None);
+    let fixed: ConvertDocumentRequest =
+        serde_json::from_value(serde_json::json!({"input_path": "missing.docx", "font_pt": 14.0}))
+            .unwrap();
+    assert_eq!(fixed.font_pt, Some(14.0));
+    for invalid in [0.0, f32::NAN, f32::INFINITY] {
+        let error = convert_document(&ConvertDocumentRequest {
+            font_pt: Some(invalid),
+            ..request.clone()
+        })
+        .unwrap_err();
+        assert_eq!(error.status, 400);
+        assert!(error.message.contains("font_pt"));
+    }
+}

@@ -3,13 +3,12 @@
 use std::path::Path;
 
 use crate::docx::{
-    convert_to_omml_with_diagnostics, convert_with_diagnostics, upgrade_legacy_mathtype_docx_with,
-    ConversionSummary, EmbedMode, EquationDiagnostic, Options, PreviewFormat, ToOmmlOptions,
-    UpgradeOptions, UpgradeTarget,
+    convert_to_omml_with_diagnostics, convert_with_diagnostics, ConversionSummary, EmbedMode,
+    EquationDiagnostic, Options, PreviewFormat, ToOmmlOptions,
 };
 use crate::error::Result as ConvResult;
 
-use super::{Args, PreviewArg, UpgradeTargetArg};
+use super::{Args, PreviewArg, TargetArg};
 
 /// Convert one `.docx` file according to the parsed CLI options and return any equation diagnostics.
 pub(super) fn convert_single_file_with_diagnostics(
@@ -23,22 +22,9 @@ pub(super) fn convert_single_file_with_diagnostics(
         }
     }
 
-    if args.upgrade {
-        let options = UpgradeOptions {
-            target: match args.upgrade_target {
-                UpgradeTargetArg::Omml => UpgradeTarget::ModernOmml,
-                UpgradeTargetArg::Mathtype => UpgradeTarget::ModernMathType,
-            },
-            font_pt: args.font_size,
-            math_font: args
-                .math_font
-                .clone()
-                .or_else(|| UpgradeOptions::default().math_font),
-        };
-        let summary = upgrade_legacy_mathtype_docx_with(source, destination, &options)?;
-        Ok((summary, Vec::new()))
-    } else if args.to_omml {
+    if args.target() == TargetArg::Omml {
         let options = ToOmmlOptions {
+            font_pt: args.font_size.0,
             math_font: args
                 .math_font
                 .clone()
@@ -52,7 +38,8 @@ pub(super) fn convert_single_file_with_diagnostics(
             } else {
                 EmbedMode::Preview
             },
-            font_pt: args.font_size,
+            retypeset_modern: true,
+            font_pt: args.font_size.0,
             preview: match args.preview {
                 PreviewArg::Emf => PreviewFormat::Emf,
                 PreviewArg::Png => PreviewFormat::Png,

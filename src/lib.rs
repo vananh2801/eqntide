@@ -1,10 +1,10 @@
-//! Bidirectional converter between Word OMML equations and MathType OLE objects in `.docx` files.
+//! Smart conversion to Word OMML or Modern MathType OLE objects in `.docx` files.
 //!
 //! Pure Rust engine: no Word, no MathType,
 //! no Python/lxml/XSLT, no COM — it runs anywhere.
 //!
 //! ```no_run
-//! // OMML -> MathType OLE
+//! // Mixed equations -> Modern MathType OLE
 //! let summary = eqntide::convert("input.docx", "output_mathtype.docx")?;
 //! println!("{}/{} converted to MathType", summary.converted, summary.found);
 //!
@@ -17,14 +17,15 @@
 //! # Pipeline
 //!
 //! ```text
-//! .docx ──▶ OMML  ──▶  MathML  ──▶  MTEF 5.0  ──▶  OLE (CFB) ──▶ .docx
-//!         omml::    mtef::         ole.rs       (re-zipped by docx::)
-//!         decode    encode
-//!                      └──▶ render:: ──▶ preview EMF / PNG
+//! .docx -> OMML / OLE / WMF / EMF -> MathML
+//!            omml / mtef decoders       |
+//!                                      +-> MTEF 5 -> OLE + EMF/PNG -> .docx
+//!                                      |       Modern MathType target
+//!                                      +-> OMML (<m:oMath>)        -> .docx
+//!                                              Native OMML target
 //!
-//! .docx ──▶ OLE / WMF ──▶ MTEF 3/5 ──▶ MathML ──▶ OMML (<m:oMath>) ──▶ .docx
-//!             ole.rs       mtef::      omml::     (re-zipped by docx::)
-//!                          decode      encode
+//! docx:: pipelines preserve failures, stream ZIP entries, and remove orphaned parts.
+//! Existing OMML stays untouched when the target is native OMML.
 //! ```
 //!
 //! # Modules
@@ -71,10 +72,8 @@ pub use docx::{
     convert_bytes_to_omml_with, convert_bytes_to_omml_with_diagnostics, convert_bytes_with,
     convert_bytes_with_diagnostics, convert_to_omml, convert_to_omml_with,
     convert_to_omml_with_diagnostics, convert_with, convert_with_diagnostics, flat_opc_to_mathml,
-    mathml_to_flat_opc, upgrade_legacy_mathtype_bytes, upgrade_legacy_mathtype_bytes_with,
-    upgrade_legacy_mathtype_docx, upgrade_legacy_mathtype_docx_with, ConversionSummary, EmbedMode,
-    EquationDiagnostic, FlatOpcMode, Options, PreviewFormat, ToOmmlOptions, UpgradeOptions,
-    UpgradeTarget,
+    mathml_to_flat_opc, ConversionSummary, EmbedMode, EquationDiagnostic, FlatOpcMode, Options,
+    PreviewFormat, ToOmmlOptions,
 };
 pub use error::{Error, Result};
 pub use mathml::MathNode;
@@ -86,7 +85,7 @@ pub use mtef::{
 };
 pub use ole::{extract_mtef_from_emf, extract_mtef_from_ole, extract_mtef_from_wmf, make_ole};
 pub use omml::decode::omml_to_mathml;
-pub use omml::encode::{apply_math_font, mathml_to_omml, mathml_to_omml_xml};
+pub use omml::encode::{apply_math_font, apply_math_font_size, mathml_to_omml, mathml_to_omml_xml};
 pub use omml::{check_omml_unsupported, check_omml_unsupported_latex};
 pub use render::emf::{render_emf, render_emf_with_mtef};
 pub use render::svg::{render_svg, SvgPreview};

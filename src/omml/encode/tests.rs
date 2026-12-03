@@ -522,3 +522,60 @@ fn encode_munderover_with_arrow_base_emits_stretchy_group_chr_and_roundtrips() {
         .into_iter()
         .any(|n| n.tag == "munderover"));
 }
+
+#[test]
+fn math_font_size_rounds_orders_and_updates_without_duplicates() {
+    let math = MathNode::parse("<math><mfrac><mi>x</mi><mi>y</mi></mfrac></math>").unwrap();
+    for (font_pt, expected) in [
+        (12.0, "24"),
+        (13.5, "27"),
+        (12.26, "25"),
+        (1.0, "8"),
+        (99.0, "144"),
+    ] {
+        let mut omml = mathml_to_omml(&math).unwrap();
+        apply_math_font(&mut omml, "Cambria Math");
+        apply_math_font_size(&mut omml, 10.0);
+        apply_math_font_size(&mut omml, font_pt);
+        let once = crate::xml::to_string(&omml);
+        apply_math_font_size(&mut omml, font_pt);
+        assert_eq!(crate::xml::to_string(&omml), once);
+        let mut controls = 0;
+        for element in omml
+            .iter()
+            .into_iter()
+            .filter(|element| element.is(NS_M, "r") || element.is(NS_M, "ctrlPr"))
+        {
+            controls += usize::from(element.is(NS_M, "ctrlPr"));
+            let properties = element.find(NS_W, "rPr").unwrap();
+            assert_eq!(
+                properties
+                    .elements()
+                    .map(|child| child.local.as_str())
+                    .collect::<Vec<_>>(),
+                ["rFonts", "sz", "szCs"]
+            );
+            for local in ["sz", "szCs"] {
+                assert_eq!(
+                    properties
+                        .find(NS_W, local)
+                        .unwrap()
+                        .attr(Some(NS_W), "val"),
+                    Some(expected)
+                );
+            }
+        }
+        assert!(controls > 0);
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            apply_math_font_size(&mut omml, invalid);
+            assert_eq!(crate::xml::to_string(&omml), once);
+        }
+    }
+    let mut omml = mathml_to_omml(&math).unwrap();
+    apply_math_font_size(&mut omml, 12.0);
+    assert!(omml
+        .iter()
+        .into_iter()
+        .filter(|element| element.is(NS_M, "r") || element.is(NS_M, "ctrlPr"))
+        .all(|element| element.find(NS_W, "rPr").is_some()));
+}

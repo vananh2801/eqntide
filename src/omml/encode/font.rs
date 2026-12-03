@@ -1,4 +1,4 @@
-//! WordprocessingML font-property (`<w:rFonts>`) injection across OMML elements.
+//! WordprocessingML font and size properties across OMML runs and controls.
 
 use crate::omml::decode::NS_M;
 use crate::xml::{Element, Node};
@@ -85,6 +85,65 @@ pub fn apply_math_font(omml: &mut Element, font: &str) {
         }
     }
     walk(omml, font);
+}
+
+/// Apply a finite point size to all math runs and structural control properties.
+pub fn apply_math_font_size(omml: &mut Element, font_pt: f32) {
+    if !font_pt.is_finite() {
+        return;
+    }
+    let half_pt = (font_pt.clamp(4.0, 72.0) * 2.0).round() as u32;
+    walk_font_size(omml, &half_pt.to_string());
+}
+
+fn walk_font_size(element: &mut Element, half_pt: &str) {
+    if element.ns.as_deref() == Some(NS_M)
+        && CTRL_PR_PARENTS.contains(&element.local.as_str())
+        && !element.elements().any(|child| child.is(NS_M, "ctrlPr"))
+    {
+        element.push(m_el("ctrlPr"));
+    }
+    if element.is(NS_M, "r") || element.is(NS_M, "ctrlPr") {
+        let properties_index = element
+            .children
+            .iter()
+            .position(|node| matches!(node, Node::Element(child) if child.is(NS_W, "rPr")))
+            .unwrap_or_else(|| {
+                let index = element
+                    .children
+                    .iter()
+                    .position(|node| matches!(node, Node::Element(child) if child.is(NS_M, "t")))
+                    .unwrap_or(element.children.len());
+                element.children.insert(
+                    index,
+                    Node::Element(Element::new(Some(NS_W), Some("w"), "rPr")),
+                );
+                index
+            });
+        if let Node::Element(properties) = &mut element.children[properties_index] {
+            properties.children.retain(|node| {
+                !matches!(node,
+                Node::Element(child) if child.is(NS_W, "sz") || child.is(NS_W, "szCs"))
+            });
+            let index = properties
+                .children
+                .iter()
+                .rposition(|node| matches!(node, Node::Element(child) if child.is(NS_W, "rFonts")))
+                .map_or(properties.children.len(), |index| index + 1);
+            for (offset, local) in ["sz", "szCs"].into_iter().enumerate() {
+                let mut size = Element::new(Some(NS_W), Some("w"), local);
+                size.set_attr(Some(NS_W), Some("w"), "val", half_pt);
+                properties
+                    .children
+                    .insert(index + offset, Node::Element(size));
+            }
+        }
+    }
+    for child in &mut element.children {
+        if let Node::Element(child) = child {
+            walk_font_size(child, half_pt);
+        }
+    }
 }
 
 fn make_w_rfonts(font: &str) -> Element {

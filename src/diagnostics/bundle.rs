@@ -336,12 +336,8 @@ pub fn sanitize_operation_slug(raw: &str) -> String {
         "toggle_tex" | "toggle-tex" | "toggletex" => return "toggle-tex".to_owned(),
         "insert" => return "insert".to_owned(),
         "edit" => return "edit".to_owned(),
-        "convert-omml" | "convert_omml" | "omml" | "mathtype_to_omml" => {
-            return "convert-omml".to_owned()
-        }
-        "convert-mathtype" | "convert_mathtype" | "mathtype" | "omml_to_mathtype" => {
-            return "convert-mathtype".to_owned()
-        }
+        "convert-omml" | "omml" => return "convert-omml".to_owned(),
+        "convert-mathtype" | "mathtype" => return "convert-mathtype".to_owned(),
         _ => {}
     }
 
