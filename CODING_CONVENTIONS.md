@@ -36,9 +36,15 @@ eqntide/
 │   │   ├── session/             # mod (SessionManager, diagnostics hook, temp sweep), tests
 │   │   └── server/              # mod, auth, http, session_routes, convert_routes, addin_assets, tests
 │   ├── catalog/                 # mod.rs (catalog! tables & builders), tests.rs
-│   ├── cli/                     # conversion, dispatch, paths
+│   ├── cli/                     # conversion, dispatch, paths, tests
 │   ├── diagnostics/             # mod, bundle, config, recorder, redact, tests
-│   ├── docx/                    # consts, discovery, flat_opc/{mod, batch_extract, tests}, job, ole_xml, options, package, pipeline, to_omml/{mod, tests}, upgrade, perf_tests
+│   ├── docx/                    # mod, consts, discovery, font_size, ole_xml, options, package, test_support, perf_tests
+│   │   ├── flat_opc/            # mod.rs, batch_extract.rs, tests.rs
+│   │   ├── job.rs               # Conversion orchestration
+│   │   ├── job/                 # prepare.rs, sources.rs
+│   │   ├── pipeline.rs          # To Modern MathType entry points
+│   │   ├── pipeline/            # tests.rs, legacy_tests.rs, smart_tests.rs
+│   │   └── to_omml/             # mod.rs, tests.rs
 │   ├── mtef/
 │   │   ├── decode/              # mod, consts, stream, entry, parse, v5, v3, templates, characters, embellishment, tests
 │   │   ├── encode/              # mod, dispatch, fences, limits, records, structural, tokens, tests

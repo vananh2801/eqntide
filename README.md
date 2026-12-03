@@ -8,40 +8,36 @@ A standalone, high-performance **bidirectional math equation converter and edito
 
 ## Features
 
-- **Forward (`OMML → MathType`)**: Converts Word `<m:oMath>` equations into embedded MathType 5.0 OLE objects (`Equation.DSMT4`) with crisp vector EMF (or PNG) previews using bundled STIX Two Math fonts.
-- **Reverse (`MathType → OMML`)**: Extracts MTEF v3/v5 binary streams from OLE `.bin` containers or WMF/EMF previews and converts them into native Word `<m:oMath>` XML.
-- **Legacy Upgrade (`--upgrade`)**: Repairs and re-typesets legacy `Equation.3` / headerless MTEF equations into modern MathType 7 (`Equation.DSMT4` + EMF) or native OMML.
+- **To Modern MathType**: Converts mixed OMML, legacy `Equation.3` / `Equation.2` OLE and WMF/EMF equations, and existing MathType in one pass into modern `Equation.DSMT4` OLE objects with vector EMF (or PNG) previews using bundled STIX Two Math fonts. Existing MathType is re-typeset by default.
+- **To OMML**: Converts modern MathType and legacy OLE/WMF/EMF equations into native Word `<m:oMath>` in one pass, preserving existing OMML.
 - **Full Package & Batch Processing**: Converts `document.xml`, headers, footers, footnotes, and endnotes across single `.docx` files or entire folder trees recursively.
 - **Native Rust Desktop & Office Add-ins**: Visual structural equation editor (`egui` + `eframe`, no WebView) with live LaTeX sync, Word VBA template (`EqnTide.dotm`), PowerPoint global VBA add-in (`EqnTide.ppam`), and WPS Office JavaScript add-ins for Writer (`wps`) and Presentation (`wpp`) communicating via a local loopback bridge (`http://127.0.0.1:17890`).
 
 ## Architecture
 
 ```text
-                    +------------------------------------------+
-                    |           .docx (Word Document)          |
-                    +-----------+------------------+-----------+
-                                |                  ^
-        +-----------------------v------+    +------+-----------------------+
-        |   Forward: OMML -> MathType  |    |   Reverse: MathType -> OMML  |
-        +---------------+--------------+    +--------------+---------------+
-                        v                                  ^
-         [src/omml/decode.rs]               [src/docx/pipeline.rs]
-         Parse <m:oMath> -> MathNode        Replace <w:object> with <m:oMath>
-                        |                                  ^
-                        v                                  |
-         +--------------+--------------+    [src/omml/encode.rs]
-         |     MathNode (MathML AST)   +---> Encode MathNode -> <m:oMath> XML
-         +--+-----------------------+--+                   ^
-            |                       |                      |
-            v                       v                      |
-   [src/render/mod.rs]   [src/mtef/encode.rs]   [src/mtef/decode.rs]
-   Layout & Glyph Engine Encode MathNode ->     Decode MTEF v3/v5 -> MathNode
-   (EMF / PNG / SVG)     MTEF 5.0 + OLE .bin               ^
-            |                       |                      |
-            +-----------+-----------+       [src/ole.rs]   |
-                        v                   Extract MTEF from OLE .bin / WMF
-         [src/docx/ole_xml.rs]
-         Embed OLE .bin + Preview in .docx
+                  .docx: OMML + legacy OLE/WMF/EMF + MathType
+                                      |
+                      Discover equations in story parts
+                                      |
+                 +--------------------+--------------------+
+                 |                                         |
+      To Modern MathType                               To OMML
+      src/docx/pipeline.rs                    src/docx/to_omml/mod.rs
+                 |                                         |
+      OMML / OLE / metafile                     OLE / metafile MTEF
+                 |                              (preserve native OMML)
+                 v                                         v
+         MathNode (MathML AST)                    MathNode (MathML AST)
+                 |                                         |
+      MTEF encode + render previews                    OMML encode
+                 |                                         |
+      OLE + EMF/PNG via ole_xml.rs                      <m:oMath>
+                 |                                         |
+                 +--------------------+--------------------+
+                                      |
+                   Rewrite XML and relationships; remove
+                    unreferenced source parts; write .docx
 ```
 
 ---
@@ -121,7 +117,7 @@ Start `eqntide-desktop` or `eqntide-cli --server` before opening an add-in:
   - **Documents (Word & WPS Writer):** With **MathType** selected, Word and WPS insert an `Equation.DSMT4` OLE object paired with a vector EMF preview (both carry identical MTEF streams). With **OMML** selected, native Office math XML (`<m:oMath>`) is inserted.
   - **Slides (PowerPoint & WPS Presentation):** With **MathType** selected, equations are inserted as floating vector EMF pictures (`Shapes.AddPicture`, with automatic PNG fallback on WPS if needed) carrying embedded `AppsMFCC` MTEF plus `Tags` and `AlternativeText` metadata. PowerPoint and WPS Slides currently support MathType-compatible EMF/PNG picture output. Native OMML insertion and editing are disabled in these presentation hosts. The desktop OMML button is disabled during their sessions and shows the corresponding host limitation.
 - **Font Size & Canvas Zoom:** Footer **Font size** (`pt`) sets exported equation sizing independently from **Zoom** (`%`, canvas magnification only).
-- **Batch DOCX:** Converts folders safely using an output suffix by default; **Overwrite original documents** writes to a temporary sibling file before committing.
+- **Batch DOCX:** For both **To OMML** and **To Modern MathType**, Auto uses each equation’s document context (12 pt fallback); Fixed overrides the size independently of the Equation Editor. Choose **To OMML** or **To Modern MathType** to convert mixed equation formats in one pass. Converts folders safely using an output suffix by default; **Overwrite original documents** writes to a temporary sibling file before committing.
 - **About & Error Reports:** The **About** tab lets you check for updates on demand, choose/open/reset the local **Error Reports** folder (synced with the bridge and CLI via `settings.json`), and open a pre-filled **Report an Issue on GitHub** form.
 - **Graphics Backend Flags:** GPU-less VMs (`Basic Render Driver`, `llvmpipe`, `lavapipe`) automatically fall back to CPU 2D software rendering. Override via `--software` / `EQNTIDE_RENDERER=software`, `--wgpu` / `EQNTIDE_RENDERER=wgpu`, or `--vsync`.
 
@@ -130,15 +126,16 @@ Start `eqntide-desktop` or `eqntide-cli --server` before opening an add-in:
 ## CLI & Library Usage
 
 ```bash
-# Forward: OMML -> MathType (writes <input>_mathtype.docx or <dir>_mathtype/)
+# To Modern MathType: mixed equations -> MathType (writes <input>_mathtype.docx or <dir>_mathtype/)
 eqntide-cli input.docx
 eqntide-cli ./my_documents -o ./my_documents_mathtype
 
-# Reverse: MathType -> Word OMML
-eqntide-cli input.docx -r --math-font "Cambria Math"
+# To OMML: legacy and modern MathType -> Word OMML
+eqntide-cli input.docx --to omml --math-font "Cambria Math"
 
-# Upgrade legacy Equation.3 / MTEF equations to modern MathType or OMML
-eqntide-cli legacy.docx --upgrade --upgrade-target mathtype
+# Explicit MathType target (also the default); -r is shorthand for --to omml
+eqntide-cli mixed.docx --to mathtype
+eqntide-cli mixed.docx -r
 
 # Run the standalone HTTP bridge for Office/WPS add-ins
 eqntide-cli --server
@@ -148,12 +145,11 @@ eqntide-cli --server
 | --- | --- |
 | `<INPUT>` | Source `.docx` file or directory (scanned recursively). Required unless `--server` is set. |
 | `-o, --output <PATH>` | Output `.docx` file or directory path. |
-| `-r, --to-omml` | Convert embedded MathType OLE/WMF equations to native Word OMML (`<m:oMath>`). |
-| `-u, --upgrade` | Re-typeset legacy and existing MathType equations (conflicts with `--to-omml`). |
-| `--upgrade-target <FMT>` | Target for `--upgrade`: `mathtype` (default) or `omml`. |
-| `--math-font <FONT>` | Font applied to converted OMML runs (`<w:rFonts>`) in `--to-omml` mode. |
+| `--to <mathtype\|omml>` | Smart conversion target (default: `mathtype`). |
+| `-r, --to-omml` | Shorthand for `--to omml`. |
+| `--math-font <FONT>` | Font applied to converted OMML runs (`<w:rFonts>`) for the OMML target. |
 | `--preview <FORMAT>` | Preview image format for MathType mode: `emf` (vector, default) or `png` (raster). |
-| `--font-size <PT>` | Preview point size in MathType mode (`4`–`72`, default: `12`). |
+| `--font-size <auto|PT>` | Contextual Auto sizing (default), or a fixed equation size for both targets (`4`–`72` pt). |
 | `--omml-fallback` | Keep OMML visible via `mc:AlternateContent` with MathType stored in background. |
 | `-j, --jobs <N>` | Maximum parallel worker threads (default: all CPU cores). |
 | `--error-report-dir <DIR>` | Override directory where privacy-safe error report bundles are saved on conversion or bridge failure. |
@@ -168,20 +164,26 @@ Use the `v1.5.0` Git tag in your `Cargo.toml` dependencies:
 eqntide = { git = "https://github.com/vananh2801/eqntide.git", tag = "v1.5.0" }
 ```
 
+Both smart targets accept mixed documents. `Options::font_pt: None` / `ToOmmlOptions::font_pt: None` selects contextual Auto sizing; `Some(14.0)` forces 14 pt. `Options::retypeset_modern` defaults to `true`; set it to `false` with `convert_bytes_with` to preserve existing modern MathType equations.
+
 Then call the conversion API from Rust:
 
 ```rust
-use eqntide::{convert, convert_bytes, convert_to_omml_with, ToOmmlOptions};
+use eqntide::{
+    convert, convert_bytes_with, convert_bytes_to_omml_with, Options, ToOmmlOptions,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let fwd = convert("document.docx", "document_mathtype.docx")?;
-    println!("OMML -> MathType: {}/{}", fwd.converted, fwd.found);
+    let summary = convert("document.docx", "document_mathtype.docx")?;
+    println!("To Modern MathType: {}/{}", summary.converted, summary.found);
 
-    let opts = ToOmmlOptions { math_font: Some("Cambria Math".into()) };
-    convert_to_omml_with("document_mathtype.docx", "document_omml.docx", &opts)?;
-
+    let opts = ToOmmlOptions { math_font: Some("Cambria Math".into()), ..ToOmmlOptions::default() };
     let docx_bytes = std::fs::read("document.docx")?;
-    let (out_bytes, _) = convert_bytes(&docx_bytes)?;
+    let (omml_bytes, _) = convert_bytes_to_omml_with(&docx_bytes, &opts)?;
+    std::fs::write("document_omml.docx", omml_bytes)?;
+
+    let options = Options { font_pt: None, retypeset_modern: false, ..Options::default() };
+    let (out_bytes, _) = convert_bytes_with(&docx_bytes, &options)?;
     std::fs::write("in_memory_out.docx", out_bytes)?;
     Ok(())
 }

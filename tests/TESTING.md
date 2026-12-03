@@ -11,7 +11,7 @@ tests/
 ├── export_verification.rs     # Xuất file chuẩn (.mathml, .omml.xml, .ole, .emf, .png) & bộ ảnh nền trắng cho AI
 ├── fixtures/
 │   ├── bug_toggle_v1.xml      # Fixture XML Word dùng cho test Toggle LaTeX của WPS
-│   └── legacy_preview/        # Bộ .ole / .emf legacy (MTEF cũ) kiểm tra upgrade & repair
+│   └── legacy_preview/        # Bộ .ole / .emf legacy (MTEF cũ) kiểm tra smart conversion & repair
 ├── python/
 │   ├── test_icons.py               # Kiểm tra icon Ribbon (Word / PowerPoint / WPS Writer & Slides) đồng bộ từ Tabler SVG
 │   ├── test_native_integration.py  # Test đóng gói installer, WPS Writer+Slides config merge, Linux service/session
@@ -67,7 +67,7 @@ cargo test --test conversion_matrix --test cross_conversion
 Kiểm tra:
 1. **Format Matrix (`conversion_matrix.rs`)**: Round-trip đầy đủ qua `LaTeX ↔ MathML ↔ OMML ↔ MTEF v5 ↔ OLE (CFB) ↔ EMF (EMR_COMMENT) ↔ Flat OPC (ModernOmml & ModernMathtypeOleEmf) ↔ PNG/SVG` trên 15 nhóm công thức tiêu biểu của toàn bộ 20 palette.
 2. **Legacy Fixtures (`tests/fixtures/legacy_preview/`)**: Giải mã `angle`, `fraction`, `system` (`.ole` & `.emf`), kiểm tra repair headerless MTEF và chuyển sang OMML / MathML / LaTeX / PNG / SVG.
-3. **DOCX End-to-End**: Tạo `.docx` tổng hợp nhiều công thức, chạy `convert_bytes_with` (EMF, PNG, `EmbedMode::OmmlFallback`), `convert_bytes_to_omml_with` (kèm `math_font`), và `upgrade_legacy_mathtype_bytes_with` (`ModernOmml` và `ModernMathType`).
+3. **DOCX End-to-End**: Tạo `.docx` tổng hợp nhiều công thức, chạy `convert_bytes_with` (**To Modern MathType**, EMF, PNG, `EmbedMode::OmmlFallback`, và `retypeset_modern: true` / `false`) và `convert_bytes_to_omml_with` (**To OMML**, kèm `math_font`) trên tài liệu trộn OMML, legacy OLE và MathType hiện đại.
 4. **Bridge Service (`convert_snippet`)**: Mọi cặp `from` (`latex`, `mathml`, `omml`, `flat_opc`, `ole_base64`, `emf_base64`) → `to` (`flat_opc_omml`, `flat_opc_mathtype`, `omml`, `mathml`, `latex`, `emf_base64`, `png_base64`, `picture`, `pptx_omml`) và mã lỗi `422` cho cấu trúc không hỗ trợ.
 
 ---
