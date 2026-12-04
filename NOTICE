@@ -40,14 +40,14 @@ third-party open-source projects and standards:
      engineering and WMF `MTra` extraction.
 
 4. excel_press.py (Python)
-   Location: word-template/excel_press.py
+   Location: addins/shared/excel_press.py
    Author: Brandan [coldfusion]
    Copyright (c) 2015, Brandan [coldfusion]
    License: MIT License
    Description:
      VBA macro compression/decompression helper used at build time to generate
-     the Microsoft Word global template (`word-template/EqnTide.dotm`) and
-     Microsoft PowerPoint global add-in (`powerpoint-template/EqnTide.ppam`).
+     the Microsoft Word global template (`addins/word/EqnTide.dotm`) and
+     Microsoft PowerPoint global add-in (`addins/powerpoint/EqnTide.ppam`).
 
 5. STIX Fonts Project (STIX Two Text & STIX Two Math)
    Official Project: https://github.com/stipub/stixfonts

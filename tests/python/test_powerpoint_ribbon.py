@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts/assets"))
 
 try:
     import olefile
@@ -30,7 +30,7 @@ import render_icons  # noqa: E402
 class PowerPointRibbonTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.ppam_path = ROOT / "powerpoint-template/EqnTide.ppam"
+        cls.ppam_path = ROOT / "addins/powerpoint/EqnTide.ppam"
         with zipfile.ZipFile(cls.ppam_path) as package:
             cls.namelist = set(package.namelist())
             cls.parts = {name: package.read(name) for name in cls.namelist}
@@ -111,7 +111,7 @@ class PowerPointRibbonTests(unittest.TestCase):
         self.assertEqual(extracted[0][0], "EqnTideMacros.bas")
 
     def test_packaged_sources_match_repository_sources_without_duplication(self):
-        source = (ROOT / "powerpoint-template/EqnTide.bas").read_text(encoding="ascii")
+        source = (ROOT / "addins/powerpoint/EqnTide.bas").read_text(encoding="ascii")
         self.assertEqual(self.vba_module.replace("\r\n", "\n"), source)
         self.assertEqual(self.vba_module.count("Attribute VB_Name ="), 1)
         self.assertIn('Attribute VB_Name = "EqnTideMacros"', self.vba_module)

@@ -3,12 +3,14 @@ import io
 import math
 import os
 import shutil
+from pathlib import Path
 import struct
 import sys
 import uuid
 import zipfile
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "addins/shared"))
 
 UI_ONLY = "--ui-only" in sys.argv[1:]
 
@@ -22,7 +24,6 @@ if not UI_ONLY:
         import olefile  # noqa: F401
         import oletools  # noqa: F401
     except ImportError:
-        from pathlib import Path
         for site_dir in sorted(Path.home().glob(".local/lib/python*/site-packages"), reverse=True):
             if (site_dir / "ms_ovba").is_dir() and str(site_dir) not in sys.path:
                 sys.path.insert(0, str(site_dir))
@@ -314,13 +315,13 @@ def build_vba_ole2(streams: dict[str, bytes]) -> bytes:
     return bytes(out)
 
 
-DOTM_PATH = "word-template/EqnTide.dotm"
-BAS_PATH = "word-template/EqnTide.bas"
+DOTM_PATH = ROOT / "addins/word/EqnTide.dotm"
+BAS_PATH = ROOT / "addins/word/EqnTide.bas"
 RIBBON_IMAGES = (
-    ("iconInsertEq", "images/pencil-plus.png", "assets/icons/generated/office-ribbon/pencil-plus-32.png"),
-    ("iconEditEq", "images/edit.png", "assets/icons/generated/office-ribbon/edit-32.png"),
-    ("iconToggleLatex", "images/tex.png", "assets/icons/generated/office-ribbon/tex-32.png"),
-    ("iconBatchConv", "images/file-type-docx.png", "assets/icons/generated/office-ribbon/file-type-docx-32.png"),
+    ("iconInsertEq", "images/pencil-plus.png", ROOT / "assets/icons/generated/office-ribbon/pencil-plus-32.png"),
+    ("iconEditEq", "images/edit.png", ROOT / "assets/icons/generated/office-ribbon/edit-32.png"),
+    ("iconToggleLatex", "images/tex.png", ROOT / "assets/icons/generated/office-ribbon/tex-32.png"),
+    ("iconBatchConv", "images/file-type-docx.png", ROOT / "assets/icons/generated/office-ribbon/file-type-docx-32.png"),
 )
 
 if UI_ONLY:
@@ -513,7 +514,7 @@ with zipfile.ZipFile(DOTM_PATH, "w", zipfile.ZIP_DEFLATED) as z:
 
 if not UI_ONLY:
     # Verify full .dotm via oletools VBA_Parser
-    vp = VBA_Parser(DOTM_PATH)
+    vp = VBA_Parser(str(DOTM_PATH))
     extracted = [(name, len(code)) for (_, _, name, code) in vp.extract_macros()]
     vp.close()
     assert len(extracted) == 2, f"Expected 2 extracted VBA modules, got {extracted}"

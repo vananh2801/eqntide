@@ -9,7 +9,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts/assets"))
+sys.path.insert(0, str(ROOT / "scripts/packaging"))
 import export_brand_icons  # noqa: E402
 import generate_palette_icons  # noqa: E402
 import package_native  # noqa: E402
@@ -68,7 +69,7 @@ class RenderedIconsTests(unittest.TestCase):
             "btnToggleLatex": "images/tex.png",
             "btnBatchConverter": "images/file-type-docx.png",
         }
-        with zipfile.ZipFile(ROOT / "word-template/EqnTide.dotm") as z:
+        with zipfile.ZipFile(ROOT / "addins/word/EqnTide.dotm") as z:
             names = set(z.namelist())
             ui = ET.fromstring(z.read("customUI/customUI14.xml"))
             rels = ET.fromstring(z.read("customUI/_rels/customUI14.xml.rels"))
@@ -82,7 +83,7 @@ class RenderedIconsTests(unittest.TestCase):
                 self.assertIn(f"customUI/{target}", names)
 
     def test_wps_slides_addin_assets_match_generated_ribbon_icons(self):
-        assets = ROOT / "wps-slides-addin/assets"
+        assets = ROOT / "addins/wps-slides/assets"
         for name in render_icons.WPS_SLIDES_RIBBON_ICONS:
             with self.subTest(icon=name):
                 generated = render_icons.RIBBON_OUT_DIR / f"{name}-32.png"
@@ -109,7 +110,7 @@ class RenderedIconsTests(unittest.TestCase):
             "btnToggleLatex": "tex",
             "btnBatchConverter": "file-type-docx",
         }
-        with zipfile.ZipFile(ROOT / "powerpoint-template/EqnTide.ppam") as z:
+        with zipfile.ZipFile(ROOT / "addins/powerpoint/EqnTide.ppam") as z:
             names = set(z.namelist())
             ui = ET.fromstring(z.read("customUI/customUI14.xml"))
             rels = ET.fromstring(z.read("customUI/_rels/customUI14.xml.rels"))

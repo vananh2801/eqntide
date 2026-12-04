@@ -1,4 +1,4 @@
-"""Validate packaged VBA event classes with the dependencies in word-template/test-requirements.txt.
+"""Validate packaged VBA event classes with the dependencies in addins/shared/test-requirements.txt.
 
 Run: python -m unittest discover -s tests/python -p test_word_ribbon.py
 This verifies the DOTM's XML and VBA streams, not Word runtime behavior.
@@ -17,7 +17,7 @@ from oletools.olevba import decompress_stream
 class WordRibbon(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with zipfile.ZipFile(ROOT / 'word-template/EqnTide.dotm') as package:
+        with zipfile.ZipFile(ROOT / 'addins/word/EqnTide.dotm') as package:
             cls.ribbon = ET.fromstring(package.read('customUI/customUI14.xml'))
             binary = package.read('word/vbaProject.bin')
         with olefile.OleFileIO(BytesIO(binary)) as ole:
@@ -40,7 +40,7 @@ class WordRibbon(unittest.TestCase):
         self.assertIn(b'\x21\x00\x00\x00\x00\x00', macros_record)
 
     def test_packaged_sources_match_repository_sources_without_duplication(self):
-        source = (ROOT / 'word-template/EqnTide.bas').read_text()
+        source = (ROOT / 'addins/word/EqnTide.bas').read_text()
         self.assertEqual(self.modules['EqnTideMacros'].replace('\r\n', '\n'), source)
         self.assertEqual(self.modules['EqnTideMacros'].count('Attribute VB_Name ='), 1)
         self.assertIn('Attribute VB_Name = "ThisDocument"', self.modules['ThisDocument'])
@@ -79,7 +79,7 @@ class WordRibbon(unittest.TestCase):
         ns = {'r': 'http://schemas.microsoft.com/office/2009/07/customui'}
         button_ids = {b.attrib['id'] for b in self.ribbon.findall('.//r:button', ns)}
         self.assertEqual(button_ids, {'btnInsertEquation', 'btnEditEquation', 'btnToggleLatex', 'btnBatchConverter'})
-        with zipfile.ZipFile(ROOT / 'word-template/EqnTide.dotm') as package:
+        with zipfile.ZipFile(ROOT / 'addins/word/EqnTide.dotm') as package:
             vba_data = package.read('word/vbaData.xml').decode('utf-8')
         self.assertNotIn('UPGRADEMATHTYPEMACRO', vba_data)
 

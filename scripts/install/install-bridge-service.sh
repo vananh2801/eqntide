@@ -2,6 +2,9 @@
 # Install the EqnTide bridge for the current user's graphical login session.
 set -euo pipefail
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -f "${repo_dir}/../Cargo.toml" && -d "${repo_dir}/../addins" ]]; then
+  repo_dir="$(cd "${repo_dir}/.." && pwd)"
+fi
 if [[ "$(uname -s)" != "Linux" ]]; then echo 'This service installer requires Linux/systemd.' >&2; exit 1; fi
 cli_bin="${EQNTIDE_CLI_BIN:-${repo_dir}/eqntide-cli}"
 if [[ ! -x "$cli_bin" ]]; then cli_bin="${repo_dir}/target/release/eqntide-cli"; fi

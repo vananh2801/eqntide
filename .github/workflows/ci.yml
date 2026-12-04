@@ -14,10 +14,7 @@ on:
       - 'tests/**'
       - 'assets/**'
       - 'scripts/**'
-      - 'wps-addin/**'
-      - 'wps-slides-addin/**'
-      - 'word-template/**'
-      - 'powerpoint-template/**'
+      - 'addins/**'
       - '.github/workflows/**'
       - '.cargo/**'
       - 'docs/**'
@@ -25,7 +22,6 @@ on:
       - 'NOTICE'
       - 'LICENSE'
       - 'AGENTS.md'
-      - 'CODING_CONVENTIONS.md'
       - '.agents/skills/**'
   workflow_dispatch:
 
@@ -92,20 +88,20 @@ jobs:
         run: cargo doc --workspace --no-deps --locked
       - name: Python packaging checks
         run: |
-          python -m pip install -r word-template/test-requirements.txt
-          python -m py_compile scripts/package_native.py scripts/check_release.py scripts/configure_wps.py scripts/install-session-addins.py word-template/build_dotm.py powerpoint-template/build_ppam.py
+          python -m pip install -r addins/shared/test-requirements.txt
+          python -m py_compile scripts/packaging/package_native.py scripts/packaging/check_release.py scripts/install/configure_wps.py scripts/install/install-session-addins.py addins/word/build_dotm.py addins/powerpoint/build_ppam.py
           python -m unittest discover -s tests/python -p "test_*.py"
       - name: Add-in JavaScript syntax & WPS tests
         run: |
-          node --check wps-addin/main.js
-          node --check wps-slides-addin/main.js
+          node --check addins/wps-docs/main.js
+          node --check addins/wps-slides/main.js
           npm ci --prefix tests/wps
           npm test --prefix tests/wps
       - name: Windows installer script syntax
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          Get-ChildItem scripts -Filter '*.ps1' | ForEach-Object {
+          Get-ChildItem scripts/install -Filter '*.ps1' | ForEach-Object {
             $tokens = $null
             $parseErrors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$parseErrors)

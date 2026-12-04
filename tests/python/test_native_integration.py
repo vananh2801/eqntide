@@ -8,11 +8,12 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS_DIR = ROOT / "scripts"
+SCRIPTS_DIR = ROOT / "scripts/install"
+PACKAGING_DIR = ROOT / "scripts/packaging"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-spec = importlib.util.spec_from_file_location("package_native", SCRIPTS_DIR / "package_native.py")
+spec = importlib.util.spec_from_file_location("package_native", PACKAGING_DIR / "package_native.py")
 pack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack)
 
@@ -35,7 +36,7 @@ class NativeIntegration(unittest.TestCase):
             stage = self.stage(Path(tmp), True)
             self.assertIn("eqntide-desktop.exe", (stage / "register-uri.ps1").read_text())
             self.assertIn("EQNTIDE_DESKTOP_BIN=", (stage / "start-server.bat").read_text())
-            installer = (pack.ROOT / "scripts/installer.nsi").read_text()
+            installer = (pack.ROOT / "scripts/packaging/installer.nsi").read_text()
             self.assertIn(r'OutFile "${PACKAGE_DIR}\eqntide-${APP_VERSION}-windows-${APP_ARCH}-setup.exe"', installer)
             for path in re.findall(r'^\s*File(?: /r)? "\$\{PACKAGE_DIR\}\\windows-stage\\([^"]+)"', installer, re.M):
                 path = path.replace("\\", "/")
@@ -77,6 +78,10 @@ class NativeIntegration(unittest.TestCase):
             self.assertNotIn("CheckNetIsolation.exe", ps)
             bat_uninstall = (stage / "scripts/uninstall-addin.bat").read_text()
             self.assertIn(r"HKCU\Software\Classes\eqntide", bat_uninstall)
+            self.assertEqual(
+                (stage / "scripts/install-bridge-startup.bat").read_bytes(),
+                (SCRIPTS_DIR / "install-bridge-startup.bat").read_bytes(),
+            )
 
     def test_staged_fonts_exclude_pdfs_and_keep_licenses(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -308,6 +313,57 @@ class LinuxMigration(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'linux', 'Linux package/session setup')
 class SessionAddins(unittest.TestCase):
+    def test_source_checkout_session_setup_refresh_and_removal(self):
+        import os
+        from unittest.mock import patch
+
+        spec = importlib.util.spec_from_file_location('session_addins', SCRIPTS_DIR / 'install-session-addins.py')
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        self.assertEqual(helper.BASE, ROOT)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkout = NativeIntegration().stage(root, False)
+            (checkout / 'Cargo.toml').write_text('[workspace]\n')
+            (checkout / 'addins').mkdir()
+            for installed, source in [('wps-addin', 'wps-docs'), ('wps-slides-addin', 'wps-slides'),
+                                      ('word-template', 'word'), ('powerpoint-template', 'powerpoint')]:
+                (checkout / installed).rename(checkout / 'addins' / source)
+            (checkout / 'scripts').rename(checkout / 'setup-scripts')
+            (checkout / 'scripts').mkdir()
+            (checkout / 'setup-scripts').rename(checkout / 'scripts/install')
+            home = root / 'home'
+            home.mkdir()
+            tools = root / 'tools'
+            tools.mkdir()
+            systemctl = tools / 'systemctl'
+            systemctl.write_text('#!/bin/sh\nexit 0\n')
+            systemctl.chmod(0o755)
+            state = home / '.local/state'
+            env = dict(HOME=str(home), XDG_STATE_HOME=str(state), XDG_DATA_HOME=str(home / '.local/share'),
+                       PATH=str(tools) + ':' + os.environ['PATH'])
+            with patch.dict(os.environ, env), patch.object(helper.os, 'getuid', return_value=1001):
+                helper.configure_session(checkout)
+                unit = home / '.config/systemd/user/eqntide.service'
+                self.assertIn(f'ExecStart="{checkout}/eqntide-cli" --server', unit.read_text())
+                marker = state / 'eqntide/addins.sha256'
+                for host, installed in [('wps-docs', 'EqnTide'), ('wps-slides', 'EqnTideSlides')]:
+                    old_digest = marker.read_text()
+                    (checkout / 'addins' / host / 'main.js').write_text(f'// updated {host}')
+                    helper.install_for_session(checkout)
+                    self.assertNotEqual(marker.read_text(), old_digest)
+                    for profile in ('wps', 'wps_intl'):
+                        target = home / '.local/share/Kingsoft' / profile / 'jsaddons' / installed / 'main.js'
+                        self.assertEqual(target.read_text(), f'// updated {host}')
+                with patch.object(helper.subprocess, 'run') as run:
+                    helper.install_for_session(checkout)
+                    run.assert_not_called()
+                helper.remove_session(checkout)
+                self.assertFalse(unit.exists())
+                self.assertFalse(marker.exists())
+                self.assertFalse((home / '.local/share/Kingsoft/wps/jsaddons/EqnTide').exists())
+                self.assertFalse((home / '.local/share/Kingsoft/wps/jsaddons/EqnTideSlides').exists())
+
     def test_session_install_retries_and_updates_only_when_needed(self):
         from unittest.mock import patch
         spec = importlib.util.spec_from_file_location('session_addins', SCRIPTS_DIR / 'install-session-addins.py')

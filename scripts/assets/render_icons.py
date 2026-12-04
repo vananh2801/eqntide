@@ -2,8 +2,8 @@
 """Pre-rasterize selected Tabler SVG icons into committed PNG assets.
 
 Usage:
-  python3 scripts/render_icons.py          # Regenerate PNGs + manifest.json
-  python3 scripts/render_icons.py --check  # Verify SVGs, PNGs, dimensions, and hashes
+  python3 scripts/assets/render_icons.py          # Regenerate PNGs + manifest.json
+  python3 scripts/assets/render_icons.py --check  # Verify SVGs, PNGs, dimensions, and hashes
 
 Supported SVG renderers (checked in order when regenerating):
   resvg, rsvg-convert, cairosvg (Python), inkscape, magick
@@ -21,12 +21,12 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 SVG_DIR = ROOT / "assets/icons/sources/tabler"
 DESKTOP_OUT_DIR = ROOT / "assets/icons/generated/desktop"
 RIBBON_OUT_DIR = ROOT / "assets/icons/generated/office-ribbon"
-WPS_RIBBON_OUT_DIR = ROOT / "wps-addin/assets/icons"
-WPS_SLIDES_RIBBON_OUT_DIR = ROOT / "wps-slides-addin/assets/icons"
+WPS_RIBBON_OUT_DIR = ROOT / "addins/wps-docs/assets/icons"
+WPS_SLIDES_RIBBON_OUT_DIR = ROOT / "addins/wps-slides/assets/icons"
 MANIFEST_PATH = DESKTOP_OUT_DIR / "manifest.json"
 
 DESKTOP_SIZE = 48
@@ -272,10 +272,10 @@ def check_all() -> int:
         if entry.get("size") != size or entry.get("color") != color:
             errors.append(f"{group}/{name}: manifest metadata mismatch ({entry})")
         if entry.get("svg_sha256") != sha256_svg(svg_path):
-            errors.append(f"{group}/{name}: SVG changed since last render; re-run scripts/render_icons.py")
+            errors.append(f"{group}/{name}: SVG changed since last render; re-run scripts/assets/render_icons.py")
         expected_png_sha = sha256_file(out_path)
         if entry.get("png_sha256") != expected_png_sha:
-            errors.append(f"{group}/{name}: PNG checksum mismatch; re-run scripts/render_icons.py")
+            errors.append(f"{group}/{name}: PNG checksum mismatch; re-run scripts/assets/render_icons.py")
         if group == "ribbon":
             mirror_path = WPS_RIBBON_OUT_DIR / out_path.name
             expected_mirror_rel = mirror_path.relative_to(ROOT).as_posix()
@@ -287,7 +287,7 @@ def check_all() -> int:
             if not mirror_path.is_file():
                 errors.append(f"Missing WPS ribbon mirror PNG: {mirror_path}")
             elif sha256_file(mirror_path) != expected_png_sha:
-                errors.append(f"{group}/{name}: WPS ribbon mirror checksum mismatch ({mirror_path}); re-run scripts/render_icons.py")
+                errors.append(f"{group}/{name}: WPS ribbon mirror checksum mismatch ({mirror_path}); re-run scripts/assets/render_icons.py")
             if name in WPS_SLIDES_RIBBON_ICONS:
                 slides_path = WPS_SLIDES_RIBBON_OUT_DIR / out_path.name
                 expected_slides_rel = slides_path.relative_to(ROOT).as_posix()
@@ -301,7 +301,7 @@ def check_all() -> int:
                 elif sha256_file(slides_path) != expected_png_sha:
                     errors.append(
                         f"{group}/{name}: WPS Slides ribbon mirror checksum mismatch ({slides_path}); "
-                        "re-run scripts/render_icons.py"
+                        "re-run scripts/assets/render_icons.py"
                     )
 
     if errors:

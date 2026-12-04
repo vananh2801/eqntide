@@ -6,7 +6,7 @@ This document defines the architectural boundaries, module layout, declaration o
 
 ## 1. Core Principles
 
-1. **Memory Safety**: Preserve `#![forbid(unsafe_code)]` at the root of all three crates ([`src/lib.rs`](src/lib.rs), [`crates/eqntide-editor/src/lib.rs`](crates/eqntide-editor/src/lib.rs), and [`desktop/src/main.rs`](desktop/src/main.rs)). Never introduce `unsafe` blocks.
+1. **Memory Safety**: Preserve `#![forbid(unsafe_code)]` at the root of all three crates ([`src/lib.rs`](../src/lib.rs), [`crates/eqntide-editor/src/lib.rs`](../crates/eqntide-editor/src/lib.rs), and [`desktop/src/main.rs`](../desktop/src/main.rs)). Never introduce `unsafe` blocks.
 2. **Minimal Visibility**: Keep crate-root `pub` APIs intentionally narrow. Share internal helpers and fields only via `pub(super)` or `pub(crate)`.
 3. **Single Responsibility per File**: Prevent multi-thousand-line monoliths from returning. When a file grows past ~600–800 lines or accumulates unrelated responsibilities, split it into cohesive submodules.
 4. **Standard Rust Module Layout**: Use standard `mod.rs` / directory modules. **Never** use `#[path = "..."]` attributes to stitch unrelated files together.
@@ -94,7 +94,7 @@ eqntide/
     └── {batch,commands,instance,palette,runtime,settings,shortcuts,software_painter,theme,update,version,wgpu_runner}.rs
 ```
 
-OMML decoding separates structural traversal in `src/omml/decode.rs` from text-run handling in its private `decode/runs.rs` submodule. The text-classification helpers remain publicly re-exported through `decode.rs` and `omml/mod.rs`. Focused regression suites live under the corresponding `tests.rs` and `tests/` modules; see [tests/TESTING.md](tests/TESTING.md) for their locations and test commands.
+OMML decoding separates structural traversal in `src/omml/decode.rs` from text-run handling in its private `decode/runs.rs` submodule. The text-classification helpers remain publicly re-exported through `decode.rs` and `omml/mod.rs`. Focused regression suites live under the corresponding `tests.rs` and `tests/` modules; see [TESTING.md](TESTING.md) for their locations and test commands.
 
 ### Preserving `desktop/src/app/` Structure
 
@@ -137,11 +137,11 @@ All functions and methods use `snake_case` and follow consistent semantic prefix
 1. **Boolean Predicates (`is_*`, `has_*`, `can_*`, `should_*`)**:
    - Always prefix boolean queries instead of bare nouns/adjectives.
    - Workspace examples:
-     - [`Node::is_token`](crates/eqntide-editor/src/node.rs), [`Node::is_row`](crates/eqntide-editor/src/node.rs), [`Node::is_opaque`](crates/eqntide-editor/src/node.rs) *(never `token()`, `row()`, `opaque()`)*
+     - [`Node::is_token`](../crates/eqntide-editor/src/node.rs), [`Node::is_row`](../crates/eqntide-editor/src/node.rs), [`Node::is_opaque`](../crates/eqntide-editor/src/node.rs) *(never `token()`, `row()`, `opaque()`)*
      - `is_dirty()`, `can_save()`, `has_selection()`, `should_blink()`, `is_software_adapter_name()`
 2. **Type Conversions (`as_*`, `to_*`, `into_*`, `from_*`)**:
    - `as_*`: Cheap reference/view cast (`O(1)`, no allocation), e.g., `as_str`.
-   - `to_*`: Allocates or reconstructs a new value without consuming `self`, e.g., [`Node::to_math_node`](crates/eqntide-editor/src/node.rs), `to_xml`, `to_latex`, `to_egui`.
+   - `to_*`: Allocates or reconstructs a new value without consuming `self`, e.g., [`Node::to_math_node`](../crates/eqntide-editor/src/node.rs), `to_xml`, `to_latex`, `to_egui`.
    - `into_*` / `from_*`: Consumes `self` or constructs from an input, e.g., `from_parts`, `from_conversion`, `into_raw`.
 3. **UI, Rendering, and Event Handlers (`desktop` and `render`) — Verb-First**:
    - `draw_*`: Render `egui` UI chrome/panels/widgets (`draw_ui`, `draw_shell`, `draw_sidebar`, `draw_footer`, `draw_status_bar`, `draw_editor`, `draw_canvas`, `draw_batch_tab`, `draw_settings_tab`, `draw_dialogs`).
@@ -192,7 +192,7 @@ All functions and methods use `snake_case` and follow consistent semantic prefix
 
 - **Atomic File Writes**: When writing `.docx` outputs, `settings.json`, managed background images, or error report bundles (`<bundle>.md` and `payloads/*`), stage into a `tempfile` inside the **same parent directory**, flush/`sync_all()` where required, and commit via `persist` or `persist_noclobber`. Never mutate destination or source files partially on failure or cancellation.
 - **Cooperative Cancellation**: Background batch and conversion jobs accept `Option<&AtomicBool>` / `&Arc<AtomicBool>` (`*_with_cancel`) and check the flag before and between expensive steps.
-- **UI Thread Communication**: Background threads in `desktop/` report back solely via [`EventSender<Event>`](desktop/src/main.rs), which requests an `egui` repaint without sharing mutable UI locks.
+- **UI Thread Communication**: Background threads in `desktop/` report back solely via [`EventSender<Event>`](../desktop/src/main.rs), which requests an `egui` repaint without sharing mutable UI locks.
 - **Isolated Tests**: Filesystem tests must use `tempfile::tempdir()` and leave zero artifacts outside temporary directories.
 
 ---

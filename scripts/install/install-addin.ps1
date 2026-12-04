@@ -10,16 +10,26 @@ param(
 $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-if (Test-Path (Join-Path $ScriptDir "word-template")) {
-    $BaseDir = $ScriptDir
-} elseif (Test-Path (Join-Path (Split-Path -Parent $ScriptDir) "word-template")) {
-    $BaseDir = Split-Path -Parent $ScriptDir
+$SourceRoot = Split-Path -Parent (Split-Path -Parent $ScriptDir)
+if ((Test-Path (Join-Path $SourceRoot 'Cargo.toml')) -and (Test-Path (Join-Path $SourceRoot 'addins'))) {
+    $BaseDir = $SourceRoot
+    $WpsAddinDir = Join-Path $BaseDir 'addins\wps-docs'
+    $WpsSlidesAddinDir = Join-Path $BaseDir 'addins\wps-slides'
+    $WordSource = Join-Path $BaseDir 'addins\word\EqnTide.dotm'
+    $PowerPointSource = Join-Path $BaseDir 'addins\powerpoint\EqnTide.ppam'
 } else {
-    $BaseDir = $ScriptDir
+    if (Test-Path (Join-Path $ScriptDir 'word-template')) {
+        $BaseDir = $ScriptDir
+    } elseif (Test-Path (Join-Path (Split-Path -Parent $ScriptDir) 'word-template')) {
+        $BaseDir = Split-Path -Parent $ScriptDir
+    } else {
+        $BaseDir = $ScriptDir
+    }
+    $WpsAddinDir = Join-Path $BaseDir 'wps-addin'
+    $WpsSlidesAddinDir = Join-Path $BaseDir 'wps-slides-addin'
+    $WordSource = Join-Path $BaseDir 'word-template\EqnTide.dotm'
+    $PowerPointSource = Join-Path $BaseDir 'powerpoint-template\EqnTide.ppam'
 }
-
-$WpsAddinDir = Join-Path $BaseDir "wps-addin"
-$WpsSlidesAddinDir = Join-Path $BaseDir "wps-slides-addin"
 
 function Remove-AuthAddinSection {
     param(
@@ -190,7 +200,7 @@ if ($Uninstall) {
     }
 } else {
     New-Item -ItemType Directory $WordStartup -Force | Out-Null
-    Copy-Item (Join-Path $BaseDir 'word-template\EqnTide.dotm') $Template -Force -ErrorAction Stop
+    Copy-Item $WordSource $Template -Force -ErrorAction Stop
 }
 
 # 3. PowerPoint global add-in (.ppam) + AutoLoad registry entry
@@ -209,7 +219,7 @@ if ($Uninstall) {
     }
 } else {
     New-Item -ItemType Directory $PptAddinsDir -Force | Out-Null
-    Copy-Item (Join-Path $BaseDir 'powerpoint-template\EqnTide.ppam') $PptTemplate -Force -ErrorAction Stop
+    Copy-Item $PowerPointSource $PptTemplate -Force -ErrorAction Stop
     foreach ($Ver in $PptOfficeVersions) {
         if ($Ver -eq '16.0' -or (Test-Path "HKCU:\Software\Microsoft\Office\$Ver\PowerPoint")) {
             $PptRegPath = "HKCU:\Software\Microsoft\Office\$Ver\PowerPoint\AddIns\EqnTide"

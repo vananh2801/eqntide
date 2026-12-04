@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('filetime_compat', ROOT / 'word-template/filetime_compat.py')
+spec = importlib.util.spec_from_file_location('filetime_compat', ROOT / 'addins/shared/filetime_compat.py')
 compat = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(compat)
 

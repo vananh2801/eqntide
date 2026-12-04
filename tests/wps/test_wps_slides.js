@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
 
-const ADDIN = path.join(__dirname, '../../wps-slides-addin');
+const ADDIN = path.join(__dirname, '../../addins/wps-slides');
 const MATHTYPE_READY = {
   status: 'ready', session_id: 's1', target_mode: 'mathtype', mathml: '<math><mi>x</mi></math>', latex: 'x',
   emf_path: '/tmp/eqntide_snippet_a.emf', png_path: '/tmp/eqntide_snippet_a.png',
