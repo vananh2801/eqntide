@@ -1,5 +1,7 @@
 use super::*;
 
+mod omml;
+
 #[test]
 fn latex_text_preserves_plain_text_and_decodes_escapes() {
     for (latex, expected) in [

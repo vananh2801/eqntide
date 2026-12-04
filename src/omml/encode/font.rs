@@ -29,6 +29,32 @@ const CTRL_PR_PARENTS: &[&str] = &[
     "phantPr",
 ];
 
+const FONT_SIZE_PRECEDING_PROPERTIES: &[&str] = &[
+    "rStyle",
+    "rFonts",
+    "b",
+    "bCs",
+    "i",
+    "iCs",
+    "caps",
+    "smallCaps",
+    "strike",
+    "dstrike",
+    "outline",
+    "shadow",
+    "emboss",
+    "imprint",
+    "noProof",
+    "snapToGrid",
+    "vanish",
+    "webHidden",
+    "color",
+    "spacing",
+    "w",
+    "kern",
+    "position",
+];
+
 /// Inject `<w:rPr><w:rFonts w:ascii="font" w:hAnsi="font" w:cs="font"/></w:rPr>`
 /// into every `<m:r>` element and `<m:ctrlPr><w:rPr><w:rFonts .../></w:rPr></m:ctrlPr>`
 /// into every structural `*Pr` element inside `omml`.
@@ -45,7 +71,10 @@ pub fn apply_math_font(omml: &mut Element, font: &str) {
                 .next()
             {
                 if !w_rpr.elements().any(|child| child.is(NS_W, "rFonts")) {
-                    w_rpr.push(make_w_rfonts(font));
+                    let index = property_insert_index(w_rpr, &["rStyle"]);
+                    w_rpr
+                        .children
+                        .insert(index, Node::Element(make_w_rfonts(font)));
                 }
             } else {
                 let insert_pos = element
@@ -125,11 +154,7 @@ fn walk_font_size(element: &mut Element, half_pt: &str) {
                 !matches!(node,
                 Node::Element(child) if child.is(NS_W, "sz") || child.is(NS_W, "szCs"))
             });
-            let index = properties
-                .children
-                .iter()
-                .rposition(|node| matches!(node, Node::Element(child) if child.is(NS_W, "rFonts")))
-                .map_or(properties.children.len(), |index| index + 1);
+            let index = property_insert_index(properties, FONT_SIZE_PRECEDING_PROPERTIES);
             for (offset, local) in ["sz", "szCs"].into_iter().enumerate() {
                 let mut size = Element::new(Some(NS_W), Some("w"), local);
                 size.set_attr(Some(NS_W), Some("w"), "val", half_pt);
@@ -144,6 +169,17 @@ fn walk_font_size(element: &mut Element, half_pt: &str) {
             walk_font_size(child, half_pt);
         }
     }
+}
+
+fn property_insert_index(properties: &Element, preceding: &[&str]) -> usize {
+    properties
+        .children
+        .iter()
+        .rposition(|node| {
+            matches!(node, Node::Element(child) if child.ns.as_deref() == Some(NS_W)
+            && preceding.contains(&child.local.as_str()))
+        })
+        .map_or(0, |index| index + 1)
 }
 
 fn make_w_rfonts(font: &str) -> Element {

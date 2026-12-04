@@ -1,6 +1,8 @@
-use super::font::NS_W;
 use super::*;
 use crate::omml::decode::omml_to_mathml;
+
+mod structural;
+mod text_style;
 
 #[test]
 fn math_text_runs_have_normal_text_properties() {

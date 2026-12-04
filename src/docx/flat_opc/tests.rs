@@ -3,6 +3,8 @@
 use super::*;
 use crate::mathml::MathNode;
 
+mod omml;
+
 #[test]
 fn test_base64_roundtrip() {
     let cases: &[&[u8]] = &[

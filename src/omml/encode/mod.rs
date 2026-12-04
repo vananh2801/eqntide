@@ -36,9 +36,12 @@ mod scripts;
 pub use font::{apply_math_font, apply_math_font_size};
 
 use fences::{build_delimiter, classify_fence_char, is_stretchy_fence_mo, FenceKind};
+use font::NS_W;
 use normalization::{collect_text, normalize_mathml};
 
 const MAX_DEPTH: usize = 256;
+const MAX_MATRIX_ROWS: usize = 256;
+const MAX_MATRIX_COLUMNS: usize = 64;
 
 /// Known multi-letter mathematical function names that MathType stores as
 /// individual `<mi>` character records.
@@ -269,6 +272,24 @@ impl MathmlEncoder {
         if !run_pr.is_empty() {
             run.push(run_pr);
         }
+        if node.tag == "mtext"
+            && matches!(variant, Some("normal" | "bold" | "italic" | "bold-italic"))
+        {
+            let bold = matches!(variant, Some("bold" | "bold-italic"));
+            let italic = matches!(variant, Some("italic" | "bold-italic"));
+            let mut text_properties = Element::new(Some(NS_W), Some("w"), "rPr");
+            for (local, enabled) in [("b", bold), ("bCs", bold), ("i", italic), ("iCs", italic)] {
+                let mut property = Element::new(Some(NS_W), Some("w"), local);
+                property.set_attr(
+                    Some(NS_W),
+                    Some("w"),
+                    "val",
+                    if enabled { "1" } else { "0" },
+                );
+                text_properties.push(property);
+            }
+            run.push(text_properties);
+        }
 
         let mut text_el = m_el("t");
         if node.tag == "mtext"
@@ -344,7 +365,12 @@ impl MathmlEncoder {
     }
 
     fn encode_mtable(&mut self, node: &MathNode) -> Result<Element> {
-        let mut matrix = m_el("m");
+        let row_count = node.children.iter().filter(|row| row.tag == "mtr").count();
+        if row_count > MAX_MATRIX_ROWS {
+            return Err(Error::Xml(format!(
+                "OMML matrix has {row_count} rows; maximum is {MAX_MATRIX_ROWS}"
+            )));
+        }
         let max_cols = node
             .children
             .iter()
@@ -353,6 +379,12 @@ impl MathmlEncoder {
             .max()
             .unwrap_or(0)
             .max(1);
+        if max_cols > MAX_MATRIX_COLUMNS {
+            return Err(Error::Xml(format!(
+                "OMML matrix has {max_cols} columns; maximum is {MAX_MATRIX_COLUMNS}"
+            )));
+        }
+        let mut matrix = m_el("m");
 
         if let Some(alignment) = node.attr("columnalign") {
             let mut cols_spec = m_el("mcs");

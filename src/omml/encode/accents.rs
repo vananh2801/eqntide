@@ -16,7 +16,7 @@ impl MathmlEncoder {
             return self.build_nary(chr, lim_loc, sub_opt, sup_opt, Vec::new());
         }
         let Some(base) = node.children.first() else {
-            return Ok(m_el("limUpp"));
+            return Ok(m_el_children("limUpp", vec![m_el("e"), m_el("lim")]));
         };
         let Some(over) = node.children.get(1) else {
             let mut el = m_el("limUpp");
@@ -87,7 +87,7 @@ impl MathmlEncoder {
             return self.build_nary(chr, lim_loc, sub_opt, sup_opt, Vec::new());
         }
         let Some(base) = node.children.first() else {
-            return Ok(m_el("limLow"));
+            return Ok(m_el_children("limLow", vec![m_el("e"), m_el("lim")]));
         };
         let Some(under) = node.children.get(1) else {
             let mut el = m_el("limLow");
