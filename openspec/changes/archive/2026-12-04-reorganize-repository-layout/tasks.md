@@ -35,5 +35,7 @@ This change uses `skip_specs: true`: preserve existing functional requirements a
 
 ## Validation notes
 
-- Windows PowerShell parsing and Office/WPS runtime checks require Windows CI or a Windows host; PowerShell is unavailable on this Linux machine. The existing Windows CI parser now scans `scripts/install/`.
+- [CI run 47270967162](https://github.com/vananh2801/eqntide/actions/runs/47270967162) passed Windows/Linux workspace checks, dependency policy, Python/WPS regressions, native batch smoke tests, PowerShell parsing, and native package builds for commit `5164d72`.
+- Installer and uninstaller icons resolve from the staged package; NSIS compilation passed locally with isolated staging inputs and on Windows CI after correcting the relocated installer path.
+- Manual smoke tests on Windows and Fedora Linux were confirmed successful. The Linux test installed the CI RPM, launched the desktop application, and verified the bridge health endpoint.
 - Remaining legacy directory names in setup, staging tests, README package instructions, and bridge URLs describe the retained installed layout. Main specs and archived changes are intentionally unchanged.
