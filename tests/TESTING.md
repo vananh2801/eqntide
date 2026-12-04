@@ -1,49 +1,61 @@
 # EqnTide Testing & AI Visual Inspection Guide
 
-Toàn bộ bài test của repository được tập trung về thư mục `tests/`:
+Rust integration tests, Python packaging tests, and WPS JavaScript tests are grouped in the `tests/` directory:
 
 ```text
 tests/
-├── TESTING.md                 # Tài liệu quy trình test & kiểm tra ảnh trực quan cho AI
-├── run_all.sh                 # Script chạy toàn bộ test (hỗ trợ --quick, --visual)
-├── conversion_matrix.rs       # Ma trận chuyển đổi MathML ↔ OMML ↔ MTEF ↔ OLE ↔ EMF ↔ Flat OPC ↔ LaTeX ↔ PNG/SVG + DOCX + HTTP service
-├── cross_conversion.rs        # Regression chuyển đổi chéo OMML ↔ MTEF cho các cấu trúc phức tạp
-├── export_verification.rs     # Xuất file chuẩn (.mathml, .omml.xml, .ole, .emf, .png) & bộ ảnh nền trắng cho AI
+├── TESTING.md                      # Test workflow and AI visual inspection guide
+├── run_all.sh                      # Full test runner (supports --quick and --visual)
+├── conversion_matrix.rs            # MathML ↔ OMML ↔ MTEF ↔ OLE ↔ EMF ↔ Flat OPC ↔ LaTeX ↔ PNG/SVG conversion matrix, DOCX, and HTTP service tests
+├── cross_conversion.rs             # OMML ↔ MTEF cross-conversion regressions for complex structures
+├── export_verification.rs          # Reference exports (.mathml, .omml.xml, .ole, .emf, .png) and white-background images for AI inspection
 ├── fixtures/
-│   ├── bug_toggle_v1.xml      # Fixture XML Word dùng cho test Toggle LaTeX của WPS
-│   └── legacy_preview/        # Bộ .ole / .emf legacy (MTEF cũ) kiểm tra smart conversion & repair
+│   ├── bug_toggle_v1.xml           # Word XML fixture for WPS Toggle LaTeX tests
+│   └── legacy_preview/             # Legacy .ole / .emf fixtures (older MTEF) for smart conversion and repair
 ├── python/
-│   ├── test_icons.py               # Kiểm tra icon Ribbon (Word / PowerPoint / WPS Writer & Slides) đồng bộ từ Tabler SVG
-│   ├── test_native_integration.py  # Test đóng gói installer, WPS Writer+Slides config merge, Linux service/session
-│   ├── test_powerpoint_ribbon.py   # Test nội dung EqnTide.ppam (PresentationML, VBA stream, Win32 PtrSafe, Ribbon)
-│   ├── test_release_validation.py  # Test tag/version và đủ bộ asset trước khi publish
-│   ├── test_vba_filetime.py        # Test helper FILETIME cho build_dotm.py / build_ppam.py
-│   └── test_word_ribbon.py         # Test nội dung EqnTide.dotm (VBA stream, class module, Flat OPC cleanup)
+│   ├── test_icons.py               # Ribbon icons for Word, PowerPoint, WPS Writer, and WPS Slides generated from Tabler SVG
+│   ├── test_native_integration.py  # Installer packaging, WPS Writer/Slides configuration merging, and Linux service/session tests
+│   ├── test_powerpoint_ribbon.py   # EqnTide.ppam contents: PresentationML, VBA streams, Win32 PtrSafe, and Ribbon
+│   ├── test_release_validation.py  # Tag/version and complete release asset validation before publishing
+│   ├── test_vba_filetime.py        # FILETIME helper tests for build_dotm.py / build_ppam.py
+│   └── test_word_ribbon.py         # EqnTide.dotm contents: VBA streams, class modules, and Flat OPC cleanup
 └── wps/
     ├── package.json
-    ├── test_caret_formatting.js      # Test giữ định dạng font/kích thước tiếp nối quanh công thức
-    ├── test_wps_insertion.js       # Test Insert / Edit / Toggle LaTeX / Taskpane Upgrade (không xuống dòng thừa)
-    ├── test_wps_ribbon.js          # Test tự động bật tab Ribbon EqnTide khi chọn công thức
-    └── test_wps_slides.js          # Test WPS Presentation (wpp) Insert / Edit / Toggle LaTeX (EMF/PNG, chặn OMML và giữ nguyên slide/clipboard)
+    ├── test_caret_formatting.js    # Font and size continuation around inserted equations
+    ├── test_wps_insertion.js       # Insert / Edit / Toggle LaTeX / Taskpane Upgrade without extra line breaks
+    ├── test_wps_ribbon.js          # Automatic activation of the EqnTide Ribbon tab when an equation is selected
+    └── test_wps_slides.js          # WPS Presentation (wpp) Insert / Edit / Toggle LaTeX: EMF/PNG, OMML rejection, and slide/clipboard preservation
 ```
 
-*(Lưu ý: các unit test nội bộ `#[cfg(test)]` test hàm/struct private vẫn nằm trực tiếp trong `src/`, `crates/`, `desktop/` và được chạy tự động bởi `cargo test --workspace`.)*
+Internal `#[cfg(test)]` unit tests for private functions and structs remain alongside their modules in `src/`, `crates/`, and `desktop/`. They run automatically with `cargo test --workspace`.
+
+OMML and DOCX packaging regression suites live alongside their corresponding modules:
+
+| Area | Location | Coverage |
+| --- | --- | --- |
+| OMML decoder | [`src/omml/decode/tests.rs`](../src/omml/decode/tests.rs), [`decode/tests/text_style.rs`](../src/omml/decode/tests/text_style.rs) | OMML structures, token classification, and normal-text styles and whitespace. |
+| OMML encoder | [`src/omml/encode/tests.rs`](../src/omml/encode/tests.rs), [`encode/tests/structural.rs`](../src/omml/encode/tests/structural.rs), [`encode/tests/text_style.rs`](../src/omml/encode/tests/text_style.rs) | Empty limit arguments, matrix dimensions and bounds, text styles, and font/size application. |
+| Flat OPC | [`src/docx/flat_opc/tests.rs`](../src/docx/flat_opc/tests.rs), [`flat_opc/tests/omml.rs`](../src/docx/flat_opc/tests/omml.rs) | OMML packaging and MathType OLE roundtrips through Flat OPC. |
+| OLE XML | [`src/docx/ole_xml/tests.rs`](../src/docx/ole_xml/tests.rs) | `ObjectID` range, VML shape-type identifiers, and references between elements. |
+| Conversion service | [`src/service/tests.rs`](../src/service/tests.rs), [`service/tests/omml.rs`](../src/service/tests/omml.rs) | Shared OMML conversion services, text-style preservation, and errors for oversized matrices. |
+
+The full module tree is in [CODING_CONVENTIONS.md](../CODING_CONVENTIONS.md#2-workspace-architecture--module-layout). These suites belong to Tier 1 below and are collected automatically by `cargo test --workspace --all-targets`.
 
 ---
 
-## Quy trình chạy test chuẩn
+## Standard Test Workflow
 
-### Chạy nhanh toàn bộ bằng script
+### Run the Test Suite with the Shared Script
 
 ```bash
-./tests/run_all.sh           # Chạy đầy đủ 4 tầng (bao gồm xuất ảnh kiểm tra)
-./tests/run_all.sh --quick   # Chạy nhanh Rust + Python + Node (bỏ qua xuất toàn bộ catalog PNG)
-./tests/run_all.sh --visual  # Chỉ xuất ảnh nền trắng & in danh sách ảnh để AI/người kiểm tra
+./tests/run_all.sh           # Run all four tiers, including visual exports
+./tests/run_all.sh --quick   # Run Rust + Python + Node tests without exporting the full PNG catalog
+./tests/run_all.sh --visual  # Export white-background images and list them for AI or manual inspection
 ```
 
 ---
 
-### Tầng 1 — Workspace Unit & Desktop UI Tests
+### Tier 1 — Workspace Unit & Desktop UI Tests
 
 ```bash
 cargo fmt --all --check
@@ -51,36 +63,41 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-Bao gồm:
-- Core engine (`src/`): parser XML, MathML AST, OMML encoder/decoder, MTEF v3/v5, OLE CFB, EMF/PNG/SVG renderer, LaTeX extensions, HTTP service.
-- Editor (`crates/eqntide-editor/`): con trỏ, selection, template wrapping, matrix resize, undo/redo, command completion.
-- Desktop UI (`desktop/`): layout 3 hàng palette ở các kích thước 1056×560 / 1100×650 / 1440×900, DPI scaling, live LaTeX debounce, session dirty/save guard.
+Coverage includes:
+
+- Core engine (`src/`): XML parsing, MathML AST, OMML encoding/decoding, MTEF v3/v5, OLE CFB, EMF/PNG/SVG rendering, LaTeX extensions, and HTTP services.
+- Editor (`crates/eqntide-editor/`): caret movement, selection, template wrapping, matrix resizing, undo/redo, and command completion.
+- Desktop UI (`desktop/`): three-row palette layouts at 1056×560 / 1100×650 / 1440×900, DPI scaling, live LaTeX debouncing, and session dirty-state/save guards.
 
 ---
 
-### Tầng 2 — Ma trận chuyển đổi đa định dạng (MathML / OMML / MathType / OLE / EMF / LaTeX / DOCX)
+### Tier 2 — Cross-Format Conversion Matrix (MathML / OMML / MathType / OLE / EMF / LaTeX / DOCX)
 
 ```bash
 cargo test --test conversion_matrix --test cross_conversion
 ```
 
-Kiểm tra:
-1. **Format Matrix (`conversion_matrix.rs`)**: Round-trip đầy đủ qua `LaTeX ↔ MathML ↔ OMML ↔ MTEF v5 ↔ OLE (CFB) ↔ EMF (EMR_COMMENT) ↔ Flat OPC (ModernOmml & ModernMathtypeOleEmf) ↔ PNG/SVG` trên 15 nhóm công thức tiêu biểu của toàn bộ 20 palette.
-2. **Legacy Fixtures (`tests/fixtures/legacy_preview/`)**: Giải mã `angle`, `fraction`, `system` (`.ole` & `.emf`), kiểm tra repair headerless MTEF và chuyển sang OMML / MathML / LaTeX / PNG / SVG.
-3. **DOCX End-to-End**: Tạo `.docx` tổng hợp nhiều công thức, chạy `convert_bytes_with` (**To Modern MathType**, EMF, PNG, `EmbedMode::OmmlFallback`, và `retypeset_modern: true` / `false`) và `convert_bytes_to_omml_with` (**To OMML**, kèm `math_font`) trên tài liệu trộn OMML, legacy OLE và MathType hiện đại.
-4. **Bridge Service (`convert_snippet`)**: Mọi cặp `from` (`latex`, `mathml`, `omml`, `flat_opc`, `ole_base64`, `emf_base64`) → `to` (`flat_opc_omml`, `flat_opc_mathtype`, `omml`, `mathml`, `latex`, `emf_base64`, `png_base64`, `picture`, `pptx_omml`) và mã lỗi `422` cho cấu trúc không hỗ trợ.
+Checks include:
+
+1. **Format Matrix (`conversion_matrix.rs`)**: Complete roundtrips through `LaTeX ↔ MathML ↔ OMML ↔ MTEF v5 ↔ OLE (CFB) ↔ EMF (EMR_COMMENT) ↔ Flat OPC (ModernOmml & ModernMathtypeOleEmf) ↔ PNG/SVG` using 15 representative equation groups drawn from all 20 palettes.
+2. **Legacy Fixtures (`tests/fixtures/legacy_preview/`)**: Decode `angle`, `fraction`, and `system` (`.ole` and `.emf`), verify headerless MTEF repair, and convert to OMML / MathML / LaTeX / PNG / SVG.
+3. **DOCX End-to-End**: Generate `.docx` documents containing multiple equations. Run `convert_bytes_with` (**To Modern MathType**, EMF, PNG, `EmbedMode::OmmlFallback`, and `retypeset_modern: true` / `false`) and `convert_bytes_to_omml_with` (**To OMML**, with `math_font`) on documents mixing OMML, legacy OLE, and modern MathType.
+4. **Bridge Service (`convert_snippet`)**: Exercise every pair of `from` (`latex`, `mathml`, `omml`, `flat_opc`, `ole_base64`, `emf_base64`) → `to` (`flat_opc_omml`, `flat_opc_mathtype`, `omml`, `mathml`, `latex`, `emf_base64`, `png_base64`, `picture`, `pptx_omml`), including error code `422` for unsupported structures.
 
 ---
 
-### Tầng 3 — Office Add-ins (Word `.dotm`, PowerPoint `.ppam` & WPS JS) & Native Packaging
+### Tier 3 — Office Add-ins (Word `.dotm`, PowerPoint `.ppam` & WPS JS) & Native Packaging
 
 **Python (`tests/python/`):**
+
 ```bash
 python3 -m unittest discover -s tests/python -p "test_*.py" -v
 ```
-*(Nếu `olefile` / `oletools` cài ở bản Python khác, thêm `PYTHONPATH` tương ứng; `tests/run_all.sh` tự dò sẵn đường dẫn này. Cài phụ thuộc test Word/PowerPoint VBA qua `pip install -r word-template/test-requirements.txt`.)*
+
+If `olefile` / `oletools` are installed for a different Python interpreter, add the appropriate directory to `PYTHONPATH`; `tests/run_all.sh` detects this path automatically. Install the Word/PowerPoint VBA test dependencies with `pip install -r word-template/test-requirements.txt`.
 
 **WPS Add-in Node.js (`tests/wps/`):**
+
 ```bash
 node --check wps-addin/main.js
 node --check wps-slides-addin/main.js
@@ -90,28 +107,32 @@ npm test --prefix tests/wps
 
 ---
 
-### Tầng 4 — Quy trình xuất ảnh cho AI kiểm tra layout trực quan
+### Tier 4 — Export Images for AI Visual Inspection
 
-`render_preview` mặc định sinh PNG **chữ đen nền trong suốt** (tối ưu cho chèn vào Word/WPS, nhưng khó nhìn trên nền tối hoặc khi AI đọc ảnh). Vì vậy `tests/export_verification.rs` có bước hậu xử lý bảng màu PNG (`PLTE` đảo thang xám trên nền trắng đặc, bỏ `tRNS`) và xuất riêng bộ ảnh kiểm tra trực quan vào `target/test_exports/visual/`:
+By default, `render_preview` generates PNG images with **black text on a transparent background**. This suits insertion into Word/WPS but can be difficult to inspect against a dark background or with AI image tools. To make inspection easier, `tests/export_verification.rs` post-processes the PNG palette (`PLTE`, reversing the grayscale palette onto an opaque white background and removing `tRNS`) and exports a separate visual inspection set to `target/test_exports/visual/`.
 
-#### Bước 1: Xuất bộ ảnh kiểm tra
+#### Step 1: Export the Inspection Images
+
 ```bash
 cargo test --test export_verification -- --nocapture
 ```
 
-Các file đầu ra chính:
-- `target/test_exports/visual/INDEX.md`: Mục lục đường dẫn ảnh, kích thước, mô tả và checklist kiểm tra.
-- `target/test_exports/visual/14_roundtrip_p1.png` & `14_roundtrip_p2.png`: Bảng so sánh song song `[Orig]` vs `[via OMML]` vs `[via OLE/MTEF]` cho 8 công thức phức tạp để phát hiện sai lệch layout sau chuyển đổi qua lại.
-- `target/test_exports/visual/15_layout_edge_cases.png`: Các trường hợp dễ lỗi layout (dấu `\|...\|` quanh phân số, phân số lồng 3 tầng, script gắn vào biểu thức ghép `f'_0^1`, giới hạn tổng/tích xếp chồng, phép chia dài `longdiv`, mũ rộng `widehat`/`overbrace`).
-- `target/test_exports/visual/01_*.png` .. `13_*.png`: Ảnh nền trắng của 6 mẫu đơn lẻ và 7 bảng tổng hợp cấu trúc.
-- `target/test_exports/visual/catalog/*.png`: Bảng tổng hợp toàn bộ nút bấm của cả 20 nhóm palette.
+Main outputs:
 
-#### Bước 2: AI xem ảnh và đánh giá layout
-Khi cần AI kiểm tra layout (sau khi sửa `src/render/`, `src/omml/`, `src/mtef/`, `src/catalog.rs`):
-1. Mở `target/test_exports/visual/14_roundtrip_p1.png` & `14_roundtrip_p2.png` và `target/test_exports/visual/15_layout_edge_cases.png` (cùng các sheet liên quan trong `visual/` hoặc `visual/catalog/`) bằng công cụ xem ảnh (`view_file`).
-2. Đối chiếu theo 5 tiêu chí:
-   - **Baseline & cân bằng dọc**: Dấu ngoặc trái/phải (`\left\| ... \right\|`, ngoặc nhọn, ngoặc kép) phải cao bằng nhau, cân xứng quanh trục toán học (math axis), không lệch "1 bên cao 1 bên thấp".
-   - **Vị trí script & limits**: Chỉ số trên/dưới, `\prescript`, cận tích phân/tổng không đè lên thân ký hiệu hoặc cắt nhau.
-   - **Ma trận & hệ phương trình (`cases`)**: Các cột thẳng hàng, ngoặc `{` bao trọn chiều cao tất cả các dòng.
-   - **Dấu mũ, gạch ngang & khung (`enclose`)**: Chiều rộng vừa khít nội dung bên dưới/bên trong, nét không bị cụt.
-   - **Round-trip parity**: 3 cột `[Orig]`, `[via OMML]`, `[via OLE/MTEF]` trong `14_roundtrip_p1.png` & `14_roundtrip_p2.png` hiển thị cùng cấu trúc toán học tương đương.
+- `target/test_exports/visual/INDEX.md`: Image paths, dimensions, descriptions, and inspection checklist.
+- `target/test_exports/visual/14_roundtrip_p1.png` & `14_roundtrip_p2.png`: Side-by-side `[Orig]` vs `[via OMML]` vs `[via OLE/MTEF]` comparisons of eight complex equations to reveal layout differences after roundtrip conversion.
+- `target/test_exports/visual/15_layout_edge_cases.png`: Layout edge cases, including `\|...\|` delimiters around fractions, three-level nested fractions, scripts on compound expressions such as `f'_0^1`, stacked sum/product limits, long division (`longdiv`), and wide accents (`widehat`/`overbrace`).
+- `target/test_exports/visual/01_*.png` .. `13_*.png`: White-background images of six individual samples and seven structure sheets.
+- `target/test_exports/visual/catalog/*.png`: Sheets covering every button in all 20 palette groups.
+
+#### Step 2: Inspect the Images with AI
+
+When visual inspection is needed after changes to `src/render/`, `src/omml/`, `src/mtef/`, or `src/catalog.rs`:
+
+1. Open `target/test_exports/visual/14_roundtrip_p1.png` & `14_roundtrip_p2.png` and `target/test_exports/visual/15_layout_edge_cases.png`, along with relevant sheets in `visual/` or `visual/catalog/`, using an image viewer (`view_file`).
+2. Check these five criteria:
+   - **Baseline & vertical balance**: Left/right delimiters (`\left\| ... \right\|`, curly braces, and paired delimiters) must have matching heights and be balanced around the math axis, without one side extending higher or lower than the other.
+   - **Script & limit placement**: Subscripts, superscripts, `\prescript`, and integral/sum limits must not overlap the symbol body or each other.
+   - **Matrices & systems of equations (`cases`)**: Columns must align, and the `{` brace must span the full height of all rows.
+   - **Accents, bars & enclosures (`enclose`)**: Widths must fit the content underneath or inside, with no clipped strokes.
+   - **Round-trip parity**: The `[Orig]`, `[via OMML]`, and `[via OLE/MTEF]` columns in `14_roundtrip_p1.png` & `14_roundtrip_p2.png` must show equivalent mathematical structures.

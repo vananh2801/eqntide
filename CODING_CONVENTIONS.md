@@ -38,10 +38,13 @@ eqntide/
 │   ├── catalog/                 # mod.rs (catalog! tables & builders), tests.rs
 │   ├── cli/                     # conversion, dispatch, paths, tests
 │   ├── diagnostics/             # mod, bundle, config, recorder, redact, tests
-│   ├── docx/                    # mod, consts, discovery, font_size, ole_xml, options, package, test_support, perf_tests
+│   ├── docx/                    # mod, consts, discovery, font_size, options, package, test_support, perf_tests
 │   │   ├── flat_opc/            # mod.rs, batch_extract.rs, tests.rs
+│   │   │   └── tests/           # omml.rs
 │   │   ├── job.rs               # Conversion orchestration
 │   │   ├── job/                 # prepare.rs, sources.rs
+│   │   ├── ole_xml.rs           # OLE object XML, identifiers, VML shape types, baseline cleanup
+│   │   ├── ole_xml/             # tests.rs
 │   │   ├── pipeline.rs          # To Modern MathType entry points
 │   │   ├── pipeline/            # tests.rs, legacy_tests.rs, smart_tests.rs
 │   │   └── to_omml/             # mod.rs, tests.rs
@@ -49,9 +52,19 @@ eqntide/
 │   │   ├── decode/              # mod, consts, stream, entry, parse, v5, v3, templates, characters, embellishment, tests
 │   │   ├── encode/              # mod, dispatch, fences, limits, records, structural, tokens, tests
 │   │   └── templates/           # mod, consts, basic, composite, slots, tests
-│   ├── omml/encode/             # mod, fences, scripts, normalization, nary, accents, font, tests
+│   ├── omml/
+│   │   ├── mod.rs               # Public codec re-exports and unsupported-structure checks
+│   │   ├── decode.rs            # Structural OMML traversal and conversion entry point
+│   │   ├── decode/
+│   │   │   ├── runs.rs          # Text-run decoding, normal-text styles, math token classification
+│   │   │   ├── tests.rs         # Decoder regressions
+│   │   │   └── tests/           # text_style.rs
+│   │   └── encode/              # mod, fences, scripts, normalization, nary, accents, font
+│   │       ├── tests.rs         # Encoder regressions
+│   │       └── tests/           # structural.rs, text_style.rs
 │   ├── render/                  # mod, canvas, emf, png, svg, font/{metadata,selection,geometry}, layout/*.rs
 │   └── service/                 # mod.rs, latex_extensions.rs, latex_scan.rs, pptx_omml.rs, tests.rs
+│       └── tests/               # omml.rs
 │
 └── desktop/src/                 # `eqntide-desktop` crate: native egui/eframe application
     ├── main.rs                  # Entry point, CLI/worker dispatch, EventSender<Event>
@@ -80,6 +93,8 @@ eqntide/
     │   └── tests/               # mod, helpers, session_tests, canvas_input_tests, layout_theme_tests, batch_settings_tests, palette_tests, shortcut_tests, update_tests, clipboard_tests
     └── {batch,commands,instance,palette,runtime,settings,shortcuts,software_painter,theme,update,version,wgpu_runner}.rs
 ```
+
+OMML decoding separates structural traversal in `src/omml/decode.rs` from text-run handling in its private `decode/runs.rs` submodule. The text-classification helpers remain publicly re-exported through `decode.rs` and `omml/mod.rs`. Focused regression suites live under the corresponding `tests.rs` and `tests/` modules; see [tests/TESTING.md](tests/TESTING.md) for their locations and test commands.
 
 ### Preserving `desktop/src/app/` Structure
 

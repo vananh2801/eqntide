@@ -56,6 +56,8 @@ A standalone, high-performance **bidirectional math equation converter and edito
 | `scripts/` | Native package builder (`package_native.py`), NSIS installer (`installer.nsi`), icon renderer, and add-in setup scripts. |
 | `tests/` | Rust conversion matrix, Python packaging/DOTM tests, WPS Node.js tests, and `run_all.sh`. |
 
+The detailed workspace module tree, including OMML decoder/encoder submodules and their test directories, is in [CODING_CONVENTIONS.md](CODING_CONVENTIONS.md#2-workspace-architecture--module-layout). Internal Rust unit tests live beside their modules; [tests/TESTING.md](tests/TESTING.md) maps the focused regression suites and explains how to run them.
+
 ---
 
 ## Installation & Office Integration
