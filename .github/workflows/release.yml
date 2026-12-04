@@ -36,7 +36,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Verify complete release asset set
-        run: python scripts/check_release.py --artifacts dist
+        run: python scripts/packaging/check_release.py --artifacts dist
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:

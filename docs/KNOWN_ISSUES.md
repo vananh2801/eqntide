@@ -42,7 +42,7 @@ when toggling from MathType to LaTeX.
   switching `ObjectID` to a 32-bit identifier in EqnTide's Flat OPC payload does
   not prevent it. The disappearing preview is intrinsic to WPS Writer's
   `Range.InsertXML` OLE/VML render cache rather than EqnTide's XML structure.
-- **Mitigation (`wps-addin/main.js`, verified on WPS Writer Linux and Windows):**
+- **Mitigation (`addins/wps-docs/main.js`, verified on WPS Writer Linux and Windows):**
   After MathType OLE insertion (`InsertMathTypeEquation`, single
   `ToggleLatex`, and once at the end of `batchLatexToMathType`), `refreshToggleScreen(doc, true)` toggles
   `ActiveWindow.View.ShowFieldCodes` (`!prev` then `prev`) under

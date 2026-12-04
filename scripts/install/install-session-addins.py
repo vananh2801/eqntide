@@ -8,14 +8,26 @@ import shutil
 import subprocess
 import sys
 
-BASE = Path(__file__).resolve().parent.parent
+SCRIPT_DIR = Path(__file__).resolve().parent
+BASE = SCRIPT_DIR.parent
+if (BASE.parent / 'Cargo.toml').is_file() and (BASE.parent / 'addins').is_dir():
+    BASE = BASE.parent
+
+
+def installation_scripts(base):
+    return base / ('scripts/install' if is_source_layout(base) else 'scripts')
+
+
+def is_source_layout(base):
+    return (base / 'Cargo.toml').is_file() and (base / 'addins').is_dir()
 
 
 def payload_digest(base):
     digest = hashlib.sha256()
-    inputs = [base / 'scripts/install-addin.sh', base / 'scripts/configure_wps.py']
-    inputs += sorted((base / 'wps-addin').rglob('*'))
-    inputs += sorted((base / 'wps-slides-addin').rglob('*'))
+    inputs = [installation_scripts(base) / name for name in ('install-addin.sh', 'configure_wps.py')]
+    hosts = ('addins/wps-docs', 'addins/wps-slides') if is_source_layout(base) else ('wps-addin', 'wps-slides-addin')
+    for host in hosts:
+        inputs += sorted((base / host).rglob('*'))
     for path in inputs:
         if path.is_file():
             digest.update(str(path.relative_to(base)).encode())
@@ -38,7 +50,7 @@ def install_for_session(base=BASE):
     ]
     if marker.exists() and marker.read_text().strip() == digest and all(p.is_file() for p in targets):
         return
-    subprocess.run(['bash', str(base / 'scripts/install-addin.sh')], check=True)
+    subprocess.run(['bash', str(installation_scripts(base) / 'install-addin.sh')], check=True)
     state.mkdir(parents=True, exist_ok=True)
     temporary = marker.with_suffix('.tmp')
     temporary.write_text(digest + '\n')
@@ -54,7 +66,7 @@ def configure_session(base=BASE, refresh=False):
     (state / 'server-managed').write_text(str(base.resolve()))
     errors = []
     try:
-        args = ['bash', str(base / 'scripts/install-bridge-service.sh')]
+        args = ['bash', str(installation_scripts(base) / 'install-bridge-service.sh')]
         if not refresh:
             args.append('--ensure')
         subprocess.run(args, check=True, timeout=30)
@@ -74,7 +86,7 @@ def remove_server(base=BASE):
     state = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'eqntide'
     marker = state / 'server-managed'
     if marker.exists() and marker.read_text() == str(base.resolve()):
-        subprocess.run(['bash', str(base / 'scripts/install-bridge-service.sh'), '--uninstall'], check=True, timeout=30)
+        subprocess.run(['bash', str(installation_scripts(base) / 'install-bridge-service.sh'), '--uninstall'], check=True, timeout=30)
         marker.unlink()
 
 
@@ -87,7 +99,7 @@ def remove_session(base=BASE):
     if server_marker.exists() and server_marker.read_text() != str(base.resolve()):
         return
     remove_server(base)
-    subprocess.run(['bash', str(base / 'scripts/install-addin.sh'), '--uninstall'], check=True, timeout=30)
+    subprocess.run(['bash', str(installation_scripts(base) / 'install-addin.sh'), '--uninstall'], check=True, timeout=30)
     addins_marker = state / 'addins.sha256'
     if addins_marker.exists():
         addins_marker.unlink()

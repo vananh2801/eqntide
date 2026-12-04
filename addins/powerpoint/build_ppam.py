@@ -8,9 +8,8 @@ import sys
 import uuid
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
-WORD_TEMPLATE_DIR = ROOT / "word-template"
-sys.path.insert(0, str(WORD_TEMPLATE_DIR))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "addins/shared"))
 
 try:
     import ms_ovba  # noqa: F401
@@ -323,8 +322,8 @@ def build_vba_ole2(streams: dict[str, bytes]) -> bytes:
     return bytes(out)
 
 
-PPAM_PATH = ROOT / "powerpoint-template/EqnTide.ppam"
-BAS_PATH = ROOT / "powerpoint-template/EqnTide.bas"
+PPAM_PATH = ROOT / "addins/powerpoint/EqnTide.ppam"
+BAS_PATH = ROOT / "addins/powerpoint/EqnTide.bas"
 RIBBON_IMAGES = (
     ("iconInsertEq", "images/pencil-plus.png", ROOT / "assets/icons/generated/office-ribbon/pencil-plus-32.png"),
     ("iconEditEq", "images/edit.png", ROOT / "assets/icons/generated/office-ribbon/edit-32.png"),

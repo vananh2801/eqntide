@@ -11,7 +11,7 @@ import tempfile
 import tomllib
 import zipfile
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE_MANIFESTS = ("Cargo.toml", "desktop/Cargo.toml", "crates/eqntide-editor/Cargo.toml")
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
 
@@ -129,11 +129,11 @@ StartupNotify=true
 
 def populate(stage, binary_dir, windows):
     import importlib.util
-    render_spec = importlib.util.spec_from_file_location("render_icons", ROOT / "scripts/render_icons.py")
+    render_spec = importlib.util.spec_from_file_location("render_icons", ROOT / "scripts/assets/render_icons.py")
     render_mod = importlib.util.module_from_spec(render_spec)
     render_spec.loader.exec_module(render_mod)
     if render_mod.check_all() != 0:
-        raise RuntimeError("Rendered Tabler PNG icons are out of sync; run python3 scripts/render_icons.py")
+        raise RuntimeError("Rendered Tabler PNG icons are out of sync; run python3 scripts/assets/render_icons.py")
 
     suffix = ".exe" if windows else ""
     for name in ("eqntide-cli", "eqntide-desktop"):
@@ -144,12 +144,12 @@ def populate(stage, binary_dir, windows):
                 "(e.g. `cargo build --workspace --release --locked`)."
             )
         shutil.copy2(binary, stage / (name + suffix))
-    shutil.copytree(ROOT / "wps-addin", stage / "wps-addin")
-    shutil.copytree(ROOT / "wps-slides-addin", stage / "wps-slides-addin")
+    shutil.copytree(ROOT / "addins/wps-docs", stage / "wps-addin")
+    shutil.copytree(ROOT / "addins/wps-slides", stage / "wps-slides-addin")
     (stage / "word-template").mkdir()
-    shutil.copy2(ROOT / "word-template/EqnTide.dotm", stage / "word-template/EqnTide.dotm")
+    shutil.copy2(ROOT / "addins/word/EqnTide.dotm", stage / "word-template/EqnTide.dotm")
     (stage / "powerpoint-template").mkdir()
-    shutil.copy2(ROOT / "powerpoint-template/EqnTide.ppam", stage / "powerpoint-template/EqnTide.ppam")
+    shutil.copy2(ROOT / "addins/powerpoint/EqnTide.ppam", stage / "powerpoint-template/EqnTide.ppam")
     for name in ("README.md", "LICENSE", "NOTICE"):
         shutil.copy2(ROOT / name, stage / name)
     (stage / "icons").mkdir()
@@ -158,8 +158,8 @@ def populate(stage, binary_dir, windows):
     shutil.copy2(ROOT / "assets/icons/sources/tabler/LICENSE.txt", stage / "icons/tabler-LICENSE.txt")
     shutil.copytree(ROOT / "assets/fonts", stage / "fonts", ignore=shutil.ignore_patterns("*.pdf"))
     (stage / "scripts").mkdir()
-    for script in ("install-addin.sh", "install-addin.ps1", "install-addin.bat", "uninstall-addin.bat", "install-bridge-service.sh", "configure_wps.py", "install-session-addins.py", "install-bridge-startup.ps1"):
-        shutil.copy2(ROOT / "scripts" / script, stage / "scripts" / script)
+    for script in ("install-addin.sh", "install-addin.ps1", "install-addin.bat", "uninstall-addin.bat", "install-bridge-service.sh", "configure_wps.py", "install-session-addins.py", "install-bridge-startup.ps1", "install-bridge-startup.bat"):
+        shutil.copy2(ROOT / "scripts/install" / script, stage / "scripts" / script)
         if script.endswith('.sh'):
             (stage / "scripts" / script).chmod(0o755)
     if windows:

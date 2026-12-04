@@ -11,7 +11,7 @@ Apply these checks to modified files before committing. Work from `git status --
 
 1. Inspect `git status --short` and `git diff` to list all new or modified files.
 2. Check only touched files and directly affected callers/tests; avoid unrelated refactors.
-3. For broader architectural context, consult `CODING_CONVENTIONS.md` only if needed.
+3. For broader architectural context, consult `docs/CODING_CONVENTIONS.md` only if needed.
 
 ## 2. Module Layout & Visibility
 
@@ -63,6 +63,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 Also run applicable targeted checks when matching files changed:
 - `Cargo.toml`, `Cargo.lock`, or `deny.toml`: `cargo deny --all-features --workspace --locked check advisories licenses bans sources`
 - `scripts/` or `tests/python/`: compile changed Python files with `python3 -m py_compile <files>`, then run `python3 -m unittest discover -s tests/python -p "test_*.py"`.
-- `wps-addin/` or `wps-slides-addin/`: `node --check wps-addin/main.js` and `node --check wps-slides-addin/main.js`; install test dependencies with `npm ci --prefix tests/wps` if absent, then run `npm test --prefix tests/wps`.
-- `word-template/` or `powerpoint-template/`: rebuild the affected `.dotm`/`.ppam` with its Python builder after VBA, builder, shared helper, or embedded Ribbon/icon changes; install `word-template/test-requirements.txt` and run Python discovery to verify packaged sources and Ribbon/VBA structure. `--ui-only` is insufficient for VBA changes.
+- `tests/run_all.bat` or `scripts/install/*.bat`: run Python discovery on Windows as well; `test_windows_dev_scripts.py` exercises native batch modes, failure propagation, and wrapper arguments without running installers.
+- `addins/wps-docs/` or `addins/wps-slides/`: `node --check addins/wps-docs/main.js` and `node --check addins/wps-slides/main.js`; install test dependencies with `npm ci --prefix tests/wps` if absent, then run `npm test --prefix tests/wps`.
+- `addins/word/`, `addins/powerpoint/`, or `addins/shared/`: rebuild the affected `.dotm`/`.ppam` with its Python builder after VBA, builder, shared helper, or embedded Ribbon/icon changes; shared helper changes require both builders. Install `addins/shared/test-requirements.txt` and run Python discovery to verify packaged sources and Ribbon/VBA structure. `--ui-only` is insufficient for VBA changes.
 - `.github/workflows/*.yml`: validate YAML syntax

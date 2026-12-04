@@ -50,8 +50,8 @@ else
 fi
 
 echo "==> 5. WPS Office (Writer + Presentation) add-in syntax & Node.js regression tests"
-node --check wps-addin/main.js
-node --check wps-slides-addin/main.js
+node --check addins/wps-docs/main.js
+node --check addins/wps-slides/main.js
 if [[ ! -d tests/wps/node_modules ]]; then
   npm ci --prefix tests/wps
 fi

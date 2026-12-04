@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Validate workspace version and release tag
-        run: python scripts/check_release.py
+        run: python scripts/packaging/check_release.py
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -36,9 +36,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxrandr-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev pkg-config rpm
       - name: Rebuild Word and PowerPoint VBA add-ins
         run: |
-          python -m pip install -r word-template/test-requirements.txt
-          python word-template/build_dotm.py
-          python powerpoint-template/build_ppam.py
+          python -m pip install -r addins/shared/test-requirements.txt
+          python addins/word/build_dotm.py
+          python addins/powerpoint/build_ppam.py
       - name: Validate rebuilt add-ins and packaging inputs
         run: python -m unittest discover -s tests/python -p "test_*.py"
       - name: Build native desktop and CLI
@@ -58,10 +58,10 @@ jobs:
           if ($desktop.ExitCode -ne 0) { exit $desktop.ExitCode }
       - name: Package Linux
         if: runner.os == 'Linux'
-        run: python scripts/package_native.py --target ${{ matrix.target }} --format all
+        run: python scripts/packaging/package_native.py --target ${{ matrix.target }} --format all
       - name: Package Windows
         if: runner.os == 'Windows'
-        run: python scripts/package_native.py --target ${{ matrix.target }}
+        run: python scripts/packaging/package_native.py --target ${{ matrix.target }}
       - name: Build NSIS installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -71,10 +71,10 @@ jobs:
             choco install nsis --no-progress -y
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          $version = python scripts/package_native.py --print-version
+          $version = python scripts/packaging/package_native.py --print-version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $packageDir = (Resolve-Path "dist/windows/$version").Path
-          & $nsis "/DPACKAGE_DIR=$packageDir" scripts/installer.nsi
+          & $nsis "/DPACKAGE_DIR=$packageDir" scripts/packaging/installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:

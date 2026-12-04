@@ -17,4 +17,4 @@ Workspace crates: `eqntide` (`src/`), `eqntide-editor` (`crates/eqntide-editor/`
   `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`, and `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`.
 - **When bumping versions, packaging locally, or preparing a release/beta:** Read and follow `.agents/skills/eqntide-release/SKILL.md`. Keep clean `X.Y.Z` versions synced across `Cargo.toml`, `desktop/Cargo.toml`, and `crates/eqntide-editor/Cargo.toml` (`vX.Y.Z` tag = stable; `vX.Y.Z-beta.1` tag = prerelease).
 
-See `CODING_CONVENTIONS.md` and `README.md` for detailed architecture and test instructions.
+See `docs/CODING_CONVENTIONS.md` and `README.md` for detailed architecture and test instructions.

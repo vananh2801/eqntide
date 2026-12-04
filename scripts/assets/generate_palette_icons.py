@@ -2,8 +2,8 @@
 """Generate Tabler-style 40x26 SVGs and a packed 2x RGBA sprite atlas for all 547 palette items.
 
 Usage:
-  python3 scripts/generate_palette_icons.py          # Generate SVGs + atlas.png + atlas.json
-  python3 scripts/generate_palette_icons.py --check  # Verify catalog sync, SVGs, atlas PNG, and hashes
+  python3 scripts/assets/generate_palette_icons.py          # Generate SVGs + atlas.png + atlas.json
+  python3 scripts/assets/generate_palette_icons.py --check  # Verify catalog sync, SVGs, atlas PNG, and hashes
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 import palette_svg_builders as builders  # noqa: E402
 
-ROOT = SCRIPT_DIR.parent
+ROOT = SCRIPT_DIR.parent.parent
 CATALOG_PATH = ROOT / "src/catalog/mod.rs"
 FONT_DIR = ROOT / "assets/fonts"
 SVG_OUT_DIR = ROOT / "assets/icons/sources/palette"
@@ -671,7 +671,7 @@ def check_all() -> int:
     if (w, h, color_type) != (meta["atlas_width"], meta["atlas_height"], 6):
         errors.append(f"Atlas PNG dimension/type mismatch: got {(w, h, color_type)}")
     if meta.get("atlas_sha256") != sha256_file(ATLAS_PNG_PATH):
-        errors.append("Atlas PNG checksum mismatch; re-run scripts/generate_palette_icons.py")
+        errors.append("Atlas PNG checksum mismatch; re-run scripts/assets/generate_palette_icons.py")
 
     expected_by_id = {e.id: e for e in entries}
     expected_stems = set(svg_stems.values())
@@ -698,7 +698,7 @@ def check_all() -> int:
         if item.get("source") != entry.source:
             errors.append(f"{eid}: source mismatch in atlas.json ({item.get('source')!r} != {entry.source!r})")
         if item.get("svg_sha256") != sha256_svg(svg_path):
-            errors.append(f"{eid}: SVG changed since last atlas build; re-run scripts/generate_palette_icons.py")
+            errors.append(f"{eid}: SVG changed since last atlas build; re-run scripts/assets/generate_palette_icons.py")
 
     if errors:
         for err in errors:

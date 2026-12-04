@@ -2,7 +2,7 @@
 
 A standalone, high-performance **bidirectional math equation converter and editor** for `.docx` documents between **OMML** (Word's native Office Math Markup Language), **MathType** (`Equation.DSMT4` / `Equation.3` OLE objects with EMF/WMF/PNG previews), and **LaTeX** — without requiring Microsoft Word, MathType, or Windows for conversion.
 
-![EqnTide Desktop Equation Editor in Ayu Light and Ayu Dark themes](screenshots/yarutheme.png)
+![EqnTide Desktop Equation Editor in Ayu Light and Ayu Dark themes](docs/screenshots/yarutheme.png)
 
 ---
 
@@ -49,14 +49,18 @@ A standalone, high-performance **bidirectional math equation converter and edito
 | `src/`, `Cargo.toml` | Core Rust conversion engine, MTEF/OMML/OLE codecs, STIX renderer, centralized LaTeX scanner/batch services, privacy-safe diagnostics exporter, HTTP bridge, and `eqntide-cli`. |
 | `crates/eqntide-editor/` | Shared structural equation editor state, caret/selection model, templates, and undo/redo engine. |
 | `desktop/` | Native Rust desktop app (`eqntide-desktop`) built with `egui` / `eframe` and CPU software fallback. |
-| `word-template/` | Microsoft Word global VBA template (`EqnTide.dotm`) and Python builder (`build_dotm.py`). |
-| `powerpoint-template/` | Microsoft PowerPoint global VBA add-in (`EqnTide.ppam`) and Python builder (`build_ppam.py`). |
-| `wps-addin/` | WPS Writer (`wps`) JavaScript add-in, custom Ribbon UI, and icons. |
-| `wps-slides-addin/` | WPS Presentation (`wpp`) JavaScript add-in, custom Ribbon UI, and icons. |
-| `scripts/` | Native package builder (`package_native.py`), NSIS installer (`installer.nsi`), icon renderer, and add-in setup scripts. |
-| `tests/` | Rust conversion matrix, Python packaging/DOTM tests, WPS Node.js tests, and `run_all.sh`. |
+| `addins/word/` | Microsoft Word global VBA template (`EqnTide.dotm`) and Python builder (`build_dotm.py`). |
+| `addins/powerpoint/` | Microsoft PowerPoint global VBA add-in (`EqnTide.ppam`) and Python builder (`build_ppam.py`). |
+| `addins/wps-docs/` | WPS Writer (`wps`) JavaScript add-in, custom Ribbon UI, and icons. |
+| `addins/wps-slides/` | WPS Presentation (`wpp`) JavaScript add-in, custom Ribbon UI, and icons. |
+| `scripts/assets/` | Brand, Ribbon, and palette icon generation and verification. |
+| `scripts/packaging/` | Native package builder, release checks, and NSIS installer. |
+| `scripts/install/` | Add-in installation, bridge service/startup, and session setup helpers. |
+| `addins/shared/` | Shared VBA build helpers and Python dependency requirements for Word and PowerPoint. |
+| `docs/` | Coding conventions, testing guide, known issues, and screenshots. |
+| `tests/` | Rust conversion matrix, Python packaging/DOTM tests, WPS Node.js tests, and Bash/Windows batch test runners. |
 
-The detailed workspace module tree, including OMML decoder/encoder submodules and their test directories, is in [CODING_CONVENTIONS.md](CODING_CONVENTIONS.md#2-workspace-architecture--module-layout). Internal Rust unit tests live beside their modules; [tests/TESTING.md](tests/TESTING.md) maps the focused regression suites and explains how to run them.
+The detailed workspace module tree, including OMML decoder/encoder submodules and their test directories, is in [CODING_CONVENTIONS.md](docs/CODING_CONVENTIONS.md#2-workspace-architecture--module-layout). Internal Rust unit tests live beside their modules; [docs/TESTING.md](docs/TESTING.md) maps the focused regression suites and explains how to run them.
 
 ---
 
@@ -80,7 +84,7 @@ The detailed workspace module tree, including OMML decoder/encoder submodules an
 
 ### Manual Add-in Sideloading
 
-Start `eqntide-desktop` or `eqntide-cli --server` before opening an add-in:
+The paths below refer to the installed or extracted package. In a source checkout, use `addins/word/`, `addins/powerpoint/`, `addins/wps-docs/`, and `addins/wps-slides/` respectively, and run setup scripts from `scripts/install/`. Start `eqntide-desktop` or `eqntide-cli --server` before opening an add-in:
 
 - **Microsoft Word (Windows):** Close Word and copy `word-template/EqnTide.dotm` to `%APPDATA%\Microsoft\Word\STARTUP\` (macro policy must permit loading the template).
 - **Microsoft PowerPoint (Windows):** Close PowerPoint, copy `powerpoint-template/EqnTide.ppam` to `%APPDATA%\Microsoft\AddIns\EqnTide.ppam`, and register `Path` (`%APPDATA%\Microsoft\AddIns\EqnTide.ppam`) and `AutoLoad = 1` (`REG_DWORD`) under `HKCU\Software\Microsoft\Office\16.0\PowerPoint\AddIns\EqnTide` (or run `scripts/install-addin.ps1`).
@@ -96,7 +100,7 @@ Start `eqntide-desktop` or `eqntide-cli --server` before opening an add-in:
   systemctl --user status eqntide.service
   journalctl --user -u eqntide.service -n 50 --no-pager
   ```
-- **Windows bridge logs:** Stored under `%LOCALAPPDATA%\EqnTide\logs`. Run `scripts\install-bridge-startup.ps1` to repair login startup (or `-Uninstall` to remove it).
+- **Windows bridge logs:** Stored under `%LOCALAPPDATA%\EqnTide\logs`. Run `scripts\install-bridge-startup.bat` from an installed package, or `scripts\install\install-bridge-startup.bat` from a source checkout, to repair login startup (`-Stop` to stop it, `-Uninstall` to remove it). Both invoke the adjacent PowerShell script.
 - **Privacy & Issue Reporting:** All conversion, UI sessions, and error reports stay local; no background cloud service or telemetry is used. Clicking **Check for updates** in **About** performs an on-demand HTTPS lookup against GitHub Releases, and **Report an Issue on GitHub** opens a pre-filled GitHub issue form with your EqnTide version and OS/architecture.
 
 ---
@@ -206,6 +210,7 @@ Low-level codecs are exposed under `eqntide::omml` (`omml_to_mathml`, `mathml_to
   - *Runtime:* OpenGL, X11 or Wayland, XDG Desktop Portal, and `zenity`.
 - **Windows:** Visual Studio C++ Build Tools + Windows SDK (`.cargo/config.toml` links static CRT for `x86_64-pc-windows-msvc`).
 - **Packaging / DOTM rebuild:** Python 3.11+ (`dpkg-deb` for DEB, `rpmbuild` for RPM, NSIS for Windows setup installer).
+- **WPS tests:** Node.js and npm. The test runners install locked Node dependencies when `tests/wps/node_modules` is absent.
 
 ### Build & Run Tests
 
@@ -214,24 +219,34 @@ cargo build --workspace --release --locked
 ./tests/run_all.sh --quick   # Rust workspace + conversion matrix + Python + WPS Node tests
 ```
 
+On Windows, use Command Prompt or PowerShell:
+
+```bat
+py -3 -m pip install -r addins/shared/test-requirements.txt
+cargo build --workspace --release --locked
+.\tests\run_all.bat --quick
+```
+
+The batch runner supports the same default, `--quick`, and `--visual` modes as the Bash runner and stops on the first failed command. It uses `py -3` or `python` for Python tests.
+
 ### Package Distributions & Rebuild `.dotm` / `.ppam`
 
 ```bash
 # Rebuild Word / PowerPoint VBA add-ins after editing EqnTide.bas
-python3 -m pip install -r word-template/test-requirements.txt
-python3 word-template/build_dotm.py
-python3 powerpoint-template/build_ppam.py
+python3 -m pip install -r addins/shared/test-requirements.txt
+python3 addins/word/build_dotm.py
+python3 addins/powerpoint/build_ppam.py
 
 # Linux packages -> dist/linux/<version>/
-python3 scripts/package_native.py --target x86_64-unknown-linux-gnu --format all
+python3 scripts/packaging/package_native.py --target x86_64-unknown-linux-gnu --format all
 ```
 
 ```powershell
 # Windows NSIS Setup -> dist/windows/<version>/eqntide-<version>-windows-x64-setup.exe
 cargo build --workspace --release --locked --target x86_64-pc-windows-msvc
-python scripts/package_native.py --target x86_64-pc-windows-msvc
-$version = python scripts/package_native.py --print-version
-makensis "/DPACKAGE_DIR=$((Resolve-Path "dist/windows/$version").Path)" scripts/installer.nsi
+python scripts/packaging/package_native.py --target x86_64-pc-windows-msvc
+$version = python scripts/packaging/package_native.py --print-version
+makensis "/DPACKAGE_DIR=$((Resolve-Path "dist/windows/$version").Path)" scripts/packaging/installer.nsi
 ```
 
 GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) runs workspace tests, `clippy`, rustdoc with warnings denied, `cargo-deny`, JS/PowerShell/Python checks, and packages Linux/Windows artifacts on PRs to `main`, manual dispatch, or `v*` tags. Packaging rebuilds and validates both Word `.dotm` and PowerPoint `.ppam`. Tagged releases run the same CI gates and verify the tag/version plus all four expected assets (Linux TAR.GZ/DEB/RPM and Windows Setup) before publishing. On Linux with `cargo-xwin` and NSIS configured, you can also cross-build Windows binaries with `cargo xwin build --workspace --release --locked --target x86_64-pc-windows-msvc`.
@@ -242,9 +257,9 @@ GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) r
 
 ## Documentation & Known Issues
 
-- **[KNOWN_ISSUES.md](KNOWN_ISSUES.md)**: Documents host-specific caveats and implemented workarounds — including PowerPoint and WPS Slides restricting output to MathType-compatible pictures (native OMML disabled), WPS Writer temporarily hiding outside equations after `Range.InsertXML` (mitigated via `View.ShowFieldCodes` refresh), automatic CPU 2D software renderer fallback on GPU-less Windows/Linux VMs, and intentional XML CRLF entity handling.
-- **[tests/TESTING.md](tests/TESTING.md)**: Documents the 4-tier test suite (`run_all.sh --quick` / `--visual`), Rust conversion matrix, Python DOTM/packaging tests, mocked WPS JS tests, and white-background PNG visual layout exports under `target/test_exports/visual/`.
-- **[CODING_CONVENTIONS.md](CODING_CONVENTIONS.md)**: Documents the coding rules on this repository. Follow it before adding pull requests.
+- **[KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)**: Documents host-specific caveats and implemented workarounds — including PowerPoint and WPS Slides restricting output to MathType-compatible pictures (native OMML disabled), WPS Writer temporarily hiding outside equations after `Range.InsertXML` (mitigated via `View.ShowFieldCodes` refresh), automatic CPU 2D software renderer fallback on GPU-less Windows/Linux VMs, and intentional XML CRLF entity handling.
+- **[docs/TESTING.md](docs/TESTING.md)**: Documents the 4-tier test suite (`run_all.sh --quick` / `--visual`), Rust conversion matrix, Python DOTM/packaging tests, mocked WPS JS tests, and white-background PNG visual layout exports under `target/test_exports/visual/`.
+- **[CODING_CONVENTIONS.md](docs/CODING_CONVENTIONS.md)**: Documents the coding rules on this repository. Follow it before adding pull requests.
 
 ---
 

@@ -8,14 +8,20 @@ use super::http::{add_cors_headers, error_response, HttpResponse};
 
 /// Dispatch static add-in routes (`/wps-addin/*`, `/wps-slides-addin/*`), returning `None` for other paths.
 pub(super) fn serve_addin_route(path: &str, origin: Option<&str>) -> Option<HttpResponse> {
-    let (folder, rel_path) = if let Some(rel) = path.strip_prefix("/wps-addin/") {
-        ("wps-addin", rel)
+    let (folder, source_folder, rel_path) = if let Some(rel) = path.strip_prefix("/wps-addin/") {
+        ("wps-addin", "addins/wps-docs", rel)
     } else {
         let rel = path.strip_prefix("/wps-slides-addin/")?;
-        ("wps-slides-addin", rel)
+        ("wps-slides-addin", "addins/wps-slides", rel)
     };
+    let executable = std::env::current_exe().ok();
+    let base_candidates = addin_base_candidates(
+        folder,
+        source_folder,
+        executable.as_deref().and_then(Path::parent),
+    );
     Some(
-        serve_addin_file(folder, rel_path, origin)
+        serve_addin_file(&base_candidates, rel_path, origin)
             .unwrap_or_else(|| error_response(404, "file not found", origin)),
     )
 }
@@ -50,26 +56,35 @@ pub(super) fn is_safe_relative_addin_path(rel_path: &str) -> bool {
     has_normal
 }
 
-fn serve_addin_file(folder: &str, rel_path: &str, origin: Option<&str>) -> Option<HttpResponse> {
+fn addin_base_candidates(
+    folder: &str,
+    source_folder: &str,
+    executable_dir: Option<&Path>,
+) -> Vec<PathBuf> {
+    // Installed resources belong to the binary's version, even on build hosts
+    // where the original repository path still exists.
+    let mut base_candidates = Vec::new();
+    if let Some(parent) = executable_dir {
+        base_candidates.push(parent.join(folder));
+    }
+    base_candidates.push(PathBuf::from(source_folder));
+    base_candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(source_folder));
+    base_candidates
+}
+
+fn serve_addin_file(
+    base_candidates: &[PathBuf],
+    rel_path: &str,
+    origin: Option<&str>,
+) -> Option<HttpResponse> {
     if !is_safe_relative_addin_path(rel_path) {
         return None;
     }
 
-    // Installed resources belong to the binary's version, even on build hosts
-    // where the original repository path still exists.
-    let mut base_candidates = Vec::new();
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(parent) = exe_path.parent() {
-            base_candidates.push(parent.join(folder));
-        }
-    }
-    base_candidates.push(PathBuf::from(folder));
-    base_candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(folder));
-
     let mut found_bytes = None;
     let mut resolved_path = None;
 
-    for base in &base_candidates {
+    for base in base_candidates {
         let Ok(canon_base) = std::fs::canonicalize(base) else {
             continue;
         };
@@ -117,3 +132,6 @@ fn serve_addin_file(folder: &str, rel_path: &str, origin: Option<&str>) -> Optio
     add_cors_headers(&mut resp, origin);
     Some(resp)
 }
+
+#[cfg(test)]
+mod tests;

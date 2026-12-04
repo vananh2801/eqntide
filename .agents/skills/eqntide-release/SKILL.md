@@ -7,7 +7,7 @@ description: Prepare EqnTide releases and Windows/Linux packages, including Word
 
 Follow this workflow whenever preparing a stable release, a pre-release (`beta`/`rc`), a version bump, or local distribution packages.
 
-Start with `git status --short` and `git diff`; preserve existing user changes. Read `README.md`, `scripts/package_native.py`, `.github/workflows/build-native.yml`, and `.github/workflows/release.yml` as the current packaging contract. Official targets are Windows x64 and Linux x64; macOS packaging is suspended.
+Start with `git status --short` and `git diff`; preserve existing user changes. Read `README.md`, `scripts/packaging/package_native.py`, `.github/workflows/build-native.yml`, and `.github/workflows/release.yml` as the current packaging contract. Official targets are Windows x64 and Linux x64; macOS packaging is suspended.
 
 ## Distribution Contents & Host Boundaries
 
@@ -15,10 +15,10 @@ Every package stages both native binaries (`eqntide-cli`, `eqntide-desktop`) and
 
 | Host | Repository payload | Installation contract |
 | --- | --- | --- |
-| Microsoft Word (Windows) | `word-template/EqnTide.dotm` | Word `STARTUP` under `%APPDATA%\Microsoft\Word\` |
-| Microsoft PowerPoint (Windows) | `powerpoint-template/EqnTide.ppam` | `%APPDATA%\Microsoft\AddIns\EqnTide.ppam`; `Path` and `AutoLoad = 1` (`REG_DWORD`) under `HKCU\Software\Microsoft\Office\<ver>\PowerPoint\AddIns\EqnTide` |
-| WPS Writer (Windows/Linux) | `wps-addin/` | `EqnTide`, host type `wps`, URL `EqnTide_1.0.0/` |
-| WPS Presentation / Slides (Windows/Linux) | `wps-slides-addin/` | `EqnTideSlides`, host type `wpp`, URL `EqnTideSlides_1.0.0/` |
+| Microsoft Word (Windows) | `addins/word/EqnTide.dotm` | Word `STARTUP` under `%APPDATA%\Microsoft\Word\` |
+| Microsoft PowerPoint (Windows) | `addins/powerpoint/EqnTide.ppam` | `%APPDATA%\Microsoft\AddIns\EqnTide.ppam`; `Path` and `AutoLoad = 1` (`REG_DWORD`) under `HKCU\Software\Microsoft\Office\<ver>\PowerPoint\AddIns\EqnTide` |
+| WPS Writer (Windows/Linux) | `addins/wps-docs/` | `EqnTide`, host type `wps`, URL `EqnTide_1.0.0/` |
+| WPS Presentation / Slides (Windows/Linux) | `addins/wps-slides/` | `EqnTideSlides`, host type `wpp`, URL `EqnTideSlides_1.0.0/` |
 
 The WPS `1.0.0` registration paths are installer identifiers, independent of the Cargo release version. Do not replace them during a version bump. Both `publish.xml` and `authaddin.json` must retain the correct `wps`/`wpp` registrations and unrelated add-ins.
 
@@ -37,29 +37,29 @@ Never create a special release branch or toggle `prerelease` manually in `.githu
 
 Before packaging or tagging, verify or bump the exact same clean `X.Y.Z` version (no `-beta` or `+meta` suffix) across all three workspace manifests:
 
-1. `Cargo.toml` (`[package].version`) — validated by `scripts/package_native.py` and used as the base version for archive/package/installer names.
+1. `Cargo.toml` (`[package].version`) — validated by `scripts/packaging/package_native.py` and used as the base version for archive/package/installer names.
 2. `desktop/Cargo.toml` (`[package].version`) — compiled into `eqntide-desktop` as `CARGO_PKG_VERSION`, shown in **About**, and compared by `desktop/src/update.rs`.
 3. `crates/eqntide-editor/Cargo.toml` (`[package].version`) — kept aligned with the workspace.
 
 Rules:
-- Never put `-beta.1` into any `Cargo.toml`: `scripts/package_native.py` (`validate_versions`) rejects mismatched manifests or non-`X.Y.Z` versions, `rpmbuild` rejects `-` in `Version:`, `.deb` sorts hyphenated pre-releases higher than `X.Y.Z`, and `desktop/src/update.rs` (`parse_stable_semver`) parses `CARGO_PKG_VERSION` as three numeric components.
+- Never put `-beta.1` into any `Cargo.toml`: `scripts/packaging/package_native.py` (`validate_versions`) rejects mismatched manifests or non-`X.Y.Z` versions, `rpmbuild` rejects `-` in `Version:`, `.deb` sorts hyphenated pre-releases higher than `X.Y.Z`, and `desktop/src/update.rs` (`parse_stable_semver`) parses `CARGO_PKG_VERSION` as three numeric components.
 - For a beta tag like `vX.Y.Z-beta.1`, keep Cargo versions at clean `X.Y.Z` and put `-beta.1` only on the Git tag. The packager resolves the release label from `EQNTIDE_BUILD_TAG`, then `GITHUB_REF_NAME`, then an exact tag on `HEAD`. A matching prerelease tag produces `X.Y.Z-beta.1` filenames/directories, DEB version `X.Y.Z~beta.1`, and RPM `Version: X.Y.Z`, `Release: 0.beta.1`. A mismatched tag falls back to the clean crate version, so check the resolved label explicitly.
 - Update `Cargo.lock` if workspace versions changed (`cargo check --workspace` updates lockfile workspace entries cleanly).
 - Keep version examples in `README.md` aligned when bumping. Use the version/channel already authorized by the user; ask only if the intended new version or channel cannot be inferred from the request and existing changes.
 
 ## 3. Rebuild Word & PowerPoint Artifacts
 
-Run builders from the repository root before release validation and packaging. Both use the shared Python dependencies under `word-template/` (Python 3.11+ is needed by the packager's `tomllib`; CI uses Python 3.12):
+Run builders from the repository root before release validation and packaging. Both use the shared Python dependencies under `addins/shared/` (Python 3.11+ is needed by the packager's `tomllib`; CI uses Python 3.12):
 
 ```bash
-python3 -m pip install -r word-template/test-requirements.txt
-python3 word-template/build_dotm.py
-python3 powerpoint-template/build_ppam.py
+python3 -m pip install -r addins/shared/test-requirements.txt
+python3 addins/word/build_dotm.py
+python3 addins/powerpoint/build_ppam.py
 ```
 
 Rebuild the corresponding artifact after changes to its `.bas`, builder, shared VBA helpers, or embedded Ribbon/icons. Use a full build when VBA changes; `--ui-only` does not refresh compiled-in VBA source. Review generated binary changes and include required `.dotm`/`.ppam` updates in the release commit.
 
-`scripts/package_native.py` copies the existing `.dotm` and `.ppam`; it builds neither. `.github/workflows/build-native.yml` rebuilds both artifacts and runs the Python add-in/packaging tests before building native packages on Windows and Linux. Local packaging still requires the rebuild steps above; CI's separate test job also checks the committed artifacts against repository sources.
+`scripts/packaging/package_native.py` copies the existing `.dotm` and `.ppam`; it builds neither. `.github/workflows/build-native.yml` rebuilds both artifacts and runs the Python add-in/packaging tests before building native packages on Windows and Linux. Local packaging still requires the rebuild steps above; CI's separate test job also checks the committed artifacts against repository sources.
 
 ## 4. Pre-Flight Verification Gate
 
@@ -71,19 +71,19 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --all-targets --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 cargo deny --all-features --workspace --locked check advisories licenses bans sources
-python3 scripts/check_release.py
-python3 scripts/render_icons.py --check
-python3 -m py_compile scripts/package_native.py scripts/check_release.py scripts/configure_wps.py scripts/install-session-addins.py word-template/build_dotm.py powerpoint-template/build_ppam.py
+python3 scripts/packaging/check_release.py
+python3 scripts/assets/render_icons.py --check
+python3 -m py_compile scripts/packaging/package_native.py scripts/packaging/check_release.py scripts/install/configure_wps.py scripts/install/install-session-addins.py addins/word/build_dotm.py addins/powerpoint/build_ppam.py
 python3 -m unittest discover -s tests/python -p "test_*.py"
-node --check wps-addin/main.js
-node --check wps-slides-addin/main.js
+node --check addins/wps-docs/main.js
+node --check addins/wps-slides/main.js
 npm ci --prefix tests/wps
 npm test --prefix tests/wps
 ```
 
 Do not skip WPS regression tests because `node_modules` is absent; install the locked test dependencies first. `npm test --prefix tests/wps` covers Writer insertion/caret/Ribbon behavior and Slides regressions (`test_wps_slides.js`). Python discovery includes Word DOTM and PowerPoint PPAM XML/Ribbon/VBA source checks, icon synchronization, release tag/asset checks, and packaging/install/uninstall tests for both WPS hosts. These are structural or mocked tests, not proof of Office runtime behavior.
 
-`tests/run_all.sh --quick` is a convenient Rust/Python/WPS regression runner, but does not replace the format, Clippy, rustdoc, dependency-policy, or artifact-rebuild gates above. Validate changed workflow YAML and, on Windows, parse `scripts/*.ps1` with the PowerShell parser as CI does. Report failures and unavailable platform checks explicitly.
+`tests/run_all.sh --quick` (Bash) and `.\tests\run_all.bat --quick` (Windows) are convenient Rust/Python/WPS regression runners, but do not replace the format, Clippy, rustdoc, dependency-policy, or artifact-rebuild gates above. Validate changed workflow YAML and, on Windows, parse `scripts/install/*.ps1` with the PowerShell parser as CI does. Report failures and unavailable platform checks explicitly.
 
 ## 5. Local Distribution Packaging
 
@@ -93,7 +93,7 @@ Always build the full `--workspace` (root `Cargo.toml` sets `default-members = [
 
 ```bash
 cargo build --workspace --release --locked --target x86_64-unknown-linux-gnu
-python3 scripts/package_native.py --target x86_64-unknown-linux-gnu --format all
+python3 scripts/packaging/package_native.py --target x86_64-unknown-linux-gnu --format all
 ```
 
 Emits `eqntide-<version>-linux-x64.tar.gz`, `eqntide-<version>-linux-x64.deb`, and `eqntide-<version>-linux-x64.rpm`.
@@ -104,9 +104,9 @@ Emits `eqntide-<version>-linux-x64.tar.gz`, `eqntide-<version>-linux-x64.deb`, a
 
 ```powershell
 cargo build --workspace --release --locked --target x86_64-pc-windows-msvc
-python scripts/package_native.py --target x86_64-pc-windows-msvc
-$version = python scripts/package_native.py --print-version
-makensis "/DPACKAGE_DIR=$((Resolve-Path "dist/windows/$version").Path)" scripts/installer.nsi
+python scripts/packaging/package_native.py --target x86_64-pc-windows-msvc
+$version = python scripts/packaging/package_native.py --print-version
+makensis "/DPACKAGE_DIR=$((Resolve-Path "dist/windows/$version").Path)" scripts/packaging/installer.nsi
 ```
 
 Verify Windows Setup output keeps the `-setup.exe` suffix (`eqntide-<version>-windows-x64-setup.exe`), which `desktop/src/update.rs` selects for Windows browser download handoff.
@@ -125,7 +125,7 @@ For prerelease previews before creating a tag, set `EQNTIDE_BUILD_TAG` to the in
 Before creating or pushing a release tag:
 
 1. Confirm `git status --short` is clean (all version bumps and doc updates committed).
-2. Confirm `python3 scripts/package_native.py --print-version` returns the expected `X.Y.Z` (or `X.Y.Z-<suffix>` when checking out a matching tag).
+2. Confirm `python3 scripts/packaging/package_native.py --print-version` returns the expected `X.Y.Z` (or `X.Y.Z-<suffix>` when checking out a matching tag).
 3. Ensure the exact tag and its resulting stable/prerelease mode are authorized. An earlier explicit request to publish that tag is sufficient; local packaging alone does not authorize tagging or pushing. If authorization is missing, finish the reviewable release preparation before asking.
-4. Check that the tag's `X.Y.Z` matches all three manifests. Pushing `v*` triggers `release.yml`, which calls the reusable `ci.yml` (Rust, documentation, Python, WPS, dependency policy, then `build-native.yml`) before publishing. Manual dispatch runs the same checks but publishes only when the ref is a tag. `scripts/check_release.py` rejects malformed/mismatched tags and conflicting packaging labels; `--artifacts dist` also requires all four nonempty release assets before publication. The local pre-flight gate remains required before pushing.
+4. Check that the tag's `X.Y.Z` matches all three manifests. Pushing `v*` triggers `release.yml`, which calls the reusable `ci.yml` (Rust, documentation, Python, WPS, dependency policy, then `build-native.yml`) before publishing. Manual dispatch runs the same checks but publishes only when the ref is a tag. `scripts/packaging/check_release.py` rejects malformed/mismatched tags and conflicting packaging labels; `--artifacts dist` also requires all four nonempty release assets before publication. The local pre-flight gate remains required before pushing.
 5. After an authorized publish, verify the workflow completed, the expected Linux archives/DEB/RPM and Windows `-setup.exe` are attached, and GitHub reports the intended release mode. Report the tag, release URL, checks, and any untested hosts; do not report a successful release while the workflow is pending or failed.

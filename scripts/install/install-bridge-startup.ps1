@@ -7,9 +7,18 @@ param(
     [string]$BaseDir = (Split-Path -Parent $PSScriptRoot)
 )
 $ErrorActionPreference = 'Stop'
+$SourceRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$SourceLayout = (Test-Path (Join-Path $SourceRoot 'Cargo.toml')) -and (Test-Path (Join-Path $SourceRoot 'addins'))
+if ($SourceLayout -and -not $PSBoundParameters.ContainsKey('BaseDir')) {
+    $BaseDir = $SourceRoot
+}
 $Exe = [IO.Path]::GetFullPath((Join-Path $BaseDir 'eqntide-cli.exe'))
 $Desktop = [IO.Path]::GetFullPath((Join-Path $BaseDir 'eqntide-desktop.exe'))
-$LaunchScript = Join-Path $BaseDir 'scripts\install-bridge-startup.ps1'
+$LaunchScript = $PSCommandPath
+if ($SourceLayout) {
+    if (-not (Test-Path -LiteralPath $Exe)) { $Exe = Join-Path $BaseDir 'target\release\eqntide-cli.exe' }
+    if (-not (Test-Path -LiteralPath $Desktop)) { $Desktop = Join-Path $BaseDir 'target\release\eqntide-desktop.exe' }
+}
 $Startup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\EqnTide Bridge.vbs'
 
 function Get-OwnedBridge {

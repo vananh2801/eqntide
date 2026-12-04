@@ -9,7 +9,7 @@ const nsM = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
 const nsW = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 function controller() {
   const context = vm.createContext({ console, DOMParser, XMLSerializer, alert: message => { throw Error(message); } });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../wps-addin/main.js'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../addins/wps-docs/main.js'), 'utf8'), context);
   context.wpsLog = () => {};
   return context;
 }
@@ -623,7 +623,7 @@ for (const atDocEnd of [false, true]) {
     XMLSerializer,
     alert: msg => alerts.push(msg)
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../wps-addin/main.js'), 'utf8'), c);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../addins/wps-docs/main.js'), 'utf8'), c);
   c.wpsLog = msg => logs.push(msg);
 
   let text = 'A B';
@@ -866,7 +866,7 @@ for (const platform of ['Linux x86_64', 'Win32']) {
     setTimeout(fn) { timers.push(fn); return timers.length; },
     alert: msg => alerts.push(msg)
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../wps-addin/main.js'), 'utf8'), c);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../addins/wps-docs/main.js'), 'utf8'), c);
   c.wpsLog = () => {};
 
   const ole26 = '<' + 'OLE_26_CHARS_PLACEHOLDER' + '>';

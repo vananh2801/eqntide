@@ -11,6 +11,11 @@ REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 WPS_ADDIN_DIR="${REPO_DIR}/wps-addin"
 WPS_SLIDES_ADDIN_DIR="${REPO_DIR}/wps-slides-addin"
+if [[ -f "${SCRIPT_DIR}/../../Cargo.toml" && -d "${SCRIPT_DIR}/../../addins" ]]; then
+  REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+  WPS_ADDIN_DIR="${REPO_DIR}/addins/wps-docs"
+  WPS_SLIDES_ADDIN_DIR="${REPO_DIR}/addins/wps-slides"
+fi
 
 ACTION="install"
 if [[ "${1:-}" == "--uninstall" || "${1:-}" == "uninstall" ]]; then

@@ -2,8 +2,8 @@
 """Export brand logo SVG into PNG and multi-size Windows ICO assets.
 
 Usage:
-  python3 scripts/export_brand_icons.py          # Regenerate brand PNGs and icon.ico
-  python3 scripts/export_brand_icons.py --check  # Verify brand PNG and ICO formats/sizes
+  python3 scripts/assets/export_brand_icons.py          # Regenerate brand PNGs and icon.ico
+  python3 scripts/assets/export_brand_icons.py --check  # Verify brand PNG and ICO formats/sizes
 
 Supported SVG renderers (checked in order when exporting):
   resvg, rsvg-convert, cairosvg (Python), inkscape, magick
@@ -20,14 +20,14 @@ import sys
 import tempfile
 import zlib
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 LOGO_SVG = ROOT / "assets/brand/logo.svg"
 BRAND_PNG = ROOT / "assets/brand/icon.png"
 BRAND_ICO = ROOT / "assets/brand/icon.ico"
-WPS_ICON_32 = ROOT / "wps-addin/assets/icon-32.png"
-WPS_ICON_64 = ROOT / "wps-addin/assets/icon-64.png"
-WPS_SLIDES_ICON_32 = ROOT / "wps-slides-addin/assets/icon-32.png"
-WPS_SLIDES_ICON_64 = ROOT / "wps-slides-addin/assets/icon-64.png"
+WPS_ICON_32 = ROOT / "addins/wps-docs/assets/icon-32.png"
+WPS_ICON_64 = ROOT / "addins/wps-docs/assets/icon-64.png"
+WPS_SLIDES_ICON_32 = ROOT / "addins/wps-slides/assets/icon-32.png"
+WPS_SLIDES_ICON_64 = ROOT / "addins/wps-slides/assets/icon-64.png"
 
 PNG_TARGETS: tuple[tuple[Path, int], ...] = (
     (BRAND_PNG, 512),

@@ -1,11 +1,11 @@
 # EqnTide Testing & AI Visual Inspection Guide
 
-Rust integration tests, Python packaging tests, and WPS JavaScript tests are grouped in the `tests/` directory:
+Rust integration tests, Python packaging tests, and WPS JavaScript tests are grouped in the `tests/` directory. Run the commands below from the repository root:
 
 ```text
 tests/
-├── TESTING.md                      # Test workflow and AI visual inspection guide
 ├── run_all.sh                      # Full test runner (supports --quick and --visual)
+├── run_all.bat                     # Native Windows test runner with the same modes
 ├── conversion_matrix.rs            # MathML ↔ OMML ↔ MTEF ↔ OLE ↔ EMF ↔ Flat OPC ↔ LaTeX ↔ PNG/SVG conversion matrix, DOCX, and HTTP service tests
 ├── cross_conversion.rs             # OMML ↔ MTEF cross-conversion regressions for complex structures
 ├── export_verification.rs          # Reference exports (.mathml, .omml.xml, .ole, .emf, .png) and white-background images for AI inspection
@@ -18,6 +18,7 @@ tests/
 │   ├── test_powerpoint_ribbon.py   # EqnTide.ppam contents: PresentationML, VBA streams, Win32 PtrSafe, and Ribbon
 │   ├── test_release_validation.py  # Tag/version and complete release asset validation before publishing
 │   ├── test_vba_filetime.py        # FILETIME helper tests for build_dotm.py / build_ppam.py
+│   ├── test_windows_dev_scripts.py # Batch modes, failure propagation, and wrapper arguments on Windows CI
 │   └── test_word_ribbon.py         # EqnTide.dotm contents: VBA streams, class modules, and Flat OPC cleanup
 └── wps/
     ├── package.json
@@ -39,7 +40,7 @@ OMML and DOCX packaging regression suites live alongside their corresponding mod
 | OLE XML | [`src/docx/ole_xml/tests.rs`](../src/docx/ole_xml/tests.rs) | `ObjectID` range, VML shape-type identifiers, and references between elements. |
 | Conversion service | [`src/service/tests.rs`](../src/service/tests.rs), [`service/tests/omml.rs`](../src/service/tests/omml.rs) | Shared OMML conversion services, text-style preservation, and errors for oversized matrices. |
 
-The full module tree is in [CODING_CONVENTIONS.md](../CODING_CONVENTIONS.md#2-workspace-architecture--module-layout). These suites belong to Tier 1 below and are collected automatically by `cargo test --workspace --all-targets`.
+The full module tree is in [CODING_CONVENTIONS.md](CODING_CONVENTIONS.md#2-workspace-architecture--module-layout). These suites belong to Tier 1 below and are collected automatically by `cargo test --workspace --all-targets`.
 
 ---
 
@@ -52,6 +53,19 @@ The full module tree is in [CODING_CONVENTIONS.md](../CODING_CONVENTIONS.md#2-wo
 ./tests/run_all.sh --quick   # Run Rust + Python + Node tests without exporting the full PNG catalog
 ./tests/run_all.sh --visual  # Export white-background images and list them for AI or manual inspection
 ```
+
+On Windows, use Command Prompt or PowerShell without Git Bash or WSL:
+
+```bat
+py -3 -m pip install -r addins/shared/test-requirements.txt
+.\tests\run_all.bat
+.\tests\run_all.bat --quick
+.\tests\run_all.bat --visual
+```
+
+Both runners resolve the repository from their own location and stop at the first failed command. The batch runner uses `py -3`, falling back to `python`; non-visual modes require Python 3.11+, Cargo, Node.js, and npm. It runs `npm ci` when test dependencies are absent. Native batch smoke tests run automatically in the Windows CI Python suite with isolated fake tools and temporary directories.
+
+Add-in setup already has `scripts\install\install-addin.bat`. For the Windows login bridge, use `scripts\install\install-bridge-startup.bat`, which forwards PowerShell switches such as `-Stop` and `-Uninstall`. Linux bridge setup uses `install-bridge-service.sh` and systemd.
 
 ---
 
@@ -94,13 +108,13 @@ Checks include:
 python3 -m unittest discover -s tests/python -p "test_*.py" -v
 ```
 
-If `olefile` / `oletools` are installed for a different Python interpreter, add the appropriate directory to `PYTHONPATH`; `tests/run_all.sh` detects this path automatically. Install the Word/PowerPoint VBA test dependencies with `pip install -r word-template/test-requirements.txt`.
+If `olefile` / `oletools` are installed for a different Python interpreter, add the appropriate directory to `PYTHONPATH`; `tests/run_all.sh` detects this path automatically. Install the Word/PowerPoint VBA test dependencies with `pip install -r addins/shared/test-requirements.txt`.
 
 **WPS Add-in Node.js (`tests/wps/`):**
 
 ```bash
-node --check wps-addin/main.js
-node --check wps-slides-addin/main.js
+node --check addins/wps-docs/main.js
+node --check addins/wps-slides/main.js
 npm ci --prefix tests/wps
 npm test --prefix tests/wps
 ```

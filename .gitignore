@@ -6,7 +6,7 @@ dist/
 /skills/
 *.exe
 *.zip
-word-template/tmp_build/
-word-template/*.bin
-word-template/*.new
+addins/word/tmp_build/
+addins/word/*.bin
+addins/word/*.new
 **/__pycache__/
