@@ -57,6 +57,15 @@ fn test_flat_opc_roundtrip_mathtype_ole() {
     assert!(opc_xml.contains("/word/media/equation"));
     assert!(opc_xml.contains("Equation.DSMT4"));
 
+    let root = xml::parse(opc_xml.as_bytes()).unwrap();
+    let object = root
+        .iter()
+        .into_iter()
+        .find(|element| element.is(NS_O, "OLEObject"))
+        .unwrap();
+    let identifier = object.attr(None, "ObjectID").unwrap();
+    assert!(identifier.strip_prefix('_').unwrap().parse::<i32>().is_ok());
+
     let recovered = flat_opc_to_mathml(&opc_xml).expect("parse MathType flat OPC");
     let mi_list = recovered.find_all("mi");
     assert!(mi_list.iter().any(|node| node.text == "y"));

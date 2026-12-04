@@ -210,10 +210,7 @@ impl Job {
                     &img_name["word/".len()..],
                 );
                 ensure_default_extension(&mut self.ct_root, picture.ext, picture.content_type);
-                let obj_id = format!(
-                    "_{}",
-                    1_000_000_000u128 + uuid::Uuid::new_v4().as_u128() % 9_000_000_000u128
-                );
+                let obj_id = new_object_id();
                 make_object_run(
                     &rel_id,
                     &img_rid,
@@ -225,7 +222,7 @@ impl Job {
                 )
             }
             None => {
-                let obj_id = format!("{{{}}}", uuid::Uuid::new_v4().to_string().to_uppercase());
+                let obj_id = new_object_id();
                 let omath = omath_fallback.ok_or_else(|| {
                     Error::Xml("missing omath fallback for equation without preview".into())
                 })?;

@@ -40,7 +40,7 @@ use crate::render::emf::render_emf_with_mtef;
 use crate::xml::{self, Element, Node};
 
 use super::consts::*;
-use super::ole_xml::make_object_run;
+use super::ole_xml::{make_object_run, new_object_id};
 use super::to_omml::{build_rel_map, collect_imagedata_rids};
 
 pub use batch_extract::extract_flat_opc_equations_in_order;
@@ -434,7 +434,7 @@ fn make_mathtype_part_names() -> MathTypePartNames {
         ole_target: format!("embeddings/oleObject{uid}.bin"),
         image_target: format!("media/equation{uid}.emf"),
         shape_id: format!("_x0000_i{uid}"),
-        object_id: format!("_{}", id.as_u128()),
+        object_id: new_object_id(),
         uid,
     }
 }

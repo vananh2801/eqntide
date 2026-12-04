@@ -42,10 +42,22 @@ fn generated_shape_ids_do_not_collide_with_retained_drawings() {
         let equations = find_mathtype_ole_in_subtree(&root);
         assert_eq!(equations.len(), 2);
         for equation in equations {
+            let object_id = equation.attr(None, "ObjectID").unwrap();
+            assert!(object_id.strip_prefix('_').unwrap().parse::<i32>().is_ok());
             let shape_id = equation.attr(None, "ShapeID").unwrap();
             assert!(!["_x0000_i1025", "_x0000_i1026", "picture"].contains(&shape_id));
             assert!(ids.contains(&shape_id));
         }
+        let type_ids: Vec<_> = root
+            .iter()
+            .into_iter()
+            .filter(|element| element.is(NS_V, "shapetype"))
+            .filter_map(|element| element.attr(None, "id"))
+            .collect();
+        assert_eq!(
+            type_ids.iter().copied().collect::<HashSet<_>>().len(),
+            type_ids.len()
+        );
     }
 }
 

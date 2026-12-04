@@ -7,6 +7,14 @@ use crate::xml::{self, Element, Node};
 
 use super::consts::*;
 
+const SHAPETYPE_XML: &str = r#"<v:shapetype xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" id="_x0000_t75" coordsize="21600,21600" o:spt="75" o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f"><v:stroke joinstyle="miter"/><v:formulas><v:f eqn="if lineDrawn pixelLineWidth 0"/><v:f eqn="sum @0 1 0"/><v:f eqn="sum 0 0 @1"/><v:f eqn="prod @2 1 2"/><v:f eqn="prod @3 21600 pixelWidth"/><v:f eqn="prod @3 21600 pixelHeight"/><v:f eqn="sum @0 0 1"/><v:f eqn="prod @6 1 2"/><v:f eqn="prod @7 21600 pixelWidth"/><v:f eqn="sum @8 21600 0"/><v:f eqn="prod @7 21600 pixelHeight"/><v:f eqn="sum @10 21600 0"/></v:formulas><v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/><o:lock v:ext="edit" aspectratio="t"/></v:shapetype>"#;
+
+/// Generate an Office OLE object identifier within the signed 32-bit range.
+pub(super) fn new_object_id() -> String {
+    let value = 1 + uuid::Uuid::new_v4().as_u128() % i32::MAX as u128;
+    format!("_{value}")
+}
+
 /// Build an `mc:AlternateContent` element that offers:
 ///
 /// * `mc:Choice` — the MathType OLE object (used when Word can call MathType)
@@ -53,10 +61,12 @@ pub fn make_ole_xml(
     let mut wobj = Element::new(Some(NS_W), Some("w"), "object");
     wobj.set_attr(Some(NS_W), Some("w"), "dxaOrig", &dxa_w.to_string());
     wobj.set_attr(Some(NS_W), Some("w"), "dyaOrig", &dxa_h.to_string());
+    let shape_type_id = format!("{shape_id}_type");
+    wobj.push(shapetype(&shape_type_id));
 
     let mut vshape = Element::new(Some(NS_V), Some("v"), "shape");
     vshape.set_attr(None, None, "id", shape_id);
-    vshape.set_attr(None, None, "type", "#_x0000_t75");
+    vshape.set_attr(None, None, "type", &format!("#{shape_type_id}"));
     vshape.set_attr(
         None,
         None,
@@ -91,28 +101,14 @@ pub fn make_ole_xml(
     ac
 }
 
-pub(super) const SHAPETYPE_XML: &str = r#"<v:shapetype xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" id="_x0000_t75" coordsize="21600,21600" o:spt="75" o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f"><v:stroke joinstyle="miter"/><v:formulas><v:f eqn="if lineDrawn pixelLineWidth 0"/><v:f eqn="sum @0 1 0"/><v:f eqn="sum 0 0 @1"/><v:f eqn="prod @2 1 2"/><v:f eqn="prod @3 21600 pixelWidth"/><v:f eqn="prod @3 21600 pixelHeight"/><v:f eqn="sum @0 0 1"/><v:f eqn="prod @6 1 2"/><v:f eqn="prod @7 21600 pixelWidth"/><v:f eqn="sum @8 21600 0"/><v:f eqn="prod @7 21600 pixelHeight"/><v:f eqn="sum @10 21600 0"/></v:formulas><v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/><o:lock v:ext="edit" aspectratio="t"/></v:shapetype>"#;
-
-pub(super) fn shapetype() -> Element {
-    static SHAPETYPE: OnceLock<Element> = OnceLock::new();
-    SHAPETYPE
-        .get_or_init(|| {
-            let mut e =
-                xml::parse(SHAPETYPE_XML.as_bytes()).expect("static shapetype is well-formed");
-            e.nsdecls.clear(); // the serialiser declares v:/o: only where they are missing
-            e
-        })
-        .clone()
-}
-
 /// Build the `w:r` Word writes for an inline MathType equation:
 ///
 /// ```text
 /// <w:r>
 ///   <w:rPr><w:position w:val="-8"/></w:rPr>          ← aligns the picture's baseline
 ///   <w:object w:dxaOrig=".." w:dyaOrig="..">
-///     <v:shapetype id="_x0000_t75" …/>
-///     <v:shape id=".." type="#_x0000_t75" style="width:..pt;height:..pt" o:ole="">
+///     <v:shapetype id=".._type" …/>
+///     <v:shape id=".." type="#.._type" style="width:..pt;height:..pt" o:ole="">
 ///       <v:imagedata r:id="rIdImgN" o:title=""/>      ← the preview picture
 ///     </v:shape>
 ///     <o:OLEObject Type="Embed" ProgID="Equation.DSMT4" … r:id="rIdOleN"/>
@@ -145,11 +141,12 @@ pub fn make_object_run(
     let mut obj = Element::new(Some(NS_W), Some("w"), "object");
     obj.set_attr(Some(NS_W), Some("w"), "dxaOrig", &dxa_w.to_string());
     obj.set_attr(Some(NS_W), Some("w"), "dyaOrig", &dxa_h.to_string());
-    obj.push(shapetype());
+    let shape_type_id = format!("{shape_id}_type");
+    obj.push(shapetype(&shape_type_id));
 
     let mut shape = Element::new(Some(NS_V), Some("v"), "shape");
     shape.set_attr(None, None, "id", shape_id);
-    shape.set_attr(None, None, "type", "#_x0000_t75");
+    shape.set_attr(None, None, "type", &format!("#{shape_type_id}"));
     shape.set_attr(
         None,
         None,
@@ -323,3 +320,20 @@ pub fn sanitize_document_baselines(el: &mut Element) {
         });
     }
 }
+
+fn shapetype(shape_type_id: &str) -> Element {
+    static SHAPETYPE: OnceLock<Element> = OnceLock::new();
+    let mut shape_type = SHAPETYPE
+        .get_or_init(|| {
+            let mut element =
+                xml::parse(SHAPETYPE_XML.as_bytes()).expect("static shapetype is well-formed");
+            element.nsdecls.clear();
+            element
+        })
+        .clone();
+    shape_type.set_attr(None, None, "id", shape_type_id);
+    shape_type
+}
+
+#[cfg(test)]
+mod tests;
