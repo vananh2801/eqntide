@@ -38,6 +38,12 @@ class NativeIntegration(unittest.TestCase):
             self.assertIn("EQNTIDE_DESKTOP_BIN=", (stage / "start-server.bat").read_text())
             installer = (pack.ROOT / "scripts/packaging/installer.nsi").read_text()
             self.assertIn(r'OutFile "${PACKAGE_DIR}\eqntide-${APP_VERSION}-windows-${APP_ARCH}-setup.exe"', installer)
+            icons = re.findall(r'^!define MUI_(?:UN)?ICON "([^"]+)"', installer, re.M)
+            self.assertEqual(len(icons), 2)
+            for icon in icons:
+                prefix = '${PACKAGE_DIR}\\windows-stage\\'
+                self.assertTrue(icon.startswith(prefix), icon)
+                self.assertTrue((stage / icon.removeprefix(prefix).replace('\\', '/')).is_file(), icon)
             for path in re.findall(r'^\s*File(?: /r)? "\$\{PACKAGE_DIR\}\\windows-stage\\([^"]+)"', installer, re.M):
                 path = path.replace("\\", "/")
                 self.assertTrue(list(stage.glob(path)), path)
