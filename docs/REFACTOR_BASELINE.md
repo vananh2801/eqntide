@@ -188,7 +188,7 @@ from the initial refactor acceptance above.
 Current verification evidence is under `target/wps-performance-gates/`:
 
 - All four Rust workspace gates pass: 648 tests pass, five remain intentionally ignored.
-- Python discovery collects 78 tests: 74 pass and four native Windows tests are skipped.
+- Python discovery collects 79 tests: 75 pass and four native Windows tests are skipped.
 - WPS syntax and behavior suites pass, including eight collection-budget tests and 32 Slides scenarios.
 - The five-package architecture check, engine/editor check, dependency-policy checks, and strict OpenSpec validation pass; all 101 implementation tasks are checked off.
 - The latest Linux TAR.GZ/DEB/RPM and Windows Setup under `dist/*/1.6.1/` contain the corrected Writer scripts, verified against source after packaging.

@@ -229,6 +229,17 @@ def main():
         parser.error("Only Linux and Windows packaging is supported; macOS support is temporarily disabled (no test hardware).")
     windows = "windows" in args.target
     arch_label = arch_label_for_target(args.target)
+    if not windows:
+        missing_tools = [
+            tool for tool, formats in (("dpkg-deb", ("deb", "all")), ("rpmbuild", ("rpm", "all")))
+            if args.format in formats and shutil.which(tool) is None
+        ]
+        if missing_tools:
+            parser.error(
+                f"Missing packaging tools in PATH: {', '.join(missing_tools)}. "
+                "Install dpkg for DEB and rpm-build/rpm for RPM, "
+                "or use --format portable for TAR.GZ only."
+            )
     binary_dir = ROOT / "target" / args.target / args.profile
     if not binary_dir.exists():
         binary_dir = ROOT / "target" / args.profile

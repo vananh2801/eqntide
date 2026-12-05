@@ -207,12 +207,23 @@ Low-level codecs are exposed under `eqntide::omml` (`omml_to_mathml`, `mathml_to
 
 - **Rust:** Stable toolchain via [rustup](https://rustup.rs/).
 - **Linux build/runtime libs** (no WebKit required):
-  - *Fedora:* `sudo dnf install git gcc gcc-c++ make pkgconf-pkg-config rpm-build python3 libX11-devel libXi-devel libXrandr-devel libxkbcommon-devel mesa-libGL-devel wayland-devel`
-  - *Ubuntu/Debian:* `sudo apt-get install git build-essential pkg-config python3 dpkg-dev libx11-dev libxi-dev libxrandr-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev`
+  - *Fedora:* `sudo dnf install git gcc gcc-c++ make pkgconf-pkg-config dpkg rpm-build python3 libX11-devel libXi-devel libXrandr-devel libxkbcommon-devel mesa-libGL-devel wayland-devel`
+  - *Ubuntu/Debian:* `sudo apt-get update && sudo apt-get install git build-essential pkg-config python3 dpkg dpkg-dev rpm libx11-dev libxi-dev libxrandr-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev`
   - *Runtime:* OpenGL, X11 or Wayland, XDG Desktop Portal, and `zenity`.
 - **Windows:** Visual Studio C++ Build Tools + Windows SDK (`.cargo/config.toml` links static CRT for `x86_64-pc-windows-msvc`).
 - **Packaging / DOTM rebuild:** Python 3.11+ (`dpkg-deb` for DEB, `rpmbuild` for RPM, NSIS for Windows setup installer).
 - **WPS tests:** Node.js and npm. The test runners install locked Node dependencies when `tests/wps/node_modules` is absent.
+
+The Linux prerequisite commands include both package builders, so Fedora and
+Ubuntu/Debian can each produce DEB and RPM packages:
+
+| Output | Required command | Fedora package | Ubuntu/Debian package |
+| --- | --- | --- | --- |
+| DEB | `dpkg-deb` | [`dpkg`](https://packages.fedoraproject.org/pkgs/dpkg/dpkg/) | `dpkg` |
+| RPM | `rpmbuild` | `rpm-build` | [`rpm`](https://packages.ubuntu.com/noble/amd64/rpm/filelist) |
+
+The commands must be available in the terminal's `PATH`; tools added only to a
+single build command's environment are not available automatically in later commands.
 
 ### Build & Run Tests
 
@@ -247,6 +258,11 @@ python3 addins/powerpoint/build_ppam.py
 # Linux packages -> dist/linux/<version>/
 python3 scripts/packaging/package_native.py --target x86_64-unknown-linux-gnu --format all
 ```
+
+`--format all` requires both `dpkg-deb` and `rpmbuild` in `PATH`. Install them with
+`sudo dnf install dpkg rpm-build` on Fedora, or `sudo apt install dpkg rpm` on
+Debian/Ubuntu. Use `--format portable` for TAR.GZ only, `--format deb` for DEB only,
+or `--format rpm` for RPM only. Missing tools are reported before staging any output.
 
 ```powershell
 # Windows NSIS Setup -> dist/windows/<version>/eqntide-<version>-windows-x64-setup.exe

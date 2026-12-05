@@ -463,7 +463,7 @@ class SessionAddins(unittest.TestCase):
                 self.assertTrue((tree / 'etc/xdg/autostart/eqntide-addins.desktop').exists())
                 self.assertTrue((tree / 'usr/lib/eqntide/scripts/install-session-addins.py').exists())
             original = subprocess.run
-            with patch.object(pack, 'validate_versions'), patch.object(pack, 'resolve_release_version', return_value=f'{pack.VERSION}-beta.1'), patch.object(pack, 'populate', side_effect=populate), patch.object(subprocess, 'run_original', original, create=True), patch.object(pack.subprocess, 'run', side_effect=inspect_deb), patch.object(sys, 'argv', ['package_native.py', '--target', 'x86_64-unknown-linux-gnu', '--format', 'deb', '--output', str(output)]):
+            with patch.object(pack, 'validate_versions'), patch.object(pack, 'resolve_release_version', return_value=f'{pack.VERSION}-beta.1'), patch.object(pack.shutil, 'which', side_effect=lambda tool: '/test/bin/dpkg-deb' if tool == 'dpkg-deb' else None), patch.object(pack, 'populate', side_effect=populate), patch.object(subprocess, 'run_original', original, create=True), patch.object(pack.subprocess, 'run', side_effect=inspect_deb), patch.object(sys, 'argv', ['package_native.py', '--target', 'x86_64-unknown-linux-gnu', '--format', 'deb', '--output', str(output)]):
                 pack.main()
 
             def inspect_rpm(args, **kwargs):
@@ -479,7 +479,7 @@ class SessionAddins(unittest.TestCase):
                 built = top_dir / 'RPMS/x86_64/eqntide-1.0.0-0.beta.1.x86_64.rpm'
                 built.parent.mkdir(parents=True, exist_ok=True)
                 built.write_bytes(b'fake-rpm')
-            with patch.object(pack, 'validate_versions'), patch.object(pack, 'resolve_release_version', return_value=f'{pack.VERSION}-beta.1'), patch.object(pack, 'populate', side_effect=populate), patch.object(pack.subprocess, 'run', side_effect=inspect_rpm), patch.object(sys, 'argv', ['package_native.py', '--target', 'x86_64-unknown-linux-gnu', '--format', 'rpm', '--output', str(output)]):
+            with patch.object(pack, 'validate_versions'), patch.object(pack, 'resolve_release_version', return_value=f'{pack.VERSION}-beta.1'), patch.object(pack.shutil, 'which', side_effect=lambda tool: '/test/bin/rpmbuild' if tool == 'rpmbuild' else None), patch.object(pack, 'populate', side_effect=populate), patch.object(pack.subprocess, 'run', side_effect=inspect_rpm), patch.object(sys, 'argv', ['package_native.py', '--target', 'x86_64-unknown-linux-gnu', '--format', 'rpm', '--output', str(output)]):
                 pack.main()
             self.assertTrue((output / f'linux/{pack.VERSION}-beta.1/eqntide-{pack.VERSION}-beta.1-linux-x64.rpm').is_file())
 
@@ -595,6 +595,38 @@ class SessionAddins(unittest.TestCase):
 
 
 class SupportedPlatforms(unittest.TestCase):
+    def test_missing_package_tools_are_reported_before_staging(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        scenarios = [
+            ('deb', {}, ['dpkg-deb']),
+            ('rpm', {}, ['rpmbuild']),
+            ('all', {}, ['dpkg-deb', 'rpmbuild']),
+            ('all', {'rpmbuild': '/test/bin/rpmbuild'}, ['dpkg-deb']),
+            ('all', {'dpkg-deb': '/test/bin/dpkg-deb'}, ['rpmbuild']),
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'dist'
+            for package_format, available, missing in scenarios:
+                stderr = io.StringIO()
+                arguments = ['package_native.py', '--target', 'x86_64-unknown-linux-gnu',
+                             '--format', package_format, '--output', str(output)]
+                with self.subTest(package_format=package_format, available=available), \
+                        patch.object(pack, 'validate_versions'), \
+                        patch.object(pack, 'resolve_release_version', return_value=pack.VERSION), \
+                        patch.object(pack.shutil, 'which', side_effect=available.get), \
+                        patch.object(pack, 'populate') as populate, \
+                        patch.object(sys, 'argv', arguments), \
+                        contextlib.redirect_stderr(stderr), \
+                        self.assertRaises(SystemExit) as error:
+                    pack.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('Missing packaging tools in PATH: ' + ', '.join(missing), stderr.getvalue())
+                self.assertIn('--format portable', stderr.getvalue())
+                self.assertNotIn('Traceback', stderr.getvalue())
+                populate.assert_not_called()
+                self.assertFalse(output.exists(), 'missing tools must not create partial output')
 
     def test_macos_packaging_is_rejected_before_staging(self):
         from unittest.mock import patch
