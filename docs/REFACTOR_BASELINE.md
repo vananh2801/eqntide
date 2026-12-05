@@ -161,6 +161,43 @@ Windows executables/Setup were cross-built and inspected on Linux; Windows nativ
 
 README, architecture/testing guides, agent instructions, repository skills, workflows, test runners and asset tooling were reconciled with the final paths, ownership and version source. Strict OpenSpec validation passes; the change remains active for review before an explicitly requested archive.
 
-## Change closure (2026-12-05)
+## Post-refactor validation (2026-12-05)
 
-The 101-task change was archived as `openspec/changes/archive/2026-12-05-refactor-product-workspace/` after syncing the release-packaging and workspace-dependency-policy deltas. No version bump, tag, or release publication was performed.
+The user subsequently tested the Linux applications and WPS add-ins. Writer
+testing exposed two gaps in Toggle TeX: freshly imported EMBED fields were not
+discoverable until reopening the document, and repeated document-wide object
+lookups stalled larger selections. These have been corrected and verified with
+the user in WPS Writer. WPS Slides uses its separate shape/metadata path; the user
+also confirmed that its current functions remain operational.
+
+Writer discovery now uses Code/Result bounds without requiring hidden field
+characters in Range.Text. It prefers complete local field collections and bounds
+document fallbacks to the selected neighborhood. Imported packages carry their
+formatting before insertion, avoiding global shape lookup when the host has not
+indexed the new object. Regression coverage includes unsaved fields, protected
+selection boundaries, malformed wrappers, and eight host-call-budget scenarios
+with 2,000 objects.
+
+Observed live Writer batches of 25 equations took 457 ms to convert to LaTeX and
+551 ms to convert back; discovery took 46 ms and insertion shape lookup took 2 ms.
+These are batch timings from this Linux host, not general performance guarantees.
+The user confirmed that both directions feel smooth. Managed WPS profile scripts
+were updated with backups during this later debugging work; this was separate
+from the initial refactor acceptance above.
+
+Current verification evidence is under `target/wps-performance-gates/`:
+
+- All four Rust workspace gates pass: 648 tests pass, five remain intentionally ignored.
+- Python discovery collects 78 tests: 74 pass and four native Windows tests are skipped.
+- WPS syntax and behavior suites pass, including eight collection-budget tests and 32 Slides scenarios.
+- The five-package architecture check, engine/editor check, dependency-policy checks, and strict OpenSpec validation pass; all 101 implementation tasks are checked off.
+- The latest Linux TAR.GZ/DEB/RPM and Windows Setup under `dist/*/1.6.1/` contain the corrected Writer scripts, verified against source after packaging.
+
+Windows native execution, Word/PowerPoint runtime behavior, and interactive
+Windows install/upgrade/uninstall remain unverified locally. Build and structural
+checks do not establish those runtime results. The implemented change was archived
+as `openspec/changes/archive/2026-12-05-refactor-product-workspace/` after syncing
+its release-packaging and workspace-dependency-policy deltas. All 101 tasks are
+complete and all 36 main specs pass strict validation. This evidence records local
+validation before the final commit series; tagging and publication are separate
+release operations.

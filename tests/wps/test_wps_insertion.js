@@ -2100,6 +2100,218 @@ for (const scenario of [
   assert.match(alerts[0], new RegExp(`Found: ${totalCount}[\\s\\S]*Converted: ${totalCount}[\\s\\S]*Skipped\\/Errors: 0`), scenario.name);
 }
 
+// WPS Linux can expose equations only through Document collections for a prose selection.
+for (const collectionMode of ['empty', 'missing', 'throws']) {
+  for (const selectedKinds of [['mt', 'mt'], ['omml', 'omml'], ['mt', 'omml']]) {
+    const context = controller();
+    const tokens = [];
+    let originalText = '😀 Before ';
+    function appendEquation(kind, id) {
+      const start = originalText.length;
+      originalText += kind === 'omml' ? 'OOOO' : '#';
+      tokens.push({ kind, id, start, end: originalText.length });
+    }
+    appendEquation('omml', 'outside_before');
+    originalText += '. ';
+    const selectionStart = originalText.length;
+    originalText += 'Tìm ';
+    appendEquation(selectedKinds[0], 'x');
+    originalText += ', hãy ';
+    appendEquation(selectedKinds[1], 'a');
+    const selectionEnd = originalText.length;
+    originalText += '. After ';
+    appendEquation('omml', 'outside_after');
+    originalText += '.';
+    const host = makeMixedParagraphHost([{ text: originalText, tokens }]);
+    const originalRange = host.doc.Range;
+    function hideCollections(owner) {
+      for (const collectionName of ['InlineShapes', 'OMaths']) {
+        Object.defineProperty(owner, collectionName, { configurable: true, get() {
+          if (collectionMode === 'throws') throw Error('WPS range collection unavailable');
+          return collectionMode === 'empty' ? { Count: 0 } : undefined;
+        } });
+      }
+      return owner;
+    }
+    host.doc.Range = (start, end) => {
+      const range = hideCollections(originalRange(start, end));
+      const paragraphs = range.Paragraphs;
+      if (paragraphs) range.Paragraphs = { Item(index) {
+        const paragraph = paragraphs.Item(index);
+        hideCollections(paragraph.Range);
+        return paragraph;
+      } };
+      return range;
+    };
+    for (const collectionName of ['InlineShapes', 'OMaths']) {
+      Object.defineProperty(host.doc, collectionName, { get() {
+        return originalRange(0, host.fullText().length)[collectionName];
+      } });
+    }
+    const selection = hideCollections({
+      Start: selectionStart, End: selectionEnd,
+      Text: originalText.slice(selectionStart, selectionEnd),
+      Range: host.doc.Range(selectionStart, selectionEnd)
+    });
+    context.wps = { Application: { ActiveDocument: host.doc, Selection: selection } };
+    const label = collectionMode + ': ' + selectedKinds.join('/');
+    const targets = context.findAllEquationTargetsInRange(selection.Range, host.doc);
+    assert.deepEqual(Array.from(targets, item => item.start),
+      tokens.filter(item => item.id === 'x' || item.id === 'a').map(item => item.start), label + ': selected targets');
+    const converted = [];
+    const alerts = [];
+    context.alert = message => alerts.push(message);
+    context.ensureBridgeRunning = callback => callback();
+    context.ajaxPost = mockBridgeAjax(item => {
+      const native = /<m:t>([^<]+)<\/m:t>/.exec(item.data);
+      const picture = /id="([^"]+)"/.exec(item.data);
+      const id = native ? native[1] : picture[1];
+      converted.push(id);
+      return { status: 200, body: { result: id } };
+    });
+    context.ToggleLatex();
+    assert.equal(host.fullText(), originalText.slice(0, selectionStart) + 'Tìm $x$, hãy $a$' + originalText.slice(selectionEnd), label + ': prose and outside equations preserved');
+    assert.deepEqual(converted.slice().sort(), ['a', 'x'], label + ': only selected equations converted');
+    assert.equal(alerts.length, 1, label + ': one result');
+    assert.match(alerts[0], /Found: 2[\s\S]*Converted: 2[\s\S]*Skipped\/Errors: 0/, label);
+  }
+}
+console.log('WPS document-collection selection fallback regressions passed');
+
+// Fresh InsertXML imports can remain EMBED fields until Writer reopens the document.
+for (const fieldMode of ['inlineShape', 'codeResult', 'hiddenDelimiters']) {
+  const exposeInlineShape = fieldMode === 'inlineShape';
+  const context = controller();
+  const fieldText = '\u0013 EMBED Equation.DSMT4 \u0014#\u0015';
+  const prefix = '😀 Trước. Tìm ';
+  const middle = ', hãy ';
+  const originalText = prefix + fieldText + middle + fieldText + '. Sau.';
+  const firstStart = prefix.length;
+  const secondStart = firstStart + fieldText.length + middle.length;
+  const host = makeMixedParagraphHost([{ text: originalText, tokens: [
+    { kind: 'mt', id: 'x', start: firstStart, end: firstStart + fieldText.length },
+    { kind: 'mt', id: 'a', start: secondStart, end: secondStart + fieldText.length }
+  ] }]);
+  const originalRange = host.doc.Range;
+  let reopened = false;
+  let fieldUpdates = 0;
+  function fields() {
+    const shapes = originalRange(0, host.fullText().length).InlineShapes;
+    return { Count: shapes.Count, Update() { fieldUpdates++; }, Item(index) {
+      const shape = shapes.Item(index);
+      const source = shape.Range;
+      return {
+        Code: { Start: exposeInlineShape ? undefined : source.Start + 1,
+          End: source.End - 3, Text: ' EMBED Equation.DSMT4 ' },
+        Result: { Start: source.End - 2, End: source.End - 1 },
+        get InlineShape() {
+          if (!exposeInlineShape) throw Error('InlineShape not indexed yet');
+          return shape;
+        }
+      };
+    } };
+  }
+  host.doc.Range = (start, end) => {
+    const range = originalRange(start, end);
+    if (fieldMode === 'hiddenDelimiters') {
+      const textProperty = Object.getOwnPropertyDescriptor(range, 'Text');
+      Object.defineProperty(range, 'Text', {
+        get() {
+          const text = textProperty.get.call(range);
+          return text.length === 1 && /[\u0013\u0014\u0015]/.test(text) ? '' : text;
+        },
+        set: textProperty.set
+      });
+    }
+    Object.defineProperty(range, 'InlineShapes', { get() {
+      return reopened ? originalRange(start, end).InlineShapes : { Count: 0 };
+    } });
+    return range;
+  };
+  Object.defineProperty(host.doc, 'Fields', { get: fields });
+  Object.defineProperty(host.doc, 'InlineShapes', { get() {
+    return reopened ? originalRange(0, host.fullText().length).InlineShapes : { Count: 0 };
+  } });
+  const selectionStart = '😀 Trước. '.length;
+  const selectionEnd = secondStart + fieldText.length;
+  const selection = {
+    Start: selectionStart, End: selectionEnd,
+    Text: originalText.slice(selectionStart, selectionEnd),
+    Range: host.doc.Range(selectionStart, selectionEnd)
+  };
+  context.wps = { Application: { ActiveDocument: host.doc, Selection: selection } };
+  const label = 'fresh field: ' + fieldMode;
+  const targets = context.findAllEquationTargetsInRange(selection.Range, host.doc);
+  assert.equal(targets.length, 2, label + ': discovered without reopening');
+  assert.deepEqual(Array.from(targets, target => [target.start, target.end]),
+    [[firstStart, firstStart + fieldText.length], [secondStart, secondStart + fieldText.length]],
+    label + ': whole fields, including hidden codes and delimiters');
+  assert.equal(context.findAllEquationTargetsInRange(host.doc.Range(firstStart + 1, firstStart + fieldText.length - 1), host.doc).length,
+    0, label + ': a partial field cannot consume unselected text');
+  const caret = { Start: secondStart + fieldText.length, End: secondStart + fieldText.length,
+    Range: host.doc.Range(secondStart + fieldText.length, secondStart + fieldText.length) };
+  assert.equal(context.findEquationTarget(caret, host.doc, false).Start, secondStart,
+    label + ': caret and Edit Equation share the live-field lookup');
+  reopened = true;
+  assert.equal(context.findAllEquationTargetsInRange(selection.Range, host.doc).length, 2,
+    label + ': reopened fields and InlineShapes must not be counted twice');
+  reopened = false;
+  const converted = [];
+  const alerts = [];
+  context.ensureBridgeRunning = callback => callback();
+  context.alert = message => alerts.push(message);
+  context.ajaxPost = mockBridgeAjax(item => {
+    const id = /id="([^"]+)"/.exec(item.data)[1];
+    converted.push(id);
+    return { status: 200, body: { result: id } };
+  });
+  context.ToggleLatex();
+  assert.equal(host.fullText(), prefix + '$x$' + middle + '$a$. Sau.', label + ': prose preserved, no orphan field codes');
+  assert.deepEqual(converted.slice().sort(), ['a', 'x'], label);
+  assert.equal(fieldUpdates, 0, label + ': no field updates required');
+  assert.equal(alerts.length, 1, label);
+  assert.match(alerts[0], /Found: 2[\s\S]*Converted: 2[\s\S]*Skipped\/Errors: 0/, label);
+}
+console.log('WPS unsaved EMBED field selection regressions passed');
+
+// A marker-sized shape must not shrink an already validated full field replacement.
+{
+  const context = controller();
+  const writes = [];
+  const doc = { Range(start, end) { return {
+    Start: start, End: end,
+    InlineShapes: { Count: 1, Item: () => ({ Range: { Start: 5, End: 6 } }) },
+    set Text(value) { writes.push([start, end, value]); }
+  }; } };
+  context.replaceEquationWithLatex(doc, 5, 31, '$x$', false);
+  assert.deepEqual(writes, [[5, 31, '$x$']]);
+}
+
+// Other fields, broken wrappers, and fields outside the selection remain untouched.
+{
+  const context = controller();
+  const xml = '<w:p xmlns:w="' + nsW + '" xmlns:o="urn:schemas-microsoft-com:office:office">' +
+    '<w:r><w:object><o:OLEObject ProgID="Equation.DSMT4"/></w:object></w:r></w:p>';
+  let xmlReads = 0;
+  const source = { Start: 5, End: 31, StoryType: 1, get WordOpenXML() { xmlReads++; return xml; } };
+  const field = code => ({ Code: { Text: code }, InlineShape: { Range: source } });
+  const fields = [null, field(' PAGE '), field(' EMBED Excel.Sheet.12 '), field(' EMBED Equation.DSMT4 '),
+    field(' EMBED Equation.DSMT4Oops! '), { get Code() { throw Error('Stale field wrapper'); } }];
+  const doc = { Fields: { Count: fields.length, Item: index => fields[index - 1] } };
+  context.wps = { Application: { ActiveDocument: doc } };
+  assert.equal(context.findAllEquationTargetsInRange({ Start: 40, End: 80, StoryType: 1 }, doc).length, 0);
+  assert.equal(xmlReads, 0, 'outside fields do not export XML');
+  assert.equal(context.findAllEquationTargetsInRange({ Start: 0, End: 40, StoryType: 2 }, doc).length, 0);
+  assert.equal(xmlReads, 0, 'fields from another story do not export XML');
+  assert.equal(context.findAllEquationTargetsInRange({ Start: 0, End: 40, StoryType: 1 }, doc).length, 1);
+  assert.equal(xmlReads, 1, 'only the MathType EMBED field is inspected');
+  const local = { Start: 0, End: 40, StoryType: 1,
+    Fields: { Count: 1, Item: () => ({ Code: { Text: ' EMBED Equation.DSMT4 ' },
+      InlineShape: { Range: { Start: 5, End: 31, StoryType: 1, WordOpenXML: '' } } }) } };
+  assert.equal(context.findAllEquationTargetsInRange(local, doc).length, 1,
+    'empty local field XML must allow a working document field wrapper');
+}
+
 // Single-equation collapsed-cursor Toggle LaTeX sends explicit flat_opc_omml / flat_opc_mathtype.
 for (const isOmml of [true, false]) {
   const c = controller();

@@ -282,45 +282,225 @@ function hasBatchEquationInXml(xml) {
   return false;
 }
 
-
-
-
-
-
-
-
-
-
-
-/** Scan native equations without reading unrelated inline shapes or XML. */
-function findOmmlTargetsInRange(range) {
-  var list = [];
-  if (!range) return list;
+/** Resolve an imported EMBED field without relying on the InlineShapes index. */
+function mathTypeFieldRange(field, doc) {
+  var code;
   try {
-    var omaths = range.OMaths;
-    if ((!omaths || omaths.Count === 0) && wps.Application && wps.Application.Selection && wps.Application.Selection.OMaths) {
-      omaths = wps.Application.Selection.OMaths;
+    code = field.Code;
+    if (!code || !/^\s*EMBED\s+(?:Equation\.[\w.]+|MathType[\w.]*)(?=\s|$)/i.test(code.Text || "")) return null;
+  } catch (_) { return null; }
+
+  // Code/Result positions include the hidden field characters even when Text omits them.
+  try {
+    var result = field.Result;
+    var start = code.Start - 1;
+    var end = result.End + 1;
+    if (doc && typeof code.Start === "number" && typeof code.End === "number" &&
+        typeof result.Start === "number" && typeof result.End === "number" &&
+        isFinite(start) && isFinite(end) && start >= 0 && code.End >= code.Start &&
+        result.Start > code.End && result.End >= result.Start) {
+      var complete = doc.Range(start, end);
+      if (typeof code.StoryType !== "number" || typeof complete.StoryType !== "number" ||
+          code.StoryType === complete.StoryType) return complete;
     }
-    if (omaths && omaths.Count > 0) {
-      for (var j = 1; j <= omaths.Count; j++) {
-        var omath = omaths.Item(j);
-        if (!omath || !omath.Range) continue;
-        try {
-          var isDisp = false;
-          try { isDisp = (omath.ParentOMathPara !== null && typeof omath.ParentOMathPara !== "undefined"); } catch (_) {}
-          list.push({
-            start: omath.Range.Start,
-            end: omath.Range.End,
-            sourceObject: omath,
-            isDisplay: isDisp,
-            isOmml: true
-          });
-        } catch (_) {}
+  } catch (_) {}
+
+  // Some hosts hide field characters but expose the shape directly on the field.
+  try {
+    var shape = field.InlineShape;
+    var source = shape && shape.Range;
+    if (source && typeof source.Start === "number" && typeof source.End === "number" &&
+        isFinite(source.Start) && isFinite(source.End) && source.End > source.Start) return source;
+  } catch (_) {}
+  return null;
+}
+
+/** Find live imported fields, including when document shape collections are stale. */
+function findMathTypeFieldTargetsInRange(range, doc, knownTargets) {
+  var list = [];
+  if (!range || !doc) return list;
+  var start;
+  var end;
+  var story = null;
+  try {
+    start = range.Start;
+    end = range.End;
+    if (typeof start !== "number" || typeof end !== "number" ||
+        !isFinite(start) || !isFinite(end) || end < start) return list;
+    if (typeof range.StoryType === "number") story = range.StoryType;
+  } catch (_) { return list; }
+  var seen = Object.create(null);
+  var knownEnds = Object.create(null);
+  for (var knownIndex = 0; knownTargets && knownIndex < knownTargets.length; knownIndex++) {
+    var known = knownTargets[knownIndex];
+    if (known.isOmml === false) knownEnds[known.start] = known.sourceEnd;
+  }
+  function scan(owner) {
+    try {
+      var fields = owner && owner.Fields;
+      var count = fields ? Number(fields.Count) : 0;
+      if (!isFinite(count) || count < 1) return false;
+      var accepted = visitBoundedEquationCollection(fields, start, end, function (field) {
+        var code = field.Code;
+        if (code && typeof code.Start === "number") return code.Start - 1;
+        return field.InlineShape.Range.Start;
+      }, function (field) {
+        var source = mathTypeFieldRange(field, doc);
+        if (!source) return false;
+        var sourceStart = source.Start;
+        var sourceEnd = source.End;
+        if (start === end ? (start < sourceStart || start > sourceEnd)
+            : (sourceStart < start || sourceEnd > end)) return false;
+        if (story !== null && typeof source.StoryType === "number" && source.StoryType !== story) return false;
+        var key = sourceStart + ":" + sourceEnd;
+        if (seen[key]) return true;
+        if (knownEnds[sourceStart] !== sourceEnd && !hasBatchEquationInXml(source.WordOpenXML || "")) return false;
+        seen[key] = true;
+        list.push({ start: sourceStart, end: sourceEnd, sourceEnd: sourceEnd,
+          sourceRange: source, isDisplay: false, isOmml: false });
+        return true;
+      });
+      return accepted === count;
+    } catch (_) { return false; }
+  }
+  if (!scan(range)) {
+    var selectionComplete = false;
+    try { selectionComplete = scan(wps.Application.Selection); } catch (_) {}
+    if (!selectionComplete) {
+      var beforeDocument = list.length;
+      scan(doc);
+      if (list.length === beforeDocument) {
+        try { scan(doc.Content); } catch (_) {}
       }
     }
-  } catch (e) {
-    wpsLog("findOmmlTargetsInRange error: " + e);
   }
+  list.sort(function (left, right) { return left.start - right.start; });
+  if (list.length) wpsLog("ToggleLatex: found " + list.length + " live MathType EMBED fields in [" +
+    start + ".." + end + "]");
+  return list;
+}
+
+/** Log bounded field metadata when discovery fails, without document text or XML. */
+function logMathTypeFieldDiagnostics(doc) {
+  function bounds(range) {
+    try { return range ? [range.Start, range.End] : null; } catch (_) { return null; }
+  }
+  try {
+    var fields = doc && doc.Fields;
+    var count = fields ? Math.min(Number(fields.Count), 3) : 0;
+    for (var index = 1; index <= count; index++) {
+      var info = { index: index };
+      var code = null;
+      var result = null;
+      try {
+        var field = fields.Item(index);
+        try {
+          code = field.Code;
+          var text = code && code.Text;
+          info.codeTextType = typeof text;
+          if (typeof text === "string") {
+            info.codeLength = text.length;
+            info.codePrefix = [];
+            for (var prefixIndex = 0; prefixIndex < Math.min(text.length, 3); prefixIndex++) {
+              info.codePrefix.push(text.charCodeAt(prefixIndex));
+            }
+            info.isEquationCode = /^\s*EMBED\s+(?:Equation\.[\w.]+|MathType[\w.]*)(?=\s|$)/i.test(text);
+          }
+          info.code = bounds(code);
+        } catch (_) { info.codeUnavailable = true; }
+        try { result = field.Result; info.result = bounds(result); } catch (_) { info.resultUnavailable = true; }
+        try { info.shape = bounds(field.InlineShape.Range); } catch (_) { info.shapeUnavailable = true; }
+        if (code && result && typeof code.Start === "number" && typeof result.End === "number") {
+          try {
+            var full = doc.Range(code.Start - 1, result.End + 1);
+            var xml = full.WordOpenXML || "";
+            info.full = bounds(full);
+            info.xmlLength = xml.length;
+            info.hasEquationXml = hasBatchEquationInXml(xml);
+            var first = doc.Range(code.Start - 1, code.Start).Text || "";
+            var last = doc.Range(result.End, result.End + 1).Text || "";
+            info.edgeChars = [first.length ? first.charCodeAt(0) : -1, last.length ? last.charCodeAt(0) : -1];
+          } catch (_) { info.fullUnavailable = true; }
+        }
+      } catch (_) { info.fieldUnavailable = true; }
+      wpsLog("ToggleLatex: live field diagnostics " + JSON.stringify(info));
+    }
+  } catch (_) {}
+}
+
+/** Probe each owner independently because some WPS range getters throw. */
+function hasEquationCollection(owner, name) {
+  try { return !!owner && typeof owner[name] !== "undefined"; } catch (_) { return false; }
+}
+
+/** Visit selected equation objects, falling back to bounded document collections. */
+function visitRangeEquations(range, doc, name, visit, includeSelection) {
+  if (!range) return;
+  var start = null;
+  var end = null;
+  var story = null;
+  try {
+    if (typeof range.Start === "number" && isFinite(range.Start) &&
+        typeof range.End === "number" && isFinite(range.End) && range.End > range.Start) {
+      start = range.Start;
+      end = range.End;
+    }
+    if (typeof range.StoryType === "number") story = range.StoryType;
+  } catch (_) {}
+
+  function scan(owner) {
+    try {
+      var collection = owner && owner[name];
+      return visitBoundedEquationCollection(collection, start, end, function (object) {
+        return object.Range.Start;
+      }, function (object) {
+        var source = object && object.Range;
+        if (!source) return false;
+        var sourceStart = source.Start;
+        var sourceEnd = source.End;
+        if (typeof sourceStart !== "number" || !isFinite(sourceStart) ||
+            typeof sourceEnd !== "number" || !isFinite(sourceEnd) || sourceEnd <= sourceStart) return false;
+        var selectedEnd = name === "InlineShapes" ? Math.min(sourceEnd, sourceStart + 1) : sourceEnd;
+        if (start !== null && (sourceStart < start || selectedEnd > end)) return false;
+        if (story !== null && typeof source.StoryType === "number" && source.StoryType !== story) return false;
+        return visit(object, source);
+      });
+    } catch (_) {}
+    return 0;
+  }
+
+  if (scan(range)) return;
+  if (includeSelection !== false) {
+    try {
+      if (scan(wps.Application.Selection)) return;
+    } catch (_) {}
+  }
+  // Unbounded fallback could select unrelated equations or another story.
+  if (!doc || start === null) return;
+  var found = scan(doc);
+  if (!found) {
+    try { found = scan(doc.Content); } catch (_) {}
+  }
+  if (found) wpsLog("ToggleLatex: found " + found + " " + name +
+    " through the document collection in [" + start + ".." + end + "]");
+}
+
+/** Scan native equations without reading unrelated inline shapes or XML. */
+function findOmmlTargetsInRange(range, doc, includeSelection) {
+  var list = [];
+  visitRangeEquations(range, doc, "OMaths", function (omath, source) {
+    var isDisplay = false;
+    try { isDisplay = omath.ParentOMathPara !== null && typeof omath.ParentOMathPara !== "undefined"; } catch (_) {}
+    list.push({
+      start: source.Start,
+      end: source.End,
+      sourceObject: omath,
+      isDisplay: isDisplay,
+      isOmml: true
+    });
+    return true;
+  }, includeSelection);
+  list.sort(function (left, right) { return left.start - right.start; });
   return list;
 }
 
@@ -332,17 +512,15 @@ function findAllEquationTargetsInRange(range, doc) {
   var list = [];
   if (!range) return list;
 
-  function processShape(shape) {
-    if (!shape || !shape.Range) return;
+  function processShape(shape, sourceRange) {
     try {
       var cls = quickClassifyShape(shape);
-      if (cls < 0) return;
+      if (cls < 0) return false;
       var sXml = "";
       if (cls === 0) {
-        try { sXml = shape.Range.WordOpenXML || ""; } catch (_) {}
+        try { sXml = sourceRange.WordOpenXML || ""; } catch (_) {}
       }
       if (cls === 1 || hasBatchEquationInXml(sXml)) {
-        var sourceRange = shape.Range;
         var sStart = sourceRange.Start;
         var sEnd = sourceRange.End;
         list.push({
@@ -353,33 +531,27 @@ function findAllEquationTargetsInRange(range, doc) {
           isDisplay: false,
           isOmml: false
         });
+        return true;
       }
     } catch (_) {}
+    return false;
   }
 
-  // 1. Shapes from range.InlineShapes or selection.InlineShapes
-  try {
-    var shapes = range.InlineShapes;
-    if ((!shapes || shapes.Count === 0) && wps.Application && wps.Application.Selection && wps.Application.Selection.InlineShapes) {
-      shapes = wps.Application.Selection.InlineShapes;
-    }
-    if (shapes && shapes.Count > 0) {
-      for (var i = 1; i <= shapes.Count; i++) {
-        processShape(shapes.Item(i));
-      }
-    }
-  } catch (e) {
-    wpsLog("findAllEquationTargetsInRange InlineShapes error: " + e);
-  }
+  // 1. Prefer local shapes; document fallback stays inside the selected bounds.
+  visitRangeEquations(range, doc, "InlineShapes", processShape);
 
-  // 2. OMaths from range.OMaths or selection.OMaths
-  var omList = findOmmlTargetsInRange(range);
+  // 2. Native equations may also be exposed only by the document collection.
+  var omList = findOmmlTargetsInRange(range, doc);
   for (var j = 0; j < omList.length; j++) {
     list.push(omList[j]);
   }
 
+  // Fresh imports may have fields before their InlineShapes index is populated.
+  // Reuse classified shapes to avoid exporting their large OLE packages twice.
+  list = list.concat(findMathTypeFieldTargetsInRange(range, doc, list));
+
   // Sort ascending by start offset
-  list.sort(function (a, b) { return a.start - b.start; });
+  list.sort(function (left, right) { return left.start - right.start || right.end - left.end; });
 
   // Filter out duplicates (if any item shares the exact start offset)
   var uniqueList = [];

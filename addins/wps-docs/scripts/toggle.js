@@ -66,7 +66,9 @@ function ToggleLatex() {
             if (!inspectRange) {
               try { inspectRange = doc.Range(selStart, selEnd); } catch (_) {}
             }
+            var discoveryStarted = batchNow();
             var eqTargets = findAllEquationTargetsInRange(inspectRange, doc);
+            wpsLog("ToggleLatex: equation discovery_ms=" + Math.round(batchNow() - discoveryStarted));
             if (eqTargets.length === 0) {
               var singleEq = findEquationTarget(selection, doc, false);
               if (singleEq) {
@@ -112,6 +114,18 @@ function ToggleLatex() {
               }
 
               wpsLog("ToggleLatex: no equation or LaTeX found in selected range");
+              var inventory = {};
+              [inspectRange, doc].forEach(function (owner, ownerIndex) {
+                ["InlineShapes", "OMaths", "Fields"].forEach(function (name) {
+                  var key = (ownerIndex === 0 ? "range." : "document.") + name;
+                  try {
+                    var collection = owner && owner[name];
+                    inventory[key] = collection ? Number(collection.Count) : "unavailable";
+                  } catch (_) { inventory[key] = "unavailable"; }
+                });
+              });
+              wpsLog("ToggleLatex: equation collection counts " + JSON.stringify(inventory));
+              logMathTypeFieldDiagnostics(doc);
               alert("No equation or LaTeX code found in the selection!\n\nSelect text containing LaTeX ($...$) or an equation to convert.");
             }
 
@@ -232,7 +246,7 @@ function ToggleLatex() {
                         }
                       } catch (_) {}
 
-                      var latexStr = isDisplay ? ("$" + clean + "$") : ("$" + clean + "$");
+                      var latexStr = isDisplay ? ("$$" + clean + "$$") : ("$" + clean + "$");
                       var rStart = eqRange.Start;
                       var rEnd = trimTrailingBreaks(doc, rStart, eqRange.End);
                       var nextPos = replaceEquationWithLatex(doc, rStart, rEnd, latexStr, eqIsOmml === null ? undefined : eqIsOmml);

@@ -55,6 +55,30 @@ Macros and add-ins SHALL minimize host COM/DOM serialization calls inside loops 
 - **THEN** host DOM mutations run serially in bounded slices with event-loop yields (`setTimeout`) between slices, while VBA suppresses screen updates inside a single Undo record
 - **AND** request XML and conversion response buffers are released as soon as each chunk or entry is applied
 
+### Requirement: WPS Writer equation discovery and insertion use bounded host lookups
+WPS Writer SHALL prefer complete local equation collections and use bounded fallback searches over healthy document-ordered collections. Host calls for a small selection SHALL scale with search probes and selected candidates rather than all document objects. Fresh equations SHALL remain discoverable without indexed InlineShapes, and optional formatting SHALL NOT require a full shape scan per insertion. Automated tests SHALL verify these host-call bounds.
+
+#### Scenario: Complete local field discovery avoids repeated document scans
+- **WHEN** a highlighted WPS Writer range exposes a local Fields collection whose entries are all verified selected equations
+- **THEN** discovery reuses those targets without enumerating Document.Fields or Document.Content.Fields again for the same action
+- **AND** each matching field and shape representation contributes only one equation target
+- **AND** existing HTTP item, byte, concurrency, and DOM-yield bounds remain in force
+
+#### Scenario: A small selection in a large document requires bounded host calls
+- **WHEN** local collection fallback requires finding two selected equations among 2,000 document-ordered Fields, InlineShapes, or OMaths
+- **THEN** discovery locates the candidate neighborhood through bounded search probes and visits candidates around the selected span instead of visiting all 2,000 objects
+- **AND** XML for unrelated equations outside the selected bounds or story is not exported for conversion
+
+#### Scenario: A valid missing-shape search does not restart as a full scan
+- **WHEN** a bounded search of a healthy ordered shape collection finds no newly imported InlineShape at the insertion position
+- **THEN** the add-in does not repeat the lookup as a full linear walk of that collection
+- **AND** an already formatted successful import remains successful even if no shape handle is available
+
+#### Scenario: Malformed host wrappers preserve safe fallback behavior
+- **WHEN** a host collection probe throws or returns an invalid position while other equation objects remain valid
+- **THEN** discovery may fall back safely rather than assuming a valid ordered search result
+- **AND** it retains valid selected targets without converting unrelated content or inventing equation bounds
+
 ### Requirement: Future macro and add-in features must declare and verify communication bounds
 Any new multi-item macro command, ribbon action, taskpane feature, or host add-in SHALL declare explicit named constants for chunk item count, chunk byte size, and max concurrent HTTP requests (where async), SHALL reuse bulk bridge endpoints instead of `O(N)` per-item HTTP round-trips, and SHALL include automated tests covering those bounds.
 

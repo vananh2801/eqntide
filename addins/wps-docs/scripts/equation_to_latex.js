@@ -113,7 +113,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
       try {
         var rStart = item.start;
         var rEnd = item.end;
-        var latexStr = item.isDisplay ? ("$" + latex + "$") : ("$" + latex + "$");
+        var latexStr = item.isDisplay ? ("$$" + latex + "$$") : ("$" + latex + "$");
         var currentXml = readToggleEquationXml(doc, item);
         var currentSignature = toggleSourceSignature(currentXml, item.isOmml);
         if (currentSignature !== entry.signature) {
@@ -198,8 +198,8 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
       for (var rIdx = 0; rIdx < group.items.length; rIdx++) {
         var gEntry = group.items[rIdx].entry;
         var gInfo = group.items[rIdx].info;
-        var gLatex = gEntry.item.isDisplay ? ("$" + gEntry.latex + "$") : ("$" + gEntry.latex + "$");
-        var liveOrdinal = findOmmlParagraphOrdinal(paragraph, gInfo.eqStart);
+        var gLatex = gEntry.item.isDisplay ? ("$$" + gEntry.latex + "$$") : ("$" + gEntry.latex + "$");
+        var liveOrdinal = findOmmlParagraphOrdinal(paragraph, gInfo.eqStart, doc);
         replacements.push({
           ordinal: liveOrdinal >= 0 ? liveOrdinal : gInfo.ordinal,
           latex: gLatex,
@@ -329,8 +329,9 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
       if (updatedSelEnd < origSelStart) updatedSelEnd = origSelStart;
       try {
         var updatedRange = doc.Range(origSelStart, updatedSelEnd);
-        if (updatedRange && typeof updatedRange.OMaths !== "undefined") {
-          nextTargets = findOmmlTargetsInRange(updatedRange);
+        if (updatedRange && (hasEquationCollection(updatedRange, "OMaths") ||
+            hasEquationCollection(doc, "OMaths") || hasEquationCollection(doc.Content, "OMaths"))) {
+          nextTargets = findOmmlTargetsInRange(updatedRange, doc);
         } else {
           nextTargets = phase2InitialTargets.slice();
         }

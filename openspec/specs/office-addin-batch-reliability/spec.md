@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines reliable, responsive batch LaTeX toggling, Flat OPC payload compaction, selection and font-size validation, macOS bridge discovery, and Windows file-lock-safe disk upgrades across the Microsoft Word VBA template and WPS Office JavaScript add-in.
+Defines reliable, responsive batch LaTeX toggling, fresh equation discovery, Flat OPC payload compaction, selection and font-size validation, bounded host lookups, and macOS bridge discovery across the Microsoft Word VBA template and WPS Office JavaScript add-ins.
 
 ## Requirements
 
@@ -58,13 +58,42 @@ The WPS JavaScript add-in SHALL discover the per-user bridge authentication toke
 - **THEN** it checks `~/Library/Application Support/com.eqntide.EqnTide/bridge.token` and falls back to `/usr/bin/open` when `ShellExecute` targets a custom URI
 
 ### Requirement: WPS batch MathType insertion performance
-WPS Writer for Linux SHALL reduce the median insertion time for the reference LaTeX-to-MathType batch by at least 50% against the current add-in. Insertion time SHALL be measured from immediately before the first document replacement until the final replacement and formatting finish.
+WPS Writer for Linux SHALL reduce the median insertion time for the reference LaTeX-to-MathType batch by at least 50% against its recorded baseline build. Insertion time SHALL be measured from immediately before the first document replacement until the final replacement and formatting finish. Equation discovery, shape lookup, bridge conversion, and document replacement timings SHALL be distinguishable so host lookup stalls are not attributed to conversion alone.
 
 #### Scenario: Compare insertion times on the reference document
-- **GIVEN** the reference selection contains 4,336 LaTeX formulas and the current add-in converts 4,334 and skips 2
+- **GIVEN** the reference selection contains 4,336 LaTeX formulas and the recorded baseline build converts 4,334 and skips 2
 - **WHEN** each build runs at least three times on the same machine and WPS version, starting from an unmodified copy of the same document each time
 - **THEN** the optimized build's median insertion time is at most half the baseline median, and the optimized build converts the same 4,334 formulas and skips the same 2
 - **AND** bridge conversion and document insertion timings are reported separately
+
+#### Scenario: Discovery stalls and insertion lookup stalls can be distinguished
+- **WHEN** a WPS Writer Toggle LaTeX action spends time discovering selected equations before batch conversion or locating imported shapes during insertion
+- **THEN** diagnostics report equation discovery separately from the batch's conversion and replacement measurements
+- **AND** LaTeX-to-MathType batch diagnostics include shape lookup time so a stale host index is not mistaken for slow bridge conversion
+
+### Requirement: WPS Writer Toggle LaTeX discovers selected equations before document save
+WPS Writer SHALL discover supported equations inside a highlighted range without saving or reopening the document. Discovery SHALL support live MathType EMBED fields with stale InlineShapes indexes and independent local/document OMML fallbacks. It SHALL validate equation content, respect selection and story bounds, and deduplicate field and shape representations.
+
+#### Scenario: A sentence with two newly inserted equations toggles in an unsaved document
+- **WHEN** the user inserts two MathType equations through EqnTide into an unsaved WPS Writer document, highlights the sentence containing both, and invokes Toggle LaTeX
+- **THEN** both equations convert to delimited LaTeX in that action without saving or reopening the DOCX
+- **AND** the intervening prose, punctuation, Unicode text, and equations outside the selection remain unchanged
+- **AND** the result reports two found, two converted, and zero skipped or failed when both conversions succeed
+
+#### Scenario: Fresh equations toggle again after a LaTeX round trip
+- **WHEN** a selected range is converted from equations to LaTeX and then back to MathType, and the user toggles that range to LaTeX again before saving or reopening
+- **THEN** discovery finds the newly imported live equations even if WPS has not indexed them as InlineShapes
+- **AND** each complete equation field is replaced without leaving hidden instruction or delimiter characters behind
+
+#### Scenario: Native equation collections are exposed only at document scope
+- **WHEN** a highlighted range contains native OMML equations but its Range or Selection OMaths getter is missing, empty, or throws while the document collection exposes the equations
+- **THEN** discovery examines document candidates within the highlighted range and matching story
+- **AND** supported selected equations remain convertible without including equations outside that range
+
+#### Scenario: Live fields and indexed shapes describe the same equation
+- **WHEN** WPS exposes one selected MathType equation through both Fields and InlineShapes
+- **THEN** discovery submits and counts that equation once while retaining its complete verified field range
+- **AND** ordinary fields, images, and drawings do not become equation targets through the field fallback
 
 ### Requirement: WPS batch Toggle TeX progress
 

@@ -115,6 +115,13 @@ function findEquationTarget(selection, doc, allowAdjacent) {
     } catch (_) {}
   }
 
+  if (!targetRange && doc) {
+    try {
+      var fieldTargets = findMathTypeFieldTargetsInRange(selection.Range || selection, doc);
+      if (fieldTargets.length === 1) targetRange = fieldTargets[0].sourceRange;
+    } catch (_) {}
+  }
+
   if (allowAdjacent === false) return targetRange;
 
   // 6. Check adjacent word

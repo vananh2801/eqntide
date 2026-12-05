@@ -1,14 +1,14 @@
 // wps-docs: insertion responsibilities.
 
-function findInsertedInlineShape(doc, range, insertPos) {
+function findInsertedInlineShape(doc, range, insertPos, localOnly) {
   var best = null;
   var bestDiff = 999999;
-  for (var c = 0; c < 3; c++) {
-    var owner = c === 0 ? range : doc;
+  for (var ownerIndex = 0; ownerIndex < (localOnly ? 1 : 3); ownerIndex++) {
+    var owner = ownerIndex === 0 ? range : doc;
     var shapes;
     var count;
     try {
-      if (c === 2) owner = doc && doc.Content;
+      if (ownerIndex === 2) owner = doc && doc.Content;
       shapes = owner && owner.InlineShapes;
       count = shapes && shapes.Count;
     } catch (_) {
@@ -19,19 +19,16 @@ function findInsertedInlineShape(doc, range, insertPos) {
     if (count > 16) {
       var lo = 1;
       var hi = count;
-      var monotonic = true;
-      var prevProbe = -1;
+      var validSearch = true;
       while (lo <= hi) {
         var mid = (lo + hi) >> 1;
         var midItem = shapes.Item(mid);
         var midRange = midItem && midItem.Range;
         var midStart = midRange && midRange.Start;
-        if (typeof midStart !== "number") {
-          monotonic = false;
+        if (typeof midStart !== "number" || !isFinite(midStart) || midStart < 0) {
+          validSearch = false;
           break;
         }
-        if (prevProbe !== -1 && midStart < 0) monotonic = false;
-        prevProbe = midStart;
         var midDiff = midStart - insertPos;
         if (midDiff >= 0 && midDiff <= 5 && midDiff < bestDiff) {
           bestDiff = midDiff;
@@ -61,7 +58,7 @@ function findInsertedInlineShape(doc, range, insertPos) {
         }
         return best;
       }
-      if (monotonic) {
+      if (validSearch) {
         var nStart = Math.max(1, lo - 3);
         var nEnd = Math.min(count, lo + 3);
         for (var ni = nStart; ni <= nEnd; ni++) {
@@ -77,6 +74,7 @@ function findInsertedInlineShape(doc, range, insertPos) {
           }
         }
         if (best) return best;
+        continue;
       }
     }
     for (var index = 1; index <= count; index++) {
@@ -204,7 +202,7 @@ function formatMathTypePackageForWps(xml, data, fontPt) {
   // Other Flat OPC layouts use the normal WPS formatting path.
   var run = /<w:r>(?:<w:rPr><w:position w:val="-?\d+"\s*\/><\/w:rPr>)?(?=<w:object[ >])/;
   var object = /<w:object w:dxaOrig="\d+" w:dyaOrig="\d+">/;
-  var shape = /<v:shape (id="[^"]+" type="#_x0000_t75") style="width:[^"]+" o:ole="">/;
+  var shape = /<v:shape (id="[^"]+" type="#[^"]+") style="width:[^"]+" o:ole="">/;
   if (!run.test(xml) || !object.test(xml) || !shape.test(xml)) return null;
 
   // Match Word's make_object_run: store the renderer depth in half-points.
@@ -275,7 +273,7 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
 
   var timings = batch && batch.timings;
   var replacementStarted = timings ? batchNow() : 0;
-  var formattedPackage = batch && batch.direct ? formatMathTypePackageForWps(packageXml, waitData, batch.fontPt) : null;
+  var formattedPackage = batch ? formatMathTypePackageForWps(packageXml, waitData, batch.fontPt) : null;
   if (formattedPackage) packageXml = formattedPackage;
   packageXml = persistMathTypeContinuation(packageXml, continuationFont);
   var usePackagePosition = hasMathTypePackagePosition(packageXml);
@@ -349,7 +347,8 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
   var lookupStarted = timings ? batchNow() : 0;
   var located;
   try {
-    located = findInsertedInlineShape(doc, range, insertPos);
+    // The package already contains dimensions and baseline; a stale global index adds no formatting.
+    located = findInsertedInlineShape(doc, range, insertPos, !!formattedPackage);
   } finally {
     if (timings) timings.lookupMs += batchNow() - lookupStarted;
   }

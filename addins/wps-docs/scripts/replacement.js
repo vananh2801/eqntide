@@ -101,11 +101,7 @@ function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml) {
   if (equation) {
     start = equation.Range.Start;
     var paragraph = target.Paragraphs.Item(1).Range;
-    var maths = paragraph.OMaths;
-    var ordinal = -1;
-    for (var i = 1; i <= maths.Count; i++) {
-      if (maths.Item(i).Range.Start === start) { ordinal = i - 1; break; }
-    }
+    var ordinal = findOmmlParagraphOrdinal(paragraph, start, doc);
     if (ordinal < 0) throw new Error("Cannot locate equation in its paragraph");
     var xml = ommlPackageToPlainText(paragraph.WordOpenXML, ordinal, latex);
     // Replacing the enclosing paragraph exits WPS's equation editing context.
@@ -135,7 +131,7 @@ function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml) {
         if (shpRange && typeof shpRange.Start === "number" && typeof shpRange.End === "number") {
           var shpStart = shpRange.Start;
           var shpEnd = trimTrailingBreaks(doc, shpStart, shpRange.End);
-          if (shpStart === start && shpEnd > shpStart) {
+          if (shpStart === start && shpEnd > end) {
             start = shpStart;
             target = doc.Range(shpStart, shpEnd);
           }
@@ -189,13 +185,11 @@ function readToggleEquationXml(doc, item) {
   return compactFlatOpcXml(xml || "");
 }
 
-function findOmmlParagraphOrdinal(paragraph, eqStart) {
-  if (!paragraph || !paragraph.OMaths) return -1;
-  var maths = paragraph.OMaths;
-  for (var i = 1; i <= maths.Count; i++) {
-    try {
-      if (maths.Item(i).Range.Start === eqStart) return i - 1;
-    } catch (_) {}
+function findOmmlParagraphOrdinal(paragraph, eqStart, doc) {
+  // A selection collection may omit unselected equations earlier in this paragraph.
+  var maths = findOmmlTargetsInRange(paragraph, doc, false);
+  for (var index = 0; index < maths.length; index++) {
+    if (maths[index].start === eqStart) return index;
   }
   return -1;
 }
@@ -214,7 +208,7 @@ function getOmmlParagraphInfo(doc, item) {
         typeof paragraph.WordOpenXML !== "string") {
       return null;
     }
-    var ordinal = findOmmlParagraphOrdinal(paragraph, eqStart);
+    var ordinal = findOmmlParagraphOrdinal(paragraph, eqStart, doc);
     if (ordinal < 0) return null;
     return {
       paragraph: paragraph,

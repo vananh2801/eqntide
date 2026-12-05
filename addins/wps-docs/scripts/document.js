@@ -68,7 +68,43 @@ function compactFlatOpcXml(xml) {
   return out.join("");
 }
 
-
+/** Visit a bounded neighborhood in document-ordered host collections. */
+function visitBoundedEquationCollection(collection, start, end, positionOf, visit) {
+  var count = collection ? Number(collection.Count) : 0;
+  if (!isFinite(count) || count < 1) return 0;
+  var bounded = typeof start === "number" && isFinite(start) &&
+    typeof end === "number" && isFinite(end) && end >= start;
+  var first = 1;
+  var ordered = bounded;
+  if (bounded && count > 16) {
+    var low = 1;
+    var high = count;
+    while (low <= high) {
+      var middle = (low + high) >> 1;
+      var position = null;
+      try { position = positionOf(collection.Item(middle)); } catch (_) {}
+      if (typeof position !== "number" || !isFinite(position)) {
+        ordered = false;
+        break;
+      }
+      if (position < start) low = middle + 1;
+      else high = middle - 1;
+    }
+    // Include the preceding object because a caret can be inside a field.
+    if (ordered) first = Math.max(1, low - 1);
+  }
+  var accepted = 0;
+  for (var index = first; index <= count; index++) {
+    try {
+      var item = collection.Item(index);
+      var itemStart = null;
+      try { itemStart = positionOf(item); } catch (_) {}
+      if (ordered && typeof itemStart === "number" && isFinite(itemStart) && itemStart > end) break;
+      if (visit(item)) accepted++;
+    } catch (_) {}
+  }
+  return accepted;
+}
 
 function quickClassifyShape(shape) {
   if (!shape) return 0;
