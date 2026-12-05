@@ -1,10 +1,10 @@
 [package]
 name = "eqntide-editor"
-version = "1.6.1"
-edition = "2021"
-license = "MIT"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 publish = false
 
 [dependencies]
-eqntide = { path = "../.." }
+eqntide = { workspace = true }
 unicode-segmentation = "1"

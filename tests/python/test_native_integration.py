@@ -73,6 +73,14 @@ class NativeIntegration(unittest.TestCase):
             self.assertTrue((stage / "wps-slides-addin/main.js").is_file())
             self.assertTrue((stage / "wps-slides-addin/index.html").is_file())
             self.assertTrue((stage / "wps-slides-addin/ribbon.xml").is_file())
+            for source_host, installed_host in [("wps-docs", "wps-addin"), ("wps-slides", "wps-slides-addin")]:
+                source_root = ROOT / "addins" / source_host
+                expected = {path.relative_to(source_root) for path in source_root.rglob("*") if path.is_file()}
+                actual = {path.relative_to(stage / installed_host) for path in (stage / installed_host).rglob("*") if path.is_file()}
+                self.assertEqual(actual, expected)
+                for relative in expected:
+                    self.assertEqual((stage / installed_host / relative).read_bytes(), (source_root / relative).read_bytes())
+
             ps = (stage / "scripts/install-addin.ps1").read_text()
             self.assertIn("word-template\\EqnTide.dotm", ps)
             self.assertIn("powerpoint-template\\EqnTide.ppam", ps)
@@ -139,14 +147,14 @@ class NativeIntegration(unittest.TestCase):
                 shutil.copytree(fixture, target, dirs_exist_ok=True)
             linux_archives = []
             for version in ('1.2.3', '1.3.0', '1.3.0-beta.1'):
-                with patch.object(pack, 'VERSION', '1.3.0' if 'beta' in version else version), patch.object(pack, 'resolve_release_version', return_value=version), patch.object(pack, 'populate', side_effect=populate), patch.object(sys, 'argv', ['package_native.py', '--target', 'x86_64-unknown-linux-gnu', '--output', str(output)]):
+                with patch.object(pack, 'validate_versions'), patch.object(pack, 'VERSION', '1.3.0' if 'beta' in version else version), patch.object(pack, 'resolve_release_version', return_value=version), patch.object(pack, 'populate', side_effect=populate), patch.object(sys, 'argv', ['package_native.py', '--target', 'x86_64-unknown-linux-gnu', '--output', str(output)]):
                     pack.main()
                 folder = output / 'linux' / version
                 archive = folder / f'eqntide-{version}-linux-x64.tar.gz'
                 self.assertTrue(archive.is_file(), archive)
                 linux_archives.append((archive, archive.read_bytes()))
 
-                with patch.object(pack, 'VERSION', '1.3.0' if 'beta' in version else version), patch.object(pack, 'resolve_release_version', return_value=version), patch.object(pack, 'populate', side_effect=populate), patch.object(sys, 'argv', ['package_native.py', '--target', 'x86_64-pc-windows-msvc', '--output', str(output)]):
+                with patch.object(pack, 'validate_versions'), patch.object(pack, 'VERSION', '1.3.0' if 'beta' in version else version), patch.object(pack, 'resolve_release_version', return_value=version), patch.object(pack, 'populate', side_effect=populate), patch.object(sys, 'argv', ['package_native.py', '--target', 'x86_64-pc-windows-msvc', '--output', str(output)]):
                     pack.main()
                 win_folder = output / 'windows' / version
                 self.assertIn(f'!define APP_VERSION "{version}"', (win_folder / 'installer-config.nsh').read_text())
@@ -167,21 +175,10 @@ class NativeIntegration(unittest.TestCase):
         self.assertEqual(pack.rpm_version_release('1.2.3', '1.2.3-beta.1'), ('1.2.3', '0.beta.1'))
         self.assertEqual(pack.rpm_version_release('1.2.3', '1.2.3'), ('1.2.3', '1'))
 
-    def test_validate_versions_rejects_prerelease_and_manifest_drift(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            fake_root = Path(tmp)
-            for rel in pack.WORKSPACE_MANIFESTS:
-                manifest = fake_root / rel
-                manifest.parent.mkdir(parents=True, exist_ok=True)
-                manifest.write_text('[package]\nname = "demo"\nversion = "0.12.0"\n', encoding='utf-8')
-            pack.validate_versions('0.12.0', root=fake_root)
-
-            with self.assertRaises(RuntimeError):
-                pack.validate_versions('0.12.0-beta.1', root=fake_root)
-
-            (fake_root / 'desktop/Cargo.toml').write_text('[package]\nname = "eqntide-desktop"\nversion = "0.11.0"\n', encoding='utf-8')
-            with self.assertRaises(RuntimeError):
-                pack.validate_versions('0.12.0', root=fake_root)
+    def test_validate_versions_rejects_prerelease_base(self):
+        pack.validate_versions(pack.VERSION)
+        with self.assertRaises(RuntimeError):
+            pack.validate_versions(pack.VERSION + '-beta.1')
 
     def test_repo_skills_follow_agent_skills_spec(self):
         for skill_name in ('eqntide-release', 'eqntide-precommit'):
@@ -350,6 +347,13 @@ class SessionAddins(unittest.TestCase):
                        PATH=str(tools) + ':' + os.environ['PATH'])
             with patch.dict(os.environ, env), patch.object(helper.os, 'getuid', return_value=1001):
                 helper.configure_session(checkout)
+                for source_host, installed_host in [("wps-docs", "EqnTide"), ("wps-slides", "EqnTideSlides")]:
+                    source_root = checkout / "addins" / source_host
+                    for profile in ("wps", "wps_intl"):
+                        installed_root = home / ".local/share/Kingsoft" / profile / "jsaddons" / installed_host
+                        for script in source_root.rglob("*.js"):
+                            self.assertEqual((installed_root / script.relative_to(source_root)).read_bytes(), script.read_bytes())
+
                 unit = home / '.config/systemd/user/eqntide.service'
                 self.assertIn(f'ExecStart="{checkout}/eqntide-cli" --server', unit.read_text())
                 marker = state / 'eqntide/addins.sha256'
@@ -459,7 +463,7 @@ class SessionAddins(unittest.TestCase):
                 self.assertTrue((tree / 'etc/xdg/autostart/eqntide-addins.desktop').exists())
                 self.assertTrue((tree / 'usr/lib/eqntide/scripts/install-session-addins.py').exists())
             original = subprocess.run
-            with patch.object(pack, 'resolve_release_version', return_value=f'{pack.VERSION}-beta.1'), patch.object(pack, 'populate', side_effect=populate), patch.object(subprocess, 'run_original', original, create=True), patch.object(pack.subprocess, 'run', side_effect=inspect_deb), patch.object(sys, 'argv', ['package_native.py', '--target', 'x86_64-unknown-linux-gnu', '--format', 'deb', '--output', str(output)]):
+            with patch.object(pack, 'validate_versions'), patch.object(pack, 'resolve_release_version', return_value=f'{pack.VERSION}-beta.1'), patch.object(pack, 'populate', side_effect=populate), patch.object(subprocess, 'run_original', original, create=True), patch.object(pack.subprocess, 'run', side_effect=inspect_deb), patch.object(sys, 'argv', ['package_native.py', '--target', 'x86_64-unknown-linux-gnu', '--format', 'deb', '--output', str(output)]):
                 pack.main()
 
             def inspect_rpm(args, **kwargs):
@@ -475,7 +479,7 @@ class SessionAddins(unittest.TestCase):
                 built = top_dir / 'RPMS/x86_64/eqntide-1.0.0-0.beta.1.x86_64.rpm'
                 built.parent.mkdir(parents=True, exist_ok=True)
                 built.write_bytes(b'fake-rpm')
-            with patch.object(pack, 'resolve_release_version', return_value=f'{pack.VERSION}-beta.1'), patch.object(pack, 'populate', side_effect=populate), patch.object(pack.subprocess, 'run', side_effect=inspect_rpm), patch.object(sys, 'argv', ['package_native.py', '--target', 'x86_64-unknown-linux-gnu', '--format', 'rpm', '--output', str(output)]):
+            with patch.object(pack, 'validate_versions'), patch.object(pack, 'resolve_release_version', return_value=f'{pack.VERSION}-beta.1'), patch.object(pack, 'populate', side_effect=populate), patch.object(pack.subprocess, 'run', side_effect=inspect_rpm), patch.object(sys, 'argv', ['package_native.py', '--target', 'x86_64-unknown-linux-gnu', '--format', 'rpm', '--output', str(output)]):
                 pack.main()
             self.assertTrue((output / f'linux/{pack.VERSION}-beta.1/eqntide-{pack.VERSION}-beta.1-linux-x64.rpm').is_file())
 
@@ -591,6 +595,7 @@ class SessionAddins(unittest.TestCase):
 
 
 class SupportedPlatforms(unittest.TestCase):
+
     def test_macos_packaging_is_rejected_before_staging(self):
         from unittest.mock import patch
         import contextlib

@@ -1,3 +1,4 @@
+const { loadEntry } = require('./entry_scripts');
 // Mocked regression tests for wps-slides-addin (WPS Presentation).
 // Run via: npm test --prefix tests/wps. No WPS process is controlled by this test.
 const assert = require('node:assert/strict');
@@ -288,7 +289,7 @@ function setup(options = {}) {
   if (env.inline !== 'no-clipboard') {
     context.wps.Clipboard = { SetData(format, value) { env.clipboard.push({ format, value }); } };
   }
-  vm.runInContext(fs.readFileSync(path.join(ADDIN, 'main.js'), 'utf8'), context);
+  loadEntry(context, ADDIN);
   context.wpsLog = () => {};
   return { c: context, env, host };
 }

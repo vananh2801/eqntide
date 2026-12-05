@@ -1,4 +1,3 @@
-import binascii
 import io
 import math
 import os
@@ -36,129 +35,24 @@ if not UI_ONLY:
     from ms_ovba.Models.Entities.std_module import StdModule
     from ms_ovba.Models.Entities.reference import Reference
     from ms_ovba.Models.Entities.reference_registered import ReferenceRegistered
-    from ms_ovba.Models.Fields.idSizeField import IdSizeField
-    from ms_ovba.Models.Fields.doubleEncodedString import DoubleEncodedString
-    from ms_ovba.Models.Fields.packed_data import PackedData
     from ms_ovba.Models.Fields.libid_reference import LibidReference
     from ms_ovba.Views.dirStream import DirStream
     from ms_ovba.Views.project import Project
     from ms_ovba.Views.projectWm import ProjectWm
-    from ms_ovba_crypto import MsOvbaCrypto
 
-    # Patch Project.__str__ to emit MS-OVBA compliant PROJECT stream.
-    # References belong strictly in VBA/dir, NOT in the PROJECT stream.
-    def patched_project_str(self):
-        project = self._project
-        project_id = project.project_id
-        result = [f'ID="{project_id}"']
-        for module in project.modules:
-            result += [module.to_project_module_string()]
-        result += ['HelpFile=""']
-        result += [f'Name="{PROJECT_NAME}"']
-        result += ['HelpContextID="' + str(project.help_context_id) + '"']
-        result += ['VersionCompatible32="393222000"']
-        for name, value in self.attributes.items():
-            result += [f'{name}="{value}"']
-        cmg = MsOvbaCrypto.encrypt(project_id, project.protection_state)
-        dpb = MsOvbaCrypto.encrypt(project_id, project.password)
-        gc = MsOvbaCrypto.encrypt(project_id, project.visibility_state)
-        result += [f'CMG="{binascii.hexlify(cmg).upper().decode("ascii")}"']
-        result += [f'DPB="{binascii.hexlify(dpb).upper().decode("ascii")}"']
-        result += [f'GC="{binascii.hexlify(gc).upper().decode("ascii")}"']
-        result += ['']
-        result += ['[Host Extender Info]']
-        result += [self.hostExtenderInfo]
-        result += ['']
-        result += ['[Workspace]']
-        for module in project.modules:
-            result += [f'{module.modName.value}=0, 0, 0, 0, C']
-        result += ['']
-        return "\r\n".join(result)
+    from project_views import configure_project_views
 
-    Project.__str__ = patched_project_str
-
-    # Patch DirStream to use PROJECT_NAME instead of hardcoded "VBAProject"
-    def patched_dir_load_information(self):
-        codepage = 0x04E4
-        syskind = IdSizeField(1, 4, 3)  # 64-bit Windows
-        compat_version = IdSizeField(74, 4, 3)
-        lcid = IdSizeField(2, 4, 0x0409)
-        lcid_invoke = IdSizeField(20, 4, 0x0409)
-        codepage_record = IdSizeField(3, 2, codepage)
-        project_name = IdSizeField(4, len(PROJECT_NAME), PROJECT_NAME)
-        docstring = DoubleEncodedString([5, 0x0040], "")
-        helpfile = DoubleEncodedString([6, 0x003D], "")
-        help_context = IdSizeField(7, 4, self._project.help_context_id)
-        lib_flags = IdSizeField(8, 4, 0)
-        version = IdSizeField(9, 4, 0x65BE0257)
-        minor_version = PackedData("H", 17)
-        constants = DoubleEncodedString([12, 0x003C], "")
-
-        information = [syskind]
-        if self._include_compat:
-            information.append(compat_version)
-        information.extend([
-            lcid,
-            lcid_invoke,
-            codepage_record,
-            project_name,
-            docstring,
-            helpfile,
-            help_context,
-            lib_flags,
-            version,
-            minor_version,
-            constants,
-        ])
-        return information
-
-    DirStream._load_information = patched_dir_load_information
+    configure_project_views(PROJECT_NAME)
 
 
 # ---------------------------------------------------------------------------
 # Clean MS-CFB (OLE2) builder
 # ---------------------------------------------------------------------------
-_ENDOFCHAIN = 0xFFFFFFFE
-_FREESECT = 0xFFFFFFFF
-_FATSECT = 0xFFFFFFFD
-_NOSTREAM = 0xFFFFFFFF
-_SECTOR_SIZE = 512
-_MINI_SECTOR_SIZE = 64
-_MINI_CUTOFF = 4096
-_FAT_PER_SECTOR = _SECTOR_SIZE // 4
-
-
-def _cfb_dir_entry(
-    name: str,
-    etype: int,
-    color: int = 1,
-    left: int = _NOSTREAM,
-    right: int = _NOSTREAM,
-    child: int = _NOSTREAM,
-    start: int = _ENDOFCHAIN,
-    size: int = 0,
-) -> bytes:
-    entry = bytearray(128)
-    u16 = name.encode("utf-16-le")
-    entry[0 : len(u16)] = u16
-    struct.pack_into("<H", entry, 64, len(u16) + 2)
-    entry[66] = etype
-    entry[67] = color
-    struct.pack_into("<I", entry, 68, left)
-    struct.pack_into("<I", entry, 72, right)
-    struct.pack_into("<I", entry, 76, child)
-    struct.pack_into("<I", entry, 116, start)
-    struct.pack_into("<I", entry, 120, size)
-    return bytes(entry)
-
-
-def _cfb_empty_entry() -> bytes:
-    entry = bytearray(128)
-    struct.pack_into("<I", entry, 68, _NOSTREAM)
-    struct.pack_into("<I", entry, 72, _NOSTREAM)
-    struct.pack_into("<I", entry, 76, _NOSTREAM)
-    struct.pack_into("<I", entry, 116, _ENDOFCHAIN)
-    return bytes(entry)
+from cfb_entries import (
+    _ENDOFCHAIN, _FREESECT, _FATSECT, _NOSTREAM, _SECTOR_SIZE,
+    _MINI_SECTOR_SIZE, _MINI_CUTOFF, _FAT_PER_SECTOR,
+    _cfb_dir_entry, _cfb_empty_entry,
+)
 
 
 def build_vba_ole2(streams: dict[str, bytes]) -> bytes:

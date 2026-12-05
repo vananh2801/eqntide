@@ -1,0 +1,612 @@
+// wps-docs: insertion responsibilities.
+
+function findInsertedInlineShape(doc, range, insertPos) {
+  var best = null;
+  var bestDiff = 999999;
+  for (var c = 0; c < 3; c++) {
+    var owner = c === 0 ? range : doc;
+    var shapes;
+    var count;
+    try {
+      if (c === 2) owner = doc && doc.Content;
+      shapes = owner && owner.InlineShapes;
+      count = shapes && shapes.Count;
+    } catch (_) {
+      continue;
+    }
+    if (!count) continue;
+    // Binary search large sorted document collections to avoid O(N^2) COM walks.
+    if (count > 16) {
+      var lo = 1;
+      var hi = count;
+      var monotonic = true;
+      var prevProbe = -1;
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        var midItem = shapes.Item(mid);
+        var midRange = midItem && midItem.Range;
+        var midStart = midRange && midRange.Start;
+        if (typeof midStart !== "number") {
+          monotonic = false;
+          break;
+        }
+        if (prevProbe !== -1 && midStart < 0) monotonic = false;
+        prevProbe = midStart;
+        var midDiff = midStart - insertPos;
+        if (midDiff >= 0 && midDiff <= 5 && midDiff < bestDiff) {
+          bestDiff = midDiff;
+          best = { shape: midItem, range: midRange, start: midStart };
+          if (midDiff === 0) return best;
+        }
+        if (midStart < insertPos) {
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      if (best) {
+        var winStart = Math.max(1, lo - 3);
+        var winEnd = Math.min(count, lo + 3);
+        for (var wi = winStart; wi <= winEnd; wi++) {
+          var wCand = shapes.Item(wi);
+          var wRange = wCand && wCand.Range;
+          var wStart = wRange && wRange.Start;
+          if (typeof wStart !== "number") continue;
+          var wDiff = wStart - insertPos;
+          if (wDiff >= 0 && wDiff <= 5 && wDiff < bestDiff) {
+            bestDiff = wDiff;
+            best = { shape: wCand, range: wRange, start: wStart };
+            if (wDiff === 0) return best;
+          }
+        }
+        return best;
+      }
+      if (monotonic) {
+        var nStart = Math.max(1, lo - 3);
+        var nEnd = Math.min(count, lo + 3);
+        for (var ni = nStart; ni <= nEnd; ni++) {
+          var nCand = shapes.Item(ni);
+          var nRange = nCand && nCand.Range;
+          var candidateStart = nRange && nRange.Start;
+          if (typeof candidateStart !== "number") continue;
+          var nDiff = candidateStart - insertPos;
+          if (nDiff >= 0 && nDiff <= 5 && nDiff < bestDiff) {
+            bestDiff = nDiff;
+            best = { shape: nCand, range: nRange, start: candidateStart };
+            if (nDiff === 0) return best;
+          }
+        }
+        if (best) return best;
+      }
+    }
+    for (var index = 1; index <= count; index++) {
+      var candidate = shapes.Item(index);
+      var candidateRange = candidate && candidate.Range;
+      var start = candidateRange && candidateRange.Start;
+      if (typeof start !== "number") continue;
+      var diff = start - insertPos;
+      if (diff >= 0 && diff <= 5 && diff < bestDiff) {
+        bestDiff = diff;
+        best = { shape: candidate, range: candidateRange, start: start };
+        if (diff === 0) return best;
+      }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
+function moveCursorAfterRange(doc, cursorTarget) {
+  try {
+    var app = typeof wps !== "undefined" ? wps.Application : null;
+    var endRange = doc.Range(cursorTarget, cursorTarget);
+    endRange.Select();
+    var curSel = app ? app.Selection : null;
+    if (curSel) {
+      if (curSel.Font) {
+        curSel.Font.Position = 0;
+        curSel.Font.Subscript = false;
+        curSel.Font.Superscript = false;
+      }
+    }
+  } catch (_) {}
+}
+
+function refreshToggleScreen(doc, updateFields) {
+  function redraw() {
+    try {
+      if (!toggleDocumentIsCurrent(doc)) return;
+      var app = wps.Application;
+      if (updateFields && doc.Fields && doc.Fields.Count > 1) {
+        var toggledFieldCodes = false;
+        try {
+          var win = app && app.ActiveWindow;
+          var view = win && win.View;
+          if (view && typeof view.ShowFieldCodes === "boolean") {
+            var pane = win.ActivePane;
+            var vp = pane && typeof pane.VerticalPercentScrolled === "number" ? pane.VerticalPercentScrolled : null;
+            var sel = app.Selection;
+            var selStart = sel && typeof sel.Start === "number" ? sel.Start : null;
+            var selEnd = sel && typeof sel.End === "number" ? sel.End : null;
+            var prevUpdating = app.ScreenUpdating;
+            var prevFieldCodes = view.ShowFieldCodes;
+            try {
+              app.ScreenUpdating = false;
+              view.ShowFieldCodes = !prevFieldCodes;
+              view.ShowFieldCodes = prevFieldCodes;
+              toggledFieldCodes = true;
+            } finally {
+              try {
+                if (view.ShowFieldCodes !== prevFieldCodes) view.ShowFieldCodes = prevFieldCodes;
+              } catch (_) {}
+              if (toggledFieldCodes) {
+                try {
+                  if (selStart !== null && selEnd !== null && app.Selection &&
+                      (app.Selection.Start !== selStart || app.Selection.End !== selEnd)) {
+                    doc.Range(selStart, selEnd).Select();
+                  }
+                } catch (_) {}
+                try {
+                  if (vp !== null && pane && pane.VerticalPercentScrolled !== vp) {
+                    pane.VerticalPercentScrolled = vp;
+                  }
+                } catch (_) {}
+              }
+              try {
+                if (typeof prevUpdating === "boolean") app.ScreenUpdating = prevUpdating;
+              } catch (_) {}
+            }
+          }
+        } catch (_) {}
+        if (!toggledFieldCodes && typeof doc.Fields.Update === "function") {
+          try { doc.Fields.Update(); } catch (_) {}
+        }
+      }
+      if (app && typeof app.ScreenRefresh === "function") app.ScreenRefresh();
+    } catch (_) {}
+  }
+
+  // Let Writer finish the import and dismiss the progress UI before painting.
+  if (typeof setTimeout === "function") setTimeout(redraw, 0);
+  else redraw();
+}
+
+function resetToggleCaretFormatting(doc) {
+  try {
+    if (!toggleDocumentIsCurrent(doc)) return;
+    var selection = wps.Application.Selection;
+    if (!selection || typeof selection.Start !== "number" || selection.Start !== selection.End) return;
+    if (selection.Font) {
+      selection.Font.Position = 0;
+      selection.Font.Subscript = false;
+      selection.Font.Superscript = false;
+    }
+  } catch (_) {}
+}
+
+function restoreDeletedLatex(doc, insertPos, replaced, originalEnd, suffix, source) {
+  if (typeof suffix !== "string" || source.length !== replaced || /[\r\n]/.test(source)) return;
+  try {
+    if (getDocEnd(doc) === originalEnd - replaced &&
+        (!suffix || doc.Range(insertPos, insertPos + suffix.length).Text === suffix)) {
+      doc.Range(insertPos, insertPos).Text = source;
+    }
+  } catch (_) {}
+}
+
+function formatMathTypePackageForWps(xml, data, fontPt) {
+  if (!isValidFontSizePt(fontPt) ||
+      !isFinite(data.depth_pt) || !isFinite(data.width_pt) || !isFinite(data.height_pt)) return null;
+  var width = Math.round(data.width_pt * 20);
+  var height = Math.round(data.height_pt * 20);
+  if (width <= 0 || height <= 0) return null;
+
+  // Other Flat OPC layouts use the normal WPS formatting path.
+  var run = /<w:r>(?:<w:rPr><w:position w:val="-?\d+"\s*\/><\/w:rPr>)?(?=<w:object[ >])/;
+  var object = /<w:object w:dxaOrig="\d+" w:dyaOrig="\d+">/;
+  var shape = /<v:shape (id="[^"]+" type="#_x0000_t75") style="width:[^"]+" o:ole="">/;
+  if (!run.test(xml) || !object.test(xml) || !shape.test(xml)) return null;
+
+  // Match Word's make_object_run: store the renderer depth in half-points.
+  var positionHalfPoints = -Math.round(Number(data.depth_pt) * 2);
+  return xml.replace(run, '<w:r><w:rPr><w:position w:val="' + positionHalfPoints + '"/></w:rPr>')
+    .replace(object, '<w:object w:dxaOrig="' + width + '" w:dyaOrig="' + height + '">')
+    .replace(shape, '<v:shape $1 style="width:' + (width / 20) + 'pt;height:' + (height / 20) +
+      'pt" alt="EqnTide equation" o:ole="">');
+}
+
+// Only inspect the object run; a prose reset run is not equation placement.
+function hasMathTypePackagePosition(xml) {
+  var objectRun = /<w:r(?:\s[^>]*)?>\s*<w:rPr(?:\s[^>]*)?>((?:(?!<\/w:rPr>)[\s\S])*)<\/w:rPr>\s*<w:object[ >]/.exec(xml);
+  return !!objectRun && /<w:position\b[^>]*\bw:val=["']-?\d+["']/.test(objectRun[1]);
+}
+
+// Persist host prose formatting on the generated object run, so caret re-entry
+// inherits it from the document instead of reverting to the default style.
+function persistMathTypeContinuation(xml, snapshot) {
+  if (!snapshot || Object.keys(snapshot).length === 0) return xml;
+  function escapeAttribute(value) {
+    return String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  return xml.replace(/(<w:r(?:\s[^>]*)?>)\s*(?:<w:rPr(?:\s[^>]*)?>((?:(?!<\/w:rPr>)[\s\S])*)<\/w:rPr>\s*)?(?=<w:object[ >])/g,
+    function (_match, runTag, properties) {
+      var content = properties || "";
+      function setProperty(name, value) {
+        var existing = new RegExp("<w:" + name + "(?:\\s[^>]*?)?(?:/\\s*>|>[\\s\\S]*?</w:" + name + ">)", "g");
+        content = content.replace(existing, "");
+        content += "<w:" + name + " w:val=\"" + value + "\"/>";
+      }
+      if (snapshot.Name) {
+        content = content.replace(/<w:rFonts\b[^>]*(?:\/>|>[\s\S]*?<\/w:rFonts>)/g, "");
+        var name = escapeAttribute(snapshot.Name);
+        content = '<w:rFonts w:ascii="' + name + '" w:hAnsi="' + name +
+          '" w:eastAsia="' + name + '" w:cs="' + name + '"/>' + content;
+      }
+      if (isValidFontSizePt(snapshot.Size)) {
+        setProperty("sz", Math.round(snapshot.Size * 2));
+        setProperty("szCs", Math.round(snapshot.Size * 2));
+      }
+      ["Bold", "Italic"].forEach(function (property) {
+        if (Object.prototype.hasOwnProperty.call(snapshot, property)) {
+          var tag = property === "Bold" ? "b" : "i";
+          setProperty(tag, snapshot[property] ? "1" : "0");
+          setProperty(tag + "Cs", snapshot[property] ? "1" : "0");
+        }
+      });
+      var leading = "";
+      ["rFonts", "b", "bCs", "i", "iCs"].forEach(function (property) {
+        var tag = new RegExp("<w:" + property + "\\b[^>]*?(?:/>|>[\\s\\S]*?</w:" + property + ">)");
+        var match = content.match(tag);
+        if (match) {
+          leading += match[0];
+          content = content.replace(match[0], "");
+        }
+      });
+      return runTag + "<w:rPr>" + leading + content + "</w:rPr>";
+    });
+}
+
+function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, batch, continuationFont) {
+  continuationFont = continuationFont || (batch && batch.continuationFont) ||
+    continuationFontForRange(targetRange, false);
+  var packageXml = waitData && (waitData.flat_opc || waitData.result);
+  if (!doc || !targetRange || !packageXml || !/ProgID=["']Equation\./i.test(packageXml)) return null;
+
+  var timings = batch && batch.timings;
+  var replacementStarted = timings ? batchNow() : 0;
+  var formattedPackage = batch && batch.direct ? formatMathTypePackageForWps(packageXml, waitData, batch.fontPt) : null;
+  if (formattedPackage) packageXml = formattedPackage;
+  packageXml = persistMathTypeContinuation(packageXml, continuationFont);
+  var usePackagePosition = hasMathTypePackagePosition(packageXml);
+  var insertPos = targetRange.Start;
+  var targetEnd = trimTrailingBreaks(doc, insertPos, targetRange.End);
+  if (targetEnd !== targetRange.End) {
+    targetRange = doc.Range(insertPos, targetEnd);
+  }
+
+  var replaced = targetEnd - insertPos;
+  var originalEnd = batch ? batch.documentEnd : getDocEnd(doc);
+  var origLeadingBreaks = countLeadingBreaks(doc, targetEnd, originalEnd, 2);
+  var suffix = targetEnd < originalEnd
+    ? doc.Range(targetEnd, Math.min(targetEnd + 32, originalEnd)).Text
+    : "";
+
+  var insertionRange = targetRange;
+  if (batch && batch.collapsedImport) {
+    // On Linux keep a partial selection's XML import at a single insertion point.
+    targetRange.Delete();
+    if (getDocEnd(doc) !== originalEnd - replaced) {
+      throw new Error("WPS could not remove the selected LaTeX before insertion.");
+    }
+    insertionRange = doc.Range(insertPos, insertPos);
+  } else if (!(batch && batch.direct) && replaced > 0 && typeof targetRange.Delete === "function") {
+    try {
+      targetRange.Delete();
+      insertionRange = doc.Range(insertPos, insertPos);
+    } catch (delErr) {
+      wpsLog("insertMathTypeAtDocRange: pre-delete fallback to direct InsertXML: " + delErr);
+      insertionRange = targetRange;
+    }
+  }
+
+  try {
+    insertionRange.InsertXML(packageXml);
+  } catch (xmlErr) {
+    if (batch) restoreDeletedLatex(doc, insertPos, replaced, originalEnd, suffix, batch.source);
+    wpsLog("insertMathTypeAtDocRange: InsertXML failed: " + xmlErr);
+    throw xmlErr;
+  } finally {
+    if (timings) timings.replacementMs += batchNow() - replacementStarted;
+  }
+
+  var newEnd = getDocEnd(doc);
+  if (batch && batch.collapsedImport && newEnd === originalEnd - replaced) {
+    restoreDeletedLatex(doc, insertPos, replaced, originalEnd, suffix, batch.source);
+    throw new Error("WPS did not insert the MathType object.");
+  }
+  if (batch && batch.direct && newEnd === originalEnd &&
+      doc.Range(insertPos, targetEnd).Text === batch.source) return null;
+  var insertedEnd = insertPos + newEnd - originalEnd + replaced;
+  if (insertedEnd > newEnd) insertedEnd = newEnd;
+  var removedImportedBreak = false;
+  if (insertedEnd > insertPos && insertedEnd <= newEnd &&
+      typeof suffix === "string" &&
+      doc.Range(insertedEnd, Math.min(insertedEnd + suffix.length, newEnd)).Text === suffix) {
+    for (var breaks = 0; breaks < 2 && insertedEnd > insertPos; breaks++) {
+      var trailing = doc.Range(insertedEnd - 1, insertedEnd);
+      if (trailing.Text !== "\r" && trailing.Text !== "\n") break;
+      trailing.Delete();
+      removedImportedBreak = true;
+      insertedEnd--;
+    }
+  }
+  if (removedImportedBreak) newEnd = getDocEnd(doc);
+  if (insertedEnd < insertPos) insertedEnd = insertPos;
+  if (insertedEnd > newEnd) insertedEnd = newEnd;
+
+  var range = doc.Range(insertPos, insertedEnd);
+  var lookupStarted = timings ? batchNow() : 0;
+  var located;
+  try {
+    located = findInsertedInlineShape(doc, range, insertPos);
+  } finally {
+    if (timings) timings.lookupMs += batchNow() - lookupStarted;
+  }
+  if (!located) {
+    if (timings) {
+      timings.missingShapes++;
+    } else {
+      wpsLog("insertMathTypeAtDocRange: InsertXML succeeded at pos=" + insertPos +
+        " (insertedEnd=" + insertedEnd + "), but no matching InlineShape was exposed for baseline formatting");
+    }
+    if (shouldMoveCursor) moveCursorAfterRange(doc, insertedEnd);
+    return { inserted: true, shape: null };
+  }
+  var pic = located.shape;
+  var formattingStarted = timings ? batchNow() : 0;
+  if (!formattedPackage) {
+    try { pic.AlternativeText = "EqnTide equation"; } catch (_) {}
+  }
+
+  try {
+    if (!formattedPackage) {
+      if (typeof waitData.width_pt === "number" && waitData.width_pt > 0) pic.Width = waitData.width_pt;
+      if (typeof waitData.height_pt === "number" && waitData.height_pt > 0) pic.Height = waitData.height_pt;
+    }
+
+    var pictureRange = located.range;
+    var pictureEnd = pictureRange.End;
+    var actualStart = located.start;
+    var shapeEnd = typeof pictureEnd === "number" && pictureEnd > actualStart ? pictureEnd : actualStart + 1;
+
+    // Strip any extra paragraph break left immediately after shapeEnd by InsertXML
+    // (for instance when suffix matching failed due to an adjacent OLE object).
+    var curTrailingBreaks = countLeadingBreaks(doc, shapeEnd, newEnd, origLeadingBreaks + 2);
+    var extraBreaks = curTrailingBreaks - origLeadingBreaks;
+    for (var eb = 0; eb < extraBreaks; eb++) {
+      try {
+        doc.Range(shapeEnd, shapeEnd + 1).Delete();
+      } catch (_) {
+        break;
+      }
+    }
+
+    // Set baseline position on the inserted shape range
+    var shapeRange = doc.Range(actualStart, shapeEnd);
+    // Preserve the shared Word XML position; the host API can lose half-points.
+    if (!usePackagePosition) {
+      var depthPt = (typeof waitData.depth_pt === "number") ? waitData.depth_pt : 0;
+      // Match Word's half-point position without a host-specific offset.
+      var pos = -Math.round(depthPt * 2) / 2;
+      var shapeFont = shapeRange && shapeRange.Font;
+      if (shapeFont) {
+        shapeFont.Position = pos;
+        if (!timings) wpsLog("insertMathTypeAtDocRange: set baseline Font.Position=" + pos + " on shapeRange [" + actualStart + ".." + shapeEnd + "] (depthPt=" + depthPt + ")");
+      }
+      try {
+        var pictureFont = pictureRange && pictureRange.Font;
+        if (pictureFont && (!timings || pictureFont.Position !== pos)) pictureFont.Position = pos;
+      } catch (_) {}
+    }
+
+    // Sanitize paragraph mark
+    try {
+      var para = shapeRange.Paragraphs.Item(1);
+      if (para && para.Range) {
+        var pEnd = para.Range.End;
+        if (pEnd > shapeEnd) {
+          var pMark = doc.Range(pEnd - 1, pEnd);
+          var markText = pMark && pMark.Text;
+          var markFont = (markText === "\r" || markText === "\n") ? pMark.Font : null;
+          if (markFont) {
+            if (!timings || markFont.Position !== 0) markFont.Position = 0;
+            if (!timings || markFont.Subscript) markFont.Subscript = false;
+            if (!timings || markFont.Superscript) markFont.Superscript = false;
+          }
+        }
+        // Fix plain text immediately following shape if it leaked negative position
+        if (shapeEnd < pEnd - 1) {
+          var nextChar = doc.Range(shapeEnd, shapeEnd + 1);
+          var isNextShape = (nextChar.InlineShapes && nextChar.InlineShapes.Count > 0) ||
+                            (nextChar.OMaths && nextChar.OMaths.Count > 0);
+          if (!isNextShape && nextChar.Font && nextChar.Font.Position !== 0) {
+            nextChar.Font.Position = 0;
+            nextChar.Font.Subscript = false;
+            nextChar.Font.Superscript = false;
+          }
+        }
+      }
+    } catch (_) {}
+
+    if (shouldMoveCursor) {
+      moveCursorAfterRange(doc, shapeEnd);
+    }
+
+    return pic;
+  } catch (err) {
+    wpsLog("insertMathTypeAtDocRange: formatting error: " + err);
+    return pic;
+  } finally {
+    if (timings) timings.formattingMs += batchNow() - formattingStarted;
+  }
+}
+
+function InsertOmmlToSelection(flatOpcXml, continuation) {
+  try {
+    var app = wps.Application;
+    var doc = app ? app.ActiveDocument : null;
+    var sel = app ? app.Selection : null;
+    if (!doc) return;
+    var range = (g_editRangeStart !== null && g_editRangeEnd !== null)
+      ? doc.Range(g_editRangeStart, g_editRangeEnd)
+      : (sel ? sel.Range : null);
+    if (!range || typeof range.InsertXML !== "function") return;
+    if (!/<(?:[A-Za-z_][\w.-]*:)?(?:package|xmlPackage)\b/.test(flatOpcXml)) {
+      throw new Error("OMML insertion requires a Flat OPC package");
+    }
+    var start = range.Start;
+    var replacedLength = range.End - start;
+    var originalEnd = doc.Range().End;
+    var suffix = doc.Range(range.End, Math.min(range.End + 32, originalEnd)).Text;
+    range.InsertXML(flatOpcXml);
+    // Follow 1bd42ab: WPS may include the paragraph mark in OMath.Range,
+    // or not expose OMaths at all. Document growth defines the inserted span.
+    var newDocEnd = doc.Range().End;
+    var insertedEnd = start + newDocEnd - originalEnd + replacedLength;
+    wpsLog("InsertOmmlToSelection: inserted span " + start + ".." + insertedEnd);
+    if (insertedEnd > start && insertedEnd <= newDocEnd &&
+        typeof suffix === "string" &&
+        doc.Range(insertedEnd, Math.min(insertedEnd + suffix.length, newDocEnd)).Text === suffix) {
+      // Only trim characters within the imported span; never the original
+      // paragraph mark or text following it. Support CR, LF and CRLF.
+      for (var breaks = 0; breaks < 2 && insertedEnd > start; breaks++) {
+        var trailing = doc.Range(insertedEnd - 1, insertedEnd);
+        if (trailing.Text !== "\r" && trailing.Text !== "\n") break;
+        trailing.Delete();
+        insertedEnd--;
+        wpsLog("InsertOmmlToSelection: removed imported paragraph mark");
+      }
+      // WPS can append a normal-text spacer after imported OMML. It belongs
+      // to the newly inserted span, not the original suffix (verified above).
+      // Preserve intentional spaces within the incoming equation.
+      var inputTree = new DOMParser().parseFromString(flatOpcXml, "application/xml");
+      var mathText = inputTree.getElementsByTagNameNS(
+        "http://schemas.openxmlformats.org/officeDocument/2006/math", "t");
+      var lastMathText = mathText.length ? mathText[mathText.length - 1].textContent : "";
+      if (insertedEnd > start && lastMathText && !/\s$/.test(lastMathText)) {
+        var spacer = doc.Range(insertedEnd - 1, insertedEnd);
+        if (spacer.Text === " ") {
+          spacer.Delete();
+          insertedEnd--;
+          wpsLog("InsertOmmlToSelection: removed imported spacer");
+        }
+      }
+    }
+    g_editRangeStart = null;
+    g_editRangeEnd = null;
+    g_editTargetRange = null;
+
+    // Inline formatting is best-effort; break cleanup must not depend on
+    // OMaths support or the range returned by a particular WPS build.
+    try {
+      var equation = null;
+      if (range.OMaths && range.OMaths.Count > 0) {
+        equation = range.OMaths.Item(1);
+      } else if (doc.OMaths) {
+        for (var i = 1; i <= doc.OMaths.Count; i++) {
+          var candidate = doc.OMaths.Item(i);
+          if (candidate.Range.Start >= start && candidate.Range.Start <= start + 1) {
+            equation = candidate;
+            break;
+          }
+        }
+      }
+      if (equation) {
+        equation.Type = 1; // wdOMathInline
+        if (equation.Range.Font) equation.Range.Font.Position = 0;
+      }
+    } catch (formatError) {
+      wpsLog("InsertOmmlToSelection: optional inline formatting: " + formatError);
+    }
+    var end = insertedEnd;
+    if (typeof end === "number" && end >= start) {
+      doc.Range(end, end).Select();
+      if (app.Selection && app.Selection.Font) app.Selection.Font.Position = 0;
+    }
+    return true;
+  } catch (error) {
+    var errMsg = (error && error.message) ? error.message : String(error);
+    wpsLog("InsertOmmlToSelection: " + errMsg);
+    reportClientError({
+      action_id: continuation && continuation.actionId,
+      session_id: continuation && continuation.sessionId,
+      operation: (continuation && continuation.operation) || "insert",
+      stage: "dom_insert",
+      message: errMsg
+    });
+    alert("Failed to insert OMML equation: " + errMsg);
+  }
+}
+
+/**
+ * Insert a complete MathType object: OLE/MTEF plus EMF/MTEF preview.
+ */
+function InsertMathTypeEquation(waitData) {
+  g_lastInsertError = "";
+  try {
+    var app = wps.Application;
+    var doc = app ? app.ActiveDocument : null;
+    var sel = app ? app.Selection : null;
+    if (!doc) {
+      g_lastInsertError = "No active document.";
+      return false;
+    }
+
+    wpsLog("InsertMathTypeEquation: start. editRangeStart=" + g_editRangeStart + ", editRangeEnd=" + g_editRangeEnd);
+
+    var isEdit = (g_editRangeStart !== null && g_editRangeEnd !== null);
+    var targetRange = null;
+
+    if (isEdit) {
+      try {
+        targetRange = doc.Range(g_editRangeStart, g_editRangeEnd);
+        wpsLog("InsertMathTypeEquation: targeting edit range [" + g_editRangeStart + ".." + g_editRangeEnd + "]");
+      } catch (e) {
+        wpsLog("InsertMathTypeEquation: error getting edit range: " + e);
+      }
+    }
+    g_editRangeStart = null;
+    g_editRangeEnd = null;
+    g_editTargetRange = null;
+
+    if (!targetRange) {
+      targetRange = sel ? sel.Range : null;
+    }
+    if (!targetRange) {
+      g_lastInsertError = "No target range or selection available.";
+      return false;
+    }
+
+    var continuationFont = g_continuationSession && continuationSessionIsCurrent(g_continuationSession)
+      ? g_continuationSession.font : continuationFontForRange(targetRange, isEdit);
+    var pic = insertMathTypeAtDocRange(doc, targetRange, waitData, true, null, continuationFont);
+    if (!pic) {
+      g_lastInsertError = "Missing or invalid MathType OLE Flat OPC package.";
+      return false;
+    }
+    refreshToggleScreen(doc, true);
+    return true;
+  } catch (err) {
+    g_lastInsertError = (err && err.message) ? err.message : String(err);
+    wpsLog("InsertMathTypeEquation: unhandled error: " + g_lastInsertError);
+    return false;
+  }
+}
+
+/**
+ * Helper: Bring running desktop editor window to front via local HTTP bridge.
+ * Instant, non-blocking, and never spawns redundant background processes.
+ */
+
+EqnTideModules.register("insertion", "commands");

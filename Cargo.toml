@@ -1,10 +1,9 @@
 [workspace]
-members = [".", "crates/eqntide-editor", "desktop"]
-default-members = ["."]
+members = ["crates/eqntide", "crates/eqntide-editor", "crates/eqntide-bridge", "apps/cli", "apps/desktop"]
+default-members = ["apps/cli"]
 resolver = "2"
 
-[package]
-name = "eqntide"
+[workspace.package]
 version = "1.6.1"
 edition = "2021"
 description = "EqnTide: Bidirectional math equation converter & editor between Word OMML, LaTeX, and MathType"
@@ -15,29 +14,15 @@ keywords = ["omml", "mathtype", "latex", "docx", "mathml"]
 categories = ["command-line-utilities", "text-processing", "parser-implementations"]
 repository = "https://github.com/vananh2801/eqntide"
 
-[lib]
-name = "eqntide"
-path = "src/lib.rs"
-
-[[bin]]
-name = "eqntide-cli"
-path = "src/main.rs"
-
-[dependencies]
-quick-xml = "0.41"
+[workspace.dependencies]
+eqntide = { path = "crates/eqntide" }
+eqntide-editor = { path = "crates/eqntide-editor" }
+eqntide-bridge = { path = "crates/eqntide-bridge" }
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
-clap = { version = "4", features = ["derive"] }
 log = "0.4"
 uuid = { version = "1", features = ["v4"] }
-ab_glyph_rasterizer = "0.1"
-read-fonts = "0.47"
-skrifa = "0.50"
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-crc32fast = "1"
-tiny_http = "0.12"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-latex2mathml = "0.2.3"
 directories = "4.0.1"
 rayon = "1"
 tempfile = "3"

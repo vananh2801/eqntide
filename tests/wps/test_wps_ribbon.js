@@ -1,3 +1,4 @@
+const { loadEntry } = require('./entry_scripts');
 // Run via npm test --prefix tests/wps. No WPS process is controlled by this test.
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -16,7 +17,7 @@ function setup(saved = null) {
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     atob: value => Buffer.from(value, 'base64').toString('latin1')
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../addins/wps-docs/main.js'), 'utf8'), c);
+  loadEntry(c, path.join(__dirname, '../../addins/wps-docs'));
   jobs.clear();
   c.wpsLog = () => {};
   const ribbon = { ActivateTab(id) { calls.push(id); }, InvalidateControl() {} };
@@ -133,7 +134,7 @@ assert.equal(toggleLatex.hasAttribute('getLabel'), false);
       window: { addEventListener() {}, EQNTIDE_BRIDGE_TOKEN: 'secret-token-value' },
       document: { getElementById: () => ({ addEventListener() {} }) }
     });
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../addins/wps-docs', sourceRel), 'utf8'), ctx);
+    loadEntry(ctx, path.join(__dirname, '../../addins/wps-docs'));
     return { ctx, sent };
   }
 

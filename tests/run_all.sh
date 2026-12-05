@@ -14,7 +14,7 @@ fi
 echo "==> [EqnTide Test Runner] mode=$MODE"
 
 if [[ "$MODE" == "visual" ]]; then
-  cargo test --test export_verification -- --nocapture
+  cargo test -p eqntide --test export_verification -- --nocapture
   echo ""
   echo "Visual PNGs ready for AI inspection under: target/test_exports/visual/"
   ls -1 target/test_exports/visual/*.png
@@ -26,11 +26,11 @@ echo "==> 1. Workspace unit & library tests"
 cargo test --workspace --all-targets
 
 echo "==> 2. Conversion matrix & cross-conversion integration tests"
-cargo test --test conversion_matrix --test cross_conversion
+cargo test -p eqntide --test conversion_matrix --test cross_conversion
 
 if [[ "$MODE" == "all" ]]; then
   echo "==> 3. Format export verification & AI visual layout sheets"
-  cargo test --test export_verification -- --nocapture
+  cargo test -p eqntide --test export_verification -- --nocapture
 fi
 
 echo "==> 4. Python packaging, Word DOTM & PowerPoint PPAM/VBA tests"
@@ -50,8 +50,7 @@ else
 fi
 
 echo "==> 5. WPS Office (Writer + Presentation) add-in syntax & Node.js regression tests"
-node --check addins/wps-docs/main.js
-node --check addins/wps-slides/main.js
+node scripts/checks/check_addin_scripts.js
 if [[ ! -d tests/wps/node_modules ]]; then
   npm ci --prefix tests/wps
 fi

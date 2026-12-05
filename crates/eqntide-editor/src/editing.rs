@@ -16,7 +16,7 @@ pub struct Editor {
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     /// Monotonic counter incremented whenever the root tree or undo/redo state changes.
-    pub revision: u64,
+    pub(crate) revision: u64,
 }
 
 /// Immutable point-in-time editor state captured before and restored by undo/redo transactions.
@@ -69,6 +69,11 @@ impl Editor {
             redo: vec![],
             revision: 0,
         }
+    }
+
+    /// Monotonic revision advanced by edits, undo, and redo.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Returns the root `<math>` [`Node`].

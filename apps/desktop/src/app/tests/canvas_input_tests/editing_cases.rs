@@ -1,0 +1,749 @@
+use super::*;
+
+#[test]
+fn canvas_inserts_text_only_when_enter_confirms_a_complete_argument() {
+    use egui::Key;
+    let mut app = crate::app::tests::helpers::app();
+    type_canvas(&mut app, "x + 1");
+    let before = app.editor.math();
+
+    type_canvas(&mut app, r"\text ");
+    canvas_key(&mut app, Key::Enter);
+    assert!(app.status.contains("Invalid LaTeX command"));
+    assert_eq!(app.editor.math(), before);
+
+    type_canvas(&mut app, "{5 cm ");
+    assert_eq!(app.editor.math(), before);
+    type_canvas(&mut app, "} ");
+    assert_eq!(app.editor.math(), before);
+    assert!(app.command_input.is_some());
+    canvas_key(&mut app, Key::Enter);
+    assert!(app.command_input.is_none());
+    assert!(!app.is_caret_in_text());
+    assert_eq!(app.editor.math().find_all("mtext")[0].text, "5 cm ");
+
+    let before = app.editor.math();
+    type_canvas(&mut app, r"\text+");
+    canvas_key(&mut app, Key::Enter);
+    assert!(app.status.contains("Invalid LaTeX command"));
+    assert_eq!(app.editor.math(), before);
+}
+
+#[test]
+fn canvas_arrows_and_space_distinguish_text_and_math_at_both_edges() {
+    use egui::Key;
+    let mut app = crate::app::tests::helpers::app();
+    type_canvas(&mut app, r"\text{cm}");
+    canvas_key(&mut app, Key::Enter);
+    type_canvas(&mut app, "x");
+    canvas_key(&mut app, Key::ArrowLeft);
+    assert!(!app.is_caret_in_text());
+    type_canvas(&mut app, " ");
+    assert_eq!(app.editor.math().to_latex(), r"\text{cm}x");
+    canvas_key(&mut app, Key::ArrowLeft);
+    assert!(app.is_caret_in_text());
+    assert_eq!(app.editor.caret().offset, 2);
+    canvas_key(&mut app, Key::ArrowLeft);
+    assert_eq!(app.editor.caret().offset, 1);
+    canvas_key(&mut app, Key::ArrowRight);
+    assert!(app.is_caret_in_text());
+    assert_eq!(app.editor.caret().offset, 2);
+    canvas_key(&mut app, Key::ArrowRight);
+    assert!(!app.is_caret_in_text());
+    canvas_key(&mut app, Key::ArrowLeft);
+    type_canvas(&mut app, " ");
+    assert_eq!(app.editor.math().to_latex(), r"\text{cm }x");
+
+    canvas_key(&mut app, Key::Home);
+    assert!(!app.is_caret_in_text());
+    canvas_key(&mut app, Key::ArrowRight);
+    assert!(app.is_caret_in_text());
+    assert_eq!(app.editor.caret().offset, 0);
+    canvas_key(&mut app, Key::ArrowLeft);
+    assert!(!app.is_caret_in_text());
+    type_canvas(&mut app, " ");
+    assert_eq!(app.editor.math().find_all("mtext")[0].text, "cm ");
+    canvas_key(&mut app, Key::ArrowRight);
+    type_canvas(&mut app, r" \/_^");
+    assert!(app.command_input.is_none());
+    assert_eq!(app.editor.math().find_all("mtext")[0].text, r" \/_^cm ");
+}
+
+#[test]
+fn enter_leaves_canvas_text_and_resumes_math_input() {
+    use egui::Key;
+    let mut app = crate::app::tests::helpers::app();
+    type_canvas(&mut app, r"\text{ngày mà em đến}");
+    canvas_key(&mut app, Key::Enter);
+    canvas_key(&mut app, Key::ArrowLeft);
+    assert!(app.is_caret_in_text());
+    let before = app.editor.math();
+
+    canvas_key(&mut app, Key::Enter);
+    assert_eq!(app.editor.math(), before);
+    assert!(!app.is_caret_in_text());
+    type_canvas(&mut app, "x+1");
+    assert_eq!(app.editor.math().to_latex(), r"\text{ngày mà em đến}x+1");
+}
+
+#[test]
+fn canvas_arrows_keep_decomposed_vietnamese_letters_together() {
+    use egui::Key;
+    let mut app = crate::app::tests::helpers::app();
+    type_canvas(&mut app, "\\text{e\u{0302}\u{0301}x}");
+    canvas_key(&mut app, Key::Enter);
+    canvas_key(&mut app, Key::ArrowLeft);
+    assert_eq!(app.editor.caret().offset, 4);
+    canvas_key(&mut app, Key::ArrowLeft);
+    assert_eq!(app.editor.caret().offset, 3);
+    canvas_key(&mut app, Key::ArrowLeft);
+    assert_eq!(app.editor.caret().offset, 0);
+    assert!(app.is_caret_in_text());
+}
+
+#[test]
+fn canvas_exit_from_text_in_fraction_stays_in_the_same_slot() {
+    let mut app = crate::app::tests::helpers::app();
+    assert!(app.load_math(
+        "<math><mfrac><mtext>cm</mtext><mn>2</mn></mfrac></math>",
+        None,
+        None
+    ));
+    let id = app.editor.root().children[0].children[0].children[0].id;
+    app.editor.set_caret(
+        Caret {
+            node: id,
+            offset: 2,
+        },
+        false,
+    );
+    canvas_key(&mut app, egui::Key::ArrowRight);
+    assert!(!app.is_caret_in_text());
+    type_canvas(&mut app, "x");
+    assert_eq!(app.editor.math().to_latex(), r"\frac{\text{cm}x}{2}");
+}
+
+#[test]
+fn typed_fraction_groups_fill_slots_and_exit_back_to_the_outer_equation() {
+    let mut app = crate::app::tests::helpers::app();
+    type_canvas(&mut app, r"\frac{1}{\sqrt{2}}");
+    assert!(app.command_input.is_some());
+    assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
+    type_canvas(&mut app, "+x");
+    assert_eq!(app.editor.math().to_latex(), r"\frac{1}{\sqrt{2}}+x");
+    assert!(app.command_input.is_none());
+    assert!(app.latex_groups.is_empty());
+    type_canvas(&mut app, "{y}");
+    assert!(
+        app.editor.math().to_xml().contains('{'),
+        "literal braces still work outside LaTeX groups"
+    );
+}
+
+#[test]
+fn standardized_latex_roundtrip_on_desktop_editor() {
+    let mut app = crate::app::tests::helpers::app();
+    assert!(app.load_math("<math><mi>A</mi><mo>\\</mo><mi>B</mi></math>", None, None));
+    assert_eq!(app.latex, r"A \setminus B");
+
+    let mut second_app = crate::app::tests::helpers::app();
+    type_canvas(&mut second_app, r"90\degree");
+    assert!(second_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
+    assert_eq!(second_app.latex, r"90^\circ");
+}
+
+#[test]
+fn backspace_and_delete_on_canvas_remove_empty_system_rows() {
+    let ctx = egui::Context::default();
+    let key_input = |key: egui::Key| egui::RawInput {
+        events: vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        ..Default::default()
+    };
+
+    let mut app = crate::app::tests::helpers::app();
+    app.insert_template(r"\left\{ \begin{array}{l} #? \\ #? \end{array} \right.");
+    app.handle_canvas_text("x=1");
+    // Insert an extra empty row in the middle, then fill row 3.
+    ctx.run_ui(key_input(egui::Key::Enter), |ui| {
+        app.handle_canvas_keyboard(ui)
+    })
+    .textures_delta
+    .clear();
+    app.editor
+        .move_caret(eqntide_editor::Move::NextPlaceholder, false);
+    app.handle_canvas_text("y=2");
+    app.mark_canvas_changed();
+    assert_eq!(
+        app.editor
+            .math()
+            .iter()
+            .into_iter()
+            .find(|node| node.tag == "mtable")
+            .unwrap()
+            .children
+            .len(),
+        3
+    );
+
+    // Move caret into the empty middle row (row 1) and press Backspace.
+    let row1_cell = app.editor.root().children[0].children[1].children[1].children[0].id;
+    app.editor.set_caret(
+        eqntide_editor::Caret {
+            node: row1_cell,
+            offset: 0,
+        },
+        false,
+    );
+    ctx.run_ui(key_input(egui::Key::Backspace), |ui| {
+        app.handle_canvas_keyboard(ui)
+    })
+    .textures_delta
+    .clear();
+    let after_bs = app.editor.math();
+    assert_eq!(
+        after_bs
+            .iter()
+            .into_iter()
+            .find(|node| node.tag == "mtable")
+            .unwrap()
+            .children
+            .len(),
+        2
+    );
+    assert_eq!(app.latex, after_bs.to_latex());
+
+    // Undo restores the empty middle row, then Delete removes it as well.
+    app.editor.undo();
+    app.mark_canvas_changed();
+    assert_eq!(
+        app.editor
+            .math()
+            .iter()
+            .into_iter()
+            .find(|node| node.tag == "mtable")
+            .unwrap()
+            .children
+            .len(),
+        3
+    );
+    ctx.run_ui(key_input(egui::Key::Delete), |ui| {
+        app.handle_canvas_keyboard(ui)
+    })
+    .textures_delta
+    .clear();
+    let after_del = app.editor.math();
+    assert_eq!(
+        after_del
+            .iter()
+            .into_iter()
+            .find(|node| node.tag == "mtable")
+            .unwrap()
+            .children
+            .len(),
+        2
+    );
+    assert_eq!(app.latex, after_del.to_latex());
+}
+
+#[test]
+fn palette_accents_take_previous_expression_in_one_undo_step() {
+    for (source, expected_latex) in [
+        (r"\widehat{#?}", r"\widehat{x}"),
+        (r"\hat{#?}", r"\widehat{x}"),
+        (r"\underline{#?}", r"\underline{x}"),
+        (r"\boxed{#?}", r"\boxed{x}"),
+    ] {
+        let mut app = crate::app::tests::helpers::app();
+        app.editor.insert_text("x");
+        let before = app.editor.math();
+        app.insert_template(source);
+        let math = app.editor.math();
+        assert_eq!(math.children.len(), 1, "{source}");
+        assert!(math.to_xml().contains("<mi>x</mi>"));
+        assert_eq!(app.latex, expected_latex, "{source}");
+        assert_eq!(app.latex, math.to_latex());
+        app.editor.undo();
+        assert_eq!(app.editor.math(), before, "{source}");
+    }
+}
+
+#[test]
+fn placeholder_decoration_uses_render_geometry_without_changing_equations() {
+    for (xml, slots) in [
+        ("<math/>", 1),
+        ("<math><mfrac><mrow/><mrow/></mfrac></math>", 2),
+        ("<math><msqrt><mrow/></msqrt></math>", 1),
+        ("<math><mi>□</mi></math>", 0),
+    ] {
+        let mut app = crate::app::tests::helpers::app();
+        app.load_math(xml, None, None);
+        let before = app.editor.math();
+        let ctx = egui::Context::default();
+        app.request_render(&ctx);
+        let Event::Render(_, result) = app.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+            panic!("expected equation render")
+        };
+        let rendered = result.unwrap();
+        assert_eq!(rendered.placeholders.len(), slots, "{xml}");
+        assert!(rendered
+            .placeholders
+            .iter()
+            .all(|rect| rect.width > 0.0 && rect.height > 0.0));
+        assert_eq!(app.editor.math(), before);
+        assert!(!app.editor.math().to_xml().contains(PLACEHOLDER_ATTR));
+    }
+}
+
+#[test]
+fn canvas_does_not_underline_text_runs() {
+    let mut app = crate::app::tests::helpers::app();
+    let xml = r#"<math><mi>x</mi><mi mathvariant="normal">d</mi><mtext>với </mtext><mtext> </mtext><mtext/></math>"#;
+    app.load_math(xml, None, None);
+    let original = app.editor.math();
+    let ctx = egui::Context::default();
+    let mut color = Color32::TRANSPARENT;
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        color = app.active_canvas_palette(ui.visuals().dark_mode).text_caret;
+        app.draw_canvas(ui);
+    });
+    output.textures_delta.clear();
+    let underlines = output.shapes.iter().filter(|shape| {
+        matches!(&shape.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == color)
+    });
+    assert_eq!(underlines.count(), 0);
+    assert_eq!(app.editor.math(), original);
+}
+
+#[test]
+fn selected_token_exports_as_a_renderable_math_equation() {
+    let mut app = crate::app::tests::helpers::app();
+    app.load_math("<math><mi>xyz</mi></math>", None, None);
+    let id = app.editor.root().children[0].id;
+    app.editor.set_caret(
+        Caret {
+            node: id,
+            offset: 0,
+        },
+        false,
+    );
+    app.editor.set_caret(
+        Caret {
+            node: id,
+            offset: 1,
+        },
+        true,
+    );
+    let math = app.selected_equation();
+    assert_eq!(math.tag, "math");
+    assert_eq!(math.children[0].text, "x");
+    assert!(eqntide::render::measure(&math, 12.0).unwrap().0 > 0.0);
+}
+
+#[test]
+fn editor_controls_preserve_active_focus_for_canvas_and_latex() {
+    let canvas_id = egui::Id::unique("equation-canvas");
+    let latex_id = egui::Id::unique("latex-source");
+
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
+
+    // Click a sidebar category tile ("Symbols") -> Equation Canvas retains focus.
+    let symbols_pos = out
+        .shapes
+        .iter()
+        .find_map(|clipped| {
+            let rect = clipped.shape.visual_bounding_rect();
+            if rect.min.x < SIDEBAR_WIDTH
+                && rect.min.y > 40.0
+                && rect.min.y < 360.0
+                && (rect.height() - SIDEBAR_BUTTON_HEIGHT).abs() <= 1.0
+            {
+                Some(rect.center())
+            } else {
+                None
+            }
+        })
+        .expect("sidebar category rect");
+    let out = run_ui_pass_frame(&ctx, &mut app, click_events(symbols_pos));
+    assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
+
+    // Click Undo and MathType radio -> Equation Canvas retains focus.
+    let undo_tex = app.ui_icon_texture_id("arrow-back-up").expect("undo icon");
+    let undo_pos = out
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect_shape)
+                if rect_shape
+                    .brush
+                    .as_ref()
+                    .is_some_and(|brush| brush.fill_texture_id == undo_tex) =>
+            {
+                Some(rect_shape.rect.center())
+            }
+            _ => None,
+        })
+        .expect("undo icon rect");
+    let out = run_ui_pass_frame(&ctx, &mut app, click_events(undo_pos));
+    assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
+    let mt_pos = find_text_center(&out, |text| text == "MathType");
+    let _out = run_ui_pass_frame(&ctx, &mut app, click_events(mt_pos));
+    assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
+
+    // Click into LaTeX source box to switch active focus there.
+    let latex_rect = ctx.read_response(latex_id).unwrap().rect;
+    let out = run_ui_pass_frame(&ctx, &mut app, click_events(latex_rect.center()));
+    assert!(ctx.memory(|mem| mem.has_focus(latex_id)));
+
+    // Click palette button, Undo, Redo, and OMML radio -> focus stays on LaTeX source.
+    let palette_pos = out
+        .shapes
+        .iter()
+        .find_map(|clipped| {
+            let rect = clipped.shape.visual_bounding_rect();
+            if rect.min.x > SIDEBAR_WIDTH
+                && rect.min.y < 140.0
+                && (rect.width() - PALETTE_BUTTON_SIZE.x).abs() <= 1.0
+                && (rect.height() - PALETTE_BUTTON_SIZE.y).abs() <= 1.0
+            {
+                Some(rect.center())
+            } else {
+                None
+            }
+        })
+        .expect("palette button rect");
+    let out = run_ui_pass_frame(&ctx, &mut app, click_events(palette_pos));
+    assert!(ctx.memory(|mem| mem.has_focus(latex_id)));
+
+    let undo_pos = out
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect_shape)
+                if rect_shape
+                    .brush
+                    .as_ref()
+                    .is_some_and(|brush| brush.fill_texture_id == undo_tex) =>
+            {
+                Some(rect_shape.rect.center())
+            }
+            _ => None,
+        })
+        .expect("undo icon rect");
+    let out = run_ui_pass_frame(&ctx, &mut app, click_events(undo_pos));
+    assert!(ctx.memory(|mem| mem.has_focus(latex_id)));
+
+    let omml_pos = find_text_center(&out, |text| text == "OMML");
+    run_ui_pass_frame(&ctx, &mut app, click_events(omml_pos));
+    assert!(ctx.memory(|mem| mem.has_focus(latex_id)));
+}
+
+#[test]
+fn placeholder_paint_uses_light_radius_dashed_stroke_and_transparent_interior() {
+    let ctx = egui::Context::default();
+    let mut app = crate::app::tests::helpers::app();
+    app.load_math("<math><mfrac><mrow/><mrow/></mfrac></math>", None, None);
+
+    for (theme, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
+        ctx.set_theme(theme);
+        let pal = app.active_canvas_palette(dark);
+        assert_eq!(pal.placeholder_bg, Color32::TRANSPARENT);
+
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 300.0))),
+                ..Default::default()
+            },
+            |ui| {
+                app.draw_canvas(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        let dashed_strokes = output
+            .shapes
+            .iter()
+            .filter(|clipped| {
+                matches!(
+                    &clipped.shape,
+                    egui::Shape::LineSegment { stroke, .. }
+                        if stroke.color == pal.placeholder_stroke
+                )
+            })
+            .count();
+        assert!(
+            dashed_strokes >= 8,
+            "expected dashed placeholder segments, got {dashed_strokes}"
+        );
+
+        let rounded_rects_with_fill = output
+            .shapes
+            .iter()
+            .filter(|clipped| {
+                matches!(
+                    &clipped.shape,
+                    egui::Shape::Rect(rect_shape)
+                        if rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
+                            && rect_shape.rect.width() < 100.0
+                            && rect_shape.rect.height() < 100.0
+                )
+            })
+            .count();
+        assert_eq!(
+            rounded_rects_with_fill, 0,
+            "placeholders must not paint 6px-rounded filled boxes"
+        );
+    }
+}
+
+#[test]
+fn canvas_selection_renders_contiguous_lightly_rounded_highlight() {
+    let ctx = egui::Context::default();
+    let mut app = crate::app::tests::helpers::app();
+    app.load_math(
+        "<math><mfrac><mn>1</mn><mn>2</mn></mfrac><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><mn>2</mn><mi>x</mi><mo>-</mo><mn>1</mn><mo>=</mo><mn>0</mn></math>",
+        None,
+        None,
+    );
+    app.sync_render(&ctx);
+    let pal = app.active_canvas_palette(ctx.theme() == egui::Theme::Dark);
+
+    // 1) Selecting the full multi-term expression renders one contiguous 2px-rounded selection rect.
+    app.editor.select_all();
+    let mut all_out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 300.0))),
+            ..Default::default()
+        },
+        |ui| {
+            app.draw_canvas(ui);
+        },
+    );
+    all_out.textures_delta.clear();
+
+    let sel_rects: Vec<_> = all_out
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect_shape) if rect_shape.fill == pal.selection_bg => {
+                Some(rect_shape.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sel_rects.len(), 1, "expected 1 contiguous selection rect");
+    assert_eq!(
+        sel_rects[0].corner_radius,
+        theme::CANVAS_OVERLAY_CORNER_RADIUS
+    );
+
+    // 2) Selecting `-` alone uses baseline line-height bounds instead of hanging downward.
+    let minus_id = app.editor.root().children[5].id;
+    let minus_region = app.hit_region(minus_id).unwrap();
+    let scale = app.zoom * 96.0 / 72.0;
+    app.editor.select_node(minus_id);
+    let minus_rect = app.selection_rect(Pos2::ZERO, scale).unwrap();
+    let expected_top = (minus_region.baseline - 0.72 * CANVAS_FONT_PT) * scale;
+    let expected_bottom = (minus_region.baseline + 0.22 * CANVAS_FONT_PT) * scale;
+    assert!((minus_rect.top() - expected_top).abs() < 0.1);
+    assert!((minus_rect.bottom() - expected_bottom).abs() < 0.1);
+    assert!(minus_rect.top() < minus_region.y * scale);
+
+    // 3) Selecting a substring inside a token highlights only the [start..end] caret span.
+    app.load_math("<math><mi>abc</mi></math>", None, None);
+    app.sync_render(&ctx);
+    let token_id = app.editor.root().children[0].id;
+    let token_region = app.hit_region(token_id).unwrap();
+    app.editor.set_caret(
+        Caret {
+            node: token_id,
+            offset: 0,
+        },
+        false,
+    );
+    app.editor.set_caret(
+        Caret {
+            node: token_id,
+            offset: 2,
+        },
+        true,
+    );
+    let sub_rect = app.selection_rect(Pos2::ZERO, scale).unwrap();
+    let expected_width = (token_region.carets[2] - token_region.carets[0]) * scale;
+    assert!((sub_rect.width() - expected_width).abs() < 0.1);
+    assert!(sub_rect.width() < token_region.width * scale);
+}
+
+#[test]
+fn canvas_drag_selection_excludes_character_before_midpoint() {
+    let ctx = egui::Context::default();
+    let mut app = crate::app::tests::helpers::app();
+    app.load_math(
+        "<math><mfrac><mn>1</mn><mn>2</mn></mfrac><msup><mi>x</mi><mn>2</mn></msup><mo>-</mo><mn>2</mn><mi>x</mi><mo>+</mo><mn>1</mn><mo>=</mo><mn>0</mn></math>",
+        None,
+        None,
+    );
+    app.sync_render(&ctx);
+
+    let msup_id = app.editor.root().children[1].id;
+    let base_x_id = app.editor.root().children[1].children[0].id;
+    let minus_id = app.editor.root().children[2].id;
+    let two_id = app.editor.root().children[3].id;
+
+    let x_region = app.hit_region(base_x_id).unwrap();
+    let two_region = app.hit_region(two_id).unwrap();
+    let scale = app.zoom * 96.0 / 72.0;
+
+    // Initial pass registers the canvas widget and its origin.
+    ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 300.0))),
+            ..Default::default()
+        },
+        |ui| {
+            app.draw_canvas(ui);
+        },
+    )
+    .textures_delta
+    .clear();
+    let canvas_rect = ctx
+        .read_response(egui::Id::unique("equation-canvas"))
+        .unwrap()
+        .rect;
+    let origin = canvas_rect.min + Vec2::new(4.0, 8.0);
+
+    let press_pos = origin
+        + Vec2::new(
+            (x_region.x + x_region.width * 0.2) * scale,
+            (x_region.y + x_region.height * 0.5) * scale,
+        );
+    let drag_before_half = origin
+        + Vec2::new(
+            (two_region.x + two_region.width * 0.25) * scale,
+            (two_region.y + two_region.height * 0.5) * scale,
+        );
+    let drag_after_half = origin
+        + Vec2::new(
+            (two_region.x + two_region.width * 0.75) * scale,
+            (two_region.y + two_region.height * 0.5) * scale,
+        );
+
+    let run_pointer = |app: &mut App, events: Vec<egui::Event>| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 300.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                app.draw_canvas(ui);
+            },
+        )
+        .textures_delta
+        .clear();
+    };
+
+    // Press in left half of `x` and drag into left half of `2` -> caret sits before `2`,
+    // and `2` is NOT included in the selection highlight.
+    run_pointer(
+        &mut app,
+        vec![
+            egui::Event::PointerMoved(press_pos),
+            egui::Event::PointerButton {
+                pos: press_pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_pointer(&mut app, vec![egui::Event::PointerMoved(drag_before_half)]);
+    assert_eq!(
+        app.editor.caret(),
+        Caret {
+            node: two_id,
+            offset: 0,
+        }
+    );
+    assert_eq!(app.editor.selected_ids(), vec![msup_id, minus_id]);
+    let selection_before = app.selection_rect(origin, scale).unwrap();
+    assert!(selection_before.right() < origin.x + two_region.x * scale);
+
+    // Continue dragging past the midpoint of `2` -> caret moves after `2` and `2` is included.
+    run_pointer(&mut app, vec![egui::Event::PointerMoved(drag_after_half)]);
+    assert_eq!(
+        app.editor.caret(),
+        Caret {
+            node: two_id,
+            offset: 1,
+        }
+    );
+    assert_eq!(app.editor.selected_ids(), vec![msup_id, minus_id, two_id]);
+    let selection_after = app.selection_rect(origin, scale).unwrap();
+    assert!(selection_after.right() >= origin.x + (two_region.x + two_region.width) * scale - 0.5);
+}
+
+#[test]
+fn canvas_preview_and_geometry_ignore_output_font_size() {
+    let ctx = egui::Context::default();
+    let xml = "<math><mfrac><msup><mi>x</mi><mn>2</mn></msup><mrow/></mfrac></math>";
+    for session in [None, Some("office".to_owned())] {
+        for zoom in [1.5, 2.0, 4.0] {
+            let mut app = crate::app::tests::helpers::app();
+            app.session = session.clone();
+            app.zoom = zoom;
+            assert!(app.load_math(xml, None, Some(12.0)));
+            app.sync_render(&ctx);
+            let rendered = app.rendered.as_ref().unwrap();
+            let before = Rendered {
+                image: rendered.image.clone(),
+                preview: rendered.preview.clone(),
+                placeholders: rendered.placeholders.clone(),
+            };
+            let origin = Pos2::new(20.0, 30.0);
+            let scale = zoom * 96.0 / 72.0;
+            let caret_before = app.caret_rect(origin, scale);
+            let caret_font_before = app.caret_font_pt(app.editor.caret().node);
+            assert!(!before.placeholders.is_empty());
+            app.font_pt = 36.0;
+            app.mark_canvas_changed();
+            app.sync_render(&ctx);
+            assert!(app.is_dirty());
+            assert_eq!(app.font_pt, 36.0);
+            let after = app.rendered.as_ref().unwrap();
+            assert_eq!(before.image, after.image);
+            assert_eq!(
+                before.preview.preview.width_pt,
+                after.preview.preview.width_pt
+            );
+            assert_eq!(
+                before.preview.preview.height_pt,
+                after.preview.preview.height_pt
+            );
+            assert_eq!(caret_before, app.caret_rect(origin, scale));
+            assert_eq!(
+                caret_font_before,
+                app.caret_font_pt(app.editor.caret().node)
+            );
+            for (previous, current) in before.preview.regions.iter().zip(&after.preview.regions) {
+                assert_eq!(previous.carets, current.carets);
+                assert_eq!(
+                    (previous.x, previous.y, previous.width, previous.height),
+                    (current.x, current.y, current.width, current.height)
+                );
+            }
+            assert!(app.load_math(xml, None, Some(36.0)));
+            app.sync_render(&ctx);
+            assert_eq!(before.image, app.rendered.as_ref().unwrap().image);
+        }
+    }
+}

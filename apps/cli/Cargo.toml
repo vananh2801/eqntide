@@ -1,0 +1,21 @@
+[package]
+name = "eqntide-cli"
+version.workspace = true
+edition.workspace = true
+description = "EqnTide command-line converter and local bridge runner"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+eqntide-bridge = { workspace = true }
+eqntide = { workspace = true }
+clap = { version = "4", features = ["derive"] }
+log = { workspace = true }
+rayon = { workspace = true }
+
+[dev-dependencies]
+eqntide = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }
+zip = { workspace = true }

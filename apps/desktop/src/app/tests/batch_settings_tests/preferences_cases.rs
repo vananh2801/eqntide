@@ -1,0 +1,525 @@
+use super::*;
+
+#[test]
+fn with_settings_path_restores_all_persisted_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let saved = Settings {
+        zoom: 3.0,
+        theme: ThemeMode::Dark,
+        canvas_opacity: 0.65,
+        startup_focus: StartupFocus::Latex,
+        font_pt: 18.5,
+        latex_font_pt: 21.5,
+        target: "mathtype".into(),
+        category: palette::RECENT_GROUP.into(),
+        recent_palette: vec![r"\alpha".into(), r"\frac{#?}{#?}".into()],
+        batch_target: 1,
+        batch_overwrite: true,
+        ..Settings::default()
+    };
+    saved.save_to_path(&path).unwrap();
+
+    let isolated = crate::app::tests::helpers::app();
+    assert!(isolated.settings_path.is_none());
+    assert_eq!(isolated.zoom, settings::DEFAULT_ZOOM);
+    assert_eq!(isolated.font_pt, settings::DEFAULT_FONT_PT);
+    assert_eq!(isolated.latex_font_pt, settings::DEFAULT_LATEX_FONT_PT);
+
+    let ctx = egui::Context::default();
+    let restored = crate::app::tests::helpers::app().with_settings_path(path, Some(&ctx));
+    assert_eq!(restored.zoom, 3.0);
+    assert!((restored.canvas_opacity - 0.65).abs() < 1e-6);
+    assert_eq!(ctx.theme(), egui::Theme::Dark);
+    assert_eq!(restored.startup_focus, StartupFocus::Latex);
+    assert_eq!(restored.font_pt, 18.5);
+    assert_eq!(restored.saved_font, 18.5);
+    assert_eq!(restored.latex_font_pt, 21.5);
+    assert_eq!(restored.target, "mathtype");
+    assert_eq!(restored.saved_mode, "mathtype");
+    assert_eq!(restored.category, palette::RECENT_GROUP);
+    assert_eq!(restored.recent_palette, vec![r"\alpha", r"\frac{#?}{#?}"]);
+    assert_eq!(restored.batch_target, 1);
+    assert!(restored.batch_overwrite);
+    assert!(!restored.is_dirty());
+    assert!(!restored.settings_dirty);
+}
+
+#[test]
+fn presentation_hosts_restrict_omml_only_while_their_session_is_active() {
+    let ctx = egui::Context::default();
+    let mut app = crate::app::tests::helpers::app();
+    for (id, source, restricted) in [
+        ("slides", Some("wps_slides"), true),
+        ("powerpoint", Some("powerpoint"), true),
+        ("writer", None, false),
+    ] {
+        app.loading_session = Some(id.into());
+        app.tx
+            .send(Event::Session(
+                id.into(),
+                Ok(serde_json::json!({
+                    "state": "waiting", "mathml": "<math><mi>x</mi></math>",
+                    "source_app": source, "target_mode": "omml"
+                })),
+            ))
+            .unwrap();
+        app.process_events(&ctx);
+        assert_eq!(app.omml_disabled_reason().is_some(), restricted);
+        assert_eq!(app.target, if restricted { "mathtype" } else { "omml" });
+        assert!(!app.settings_dirty);
+        if restricted {
+            app.target = "omml".into();
+            app.finish_session(true);
+            assert!(!app.busy);
+            assert!(app.status.contains("OMML insertion is not supported"));
+        }
+    }
+    app.session = None;
+    assert!(app.omml_disabled_reason().is_none());
+}
+
+#[test]
+fn office_session_overrides_do_not_overwrite_saved_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    Settings {
+        font_pt: 16.0,
+        latex_font_pt: 17.5,
+        target: "mathtype".into(),
+        ..Settings::default()
+    }
+    .save_to_path(&path)
+    .unwrap();
+
+    let ctx = egui::Context::default();
+    let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
+
+    // Standalone load_math with font=None keeps the persisted font_pt.
+    assert!(app.load_math("<math><mi>y</mi></math>", None, None));
+    assert_eq!(app.font_pt, 16.0);
+
+    // Office session overrides live font_pt and target without dirtying persisted settings.
+    app.loading_session = Some("office-1".into());
+    app.tx
+        .send(Event::Session(
+            "office-1".into(),
+            Ok(serde_json::json!({
+                "state": "waiting",
+                "mathml": "<math><mi>x</mi></math>",
+                "font_pt": 24.0,
+                "target_mode": "omml"
+            })),
+        ))
+        .unwrap();
+    app.process_events(&ctx);
+
+    assert_eq!(app.font_pt, 24.0);
+    assert_eq!(app.target, "omml");
+    assert_eq!(app.session.as_deref(), Some("office-1"));
+    assert!(!app.settings_dirty);
+
+    // Completing/closing the session leaves the saved defaults intact on disk.
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    app.tx.send(Event::Finished(Ok(()))).unwrap();
+    app.process_events(&ctx);
+
+    let on_disk = Settings::load_from_path(&path);
+    assert_eq!(on_disk.font_pt, 16.0);
+    assert_eq!(on_disk.latex_font_pt, 17.5);
+    assert_eq!(on_disk.target, "mathtype");
+}
+
+#[test]
+fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let ctx = egui::Context::default();
+    ctx.set_theme(egui::Theme::Dark);
+    let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
+    // Switch back to Dark explicitly for initial baseline via theme toggle test later.
+    let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+
+    // 1. Click sidebar category "Scripts".
+    let scripts_tex = app
+        .ui_icon_texture_id(palette::ui_group("Scripts").unwrap().icons[0])
+        .expect("Scripts sidebar texture");
+    let scripts_pos = out
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect_shape)
+                if rect_shape
+                    .brush
+                    .as_ref()
+                    .is_some_and(|brush| brush.fill_texture_id == scripts_tex) =>
+            {
+                Some(rect_shape.rect.center())
+            }
+            _ => None,
+        })
+        .expect("Scripts sidebar icon");
+    let out = run_ui_pass_frame(&ctx, &mut app, click_events(scripts_pos));
+    assert_eq!(app.category, "Scripts");
+    assert_eq!(Settings::load_from_path(&path).category, "Scripts");
+
+    // 2. Click a palette item in "Scripts".
+    let scripts_tex = app
+        .palette_atlas
+        .as_ref()
+        .expect("shared palette atlas")
+        .texture
+        .id();
+    let item_pos = out
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect_shape)
+                if rect_shape
+                    .brush
+                    .as_ref()
+                    .is_some_and(|brush| brush.fill_texture_id == scripts_tex) =>
+            {
+                Some(rect_shape.rect.center())
+            }
+            _ => None,
+        })
+        .expect("Scripts palette button");
+    let out = run_ui_pass_frame(&ctx, &mut app, click_events(item_pos));
+    assert_eq!(app.recent_palette.len(), 1);
+    let clicked_source = app.recent_palette[0];
+    assert_eq!(
+        Settings::load_from_path(&path).recent_palette,
+        vec![clicked_source.to_string()]
+    );
+
+    // 3. Click footer "MathType" radio button.
+    let mathtype_pos = find_text_center(&out, |text| text == "MathType");
+    let out = run_ui_pass_frame(&ctx, &mut app, click_events(mathtype_pos));
+    assert_eq!(app.target, "mathtype");
+    assert_eq!(Settings::load_from_path(&path).target, "mathtype");
+
+    // 4. Drag footer Font size DragValue while pointer is down, then release.
+    let font_pos = find_text_center(&out, |text| text.ends_with(" pt"));
+    let drag_to = Pos2::new(font_pos.x + 80.0, font_pos.y);
+    run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![
+            egui::Event::PointerMoved(font_pos),
+            egui::Event::PointerButton {
+                pos: font_pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(drag_to)]);
+    assert!(app.font_pt > settings::DEFAULT_FONT_PT);
+    assert!(app.settings_dirty);
+    // Disk write is deferred until pointer drag releases.
+    assert_eq!(
+        Settings::load_from_path(&path).font_pt,
+        settings::DEFAULT_FONT_PT
+    );
+    run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerButton {
+            pos: drag_to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(!app.settings_dirty);
+    let dragged_font = app.font_pt;
+    assert_eq!(Settings::load_from_path(&path).font_pt, dragged_font);
+
+    // 5. Drag footer Zoom DragValue while pointer is down, then release.
+    let zoom_pos = find_text_center(&out, |text| text == "200%");
+    let zoom_drag_end = Pos2::new(zoom_pos.x + 60.0, zoom_pos.y);
+    run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![
+            egui::Event::PointerMoved(zoom_pos),
+            egui::Event::PointerButton {
+                pos: zoom_pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(zoom_drag_end)],
+    );
+    assert!(app.settings_dirty);
+    assert_eq!(Settings::load_from_path(&path).zoom, settings::DEFAULT_ZOOM);
+    let out = run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerButton {
+            pos: zoom_drag_end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(!app.settings_dirty);
+    let dragged_zoom = app.zoom;
+    assert!((dragged_zoom - settings::DEFAULT_ZOOM).abs() > 0.05);
+    assert_eq!(Settings::load_from_path(&path).zoom, dragged_zoom);
+
+    // Open Settings tab and toggle theme (Dark -> Light).
+    let settings_pos = find_text_center(&out, |text| text == "Settings");
+    run_ui_pass_frame(&ctx, &mut app, click_events(settings_pos));
+    assert_eq!(app.tab, 2);
+    let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let light_pos = find_text_center(&out, |text| text == "Light");
+    let out = run_ui_pass_frame(&ctx, &mut app, click_events(light_pos));
+    assert_eq!(ctx.theme(), egui::Theme::Light);
+    assert_eq!(Settings::load_from_path(&path).theme, ThemeMode::Light);
+
+    // 6. Open Batch DOCX tab, toggle overwrite and change batch target.
+    let back_pos = find_text_center(&out, |text| text == "Back");
+    run_ui_pass_frame(&ctx, &mut app, click_events(back_pos));
+    let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let batch_pos = find_text_center(&out, |text| text == "Batch DOCX");
+    run_ui_pass_frame(&ctx, &mut app, click_events(batch_pos));
+    assert_eq!(app.tab, 1);
+    let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+
+    let overwrite_pos = find_text_center(&out, |text| text.starts_with("Overwrite original"));
+    let out = run_ui_pass_frame(&ctx, &mut app, click_events(overwrite_pos));
+    assert!(app.batch_overwrite);
+    assert!(Settings::load_from_path(&path).batch_overwrite);
+
+    let combo_pos = find_text_center(&out, |text| text == batch::TARGETS[0].1);
+    run_ui_pass_frame(&ctx, &mut app, click_events(combo_pos));
+    let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let option_pos = find_text_center(&out, |text| text == batch::TARGETS[1].1);
+    run_ui_pass_frame(&ctx, &mut app, click_events(option_pos));
+    assert_eq!(app.batch_target, 1);
+    assert_eq!(Settings::load_from_path(&path).batch_target, 1);
+
+    // 7. Reload in a brand new App instance and confirm full restoration.
+    let fresh_ctx = egui::Context::default();
+    let mut reloaded =
+        crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&fresh_ctx));
+    assert_eq!(reloaded.category, "Scripts");
+    assert_eq!(reloaded.recent_palette, vec![clicked_source]);
+    assert_eq!(reloaded.target, "mathtype");
+    assert_eq!(reloaded.font_pt, dragged_font);
+    assert_eq!(reloaded.zoom, dragged_zoom);
+    assert_eq!(fresh_ctx.theme(), egui::Theme::Light);
+    assert!(reloaded.batch_overwrite);
+    assert_eq!(reloaded.batch_target, 1);
+
+    // 8. Verify hover wheel over footer Zoom adjusts by 10% and persists immediately.
+    reloaded.tab = 0;
+    let out = run_ui_pass_frame(&fresh_ctx, &mut reloaded, vec![]);
+    let reloaded_zoom_pos = find_text_center(&out, |text| {
+        text == format!("{:.0}%", (dragged_zoom * 100.0).round())
+    });
+    let _ = run_ui_pass_frame(
+        &fresh_ctx,
+        &mut reloaded,
+        vec![
+            egui::Event::PointerMoved(reloaded_zoom_pos),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: Vec2::new(0.0, 1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let expected_wheel_zoom = ((dragged_zoom + 0.1) * 10.0).round() / 10.0;
+    assert_eq!(reloaded.zoom, expected_wheel_zoom);
+    assert_eq!(Settings::load_from_path(&path).zoom, expected_wheel_zoom);
+}
+
+#[test]
+fn settings_ui_startup_focus_selector_persists_preference() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
+    assert_eq!(app.startup_focus, StartupFocus::Canvas);
+
+    app.tab = 2;
+    let tall = Vec2::new(MIN_WINDOW_SIZE[0], 900.0);
+    let out = run_ui_pass_sized(&ctx, &mut app, tall);
+    let latex_btn = find_text_center(&out, |text| text == "LaTeX source");
+    run_ui_pass_sized_events(&ctx, &mut app, tall, click_events(latex_btn));
+
+    assert_eq!(app.startup_focus, StartupFocus::Latex);
+    let on_disk = Settings::load_from_path(&path);
+    assert_eq!(on_disk.startup_focus, StartupFocus::Latex);
+
+    let fresh_ctx = egui::Context::default();
+    let reloaded = crate::app::tests::helpers::app().with_settings_path(path, Some(&fresh_ctx));
+    assert_eq!(reloaded.startup_focus, StartupFocus::Latex);
+}
+
+#[test]
+fn startup_focus_applies_on_launch_and_return_to_editor() {
+    let canvas_id = egui::Id::unique("equation-canvas");
+    let latex_id = egui::Id::unique("latex-source");
+
+    // Default startup focus activates Equation Canvas immediately.
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut canvas_app = crate::app::tests::helpers::app();
+    run_ui_pass_frame(&ctx, &mut canvas_app, vec![]);
+    assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
+    assert!(!ctx.memory(|mem| mem.has_focus(latex_id)));
+
+    // Configured StartupFocus::Latex activates LaTeX source on launch and when returning from Settings.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    Settings {
+        startup_focus: StartupFocus::Latex,
+        ..Settings::default()
+    }
+    .save_to_path(&path)
+    .unwrap();
+
+    let latex_ctx = egui::Context::default();
+    ThemeTokens::apply_style(&latex_ctx);
+    let mut latex_app =
+        crate::app::tests::helpers::app().with_settings_path(path, Some(&latex_ctx));
+    run_ui_pass_frame(&latex_ctx, &mut latex_app, vec![]);
+    assert!(latex_ctx.memory(|mem| mem.has_focus(latex_id)));
+    assert!(!latex_ctx.memory(|mem| mem.has_focus(canvas_id)));
+
+    // Open Settings and click "Back" -> focuses LaTeX source again.
+    let out = run_ui_pass_frame(&latex_ctx, &mut latex_app, vec![]);
+    let settings_btn = find_text_center(&out, |text| text == "Settings");
+    run_ui_pass_frame(&latex_ctx, &mut latex_app, click_events(settings_btn));
+    assert_eq!(latex_app.tab, 2);
+    let out = run_ui_pass_frame(&latex_ctx, &mut latex_app, vec![]);
+    let back_btn = find_text_center(&out, |text| text == "Back");
+    run_ui_pass_frame(&latex_ctx, &mut latex_app, click_events(back_btn));
+    assert_eq!(latex_app.tab, 0);
+    run_ui_pass_frame(&latex_ctx, &mut latex_app, vec![]);
+    assert!(latex_ctx.memory(|mem| mem.has_focus(latex_id)));
+}
+
+#[test]
+fn settings_cards_span_full_central_panel_width() {
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    ctx.set_theme(egui::Theme::Dark);
+    let tokens = ThemeTokens::for_mode(true);
+    let mut app = crate::app::tests::helpers::app();
+    app.tab = 2;
+
+    for width in [MIN_WINDOW_SIZE[0], 1400.0] {
+        let size = Vec2::new(width, 900.0);
+        let _ = run_ui_pass_sized(&ctx, &mut app, size);
+        let out = run_ui_pass_sized(&ctx, &mut app, size);
+        let expected_width = width - 2.0 * theme::SPACE_LG;
+        assert!(!has_rendered_text(&out, "Canvas zoom"));
+        assert!(!has_rendered_text(&out, "Reset (200%)"));
+        let cards = card_rects_for_section_titles(
+            &out,
+            tokens,
+            &["Appearance", "App background", "Startup focus"],
+        );
+        assert!(cards[1].top() > cards[0].bottom());
+        for rect in cards {
+            assert!(
+                rect.width() >= expected_width - 24.0 && rect.width() <= expected_width + 0.5,
+                "Settings card width {} did not match panel width {} (rect={rect:?})",
+                rect.width(),
+                expected_width
+            );
+            assert!(
+                (rect.left() - theme::SPACE_LG).abs() <= 1.0,
+                "Settings card left {} misaligned at width {width}",
+                rect.left()
+            );
+        }
+    }
+}
+
+#[test]
+fn latex_font_pt_ctrl_wheel_persists_and_restores_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
+    app.latex = "restored-latex".into();
+
+    let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let pal = app.active_canvas_palette(ctx.theme() == egui::Theme::Dark);
+    let latex_rect = out
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect_shape)
+                if rect_shape.fill == pal.bg
+                    && rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
+                    && rect_shape.stroke == Stroke::NONE
+                    && rect_shape.rect.width() > 300.0 =>
+            {
+                Some(rect_shape.rect)
+            }
+            _ => None,
+        })
+        .expect("latex frame");
+
+    for _ in 0..3 {
+        let _ = run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(latex_rect.center()),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: Vec2::new(0.0, 1.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::CTRL,
+                },
+            ],
+        );
+    }
+    assert_eq!(app.latex_font_pt, 14.5);
+    assert_eq!(Settings::load_from_path(&path).latex_font_pt, 14.5);
+
+    let fresh_ctx = egui::Context::default();
+    ThemeTokens::apply_style(&fresh_ctx);
+    let mut reloaded = crate::app::tests::helpers::app().with_settings_path(path, Some(&fresh_ctx));
+    reloaded.latex = "restored-latex".into();
+    assert_eq!(reloaded.latex_font_pt, 14.5);
+    let reloaded_out = run_ui_pass_frame(&fresh_ctx, &mut reloaded, vec![]);
+    let rendered_font = reloaded_out
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text_shape)
+                if text_shape.galley.text().contains("restored-latex") =>
+            {
+                text_shape
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map(|section| section.format.font_id.clone())
+            }
+            _ => None,
+        })
+        .expect("reloaded latex galley");
+    assert_eq!(rendered_font, egui::FontId::monospace(14.5));
+}

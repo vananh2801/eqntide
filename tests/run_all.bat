@@ -13,12 +13,12 @@ call cargo test --workspace --all-targets --locked
 if errorlevel 1 goto failed
 
 echo [2/5] Conversion matrix and cross-conversion integration tests
-call cargo test --test conversion_matrix --test cross_conversion --locked
+call cargo test -p eqntide --test conversion_matrix --test cross_conversion --locked
 if errorlevel 1 goto failed
 
 if "%EQNTIDE_TEST_MODE%"=="all" (
     echo [3/5] Format export verification and visual layout sheets
-    call cargo test --test export_verification --locked -- --nocapture
+    call cargo test -p eqntide --test export_verification --locked -- --nocapture
     if errorlevel 1 goto failed
 )
 
@@ -42,9 +42,7 @@ call %EQNTIDE_TEST_PYTHON% -m unittest discover -s tests/python -p "test_*.py" -
 if errorlevel 1 goto failed
 
 echo [5/5] WPS add-in syntax and Node.js regression tests
-call node --check addins/wps-docs/main.js
-if errorlevel 1 goto failed
-call node --check addins/wps-slides/main.js
+call node scripts/checks/check_addin_scripts.js
 if errorlevel 1 goto failed
 if exist "tests\wps\node_modules\" goto wps_tests
 call npm ci --prefix tests/wps
@@ -57,7 +55,7 @@ echo All selected EqnTide test suites PASSED.
 goto success
 
 :visual
-call cargo test --test export_verification --locked -- --nocapture
+call cargo test -p eqntide --test export_verification --locked -- --nocapture
 if errorlevel 1 goto failed
 echo Visual PNGs ready under: target\test_exports\visual\
 dir /b "target\test_exports\visual\*.png"

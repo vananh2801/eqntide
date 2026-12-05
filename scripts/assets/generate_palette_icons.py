@@ -29,7 +29,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import palette_svg_builders as builders  # noqa: E402
 
 ROOT = SCRIPT_DIR.parent.parent
-CATALOG_PATH = ROOT / "src/catalog/mod.rs"
+CATALOG_PATH = ROOT / "crates/eqntide/src/catalog/lookup.rs"
 FONT_DIR = ROOT / "assets/fonts"
 SVG_OUT_DIR = ROOT / "assets/icons/sources/palette"
 ATLAS_OUT_DIR = ROOT / "assets/icons/generated/palette-atlas"
@@ -683,7 +683,7 @@ def check_all() -> int:
 
     atlas_by_id = {item["id"]: item for item in meta.get("entries", [])}
     if set(atlas_by_id.keys()) != set(expected_by_id.keys()):
-        errors.append("Atlas entry IDs do not match src/catalog/mod.rs")
+        errors.append("Atlas entry IDs do not match crates/eqntide/src/catalog/lookup.rs")
 
     for eid, entry in expected_by_id.items():
         svg_path = SVG_OUT_DIR / f"{svg_stems[eid]}.svg"

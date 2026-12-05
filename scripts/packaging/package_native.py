@@ -8,33 +8,21 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import tomllib
 import zipfile
 
+from workspace_version import validate_workspace, workspace_version
+
 ROOT = Path(__file__).resolve().parents[2]
-WORKSPACE_MANIFESTS = ("Cargo.toml", "desktop/Cargo.toml", "crates/eqntide-editor/Cargo.toml")
-VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+VERSION = workspace_version(ROOT)
 
 # Both package managers run this as root; the helper drops privileges first.
 SESSION_POSTINSTALL = """/usr/bin/python3 /usr/lib/eqntide/scripts/install-session-addins.py --package-install || true
 """
 
 
-def validate_versions(package_version, root=ROOT):
-    if not re.fullmatch(r"\d+\.\d+\.\d+", package_version):
-        raise RuntimeError(
-            f"Package version '{package_version}' must use clean X.Y.Z format "
-            "(keep pre-release suffixes like '-beta.1' on the git tag only, not in Cargo.toml)."
-        )
-    manifest_versions = {
-        rel: tomllib.loads((root / rel).read_text(encoding="utf-8"))["package"]["version"]
-        for rel in WORKSPACE_MANIFESTS
-    }
-    if len(set(manifest_versions.values())) != 1:
-        details = ", ".join(f"{rel}={ver}" for rel, ver in manifest_versions.items())
-        raise RuntimeError(
-            f"Workspace Cargo.toml versions must match before packaging ({details})."
-        )
+def validate_versions(package_version, root=ROOT, metadata=None):
+    """Validate inherited versions using the complete Cargo workspace membership."""
+    return validate_workspace(root, package_version, metadata=metadata)
 
 
 def _is_valid_prerelease_suffix(suffix):

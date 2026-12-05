@@ -1224,7 +1224,6 @@ name = "eqntide"
 version = "1.6.1"
 dependencies = [
  "ab_glyph_rasterizer",
- "clap",
  "crc32fast",
  "directories",
  "flate2",
@@ -1237,8 +1236,35 @@ dependencies = [
  "serde_json",
  "skrifa 0.50.0",
  "tempfile",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "eqntide-bridge"
+version = "1.6.1"
+dependencies = [
+ "eqntide",
+ "log",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
  "tiny_http",
  "uuid",
+ "zip",
+]
+
+[[package]]
+name = "eqntide-cli"
+version = "1.6.1"
+dependencies = [
+ "clap",
+ "eqntide",
+ "eqntide-bridge",
+ "log",
+ "rayon",
+ "tempfile",
  "zip",
 ]
 
@@ -1251,6 +1277,7 @@ dependencies = [
  "eframe",
  "egui-winit",
  "eqntide",
+ "eqntide-bridge",
  "eqntide-editor",
  "fs2",
  "hdrshot-egui-backend",

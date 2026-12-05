@@ -23,7 +23,7 @@ A standalone, high-performance **bidirectional math equation converter and edito
                  +--------------------+--------------------+
                  |                                         |
       To Modern MathType                               To OMML
-      src/docx/pipeline.rs                    src/docx/to_omml/mod.rs
+      crates/eqntide/src/docx/pipeline.rs                    crates/eqntide/src/docx/to_omml/mod.rs
                  |                                         |
       OMML / OLE / metafile                     OLE / metafile MTEF
                  |                              (preserve native OMML)
@@ -46,9 +46,11 @@ A standalone, high-performance **bidirectional math equation converter and edito
 
 | Path | Description |
 | --- | --- |
-| `src/`, `Cargo.toml` | Core Rust conversion engine, MTEF/OMML/OLE codecs, STIX renderer, centralized LaTeX scanner/batch services, privacy-safe diagnostics exporter, HTTP bridge, and `eqntide-cli`. |
+| `crates/eqntide/` | Core Rust conversion engine, MTEF/OMML/OLE codecs, STIX renderer, shared conversion services, and diagnostics. |
+| `apps/cli/` | `eqntide-cli` argument handling, terminal output, file/directory dispatch, and headless bridge startup. |
+| `crates/eqntide-bridge/` | Local HTTP protocol, authentication, sessions, add-in artifact publication, and desktop launch callbacks. |
 | `crates/eqntide-editor/` | Shared structural equation editor state, caret/selection model, templates, and undo/redo engine. |
-| `desktop/` | Native Rust desktop app (`eqntide-desktop`) built with `egui` / `eframe` and CPU software fallback. |
+| `apps/desktop/` | Native Rust desktop app (`eqntide-desktop`) built with `egui` / `eframe` and CPU software fallback. |
 | `addins/word/` | Microsoft Word global VBA template (`EqnTide.dotm`) and Python builder (`build_dotm.py`). |
 | `addins/powerpoint/` | Microsoft PowerPoint global VBA add-in (`EqnTide.ppam`) and Python builder (`build_ppam.py`). |
 | `addins/wps-docs/` | WPS Writer (`wps`) JavaScript add-in, custom Ribbon UI, and icons. |
@@ -58,7 +60,7 @@ A standalone, high-performance **bidirectional math equation converter and edito
 | `scripts/install/` | Add-in installation, bridge service/startup, and session setup helpers. |
 | `addins/shared/` | Shared VBA build helpers and Python dependency requirements for Word and PowerPoint. |
 | `docs/` | Coding conventions, testing guide, known issues, and screenshots. |
-| `tests/` | Rust conversion matrix, Python packaging/DOTM tests, WPS Node.js tests, and Bash/Windows batch test runners. |
+| `tests/` | Shared fixtures, Python packaging/DOTM tests, WPS Node.js tests, and Bash/Windows batch test runners. Engine integration tests live in `crates/eqntide/tests/`. |
 
 The detailed workspace module tree, including OMML decoder/encoder submodules and their test directories, is in [CODING_CONVENTIONS.md](docs/CODING_CONVENTIONS.md#2-workspace-architecture--module-layout). Internal Rust unit tests live beside their modules; [docs/TESTING.md](docs/TESTING.md) maps the focused regression suites and explains how to run them.
 
@@ -118,7 +120,7 @@ The paths below refer to the installed or extracted package. In a source checkou
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo (includes source-sync and matrix edits) |
 | `Ctrl+S` | Save & return equation to Word/PowerPoint/WPS (or save MathML standalone) |
 
-- **Editing & Live LaTeX:** Typing in the LaTeX source field updates the canvas after a `180 ms` debounce; invalid drafts keep the last valid formula visible and report the error in the status bar. Extended commands (`\dfrac`, `\tfrac`, `\sfrac`, `\atopfrac`, `\prescript`, `\overset`, `\underset`, `\limits`, `\nolimits`, `\enclose{notation}{body}`, `\boxed`, `\cancel`, `\bcancel`, `\xcancel`) are mapped in [src/catalog/mod.rs](src/catalog/mod.rs).
+- **Editing & Live LaTeX:** Typing in the LaTeX source field updates the canvas after a `180 ms` debounce; invalid drafts keep the last valid formula visible and report the error in the status bar. Extended commands (`\dfrac`, `\tfrac`, `\sfrac`, `\atopfrac`, `\prescript`, `\overset`, `\underset`, `\limits`, `\nolimits`, `\enclose{notation}{body}`, `\boxed`, `\cancel`, `\bcancel`, `\xcancel`) are mapped in [crates/eqntide/src/catalog/lookup.rs](crates/eqntide/src/catalog/lookup.rs).
 - **Output Modes (MathType vs. OMML):**
   - **Documents (Word & WPS Writer):** With **MathType** selected, Word and WPS insert an `Equation.DSMT4` OLE object paired with a vector EMF preview (both carry identical MTEF streams). With **OMML** selected, native Office math XML (`<m:oMath>`) is inserted.
   - **Slides (PowerPoint & WPS Presentation):** With **MathType** selected, equations are inserted as floating vector EMF pictures (`Shapes.AddPicture`, with automatic PNG fallback on WPS if needed) carrying embedded `AppsMFCC` MTEF plus `Tags` and `AlternativeText` metadata. PowerPoint and WPS Slides currently support MathType-compatible EMF/PNG picture output. Native OMML insertion and editing are disabled in these presentation hosts. The desktop OMML button is disabled during their sessions and shows the corresponding host limitation.
@@ -214,6 +216,11 @@ Low-level codecs are exposed under `eqntide::omml` (`omml_to_mathml`, `mathml_to
 
 ### Build & Run Tests
 
+`cargo build` selects the CLI application by default. Use `cargo build -p eqntide`
+for the library and `cargo build --workspace` for the full product. CLI argument
+and executable tests run with `cargo test -p eqntide-cli`; engine integration
+suites use `cargo test -p eqntide --test conversion_matrix`.
+
 ```bash
 cargo build --workspace --release --locked
 ./tests/run_all.sh --quick   # Rust workspace + conversion matrix + Python + WPS Node tests
@@ -251,7 +258,7 @@ makensis "/DPACKAGE_DIR=$((Resolve-Path "dist/windows/$version").Path)" scripts/
 
 GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) runs workspace tests, `clippy`, rustdoc with warnings denied, `cargo-deny`, JS/PowerShell/Python checks, and packages Linux/Windows artifacts on PRs to `main`, manual dispatch, or `v*` tags. Packaging rebuilds and validates both Word `.dotm` and PowerPoint `.ppam`. Tagged releases run the same CI gates and verify the tag/version plus all four expected assets (Linux TAR.GZ/DEB/RPM and Windows Setup) before publishing. On Linux with `cargo-xwin` and NSIS configured, you can also cross-build Windows binaries with `cargo xwin build --workspace --release --locked --target x86_64-pc-windows-msvc`.
 
-> **Release versioning & tags:** Before tagging a release, keep clean `X.Y.Z` versions synchronized across `Cargo.toml`, `desktop/Cargo.toml`, and `crates/eqntide-editor/Cargo.toml` (never add pre-release suffixes like `-beta.1` inside `Cargo.toml`, as `.deb`/`.rpm` packaging and desktop SemVer checks expect `X.Y.Z`). Clean tags (`vX.Y.Z`) publish as **Latest** stable releases (`prerelease: false`), while hyphenated tags (`vX.Y.Z-beta.1`, `vX.Y.Z-rc.1`) automatically publish as pre-releases (`prerelease: true`) and include the pre-release suffix in packaged asset filenames.
+> **Release versioning & tags:** Set clean `X.Y.Z` once in root `[workspace.package].version`; every member inherits it with `version.workspace = true`. Packaging validates all members through read-only Cargo metadata. Keep prerelease suffixes on tags (`vX.Y.Z-beta.1`, `vX.Y.Z-rc.1`); clean `vX.Y.Z` tags publish stable releases. Prerelease labels propagate to package filenames while Cargo versions remain clean.
 
 ---
 
@@ -280,3 +287,5 @@ EqnTide builds upon specifications and open-source reference work from:
 - **Tabler Icons (`assets/icons/sources/tabler/`):** Copyright (c) 2020-2026 Paweł Kuna, licensed under the [MIT License](assets/icons/sources/tabler/LICENSE.txt).
 - **Ayu / ayu-colors theme palette:** Copyright (c) 2016 Ike Ku (MIT License) & Copyright (c) Konstantin Pschera (MIT License); see [NOTICE](NOTICE).
 - Full third-party copyright and license notices are listed in [NOTICE](NOTICE).
+
+WPS source modules are plain scripts under each host's `scripts/`, ordered by its `index.html`; `main.js` retains the global Ribbon entry points. Tests execute that same entry order. Word and PowerPoint share Python container/metadata helpers while retaining their existing compiled VBA module topology.

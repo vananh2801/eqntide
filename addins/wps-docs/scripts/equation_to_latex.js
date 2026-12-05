@@ -1,0 +1,544 @@
+// wps-docs: equation to latex responsibilities.
+
+function batchEquationToLatex(doc, selection, eqTargets, actionId) {
+  if (!toggleDocumentIsCurrent(doc)) return;
+  runToggleBatch(eqTargets.length, function (report, finish) {
+    runEquationToLatexBatch(doc, selection, eqTargets, report, finish, actionId);
+  });
+}
+
+function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, actionId) {
+  actionId = actionId || newActionId();
+  var continuationFont = {};
+  wpsLog("batchEquationToLatex: found " + eqTargets.length + " equations in selection");
+
+  var total = eqTargets.length;
+  var lastNon422Error = "";
+  var firstUnsupported = "";
+
+  var origDocEnd = getDocEnd(doc);
+  var origSelStart = null;
+  var origSelEnd = null;
+  try {
+    if (selection && typeof selection.Start === "number") origSelStart = selection.Start;
+    else if (selection && selection.Range && typeof selection.Range.Start === "number") origSelStart = selection.Range.Start;
+    if (selection && typeof selection.End === "number") origSelEnd = selection.End;
+    else if (selection && selection.Range && typeof selection.Range.End === "number") origSelEnd = selection.Range.End;
+  } catch (_) {}
+
+  var phase1Targets = [];
+  var phase2InitialTargets = [];
+  for (var tIdx = 0; tIdx < eqTargets.length; tIdx++) {
+    if (eqTargets[tIdx].isOmml === false) phase1Targets.push(eqTargets[tIdx]);
+    else phase2InitialTargets.push(eqTargets[tIdx]);
+  }
+  phase1Targets.sort(function (a, b) { return b.start - a.start; });
+  phase2InitialTargets.sort(function (a, b) { return b.start - a.start; });
+
+  var expectedEnd = origDocEnd;
+  var convertedCount = 0;
+  var started = batchNow();
+  var lastResponse = started;
+  var firstWrite = null;
+  var writeMs = 0;
+  var chunkCount = 0;
+
+  report("Replacing with LaTeX", 0);
+
+  function completeBatch(error) {
+    if (error) {
+      reportClientError({
+        action_id: actionId,
+        operation: "toggle_tex",
+        stage: "batch_equation_to_latex",
+        message: error
+      });
+    }
+    finish();
+    var skippedCount = total - convertedCount;
+    if (convertedCount > 0) {
+      if (!error && toggleDocumentIsCurrent(doc)) {
+        resetToggleCaretFormatting(doc);
+        restoreContinuationFont(continuationFont);
+      }
+      refreshToggleScreen(doc);
+    }
+    wpsLog("batchEquationToLatex: converted " + convertedCount + "/" + total + " equations to LaTeX.");
+    wpsLog("batchEquationToLatex timing: " + JSON.stringify({
+      bridge_ms: Math.round(lastResponse - started),
+      first_insertion_ms: firstWrite === null ? null : Math.round(firstWrite - started),
+      replacement_ms: Math.round(writeMs),
+      total_ms: Math.round(batchNow() - started),
+      chunk_count: chunkCount
+    }));
+    if (error || total > 1 || skippedCount > 0) {
+      var title = error || (convertedCount === 0 ? "Failed to convert equations to LaTeX." : "Toggle LaTeX Succeeded!");
+      var reason = lastNon422Error || firstUnsupported;
+      var detail = convertedCount === 0 && reason ? "\n\n" + reason : "";
+      alert(
+        title + "\n\n" +
+        "Found: " + total + "\n" +
+        "Converted: " + convertedCount + "\n" +
+        "Skipped/Errors: " + skippedCount + detail
+      );
+    }
+  }
+
+  function cleanTrailingZwnjAndFormat(startPos, latexLen) {
+    try {
+      var afterPos = startPos + latexLen;
+      var nextChar = doc.Range(afterPos, afterPos + 1);
+      if (nextChar && nextChar.Text === "\u200c") {
+        nextChar.Delete();
+      }
+    } catch (_) {}
+    try {
+      var inserted = doc.Range(startPos, startPos + latexLen);
+      if (inserted && inserted.Font) {
+        inserted.Font.Position = 0;
+        inserted.Font.Subscript = false;
+        inserted.Font.Superscript = false;
+      }
+    } catch (_) {}
+  }
+
+  function applySingleEquationEntry(entry) {
+    if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
+      return "The document changed during Toggle LaTeX.";
+    }
+    var item = entry.item;
+    var latex = entry.latex;
+    if (latex) {
+      var writeStarted = batchNow();
+      try {
+        var rStart = item.start;
+        var rEnd = item.end;
+        var latexStr = item.isDisplay ? ("$" + latex + "$") : ("$" + latex + "$");
+        var currentXml = readToggleEquationXml(doc, item);
+        var currentSignature = toggleSourceSignature(currentXml, item.isOmml);
+        if (currentSignature !== entry.signature) {
+          wpsLog("batchEquationToLatex: signature mismatch at " + rStart +
+            " (before=" + entry.signature + ", after=" + currentSignature +
+            ", xmlLen=" + (currentXml ? currentXml.length : 0) + ")");
+          return "The equation changed during Toggle LaTeX at " + rStart + ".";
+        }
+        if (firstWrite === null) firstWrite = batchNow();
+        g_latexBatchMutating = true;
+        var itemContinuationFont = continuationFontForRange(doc.Range(rStart, rEnd), true);
+        replaceEquationWithLatex(doc, rStart, rEnd, latexStr, item.isOmml);
+        continuationFont = itemContinuationFont;
+
+        // Check and remove adjacent trailing ZWNJ if present
+        try {
+          var afterPos = rStart + latexStr.length;
+          var nextChar = doc.Range(afterPos, afterPos + 1);
+          if (nextChar && nextChar.Text === "‌") {
+            nextChar.Delete();
+          }
+        } catch (_) {}
+
+        expectedEnd = getDocEnd(doc);
+        convertedCount++;
+      } catch (repErr) {
+        var repMsg = (repErr && repErr.message) ? repErr.message : String(repErr);
+        reportClientError({
+          action_id: actionId,
+          operation: "toggle_tex",
+          stage: "dom_replace",
+          message: repMsg
+        });
+        var sourceIntact = false;
+        try {
+          sourceIntact = getDocEnd(doc) === expectedEnd &&
+            toggleSourceSignature(readToggleEquationXml(doc, item), item.isOmml) === entry.signature;
+        } catch (_) {}
+        if (!sourceIntact) {
+          return "WPS changed the document while replacing at " + item.start + ". Check that location before resuming conversion.";
+        }
+        wpsLog("batchEquationToLatex: replace failed at " + item.start + ": " + repMsg);
+      } finally {
+        g_latexBatchMutating = false;
+        writeMs += batchNow() - writeStarted;
+      }
+    }
+    return null;
+  }
+
+  function applyParagraphOmmlGroup(group) {
+    if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
+      return "The document changed during Toggle LaTeX.";
+    }
+    var writeStarted = batchNow();
+    var firstItem = group.items[0].entry.item;
+    try {
+      for (var vIdx = 0; vIdx < group.items.length; vIdx++) {
+        var verifyEntry = group.items[vIdx].entry;
+        var currentXml = readToggleEquationXml(doc, verifyEntry.item);
+        var currentSignature = toggleSourceSignature(currentXml, verifyEntry.item.isOmml);
+        if (currentSignature !== verifyEntry.signature) {
+          wpsLog("batchEquationToLatex: signature mismatch at " + verifyEntry.item.start +
+            " (before=" + verifyEntry.signature + ", after=" + currentSignature +
+            ", xmlLen=" + (currentXml ? currentXml.length : 0) + ")");
+          return "The equation changed during Toggle LaTeX at " + verifyEntry.item.start + ".";
+        }
+      }
+
+      var paragraph = group.paragraph;
+      try {
+        var liveTarget = doc.Range(firstItem.start, firstItem.end);
+        if (liveTarget && liveTarget.Paragraphs && typeof liveTarget.Paragraphs.Item === "function") {
+          var livePara = liveTarget.Paragraphs.Item(1);
+          if (livePara && livePara.Range && typeof livePara.Range.WordOpenXML === "string") {
+            paragraph = livePara.Range;
+          }
+        }
+      } catch (_) {}
+
+      var replacements = [];
+      for (var rIdx = 0; rIdx < group.items.length; rIdx++) {
+        var gEntry = group.items[rIdx].entry;
+        var gInfo = group.items[rIdx].info;
+        var gLatex = gEntry.item.isDisplay ? ("$" + gEntry.latex + "$") : ("$" + gEntry.latex + "$");
+        var liveOrdinal = findOmmlParagraphOrdinal(paragraph, gInfo.eqStart);
+        replacements.push({
+          ordinal: liveOrdinal >= 0 ? liveOrdinal : gInfo.ordinal,
+          latex: gLatex,
+          start: gEntry.item.start,
+          end: gEntry.item.end
+        });
+      }
+
+      if (firstWrite === null) firstWrite = batchNow();
+      g_latexBatchMutating = true;
+      var groupContinuationFont = continuationFontForRange(doc.Range(firstItem.start, firstItem.end), true);
+      var rewrittenXml = ommlPackageToPlainText(paragraph.WordOpenXML, replacements);
+      var pEnd = trimTrailingTableMarkers(doc, paragraph.Start, paragraph.End);
+      doc.Range(paragraph.Start, pEnd).InsertXML(rewrittenXml);
+      continuationFont = groupContinuationFont;
+
+      // Compute post-InsertXML offsets in ascending document order, then clean descending.
+      var ascending = replacements.slice().sort(function (a, b) { return a.start - b.start; });
+      var shift = 0;
+      var postSpans = [];
+      for (var aIdx = 0; aIdx < ascending.length; aIdx++) {
+        var span = ascending[aIdx];
+        var newStart = span.start + shift;
+        postSpans.push({ start: newStart, len: span.latex.length });
+        shift += span.latex.length - Math.max(0, span.end - span.start);
+      }
+      for (var dIdx = postSpans.length - 1; dIdx >= 0; dIdx--) {
+        cleanTrailingZwnjAndFormat(postSpans[dIdx].start, postSpans[dIdx].len);
+      }
+
+      expectedEnd = getDocEnd(doc);
+      convertedCount += group.items.length;
+    } catch (repErr) {
+      var repMsg = (repErr && repErr.message) ? repErr.message : String(repErr);
+      reportClientError({
+        action_id: actionId,
+        operation: "toggle_tex",
+        stage: "dom_replace",
+        message: repMsg
+      });
+      var allIntact = getDocEnd(doc) === expectedEnd;
+      if (allIntact) {
+        for (var cIdx = 0; cIdx < group.items.length; cIdx++) {
+          try {
+            var chkEntry = group.items[cIdx].entry;
+            if (toggleSourceSignature(readToggleEquationXml(doc, chkEntry.item), chkEntry.item.isOmml) !== chkEntry.signature) {
+              allIntact = false;
+              break;
+            }
+          } catch (_) {
+            allIntact = false;
+            break;
+          }
+        }
+      }
+      if (!allIntact) {
+        return "WPS changed the document while replacing at " + firstItem.start + ". Check that location before resuming conversion.";
+      }
+      wpsLog("batchEquationToLatex: paragraph replace failed at " + firstItem.start + ": " + repMsg);
+    } finally {
+      g_latexBatchMutating = false;
+      writeMs += batchNow() - writeStarted;
+    }
+    return null;
+  }
+
+  function buildApplyUnits(chunkEntries) {
+    if (phase !== 2) {
+      var singleUnits = [];
+      for (var sIdx = 0; sIdx < chunkEntries.length; sIdx++) {
+        singleUnits.push({ type: "single", entry: chunkEntries[sIdx], count: 1 });
+      }
+      return singleUnits;
+    }
+    var units = [];
+    for (var idx = 0; idx < chunkEntries.length; idx++) {
+      var entry = chunkEntries[idx];
+      if (!entry.latex) {
+        units.push({ type: "single", entry: entry, count: 1 });
+        continue;
+      }
+      var info = getOmmlParagraphInfo(doc, entry.item);
+      if (!info) {
+        units.push({ type: "single", entry: entry, count: 1 });
+        continue;
+      }
+      var prev = units.length > 0 ? units[units.length - 1] : null;
+      if (prev && prev.type === "omml_group" &&
+          prev.paraStart === info.paraStart && prev.paraEnd === info.paraEnd) {
+        prev.items.push({ entry: entry, info: info });
+        prev.count = prev.items.length;
+      } else {
+        units.push({
+          type: "omml_group",
+          paraStart: info.paraStart,
+          paraEnd: info.paraEnd,
+          paragraph: info.paragraph,
+          items: [{ entry: entry, info: info }],
+          count: 1
+        });
+      }
+    }
+    return units;
+  }
+
+  function applyUnit(unit) {
+    if (unit.type === "omml_group" && unit.items.length > 1) {
+      return applyParagraphOmmlGroup(unit);
+    }
+    var entry = unit.type === "omml_group" ? unit.items[0].entry : unit.entry;
+    return applySingleEquationEntry(entry);
+  }
+
+  var phase = phase1Targets.length > 0 ? 1 : 2;
+  var activeTargets = phase === 1 ? phase1Targets : phase2InitialTargets;
+  var cursor = 0;
+  var processedCount = 0;
+
+  function transitionToPhase2() {
+    if (phase2InitialTargets.length === 0) return false;
+    var updatedDocEnd = getDocEnd(doc);
+    var docDelta = updatedDocEnd - origDocEnd;
+    var nextTargets = [];
+    if (origSelStart !== null && origSelEnd !== null) {
+      var updatedSelEnd = origSelEnd + docDelta;
+      if (updatedDocEnd > 0 && updatedSelEnd > updatedDocEnd) updatedSelEnd = updatedDocEnd;
+      if (updatedSelEnd < origSelStart) updatedSelEnd = origSelStart;
+      try {
+        var updatedRange = doc.Range(origSelStart, updatedSelEnd);
+        if (updatedRange && typeof updatedRange.OMaths !== "undefined") {
+          nextTargets = findOmmlTargetsInRange(updatedRange);
+        } else {
+          nextTargets = phase2InitialTargets.slice();
+        }
+      } catch (reErr) {
+        wpsLog("batchEquationToLatex: Phase 2 re-resolve failed: " + reErr);
+        nextTargets = phase2InitialTargets.slice();
+      }
+    }
+    if (nextTargets.length === 0 && origSelStart === null && origSelEnd === null) {
+      nextTargets = phase2InitialTargets.slice();
+    }
+    if (nextTargets.length === 0) return false;
+    nextTargets.sort(function (a, b) { return b.start - a.start; });
+    phase = 2;
+    activeTargets = nextTargets;
+    cursor = 0;
+    return true;
+  }
+
+  function scheduleNextChunk() {
+    if (cursor >= activeTargets.length) {
+      if (phase === 1 && transitionToPhase2()) {
+        if (typeof setTimeout === "function") setTimeout(runNextChunk, 0);
+        else runNextChunk();
+      } else {
+        completeBatch(null);
+      }
+    } else if (typeof setTimeout === "function") {
+      setTimeout(runNextChunk, 0);
+    } else {
+      runNextChunk();
+    }
+  }
+
+  function runNextChunk() {
+    if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
+      completeBatch("The document changed during Toggle LaTeX.");
+      return;
+    }
+    if (cursor >= activeTargets.length) {
+      if (phase === 1 && transitionToPhase2()) {
+        runNextChunk();
+      } else {
+        completeBatch(null);
+      }
+      return;
+    }
+
+    var chunkEntries = [];
+    var payloadItems = [];
+    var chunkBytes = 128;
+
+    while (cursor < activeTargets.length && chunkEntries.length < MAX_BATCH_CHUNK_ITEMS) {
+      var eq = activeTargets[cursor];
+      var payloadXml = null;
+      try {
+        payloadXml = readToggleEquationXml(doc, eq);
+      } catch (readErr) {
+        var readMsg = "Could not read or submit equation at " + eq.start + ": " + readErr;
+        if (!lastNon422Error) lastNon422Error = readMsg;
+        reportClientError({
+          action_id: actionId,
+          operation: "toggle_tex",
+          stage: "read_equation_xml",
+          message: readMsg
+        });
+        cursor++;
+        processedCount++;
+        continue;
+      }
+      if (!payloadXml) {
+        var emptyMsg = "WPS returned no equation XML at " + eq.start + ".";
+        if (!lastNon422Error) lastNon422Error = emptyMsg;
+        reportClientError({
+          action_id: actionId,
+          operation: "toggle_tex",
+          stage: "read_equation_xml",
+          message: emptyMsg
+        });
+        cursor++;
+        processedCount++;
+        continue;
+      }
+      var itemFrom = eq.isOmml === true ? "flat_opc_omml"
+        : (eq.isOmml === false ? "flat_opc_mathtype" : "auto");
+      var itemPayload = {
+        id: String(phase) + ":" + String(cursor),
+        data: payloadXml,
+        from: itemFrom,
+        to: "latex",
+        font_pt: 12.0
+      };
+      var itemBytes = estimateSnippetItemBytes(itemPayload);
+      if (chunkEntries.length > 0 && chunkBytes + itemBytes > MAX_BATCH_CHUNK_BYTES) {
+        payloadXml = null;
+        break;
+      }
+      var signature = toggleSourceSignature(payloadXml, eq.isOmml);
+      chunkEntries.push({ item: eq, signature: signature, id: itemPayload.id, latex: "" });
+      payloadItems.push(itemPayload);
+      chunkBytes += itemBytes;
+      cursor++;
+      payloadXml = null;
+    }
+
+    if (chunkEntries.length === 0) {
+      report("Replacing with LaTeX", processedCount);
+      scheduleNextChunk();
+      return;
+    }
+
+    chunkCount++;
+    try {
+      var bodyJson = JSON.stringify({
+        action_id: actionId,
+        source_app: SOURCE_APP,
+        operation: "toggle_tex",
+        items: payloadItems
+      });
+      for (var pIdx = 0; pIdx < payloadItems.length; pIdx++) {
+        payloadItems[pIdx].data = null;
+      }
+      ajaxPost(
+        BRIDGE_URL + "/convert/snippets",
+        bodyJson,
+        function (status, responseText) {
+          lastResponse = batchNow();
+          var parsed = null;
+          try { parsed = JSON.parse(responseText); } catch (_) {}
+          if (status !== 200 || !parsed || !Array.isArray(parsed.results)) {
+            var errMsg = (parsed && parsed.error) || responseText || ("HTTP " + status);
+            if (!lastNon422Error) lastNon422Error = errMsg;
+            reportClientError({
+              action_id: actionId,
+              operation: "toggle_tex",
+              stage: "convert_snippets",
+              message: "HTTP " + status + ": " + errMsg
+            });
+            processedCount += chunkEntries.length;
+            report("Replacing with LaTeX", processedCount);
+            scheduleNextChunk();
+            return;
+          }
+          var byId = Object.create(null);
+          for (var rIdx = 0; rIdx < parsed.results.length; rIdx++) {
+            var itemRes = parsed.results[rIdx];
+            if (itemRes && itemRes.id !== undefined) byId[String(itemRes.id)] = itemRes;
+          }
+          for (var cIdx = 0; cIdx < chunkEntries.length; cIdx++) {
+            var res = byId[chunkEntries[cIdx].id] || parsed.results[cIdx] || null;
+            if (res && res.ok && res.status === 200 && res.result) {
+              chunkEntries[cIdx].latex = String(res.result).trim();
+            } else if (res) {
+              var itemErr = res.error || ("HTTP " + res.status);
+              if (res.status === 422 && !firstUnsupported) firstUnsupported = itemErr;
+              else if (res.status !== 422 && !lastNon422Error) lastNon422Error = itemErr;
+            }
+          }
+          var chunkBase = processedCount;
+          var applyUnits = buildApplyUnits(chunkEntries);
+          var doneEqs = 0;
+          applyChunkProgressively(
+            applyUnits,
+            function (unit) {
+              var err = applyUnit(unit);
+              if (!err) doneEqs += unit.count;
+              return err;
+            },
+            function () {
+              report("Replacing with LaTeX", chunkBase + doneEqs);
+            },
+            function (domErr) {
+              if (domErr) {
+                completeBatch(domErr);
+                return;
+              }
+              processedCount = chunkBase + chunkEntries.length;
+              scheduleNextChunk();
+            }
+          );
+        },
+        60000
+      );
+    } catch (submitErr) {
+      var submitMsg = (submitErr && submitErr.message) ? submitErr.message : String(submitErr);
+      if (!lastNon422Error) lastNon422Error = "Could not submit a conversion request.";
+      reportClientError({
+        action_id: actionId,
+        operation: "toggle_tex",
+        stage: "convert_snippets",
+        message: submitMsg
+      });
+      processedCount += chunkEntries.length;
+      report("Replacing with LaTeX", processedCount);
+      scheduleNextChunk();
+    }
+  }
+
+  runNextChunk();
+}
+
+/**
+ * 3. Toggle LaTeX:
+ * Two-way conversion between LaTeX text and MathType equation in WPS.
+ * Supports:
+ * - Highlighting an entire paragraph / range with multiple LaTeX formulas -> batch converts to MathType equations in-place
+ * - Highlighting an entire paragraph / range with multiple equations -> batch converts to LaTeX $...$ text in-place
+ * - Explicitly selected equation or LaTeX at the cursor -> toggles single target
+ */
+
+EqnTideModules.register("equation_to_latex", "replacement");

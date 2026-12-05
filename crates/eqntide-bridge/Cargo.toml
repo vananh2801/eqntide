@@ -1,0 +1,21 @@
+[package]
+name = "eqntide-bridge"
+version.workspace = true
+edition.workspace = true
+description = "EqnTide local HTTP bridge and Office editing sessions"
+license.workspace = true
+publish = false
+
+[dependencies]
+eqntide = { workspace = true }
+tiny_http = "0.12"
+rayon = { workspace = true }
+log = { workspace = true }
+uuid = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+
+[dev-dependencies]
+eqntide = { workspace = true, features = ["test-support"] }
+zip = { workspace = true }

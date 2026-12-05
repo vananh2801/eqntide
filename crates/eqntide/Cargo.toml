@@ -1,0 +1,31 @@
+[package]
+name = "eqntide"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+readme.workspace = true
+license.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+repository.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+quick-xml = "0.41"
+zip = { workspace = true }
+log = { workspace = true }
+uuid = { workspace = true }
+ab_glyph_rasterizer = "0.1"
+read-fonts = "0.47"
+skrifa = "0.50"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+crc32fast = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+latex2mathml = "0.2.3"
+directories = { workspace = true }
+rayon = { workspace = true }
+tempfile = { workspace = true }

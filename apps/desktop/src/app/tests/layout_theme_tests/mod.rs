@@ -1,0 +1,11 @@
+use super::super::*;
+use crate::app::tests::helpers::*;
+use crate::settings::ThemeMode;
+use crate::theme;
+use eframe::egui::{Color32, Stroke};
+use eqntide::MathNode;
+
+mod background_cases;
+mod canvas_cases;
+mod palette_cases;
+mod shell_cases;

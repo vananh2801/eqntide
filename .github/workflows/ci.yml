@@ -8,9 +8,8 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'deny.toml'
-      - 'src/**'
       - 'crates/**'
-      - 'desktop/**'
+      - 'apps/**'
       - 'tests/**'
       - 'assets/**'
       - 'scripts/**'
@@ -47,6 +46,19 @@ jobs:
           tar -xzf "$archive" actionlint
           cd "$GITHUB_WORKSPACE"
           "$tool_dir/actionlint"
+
+  architecture:
+    name: Headless libraries and workspace architecture
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo check -p eqntide -p eqntide-editor --locked
+      - run: python scripts/checks/check_workspace.py
+      - run: python scripts/packaging/check_release.py
 
   test:
     name: Native workspace - ${{ matrix.os }}
@@ -89,12 +101,11 @@ jobs:
       - name: Python packaging checks
         run: |
           python -m pip install -r addins/shared/test-requirements.txt
-          python -m py_compile scripts/packaging/package_native.py scripts/packaging/check_release.py scripts/install/configure_wps.py scripts/install/install-session-addins.py addins/word/build_dotm.py addins/powerpoint/build_ppam.py
+          python -m py_compile scripts/checks/check_workspace.py scripts/packaging/workspace_version.py scripts/packaging/package_native.py scripts/packaging/check_release.py scripts/install/configure_wps.py scripts/install/install-session-addins.py addins/word/build_dotm.py addins/powerpoint/build_ppam.py
           python -m unittest discover -s tests/python -p "test_*.py"
       - name: Add-in JavaScript syntax & WPS tests
         run: |
-          node --check addins/wps-docs/main.js
-          node --check addins/wps-slides/main.js
+          node scripts/checks/check_addin_scripts.js
           npm ci --prefix tests/wps
           npm test --prefix tests/wps
       - name: Windows installer script syntax
@@ -120,5 +131,5 @@ jobs:
 
   packages:
     name: Native distribution packages
-    needs: [workflow-lint, test, licenses]
+    needs: [workflow-lint, architecture, test, licenses]
     uses: ./.github/workflows/build-native.yml

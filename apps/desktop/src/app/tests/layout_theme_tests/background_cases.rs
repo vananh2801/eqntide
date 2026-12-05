@@ -1,0 +1,683 @@
+use super::*;
+
+#[test]
+fn status_bar_readiness_dot_uses_active_accent_while_text_keeps_neutral_or_error_colors() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let img_path = dir.path().join("cyan-bg.png");
+    let img = image::RgbaImage::from_pixel(48, 48, image::Rgba([20, 140, 220, 255]));
+    image::DynamicImage::ImageRgba8(img)
+        .save_with_format(&img_path, image::ImageFormat::Png)
+        .unwrap();
+
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app().with_settings_path(settings_path, Some(&ctx));
+    app.bridge_ready = true;
+    app.status = "Saved.".into();
+
+    let collect_status_dot = |out: &egui::FullOutput| -> egui::epaint::CircleShape {
+        out.shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Circle(circle) => Some(*circle),
+                _ => None,
+            })
+            .expect("status bar readiness circle")
+    };
+
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dark_mode = theme == egui::Theme::Dark;
+        ctx.set_theme(theme);
+        let default_tokens = ThemeTokens::for_mode(dark_mode);
+
+        app.bridge_ready = true;
+        let mut ready_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_status_bar(ui));
+        ready_out.textures_delta.clear();
+        assert_eq!(collect_status_dot(&ready_out).fill, default_tokens.accent);
+        assert!(ready_out.shapes.iter().any(|clipped| matches!(
+            &clipped.shape,
+            egui::Shape::Text(text_shape)
+                if text_shape.galley.text() == "Saved."
+                    && text_shape.override_text_color != Some(default_tokens.accent)
+        )));
+
+        app.bridge_ready = false;
+        let mut off_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_status_bar(ui));
+        off_out.textures_delta.clear();
+        let off_dot = collect_status_dot(&off_out);
+        assert_eq!(off_dot.fill, Color32::TRANSPARENT);
+        assert_eq!(off_dot.stroke.color, default_tokens.accent);
+    }
+
+    app.latex_error = Some("unexpected token".into());
+    ctx.set_theme(egui::Theme::Dark);
+    let mut err_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_status_bar(ui));
+    err_out.textures_delta.clear();
+    let dark_tokens = ThemeTokens::for_mode(true);
+    assert!(err_out.shapes.iter().any(|clipped| matches!(
+        &clipped.shape,
+        egui::Shape::Text(text_shape)
+            if text_shape.galley.text().starts_with("LaTeX error:")
+                && text_shape.galley.job.sections.iter().all(|sec| sec.format.color == dark_tokens.error_fg)
+    )));
+    app.latex_error = None;
+
+    app.set_background_image_from_path(&img_path, &ctx);
+    let seed = app.background_accent.expect("cyan accent seed");
+    app.bridge_ready = true;
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dark_mode = theme == egui::Theme::Dark;
+        ctx.set_theme(theme);
+        let default_tokens = ThemeTokens::for_mode(dark_mode);
+        let adaptive_tokens = ThemeTokens::for_mode_with_accent(dark_mode, Some(seed));
+        assert_ne!(adaptive_tokens.accent, default_tokens.accent);
+
+        app.background_accent_enabled = true;
+        let mut adaptive_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_status_bar(ui));
+        adaptive_out.textures_delta.clear();
+        assert_eq!(
+            collect_status_dot(&adaptive_out).fill,
+            adaptive_tokens.accent
+        );
+
+        app.background_accent_enabled = false;
+        let mut fallback_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_status_bar(ui));
+        fallback_out.textures_delta.clear();
+        assert_eq!(
+            collect_status_dot(&fallback_out).fill,
+            default_tokens.accent
+        );
+    }
+}
+
+#[test]
+fn adaptive_background_accent_propagates_to_controls_and_global_style() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let img_path = dir.path().join("emerald-bg.png");
+    let img = image::RgbaImage::from_pixel(48, 48, image::Rgba([30, 180, 110, 255]));
+    image::DynamicImage::ImageRgba8(img)
+        .save_with_format(&img_path, image::ImageFormat::Png)
+        .unwrap();
+
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app().with_settings_path(settings_path, Some(&ctx));
+    app.set_background_image_from_path(&img_path, &ctx);
+    let seed = app.background_accent.expect("emerald accent seed");
+
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dark_mode = theme == egui::Theme::Dark;
+        ctx.set_theme(theme);
+        app.background_mode = BackgroundMode::Image;
+        app.background_accent_enabled = true;
+
+        let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        let adaptive_tokens = ThemeTokens::for_mode_with_accent(dark_mode, Some(seed));
+        let default_tokens = ThemeTokens::for_mode(dark_mode);
+        assert_ne!(adaptive_tokens.primary_bg, default_tokens.primary_bg);
+
+        let style = ctx.style_of(theme);
+        assert_eq!(style.visuals.hyperlink_color, adaptive_tokens.accent);
+        assert_eq!(
+            style.visuals.text_cursor.stroke.color,
+            adaptive_tokens.accent
+        );
+        assert_eq!(style.visuals.selection.bg_fill, adaptive_tokens.selected_bg);
+
+        let save_pos = find_text_center(&out, |text| text == "Save MathML");
+        assert!(out.shapes.iter().any(|clipped| matches!(
+            &clipped.shape,
+            egui::Shape::Rect(rect_shape)
+                if rect_shape.fill == adaptive_tokens.primary_bg
+                    && rect_shape.rect.contains(save_pos)
+        )));
+        assert!(out.shapes.iter().any(|clipped| matches!(
+            &clipped.shape,
+            egui::Shape::Rect(rect_shape)
+                if rect_shape.fill == adaptive_tokens.selected_bg
+                    && rect_shape.stroke == Stroke::NONE
+        )));
+
+        app.background_mode = BackgroundMode::Solid;
+        let solid_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        let style_after = ctx.style_of(theme);
+        assert_eq!(style_after.visuals.hyperlink_color, default_tokens.accent);
+        assert_eq!(
+            style_after.visuals.selection.bg_fill,
+            default_tokens.selected_bg
+        );
+        assert!(solid_out.shapes.iter().any(|clipped| matches!(
+            &clipped.shape,
+            egui::Shape::Rect(rect_shape)
+                if rect_shape.fill == default_tokens.primary_bg
+                    && rect_shape.rect.contains(save_pos)
+        )));
+    }
+}
+
+#[test]
+fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
+    fn extract_text_color(text_shape: &egui::epaint::TextShape) -> Color32 {
+        text_shape
+            .override_text_color
+            .filter(|col| *col != Color32::PLACEHOLDER)
+            .or_else(|| {
+                text_shape
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map(|section| section.format.color)
+                    .filter(|col| *col != Color32::PLACEHOLDER)
+            })
+            .unwrap_or(text_shape.fallback_color)
+    }
+
+    fn find_caption_text(out: &egui::FullOutput, label: &str) -> (Rect, Color32) {
+        out.shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text_shape) if text_shape.galley.text() == label => Some((
+                    clipped.shape.visual_bounding_rect(),
+                    extract_text_color(text_shape),
+                )),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing text {label:?}"))
+    }
+
+    fn target_button_for(out: &egui::FullOutput, caption_rect: Rect) -> egui::epaint::RectShape {
+        assert!(
+            !out.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Circle(circle) => {
+                    (circle.center.y - caption_rect.center().y).abs() <= 4.0
+                        && circle.center.x < caption_rect.left()
+                        && circle.center.x >= caption_rect.left() - 26.0
+                }
+                _ => false,
+            }),
+            "footer target options must not render circular radio indicators"
+        );
+        out.shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect_shape)
+                    if rect_shape.brush.is_none()
+                        && rect_shape.rect.contains(caption_rect.center())
+                        && (rect_shape.rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5 =>
+                {
+                    Some(rect_shape.clone())
+                }
+                _ => None,
+            })
+            .expect("footer target selectable button rect")
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let img_path = dir.path().join("cyan-bg.png");
+    let img = image::RgbaImage::from_pixel(48, 48, image::Rgba([20, 150, 230, 255]));
+    image::DynamicImage::ImageRgba8(img)
+        .save_with_format(&img_path, image::ImageFormat::Png)
+        .unwrap();
+    let folder = dir.path().join("course");
+    std::fs::create_dir_all(&folder).unwrap();
+
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app().with_settings_path(settings_path, Some(&ctx));
+    app.set_background_image_from_path(&img_path, &ctx);
+    let seed = app.background_accent.expect("cyan accent seed");
+    app.batch_entries = vec![
+        batch::BatchItem::from_folder(folder.join("a.docx"), folder.clone()),
+        batch::BatchItem::from_folder(folder.join("b.docx"), folder),
+    ]
+    .into_iter()
+    .map(batch::BatchEntry::new)
+    .collect();
+
+    let size = Vec2::new(1056.0, 900.0);
+    let mut frame_time = 0.0_f64;
+    let mut run_frame = |app: &mut App, events: Vec<egui::Event>| {
+        frame_time += 1.0;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                time: Some(frame_time),
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        out.textures_delta.clear();
+        out
+    };
+
+    for (mode, use_adaptive) in [
+        (BackgroundMode::Solid, false),
+        (BackgroundMode::Image, true),
+    ] {
+        app.background_mode = mode;
+        app.background_accent_enabled = use_adaptive;
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let dark_mode = theme == egui::Theme::Dark;
+            ctx.set_theme(theme);
+            let expected = ThemeTokens::for_mode_with_background_and_accent(
+                dark_mode,
+                mode == BackgroundMode::Image,
+                app.background_opacity,
+                if use_adaptive { Some(seed) } else { None },
+            );
+
+            // 1. Enabled footer target buttons use borderless selectable styling matching Settings.
+            app.tab = 0;
+            app.target = "omml".into();
+            app.draft_dirty = false;
+            let _ = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
+            let editor_out = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
+
+            let (omml_rect, omml_caption_color) = find_caption_text(&editor_out, "OMML");
+            let (mt_rect, mt_caption_color) = find_caption_text(&editor_out, "MathType");
+            assert_eq!(omml_caption_color, expected.selected_fg);
+            assert_eq!(mt_caption_color, expected.text_primary);
+
+            let omml_button = target_button_for(&editor_out, omml_rect);
+            let mt_button = target_button_for(&editor_out, mt_rect);
+            assert_eq!(omml_button.fill, expected.selected_bg);
+            assert_eq!(omml_button.stroke, Stroke::NONE);
+            assert_eq!(omml_button.corner_radius, theme::CONTROL_CORNER_RADIUS);
+            assert_eq!(mt_button.fill, expected.control_bg);
+            assert_eq!(mt_button.stroke, Stroke::NONE);
+            assert_eq!(mt_button.corner_radius, theme::CONTROL_CORNER_RADIUS);
+            assert!(
+                (omml_button.rect.left() - mt_button.rect.right() - theme::SPACE_MD).abs() <= 0.5
+            );
+
+            // Clicking MathType switches selectable styling cleanly.
+            let _ = run_frame(&mut app, click_events(mt_rect.center()));
+            assert_eq!(app.target, "mathtype");
+            let switched_out = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
+            let (switched_mt_rect, switched_mt_color) =
+                find_caption_text(&switched_out, "MathType");
+            let (switched_omml_rect, switched_omml_color) =
+                find_caption_text(&switched_out, "OMML");
+            assert_eq!(switched_mt_color, expected.selected_fg);
+            assert_eq!(switched_omml_color, expected.text_primary);
+            let switched_mt = target_button_for(&switched_out, switched_mt_rect);
+            let switched_omml = target_button_for(&switched_out, switched_omml_rect);
+            assert_eq!(switched_mt.fill, expected.selected_bg);
+            assert_eq!(switched_mt.stroke, Stroke::NONE);
+            assert_eq!(switched_omml.fill, expected.control_bg);
+            assert_eq!(switched_omml.stroke, Stroke::NONE);
+
+            // 2. Target buttons stay enabled while draft_dirty == true, and disable when a modal is open.
+            app.draft_dirty = true;
+            let dirty_out = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
+            let (dirty_mt_rect, dirty_mt_color) = find_caption_text(&dirty_out, "MathType");
+            let (dirty_omml_rect, dirty_omml_color) = find_caption_text(&dirty_out, "OMML");
+            let dirty_mt = target_button_for(&dirty_out, dirty_mt_rect);
+            let dirty_omml = target_button_for(&dirty_out, dirty_omml_rect);
+            assert_eq!(dirty_mt.fill, expected.selected_bg);
+            assert_eq!(dirty_mt_color, expected.selected_fg);
+            assert_eq!(dirty_omml.fill, expected.control_bg);
+            assert_eq!(dirty_omml_color, expected.text_primary);
+            let _ = run_frame(&mut app, click_events(dirty_omml_rect.center()));
+            assert_eq!(app.target, "omml");
+            let _ = run_frame(&mut app, click_events(dirty_mt_rect.center()));
+            assert_eq!(app.target, "mathtype");
+
+            app.matrix_dialog = Some(MatrixDialog::default());
+            let disabled_out = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
+            let (dis_mt_rect, dis_mt_color) = find_caption_text(&disabled_out, "MathType");
+            let (dis_omml_rect, dis_omml_color) = find_caption_text(&disabled_out, "OMML");
+            let dis_mt = target_button_for(&disabled_out, dis_mt_rect);
+            let dis_omml = target_button_for(&disabled_out, dis_omml_rect);
+            assert_eq!(dis_mt.stroke, Stroke::NONE);
+            assert_eq!(dis_omml.stroke, Stroke::NONE);
+            assert_ne!(dis_mt.fill, expected.selected_bg);
+            assert_ne!(dis_mt_color, expected.selected_fg);
+            assert_ne!(dis_omml.fill, expected.control_hover_bg);
+            assert_ne!(dis_omml_color, expected.text_primary);
+            let _ = run_frame(&mut app, click_events(dis_omml_rect.center()));
+            assert_eq!(app.target, "mathtype");
+            app.matrix_dialog = None;
+            app.draft_dirty = false;
+            let _ = run_frame(&mut app, vec![]);
+
+            // 3. Hovered non-selected control stays borderless with control_hover_bg while Batch tree lines stay neutral border_hover.
+            let batch_pos = find_text_center(&editor_out, |text| text == "Batch DOCX");
+            let hover_out = run_frame(&mut app, vec![egui::Event::PointerMoved(batch_pos)]);
+            assert!(
+                hover_out.shapes.iter().any(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect_shape) => {
+                        rect_shape.rect.contains(batch_pos)
+                            && rect_shape.rect.height() <= 40.0
+                            && rect_shape.fill == expected.control_hover_bg
+                            && rect_shape.stroke == Stroke::NONE
+                    }
+                    _ => false,
+                }),
+                "hovered standard control must stay borderless with control_hover_bg in {theme:?}/{mode:?}"
+            );
+            let _ = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
+
+            app.tab = 1;
+            app.batch_selection_mode = batch::BatchSelectionMode::FolderTree;
+            let _ = run_frame(&mut app, vec![]);
+            let batch_out = run_frame(&mut app, vec![]);
+            let expected_row_divider = expected.border.gamma_multiply(0.85);
+            let tree_lines: Vec<_> = batch_out
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::LineSegment { stroke, .. }
+                        if (stroke.width - 1.25).abs() <= 0.05 =>
+                    {
+                        Some(stroke.color)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert!(!tree_lines.is_empty());
+            assert!(tree_lines.iter().all(|col| *col == expected.border_hover));
+            assert!(batch_out.shapes.iter().any(|clipped| matches!(
+                &clipped.shape,
+                egui::Shape::LineSegment { stroke, .. }
+                    if (stroke.width - 1.0).abs() <= 0.05 && stroke.color == expected_row_divider
+            )));
+            assert!(batch_out.shapes.iter().any(|clipped| matches!(
+                &clipped.shape,
+                egui::Shape::Rect(rect_shape)
+                    if rect_shape.fill == expected.card_bg
+                        && rect_shape.corner_radius == theme::SURFACE_CORNER_RADIUS
+                        && rect_shape.stroke == Stroke::NONE
+            )));
+            app.batch_selection_mode = batch::BatchSelectionMode::FlatList;
+            let flat_out = run_frame(&mut app, vec![]);
+            assert!(flat_out.shapes.iter().any(|clipped| matches!(
+                &clipped.shape,
+                egui::Shape::LineSegment { stroke, .. }
+                    if (stroke.width - 1.0).abs() <= 0.05 && stroke.color == expected_row_divider
+            )));
+            app.batch_selection_mode = batch::BatchSelectionMode::FolderTree;
+
+            // 4. Footer DragValue enters edit focus with active accent stroke and updates when mode changes.
+            app.tab = 0;
+            let _ = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
+            let pre_focus_out = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
+            let font_pos = find_text_center(&pre_focus_out, |text| text.ends_with(" pt"));
+            let _ = run_frame(&mut app, click_events(font_pos));
+            let focused_out = run_frame(&mut app, vec![]);
+            assert!(
+                focused_out
+                    .shapes
+                    .iter()
+                    .any(|clipped| match &clipped.shape {
+                        egui::Shape::Rect(rect_shape) => {
+                            rect_shape.rect.contains(font_pos)
+                                && rect_shape.rect.height() <= 40.0
+                                && rect_shape.stroke.color == expected.accent
+                        }
+                        _ => false,
+                    }),
+                "focused DragValue border must use active accent in {theme:?}/{mode:?}"
+            );
+
+            let alt_mode = if mode == BackgroundMode::Solid {
+                BackgroundMode::Image
+            } else {
+                BackgroundMode::Solid
+            };
+            let alt_adaptive = alt_mode == BackgroundMode::Image;
+            app.background_mode = alt_mode;
+            app.background_accent_enabled = alt_adaptive;
+            let alt_expected = ThemeTokens::for_mode_with_background_and_accent(
+                dark_mode,
+                alt_mode == BackgroundMode::Image,
+                app.background_opacity,
+                if alt_adaptive { Some(seed) } else { None },
+            );
+            assert_ne!(alt_expected.accent, expected.accent);
+            let _ = run_frame(&mut app, vec![]);
+            let alt_focused_out = run_frame(&mut app, vec![]);
+            assert!(
+                alt_focused_out
+                    .shapes
+                    .iter()
+                    .any(|clipped| match &clipped.shape {
+                        egui::Shape::Rect(rect_shape) => {
+                            rect_shape.rect.contains(font_pos)
+                                && rect_shape.rect.height() <= 40.0
+                                && rect_shape.stroke.color == alt_expected.accent
+                        }
+                        _ => false,
+                    }),
+                "focused DragValue border must track live mode changes in {theme:?}/{alt_mode:?}"
+            );
+
+            // Exit DragValue edit focus cleanly before next iteration.
+            app.background_mode = mode;
+            app.background_accent_enabled = use_adaptive;
+            let _ = run_frame(
+                &mut app,
+                vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+    }
+}
+
+#[test]
+fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let dark_mode = theme == egui::Theme::Dark;
+        let tokens = ThemeTokens::for_mode(dark_mode);
+        let ctx = egui::Context::default();
+        ThemeTokens::apply_style(&ctx);
+        let mut app =
+            crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
+        ctx.set_theme(theme);
+        app.font_pt = 39.0; // midpoint of 6.0..=72.0 (50%)
+        app.zoom = 2.75; // midpoint of 1.5..=4.0 (50%)
+
+        let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+
+        let font_pos = find_text_center(&out, |text| text == "39.0");
+        let zoom_pos = find_text_center(&out, |text| text == "275%");
+        let find_track_and_fill =
+            |frame: &egui::FullOutput, pos: Pos2, track_color: Color32, fill_color: Color32| {
+                let track = frame
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::Shape::Rect(rect_shape)
+                            if rect_shape.fill == track_color
+                                && rect_shape.rect.contains(pos)
+                                && (rect_shape.rect.height() - theme::BUTTON_HEIGHT).abs()
+                                    <= 0.5 =>
+                        {
+                            Some(rect_shape.rect)
+                        }
+                        _ => None,
+                    })
+                    .expect("missing level control track");
+                let fill = frame
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::Shape::Rect(rect_shape)
+                            if rect_shape.fill == fill_color
+                                && (rect_shape.rect.left() - track.left()).abs() <= 0.5
+                                && (rect_shape.rect.center().y - track.center().y).abs() <= 0.5
+                                && (rect_shape.rect.height() - track.height()).abs() <= 0.5 =>
+                        {
+                            Some(rect_shape.rect)
+                        }
+                        _ => None,
+                    })
+                    .expect("missing level control left fill");
+                (track, fill)
+            };
+
+        let idle_fill_color = tokens.soft_accent_fill(false, true);
+        let (font_track, font_fill) =
+            find_track_and_fill(&out, font_pos, tokens.control_bg, idle_fill_color);
+        let (zoom_track, zoom_fill) =
+            find_track_and_fill(&out, zoom_pos, tokens.control_bg, idle_fill_color);
+        assert!((font_fill.width() - font_track.width() * 0.5).abs() <= 1.0);
+        assert!((zoom_fill.width() - zoom_track.width() * 0.5).abs() <= 1.0);
+        assert!((font_track.center().y - zoom_track.center().y).abs() <= 0.5);
+
+        // Hovering updates both track and left soft-accent fill; wheeling steps by 1pt / 10%.
+        let wheel_up_font = run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(font_pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: Vec2::new(0.0, 1.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        assert_eq!(app.font_pt, 40.0);
+        assert_eq!(Settings::load_from_path(&path).font_pt, 40.0);
+        let hover_fill_color = tokens.soft_accent_fill(true, true);
+        let _ = find_track_and_fill(
+            &wheel_up_font,
+            font_pos,
+            tokens.control_hover_bg,
+            hover_fill_color,
+        );
+
+        let _ = run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(zoom_pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: Vec2::new(0.0, -1.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        // 2.75 stepped down by 10% (0.1) snaps onto the 10% grid at 2.7 (270%).
+        assert_eq!(app.zoom, 2.7);
+        assert_eq!(Settings::load_from_path(&path).zoom, 2.7);
+        let _ = run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(zoom_pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: Vec2::new(0.0, -1.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        assert_eq!(app.zoom, 2.6);
+        assert_eq!(Settings::load_from_path(&path).zoom, 2.6);
+
+        // Editor focus remains on Equation canvas after wheeling without clicking.
+        assert!(ctx.memory(|mem| mem.has_focus(egui::Id::unique("equation-canvas"))));
+
+        // draft_dirty keeps Zoom wheel stepping active (while disabling Undo/Redo); modals disable Zoom.
+        app.editor.insert_text("x");
+        app.mark_canvas_changed();
+        app.draft_dirty = true;
+        let dirty_zoom_out = run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(zoom_pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: Vec2::new(0.0, 1.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        assert_eq!(app.zoom, 2.7);
+        let undo_tex_id = app.ui_icons.get("arrow-back-up").expect("undo icon").id();
+        let undo_icon_rect = dirty_zoom_out
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect_shape)
+                    if rect_shape
+                        .brush
+                        .as_ref()
+                        .is_some_and(|brush| brush.fill_texture_id == undo_tex_id) =>
+                {
+                    Some(rect_shape.rect)
+                }
+                _ => None,
+            })
+            .expect("Undo icon rect");
+        let _ = run_ui_pass_frame(&ctx, &mut app, click_events(undo_icon_rect.center()));
+        assert_eq!(app.editor.math().to_latex(), "x");
+        let _ = run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(zoom_pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: Vec2::new(0.0, -1.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        assert_eq!(app.zoom, 2.6);
+        app.draft_dirty = false;
+
+        // Disabling via active modal suppresses wheel stepping and renders disabled track/fill.
+        app.matrix_dialog = Some(MatrixDialog::default());
+        let disabled_out = run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(zoom_pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: Vec2::new(0.0, 1.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        assert_eq!(app.zoom, 2.6);
+        let disabled_fill_color = tokens.soft_accent_fill(false, false);
+        let _ = find_track_and_fill(
+            &disabled_out,
+            zoom_pos,
+            tokens.control_disabled_bg,
+            disabled_fill_color,
+        );
+        app.matrix_dialog = None;
+    }
+}

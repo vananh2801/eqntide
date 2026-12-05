@@ -1,3 +1,4 @@
+const { loadEntry } = require('./entry_scripts');
 // Install test-only XML DOM: npm ci --prefix tests/wps
 // Run with: npm test --prefix tests/wps
 const assert = require('node:assert/strict');
@@ -9,7 +10,7 @@ const nsM = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
 const nsW = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 function controller() {
   const context = vm.createContext({ console, DOMParser, XMLSerializer, alert: message => { throw Error(message); } });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../addins/wps-docs/main.js'), 'utf8'), context);
+  loadEntry(context, path.join(__dirname, '../../addins/wps-docs'));
   context.wpsLog = () => {};
   return context;
 }
@@ -623,7 +624,7 @@ for (const atDocEnd of [false, true]) {
     XMLSerializer,
     alert: msg => alerts.push(msg)
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../addins/wps-docs/main.js'), 'utf8'), c);
+  loadEntry(c, path.join(__dirname, '../../addins/wps-docs'));
   c.wpsLog = msg => logs.push(msg);
 
   let text = 'A B';
@@ -866,7 +867,7 @@ for (const platform of ['Linux x86_64', 'Win32']) {
     setTimeout(fn) { timers.push(fn); return timers.length; },
     alert: msg => alerts.push(msg)
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../addins/wps-docs/main.js'), 'utf8'), c);
+  loadEntry(c, path.join(__dirname, '../../addins/wps-docs'));
   c.wpsLog = () => {};
 
   const ole26 = '<' + 'OLE_26_CHARS_PLACEHOLDER' + '>';

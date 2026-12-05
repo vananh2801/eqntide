@@ -44,7 +44,7 @@ class ReleaseValidationTests(unittest.TestCase):
     def test_tag_validation_uses_full_ref_and_rejects_packaging_override(self):
         version = check_release.package_native.VERSION
         with patch.dict("os.environ", {"GITHUB_REF": f"refs/tags/v{version}", "EQNTIDE_BUILD_TAG": f"v{version}-beta.1"}, clear=True):
-            with patch.object(sys, "argv", ["check_release.py"]), self.assertRaises(ValueError):
+            with patch.object(check_release.package_native, "validate_versions"), patch.object(sys, "argv", ["check_release.py"]), self.assertRaises(ValueError):
                 check_release.main()
 
     def test_cli_accepts_matching_tag_contexts(self):
@@ -52,12 +52,12 @@ class ReleaseValidationTests(unittest.TestCase):
         for suffix in ("", "-beta.1", "-rc.1"):
             tag = f"v{version}{suffix}"
             with self.subTest(tag=tag), patch.dict("os.environ", {"GITHUB_REF": f"refs/tags/{tag}", "GITHUB_REF_NAME": tag}, clear=True):
-                with patch.object(sys, "argv", ["check_release.py"]):
+                with patch.object(check_release.package_native, "validate_versions"), patch.object(sys, "argv", ["check_release.py"]):
                     check_release.main()
 
     def test_branch_build_cannot_publish_assets(self):
         with patch.dict("os.environ", {"GITHUB_REF": "refs/heads/main"}, clear=True):
-            with patch.object(sys, "argv", ["check_release.py", "--artifacts", "dist"]), self.assertRaises(SystemExit) as error:
+            with patch.object(check_release.package_native, "validate_versions"), patch.object(sys, "argv", ["check_release.py", "--artifacts", "dist"]), self.assertRaises(SystemExit) as error:
                 check_release.main()
             self.assertEqual(error.exception.code, 2)
 

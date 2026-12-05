@@ -65,7 +65,7 @@ class WindowsDevScripts(unittest.TestCase):
                 else:
                     self.assertTrue(any(tool == 'py' and '-m unittest discover' in args for tool, args, _cwd in commands))
                     node = [args for tool, args, _cwd in commands if tool == 'node']
-                    self.assertEqual(node, ['--check addins/wps-docs/main.js', '--check addins/wps-slides/main.js'])
+                    self.assertEqual(node, ['scripts/checks/check_addin_scripts.js'])
                     npm = [args for tool, args, _cwd in commands if tool == 'npm']
                     self.assertEqual(npm, ['ci --prefix tests/wps', 'test --prefix tests/wps'])
 

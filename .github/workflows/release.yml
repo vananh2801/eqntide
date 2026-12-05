@@ -1,7 +1,6 @@
 # Release checklist:
-# 1. Bump matching `X.Y.Z` versions across `Cargo.toml`, `desktop/Cargo.toml`,
-#    and `crates/eqntide-editor/Cargo.toml` (keep `Cargo.toml` without `-beta`
-#    suffixes so `.deb`/`.rpm` packaging and desktop SemVer checks remain valid).
+# 1. Set clean `X.Y.Z` in root [workspace.package].version; all members inherit it.
+#    Keep prerelease suffixes on tags only.
 # 2. Push tag:
 #    - `vX.Y.Z` (no hyphen)  -> stable release (`prerelease: false`, updates Latest)
 #    - `vX.Y.Z-beta.1` (`-`) -> pre-release (`prerelease: true`, skips Latest)
@@ -30,6 +29,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/download-artifact@v4
         with:
           pattern: eqntide-*

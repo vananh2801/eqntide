@@ -6,7 +6,7 @@ This document defines the architectural boundaries, module layout, declaration o
 
 ## 1. Core Principles
 
-1. **Memory Safety**: Preserve `#![forbid(unsafe_code)]` at the root of all three crates ([`src/lib.rs`](../src/lib.rs), [`crates/eqntide-editor/src/lib.rs`](../crates/eqntide-editor/src/lib.rs), and [`desktop/src/main.rs`](../desktop/src/main.rs)). Never introduce `unsafe` blocks.
+1. **Memory Safety**: Preserve `#![forbid(unsafe_code)]` at the root of all five crates ([`crates/eqntide/src/lib.rs`](../crates/eqntide/src/lib.rs), [`crates/eqntide-editor/src/lib.rs`](../crates/eqntide-editor/src/lib.rs), [`apps/desktop/src/main.rs`](../apps/desktop/src/main.rs), [`apps/cli/src/main.rs`](../apps/cli/src/main.rs), and [`crates/eqntide-bridge/src/lib.rs`](../crates/eqntide-bridge/src/lib.rs)). Never introduce `unsafe` blocks.
 2. **Minimal Visibility**: Keep crate-root `pub` APIs intentionally narrow. Share internal helpers and fields only via `pub(super)` or `pub(crate)`.
 3. **Single Responsibility per File**: Prevent multi-thousand-line monoliths from returning. When a file grows past ~600–800 lines or accumulates unrelated responsibilities, split it into cohesive submodules.
 4. **Standard Rust Module Layout**: Use standard `mod.rs` / directory modules. **Never** use `#[path = "..."]` attributes to stitch unrelated files together.
@@ -16,90 +16,81 @@ This document defines the architectural boundaries, module layout, declaration o
 
 ## 2. Workspace Architecture & Module Layout
 
-The workspace is organized into three crates with clear boundaries:
+Conversion service errors use semantic `ServiceErrorKind` categories rather
+than HTTP status codes. The bridge owns HTTP translation and wire-level batch
+summary construction. Direct desktop callers inspect the semantic cancellation
+category; transport adapters preserve their existing public response behavior.
+
+Engine-owned contracts live in `crates/eqntide/src/service/contracts.rs`. Equation formats,
+document targets, and Flat OPC selections retain unknown hints explicitly so
+validation and autodetection keep their existing order. HTTP DTOs and conversion
+adapters belong to `crates/eqntide-bridge/`; direct desktop document conversion uses engine
+contracts and a desktop-owned serializable worker response. Engine diagnostic
+payloads expose only labeled text or named bytes, not DOCX extraction internals.
+
+Snippet conversion returns encoded artifacts and metrics. The bridge publishes
+completed files atomically and owns their session/snippet lifetime; the engine
+does not create add-in preview paths. Input contracts borrow large payloads when
+possible, and artifact buffers move into the bridge without copying. Session
+artifact replacement and snippet publication both stage sibling temporary files.
+
+The workspace has five packages with one-way application/library dependencies:
 
 ```text
-eqntide/
-├── crates/eqntide-editor/src/   # UI-agnostic structural equation editor
-│   ├── lib.rs                   # //! Architecture diagram + crate-root re-exports
-│   ├── node.rs                  # Node, NodeId, is_opaque_tag, to_math_node
-│   ├── stops.rs                 # StopKind, StopEntry, collect_stops, canonical_stops
-│   ├── navigation.rs            # Caret, Move, cursor & selection movement
-│   ├── editing.rs               # Editor, Snapshot, transact(), undo/redo, splice
-│   ├── deletion.rs              # Backspace/Delete & empty-slot pruning rules
-│   ├── structures.rs            # Templates, matrix resize, fence/row promotion
-│   └── tests.rs                 # Unit & regression test suite
-│
-├── src/                         # Core `eqntide` crate: codecs, render, DOCX, diagnostics, bridge, CLI
-│   ├── lib.rs                   # Pipeline overview & public API
-│   ├── bridge/                  # mod, protocol, uri
-│   │   ├── session/             # mod (SessionManager, diagnostics hook, temp sweep), tests
-│   │   └── server/              # mod, auth, http, session_routes, convert_routes, addin_assets, tests
-│   ├── catalog/                 # mod.rs (catalog! tables & builders), tests.rs
-│   ├── cli/                     # conversion, dispatch, paths, tests
-│   ├── diagnostics/             # mod, bundle, config, recorder, redact, tests
-│   ├── docx/                    # mod, consts, discovery, font_size, options, package, test_support, perf_tests
-│   │   ├── flat_opc/            # mod.rs, batch_extract.rs, tests.rs
-│   │   │   └── tests/           # omml.rs
-│   │   ├── job.rs               # Conversion orchestration
-│   │   ├── job/                 # prepare.rs, sources.rs
-│   │   ├── ole_xml.rs           # OLE object XML, identifiers, VML shape types, baseline cleanup
-│   │   ├── ole_xml/             # tests.rs
-│   │   ├── pipeline.rs          # To Modern MathType entry points
-│   │   ├── pipeline/            # tests.rs, legacy_tests.rs, smart_tests.rs
-│   │   └── to_omml/             # mod.rs, tests.rs
-│   ├── mtef/
-│   │   ├── decode/              # mod, consts, stream, entry, parse, v5, v3, templates, characters, embellishment, tests
-│   │   ├── encode/              # mod, dispatch, fences, limits, records, structural, tokens, tests
-│   │   └── templates/           # mod, consts, basic, composite, slots, tests
-│   ├── omml/
-│   │   ├── mod.rs               # Public codec re-exports and unsupported-structure checks
-│   │   ├── decode.rs            # Structural OMML traversal and conversion entry point
-│   │   ├── decode/
-│   │   │   ├── runs.rs          # Text-run decoding, normal-text styles, math token classification
-│   │   │   ├── tests.rs         # Decoder regressions
-│   │   │   └── tests/           # text_style.rs
-│   │   └── encode/              # mod, fences, scripts, normalization, nary, accents, font
-│   │       ├── tests.rs         # Encoder regressions
-│   │       └── tests/           # structural.rs, text_style.rs
-│   ├── render/                  # mod, canvas, emf, png, svg, font/{metadata,selection,geometry}, layout/*.rs
-│   └── service/                 # mod.rs, latex_extensions.rs, latex_scan.rs, pptx_omml.rs, tests.rs
-│       └── tests/               # omml.rs
-│
-└── desktop/src/                 # `eqntide-desktop` crate: native egui/eframe application
-    ├── main.rs                  # Entry point, CLI/worker dispatch, EventSender<Event>
-    ├── ui/                      # App-independent egui UI kit (no App state coupling)
-    │   ├── mod.rs               # Public crate UI kit exports (icons, modal, scroll, widgets)
-    │   ├── icons.rs             # IconCache, UI_ICON_SIZE, bundled Tabler PNG bytes
-    │   ├── modal.rs             # Modal frame/row padding, Escape handling, Tab/Arrow focus trap
-    │   ├── scroll.rs            # Wheel step snapping, Ctrl/Cmd+Wheel accumulation, scroll-chain guard
-    │   └── widgets.rs           # Styled primary/standard/compact buttons, cards, level bars, progress bars
-    ├── app/
-    │   ├── mod.rs               # App struct (grouped pub(super) fields), lifecycle diagram, draw_ui
-    │   ├── gpu.rs               # GpuProfile, host/VM/adapter detection, bundled font registration
-    │   ├── shell.rs             # Main window chrome: draw_shell, sidebar, footer, status bar, window bounds
-    │   ├── background.rs        # Background import, GPU/software upload, theme_tokens, accent sync, scrim
-    │   ├── events.rs            # Event loop & async render/LaTeX/background/update workers
-    │   ├── session.rs           # Office session lifecycle, dirty checks, save/cancel/close guards
-    │   ├── canvas.rs            # Canvas paint, placeholder boxes, hit-testing, vertical cursor nav
-    │   ├── keyboard.rs          # Shortcuts, canvas text input, IME, \command popup
-    │   ├── palette_ui.rs        # Palette sprite atlas upload & recent template insertion
-    │   ├── palette_ribbon.rs    # Three-row palette ribbon & horizontal drag/wheel navigation
-    │   ├── batch_ui.rs          # Batch DOCX tab UI & folder tree controls
-    │   ├── settings_ui.rs       # Settings tab, preferences persistence, appearance & opacity controls
-    │   ├── shortcuts_ui.rs      # Settings keyboard shortcuts card, capture, and filtering
-    │   ├── about_ui.rs          # About tab, manual update controls, error reports folder, and GitHub issue link
-    │   ├── dialogs.rs           # Custom matrix, shortcut conflict, and session confirmation modals
-    │   └── tests/               # mod, helpers, session_tests, canvas_input_tests, layout_theme_tests, batch_settings_tests, palette_tests, shortcut_tests, update_tests, clipboard_tests
-    └── {batch,commands,instance,palette,runtime,settings,shortcuts,software_painter,theme,update,version,wgpu_runner}.rs
+apps/cli/src/                       # CLI entry point and cli/{conversion,dispatch,paths,tests}
+crates/eqntide-editor/src/          # UI-independent editor, navigation, deletion, structures
+crates/eqntide-bridge/src/          # HTTP/session application adapter
+|-- lib.rs                         # Public bridge API and protocol re-exports
+|-- compute.rs                     # Wire/domain translation and bounded batch orchestration
+|-- compute/tests/                 # Adapter and host-output regressions
+|-- artifacts.rs                   # Atomic publication and caller-owned artifact lifetime
+|-- protocol.rs                    # HTTP JSON contracts
+|-- server/                        # Auth, HTTP, routes, resource containment, launcher
+|-- session/                       # Session state, synchronization, diagnostics, cleanup
++-- uri.rs                         # Desktop launch URI parsing
+crates/eqntide/src/                  # eqntide engine library
+|-- latex/                         # Parsing, extensions, scan contracts and UTF-16 spans
+|-- service/                       # Contracts and document/snippet/batch orchestration
+|-- config/                        # Stable paths and read-only preference projections
+|-- diagnostics/                   # Privacy-safe report bundles, correlation, and retention
+|-- docx/                          # Packages, discovery, options, pipelines, Flat OPC
+|-- omml/                          # Structural decode and encode
+|-- mtef/                          # Binary decode, encode, and template families
+|-- render/                        # Math layout, fonts, and encoded previews
+|-- catalog/{lookup,templates}.rs   # Static inventory separated from tree construction
+|-- mathml_to_latex/                # Tokens, structures, scripts, tables, styles, symbols
+|-- xml/                            # DOM, parsing and serialization
++-- {symbols,mathml,ole,error}.rs
+
+apps/desktop/src/                   # Native desktop application
+|-- main.rs                        # Minimal binary entry point
+|-- bootstrap.rs                   # Arguments, panic reporting, instance and window startup
+|-- events.rs                      # Crate-local payloads and repaint-aware sender
+|-- renderer.rs                    # Renderer selection and adapter probe
+|-- app/                           # Shared App state and subsystem methods
+|   |-- {shell,events,session,background,gpu,batch_state}.rs
+|   |-- canvas/                    # Painting, geometry, hit testing, navigation, focus
+|   |-- keyboard/                  # Canvas keys/text and command completion
+|   |-- {palette_ui,palette_ribbon,batch_ui,settings_ui,shortcuts_ui,about_ui,dialogs}.rs
+|   +-- tests/                     # Focused UI and session regressions
+|-- ui/                            # App-independent icons, modal, scroll, and widgets
+|-- batch/                         # Queue model, tree/output, conversion and worker stages
+|-- settings/                      # Persisted schema/validation and managed-background I/O
++-- {commands,instance,palette,runtime,shortcuts,software_painter,theme,update,version,wgpu_runner}.rs
 ```
 
-OMML decoding separates structural traversal in `src/omml/decode.rs` from text-run handling in its private `decode/runs.rs` submodule. The text-classification helpers remain publicly re-exported through `decode.rs` and `omml/mod.rs`. Focused regression suites live under the corresponding `tests.rs` and `tests/` modules; see [TESTING.md](TESTING.md) for their locations and test commands.
+The engine does not depend on any other workspace package. Editor and bridge
+depend on the engine; CLI depends on engine and bridge; desktop depends on all
+three libraries. Engine and editor builds contain no CLI parser or HTTP-server
+dependencies. Wire-level tests live in the bridge rather than importing it from
+engine tests.
 
-### Preserving `desktop/src/app/` Structure
+OMML decoding separates structural traversal in `crates/eqntide/src/omml/decode.rs` from text-run handling in its private `decode/runs.rs` submodule. The text-classification helpers remain publicly re-exported through `decode.rs` and `omml/mod.rs`. Focused regression suites live under the corresponding `tests.rs` and `tests/` modules; see [TESTING.md](TESTING.md) for their locations and test commands.
 
-- Keep shared window state in `struct App` inside `desktop/src/app/mod.rs` with `pub(super)` fields grouped and documented by subsystem (`Instance & Event Channel`, `Office Bridge & Session Queue`, `Editor & Document Snapshot`, `LaTeX Source & Command Buffer`, `Navigation, Palette & Icons`, `Canvas Render & Display`, `Batch DOCX Conversion`, `Persisted Settings, Appearance & Focus`).
-- Place each subsystem's `impl App` methods in its matching submodule under `desktop/src/app/`.
+### Preserving `apps/desktop/src/app/` Structure
+
+- Keep shared window state in `struct App` inside `apps/desktop/src/app/mod.rs` with narrowly shared fields grouped and documented by subsystem (`Instance & Event Channel`, `Office Bridge & Session Queue`, `Editor & Document Snapshot`, `LaTeX Source & Command Buffer`, `Navigation, Palette & Icons`, `Canvas Render & Display`, `Batch DOCX Conversion`, `Persisted Settings, Appearance & Focus`).
+- Place each subsystem's `impl App` methods in its matching submodule under `apps/desktop/src/app/`.
 
 ---
 
@@ -170,7 +161,7 @@ All functions and methods use `snake_case` and follow consistent semantic prefix
   2. 2D coordinates: `x`, `y`.
   3. RGBA color channels: `r`, `g`, `b`, `a` (prefer `alpha` or `alpha_norm` when standalone in blending math).
   4. Texture UV coordinates: `u`, `v`.
-- **Avoid helper shadowing in tests**: In `desktop/src/app/tests/*.rs`, initialize test fixtures explicitly via `let mut app = super::helpers::app();` so the local `app` does not shadow the helper function inside the same scope.
+- **Avoid helper shadowing in tests**: In `apps/desktop/src/app/tests/*.rs`, initialize test fixtures explicitly via `let mut app = crate::app::tests::helpers::app();` so the local `app` does not shadow the helper function inside the same scope.
 
 ---
 
@@ -179,7 +170,7 @@ All functions and methods use `snake_case` and follow consistent semantic prefix
 1. **English Only**: All `//!` module headers, `///` docstrings, and `//` inline comments must be written in concise, clear **English** *(preserve intentional Unicode math symbols, Greek characters, or multilingual strings only when they represent domain/test data)*.
 2. **Module Headers (`//!`)**:
    - Every non-test `.rs` file starts with a `//!` summary explaining its role.
-   - Major orchestration and pipeline modules (`src/lib.rs`, `crates/eqntide-editor/src/lib.rs`, `src/service/mod.rs`, `src/diagnostics/mod.rs`, `src/bridge/server/mod.rs`, `src/docx/flat_opc/mod.rs`, `src/mtef/decode/mod.rs`, `src/omml/encode/mod.rs`, `src/render/mod.rs`, `src/docx/pipeline.rs`, `desktop/src/app/mod.rs`) include an ASCII data-flow diagram (`+`, `-`, `|`, `-->` or `──▶`).
+   - Major orchestration and pipeline modules (`crates/eqntide/src/lib.rs`, `crates/eqntide-editor/src/lib.rs`, `crates/eqntide/src/service/mod.rs`, `crates/eqntide/src/diagnostics/mod.rs`, `crates/eqntide-bridge/src/server/mod.rs`, `crates/eqntide/src/docx/flat_opc/mod.rs`, `crates/eqntide/src/mtef/decode/mod.rs`, `crates/eqntide/src/omml/encode/mod.rs`, `crates/eqntide/src/render/mod.rs`, `crates/eqntide/src/docx/pipeline.rs`, `apps/desktop/src/app/mod.rs`) include an ASCII data-flow diagram (`+`, `-`, `|`, `-->` or `──▶`).
 3. **API & Field Docs (`///`)**:
    - Document all `pub`, `pub(crate)`, and `pub(super)` structs, enums, variants, constants, key fields, and core functions.
 4. **Clean Intra-Doc Links**:
@@ -192,7 +183,7 @@ All functions and methods use `snake_case` and follow consistent semantic prefix
 
 - **Atomic File Writes**: When writing `.docx` outputs, `settings.json`, managed background images, or error report bundles (`<bundle>.md` and `payloads/*`), stage into a `tempfile` inside the **same parent directory**, flush/`sync_all()` where required, and commit via `persist` or `persist_noclobber`. Never mutate destination or source files partially on failure or cancellation.
 - **Cooperative Cancellation**: Background batch and conversion jobs accept `Option<&AtomicBool>` / `&Arc<AtomicBool>` (`*_with_cancel`) and check the flag before and between expensive steps.
-- **UI Thread Communication**: Background threads in `desktop/` report back solely via [`EventSender<Event>`](../desktop/src/main.rs), which requests an `egui` repaint without sharing mutable UI locks.
+- **UI Thread Communication**: Background threads in `apps/desktop/` report back solely via [`EventSender<Event>`](../apps/desktop/src/events.rs), which requests an `egui` repaint without sharing mutable UI locks.
 - **Isolated Tests**: Filesystem tests must use `tempfile::tempdir()` and leave zero artifacts outside temporary directories.
 
 ---
@@ -207,3 +198,31 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --all-targets --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
+
+The `test-support` engine feature exposes hidden synthetic DOCX fixture builders
+for application/library development tests. It is enabled by dev-dependencies and
+is absent from default product builds; a separate test-helper crate is unnecessary.
+
+### Engine responsibility boundaries
+
+`latex/` owns parsing and bounded scanning, including its text analysis contracts. Parsing reads `catalog::lookup` data; catalog template construction calls parsing. Engine code and application callers use `eqntide::latex`, without service parsing facades. Semantic errors are shared through `error/`; service request/result types remain in `service/contracts.rs`.
+
+`service/` separates representation decoding, document conversion, snippet encoding, and ordered batch extraction. DOCX-to-OMML separates relationships, preparation, rewriting, diagnostics, and cleanup. Flat OPC separates package builders, base64, single-equation decoding, and streaming batch stages. MTEF templates dispatch to basic, fence, decoration, operator, and arrow families. Font initialization, metrics, drawing, and geometry stay behind one immutable font set; arrow assembly stays private to layout. XML keeps its DOM separate from parser and serializer state.
+
+### Desktop queue and asynchronous state
+
+Each `BatchEntry` owns its source item, selection state, last output metadata, and status text. The UI never resizes parallel row arrays. Duplicate source paths can acquire folder context without losing their independent selection flags. `App::batch_run` groups counters, captured target/overwrite/timestamp, stop token, and report path; persisted batch defaults remain in `Settings`. Worker request/event serialization stays in `batch/protocol.rs`, with separate subprocess client and stdio loop.
+
+Render, LaTeX, background-import, and update generations still guard asynchronous results. Session dirty/save/close checks remain in the session/UI layer; UI-kit modules accept UI tokens and inputs without depending on `App`. Canvas and keyboard child modules share methods only within the application.
+
+### Configuration and editor ownership
+
+`eqntide::config` is the only production owner of the platform application identity. It resolves configuration/local-data roots, settings and default report paths. Small read-only projections load target and report-directory fields independently of the desktop schema. Report overrides resolve per invocation with the existing override -> settings -> platform-default order; projections do not write or migrate JSON. Desktop retains appearance, background, shortcuts, complete persistence, and sanitization. Bridge session target/font values remain isolated from standalone preferences.
+
+The editor exposes immutable state views, edit/navigation/structure operations, and an observable `revision()`; revision mutation stays inside editor transactions and undo/redo. Node values and opaque-tag classification remain public for import validation and canvas structure inspection. Editing, deletion, navigation, and structure regressions have separate modules under `crates/eqntide-editor/src/tests/`.
+
+### Add-in source ownership
+
+WPS hosts use ordinary scripts loaded explicitly by their own entry page. State/budgets, authenticated bridge access, session handling, Ribbon logic, host extraction/insertion, and toggle batching are separate files; runtime registration checks load order. Keep all public Ribbon callbacks global through thin `main.js` wrappers. Auxiliary pages load only their own scripts. Communication chunk sizes, concurrency, caching, and serial host mutation/yielding remain host-specific.
+
+Shared Python builder helpers encode common CFB directory entries and project metadata. Word's document module and each host's VBA stream tree/references remain owned by the corresponding builder. VBA `.bas` topology is unchanged.

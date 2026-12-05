@@ -1,3 +1,4 @@
+const { loadEntry } = require('./entry_scripts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -5,7 +6,7 @@ const vm = require('node:vm');
 
 function controller() {
   const context = vm.createContext({ console, alert(message) { throw Error(message); } });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../addins/wps-docs/main.js'), 'utf8'), context);
+  loadEntry(context, path.join(__dirname, '../../addins/wps-docs'));
   context.wpsLog = () => {};
   context.ajaxPost = () => {};
   return context;

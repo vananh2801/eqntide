@@ -2,7 +2,7 @@
   "name": "eqntide-wps-regression-tests",
   "private": true,
   "scripts": {
-    "test": "node --check ../../addins/wps-slides/main.js && node test_wps_insertion.js && node test_caret_formatting.js && node test_wps_ribbon.js && node test_wps_slides.js"
+    "test": "node ../../scripts/checks/check_addin_scripts.js && node test_entry_scripts.js && node test_wps_insertion.js && node test_caret_formatting.js && node test_wps_ribbon.js && node test_wps_slides.js"
   },
   "devDependencies": {
     "@xmldom/xmldom": "0.9.12"

@@ -35,14 +35,11 @@ Never create a special release branch or toggle `prerelease` manually in `.githu
 
 ## 2. Synchronize Crate Versions (`X.Y.Z` Only)
 
-Before packaging or tagging, verify or bump the exact same clean `X.Y.Z` version (no `-beta` or `+meta` suffix) across all three workspace manifests:
+Before packaging or tagging, verify or bump the single clean `X.Y.Z` version in root `Cargo.toml` under `[workspace.package].version`. All five members inherit it with `version.workspace = true`; explicit member overrides are rejected even when they match.
 
-1. `Cargo.toml` (`[package].version`) — validated by `scripts/packaging/package_native.py` and used as the base version for archive/package/installer names.
-2. `desktop/Cargo.toml` (`[package].version`) — compiled into `eqntide-desktop` as `CARGO_PKG_VERSION`, shown in **About**, and compared by `desktop/src/update.rs`.
-3. `crates/eqntide-editor/Cargo.toml` (`[package].version`) — kept aligned with the workspace.
+`scripts/packaging/workspace_version.py` enumerates all members using locked, offline `cargo metadata --no-deps`, validates their raw inheritance declarations and resolved versions, and supplies packaging/release checks. Cargo must be available before validation; this query does not build or update the lockfile. The CLI and desktop compile the inherited version into `CARGO_PKG_VERSION`.
 
-Rules:
-- Never put `-beta.1` into any `Cargo.toml`: `scripts/packaging/package_native.py` (`validate_versions`) rejects mismatched manifests or non-`X.Y.Z` versions, `rpmbuild` rejects `-` in `Version:`, `.deb` sorts hyphenated pre-releases higher than `X.Y.Z`, and `desktop/src/update.rs` (`parse_stable_semver`) parses `CARGO_PKG_VERSION` as three numeric components.
+- Never put `-beta.1` into any `Cargo.toml`: `scripts/packaging/package_native.py` (`validate_versions`) rejects mismatched manifests or non-`X.Y.Z` versions, `rpmbuild` rejects `-` in `Version:`, `.deb` sorts hyphenated pre-releases higher than `X.Y.Z`, and `apps/desktop/src/update.rs` (`parse_stable_semver`) parses `CARGO_PKG_VERSION` as three numeric components.
 - For a beta tag like `vX.Y.Z-beta.1`, keep Cargo versions at clean `X.Y.Z` and put `-beta.1` only on the Git tag. The packager resolves the release label from `EQNTIDE_BUILD_TAG`, then `GITHUB_REF_NAME`, then an exact tag on `HEAD`. A matching prerelease tag produces `X.Y.Z-beta.1` filenames/directories, DEB version `X.Y.Z~beta.1`, and RPM `Version: X.Y.Z`, `Release: 0.beta.1`. A mismatched tag falls back to the clean crate version, so check the resolved label explicitly.
 - Update `Cargo.lock` if workspace versions changed (`cargo check --workspace` updates lockfile workspace entries cleanly).
 - Keep version examples in `README.md` aligned when bumping. Use the version/channel already authorized by the user; ask only if the intended new version or channel cannot be inferred from the request and existing changes.
@@ -75,8 +72,7 @@ python3 scripts/packaging/check_release.py
 python3 scripts/assets/render_icons.py --check
 python3 -m py_compile scripts/packaging/package_native.py scripts/packaging/check_release.py scripts/install/configure_wps.py scripts/install/install-session-addins.py addins/word/build_dotm.py addins/powerpoint/build_ppam.py
 python3 -m unittest discover -s tests/python -p "test_*.py"
-node --check addins/wps-docs/main.js
-node --check addins/wps-slides/main.js
+node scripts/checks/check_addin_scripts.js
 npm ci --prefix tests/wps
 npm test --prefix tests/wps
 ```
@@ -87,7 +83,7 @@ Do not skip WPS regression tests because `node_modules` is absent; install the l
 
 ## 5. Local Distribution Packaging
 
-Always build the full `--workspace` (root `Cargo.toml` sets `default-members = ["."]` so omitting `--workspace` skips `eqntide-desktop`):
+Always build the full `--workspace` (root `Cargo.toml` sets `default-members = ["apps/cli"]` so omitting `--workspace` skips `eqntide-desktop`):
 
 ### Linux (`dist/linux/<version>/`)
 
@@ -109,7 +105,7 @@ $version = python scripts/packaging/package_native.py --print-version
 makensis "/DPACKAGE_DIR=$((Resolve-Path "dist/windows/$version").Path)" scripts/packaging/installer.nsi
 ```
 
-Verify Windows Setup output keeps the `-setup.exe` suffix (`eqntide-<version>-windows-x64-setup.exe`), which `desktop/src/update.rs` selects for Windows browser download handoff.
+Verify Windows Setup output keeps the `-setup.exe` suffix (`eqntide-<version>-windows-x64-setup.exe`), which `apps/desktop/src/update.rs` selects for Windows browser download handoff.
 
 For prerelease previews before creating a tag, set `EQNTIDE_BUILD_TAG` to the intended matching tag for both packaging and `--print-version` (shell environment on Linux, `$env:EQNTIDE_BUILD_TAG` in PowerShell). Remove the override when switching back to stable packaging. Check that neither this variable nor `GITHUB_REF_NAME` selects an unintended label. Windows packaging emits `windows-stage/` and `installer-config.nsh`; NSIS then creates the Setup executable.
 
@@ -127,5 +123,5 @@ Before creating or pushing a release tag:
 1. Confirm `git status --short` is clean (all version bumps and doc updates committed).
 2. Confirm `python3 scripts/packaging/package_native.py --print-version` returns the expected `X.Y.Z` (or `X.Y.Z-<suffix>` when checking out a matching tag).
 3. Ensure the exact tag and its resulting stable/prerelease mode are authorized. An earlier explicit request to publish that tag is sufficient; local packaging alone does not authorize tagging or pushing. If authorization is missing, finish the reviewable release preparation before asking.
-4. Check that the tag's `X.Y.Z` matches all three manifests. Pushing `v*` triggers `release.yml`, which calls the reusable `ci.yml` (Rust, documentation, Python, WPS, dependency policy, then `build-native.yml`) before publishing. Manual dispatch runs the same checks but publishes only when the ref is a tag. `scripts/packaging/check_release.py` rejects malformed/mismatched tags and conflicting packaging labels; `--artifacts dist` also requires all four nonempty release assets before publication. The local pre-flight gate remains required before pushing.
+4. Check that the tag's `X.Y.Z` matches all five manifests. Pushing `v*` triggers `release.yml`, which calls the reusable `ci.yml` (Rust, documentation, Python, WPS, dependency policy, then `build-native.yml`) before publishing. Manual dispatch runs the same checks but publishes only when the ref is a tag. `scripts/packaging/check_release.py` rejects malformed/mismatched tags and conflicting packaging labels; `--artifacts dist` also requires all four nonempty release assets before publication. The local pre-flight gate remains required before pushing.
 5. After an authorized publish, verify the workflow completed, the expected Linux archives/DEB/RPM and Windows `-setup.exe` are attached, and GitHub reports the intended release mode. Report the tag, release URL, checks, and any untested hosts; do not report a successful release while the workflow is pending or failed.
