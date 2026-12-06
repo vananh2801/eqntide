@@ -1,5 +1,23 @@
 // wps-docs: batch responsibilities.
 
+function strictBatchResults(expectedIds, results) {
+  var expected = Object.create(null);
+  var mapped = Object.create(null);
+  expectedIds.forEach(function (identifier) {
+    if (typeof identifier !== "string" || expected[identifier]) throw new Error("Duplicate or invalid requested batch ID.");
+    expected[identifier] = true;
+  });
+  if (!Array.isArray(results) || results.length !== expectedIds.length) throw new Error("Missing batch result IDs.");
+  results.forEach(function (result) {
+    if (!result || typeof result.id !== "string" || !expected[result.id] || mapped[result.id]) {
+      throw new Error("Duplicate, unexpected or invalid batch result ID.");
+    }
+    mapped[result.id] = result;
+  });
+  return mapped;
+}
+
+
 function batchNow() {
   return typeof performance !== "undefined" && typeof performance.now === "function"
     ? performance.now() : Date.now();
@@ -92,8 +110,11 @@ function hashToggleSource(text) {
 }
 
 function toggleDocumentIsCurrent(doc) {
+  doc = sourceDocument(doc);
   var active = wps.Application.ActiveDocument;
-  return !!active && (active === doc || (doc.FullName && active.FullName === doc.FullName));
+  if (!active) return false;
+  if (g_currentAction && g_currentAction.owner) return actionOwnerMatches(g_currentAction.owner, doc) && actionOwnerIsCurrent(g_currentAction);
+  return actionOwnerMatches(captureActionOwner(doc), active);
 }
 
 
@@ -135,15 +156,29 @@ function createToggleProgress(total) {
 
 function runToggleBatch(total, runBatch) {
   if (g_latexBatchActive) return;
+  var context = g_currentAction && g_currentAction.operation === "toggle_tex" ? g_currentAction : beginOfficeAction("toggle_tex");
+  if (!context || !actionIsCurrent(context)) return;
   g_latexBatchActive = true;
+  g_currentBatchAction = context;
+  context.hold = true;
   g_toggleDocumentChanged = false;
   var progress = createToggleProgress(total);
+  var finished = false;
   function finish() {
+    if (finished) return;
+    finished = true;
     progress.clear();
-    g_latexBatchActive = false;
+    if (g_currentBatchAction === context) {
+      g_latexBatchActive = false;
+      g_currentBatchAction = null;
+    }
+    context.hold = false;
+    context.cancelBatch = null;
+    finishOfficeAction(context, "completed", false);
   }
+  context.cancelBatch = finish;
   try {
-    runBatch(progress.update, finish);
+    runBatch(progress.update, finish, context);
   } catch (err) {
     finish();
     throw err;

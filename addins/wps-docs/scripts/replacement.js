@@ -89,13 +89,16 @@ function findToggleEquationAt(doc, target, start, collectionName) {
   for (var i = 0; i < owners.length; i++) {
     try {
       var candidate = findToggleObjectAt(owners[i][collectionName], start);
-      if (candidate) return candidate;
+      if (candidate && (i < 2 || !target || (candidate.Range && sameSourceStory(target, candidate.Range)))) {
+        return candidate;
+      }
     } catch (_) {}
   }
   return null;
 }
 
-function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml) {
+function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml, source) {
+  doc = documentForSourceStory(doc, source);
   var target = doc.Range(start, end);
   var equation = precheckedIsOmml === false ? null : findToggleEquationAt(doc, target, start, "OMaths");
   if (equation) {
@@ -106,14 +109,7 @@ function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml) {
     var xml = ommlPackageToPlainText(paragraph.WordOpenXML, ordinal, latex);
     // Replacing the enclosing paragraph exits WPS's equation editing context.
     // All other runs, equations, bookmarks and paragraph formatting stay in XML.
-    var pEnd = paragraph.End;
-    while (pEnd > paragraph.Start) {
-      try {
-        if (doc.Range(pEnd - 1, pEnd).Text !== "\u0007") break;
-        pEnd--;
-      } catch (_) { break; }
-    }
-    doc.Range(paragraph.Start, pEnd).InsertXML(xml);
+    replaceOmmlParagraphXml(doc, paragraph, xml);
   } else {
     if (precheckedIsOmml === true) {
       throw new Error("Cannot locate the native OMML container; document was not changed");
@@ -138,23 +134,40 @@ function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml) {
         }
       }
     } catch (_) {}
-    target.Text = latex;
+    withWriterMutation(doc, target, function () {
+      target.Text = latex;
+      return doc.Range(start, start + latex.length).Text === latex;
+    });
   }
-  var inserted = doc.Range(start, start + latex.length);
-  if (inserted.Font) {
-    inserted.Font.Position = 0;
-    inserted.Font.Subscript = false;
-    inserted.Font.Superscript = false;
-  }
+  try {
+    var inserted = doc.Range(start, start + latex.length);
+    if (inserted.Font) {
+      inserted.Font.Position = 0;
+      inserted.Font.Subscript = false;
+      inserted.Font.Superscript = false;
+    }
+  } catch (formatError) { wpsLog("Optional LaTeX formatting failed: " + formatError); }
   return start + latex.length;
 }
 
 /**
  * Batch convert multiple equations in a highlighted range to LaTeX $...$ strings in-place.
  */
-function readToggleEquationXml(doc, item) {
+function readToggleEquationXml(doc, item, refreshAnchor) {
+  doc = documentForSourceStory(doc, item.sourceRange || (item.sourceObject && item.sourceObject.Range));
   // The marker-sized replacement range can omit the OLE embedding.
   var sourceEnd = typeof item.sourceEnd === "number" ? item.sourceEnd : item.end;
+  if (refreshAnchor) {
+    item.validationRange = duplicateSourceRange(doc.Range(item.start, sourceEnd));
+  }
+  var anchorValid = false;
+  try {
+    if (!item.validationRange) item.validationRange = duplicateSourceRange(item.sourceRange || doc.Range(item.start, sourceEnd));
+    anchorValid = !!item.validationRange && item.validationRange.Start === item.start && item.validationRange.End === sourceEnd;
+  } catch (_) {}
+  if (!anchorValid) {
+    throw new Error("Source conflict: the original equation anchor changed at " + item.start + ".");
+  }
   var source;
   var xml;
   try {
@@ -231,6 +244,42 @@ function trimTrailingTableMarkers(doc, paraStart, paraEnd) {
     } catch (_) { break; }
   }
   return pEnd;
+}
+
+function replaceOmmlParagraphXml(doc, paragraph, rewrittenXml) {
+  var pEnd = trimTrailingTableMarkers(doc, paragraph.Start, paragraph.End);
+  var origDocEnd = getDocEnd(doc);
+  var hadTrailingCr = false;
+  if (pEnd > paragraph.Start) {
+    try {
+      hadTrailingCr = doc.Range(pEnd - 1, pEnd).Text === "\r";
+    } catch (_) {}
+  }
+  var excludeFinalBreak = hadTrailingCr && paragraph.Start > 0 && pEnd === origDocEnd && pEnd > paragraph.Start + 1;
+  var targetEnd = excludeFinalBreak ? pEnd - 1 : pEnd;
+  var paragraphTarget = doc.Range(paragraph.Start, targetEnd);
+  withWriterMutation(doc, paragraphTarget, function (transaction) {
+    paragraphTarget.InsertXML(rewrittenXml);
+    var curEnd = getDocEnd(doc);
+    var newTargetEnd = targetEnd + (curEnd - origDocEnd);
+    if (excludeFinalBreak) {
+      if (newTargetEnd > paragraph.Start && newTargetEnd <= curEnd) {
+        try {
+          if (doc.Range(newTargetEnd - 1, newTargetEnd).Text === "\r") {
+            doc.Range(newTargetEnd - 1, newTargetEnd).Delete();
+          }
+        } catch (_) {}
+      }
+    } else if (hadTrailingCr && pEnd < origDocEnd && newTargetEnd > paragraph.Start && newTargetEnd <= curEnd) {
+      try {
+        var tailChar = doc.Range(newTargetEnd - 1, newTargetEnd).Text;
+        if (tailChar !== "\r" && tailChar !== "\n") {
+          doc.Range(newTargetEnd, newTargetEnd).Text = "\r";
+        }
+      } catch (_) {}
+    }
+    return !transaction.sourceIntact();
+  });
 }
 
 

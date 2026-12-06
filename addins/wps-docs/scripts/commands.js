@@ -1,58 +1,132 @@
 // wps-docs: commands responsibilities.
 
-function InsertEquation() {
-  wpsLog("InsertEquation clicked");
-  var actionId = newActionId();
+function isEquationFlatOpcXml(xml) {
+  if (!xml || typeof xml !== "string") return false;
+  if (typeof hasBatchEquationInXml === "function" && hasBatchEquationInXml(xml)) return true;
+  return /<(?:[A-Za-z_][\w.-]*:)?oMath(?:\s|\/|>)/i.test(xml) ||
+    /Equation\.|MathType|EqnTide equation/i.test(xml);
+}
+
+function isWriterEquationRange(range, doc) {
+  if (!range) return false;
   try {
-    cancelPendingSession();
-    g_editRangeStart = null;
-    g_editRangeEnd = null;
-    g_editTargetRange = null;
-    var continuation = beginContinuationSession(wps.Application.Selection.Range, false, actionId, "insert");
-    var docFontSize = getDocumentFontSize();
+    if (range.OMaths && range.OMaths.Count > 0) return true;
+  } catch (_) {}
+  try {
+    if (range.InlineShapes && range.InlineShapes.Count > 0) {
+      var shape = range.InlineShapes.Item(1);
+      var cls = typeof quickClassifyShape === "function" ? quickClassifyShape(shape) : 0;
+      if (cls === 1) return true;
+      if (cls < 0) return false;
+      var shapeXml = "";
+      try { shapeXml = range.WordOpenXML || ""; } catch (_) {}
+      return isEquationFlatOpcXml(shapeXml);
+    }
+  } catch (_) {}
+  try {
+    if (doc && typeof findMathTypeFieldTargetsInRange === "function") {
+      if (findMathTypeFieldTargetsInRange(range, doc).length > 0) return true;
+    }
+  } catch (_) {}
+  try {
+    if (range.WordOpenXML && isEquationFlatOpcXml(range.WordOpenXML)) return true;
+  } catch (_) {}
+  return false;
+}
+
+function resolveWriterEditTarget(selection, doc) {
+  if (!selection) return { target: null, multiple: false };
+  doc = documentForSourceStory(doc, selection.Range || selection);
+  var selStart = typeof selection.Start === "number"
+    ? selection.Start
+    : (selection.Range && typeof selection.Range.Start === "number" ? selection.Range.Start : null);
+  var selEnd = typeof selection.End === "number"
+    ? selection.End
+    : (selection.Range && typeof selection.Range.End === "number" ? selection.Range.End : null);
+  var isRange = (selStart !== null && selEnd !== null && selStart !== selEnd);
+
+  if (isRange) {
+    if (typeof findAllEquationTargetsInRange === "function") {
+      var targets = [];
+      try { targets = findAllEquationTargetsInRange(selection.Range || selection, doc) || []; } catch (_) {}
+      if (targets.length > 1) return { target: null, multiple: true };
+      if (targets.length === 1) return { target: targets[0].sourceRange, multiple: false };
+    }
+    try {
+      var omCount = (selection.OMaths && selection.OMaths.Count) ? Number(selection.OMaths.Count) : 0;
+      if (!omCount && selection.Range && selection.Range.OMaths) omCount = Number(selection.Range.OMaths.Count);
+      if (omCount > 1) return { target: null, multiple: true };
+    } catch (_) {}
+    var singleTarget = findEquationTarget(selection, doc, false);
+    if (singleTarget && isWriterEquationRange(singleTarget, doc)) {
+      return { target: singleTarget, multiple: false };
+    }
+    return { target: null, multiple: false };
+  }
+
+  var directTarget = findEquationTarget(selection, doc, false);
+  if (directTarget && isWriterEquationRange(directTarget, doc)) {
+    return { target: directTarget, multiple: false };
+  }
+  return { target: null, multiple: false };
+}
+
+function captureWriterActionTarget(action, operation) {
+  var selection = wps.Application.Selection;
+  action.clickRange = duplicateSourceRange(selection.Range || selection);
+  if (typeof action.clickRange.Text !== "string") {
+    var clickDoc = documentForSourceStory(action.document, action.clickRange);
+    action.clickRange = clickDoc.Range(action.clickRange.Start, action.clickRange.End);
+  }
+  if (operation === "toggle_tex" && selection.Start === selection.End) {
+    action.clickEquationTarget = findEquationTarget(selection, action.document, false);
+    if (action.clickEquationTarget) action.clickEquationSource = captureWriterSource(action.clickEquationTarget, action.document);
+  }
+  action.clickTarget = null;
+  action.clickMultipleEquations = false;
+  var target = action.clickRange;
+  if (operation === "edit") {
+    var resolved = resolveWriterEditTarget(selection, action.document);
+    action.clickMultipleEquations = Boolean(resolved.multiple);
+    target = resolved.target;
+  }
+  if (operation === "edit") {
+    action.clickFont = continuationFontForRange(target || action.clickRange, true);
+  } else {
+    action.clickFont = captureContinuationFont(selection.Font || action.clickRange.Font);
+  }
+  if (target) {
+    target = duplicateSourceRange(target);
+    if (operation === "edit") {
+      var doc = documentForSourceStory(action.document, target);
+      var end = trimTrailingBreaks(doc, target.Start, target.End);
+      while (end < getDocEnd(doc) && doc.Range(end, end + 1).Text === "\u200c") end++;
+      target = doc.Range(target.Start, end);
+    }
+    action.clickTarget = target;
+    action.sourceSnapshot = captureWriterSource(target, action.document);
+  } else if (operation === "edit") {
+    action.sourceSnapshot = captureWriterSource(action.clickRange, action.document);
+  }
+}
+
+
+function InsertEquation(captured) {
+  wpsLog("InsertEquation clicked");
+  var actionId = captured ? captured.actionId : newActionId();
+  var continuation = captured || null;
+  try {
+    if (!captured && officeActionIsBusy()) { alert("An equation conversion is already running. Wait for it to finish."); return; }
+    continuation = beginContinuationSession((captured && captured.clickRange) || wps.Application.Selection.Range, false, actionId, "insert", captured);
+    if (!continuation) return;
+    var docFontSize = isValidFontSizePt(continuation.font.Size) ? continuation.font.Size : getDocumentFontSize(continuation.range);
     ensureBridgeRunning(function () {
       if (!continuationSessionIsCurrent(continuation)) return;
-      ajaxPost(
-        BRIDGE_URL + "/session/open",
-        JSON.stringify({
-          action_id: actionId,
-          source_app: SOURCE_APP,
-          operation: "insert",
-          data: "",
-          format: "auto",
-          target_mode: "mathtype",
-          font_pt: docFontSize
-        }),
-        function (status, responseText) {
-          if (!continuationSessionIsCurrent(continuation)) return;
-          if (status !== 200) {
-            g_continuationSession = null;
-            console.error("Bridge error (" + status + "): " + responseText);
-            reportClientError({
-              action_id: actionId,
-              operation: "insert",
-              stage: "session_open",
-              message: "HTTP " + status + ": " + responseText
-            });
-            return;
-          }
-
-          var res = JSON.parse(responseText);
-          var sessionId = res.session_id;
-          g_currentSessionId = sessionId;
-          continuation.sessionId = sessionId;
-
-          // Bring desktop window to front
-          LaunchDesktopEditor(sessionId);
-
-          // Long-poll wait for user confirmation
-          WaitSession(sessionId, function (waitData) {
-            HandleSessionResult(waitData, continuation);
-          });
-        }
-      );
-    });
+      requestEditingSession({ data: "", format: "auto", font_pt: docFontSize }, continuation,
+        function (waitData) { HandleSessionResult(waitData, continuation); });
+    }, continuation);
   } catch (err) {
+    finishOfficeAction(continuation, "failed", true);
     var errMsg = (err && err.message) ? err.message : String(err);
     wpsLog("InsertEquation error: " + errMsg);
     reportClientError({
@@ -70,6 +144,7 @@ function InsertEquation() {
  */
 function findEquationTarget(selection, doc, allowAdjacent) {
   if (!selection) return null;
+  doc = documentForSourceStory(doc, selection.Range || selection);
   var targetRange = null;
 
   // 1. Check selection.OMaths
@@ -149,7 +224,7 @@ function findEquationTarget(selection, doc, allowAdjacent) {
           targetRange = prevChar.InlineShapes.Item(1).Range;
         } else if (prevChar.OMaths && prevChar.OMaths.Count > 0) {
           targetRange = prevChar.OMaths.Item(1).Range;
-        } else if (prevChar.Text === "‌" && start > 1) {
+        } else if (prevChar.Text === "\u200c" && start > 1) {
           var beforeZwnj = doc.Range(start - 2, start - 1);
           if (beforeZwnj.InlineShapes && beforeZwnj.InlineShapes.Count > 0) {
             targetRange = beforeZwnj.InlineShapes.Item(1).Range;
@@ -174,191 +249,126 @@ function findEquationTarget(selection, doc, allowAdjacent) {
 
 /**
  * 2. Edit Equation:
- * Extracts selected equation from WPS Selection and opens it in editor.
- * If no equation is selected, alerts the user directly without redirecting or freezing WPS.
+ * Extracts a single selected OMML or MathType equation from WPS Selection and opens it in editor.
+ * Warns on multi-equation selection and declines raw text/non-equation targets.
  */
-function EditEquation() {
-  var actionId = newActionId();
+function EditEquation(captured) {
+  var actionId = captured ? captured.actionId : newActionId();
+  var action = captured || null;
   try {
     wpsLog("EditEquation clicked");
     var app = wps.Application;
-    var selection = app ? app.Selection : null;
+    var selection = captured && captured.clickRange ? captured.clickRange : (app ? app.Selection : null);
     if (!selection) {
       wpsLog("EditEquation: selection is null");
-      alert("No equation selected!");
+      finishOfficeAction(action, "failed", false);
+      alert("Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX.");
       return;
     }
 
-    var selData = "";
-    var doc = app.ActiveDocument;
-    var targetRange = findEquationTarget(selection, doc);
-    var isEquationFound = (targetRange !== null);
+    if (!captured && officeActionIsBusy()) { alert("An equation conversion is already running. Wait for it to finish."); return; }
+    action = beginContinuationSession((captured && captured.clickRange) || selection.Range || selection, true, actionId, "edit", captured);
+    if (!action) return;
 
-    // Focus selection on the target equation range if found
-    if (targetRange && typeof targetRange.Select === "function") {
-      try {
-        targetRange.Select();
-      } catch (_) {}
+    var selData = "";
+    var doc = action.document || app.ActiveDocument;
+    var resolved = captured
+      ? { target: captured.clickTarget || null, multiple: Boolean(captured.clickMultipleEquations) }
+      : resolveWriterEditTarget(selection, doc);
+    if (resolved.multiple) {
+      wpsLog("EditEquation: multiple equations selected");
+      finishOfficeAction(action, "failed", false);
+      alert("Multiple equations are selected. Select a single MathType or Office equation to edit.");
+      return;
+    }
+    var targetRange = resolved.target;
+    if (!targetRange) {
+      wpsLog("EditEquation: no OMML or MathType equation selected");
+      finishOfficeAction(action, "failed", false);
+      alert("Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX.");
+      return;
     }
 
     // Extract WordOpenXML representation
-    if (targetRange) {
-      try {
-        if (targetRange.WordOpenXML) {
-          var xml1 = targetRange.WordOpenXML;
-          if (hasEquationInXml(xml1) || isEquationFound) {
-            selData = xml1;
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (!selData) {
-      try {
-        if (selection.WordOpenXML) {
-          var xml2 = selection.WordOpenXML;
-          if (hasEquationInXml(xml2) || isEquationFound) {
-            selData = xml2;
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (!selData) {
-      try {
-        if (selection.Range && selection.Range.WordOpenXML) {
-          var xml3 = selection.Range.WordOpenXML;
-          if (hasEquationInXml(xml3) || isEquationFound) {
-            selData = xml3;
-          }
-        }
-      } catch (_) {}
-    }
-
-    function openEditSession(equationData) {
-      try {
-        g_editTargetRange = targetRange;
-        if (targetRange && typeof targetRange.Start === "number" && typeof targetRange.End === "number") {
-          var tStart = targetRange.Start;
-          var tEnd = trimTrailingBreaks(app.ActiveDocument, tStart, targetRange.End);
-          // Check if immediate next character is U+200C (reset anchor), include in deletion (loop for all adjacent)
-          try {
-            var activeDoc = app.ActiveDocument;
-            var docEnd = getDocEnd(activeDoc);
-            while (activeDoc && tEnd < docEnd) {
-              var nextChar = activeDoc.Range(tEnd, tEnd + 1);
-              if (nextChar && nextChar.Text === "‌") {
-                tEnd = tEnd + 1;
-                wpsLog("EditEquation: included adjacent U+200C in editRange");
-              } else {
-                break;
-              }
-            }
-          } catch (_) {}
-          g_editRangeStart = tStart;
-          g_editRangeEnd = tEnd;
-          wpsLog("EditEquation: pinned editRange [" + g_editRangeStart + ".." + g_editRangeEnd + "]");
-        } else {
-          g_editRangeStart = null;
-          g_editRangeEnd = null;
-        }
-        var docFontSize = getDocumentFontSize(targetRange);
-        wpsLog("EditEquation: Found equation, payload len=" + equationData.length + ", font_pt=" + docFontSize + ", sending /session/open...");
-        cancelPendingSession();
-        var continuation = beginContinuationSession(targetRange, true, actionId, "edit");
-
-        ensureBridgeRunning(function () {
-          if (!continuationSessionIsCurrent(continuation)) return;
-          ajaxPost(
-            BRIDGE_URL + "/session/open",
-            JSON.stringify({
-              action_id: actionId,
-              source_app: SOURCE_APP,
-              operation: "edit",
-              data: equationData,
-              format: "auto",
-              target_mode: "mathtype",
-              font_pt: docFontSize
-            }),
-            function (status, responseText) {
-              if (!continuationSessionIsCurrent(continuation)) return;
-              wpsLog("EditEquation: /session/open response (" + status + "): " + responseText);
-              if (status !== 200) {
-                console.error("Bridge error (" + status + "): " + responseText);
-                g_continuationSession = null;
-                reportClientError({
-                  action_id: actionId,
-                  operation: "edit",
-                  stage: "session_open",
-                  message: "HTTP " + status + ": " + responseText,
-                  context_preview: equationData
-                });
-                alert("Failed to connect to EqnTide (" + status + ")");
-                return;
-              }
-
-              var res = JSON.parse(responseText);
-              var sessionId = res.session_id;
-              g_currentSessionId = sessionId;
-              continuation.sessionId = sessionId;
-
-              LaunchDesktopEditor(sessionId);
-
-              WaitSession(sessionId, function (waitData) {
-                HandleSessionResult(waitData, continuation);
-              });
-            }
-          );
-        });
-      } catch (openErr) {
-        var openMsg = (openErr && openErr.message) ? openErr.message : String(openErr);
-        wpsLog("EditEquation error: " + openMsg);
-        reportClientError({
-          action_id: actionId,
-          operation: "edit",
-          stage: "edit_prepare",
-          message: openMsg
-        });
-        alert("Failed to edit equation: " + openMsg);
+    try {
+      if (targetRange.WordOpenXML && isEquationFlatOpcXml(targetRange.WordOpenXML)) {
+        selData = targetRange.WordOpenXML;
       }
+    } catch (_) {}
+
+    if (!selData) {
+      try {
+        if (selection.WordOpenXML && isEquationFlatOpcXml(selection.WordOpenXML)) {
+          selData = selection.WordOpenXML;
+        }
+      } catch (_) {}
     }
 
-    if (selData && selData.trim().length > 0) {
-      openEditSession(selData);
+    if (!selData) {
+      try {
+        if (selection.Range && selection.Range.WordOpenXML && isEquationFlatOpcXml(selection.Range.WordOpenXML)) {
+          selData = selection.Range.WordOpenXML;
+        }
+      } catch (_) {}
+    }
+
+    if (!selData || selData.trim().length === 0) {
+      wpsLog("EditEquation: target range did not yield equation XML");
+      finishOfficeAction(action, "failed", false);
+      alert("Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX.");
       return;
     }
 
-    // Fallback: check raw text via bridge /analyze/latex if it looks like LaTeX
-    var rawText = "";
-    try { rawText = (selection.Text || "").trim(); } catch (_) {}
-    if (!rawText) {
-      wpsLog("EditEquation: No equation found in selection or adjacent text");
-      alert("No equation selected!");
-      return;
-    }
+    try {
+      if (typeof targetRange.Start === "number" && typeof targetRange.End === "number") {
+        var tStart = targetRange.Start;
+        var editDoc = documentForSourceStory(doc, targetRange);
+        var tEnd = trimTrailingBreaks(editDoc, tStart, targetRange.End);
+        // Check if immediate next character is U+200C (reset anchor), include in deletion (loop for all adjacent)
+        try {
+          var docEnd = getDocEnd(editDoc);
+          while (editDoc && tEnd < docEnd) {
+            var nextChar = editDoc.Range(tEnd, tEnd + 1);
+            if (nextChar && nextChar.Text === "\u200c") {
+              tEnd = tEnd + 1;
+              wpsLog("EditEquation: included adjacent U+200C in editRange");
+            } else {
+              break;
+            }
+          }
+        } catch (_) {}
+        targetRange = editDoc.Range(tStart, tEnd);
+      }
+      var docFontSize = getDocumentFontSize(targetRange || action.range);
+      wpsLog("EditEquation: Found equation, payload len=" + selData.length + ", font_pt=" + docFontSize + ", sending /session/open...");
+      var continuation = beginContinuationSession(targetRange || action.range, true, actionId, "edit", action);
+      if (!continuation) return;
+      if (!captured || (!captured.clickTarget && targetRange)) {
+        continuation.sourceSnapshot = captureWriterSource(continuation.range, continuation.document);
+      } else if (!continuation.sourceSnapshot) {
+        continuation.sourceSnapshot = captureWriterSource(continuation.range, continuation.document);
+      }
+      validateWriterSource(continuation.sourceSnapshot, continuation.document);
 
-    ensureBridgeRunning(function () {
-      analyzeLatexRemote(rawText, { mode: "bare_check" }, function (err, analysis) {
-        if (err) {
-          reportClientError({
-            action_id: actionId,
-            operation: "edit",
-            stage: "analyze_latex",
-            message: err,
-            context_preview: rawText
-          });
-          alert("Failed to check selected text: " + err);
-          return;
-        }
-        if (!analysis.is_bare_latex) {
-          wpsLog("EditEquation: No equation found in selection or adjacent text");
-          alert("No equation selected!");
-          return;
-        }
-        openEditSession(rawText);
+      ensureBridgeRunning(function () {
+        if (!continuationSessionIsCurrent(continuation)) return;
+        requestEditingSession({ data: selData, format: "auto", font_pt: docFontSize }, continuation,
+          function (waitData) { HandleSessionResult(waitData, continuation); });
+      }, continuation);
+    } catch (openErr) {
+      finishOfficeAction(action, "failed", true);
+      var openMsg = (openErr && openErr.message) ? openErr.message : String(openErr);
+      wpsLog("EditEquation error: " + openMsg);
+      reportClientError({
+        action_id: actionId,
+        operation: "edit",
+        stage: "edit_prepare",
+        message: openMsg
       });
-    });
+      alert("Failed to edit equation: " + openMsg);
+    }
   } catch (err) {
+    finishOfficeAction(action, "failed", true);
     console.error("Error reading equation from selection:", err);
     reportClientError({
       action_id: actionId,
@@ -366,9 +376,9 @@ function EditEquation() {
       stage: "edit_prepare",
       message: (err && err.message) ? err.message : String(err)
     });
-    alert("No equation selected!");
+    alert("Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX.");
   }
 }
 
 
-EqnTideModules.register("commands", "document");
+EqnTideModules.register("commands", "mutation");

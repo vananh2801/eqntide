@@ -61,115 +61,16 @@ function scheduleEquationTab(selection) {
   } catch (_) {}
 }
 
-function onWindowSelectionChange(Sel) {
+function onWindowSelectionChange(selection) {
   if (g_latexBatchMutating) return;
-  scheduleEquationTab(Sel);
-  try {
-    if (!Sel) {
-      Sel = (wps.Application && wps.Application.Selection) ? wps.Application.Selection : null;
-    }
-    if (!Sel) return;
-
-    var isCollapsed = false;
-    try {
-      if (typeof Sel.Type === "number") {
-        isCollapsed = (Sel.Type === 1); // wdSelectionIP
-      } else {
-        isCollapsed = (Sel.Start === Sel.End);
-      }
-    } catch (_) {
-      isCollapsed = (Sel.Start === Sel.End);
-    }
-
-    if (isCollapsed && Sel.Font) {
-      if (typeof Sel.Font.Position === "number" && Sel.Font.Position !== 0) {
-        Sel.Font.Position = 0;
-        Sel.Font.Subscript = false;
-        Sel.Font.Superscript = false;
-      }
-
-      // Fix a plain-text character immediately before the cursor that leaked a
-      // negative baseline from an adjacent equation run (e.g. after typing,
-      // clicking, or moving with arrow keys). Skip actual equations/shapes.
-      try {
-        var activeDoc = wps.Application ? wps.Application.ActiveDocument : null;
-        var curPos = (typeof Sel.Start === "number") ? Sel.Start : null;
-        if (activeDoc && curPos !== null && curPos > 0) {
-          var prevChar = activeDoc.Range(curPos - 1, curPos);
-          var isEquationOrShape =
-            (prevChar.InlineShapes && prevChar.InlineShapes.Count > 0) ||
-            (prevChar.OMaths && prevChar.OMaths.Count > 0);
-          if (!isEquationOrShape && prevChar.Font && prevChar.Font.Position !== 0) {
-            prevChar.Font.Position = 0;
-            prevChar.Font.Subscript = false;
-            prevChar.Font.Superscript = false;
-          }
-        }
-      } catch (_) {}
-
-      try {
-        var para = Sel.Paragraphs.Item(1);
-        if (para && para.Range) {
-          var pEnd = para.Range.End;
-          if (pEnd > 0) {
-            var activeDoc2 = wps.Application ? wps.Application.ActiveDocument : null;
-            if (activeDoc2) {
-              var pMark = activeDoc2.Range(pEnd - 1, pEnd);
-              if (pMark && pMark.Font && pMark.Font.Position !== 0) {
-                pMark.Font.Position = 0;
-                pMark.Font.Subscript = false;
-                pMark.Font.Superscript = false;
-              }
-            }
-          }
-        }
-      } catch (_) {}
-    }
-  } catch (_) {}
+  validateActionOwner();
+  scheduleEquationTab(selection);
 }
 
 function onDocumentChange() {
   if (g_latexBatchMutating) return;
-  if (g_latexBatchActive) {
-    g_toggleDocumentChanged = true;
-    return;
-  }
-  try {
-    var app = wps.Application;
-    if (!app || !app.Selection) return;
-    var sel = app.Selection;
-    if (sel.Start !== sel.End) return;
-
-    // 1. Reset the pending (not-yet-typed) character format at the cursor,
-    // so the NEXT character typed does not inherit a leaked baseline.
-    if (sel.Font && sel.Font.Position !== 0) {
-      sel.Font.Position = 0;
-      sel.Font.Subscript = false;
-      sel.Font.Superscript = false;
-    }
-
-    // 2. Fix the character ALREADY typed immediately before the cursor.
-    // DocumentChange fires AFTER the new character has been inserted, so by the
-    // time we get here that character may have already inherited a negative
-    // w:position from an adjacent equation run. Setting Selection.Font above only
-    // affects future typing, not text that already exists, so we must patch it
-    // directly here. Skip if it is part of an equation/shape (legitimate use).
-    var doc = app.ActiveDocument;
-    var pos = sel.Start;
-    if (doc && pos > 0) {
-      try {
-        var prevChar = doc.Range(pos - 1, pos);
-        var isEquationOrShape =
-          (prevChar.InlineShapes && prevChar.InlineShapes.Count > 0) ||
-          (prevChar.OMaths && prevChar.OMaths.Count > 0);
-        if (!isEquationOrShape && prevChar.Font && prevChar.Font.Position !== 0) {
-          prevChar.Font.Position = 0;
-          prevChar.Font.Subscript = false;
-          prevChar.Font.Superscript = false;
-        }
-      } catch (_) {}
-    }
-  } catch (_) {}
+  validateActionOwner();
+  if (g_latexBatchActive) g_toggleDocumentChanged = true;
 }
 
 function initAppEventListeners() {
@@ -179,6 +80,9 @@ function initAppEventListeners() {
     if (eventApi && typeof eventApi.AddApiEventListener === "function") {
       eventApi.AddApiEventListener("WindowSelectionChange", onWindowSelectionChange);
       eventApi.AddApiEventListener("DocumentChange", onDocumentChange);
+      try { eventApi.AddApiEventListener("WindowActivate", validateActionOwner); } catch (_) {}
+      try { eventApi.AddApiEventListener("WindowDeactivate", onWindowDeactivateOwnerCheck); } catch (_) {}
+      try { eventApi.AddApiEventListener("DocumentBeforeClose", onActionOwnerClose); } catch (_) {}
       g_eventListenerRegistered = true;
       wpsLog("Attached WindowSelectionChange and DocumentChange event listeners");
     }
@@ -245,16 +149,24 @@ function hostGetImage(control) {
 function hostOnAction(control) {
   initAppEventListeners();
   var controlId = control.Id;
+  var operation = controlId === "btnInsertEquation" ? "insert" : controlId === "btnEditEquation" ? "edit" : controlId === "btnToggleLatex" ? "toggle_tex" : null;
+  var action = operation ? beginOfficeAction(operation) : null;
+  if (operation && !action) return;
+  if (action) {
+    try { captureWriterActionTarget(action, operation); }
+    catch (error) { failOfficeAction(action, error.message || String(error)); return; }
+  }
   setTimeout(function () {
+    if (action && !actionIsCurrent(action)) return;
     switch (controlId) {
       case "btnInsertEquation":
-        InsertEquation();
+        InsertEquation(action);
         break;
       case "btnEditEquation":
-        EditEquation();
+        EditEquation(action);
         break;
       case "btnToggleLatex":
-        ToggleLatex();
+        ToggleLatex(action);
         break;
       case "btnBatchConverter":
         OpenBatchConverter();
@@ -271,7 +183,9 @@ function hostOnAction(control) {
  */
 
 function OpenBatchConverter() {
-  LaunchDesktopEditor("batch");
+  ensureBridgeRunning(function () {
+    LaunchDesktopEditor("batch");
+  });
 }
 
 /**

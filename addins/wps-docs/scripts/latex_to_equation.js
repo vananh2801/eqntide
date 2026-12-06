@@ -1,15 +1,17 @@
 // wps-docs: latex to equation responsibilities.
 
 function batchLatexToMathType(doc, selection, latexMatches, rangeInfo) {
+  doc = documentForSourceStory(doc, (rangeInfo && rangeInfo.sourceRange) || (selection && selection.Range));
   if (!toggleDocumentIsCurrent(doc)) return;
-  runToggleBatch(latexMatches.length, function (report, finish) {
-    runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report, finish);
+  runToggleBatch(latexMatches.length, function (report, finish, actionContext) {
+    runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report, finish, actionContext);
   });
 }
 
-function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report, finish) {
+function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report, finish, actionContext) {
   var actionId = (rangeInfo && rangeInfo.actionId) || newActionId();
   var continuationFont = {};
+  var continuationEnd = null;
   var preparationStarted = batchNow();
   var timings = { replacementMs: 0, lookupMs: 0, formattingMs: 0, missingShapes: 0 };
   var platform = typeof navigator !== "undefined" ? navigator.platform || "" : "";
@@ -25,6 +27,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
     : getDocumentFontSize(selection && selection.Range ? selection.Range : null);
   wpsLog("batchLatexToMathType: found " + latexMatches.length + " formulas in selection [start=" + baseStart + ", end=" + selEnd + ", font_pt=" + docFontSize + "]");
 
+  if (actionContext && actionContext.sourceSnapshot) validateWriterSource(actionContext.sourceSnapshot, actionContext.document);
   var scanPos = baseStart;
   var cumShift = 0;
   for (var idx = 0; idx < latexMatches.length; idx++) {
@@ -44,6 +47,8 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
     } catch (_) {}
     if (!matchedFast) {
       itemRange = null;
+      // Initial field-coordinate mapping is allowed only within the unchanged captured scope.
+      // Once resolved, batch application uses these bounds and never searches again.
       var resolved = findExactRangeInBounds(doc, scanPos, selEnd, mItem.raw);
       if (resolved) {
         mItem.docStart = resolved.start;
@@ -51,8 +56,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
         scanPos = resolved.end;
         cumShift = resolved.end - (baseStart + mItem.end);
       } else {
-        mItem.docStart = -1;
-        continue;
+        throw new Error("Source conflict: the formula changed before conversion at " + cStart + ".");
       }
     }
     var itemFont = docFontSize;
@@ -111,7 +115,11 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
   }
   if (currentChunk.length > 0) chunks.push(currentChunk);
 
+  var batchCompleted = false;
+  if (actionContext) actionContext.cancelBatch = function () { completeBatch("Source conflict: the action owner changed or the operation was cancelled."); };
   function completeBatch(error) {
+    if (batchCompleted) return;
+    batchCompleted = true;
     recoveryError = error || recoveryError;
     if (recoveryError) {
       reportClientError({
@@ -124,8 +132,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
     finish();
     if (convertedCount > 0) {
       if (!recoveryError && toggleDocumentIsCurrent(doc)) {
-        resetToggleCaretFormatting(doc);
-        restoreContinuationFont(continuationFont);
+        if (resetToggleCaretFormatting(doc, continuationEnd)) restoreContinuationFont(continuationFont);
       }
       refreshToggleScreen(doc, true);
     }
@@ -150,11 +157,21 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
       alert(recoveryError + "\n\nFound: " + total + "\nConverted: " + convertedCount +
         "\nSkipped/Errors: " + skippedCount);
     } else if (convertedCount === 0 && lastNon422Error) {
-      alert("Failed to convert LaTeX to MathType:\n" + lastNon422Error);
+      alert("Failed to convert LaTeX to MathType:\n" + lastNon422Error +
+        "\n\nFound: " + total + "\nConverted: 0\nSkipped/Errors: " + skippedCount);
     } else if (unsupportedCount === total) {
       alert("No LaTeX formulas were converted.\n" +
         "Found: " + total + "\nSkipped: " + unsupportedCount + "\n\n" + firstUnsupported +
         "\n\nTo toggle existing equations to LaTeX in a mixed document, select a range without delimited LaTeX.");
+    } else if (skippedCount > 0) {
+      var partialReason = lastNon422Error || firstUnsupported;
+      alert(
+        "Toggle LaTeX completed with errors.\n\n" +
+        "Found: " + total + "\n" +
+        "Converted: " + convertedCount + "\n" +
+        "Skipped/Errors: " + skippedCount +
+        (partialReason ? "\n\n" + partialReason : "")
+      );
     } else if (total > 1) {
       alert(
         "Toggle LaTeX Succeeded!\n\n" +
@@ -166,7 +183,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
   }
 
   function applyMatchEntry(entry) {
-    if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
+    if ((actionContext && !actionIsCurrent(actionContext)) || g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
       return "The document changed during Toggle LaTeX.";
     }
     var match = entry.match;
@@ -185,7 +202,8 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
             !/[\r\n]/.test(targetText) && targetText.length === targetRange.End - targetRange.Start;
           g_latexBatchMutating = true;
           var itemContinuationFont = continuationFontForRange(targetRange, false);
-          var pic = insertMathTypeAtDocRange(doc, targetRange, data, false, {
+          var moveAfter = Boolean(rangeInfo && rangeInfo.moveCursorAfter && total === 1);
+          var pic = insertMathTypeAtDocRange(doc, targetRange, data, moveAfter, {
             timings: timings,
             documentEnd: originalEnd,
             direct: useDirectReplacement && !collapsedImport,
@@ -198,12 +216,15 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
           if (pic) {
             convertedCount++;
             continuationFont = itemContinuationFont;
+            continuationEnd = match.docStart + expectedEnd - originalEnd + (match.docEnd - match.docStart);
           }
         } else {
           return "The formula changed during Toggle LaTeX at " + match.docStart + ".";
         }
       } catch (insErr) {
         var insMsg = (insErr && insErr.message) ? insErr.message : String(insErr);
+        if (!lastNon422Error) lastNon422Error = insMsg;
+        if (insErr && insErr.eqntideRecoveryRequired) recoveryError = insMsg;
         reportClientError({
           action_id: actionId,
           operation: "toggle_tex",
@@ -217,7 +238,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
             rangeIntact = getDocEnd(doc) === originalEnd &&
               doc.Range(match.docStart, match.docEnd).Text === targetText;
           } catch (_) {}
-          if (!rangeIntact) {
+          if (!rangeIntact && !recoveryError) {
             recoveryError = "WPS changed the document while inserting at " + match.docStart +
               ". Check that location before resuming conversion.";
           }
@@ -249,7 +270,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
       completeBatch(null);
       return;
     }
-    if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
+    if ((actionContext && !actionIsCurrent(actionContext)) || g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
       completeBatch("The document changed during Toggle LaTeX.");
       return;
     }
@@ -268,6 +289,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
           items: payloadItems
         }),
         function (status, responseText) {
+          if (actionContext && !actionIsCurrent(actionContext)) { finish(); return; }
           lastResponse = batchNow();
           var parsed = null;
           try { parsed = JSON.parse(responseText); } catch (_) {}
@@ -285,13 +307,11 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
             scheduleNextChunk();
             return;
           }
-          var byId = Object.create(null);
-          for (var rIdx = 0; rIdx < parsed.results.length; rIdx++) {
-            var itemRes = parsed.results[rIdx];
-            if (itemRes && itemRes.id !== undefined) byId[String(itemRes.id)] = itemRes;
-          }
+          var byId;
+          try {byId = strictBatchResults(chunk.map(function (entry) { return entry.payload.id; }), parsed.results); }
+          catch (error) { completeBatch(error.message); return; }
           for (var cIdx = 0; cIdx < chunk.length; cIdx++) {
-            var res = byId[chunk[cIdx].payload.id] || parsed.results[cIdx] || null;
+            var res = byId[chunk[cIdx].payload.id] || null;
             if (res && res.ok && res.status === 200 && res.result) {
               chunk[cIdx].result = res;
             } else if (res) {

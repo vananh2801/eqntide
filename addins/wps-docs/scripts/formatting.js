@@ -58,7 +58,7 @@ function continuationFontForRange(range, editing) {
       var direction = directions[directionIndex];
       var offset = direction < 0 ? range.Start - 1 : range.End;
       while (offset >= paragraph.Start && offset < paragraph.End) {
-        var candidate = doc.Range(offset, offset + 1);
+        var candidate = rangeInSourceStory(doc, range, offset, offset + 1);
         if (!/[\r\n\x07\u200c\u0001\u0013\u0014\u0015]/.test(candidate.Text) && candidate.Text &&
             (!candidate.InlineShapes || candidate.InlineShapes.Count === 0) &&
             (!candidate.OMaths || candidate.OMaths.Count === 0) &&

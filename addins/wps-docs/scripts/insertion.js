@@ -100,7 +100,9 @@ function moveCursorAfterRange(doc, cursorTarget) {
     var endRange = doc.Range(cursorTarget, cursorTarget);
     endRange.Select();
     var curSel = app ? app.Selection : null;
-    if (curSel) {
+    var hasNumericBounds = curSel && typeof curSel.Start === "number" && typeof curSel.End === "number";
+    if (curSel && (!hasNumericBounds || (curSel.Start === curSel.End && curSel.Start === cursorTarget)) &&
+        (!curSel.Range || sameSourceStory(curSel.Range, endRange))) {
       if (curSel.Font) {
         curSel.Font.Position = 0;
         curSel.Font.Subscript = false;
@@ -124,6 +126,7 @@ function refreshToggleScreen(doc, updateFields) {
             var pane = win.ActivePane;
             var vp = pane && typeof pane.VerticalPercentScrolled === "number" ? pane.VerticalPercentScrolled : null;
             var sel = app.Selection;
+            var selRange = sel && sel.Range ? duplicateSourceRange(sel.Range) : null;
             var selStart = sel && typeof sel.Start === "number" ? sel.Start : null;
             var selEnd = sel && typeof sel.End === "number" ? sel.End : null;
             var prevUpdating = app.ScreenUpdating;
@@ -141,7 +144,11 @@ function refreshToggleScreen(doc, updateFields) {
                 try {
                   if (selStart !== null && selEnd !== null && app.Selection &&
                       (app.Selection.Start !== selStart || app.Selection.End !== selEnd)) {
-                    doc.Range(selStart, selEnd).Select();
+                    if (selRange && typeof selRange.Select === "function") {
+                      selRange.Select();
+                    } else if (!sel || !sel.Range || sameSourceStory(sel.Range, doc.Range(selStart, selEnd))) {
+                      doc.Range(selStart, selEnd).Select();
+                    }
                   }
                 } catch (_) {}
                 try {
@@ -169,26 +176,19 @@ function refreshToggleScreen(doc, updateFields) {
   else redraw();
 }
 
-function resetToggleCaretFormatting(doc) {
+function resetToggleCaretFormatting(doc, ownedEnd) {
   try {
     if (!toggleDocumentIsCurrent(doc)) return;
     var selection = wps.Application.Selection;
     if (!selection || typeof selection.Start !== "number" || selection.Start !== selection.End) return;
+    if (typeof ownedEnd !== "number" || selection.Start !== ownedEnd) return;
+    if (selection.Range && !sameSourceStory(selection.Range, doc.Range(ownedEnd, ownedEnd))) return;
     if (selection.Font) {
       selection.Font.Position = 0;
       selection.Font.Subscript = false;
       selection.Font.Superscript = false;
     }
-  } catch (_) {}
-}
-
-function restoreDeletedLatex(doc, insertPos, replaced, originalEnd, suffix, source) {
-  if (typeof suffix !== "string" || source.length !== replaced || /[\r\n]/.test(source)) return;
-  try {
-    if (getDocEnd(doc) === originalEnd - replaced &&
-        (!suffix || doc.Range(insertPos, insertPos + suffix.length).Text === suffix)) {
-      doc.Range(insertPos, insertPos).Text = source;
-    }
+    return true;
   } catch (_) {}
 }
 
@@ -265,7 +265,20 @@ function persistMathTypeContinuation(xml, snapshot) {
     });
 }
 
-function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, batch, continuationFont) {
+function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, batch, continuationFont, continuationContext) {
+  doc = documentForSourceStory(doc, targetRange);
+  var packageXml = waitData && (waitData.flat_opc || waitData.result);
+  if (!doc || !targetRange || !packageXml || !/ProgID=["']Equation\./i.test(packageXml)) return null;
+  var trimmedEnd = trimTrailingBreaks(doc, targetRange.Start, targetRange.End);
+  if (trimmedEnd !== targetRange.End) {
+    targetRange = doc.Range(targetRange.Start, trimmedEnd);
+  }
+  return withWriterMutation(doc, targetRange, function (transaction) {
+    return importPreparedMathType(doc, targetRange, waitData, shouldMoveCursor, batch, continuationFont, transaction, continuationContext);
+  });
+}
+
+function importPreparedMathType(doc, targetRange, waitData, shouldMoveCursor, batch, continuationFont, transaction, continuationContext) {
   continuationFont = continuationFont || (batch && batch.continuationFont) ||
     continuationFontForRange(targetRange, false);
   var packageXml = waitData && (waitData.flat_opc || waitData.result);
@@ -286,8 +299,9 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
   var replaced = targetEnd - insertPos;
   var originalEnd = batch ? batch.documentEnd : getDocEnd(doc);
   var origLeadingBreaks = countLeadingBreaks(doc, targetEnd, originalEnd, 2);
-  var suffix = targetEnd < originalEnd
-    ? doc.Range(targetEnd, Math.min(targetEnd + 32, originalEnd)).Text
+  var suffixSpan = targetEnd < originalEnd ? Math.min(32, originalEnd - targetEnd) : 0;
+  var suffix = suffixSpan > 0
+    ? doc.Range(targetEnd, targetEnd + suffixSpan).Text
     : "";
 
   var insertionRange = targetRange;
@@ -303,6 +317,7 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
       targetRange.Delete();
       insertionRange = doc.Range(insertPos, insertPos);
     } catch (delErr) {
+      if (!transaction.sourceIntact()) throw delErr;
       wpsLog("insertMathTypeAtDocRange: pre-delete fallback to direct InsertXML: " + delErr);
       insertionRange = targetRange;
     }
@@ -311,7 +326,6 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
   try {
     insertionRange.InsertXML(packageXml);
   } catch (xmlErr) {
-    if (batch) restoreDeletedLatex(doc, insertPos, replaced, originalEnd, suffix, batch.source);
     wpsLog("insertMathTypeAtDocRange: InsertXML failed: " + xmlErr);
     throw xmlErr;
   } finally {
@@ -319,9 +333,12 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
   }
 
   var newEnd = getDocEnd(doc);
-  if (batch && batch.collapsedImport && newEnd === originalEnd - replaced) {
-    restoreDeletedLatex(doc, insertPos, replaced, originalEnd, suffix, batch.source);
+  if (newEnd === originalEnd - replaced) {
     throw new Error("WPS did not insert the MathType object.");
+  }
+  if (newEnd === originalEnd && transaction.sourceIntact() &&
+      toggleSourceSignature(packageXml) !== toggleSourceSignature(transaction.xml || "")) {
+    throw new Error("WPS did not replace the selected source.");
   }
   if (batch && batch.direct && newEnd === originalEnd &&
       doc.Range(insertPos, targetEnd).Text === batch.source) return null;
@@ -330,7 +347,7 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
   var removedImportedBreak = false;
   if (insertedEnd > insertPos && insertedEnd <= newEnd &&
       typeof suffix === "string" &&
-      doc.Range(insertedEnd, Math.min(insertedEnd + suffix.length, newEnd)).Text === suffix) {
+      doc.Range(insertedEnd, Math.min(insertedEnd + suffixSpan, newEnd)).Text === suffix) {
     for (var breaks = 0; breaks < 2 && insertedEnd > insertPos; breaks++) {
       var trailing = doc.Range(insertedEnd - 1, insertedEnd);
       if (trailing.Text !== "\r" && trailing.Text !== "\n") break;
@@ -342,6 +359,32 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
   if (removedImportedBreak) newEnd = getDocEnd(doc);
   if (insertedEnd < insertPos) insertedEnd = insertPos;
   if (insertedEnd > newEnd) insertedEnd = newEnd;
+  if (insertedEnd <= insertPos) {
+    throw new Error("WPS did not insert the MathType object in this story.");
+  }
+  if (doc.eqntideStoryRange) {
+    var insertedStoryRange = doc.Range(insertPos, insertedEnd);
+    var storyHasEq = false;
+    try {
+      if (insertedStoryRange.InlineShapes && insertedStoryRange.InlineShapes.Count > 0) storyHasEq = true;
+    } catch (_) {}
+    if (!storyHasEq) {
+      try {
+        if (insertedStoryRange.Fields && insertedStoryRange.Fields.Count > 0) storyHasEq = true;
+      } catch (_) {}
+    }
+    if (!storyHasEq) {
+      var storyXml = "";
+      try { storyXml = insertedStoryRange.WordOpenXML || ""; } catch (_) {}
+      if (storyXml) storyHasEq = hasEquationInXml(storyXml);
+      else storyHasEq = true;
+    }
+    if (!storyHasEq) {
+      throw new Error("WPS did not insert the MathType object in this story.");
+    }
+  }
+  var activeContext = continuationContext || (g_currentAction && g_currentAction.phase === "applying" ? g_currentAction : null);
+  if (activeContext) activeContext.committedEnd = insertedEnd;
 
   var range = doc.Range(insertPos, insertedEnd);
   var lookupStarted = timings ? batchNow() : 0;
@@ -359,8 +402,14 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
       wpsLog("insertMathTypeAtDocRange: InsertXML succeeded at pos=" + insertPos +
         " (insertedEnd=" + insertedEnd + "), but no matching InlineShape was exposed for baseline formatting");
     }
-    if (shouldMoveCursor) moveCursorAfterRange(doc, insertedEnd);
-    return { inserted: true, shape: null };
+    if (shouldMoveCursor) {
+      try {
+        moveCursorAfterRange(doc, insertedEnd);
+      } catch (moveErr) {
+        wpsLog("Optional cursor placement failed: " + moveErr);
+      }
+    }
+    return { inserted: true, shape: null, end: insertedEnd };
   }
   var pic = located.shape;
   var formattingStarted = timings ? batchNow() : 0;
@@ -378,6 +427,7 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
     var pictureEnd = pictureRange.End;
     var actualStart = located.start;
     var shapeEnd = typeof pictureEnd === "number" && pictureEnd > actualStart ? pictureEnd : actualStart + 1;
+    if (activeContext) activeContext.committedEnd = shapeEnd;
 
     // Strip any extra paragraph break left immediately after shapeEnd by InsertXML
     // (for instance when suffix matching failed due to an adjacent OLE object).
@@ -409,35 +459,6 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
       } catch (_) {}
     }
 
-    // Sanitize paragraph mark
-    try {
-      var para = shapeRange.Paragraphs.Item(1);
-      if (para && para.Range) {
-        var pEnd = para.Range.End;
-        if (pEnd > shapeEnd) {
-          var pMark = doc.Range(pEnd - 1, pEnd);
-          var markText = pMark && pMark.Text;
-          var markFont = (markText === "\r" || markText === "\n") ? pMark.Font : null;
-          if (markFont) {
-            if (!timings || markFont.Position !== 0) markFont.Position = 0;
-            if (!timings || markFont.Subscript) markFont.Subscript = false;
-            if (!timings || markFont.Superscript) markFont.Superscript = false;
-          }
-        }
-        // Fix plain text immediately following shape if it leaked negative position
-        if (shapeEnd < pEnd - 1) {
-          var nextChar = doc.Range(shapeEnd, shapeEnd + 1);
-          var isNextShape = (nextChar.InlineShapes && nextChar.InlineShapes.Count > 0) ||
-                            (nextChar.OMaths && nextChar.OMaths.Count > 0);
-          if (!isNextShape && nextChar.Font && nextChar.Font.Position !== 0) {
-            nextChar.Font.Position = 0;
-            nextChar.Font.Subscript = false;
-            nextChar.Font.Superscript = false;
-          }
-        }
-      }
-    } catch (_) {}
-
     if (shouldMoveCursor) {
       moveCursorAfterRange(doc, shapeEnd);
     }
@@ -454,86 +475,26 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
 function InsertOmmlToSelection(flatOpcXml, continuation) {
   try {
     var app = wps.Application;
-    var doc = app ? app.ActiveDocument : null;
+    var doc = (continuation && continuation.document) || (app ? app.ActiveDocument : null);
     var sel = app ? app.Selection : null;
     if (!doc) return;
-    var range = (g_editRangeStart !== null && g_editRangeEnd !== null)
-      ? doc.Range(g_editRangeStart, g_editRangeEnd)
-      : (sel ? sel.Range : null);
+    var source = (continuation && continuation.range) || (sel && sel.Range);
+    doc = documentForSourceStory(doc, source);
+    var range = source;
     if (!range || typeof range.InsertXML !== "function") return;
     if (!/<(?:[A-Za-z_][\w.-]*:)?(?:package|xmlPackage)\b/.test(flatOpcXml)) {
       throw new Error("OMML insertion requires a Flat OPC package");
     }
-    var start = range.Start;
-    var replacedLength = range.End - start;
-    var originalEnd = doc.Range().End;
-    var suffix = doc.Range(range.End, Math.min(range.End + 32, originalEnd)).Text;
-    range.InsertXML(flatOpcXml);
-    // Follow 1bd42ab: WPS may include the paragraph mark in OMath.Range,
-    // or not expose OMaths at all. Document growth defines the inserted span.
-    var newDocEnd = doc.Range().End;
-    var insertedEnd = start + newDocEnd - originalEnd + replacedLength;
-    wpsLog("InsertOmmlToSelection: inserted span " + start + ".." + insertedEnd);
-    if (insertedEnd > start && insertedEnd <= newDocEnd &&
-        typeof suffix === "string" &&
-        doc.Range(insertedEnd, Math.min(insertedEnd + suffix.length, newDocEnd)).Text === suffix) {
-      // Only trim characters within the imported span; never the original
-      // paragraph mark or text following it. Support CR, LF and CRLF.
-      for (var breaks = 0; breaks < 2 && insertedEnd > start; breaks++) {
-        var trailing = doc.Range(insertedEnd - 1, insertedEnd);
-        if (trailing.Text !== "\r" && trailing.Text !== "\n") break;
-        trailing.Delete();
-        insertedEnd--;
-        wpsLog("InsertOmmlToSelection: removed imported paragraph mark");
+    return withWriterMutation(doc, range, function (transaction) {
+      var insertedEnd = importPreparedOmml(doc, range, flatOpcXml, transaction, continuation);
+      if (insertedEnd === null) throw new Error("WPS did not insert the native equation.");
+      var activeContext = continuation || (g_currentAction && g_currentAction.phase === "applying" ? g_currentAction : null);
+      if (activeContext) activeContext.committedEnd = insertedEnd;
+      if (typeof insertedEnd === "number" && insertedEnd >= range.Start) {
+        moveCursorAfterRange(doc, insertedEnd);
       }
-      // WPS can append a normal-text spacer after imported OMML. It belongs
-      // to the newly inserted span, not the original suffix (verified above).
-      // Preserve intentional spaces within the incoming equation.
-      var inputTree = new DOMParser().parseFromString(flatOpcXml, "application/xml");
-      var mathText = inputTree.getElementsByTagNameNS(
-        "http://schemas.openxmlformats.org/officeDocument/2006/math", "t");
-      var lastMathText = mathText.length ? mathText[mathText.length - 1].textContent : "";
-      if (insertedEnd > start && lastMathText && !/\s$/.test(lastMathText)) {
-        var spacer = doc.Range(insertedEnd - 1, insertedEnd);
-        if (spacer.Text === " ") {
-          spacer.Delete();
-          insertedEnd--;
-          wpsLog("InsertOmmlToSelection: removed imported spacer");
-        }
-      }
-    }
-    g_editRangeStart = null;
-    g_editRangeEnd = null;
-    g_editTargetRange = null;
-
-    // Inline formatting is best-effort; break cleanup must not depend on
-    // OMaths support or the range returned by a particular WPS build.
-    try {
-      var equation = null;
-      if (range.OMaths && range.OMaths.Count > 0) {
-        equation = range.OMaths.Item(1);
-      } else if (doc.OMaths) {
-        for (var i = 1; i <= doc.OMaths.Count; i++) {
-          var candidate = doc.OMaths.Item(i);
-          if (candidate.Range.Start >= start && candidate.Range.Start <= start + 1) {
-            equation = candidate;
-            break;
-          }
-        }
-      }
-      if (equation) {
-        equation.Type = 1; // wdOMathInline
-        if (equation.Range.Font) equation.Range.Font.Position = 0;
-      }
-    } catch (formatError) {
-      wpsLog("InsertOmmlToSelection: optional inline formatting: " + formatError);
-    }
-    var end = insertedEnd;
-    if (typeof end === "number" && end >= start) {
-      doc.Range(end, end).Select();
-      if (app.Selection && app.Selection.Font) app.Selection.Font.Position = 0;
-    }
-    return true;
+      return true;
+    });
   } catch (error) {
     var errMsg = (error && error.message) ? error.message : String(error);
     wpsLog("InsertOmmlToSelection: " + errMsg);
@@ -548,48 +509,99 @@ function InsertOmmlToSelection(flatOpcXml, continuation) {
   }
 }
 
+function importPreparedOmml(doc, range, flatOpcXml, transaction) {
+  var start = range.Start;
+  var replacedLength = range.End - start;
+  var originalEnd = doc.Range().End;
+  var suffix = doc.Range(range.End, Math.min(range.End + 32, originalEnd)).Text;
+  range.InsertXML(flatOpcXml);
+  if (transaction && transaction.sourceIntact()) return null;
+  // Follow 1bd42ab: WPS may include the paragraph mark in OMath.Range,
+  // or not expose OMaths at all. Document growth defines the inserted span.
+  var newDocEnd = doc.Range().End;
+  var insertedEnd = start + newDocEnd - originalEnd + replacedLength;
+  wpsLog("InsertOmmlToSelection: inserted span " + start + ".." + insertedEnd);
+  if (insertedEnd > start && insertedEnd <= newDocEnd &&
+      typeof suffix === "string" &&
+      doc.Range(insertedEnd, Math.min(insertedEnd + suffix.length, newDocEnd)).Text === suffix) {
+    // Only trim characters within the imported span; never the original
+    // paragraph mark or text following it. Support CR, LF and CRLF.
+    for (var breaks = 0; breaks < 2 && insertedEnd > start; breaks++) {
+      var trailing = doc.Range(insertedEnd - 1, insertedEnd);
+      if (trailing.Text !== "\r" && trailing.Text !== "\n") break;
+      trailing.Delete();
+      insertedEnd--;
+      wpsLog("InsertOmmlToSelection: removed imported paragraph mark");
+    }
+    // WPS can append a normal-text spacer after imported OMML. It belongs
+    // to the newly inserted span, not the original suffix (verified above).
+    // Preserve intentional spaces within the incoming equation.
+    var inputTree = new DOMParser().parseFromString(flatOpcXml, "application/xml");
+    var mathText = inputTree.getElementsByTagNameNS(
+      "http://schemas.openxmlformats.org/officeDocument/2006/math", "t");
+    var lastMathText = mathText.length ? mathText[mathText.length - 1].textContent : "";
+    if (insertedEnd > start && lastMathText && !/\s$/.test(lastMathText)) {
+      var spacer = doc.Range(insertedEnd - 1, insertedEnd);
+      if (spacer.Text === " ") {
+        spacer.Delete();
+        insertedEnd--;
+        wpsLog("InsertOmmlToSelection: removed imported spacer");
+      }
+    }
+  }
+
+  // Inline formatting is best-effort; break cleanup must not depend on
+  // OMaths support or the range returned by a particular WPS build.
+  try {
+    var equation = null;
+    if (range.OMaths && range.OMaths.Count > 0) {
+      equation = range.OMaths.Item(1);
+    } else if (doc.OMaths) {
+      for (var i = 1; i <= doc.OMaths.Count; i++) {
+        var candidate = doc.OMaths.Item(i);
+        if (candidate.Range.Start >= start && candidate.Range.Start <= start + 1) {
+          equation = candidate;
+          break;
+        }
+      }
+    }
+    if (equation) {
+      equation.Type = 1; // wdOMathInline
+      if (equation.Range.Font) equation.Range.Font.Position = 0;
+    }
+  } catch (formatError) {
+    wpsLog("InsertOmmlToSelection: optional inline formatting: " + formatError);
+  }
+  return insertedEnd;
+}
+
 /**
  * Insert a complete MathType object: OLE/MTEF plus EMF/MTEF preview.
  */
-function InsertMathTypeEquation(waitData) {
+function InsertMathTypeEquation(waitData, continuation) {
   g_lastInsertError = "";
   try {
     var app = wps.Application;
-    var doc = app ? app.ActiveDocument : null;
+    var ctx = continuation || g_currentAction;
+    var doc = (ctx && ctx.document) || (app ? app.ActiveDocument : null);
     var sel = app ? app.Selection : null;
     if (!doc) {
       g_lastInsertError = "No active document.";
       return false;
     }
 
-    wpsLog("InsertMathTypeEquation: start. editRangeStart=" + g_editRangeStart + ", editRangeEnd=" + g_editRangeEnd);
-
-    var isEdit = (g_editRangeStart !== null && g_editRangeEnd !== null);
-    var targetRange = null;
-
-    if (isEdit) {
-      try {
-        targetRange = doc.Range(g_editRangeStart, g_editRangeEnd);
-        wpsLog("InsertMathTypeEquation: targeting edit range [" + g_editRangeStart + ".." + g_editRangeEnd + "]");
-      } catch (e) {
-        wpsLog("InsertMathTypeEquation: error getting edit range: " + e);
-      }
-    }
-    g_editRangeStart = null;
-    g_editRangeEnd = null;
-    g_editTargetRange = null;
-
-    if (!targetRange) {
-      targetRange = sel ? sel.Range : null;
-    }
+    var isEdit = !!(ctx && ctx.operation === "edit");
+    var source = (ctx && ctx.range) || (sel && sel.Range);
+    doc = documentForSourceStory(doc, source);
+    var targetRange = source;
     if (!targetRange) {
       g_lastInsertError = "No target range or selection available.";
       return false;
     }
 
-    var continuationFont = g_continuationSession && continuationSessionIsCurrent(g_continuationSession)
-      ? g_continuationSession.font : continuationFontForRange(targetRange, isEdit);
-    var pic = insertMathTypeAtDocRange(doc, targetRange, waitData, true, null, continuationFont);
+    var continuationFont = ctx && continuationSessionIsCurrent(ctx)
+      ? ctx.font : continuationFontForRange(targetRange, isEdit);
+    var pic = insertMathTypeAtDocRange(doc, targetRange, waitData, true, null, continuationFont, ctx);
     if (!pic) {
       g_lastInsertError = "Missing or invalid MathType OLE Flat OPC package.";
       return false;

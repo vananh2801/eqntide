@@ -3,8 +3,8 @@
     <tabs>
       <tab id="TabEqnTide" label="EqnTide">
         <group id="GroupEquation" label="Equations">
-          <button id="btnInsertEquation" label="Insert Equation" size="large" onAction="OnAction" getImage="GetImage" screentip="Insert Equation" supertip="Opens the fast popup EqnTide to insert a new equation at current cursor position."/>
-          <button id="btnEditEquation" label="Edit Equation" size="large" onAction="OnAction" getImage="GetImage" screentip="Edit Equation" supertip="Reads the selected equation (OMML, Legacy MathType, or Modern MathType) and opens it in the editor."/>
+          <button id="btnInsertEquation" label="Insert Equation" size="large" onAction="OnAction" getImage="GetImage" screentip="Insert Equation" supertip="Opens EqnTide desktop to insert a new equation at the current cursor position."/>
+          <button id="btnEditEquation" label="Edit Equation" size="large" onAction="OnAction" getImage="GetImage" screentip="Edit Equation" supertip="Opens the selected equation (OMML or MathType) in EqnTide desktop."/>
           <button id="btnToggleLatex" label="Toggle LaTeX" size="large" onAction="OnAction" getImage="GetImage" screentip="Toggle LaTeX" supertip="Converts selected $...$ or \[...\] text into a native equation, or selected equation into LaTeX text."/>
         </group>
         <group id="GroupConvert" label="Tools">

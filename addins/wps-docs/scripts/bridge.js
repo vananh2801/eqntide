@@ -1,31 +1,43 @@
 // wps-docs: bridge responsibilities.
 
-function ensureBridgeRunning(callback) {
-  refreshBridgeToken(function () {
-    ajaxGet(BRIDGE_URL + "/health", function (status) {
+function ensureBridgeRunning(callback, context) {
+  function current() { return !context || actionIsCurrent(context); }
+  if (!current()) return;
+  if (context && context.bridgeReady) { callback(); return; }
+  var attempts = 0;
+  var launched = false;
+  function checkHealth() {
+    if (!current()) return;
+    var request = { xhr: null, settled: false };
+    if (context) context.healthRequest = request;
+    request.xhr = ajaxGet(BRIDGE_URL + "/health", function (status) {
+      if (request.settled || !current()) return;
+      request.settled = true;
+      if (context && context.healthRequest === request) context.healthRequest = null;
       if (status === 200) {
-        callback();
-      } else {
-        ColdStartDesktopEditor();
-        var attempts = 0;
-        var poll = setInterval(function () {
-          attempts++;
-          ajaxGet(BRIDGE_URL + "/health", function (s) {
-            if (s === 200) {
-              clearInterval(poll);
-              refreshBridgeToken(callback);
-            } else if (attempts >= 30) {
-              clearInterval(poll);
-              setTimeout(function () {
-                alert("EqnTide is currently not running.\n\nPlease launch EqnTide from your application menu, then try again.");
-              }, 50);
-            }
-          });
-        }, 500);
+        refreshBridgeToken(function () {
+          if (!current()) return;
+          if (context) context.bridgeReady = true;
+          callback();
+        }, launched);
+        return;
       }
-    });
-  });
+      if (!launched) { launched = true; g_bridgeToken = null; ColdStartDesktopEditor(); }
+      if (++attempts >= 30) {
+        if (context) failOfficeAction(context, "EqnTide did not start. Launch the desktop app and try again.");
+        else alert("EqnTide is currently not running. Launch EqnTide and try again.");
+        return;
+      }
+      var timer = setTimeout(function () {
+        if (context) context.healthTimer = null;
+        checkHealth();
+      }, 500);
+      if (context) context.healthTimer = timer;
+    }, 2000);
+  }
+  refreshBridgeToken(function () { if (current()) checkHealth(); });
 }
+
 
 // WPS Office JS Add-in: Main Controller & Ribbon Handlers
 // Compatible with WPS Office Writer on Windows, Linux, and macOS
@@ -76,7 +88,15 @@ function getBridgeToken() {
   return "";
 }
 
-function refreshBridgeToken(callback) {
+function refreshBridgeToken(callback, force) {
+  if (force) {
+    g_bridgeToken = null;
+    try {
+      var hasFileSystem = typeof wps !== "undefined" && wps && wps.FileSystem && typeof wps.FileSystem.ReadFile === "function";
+      var hasDomHead = typeof document !== "undefined" && document && document.head;
+      if ((hasFileSystem || hasDomHead) && typeof window !== "undefined") window.EQNTIDE_BRIDGE_TOKEN = null;
+    } catch (_) {}
+  }
   if (getBridgeToken()) {
     if (callback) callback();
     return;
@@ -135,38 +155,66 @@ function reportClientError(details) {
   } catch (_) {}
 }
 
-function ajaxGet(url, callback) {
+function ajaxGet(url, callback, timeoutMs, authRetried) {
   var xhr = new XMLHttpRequest();
   xhr.open("GET", url, true);
-  if (url.indexOf("/health") === -1) {
-    var token = getBridgeToken();
+  if (timeoutMs) xhr.timeout = timeoutMs;
+  var token = "";
+  var isHealth = url.indexOf("/health") !== -1;
+  if (!isHealth) {
+    token = getBridgeToken();
     if (token) xhr.setRequestHeader(BRIDGE_TOKEN_HEADER, token);
   }
-  xhr.onreadystatechange = function () {
-    if (xhr.readyState === 4) {
-      callback(xhr.status, xhr.responseText);
+  var settled = false;
+  function finish(status, responseText) {
+    if (settled) return;
+    settled = true;
+    xhr.onreadystatechange = xhr.ontimeout = xhr.onerror = xhr.onabort = null;
+    if (!authRetried && !isHealth && (status === 401 || status === 403)) {
+      refreshBridgeToken(function () {
+        var refreshed = getBridgeToken();
+        if (refreshed && refreshed !== token) {
+          ajaxGet(url, callback, timeoutMs, true);
+          return;
+        }
+        callback(status, responseText);
+      }, true);
+      return;
     }
-  };
-  xhr.send();
+    callback(status, responseText);
+  }
+  xhr.onreadystatechange = function () { if (xhr.readyState === 4) finish(xhr.status, xhr.responseText); };
+  xhr.ontimeout = function () { finish(0, "Request timed out"); };
+  xhr.onerror = function () { finish(0, "Connection failed"); };
+  xhr.onabort = function () { finish(0, "Request aborted"); };
+  try { xhr.send(); } catch (error) { finish(0, error.message || String(error)); }
   return xhr;
 }
 
-/**
- * Standard AJAX POST
- */
-function ajaxPost(url, payload, callback, timeoutMs) {
+function ajaxPost(url, payload, callback, timeoutMs, authRetried) {
   var xhr = new XMLHttpRequest();
   xhr.open("POST", url, true);
   if (timeoutMs) xhr.timeout = timeoutMs;
   xhr.setRequestHeader("Content-Type", "application/json");
   var token = getBridgeToken();
   if (token) xhr.setRequestHeader(BRIDGE_TOKEN_HEADER, token);
+  var isDiagnostic = url.indexOf("/diagnostics/client-error") !== -1 || url.indexOf("/log") !== -1;
   var settled = false;
   function finish(status, responseText) {
     if (settled) return;
     settled = true;
-    xhr.onreadystatechange = null;
-    xhr.ontimeout = null;
+    xhr.onreadystatechange = xhr.ontimeout = xhr.onerror = xhr.onabort = null;
+    if (!authRetried && !isDiagnostic && (status === 401 || status === 403)) {
+      refreshBridgeToken(function () {
+        var refreshed = getBridgeToken();
+        if (refreshed && refreshed !== token) {
+          ajaxPost(url, payload, callback, timeoutMs, true);
+          return;
+        }
+        callback(status, responseText);
+      }, true);
+      return;
+    }
     callback(status, responseText);
   }
   xhr.onreadystatechange = function () {
@@ -177,7 +225,9 @@ function ajaxPost(url, payload, callback, timeoutMs) {
   xhr.ontimeout = function () {
     finish(0, "Request timed out");
   };
-  xhr.send(payload);
+  xhr.onerror = function () { finish(0, "Connection failed"); };
+  xhr.onabort = function () { finish(0, "Request aborted"); };
+  try { xhr.send(payload); } catch (error) { finish(0, error.message || String(error)); }
   return xhr;
 }
 function LaunchDesktopEditor(param) {

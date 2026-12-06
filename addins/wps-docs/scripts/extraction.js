@@ -299,7 +299,7 @@ function mathTypeFieldRange(field, doc) {
         typeof result.Start === "number" && typeof result.End === "number" &&
         isFinite(start) && isFinite(end) && start >= 0 && code.End >= code.Start &&
         result.Start > code.End && result.End >= result.Start) {
-      var complete = doc.Range(start, end);
+      var complete = rangeInSourceStory(doc, code, start, end);
       if (typeof code.StoryType !== "number" || typeof complete.StoryType !== "number" ||
           code.StoryType === complete.StoryType) return complete;
     }
@@ -321,13 +321,11 @@ function findMathTypeFieldTargetsInRange(range, doc, knownTargets) {
   if (!range || !doc) return list;
   var start;
   var end;
-  var story = null;
   try {
     start = range.Start;
     end = range.End;
     if (typeof start !== "number" || typeof end !== "number" ||
         !isFinite(start) || !isFinite(end) || end < start) return list;
-    if (typeof range.StoryType === "number") story = range.StoryType;
   } catch (_) { return list; }
   var seen = Object.create(null);
   var knownEnds = Object.create(null);
@@ -351,7 +349,7 @@ function findMathTypeFieldTargetsInRange(range, doc, knownTargets) {
         var sourceEnd = source.End;
         if (start === end ? (start < sourceStart || start > sourceEnd)
             : (sourceStart < start || sourceEnd > end)) return false;
-        if (story !== null && typeof source.StoryType === "number" && source.StoryType !== story) return false;
+        if (!sameSourceStory(range, source)) return false;
         var key = sourceStart + ":" + sourceEnd;
         if (seen[key]) return true;
         if (knownEnds[sourceStart] !== sourceEnd && !hasBatchEquationInXml(source.WordOpenXML || "")) return false;
@@ -438,14 +436,12 @@ function visitRangeEquations(range, doc, name, visit, includeSelection) {
   if (!range) return;
   var start = null;
   var end = null;
-  var story = null;
   try {
     if (typeof range.Start === "number" && isFinite(range.Start) &&
         typeof range.End === "number" && isFinite(range.End) && range.End > range.Start) {
       start = range.Start;
       end = range.End;
     }
-    if (typeof range.StoryType === "number") story = range.StoryType;
   } catch (_) {}
 
   function scan(owner) {
@@ -462,7 +458,7 @@ function visitRangeEquations(range, doc, name, visit, includeSelection) {
             typeof sourceEnd !== "number" || !isFinite(sourceEnd) || sourceEnd <= sourceStart) return false;
         var selectedEnd = name === "InlineShapes" ? Math.min(sourceEnd, sourceStart + 1) : sourceEnd;
         if (start !== null && (sourceStart < start || selectedEnd > end)) return false;
-        if (story !== null && typeof source.StoryType === "number" && source.StoryType !== story) return false;
+        if (!sameSourceStory(range, source)) return false;
         return visit(object, source);
       });
     } catch (_) {}
@@ -485,16 +481,30 @@ function visitRangeEquations(range, doc, name, visit, includeSelection) {
     " through the document collection in [" + start + ".." + end + "]");
 }
 
+function isDisplayOmml(omath, source) {
+  try {
+    if (omath && omath.Type === 0) return true;
+  } catch (_) {}
+  try {
+    if (omath && omath.ParentOMathPara !== null && typeof omath.ParentOMathPara !== "undefined") return true;
+  } catch (_) {}
+  try {
+    var xml = (source && source.WordOpenXML) || "";
+    if (/<(?:[A-Za-z_][\w.-]*:)?oMathPara(?:\s|>)/.test(xml)) return true;
+  } catch (_) {}
+  return false;
+}
+
 /** Scan native equations without reading unrelated inline shapes or XML. */
 function findOmmlTargetsInRange(range, doc, includeSelection) {
   var list = [];
   visitRangeEquations(range, doc, "OMaths", function (omath, source) {
-    var isDisplay = false;
-    try { isDisplay = omath.ParentOMathPara !== null && typeof omath.ParentOMathPara !== "undefined"; } catch (_) {}
+    var isDisplay = isDisplayOmml(omath, source);
     list.push({
       start: source.Start,
       end: source.End,
       sourceObject: omath,
+      sourceRange: source,
       isDisplay: isDisplay,
       isOmml: true
     });
@@ -528,6 +538,7 @@ function findAllEquationTargetsInRange(range, doc) {
           end: Math.min(sEnd, sStart + 1),
           sourceEnd: sEnd,
           sourceObject: shape,
+          sourceRange: sourceRange,
           isDisplay: false,
           isOmml: false
         });

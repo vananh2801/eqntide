@@ -1,15 +1,19 @@
 // wps-docs: equation to latex responsibilities.
 
 function batchEquationToLatex(doc, selection, eqTargets, actionId) {
+  var source = eqTargets.length ? (eqTargets[0].sourceRange ||
+    (eqTargets[0].sourceObject && eqTargets[0].sourceObject.Range)) : null;
+  doc = documentForSourceStory(doc, source || (selection && selection.Range));
   if (!toggleDocumentIsCurrent(doc)) return;
-  runToggleBatch(eqTargets.length, function (report, finish) {
-    runEquationToLatexBatch(doc, selection, eqTargets, report, finish, actionId);
+  runToggleBatch(eqTargets.length, function (report, finish, actionContext) {
+    runEquationToLatexBatch(doc, selection, eqTargets, report, finish, actionId, actionContext);
   });
 }
 
-function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, actionId) {
+function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, actionId, actionContext) {
   actionId = actionId || newActionId();
   var continuationFont = {};
+  var continuationEnd = null;
   wpsLog("batchEquationToLatex: found " + eqTargets.length + " equations in selection");
 
   var total = eqTargets.length;
@@ -45,7 +49,11 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
 
   report("Replacing with LaTeX", 0);
 
+  var batchCompleted = false;
+  if (actionContext) actionContext.cancelBatch = function () { completeBatch("Source conflict: the action owner changed or the operation was cancelled."); };
   function completeBatch(error) {
+    if (batchCompleted) return;
+    batchCompleted = true;
     if (error) {
       reportClientError({
         action_id: actionId,
@@ -58,8 +66,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
     var skippedCount = total - convertedCount;
     if (convertedCount > 0) {
       if (!error && toggleDocumentIsCurrent(doc)) {
-        resetToggleCaretFormatting(doc);
-        restoreContinuationFont(continuationFont);
+        if (resetToggleCaretFormatting(doc, continuationEnd)) restoreContinuationFont(continuationFont);
       }
       refreshToggleScreen(doc);
     }
@@ -72,9 +79,9 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
       chunk_count: chunkCount
     }));
     if (error || total > 1 || skippedCount > 0) {
-      var title = error || (convertedCount === 0 ? "Failed to convert equations to LaTeX." : "Toggle LaTeX Succeeded!");
+      var title = error || (convertedCount === 0 ? "Failed to convert equations to LaTeX." : (skippedCount > 0 ? "Toggle LaTeX completed with errors." : "Toggle LaTeX Succeeded!"));
       var reason = lastNon422Error || firstUnsupported;
-      var detail = convertedCount === 0 && reason ? "\n\n" + reason : "";
+      var detail = (convertedCount === 0 || skippedCount > 0) && reason ? "\n\n" + reason : "";
       alert(
         title + "\n\n" +
         "Found: " + total + "\n" +
@@ -103,7 +110,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
   }
 
   function applySingleEquationEntry(entry) {
-    if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
+    if ((actionContext && !actionIsCurrent(actionContext)) || g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
       return "The document changed during Toggle LaTeX.";
     }
     var item = entry.item;
@@ -125,14 +132,14 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
         if (firstWrite === null) firstWrite = batchNow();
         g_latexBatchMutating = true;
         var itemContinuationFont = continuationFontForRange(doc.Range(rStart, rEnd), true);
-        replaceEquationWithLatex(doc, rStart, rEnd, latexStr, item.isOmml);
+        continuationEnd = replaceEquationWithLatex(doc, rStart, rEnd, latexStr, item.isOmml);
         continuationFont = itemContinuationFont;
 
         // Check and remove adjacent trailing ZWNJ if present
         try {
-          var afterPos = rStart + latexStr.length;
+          var afterPos = continuationEnd;
           var nextChar = doc.Range(afterPos, afterPos + 1);
-          if (nextChar && nextChar.Text === "‌") {
+          if (nextChar && nextChar.Text === "\u200c") {
             nextChar.Delete();
           }
         } catch (_) {}
@@ -141,6 +148,8 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
         convertedCount++;
       } catch (repErr) {
         var repMsg = (repErr && repErr.message) ? repErr.message : String(repErr);
+        if (!lastNon422Error) lastNon422Error = repMsg;
+        if (repErr && repErr.eqntideRecoveryRequired) return repMsg;
         reportClientError({
           action_id: actionId,
           operation: "toggle_tex",
@@ -150,7 +159,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
         var sourceIntact = false;
         try {
           sourceIntact = getDocEnd(doc) === expectedEnd &&
-            toggleSourceSignature(readToggleEquationXml(doc, item), item.isOmml) === entry.signature;
+            toggleSourceSignature(readToggleEquationXml(doc, item, true), item.isOmml) === entry.signature;
         } catch (_) {}
         if (!sourceIntact) {
           return "WPS changed the document while replacing at " + item.start + ". Check that location before resuming conversion.";
@@ -165,14 +174,16 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
   }
 
   function applyParagraphOmmlGroup(group) {
-    if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
+    if ((actionContext && !actionIsCurrent(actionContext)) || g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
       return "The document changed during Toggle LaTeX.";
     }
     var writeStarted = batchNow();
     var firstItem = group.items[0].entry.item;
+    var continuationItem = firstItem;
     try {
       for (var vIdx = 0; vIdx < group.items.length; vIdx++) {
         var verifyEntry = group.items[vIdx].entry;
+        if (verifyEntry.item.start < continuationItem.start) continuationItem = verifyEntry.item;
         var currentXml = readToggleEquationXml(doc, verifyEntry.item);
         var currentSignature = toggleSourceSignature(currentXml, verifyEntry.item.isOmml);
         if (currentSignature !== verifyEntry.signature) {
@@ -210,10 +221,9 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
 
       if (firstWrite === null) firstWrite = batchNow();
       g_latexBatchMutating = true;
-      var groupContinuationFont = continuationFontForRange(doc.Range(firstItem.start, firstItem.end), true);
+      var groupContinuationFont = continuationFontForRange(doc.Range(continuationItem.start, continuationItem.end), true);
       var rewrittenXml = ommlPackageToPlainText(paragraph.WordOpenXML, replacements);
-      var pEnd = trimTrailingTableMarkers(doc, paragraph.Start, paragraph.End);
-      doc.Range(paragraph.Start, pEnd).InsertXML(rewrittenXml);
+      replaceOmmlParagraphXml(doc, paragraph, rewrittenXml);
       continuationFont = groupContinuationFont;
 
       // Compute post-InsertXML offsets in ascending document order, then clean descending.
@@ -229,11 +239,14 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
       for (var dIdx = postSpans.length - 1; dIdx >= 0; dIdx--) {
         cleanTrailingZwnjAndFormat(postSpans[dIdx].start, postSpans[dIdx].len);
       }
+      continuationEnd = postSpans.length ? postSpans[0].start + postSpans[0].len : null;
 
       expectedEnd = getDocEnd(doc);
       convertedCount += group.items.length;
     } catch (repErr) {
       var repMsg = (repErr && repErr.message) ? repErr.message : String(repErr);
+      if (!lastNon422Error) lastNon422Error = repMsg;
+      if (repErr && repErr.eqntideRecoveryRequired) return repMsg;
       reportClientError({
         action_id: actionId,
         operation: "toggle_tex",
@@ -245,7 +258,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
         for (var cIdx = 0; cIdx < group.items.length; cIdx++) {
           try {
             var chkEntry = group.items[cIdx].entry;
-            if (toggleSourceSignature(readToggleEquationXml(doc, chkEntry.item), chkEntry.item.isOmml) !== chkEntry.signature) {
+            if (toggleSourceSignature(readToggleEquationXml(doc, chkEntry.item, true), chkEntry.item.isOmml) !== chkEntry.signature) {
               allIntact = false;
               break;
             }
@@ -367,7 +380,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
   }
 
   function runNextChunk() {
-    if (g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
+    if ((actionContext && !actionIsCurrent(actionContext)) || g_toggleDocumentChanged || !toggleDocumentIsCurrent(doc) || getDocEnd(doc) !== expectedEnd) {
       completeBatch("The document changed during Toggle LaTeX.");
       return;
     }
@@ -391,6 +404,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
         payloadXml = readToggleEquationXml(doc, eq);
       } catch (readErr) {
         var readMsg = "Could not read or submit equation at " + eq.start + ": " + readErr;
+        if (/Source conflict/.test(readMsg)) { completeBatch(readMsg); return; }
         if (!lastNon422Error) lastNon422Error = readMsg;
         reportClientError({
           action_id: actionId,
@@ -458,6 +472,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
         BRIDGE_URL + "/convert/snippets",
         bodyJson,
         function (status, responseText) {
+          if (actionContext && !actionIsCurrent(actionContext)) { finish(); return; }
           lastResponse = batchNow();
           var parsed = null;
           try { parsed = JSON.parse(responseText); } catch (_) {}
@@ -475,13 +490,11 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
             scheduleNextChunk();
             return;
           }
-          var byId = Object.create(null);
-          for (var rIdx = 0; rIdx < parsed.results.length; rIdx++) {
-            var itemRes = parsed.results[rIdx];
-            if (itemRes && itemRes.id !== undefined) byId[String(itemRes.id)] = itemRes;
-          }
+          var byId;
+          try {byId = strictBatchResults(chunkEntries.map(function (entry) { return entry.id; }), parsed.results); }
+          catch (error) { completeBatch(error.message); return; }
           for (var cIdx = 0; cIdx < chunkEntries.length; cIdx++) {
-            var res = byId[chunkEntries[cIdx].id] || parsed.results[cIdx] || null;
+            var res = byId[chunkEntries[cIdx].id] || null;
             if (res && res.ok && res.status === 200 && res.result) {
               chunkEntries[cIdx].latex = String(res.result).trim();
             } else if (res) {

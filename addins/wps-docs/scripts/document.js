@@ -151,8 +151,12 @@ function trimTrailingBreaks(doc, start, end) {
   if (!doc || typeof start !== "number" || typeof trimmed !== "number") return trimmed;
   while (trimmed > start) {
     try {
+      if (trimmed - start >= 2 && doc.Range(trimmed - 2, trimmed).Text === "\r\u0007") {
+        trimmed -= 2;
+        continue;
+      }
       var ch = doc.Range(trimmed - 1, trimmed).Text;
-      if (ch !== "\r" && ch !== "\n") break;
+      if (ch !== "\r" && ch !== "\n" && ch !== "\u0007") break;
       trimmed--;
     } catch (_) {
       break;
