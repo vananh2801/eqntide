@@ -1,0 +1,348 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { setup, settle, tagEquation, MATHTYPE_READY } = require('./test_wps_slides');
+
+function pictureFixture() {
+  const state = setup();
+  const source = state.host.addShape(state.host.main, 'picture', 70, 90, 120, 45);
+  tagEquation(state.host, source, { mode: 'mathtype', mathml: '<math><mi>old</mi></math>', latex: 'old' });
+  state.source = source;
+  state.context = { slide: state.host.main, replaceShape: source };
+  return state;
+}
+
+for (const failure of ['before', 'noop']) {
+  test(`RB04: ${failure} picture preparation preserves the original`, () => {
+    const { c: controller, env, host, source, context } = pictureFixture();
+    env.faults.failNext('AddPicture', failure);
+    env.faults.failNext('AddPicture', failure);
+    assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), false);
+    assert.deepEqual(host.main.list, [source]);
+    assert.equal(env.faults.calls.includes('shape.Delete'), false);
+    assert.equal(context.mutationPhase, 'restored');
+  });
+}
+
+test('RB03/RB04: an AddPicture partial throw is cleaned before PNG fallback', () => {
+  const { c: controller, env, host, source, context } = pictureFixture();
+  env.faults.failNext('AddPicture', 'after');
+  assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), true);
+  assert.equal(host.main.list.length, 1);
+  assert.notEqual(host.main.list[0], source);
+  assert.equal(context.mutationPhase, 'committed');
+  assert.equal(env.pictureCalls.length, 2);
+});
+
+for (const failure of ['before', 'noop']) {
+  test(`RB05: ${failure} source deletion removes the stage and preserves source identity`, () => {
+    const { c: controller, env, host, source, context } = pictureFixture();
+    const original = source.AlternativeText;
+    env.faults.failNext('shape.Delete', failure);
+    assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), false);
+    assert.deepEqual(host.main.list, [source]);
+    assert.equal(source.AlternativeText, original);
+    assert.equal(context.mutationPhase, 'restored');
+  });
+}
+
+test('RB03: a fully completed source Delete followed by an exception commits once', () => {
+  const { c: controller, env, host, source, context } = pictureFixture();
+  env.faults.failNext('shape.Delete', 'after');
+  assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), true);
+  assert.equal(host.main.list.length, 1);
+  assert.notEqual(host.main.list[0], source);
+  assert.equal(context.mutationPhase, 'committed');
+});
+
+test('RB06: failed stage cleanup reports the original target and recovery required', () => {
+  const { c: controller, env, host, source, context } = pictureFixture();
+  env.faults.failNext('shape.Delete', 'before');
+  env.faults.failNext('shape.Delete', 'before');
+  assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), false);
+  assert.equal(context.recoveryRequired, true);
+  assert.equal(context.mutationPhase, 'recovery_required');
+  assert.equal(host.main.list.includes(source), true);
+  assert.equal(host.main.list.length, 2);
+  assert.match(env.alerts.at(-1), new RegExp('Shape ' + source.Id + ' on slide ' + host.main.SlideID));
+});
+
+test('RB01: metadata must be verifiable before the source is removed', () => {
+  const { c: controller, host, source, context } = pictureFixture();
+  const originalAdd = host.main.Shapes.AddPicture;
+  host.main.Shapes.AddPicture = (...args) => {
+    const stage = originalAdd(...args);
+    Object.defineProperty(stage, 'AlternativeText', { get() { return ''; }, set() { throw Error('Alt unavailable'); } });
+    stage.Tags.Add = () => { throw Error('Tags unavailable'); };
+    return stage;
+  };
+  assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), false);
+  assert.deepEqual(host.main.list, [source]);
+});
+
+for (const failure of ['before', 'after', 'noop']) {
+  test(`RB04: ${failure} textbox preparation leaves the picture intact`, () => {
+    const { c: controller, env, host, source } = pictureFixture();
+    env.faults.failNext('AddTextbox', failure);
+    const summary = controller.newSummary();
+    controller.applyEquationShapeToLatex(source, controller.readMeta(source), 'x', summary, 'failure-case', false);
+    assert.equal(summary.converted, 0);
+    assert.equal(summary.skipped, 1);
+    assert.deepEqual(host.main.list, [source]);
+  });
+}
+
+test('RB08: optional selection and refresh failures leave a committed replacement successful', () => {
+  const { c: controller, host, context } = pictureFixture();
+  const originalAdd = host.main.Shapes.AddPicture;
+  host.main.Shapes.AddPicture = (...args) => {
+    const stage = originalAdd(...args);
+    stage.Select = () => { throw Error('Select failed'); };
+    return stage;
+  };
+  context.afterInsert = () => { throw Error('Refresh failed'); };
+  assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), true);
+  assert.equal(host.main.list.length, 1);
+});
+
+for (const kind of ['group', 'link', 'action', 'animation', 'unknown-animation-api']) {
+  test(`CO02/RB01: ${kind} targets are declined before staging`, () => {
+    const { c: controller, env, host, source, context } = pictureFixture();
+    if (kind === 'group') source.Type = 6;
+    if (kind === 'link') source.Type = 11;
+    if (kind === 'action') source.ActionSettings = { Item() { return { Action: 7 }; } };
+    if (kind === 'animation') host.main.TimeLine.MainSequence = { Count: 1, Item() { return { Shape: source }; } };
+    if (kind === 'unknown-animation-api') delete host.main.TimeLine;
+    assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), false);
+    assert.equal(env.pictureCalls.length, 0);
+    assert.deepEqual(host.main.list, [source]);
+  });
+}
+
+test('CO02: picture replacement preserves rotation, flips and stacking order', () => {
+  const { c: controller, host, source, context } = pictureFixture();
+  const foreground = host.addShape(host.main, 'textbox', 0, 0, 50, 50);
+  source.Rotation = 42;
+  source.HorizontalFlip = -1;
+  assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), true);
+  assert.equal(host.main.list[1], foreground);
+  assert.equal(host.main.list[0].Rotation, 42);
+  assert.equal(host.main.list[0].HorizontalFlip, -1);
+});
+
+function textFixture(partial) {
+  const state = setup();
+  const source = state.host.addShape(state.host.main, 'textbox', 10, 20, 200, 40);
+  source.text = 'A $xy$ tail';
+  const full = source.TextFrame.TextRange;
+  full.Font.Size = 72;
+  full.Characters(4, 1).Font.Italic = -1;
+  full.Characters(5, 1).Font.Color.RGB = 0xff0000;
+  const originalFonts = JSON.parse(JSON.stringify(source.fonts));
+  if (partial) {
+    const originalGet = Object.getOwnPropertyDescriptor(source.TextFrame, 'TextRange').get;
+    Object.defineProperty(source.TextFrame, 'TextRange', { get() {
+      const current = originalGet.call(source.TextFrame);
+      const originalCharacters = current.Characters.bind(current);
+      current.Characters = (start, count) => {
+        const range = originalCharacters(start, count);
+        if (start === 3 && count === 4) range.Delete = () => {
+          originalCharacters(start, 2).Delete();
+          throw Error('Partial text deletion');
+        };
+        return range;
+      };
+      return current;
+    } });
+  }
+  const replacer = state.c.spanReplacer(full, 2, '$xy$');
+  state.source = source;
+  state.originalFonts = originalFonts;
+  state.context = { slide: state.host.main, sourceShape: source,
+    removeSpan: replacer.removeSpan, restoreSpan: replacer.restoreSpan };
+  return state;
+}
+
+test('RB01: unresolved per-character fonts decline text replacement before deletion', () => {
+  const { c: controller, host, env } = setup();
+  const source = host.addShape(host.main, 'textbox', 0, 0, 100, 40);
+  source.text = '$x$';
+  source.TextFrame.TextRange.Characters(1, 1).Font.Size = 9999999;
+  assert.throws(() => controller.spanReplacer(source.TextFrame.TextRange, 0, '$x$'), /formatting safely/);
+  assert.equal(source.text, '$x$');
+  assert.equal(env.faults.calls.includes('text.Delete'), false);
+});
+
+for (const failure of ['before', 'noop', 'partial']) {
+  test(`RB02/RB03: ${failure} text deletion restores rich source without duplicates`, () => {
+    const { c: controller, env, host, source, context, originalFonts } = textFixture(failure === 'partial');
+    if (failure !== 'partial') env.faults.failNext('text.Delete', failure);
+    assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), false);
+    assert.equal(source.text, 'A $xy$ tail');
+    assert.deepEqual(source.fonts, originalFonts);
+    assert.deepEqual(host.main.list, [source]);
+    assert.equal(context.recoveryRequired, undefined);
+  });
+}
+
+test('RB06: failed rich-text restoration still attempts removal of the staged picture', () => {
+  const { c: controller, env, host, source, context } = textFixture(true);
+  env.faults.failNext('Text', 'before');
+  assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), false);
+  assert.equal(context.recoveryRequired, true);
+  assert.deepEqual(host.main.list, [source]);
+});
+
+test('RB07: a recoverable middle picture failure allows the other formulas to commit', async () => {
+  const { c: controller, env, host } = setup();
+  const source = host.addShape(host.main, 'textbox', 10, 20, 200, 40);
+  source.text = '$a$ $b$ $c$';
+  const originalAdd = host.main.Shapes.AddPicture;
+  host.main.Shapes.AddPicture = (path, ...args) => {
+    if (path.includes('_b.')) throw Error('Middle item failed');
+    return originalAdd(path, ...args);
+  };
+  host.selection = host.shapeSelection([source]);
+  controller.ToggleLatex();
+  await settle(env);
+  assert.equal(source.text, ' $b$ ');
+  assert.equal(controller.g_lastToggleSummary.converted, 2);
+  assert.equal(controller.g_lastToggleSummary.skipped, 1);
+  assert.equal(host.main.list.filter(shape => shape.kind === 'picture').length, 2);
+});
+
+test('RB06: recovery-required stops before mutating another selected equation', async () => {
+  const state = pictureFixture();
+  const { c: controller, env, host, source } = state;
+  const second = host.addShape(host.main, 'picture', 10, 20, 40, 20);
+  tagEquation(host, second, { mode: 'mathtype', mathml: '<math/>', latex: 'second' });
+  env.faults.failNext('shape.Delete', 'before');
+  env.faults.failNext('shape.Delete', 'before');
+  host.selection = host.shapeSelection([source, second]);
+  controller.ToggleLatex();
+  await settle(env);
+  assert.equal(controller.g_lastToggleSummary.recoveryRequired, true);
+  assert.equal(controller.g_lastToggleSummary.converted, 0);
+  assert.equal(controller.g_lastToggleSummary.skipped, 2);
+  assert.equal(host.main.list.includes(second), true);
+  assert.equal(host.main.list.filter(shape => shape.kind === 'textbox').length, 1);
+});
+
+for (const property of ['Rotation', 'HorizontalFlip', 'VerticalFlip']) {
+  test(`CO02/RB01: a no-op ${property} on the stage preserves the original source`, () => {
+    const { c: controller, host, source, context } = pictureFixture();
+    source[property] = property === 'Rotation' ? 42 : -1;
+    const originalAdd = host.main.Shapes.AddPicture;
+    host.main.Shapes.AddPicture = (...args) => {
+      const stage = originalAdd(...args);
+      Object.defineProperty(stage, property, { get() { return 0; }, set() {} });
+      return stage;
+    };
+    assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), false);
+    assert.deepEqual(host.main.list, [source]);
+    assert.equal(source[property], property === 'Rotation' ? 42 : -1);
+    assert.match(context.errorMessage, /placement could not be verified/);
+  });
+}
+
+test('CO02: boolean flip wrappers are copied and verified before source deletion', () => {
+  const { c: controller, host, source, context } = pictureFixture();
+  source.HorizontalFlip = true;
+  assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), true);
+  assert.equal(host.main.list[0].HorizontalFlip, -1);
+});
+
+for (const property of ['Left', 'Top']) {
+  test(`CO02/RB01: wrong prepared ${property} preserves the original picture`, () => {
+    const { c: controller, host, source, context } = pictureFixture();
+    const originalAdd = host.main.Shapes.AddPicture;
+    host.main.Shapes.AddPicture = (...args) => {
+      const stage = originalAdd(...args);
+      stage[property] += 10;
+      return stage;
+    };
+    assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), false);
+    assert.deepEqual(host.main.list, [source]);
+    assert.match(context.errorMessage, /position could not be verified/);
+  });
+}
+
+test('CO02: Flip mutating Rotation is handled by flipping before final Rotation assignment', () => {
+  const { c: controller, host, source, context } = pictureFixture();
+  source.Rotation = 30;
+  source.HorizontalFlip = -1;
+  const originalAdd = host.main.Shapes.AddPicture;
+  host.main.Shapes.AddPicture = (...args) => {
+    const stage = originalAdd(...args);
+    const originalFlip = stage.Flip.bind(stage);
+    stage.Flip = dir => {
+      originalFlip(dir);
+      stage.Rotation = (360 - stage.Rotation) % 360;
+    };
+    return stage;
+  };
+  assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), true);
+  assert.equal(host.main.list[0].Rotation, 30);
+  assert.equal(host.main.list[0].HorizontalFlip, -1);
+});
+
+test('RB01/RB02: boolean Bold/Italic font wrappers are captured and restored cleanly', () => {
+  const { c: controller, host, env } = setup();
+  const source = host.addShape(host.main, 'textbox', 10, 20, 200, 40);
+  source.text = 'A $x$ B';
+  const full = source.TextFrame.TextRange;
+  full.Characters(3, 1).Font.Bold = true;
+  full.Characters(3, 1).Font.Italic = false;
+  const replacer = controller.spanReplacer(full, 2, '$x$');
+  env.faults.failNext('text.Delete', 'noop');
+  const context = { slide: host.main, sourceShape: source,
+    removeSpan: replacer.removeSpan, restoreSpan: replacer.restoreSpan };
+  assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), false);
+  assert.equal(source.text, 'A $x$ B');
+  assert.equal(context.recoveryRequired, undefined);
+});
+
+test('CO02: multiline LaTeX normalizes LF to CR in addLatexTextbox', () => {
+  const { c: controller, host, source } = pictureFixture();
+  const summary = controller.newSummary();
+  const originalAddTextbox = host.main.Shapes.AddTextbox;
+  host.main.Shapes.AddTextbox = (...args) => {
+    const box = originalAddTextbox(...args);
+    Object.defineProperty(box.TextFrame.TextRange, 'Text', {
+      get() { return box.text; },
+      set(val) { box.text = String(val).replace(/\r\n|\n/g, '\r'); }
+    });
+    return box;
+  };
+  controller.applyEquationShapeToLatex(source, controller.readMeta(source), 'a\\\nb', summary, 'multiline', false);
+  assert.equal(summary.converted, 1);
+  assert.equal(host.main.list[0].text, '$a\\\rb$');
+});
+
+test('RB04: EMF with bad dimensions is cleaned up and falls back to PNG', () => {
+  const { c: controller, env, host, source, context } = pictureFixture();
+  const originalAdd = host.main.Shapes.AddPicture;
+  host.main.Shapes.AddPicture = (filePath, ...args) => {
+    const stage = originalAdd(filePath, ...args);
+    if (String(filePath).endsWith('.emf')) Object.defineProperty(stage, 'Width', { get() { return 999; }, set() {} });
+    return stage;
+  };
+  assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), true);
+  assert.equal(env.pictureCalls.length, 2);
+  assert.equal(host.main.list.length, 1);
+  assert.notEqual(host.main.list[0], source);
+});
+
+test('RB06: directShapes recovery-required stops before converting mathmlShapeItems', async () => {
+  const state = pictureFixture();
+  const { c: controller, env, host, source } = state;
+  const mathmlOnly = host.addShape(host.main, 'picture', 10, 20, 40, 20);
+  tagEquation(host, mathmlOnly, { mode: 'mathtype', mathml: '<math><mi>z</mi></math>', latex: '' });
+  env.faults.failNext('shape.Delete', 'before');
+  env.faults.failNext('shape.Delete', 'before');
+  host.selection = host.shapeSelection([source, mathmlOnly]);
+  controller.ToggleLatex();
+  await settle(env);
+  assert.equal(controller.g_lastToggleSummary.recoveryRequired, true);
+  assert.equal(env.requests.filter(r => r.url.endsWith('/convert/snippets')).length, 0);
+  assert.equal(host.main.list.includes(mathmlOnly), true);
+});

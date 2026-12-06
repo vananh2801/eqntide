@@ -1,5 +1,6 @@
 // Bound host API calls in large documents while retaining unsaved equation support.
 const assert = require('node:assert/strict');
+const { plainTextDocument } = require('./helpers/plain_text_document');
 const { test } = require('node:test');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -19,20 +20,20 @@ function controller(doc, range) {
 }
 
 function fieldAt(start) {
-  return { Code: { Start: start + 1, End: start + 22, Text: ' EMBED Equation.DSMT4 ' },
-    Result: { Start: start + 23, End: start + 25 } };
+  return { Code: { StoryType: 1, Start: start + 1, End: start + 22, Text: ' EMBED Equation.DSMT4 ' },
+    Result: { StoryType: 1, Start: start + 23, End: start + 25 } };
 }
 
 test('selected live fields avoid all document-wide field collections', () => {
   let documentReads = 0;
   let xmlReads = 0;
   const selected = [fieldAt(50000), fieldAt(50050)];
-  const range = { Start: 50000, End: 50076,
+  const range = { StoryType: 1, Start: 50000, End: 50076,
     Fields: { Count: 2, Item: index => selected[index - 1] } };
   const doc = {
     get Fields() { documentReads++; return { Count: 2000, Item: index => fieldAt(index * 50) }; },
     get Content() { documentReads++; return {}; },
-    Range(start, end) { return { Start: start, End: end,
+    Range(start, end) { return { StoryType: 1, Start: start, End: end,
       get WordOpenXML() { xmlReads++; return equationXml; } }; }
   };
   const context = controller(doc, range);
@@ -45,10 +46,10 @@ test('selected live fields avoid all document-wide field collections', () => {
 test('document field fallback visits only the selected neighborhood', () => {
   let itemReads = 0;
   let xmlReads = 0;
-  const range = { Start: 50000, End: 50076 };
+  const range = { StoryType: 1, Start: 50000, End: 50076 };
   const doc = {
     Fields: { Count: 2000, Item(index) { itemReads++; return fieldAt(index * 50); } },
-    Range(start, end) { return { Start: start, End: end,
+    Range(start, end) { return { StoryType: 1, Start: start, End: end,
       get WordOpenXML() { xmlReads++; return equationXml; } }; }
   };
   const context = controller(doc, range);
@@ -61,11 +62,11 @@ test('document field fallback visits only the selected neighborhood', () => {
 for (const name of ['InlineShapes', 'OMaths']) {
   test('bounded document fallback for ' + name, () => {
     let itemReads = 0;
-    const range = { Start: 50000, End: 50076 };
+    const range = { StoryType: 1, Start: 50000, End: 50076 };
     const doc = { [name]: { Count: 2000, Item(index) {
       itemReads++;
       return { AlternativeText: 'EqnTide equation',
-        Range: { Start: index * 50, End: index * 50 + 1 } };
+        Range: { StoryType: 1, Start: index * 50, End: index * 50 + 1 } };
     } } };
     const context = controller(doc, range);
     const targets = name === 'OMaths' ? context.findOmmlTargetsInRange(range, doc)
@@ -79,9 +80,9 @@ test('missing inserted shapes do not turn binary search into a full scan', () =>
   let itemReads = 0;
   const shapes = { Count: 2000, Item(index) {
     itemReads++;
-    return { Range: { Start: index * 50, End: index * 50 + 1 } };
+    return { Range: { StoryType: 1, Start: index * 50, End: index * 50 + 1 } };
   } };
-  const range = { Start: 50020, End: 50046, InlineShapes: { Count: 0 } };
+  const range = { StoryType: 1, Start: 50020, End: 50046, InlineShapes: { Count: 0 } };
   const doc = { InlineShapes: shapes, Content: { InlineShapes: shapes } };
   const context = controller(doc, range);
   assert.equal(context.findInsertedInlineShape(doc, range, 50020), null);
@@ -90,10 +91,10 @@ test('missing inserted shapes do not turn binary search into a full scan', () =>
 
 test('a caret inside an unindexed field resolves through bounded fallback', () => {
   let itemReads = 0;
-  const range = { Start: 50010, End: 50010 };
+  const range = { StoryType: 1, Start: 50010, End: 50010 };
   const doc = {
     Fields: { Count: 2000, Item(index) { itemReads++; return fieldAt(index * 50); } },
-    Range(start, end) { return { Start: start, End: end, WordOpenXML: equationXml }; }
+    Range(start, end) { return { StoryType: 1, Start: start, End: end, WordOpenXML: equationXml }; }
   };
   const context = controller(doc, range);
   const targets = context.findMathTypeFieldTargetsInRange(range, doc);
@@ -103,9 +104,9 @@ test('a caret inside an unindexed field resolves through bounded fallback', () =
 
 test('malformed search probes still allow valid equations to be found', () => {
   const shapes = { Count: 2000, Item(index) {
-    return { Range: { Start: index === 1000 ? NaN : index * 50, End: index * 50 + 1 } };
+    return { Range: { StoryType: 1, Start: index === 1000 ? NaN : index * 50, End: index * 50 + 1 } };
   } };
-  const range = { Start: 75000, End: 75001 };
+  const range = { StoryType: 1, Start: 75000, End: 75001 };
   const doc = { InlineShapes: shapes, OMaths: shapes };
   const context = controller(doc, range);
   assert.equal(context.findInsertedInlineShape(doc, range, 75000).start, 75000);
@@ -116,17 +117,17 @@ test('preformatted collapsed imports never search document-wide shapes', () => {
   let text = '$x$ suffix\r';
   let imported = '';
   let documentShapeReads = 0;
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: text.length }; },
     get InlineShapes() { documentShapeReads++; return { Count: 0 }; },
     Range(start, end) { return {
-      Start: start, End: end, Font: { Size: 13 }, InlineShapes: { Count: 0 },
+      StoryType: 1, Start: start, End: end, Font: { Size: 13 }, InlineShapes: { Count: 0 },
       get Text() { return text.slice(start, end); },
       set Text(value) { text = text.slice(0, start) + value + text.slice(end); },
       Delete() { text = text.slice(0, start) + text.slice(end); },
       InsertXML(xml) { imported = xml; text = text.slice(0, start) + '#\r' + text.slice(end); }
     }; }
-  };
+  });
   const context = controller(doc, doc.Range(0, 3));
   const xml = '<pkg:package><w:r><w:object w:dxaOrig="224" w:dyaOrig="232">' +
     '<v:shapetype id="_x0000_i1_type"/><v:shape id="_x0000_i1" type="#_x0000_i1_type"' +

@@ -15,14 +15,15 @@ function controller() {
 function fixture(content, fonts = {}) {
   const defaults = { Name: 'Arial', Size: 13, Bold: 0, Italic: 0 };
   const document = {
+    Content: { End: content.length },
     Range(start, end) {
       return {
-        Document: document, Start: start, End: end,
+        StoryType: 1, Document: document, Start: start, End: end,
         Text: content.slice(start, end), Font: fonts[start] || defaults,
         InlineShapes: { Count: content[start] === '\x01' ? 1 : 0 },
         OMaths: { Count: 0 }, Fields: { Count: 0 },
-        Paragraphs: { Item() { return { Range: {
-          Start: 0, End: content.length, Style: { Font: defaults }
+        Paragraphs: { Item() { return { StoryType: 1, Range: {
+          StoryType: 1, Start: 0, End: content.length, Style: { Font: defaults }
         } }; } }
       };
     }
@@ -55,7 +56,7 @@ function fixture(content, fonts = {}) {
   fieldDoc.Range = (start, end) => {
     const range = originalRange(start, end);
     if (start >= 1 && start < 5) range.Fields = {
-      Count: 1, Item() { return { Code: { Start: 2 }, Result: { End: 5 } }; }
+      Count: 1, Item() { return { Code: { StoryType: 1, Start: 2 }, Result: { End: 5 } }; }
     };
     return range;
   };
@@ -63,13 +64,13 @@ function fixture(content, fonts = {}) {
 }
 
 // Simulate host import inheriting 13pt at both paragraph end and between text.
-for (const content of ['Tìm \r', 'Tìm tiếp\r']) {
+for (const content of ['See \r', 'See tiếp\r']) {
   const context = controller();
   const font = { Name: 'Times New Roman', Size: 72, Bold: -1, Italic: -1 };
   const document = fixture(content);
   const range = document.Range(4, 4);
   range.Font = font;
-  const selection = { Start: 4, End: 4, Font: font, Range: range };
+  const selection = { StoryType: 1, Start: 4, End: 4, Font: font, Range: range };
   context.wps = { Application: { ActiveDocument: document, Selection: selection } };
   const continuation = context.beginContinuationSession(range, false);
   context.InsertMathTypeEquation = data => {
@@ -86,7 +87,7 @@ for (const content of ['Tìm \r', 'Tìm tiếp\r']) {
   assert.equal(selection.Font.Position, 0);
   assert.equal(selection.Font.Subscript, false);
   assert.equal(selection.Font.Superscript, false);
-  assert.equal(context.g_continuationSession, null);
+  assert.equal(context.g_currentAction, null);
   assert.equal(font.Size, 72, 'existing text must not be formatted');
 }
 
@@ -95,7 +96,7 @@ for (const content of ['Tìm \r', 'Tìm tiếp\r']) {
   const document = fixture('text\r');
   const range = document.Range(4, 4);
   range.Font = { Size: 72 };
-  const selection = { Start: 4, End: 4, Font: { Size: 72 } };
+  const selection = { StoryType: 1, Start: 4, End: 4, Font: { Size: 72 } };
   context.wps = { Application: { ActiveDocument: document, Selection: selection } };
   const cancelled = context.beginContinuationSession(range, false);
   context.cancelPendingSession();
@@ -110,7 +111,7 @@ for (const content of ['Tìm \r', 'Tìm tiếp\r']) {
   context.wps.Application.ActiveDocument = {};
   context.HandleSessionResult(result, current);
   assert.equal(imports, 0);
-  assert.equal(context.g_continuationSession, null);
+  assert.equal(context.g_currentAction, null);
   context.wps.Application.ActiveDocument = document;
   current = context.beginContinuationSession(range, false);
   context.HandleSessionResult(result, current);
@@ -118,10 +119,10 @@ for (const content of ['Tìm \r', 'Tìm tiếp\r']) {
   const failure = context.beginContinuationSession(range, false);
   context.InsertMathTypeEquation = () => false;
   assert.throws(() => context.HandleSessionResult(result, failure));
-  assert.equal(context.g_continuationSession, null);
+  assert.equal(context.g_currentAction, null);
   const cancellation = context.beginContinuationSession(range, false);
   context.HandleSessionResult({ status: 'cancelled' }, cancellation);
-  assert.equal(context.g_continuationSession, null);
+  assert.equal(context.g_currentAction, null);
 }
 
 console.log('WPS continuation formatting tests passed');
@@ -129,16 +130,17 @@ console.log('WPS continuation formatting tests passed');
 // WPS can return a new JavaScript wrapper for ActiveDocument on every read.
 {
   const context = controller();
-  const selection = { Start: 4, End: 4, Range: { Font: { Size: 72 } }, Font: { Size: 72 } };
+  const document = fixture('Text here', { 4: { Size: 72 } });
+  const selection = { StoryType: 1, Start: 4, End: 4, Range: document.Range(4, 4), Font: { Size: 72 } };
   context.wps = { Application: { Selection: selection,
-    get ActiveDocument() { return { FullName: '/tmp/font-test.docx' }; } } };
+    get ActiveDocument() { return { ...document, FullName: '/tmp/font-test.docx', Windows: { Item() { return { Hwnd: 172 }; } } }; } } };
   let launch = null;
   let wait = null;
   let payload = null;
   context.ensureBridgeRunning = callback => callback();
   context.ajaxPost = (url, body, callback) => {
     payload = JSON.parse(body);
-    callback(200, JSON.stringify({ session_id: 'font-session' }));
+    callback(200, JSON.stringify({ status: 'ok', session_id: 'font-session' }));
   };
   context.LaunchDesktopEditor = session => { launch = session; };
   context.WaitSession = (session, callback) => { wait = callback; };
@@ -156,8 +158,8 @@ console.log('WPS continuation formatting tests passed');
 // Exercise the Toggle TeX entry point through the conversion callback.
 {
   const context = controller();
-  const document = fixture('Tìm $x$\r', { 4: { Name: 'Arial', Size: 72, Bold: -1, Italic: 0 } });
-  const selection = { Start: 5, End: 5, Range: document.Range(5, 5), Font: { Size: 72 } };
+  const document = fixture('See $x$\r', { 4: { Name: 'Arial', Size: 72, Bold: -1, Italic: 0 } });
+  const selection = { StoryType: 1, Start: 5, End: 5, Range: document.Range(5, 5), Font: { Size: 72 } };
   context.wps = { Application: { ActiveDocument: document, Selection: selection } };
   context.detectEnclosingLatexAtCursor = (_doc, _sel, callback) => callback(null, {
     range: document.Range(4, 7), text: '$x$', latex: 'x', start: 4, end: 7, strictlyInside: true
@@ -183,7 +185,7 @@ console.log('WPS Insert wrapper identity and Toggle TeX continuation tests passe
   const context = controller();
   const namespace = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const source = `<w:document xmlns:w="${namespace}" xmlns:o="urn:schemas-microsoft-com:office:office"><w:body><w:p>` +
-    '<w:r><w:rPr><w:sz w:val="144"/></w:rPr><w:t>Tìm </w:t></w:r>' +
+    '<w:r><w:rPr><w:sz w:val="144"/></w:rPr><w:t>See </w:t></w:r>' +
     '<w:r><w:rPr><w:position w:val="-38"/><w:sz w:val="26"/></w:rPr>' +
     '<w:object><o:OLEObject ProgID="Equation.DSMT4"/></w:object></w:r>' +
     '<w:r><w:rPr><w:sz w:val="26"/></w:rPr><w:t>suffix</w:t></w:r>' +
@@ -193,7 +195,7 @@ console.log('WPS Insert wrapper identity and Toggle TeX continuation tests passe
   const tree = new DOMParser().parseFromString(persisted, 'application/xml');
   const runs = tree.getElementsByTagNameNS(namespace, 'r');
   assert.equal(runs.length, 3, 'font persistence must not swallow adjacent runs');
-  assert.equal(runs[0].textContent, 'Tìm ');
+  assert.equal(runs[0].textContent, 'See ');
   assert.equal(runs[2].textContent, 'suffix');
   const properties = runs[1].getElementsByTagNameNS(namespace, 'rPr')[0];
   const value = name => properties.getElementsByTagNameNS(namespace, name)[0].getAttributeNS(namespace, 'val');

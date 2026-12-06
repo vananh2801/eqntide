@@ -1,3 +1,5 @@
+const { plainTextDocument } = require('./helpers/plain_text_document');
+const { failurePlan } = require('./helpers/failures');
 const { loadEntry } = require('./entry_scripts');
 // Install test-only XML DOM: npm ci --prefix tests/wps
 // Run with: npm test --prefix tests/wps
@@ -9,7 +11,7 @@ const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
 const nsM = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
 const nsW = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 function controller() {
-  const context = vm.createContext({ console, DOMParser, XMLSerializer, alert: message => { throw Error(message); } });
+  const context = vm.createContext({ console, DOMParser, XMLSerializer, setTimeout: (callback, delay) => delay >= 900000 ? 0 : callback(), clearTimeout() {}, alert: message => { throw Error(message); } });
   loadEntry(context, path.join(__dirname, '../../addins/wps-docs'));
   context.wpsLog = () => {};
   return context;
@@ -200,15 +202,20 @@ function mockBridgeAjax(convertItem, extra = {}) {
 // Toggle must recognize bare \\dfrac as well as delimited formulas.
 for (const source of [String.raw`\dfrac{1}{2}`, String.raw`$\dfrac{1}{2}$`, String.raw`\[\dfrac{1}{2}\]`]) {
   const c = controller();
-  const selection = { Start: 10, End: 10 + source.length, Text: source };
-  const doc = {};
+  const selection = { StoryType: 1, Start: 10, End: 10 + source.length, Text: source };
+  const text = ' '.repeat(10) + source;
+  const doc = plainTextDocument({ Content: { End: text.length }, Range(start = 0, end = text.length) {
+    return { StoryType: 1, Start: start, End: end, Font: { Size: 12 }, get Text() { return text.slice(this.Start, this.End); } };
+  } });
+  selection.Range = doc.Range(selection.Start, selection.End);
   let captured;
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.ensureBridgeRunning = callback => callback();
   c.ajaxPost = mockBridgeAjax(() => ({ status: 200, body: {} }));
   c.batchLatexToMathType = (actualDoc, actualSelection, matches) => {
     assert.equal(actualDoc, doc);
-    assert.equal(actualSelection, selection);
+    assert.equal(actualSelection.Start, selection.Start);
+    assert.equal(actualSelection.End, selection.End);
     captured = matches;
   };
   c.ToggleLatex();
@@ -230,12 +237,12 @@ for (const suffix of [', after equation.\r', '\rNext paragraph.\r', ' , keep whi
   let received;
   let equation = null;
   const selection = { Font: { Position: -8 } };
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: text.length }; },
     Range(start, end) {
-      if (start === undefined) return { End: text.length };
+      if (start === undefined) return { StoryType: 1, End: text.length };
       return {
-        Start: start, End: end, Font: {},
+        StoryType: 1, Start: start, End: end, Font: {},
         get Text() { return text.slice(this.Start, this.End); },
         get OMaths() {
           if (omathMode === 'throws') throw Error('OMaths unavailable');
@@ -251,15 +258,15 @@ for (const suffix of [', after equation.\r', '\rNext paragraph.\r', ' , keep whi
           text = text.slice(0, this.Start) + replacement + text.slice(this.End);
           this.End = this.Start + replacement.length;
           if (packageInput) equation = {
-            Type: 0, Range: { Start: start, End: start + 2 + (omathMode === 'includes-break' ? addedBreak.length : 0), Font: { Position: -8 } }
+            Type: 0, Range: { StoryType: 1, Start: start, End: start + 2 + (omathMode === 'includes-break' ? addedBreak.length : 0), Font: { Position: -8 } }
           };
         }
       };
     }
-  };
+  });
   selection.Range = doc.Range(6, editing ? 7 : 6);
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
-  if (editing) { c.g_editRangeStart = 6; c.g_editRangeEnd = 7; }
+  if (editing) c.g_currentAction = { range: selection.Range, operation: "edit" };
   c.InsertFlatOpcToSelection = () => { throw Error('OMML must use its dedicated package handler'); };
   const omml = '<m:oMath xmlns:m="' + nsM + '"><m:r><m:t>x</m:t></m:r></m:oMath>';
   const flat_opc = '<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage"><w:p xmlns:w="' + nsW + '">' + omml + '</w:p></pkg:package>';
@@ -294,10 +301,10 @@ for (const withPackagePosition of [false, true]) {
   });
   let text = 'abc' + (editing ? '#' : '') + ',suffix';
   let imported = null;
-  const pic = { Range: { Start: 3, End: 4, Font: shapeFont } };
-  const doc = { Range(start, end) {
-    if (start === undefined) return { End: text.length };
-    return { Start: start, End: end, Font: shapeFont,
+  const pic = { Range: { StoryType: 1, Start: 3, End: 4, Font: shapeFont } };
+  const doc = plainTextDocument({ Range(start, end) {
+    if (start === undefined) return { StoryType: 1, End: text.length };
+    return { StoryType: 1, Start: start, End: end, Font: shapeFont,
       get Text() { return text.slice(start, end); },
       Delete() { text = text.slice(0, start) + text.slice(end); },
       InsertXML(xml) { imported = xml; text = text.slice(0, start) + '#\r' + text.slice(end); },
@@ -305,7 +312,7 @@ for (const withPackagePosition of [false, true]) {
         AddPicture() { throw Error('must retain OLE, not insert only EMF'); } },
       Paragraphs: { Item: () => null }
     };
-  } };
+  } });
   const target = doc.Range(3, editing ? 4 : 3);
   const equationXml = '<o:OLEObject ProgID="Equation.DSMT4"/>';
   const packageXml = '<pkg:package>' + (withPackagePosition
@@ -357,26 +364,32 @@ for (const branch of ['single', 'selected', 'batch']) {
   let mathPresent = true;
   let imported = false;
   let cursor;
-  const equation = { Range: { Start: 20, End: 35 }, Remove() {} };
-  const paragraph = { Start: 0, End: 37, WordOpenXML: source,
-    OMaths: { Count: 2, Item: i => i === 2 ? equation : { Range: { Start: 4, End: 5 } } } };
-  const doc = { Range(start, end) {
-    return { Start: start, End: end, Font: {}, WordOpenXML: '<m:oMath/>',
+  let storyText = 'abcdefghijklmnopqrst' + '1/2x=3'.padEnd(15, ' ') + '.\r';
+  let currentXml = source;
+  const equation = { Range: { StoryType: 1, Start: 20, End: 35 }, Remove() {} };
+  const paragraph = { StoryType: 1, Start: 0, End: 37, WordOpenXML: source,
+    OMaths: { Count: 2, Item: i => i === 2 ? equation : { Range: { StoryType: 1, Start: 4, End: 5 } } } };
+  const doc = plainTextDocument({ get Content() { return { End: storyText.length }; },
+    Range(start = 0, end = storyText.length) {
+    return { StoryType: 1, Start: start, End: end, Font: {},
+      get WordOpenXML() { return start === 0 ? currentXml : (mathPresent ? '<m:oMath/>' : '<w:r/>'); },
       OMaths: { Count: mathPresent && start >= 20 ? 1 : 0, Item: () => equation },
       Paragraphs: { Item: () => ({ Range: paragraph }) },
-      get Text() { return ''; },
+      get Text() { return storyText.slice(start, end); },
       set Text(value) { throw Error('must not assign Text inside OMML'); },
       InsertXML(xml) {
         assert.equal(start, 0); assert.equal(end, 37);
         const tree = new DOMParser().parseFromString(xml, 'application/xml');
         assert.equal(tree.getElementsByTagNameNS(nsM, 'oMath').length, 1);
         assert.ok(Array.from(tree.getElementsByTagNameNS(nsW, 't')).some(t => t.textContent === '$\\frac{1}{2}x=3$'));
+        currentXml = xml;
+        storyText = storyText.slice(0, 20) + '$\\frac{1}{2}x=3$' + storyText.slice(35);
         imported = true; mathPresent = false;
       },
       Select() { cursor = start; }
     };
-  } };
-  const selection = { Start: 21, End: 21, Font: {}, Collapse() {} };
+  } });
+  const selection = { StoryType: 1, Start: 21, End: 21, Font: {}, Collapse() {} };
   selection.Range = doc.Range(21, 21);
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.ensureBridgeRunning = callback => callback();
@@ -388,6 +401,7 @@ for (const branch of ['single', 'selected', 'batch']) {
     assert.equal(cursor, 20 + '$\\frac{1}{2}x=3$'.length);
   } else if (branch === 'selected') {
     selection.Start = 20; selection.End = 35;
+    selection.Range = doc.Range(20, 35);
     selection.Text = '1/2x=3';
     c.findAllEquationTargetsInRange = () => targets;
     c.ToggleLatex();
@@ -404,13 +418,13 @@ for (const branch of ['single', 'selected', 'batch']) {
   c.alert = msg => alerts.push(msg);
   let text = 'Before $\\enclose{verticalstrike}{x}$ middle $\\frac{1}{2}$ after';
   const replaced = [];
-  const doc = {
+  const doc = plainTextDocument({
     Range(start, end) {
-      if (start === undefined) return { End: text.length };
-      return { Start: start, End: end, Font: {}, get Text() { return text.slice(this.Start, this.End); } };
+      if (start === undefined) return { StoryType: 1, End: text.length };
+      return { StoryType: 1, Start: start, End: end, Font: {}, get Text() { return text.slice(this.Start, this.End); } };
     }
-  };
-  const selection = { Start: 0, End: text.length, Text: text, Range: doc.Range(0, text.length), Collapse() {} };
+  });
+  const selection = { StoryType: 1, Start: 0, End: text.length, Text: text, Range: doc.Range(0, text.length), Collapse() {} };
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.ensureBridgeRunning = callback => callback();
   c.insertMathTypeAtDocRange = (d, targetRange, convData) => {
@@ -458,18 +472,18 @@ const context = controller();
   let capturedSessionReq = null;
 
   const oleRange = {
-    Start: oleStart,
+    StoryType: 1, Start: oleStart,
     End: oleEnd,
     Font: { Size: 12 },
     WordOpenXML: '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/></pkg:package>',
     Select() {}
   };
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: text.length }; },
     Range(start, end) {
-      if (start === undefined) return { End: text.length };
+      if (start === undefined) return { StoryType: 1, End: text.length };
       return {
-        Start: start,
+        StoryType: 1, Start: start,
         End: end,
         Font: { Size: 12 },
         get Text() { return text.slice(this.Start, this.End); },
@@ -483,9 +497,9 @@ const context = controller();
         Select() {}
       };
     }
-  };
+  });
   const selection = {
-    Start: oleStart,
+    StoryType: 1, Start: oleStart,
     End: oleEnd,
     InlineShapes: { Count: 1, Item: () => ({ Range: oleRange, OLEFormat: { ProgID: 'Equation.DSMT4' } }) },
     Range: oleRange
@@ -496,29 +510,29 @@ const context = controller();
   c.WaitSession = () => {};
   c.ajaxPost = (url, body, cb) => {
     capturedSessionReq = JSON.parse(body);
-    cb(200, JSON.stringify({ session_id: 'sess-ole-26' }));
+    cb(200, JSON.stringify({ status: 'ok', session_id: 'sess-ole-26' }));
   };
 
   c.EditEquation();
-  assert.equal(c.g_editRangeStart, oleStart);
-  assert.equal(c.g_editRangeEnd, oleEnd + 1, 'must preserve full 26-char OLE field plus trailing U+200C');
+  assert.equal(c.g_currentAction.range.Start, oleStart);
+  assert.equal(c.g_currentAction.range.End, oleEnd + 1, 'must preserve full 26-char OLE field plus trailing U+200C');
   assert.ok(capturedSessionReq);
 
   // ToggleLatex on the same 26-char OLE InlineShape (both collapsed-cursor and selected)
   // must replace the entire field, leaving zero orphan chars.
   let toggleCursor = null;
   const toggleShapeRange = {
-    Start: oleStart,
+    StoryType: 1, Start: oleStart,
     End: oleEnd,
     WordOpenXML: oleRange.WordOpenXML,
     Select() {}
   };
-  const docToggle = {
+  const docToggle = plainTextDocument({
     get Content() { return { End: text.length }; },
     Range(start, end) {
-      if (start === undefined) return { End: text.length };
+      if (start === undefined) return { StoryType: 1, End: text.length };
       return {
-        Start: start,
+        StoryType: 1, Start: start,
         End: end,
         Font: { Position: -5, Subscript: false, Superscript: false },
         WordOpenXML: oleRange.WordOpenXML,
@@ -534,12 +548,12 @@ const context = controller();
         Select() { toggleCursor = this.Start; }
       };
     }
-  };
+  });
   c.wps = {
     Application: {
       ActiveDocument: docToggle,
       Selection: {
-        Start: oleStart,
+        StoryType: 1, Start: oleStart,
         End: oleStart,
         InlineShapes: { Count: 1, Item: () => ({ Range: toggleShapeRange }) },
         Range: docToggle.Range(oleStart, oleStart),
@@ -567,21 +581,21 @@ for (const atDocEnd of [false, true]) {
   const editStart = 'Start '.length;
   const editEnd = editStart + oldOle.length + 1;
   const shapeFont = {};
-  const pic = { Range: { Start: editStart + 1, End: editStart + 1 + newOle.length, Font: shapeFont } };
+  const pic = { Range: { StoryType: 1, Start: editStart + 1, End: editStart + 1 + newOle.length, Font: shapeFont } };
   let insertedAt = null;
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: text.length }; },
     // range.InlineShapes is intentionally empty; only doc.InlineShapes exposes the new shape at +1 offset.
     get InlineShapes() { return { Count: 1, Item: () => pic }; },
     Range(start, end) {
-      if (start === undefined) return { End: text.length };
+      if (start === undefined) return { StoryType: 1, End: text.length };
       return {
-        Start: start,
+        StoryType: 1, Start: start,
         End: end,
         Font: (start >= pic.Range.Start && end <= pic.Range.End) ? shapeFont : { Position: 0 },
         get Text() { return text.slice(this.Start, this.End); },
         InlineShapes: { Count: 0, Item: () => null },
-        Paragraphs: { Item: () => ({ Range: { Start: 0, End: text.length } }) },
+        Paragraphs: { Item: () => ({ Range: { StoryType: 1, Start: 0, End: text.length } }) },
         Delete() { text = text.slice(0, this.Start) + text.slice(this.End); },
         InsertXML(xml) {
           assert.match(xml, /<w:sz w:val="144"\s*\/>/, 'imported object must persist 72pt for caret re-entry');
@@ -597,12 +611,13 @@ for (const atDocEnd of [false, true]) {
         }
       };
     }
-  };
+  });
   c.wps = { Application: { ActiveDocument: doc,
-    Selection: { Start: editStart, End: editStart, Font: { Size: 72, Name: 'Arial' } } } };
+    Selection: { StoryType: 1, Start: editStart, End: editStart, Font: { Size: 72, Name: 'Arial' } } } };
   const continuation = c.beginContinuationSession(doc.Range(editStart, editStart), false);
-  c.g_editRangeStart = editStart;
-  c.g_editRangeEnd = editEnd;
+  continuation.range = doc.Range(editStart, editEnd);
+  continuation.operation = "edit";
+  continuation.sourceSnapshot = c.captureWriterSource(continuation.range, doc);
   const packageXml = '<pkg:package><w:r><w:rPr><w:position w:val="-8"/></w:rPr><w:object><o:OLEObject ProgID="Equation.DSMT4"/></w:object></w:r></pkg:package>';
   c.HandleSessionResult({ status: 'ready', flat_opc: packageXml, width_pt: 24, height_pt: 14, depth_pt: 4, font_pt: 24 }, continuation);
   assert.equal(c.wps.Application.Selection.Font.Size, 72);
@@ -628,13 +643,13 @@ for (const atDocEnd of [false, true]) {
   c.wpsLog = msg => logs.push(msg);
 
   let text = 'A B';
-  const docNoShape = {
+  const docNoShape = plainTextDocument({
     get Content() { return { End: text.length }; },
     InlineShapes: { Count: 0, Item: () => null },
     Range(start, end) {
-      if (start === undefined) return { End: text.length };
+      if (start === undefined) return { StoryType: 1, End: text.length };
       return {
-        Start: start,
+        StoryType: 1, Start: start,
         End: end,
         Font: {},
         get Text() { return text.slice(this.Start, this.End); },
@@ -644,7 +659,7 @@ for (const atDocEnd of [false, true]) {
         Select() {}
       };
     }
-  };
+  });
   c.wps = { Application: { ActiveDocument: docNoShape, Selection: { Range: docNoShape.Range(2, 2), Collapse() {}, Font: {} } } };
   c.HandleSessionResult({
     status: 'ready',
@@ -655,17 +670,17 @@ for (const atDocEnd of [false, true]) {
   assert.equal(text, 'A EQB');
 
   // Genuine InsertXML exception must log error and alert with concrete message.
-  const docThrows = {
+  const docThrows = plainTextDocument({
     get Content() { return { End: 3 }; },
     Range(start, end) {
       return {
-        Start: start || 0,
+        StoryType: 1, Start: start || 0,
         End: end || 0,
         get Text() { return ''; },
         InsertXML() { throw new Error('COM InsertXML rejected package'); }
       };
     }
-  };
+  });
   c.wps = { Application: { ActiveDocument: docThrows, Selection: { Range: docThrows.Range(0, 0) } } };
   c.HandleSessionResult({
     status: 'ready',
@@ -680,14 +695,14 @@ for (const atDocEnd of [false, true]) {
 for (const markup of ['<w:drawing/>', '<o:OLEObject ProgID="Equation.DSMT4"/>']) {
   for (const position of [4, 5]) {
     const c = controller();
-    const range = { Start: 4, End: 5, WordOpenXML: markup };
+    const range = { StoryType: 1, Start: 4, End: 5, WordOpenXML: markup };
     const shapes = { Count: 1, Item: () => ({ Range: range }) };
     const selection = {
-      Start: position, End: position, WordOpenXML: markup,
-      Range: { Start: position, End: position, WordOpenXML: markup },
+      StoryType: 1, Start: position, End: position, WordOpenXML: markup,
+      Range: { StoryType: 1, Start: position, End: position, WordOpenXML: markup },
       Words: { Count: 1, Item: () => ({ InlineShapes: shapes }) },
     };
-    const doc = { Content: { End: 10 }, Range: () => ({ Text: ' ', InlineShapes: shapes }) };
+    const doc = { Content: { End: 10 }, Range: (start, end) => ({ StoryType: 1, Start: start, End: end, Text: ' '.repeat(Math.max(0, end - start)), InlineShapes: start <= 4 && end >= 5 ? shapes : { Count: 0 } }) };
     c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
     c.ensureBridgeRunning = cb => cb();
     c.ajaxPost = mockBridgeAjax(() => assert.fail('an adjacent object must not trigger conversion'));
@@ -707,18 +722,18 @@ for (const markup of ['<w:drawing/>', '<o:OLEObject ProgID="Equation.DSMT4"/>'])
   let text = 'Cho $a=1$ và $b=2$ xong.\r';
   const shapes = [];
   let docEndBias = 0; // Simulates WPS field/end drift causing pre-pic suffix check to miss.
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: text.length + docEndBias }; },
     get InlineShapes() { return { Count: shapes.length, Item: idx => shapes[idx - 1] }; },
     Range(start, end) {
-      if (start === undefined) return { End: text.length + docEndBias };
+      if (start === undefined) return { StoryType: 1, End: text.length + docEndBias };
       return {
-        Start: start,
+        StoryType: 1, Start: start,
         End: end,
         Font: { Size: 72, Position: 0 },
         get Text() { return text.slice(this.Start, this.End); },
         InlineShapes: { Count: 0, Item: () => null },
-        Paragraphs: { Item: () => ({ Range: { Start: 0, End: text.length } }) },
+        Paragraphs: { Item: () => ({ Range: { StoryType: 1, Start: 0, End: text.length } }) },
         Delete() { text = text.slice(0, this.Start) + text.slice(this.End); },
         InsertXML() {
           const ole = '<' + 'OLE_26_CHARS_PLACEHOLDER' + '>';
@@ -728,14 +743,14 @@ for (const markup of ['<w:drawing/>', '<o:OLEObject ProgID="Equation.DSMT4"/>'])
           selection.Font = { Size: 13 };
           docEndBias = 1; // Causes insertedEnd to overshoot suffix match on pre-pic check.
           text = text.slice(0, this.Start) + ole + '\r' + text.slice(this.End);
-          shapes.push({ Range: { Start: this.Start, End: this.Start + 26, Font: {} } });
+          shapes.push({ Range: { StoryType: 1, Start: this.Start, End: this.Start + 26, Font: {} } });
         },
         Select() {}
       };
     }
-  };
+  });
   const selection = {
-    Start: 0,
+    StoryType: 1, Start: 0,
     End: text.length - 1,
     get Text() { return text.slice(this.Start, this.End); },
     Range: doc.Range(0, text.length - 1),
@@ -769,26 +784,27 @@ for (const markup of ['<w:drawing/>', '<o:OLEObject ProgID="Equation.DSMT4"/>'])
   }
   let convertedLatex = null;
   let insertedRange = null;
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: docText.length }; },
     Range(start, end) {
-      if (start === undefined) return { End: docText.length };
+      if (start === undefined) return { StoryType: 1, End: docText.length };
       return {
-        Start: start,
+        StoryType: 1, Start: start,
         End: end,
         Font: { Size: 12 },
         get Text() { return sliceToParaText(this.Start, this.End); },
+        Paragraphs: { Item: () => ({ Range: { StoryType: 1, Start: 0, End: docText.length, Text: paraVisibleText } }) },
         InlineShapes: { Count: 0, Item: () => null },
         OMaths: { Count: 0 }
       };
     }
-  };
+  });
   const selection = {
-    Start: curPos,
+    StoryType: 1, Start: curPos,
     End: curPos,
     Paragraphs: {
       Item: () => ({
-        Range: { Start: 0, End: docText.length, Text: paraVisibleText }
+        Range: { StoryType: 1, Start: 0, End: docText.length, Text: paraVisibleText }
       })
     },
     Range: doc.Range(curPos, curPos)
@@ -817,28 +833,28 @@ console.log('WPS MathType OLE range, fallback, and error-diagnostic tests passed
   c.alert = msg => alerts.push(msg);
   let text = 'Cho $a=1$ và $b=2$ xong.\r';
   const sentFonts = [];
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: text.length }; },
     Range(start, end) {
-      if (start === undefined) return { End: text.length };
+      if (start === undefined) return { StoryType: 1, End: text.length };
       return {
-        Start: start,
+        StoryType: 1, Start: start,
         End: end,
         Font: { Size: 9999999 },
         get Text() { return text.slice(this.Start, this.End); },
         InlineShapes: { Count: 0, Item: () => null },
-        Paragraphs: { Item: () => ({ Range: { Start: 0, End: text.length } }) },
+        Paragraphs: { Item: () => ({ Range: { StoryType: 1, Start: 0, End: text.length } }) },
         Delete() { text = text.slice(0, this.Start) + text.slice(this.End); },
         InsertXML() { text = text.slice(0, this.Start) + 'M' + text.slice(this.End); },
         Select() {}
       };
     }
-  };
+  });
   const selection = {
-    Start: 0,
+    StoryType: 1, Start: 0,
     End: text.length - 1,
     get Text() { return text.slice(this.Start, this.End); },
-    Range: { Start: 0, End: text.length - 1, Font: { Size: 9999999 } },
+    Range: { StoryType: 1, Start: 0, End: text.length - 1, Font: { Size: 9999999 } },
     Font: { Size: 9999999 },
     Collapse() {}
   };
@@ -887,17 +903,17 @@ for (const platform of ['Linux x86_64', 'Win32']) {
   function visibleSlice(s, e) {
     return docText.slice(s, e).replace(ole26, '#');
   }
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: docText.length }; },
     Range(start, end) {
-      if (start === undefined) return { End: docText.length };
+      if (start === undefined) return { StoryType: 1, End: docText.length };
       return {
-        Start: start,
+        StoryType: 1, Start: start,
         End: end,
         Font: { Size: 12 },
         get Text() { rangeCalls++; return visibleSlice(this.Start, this.End); },
         InlineShapes: { Count: 0, Item: () => null },
-        Paragraphs: { Item: () => ({ Range: { Start: 0, End: docText.length } }) },
+        Paragraphs: { Item: () => ({ Range: { StoryType: 1, Start: 0, End: docText.length } }) },
         Delete() { assert.fail('verified LaTeX should be replaced directly'); },
         InsertXML() {
           imported.push(this.Text);
@@ -906,13 +922,13 @@ for (const platform of ['Linux x86_64', 'Win32']) {
         Select() {}
       };
     }
-  };
+  });
   let collapses = 0;
   const selection = {
-    Start: 0,
+    StoryType: 1, Start: 0,
     End: docText.length,
     get Text() { return visibleText; },
-    Range: { Start: 0, End: docText.length, Font: { Size: 12 } },
+    Range: { StoryType: 1, Start: 0, End: docText.length, Font: { Size: 12 } },
     Collapse() { collapses++; }
   };
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
@@ -968,8 +984,8 @@ for (const platform of ['Linux x86_64', 'Win32']) {
   assert.equal(messages[0], 'Inserting (0 / 35)…');
   assert.ok(messages.some(message => /^Inserting \([1-9]/.test(message)));
   assert.equal(messages.at(-1), null);
-  assert.equal(alerts.length, 1);
-  assert.match(alerts[0], /Found: 35[\s\S]*Converted: 35[\s\S]*Skipped\/Errors: 0/);
+  assert.equal(alerts.filter(message => /already running/.test(message)).length, 2);
+  assert.match(alerts.at(-1), /Found: 35[\s\S]*Converted: 35[\s\S]*Skipped\/Errors: 0/);
 }
 console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift tests passed');
 
@@ -977,9 +993,9 @@ console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift test
 {
   const c = controller();
   const ole = '<o:OLEObject ProgID="Equation.DSMT4"/>';
-  const shape = { AlternativeText: 'EqnTide equation', Range: { Start: 4, End: 28, WordOpenXML: ole } };
-  const selection = { Range: { InlineShapes: { Count: 1, Item: () => shape } } };
-  const doc = { Range: () => ({ WordOpenXML: '', Text: '' }) };
+  const shape = { AlternativeText: 'EqnTide equation', Range: { StoryType: 1, Start: 4, End: 28, WordOpenXML: ole } };
+  const selection = { Range: { StoryType: 1, InlineShapes: { Count: 1, Item: () => shape } } };
+  const doc = { Range: (start = 0, end = 28) => ({ StoryType: 1, Start: start, End: end, WordOpenXML: '', Text: '' }) };
   const replacements = [];
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   const targets = c.findAllEquationTargetsInRange(selection.Range, doc);
@@ -1015,7 +1031,7 @@ console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift test
     '<w:p><m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r w:rsidR="' + revision +
     '"><m:t>' + start + '</m:t></m:r></m:oMath></w:p>';
   const liveObject = start => ({
-    get Range() { return { Start: start, End: start + 2, WordOpenXML: nativeXml(start, generation) }; }
+    get Range() { return { StoryType: 1, Start: start, End: start + 2, WordOpenXML: nativeXml(start, generation) }; }
   });
   for (const start of [2, 6]) {
     oldObjects.push({ get Range() {
@@ -1023,10 +1039,10 @@ console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift test
       return liveObject(start).Range;
     } });
   }
-  const doc = { Range(start, end) {
-    return { Start: start, End: end, Text: '', OMaths: { Count: 1, Item: () => liveObject(start) } };
-  } };
-  const selection = { Range: { OMaths: { Count: 2, Item: index => oldObjects[index - 1] } } };
+  const doc = plainTextDocument({ Range(start, end) {
+    return { StoryType: 1, Start: start, End: end, Text: '', OMaths: { Count: 1, Item: () => liveObject(start) } };
+  } });
+  const selection = { Range: { StoryType: 1, OMaths: { Count: 2, Item: index => oldObjects[index - 1] } } };
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.ajaxPost = mockBridgeAjax((_item, idx) => ({ status: 200, body: { result: idx === 0 ? 'y' : 'x' } }));
   c.replaceEquationWithLatex = (_doc, start) => { written.push(start); generation++; };
@@ -1043,14 +1059,14 @@ console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift test
   const written = [];
   const reads = [];
   const targets = Array.from({ length: 35 }, (_, start) => ({ start, end: start + 1, isOmml: false }));
-  const doc = { Range(start) {
-    return {
+  const doc = plainTextDocument({ Range(start) {
+    return { StoryType: 1,
       get WordOpenXML() { reads.push(start); return '<m:oMath>' + start + '</m:oMath>'; },
       Text: '',
     };
-  } };
+  } });
   let collapses = 0;
-  const selection = { Start: 0, End: 35, Collapse() { collapses++; } };
+  const selection = { StoryType: 1, Start: 0, End: 35, Collapse() { collapses++; } };
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.alert = () => {};
   c.replaceEquationWithLatex = (_doc, start) => written.push(start);
@@ -1081,14 +1097,14 @@ console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift test
   const callbacks = [];
   const alerts = [];
   let text = '$x$ $y$ $z$';
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: text.length }; },
     Range(start, end) {
-      return { get Text() { return text.slice(start, end); }, Font: { Size: 12 },
+      return { StoryType: 1, get Text() { return text.slice(start, end); }, Font: { Size: 12 },
         InsertXML() { assert.fail('an invalidated target must never be replaced'); } };
     }
-  };
-  const selection = { Start: 0, End: text.length, Text: text, Range: doc.Range(0, text.length) };
+  });
+  const selection = { StoryType: 1, Start: 0, End: text.length, Text: text, Range: doc.Range(0, text.length) };
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   const { pane } = mockToggleProgress(c);
   c.ensureBridgeRunning = done => done();
@@ -1117,11 +1133,11 @@ for (const hostBehavior of ['insert', 'no-op import', 'no-op delete']) {
   let text = original;
   const alerts = [];
   const imports = [];
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: text.length }; },
     Range(start, end) {
       return {
-        Start: start, End: end, Font: { Size: 12 },
+        StoryType: 1, Start: start, End: end, Font: { Size: 12 },
         get Text() { return text.slice(start, end); },
         set Text(value) { text = text.slice(0, start) + value + text.slice(end); },
         Delete() {
@@ -1133,10 +1149,10 @@ for (const hostBehavior of ['insert', 'no-op import', 'no-op delete']) {
         }
       };
     }
-  };
+  });
   const start = original.indexOf('$x$');
   const end = original.indexOf('$y$') + 3;
-  const selection = { Start: start, End: end, Text: original.slice(start, end), Range: doc.Range(start, end) };
+  const selection = { StoryType: 1, Start: start, End: end, Text: original.slice(start, end), Range: doc.Range(start, end) };
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.alert = message => alerts.push(message);
   c.ensureBridgeRunning = ready => ready();
@@ -1162,11 +1178,11 @@ for (const failure of ['unchanged', 'deleted', 'unrestorable', 'noop']) {
   let text = source;
   c.navigator = { platform: 'Linux x86_64' };
   c.alert = msg => alerts.push(msg);
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: text.length }; },
     Range(start, end) {
       return {
-        Start: start, End: end,
+        StoryType: 1, Start: start, End: end,
         get Text() { return text.slice(start, end); },
         set Text(value) {
           assert.equal(failure, 'deleted');
@@ -1187,10 +1203,10 @@ for (const failure of ['unchanged', 'deleted', 'unrestorable', 'noop']) {
         }
       };
     }
-  };
+  });
   const selection = {
-    Start: 0, End: source.length, Text: source,
-    Range: { Font: { Size: 12 } }
+    StoryType: 1, Start: 0, End: source.length, Text: source,
+    Range: doc.Range(0, source.length)
   };
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   const { pane, messages } = mockToggleProgress(c);
@@ -1205,7 +1221,7 @@ for (const failure of ['unchanged', 'deleted', 'unrestorable', 'noop']) {
   const stopped = failure === 'unrestorable';
   assert.deepEqual(imports, stopped ? ['$c$'] : ['$c$', '$b$']);
   assert.equal(text, stopped ? '$a$ $b$ X $d$' : '$a$ # $c$ $d$');
-  assert.match(alerts[0], stopped ? /WPS changed the document.*Converted: 0/s : /Converted: 1/);
+  assert.match(alerts[0], stopped ? /Recovery required at 8:.*Converted: 0/s : /Converted: 1/);
   assert.equal(c.g_latexBatchActive, false);
   assert.equal(pane.Visible, false);
   assert.equal(messages.at(-1), null);
@@ -1213,7 +1229,7 @@ for (const failure of ['unchanged', 'deleted', 'unrestorable', 'noop']) {
 
 {
   const c = controller();
-  const shape = { Range: { Start: 20, End: 46 } };
+  const shape = { Range: { StoryType: 1, Start: 20, End: 46 } };
   const local = { InlineShapes: { Count: 1, Item: () => shape } };
   let docLookups = 0;
   const doc = {
@@ -1265,14 +1281,16 @@ for (const failure of ['unchanged', 'deleted', 'unrestorable', 'noop']) {
 //     and stray cross-blank-line $$ must not swallow pages.
 {
   const c = controller();
-  const examText = 'ĐỀ 1\rĐỀ KIỂM TRA GIỮA HỌC KÌ I\rThời gian làm bài: 90 phút - không tính.\rCâu 1: Cho u_1 = 3 và u_2 = 5 - 1.\rCâu 2: Chọn đáp án đúng.';
+  const examText = 'EXAM 1\rMIDTERM EXAM\rTime allowed: 90 minutes - no extra time.\rQuestion 1: Given u_1 = 3 and u_2 = 5 - 1.\rQuestion 2: Choose the correct answer.';
   const selection = {
-    Start: 0,
+    StoryType: 1, Start: 0,
     End: examText.length,
     Text: examText,
-    Range: { Start: 0, End: examText.length, Font: { Size: 12 } }
+    Range: { StoryType: 1, Start: 0, End: examText.length, Font: { Size: 12 } }
   };
-  const doc = {};
+  const doc = plainTextDocument({ Content: { End: examText.length }, Range(start = 0, end = examText.length) {
+    return { StoryType: 1, Start: start, End: end, Font: { Size: 12 }, get Text() { return examText.slice(this.Start, this.End); } };
+  } });
   const fakeEq = [{ start: 80, end: 85, xml: '<m:oMath/>', isDisplay: false }];
   let latexCalled = false;
   let eqCalled = false;
@@ -1325,12 +1343,12 @@ console.log('WPS Ctrl+A full-document prose vs equation priority tests passed');
 
   let docText = 'A # # B';
   let extraWordOpenXmlReads = 0;
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: docText.length }; },
     Range(start, end) {
-      if (start === undefined) return { End: docText.length };
+      if (start === undefined) return { StoryType: 1, End: docText.length };
       return {
-        Start: start, End: end, Font: { Position: 0 },
+        StoryType: 1, Start: start, End: end, Font: { Position: 0 },
         get Text() { return docText.slice(this.Start, this.End); },
         set Text(v) { docText = docText.slice(0, this.Start) + v + docText.slice(this.End); },
         get WordOpenXML() {
@@ -1341,7 +1359,7 @@ console.log('WPS Ctrl+A full-document prose vs equation priority tests passed');
         OMaths: { Count: 0, Item: () => null }
       };
     }
-  };
+  });
   const targets = [2, 4].map(start => ({
     start, end: start + 1, isDisplay: false, isOmml: false
   }));
@@ -1354,7 +1372,7 @@ console.log('WPS Ctrl+A full-document prose vs equation priority tests passed');
     idx === 0 ? { status: 422, body: { error: 'unsupported' } } : { status: 200, body: { result: 'x^2' } }
   ));
   c.batchEquationToLatex(doc, {}, targets);
-  assert.equal(extraWordOpenXmlReads, 3, 'read XML at dispatch and verify only the successful target');
+  assert.equal(extraWordOpenXmlReads, 4, 'read XML at dispatch, verify the successful target and capture its recovery snapshot');
   assert.ok(targets.every(item => !('xml' in item) && !('latex' in item)), 'target metadata retains no payload or result');
   assert.equal(docText, 'A $x^2$ # B');
   assert.equal(pane.Visible, false);
@@ -1410,12 +1428,12 @@ console.log('WPS Flat OPC compaction tests passed');
   const shapes = [
     flatOpc(drawing), flatOpc(pict), flatOpc(ole),
     flatOpc(pict, wmf), flatOpc(drawing, emf),
-  ].map((WordOpenXML, Start) => ({ Type: 3, Range: { WordOpenXML, Start, End: Start + 1 } }));
+  ].map((WordOpenXML, Start) => ({ Type: 3, Range: { StoryType: 1, WordOpenXML, Start, End: Start + 1 } }));
   const selection = {
-    Start: 0, End: 7, Text: 'Mixed selection with illustrations and equations.',
-    Range: {
+    StoryType: 1, Start: 0, End: 7, Text: 'Mixed selection with illustrations and equations.',
+    Range: { StoryType: 1, Start: 0, End: 7, Text: "Mixed selection with illustrations and equations.",
       InlineShapes: { Count: shapes.length, Item: i => shapes[i - 1] },
-      OMaths: { Count: 1, Item: () => ({ Range: { Start: 6, End: 7, WordOpenXML: flatOpc(math) } }) },
+      OMaths: { Count: 1, Item: () => ({ Range: { StoryType: 1, Start: 6, End: 7, WordOpenXML: flatOpc(math) } }) },
     },
   };
   assert.equal(c.hasBatchEquationInXml(flatOpc(math)), true);
@@ -1424,8 +1442,9 @@ console.log('WPS Flat OPC compaction tests passed');
   assert.deepEqual(Array.from(targets, target => target.start), [2, 3, 4, 6]);
   assert.equal(targets[3].isOmml, true);
 
-  const doc = { Range: start => ({
-    Text: '',
+  const doc = { Content: { End: 7 }, Range: (start = 0, end = 7) => ({
+    StoryType: 1, Start: start, End: end,
+    Text: start === 0 && end === 7 ? selection.Text : '',
     WordOpenXML: start === 6 ? flatOpc(math) : shapes[start]?.Range.WordOpenXML,
   }) };
   const alerts = [];
@@ -1461,17 +1480,17 @@ console.log('WPS Flat OPC compaction tests passed');
   let showFieldCodes = false;
   let screenUpdating = true;
   let vp = 42;
-  let sel = { Start: 12, End: 12 };
-  const doc = {
+  let sel = { StoryType: 1, Start: 12, End: 12 };
+  const doc = plainTextDocument({
     Fields: {
       get Count() { return fieldCount; },
       Update() { calls.push('fields.update'); }
     },
     Range(s, e) {
-      return { Select() { sel.Start = s; sel.End = e; calls.push(['select', s, e]); } };
+      return { StoryType: 1, Select() { sel.Start = s; sel.End = e; calls.push(['select', s, e]); } };
     },
     Repaginate() { calls.push('repaginate'); }
-  };
+  });
   const view = {
     get ShowFieldCodes() { return showFieldCodes; },
     set ShowFieldCodes(v) {
@@ -1528,7 +1547,7 @@ console.log('WPS Flat OPC compaction tests passed');
   assert.equal(showFieldCodes, false);
   assert.equal(screenUpdating, true);
   assert.equal(vp, 42);
-  assert.deepEqual(sel, { Start: 12, End: 12 });
+  assert.deepEqual(sel, { StoryType: 1, Start: 12, End: 12 });
 
   // Fallback when View.ShowFieldCodes is unavailable: calls doc.Fields.Update().
   calls.length = 0;
@@ -1551,24 +1570,24 @@ console.log('WPS Flat OPC compaction tests passed');
   const timers = [];
   const calls = [];
   let text = 'Before $a=1$ middle $b=2$ after';
-  const pic = { Range: { Start: 0, End: 1, Font: { Position: 0 } } };
-  const doc = {
+  const pic = { Range: { StoryType: 1, Start: 0, End: 1, Font: { Position: 0 } } };
+  const doc = plainTextDocument({
     get Content() { return { End: text.length }; },
     Fields: { Count: 10, Update() { calls.push('fields.update'); } },
     Range(start, end) {
-      if (start === undefined) return { End: text.length };
+      if (start === undefined) return { StoryType: 1, End: text.length };
       return {
-        Start: start, End: end, Font: { Size: 12, Position: 0 },
+        StoryType: 1, Start: start, End: end, Font: { Size: 12, Position: 0 },
         get Text() { return text.slice(this.Start, this.End); },
         Delete() { text = text.slice(0, this.Start) + text.slice(this.End); },
         InsertXML() { text = text.slice(0, this.Start) + '#\r' + text.slice(this.End); },
         InlineShapes: { Count: 1, Item: () => pic },
-        Paragraphs: { Item: () => null },
+        Paragraphs: { Item: () => ({ Range: { StoryType: 1, Start: 0, End: text.length, Text: text } }) },
         Select() {}
       };
     }
-  };
-  const selection = { Start: 0, End: 0, Font: { Size: 12 }, Range: doc.Range(0, 0) };
+  });
+  const selection = { StoryType: 1, Start: 0, End: 0, Font: { Size: 12 }, Range: doc.Range(0, 0) };
   c.wps = {
     Application: {
       ActiveDocument: doc,
@@ -1603,7 +1622,7 @@ console.log('WPS Flat OPC compaction tests passed');
   text = 'x $y=1$ z';
   selection.Start = 4; selection.End = 4; selection.Text = '';
   selection.Range = doc.Range(4, 4);
-  selection.Paragraphs = { Item: () => ({ Range: { Start: 0, End: text.length, Text: text } }) };
+  selection.Paragraphs = { Item: () => ({ Range: { StoryType: 1, Start: 0, End: text.length, Text: text } }) };
   c.ToggleLatex();
   while (timers.length) timers.shift()();
   assert.deepEqual(calls, ['fields.update', 'refresh']);
@@ -1718,18 +1737,18 @@ console.log('WPS Fields.Update post-insert refresh regression tests passed');
     { start: 20, end: 21, isOmml: false }
   ];
   let sigCalls = 0;
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: 100 }; },
     Range(start) {
       return {
-        Start: start,
+        StoryType: 1, Start: start,
         End: start + 1,
         Text: '',
         get WordOpenXML() { return '<m:oMath>' + (++sigCalls) + '</m:oMath>'; }
       };
     }
-  };
-  c.wps = { Application: { ActiveDocument: doc, Selection: { Start: 0, End: 100 } } };
+  });
+  c.wps = { Application: { ActiveDocument: doc, Selection: { StoryType: 1, Start: 0, End: 100 } } };
   mockToggleProgress(c);
   c.alert = msg => alerts.push(msg);
   c.ajaxPost = mockBridgeAjax(() => ({ status: 200, body: { result: 'x' } }));
@@ -1743,7 +1762,7 @@ console.log('WPS Fields.Update post-insert refresh regression tests passed');
   // readToggleEquationXml preserves full sourceEnd across fallback recovery.
   const c = controller();
   const targetXml = '<pkg:package><o:OLEObject ProgID="Equation.DSMT4"/></pkg:package>';
-  const shape = { Range: { Start: 50, End: 76, WordOpenXML: targetXml } };
+  const shape = { Range: { StoryType: 1, Start: 50, End: 76, WordOpenXML: targetXml } };
   const brokenMid = { get Range() { throw Error('stale'); } };
   const collection = {
     Count: 3,
@@ -1756,20 +1775,20 @@ console.log('WPS Fields.Update post-insert refresh regression tests passed');
     end: 51,
     sourceEnd: 76,
     isOmml: false,
-    sourceObject: { Range: { Start: 50, End: 76, WordOpenXML: '' } }
+    sourceObject: { Range: { StoryType: 1, Start: 50, End: 76, WordOpenXML: '' } }
   };
-  const liveShortShape = { Range: { Start: 50, End: 51, WordOpenXML: '' } };
-  const doc = {
+  const liveShortShape = { Range: { StoryType: 1, Start: 50, End: 51, WordOpenXML: '' } };
+  const doc = plainTextDocument({
     InlineShapes: { Count: 1, Item: () => liveShortShape },
     Range(start, end) {
       return {
-        Start: start,
+        StoryType: 1, Start: start,
         End: end,
         InlineShapes: { Count: 1, Item: () => liveShortShape },
         WordOpenXML: end === 76 ? targetXml : ''
       };
     }
-  };
+  });
   c.wps = { Application: { ActiveDocument: doc, Selection: {} } };
   assert.equal(c.readToggleEquationXml(doc, item), targetXml);
   assert.equal(item.sourceEnd, 76, 'fallback must not shrink sourceEnd below full field range');
@@ -1855,11 +1874,11 @@ function makeMixedParagraphHost(paragraphsSpec) {
   const ops = [];
   let inlineShapeScans = 0;
 
-  const doc = {
+  const doc = plainTextDocument({
     get Content() { return { End: fullText().length }; },
     get InlineShapeScans() { return inlineShapeScans; },
     Range(start, end) {
-      if (start === undefined) return { End: fullText().length };
+      if (start === undefined) return { StoryType: 1, End: fullText().length };
       const bounds = paraBounds();
       function findParaForOffset(off) {
         return bounds.find(b => off >= b.start && off <= b.end) || bounds[bounds.length - 1];
@@ -1874,7 +1893,7 @@ function makeMixedParagraphHost(paragraphsSpec) {
             if (gStart >= start && gEnd <= end) {
               out.push({
                 Range: {
-                  Start: gStart,
+                  StoryType: 1, Start: gStart,
                   End: gEnd,
                   WordOpenXML: kind === 'mt' ? mtXml(tok.id) : '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData><w:p xmlns:w="' + nsW + '">' + ommlNode(tok.id) + '</w:p></pkg:xmlData></pkg:part></pkg:package>',
                 },
@@ -1887,7 +1906,7 @@ function makeMixedParagraphHost(paragraphsSpec) {
       }
 
       const rangeObj = {
-        Start: start,
+        StoryType: 1, Start: start,
         End: end,
         Font: {},
         get Text() { return fullText().slice(start, end); },
@@ -1916,14 +1935,14 @@ function makeMixedParagraphHost(paragraphsSpec) {
         Paragraphs: {
           Item() {
             const b = findParaForOffset(start);
-            return {
+            return { StoryType: 1,
               Range: {
-                Start: b.start,
+                StoryType: 1, Start: b.start,
                 End: b.end,
                 get WordOpenXML() { return buildParaXml(b.para); },
                 get OMaths() {
                   const om = b.para.tokens.filter(t => t.kind === 'omml').map(t => ({
-                    Range: { Start: b.start + t.start, End: b.start + t.end }
+                    Range: { StoryType: 1, Start: b.start + t.start, End: b.start + t.end }
                   }));
                   return { Count: om.length, Item: idx => om[idx - 1] };
                 }
@@ -1968,8 +1987,42 @@ function makeMixedParagraphHost(paragraphsSpec) {
       };
       return rangeObj;
     }
-  };
+  });
   return { doc, fullText, ops };
+}
+
+// RB02/RB07: grouped OMML recovery keeps an earlier committed MathType replacement.
+for (const failure of ['before', 'after', 'noop']) {
+  const context = controller();
+  const host = makeMixedParagraphHost([{ text: '# + OOOO + OOOO', tokens: [
+    { kind: 'mt', id: 'mt1', start: 0, end: 1 },
+    { kind: 'omml', id: 'om1', start: 4, end: 8 },
+    { kind: 'omml', id: 'om2', start: 11, end: 15 }
+  ] }]);
+  const faults = failurePlan();
+  faults.failNext('InsertXML', failure);
+  const originalRange = host.doc.Range;
+  host.doc.Range = (start, end) => {
+    const range = originalRange(start, end);
+    const originalInsert = range.InsertXML;
+    range.InsertXML = xml => faults.run('InsertXML', () => originalInsert.call(range, xml));
+    return range;
+  };
+  const selected = host.doc.Range(0, host.fullText().length);
+  context.wps = { Application: { ActiveDocument: host.doc,
+    Selection: { StoryType: 1, Start: 0, End: selected.End, Text: selected.Text, Range: selected } } };
+  const alerts = [];
+  context.alert = message => alerts.push(message);
+  context.ensureBridgeRunning = callback => callback();
+  context.ajaxPost = mockBridgeAjax(() => ({ status: 200, body: { result: 'converted' } }));
+  const { pane } = mockToggleProgress(context);
+  context.ToggleLatex();
+  assert.equal(host.fullText(), '$converted$ + OOOO + OOOO', failure);
+  assert.equal(host.doc.Range(0, host.fullText().length).OMaths.Count, 2, failure);
+  assert.match(alerts.at(-1), /Found: 3[\s\S]*Converted: 1[\s\S]*Skipped\/Errors: 2/, failure);
+  assert.equal(context.g_writerRecoveryRequired, null, failure);
+  assert.equal(context.g_latexBatchActive, false, failure);
+  assert.equal(pane.Visible, false, failure);
 }
 
 for (const scenario of [
@@ -2062,7 +2115,7 @@ for (const scenario of [
   c.alert = msg => alerts.push(msg);
   c.ensureBridgeRunning = cb => cb();
   const selEnd = host.fullText().length;
-  const selection = { Start: 0, End: selEnd, Text: host.fullText(), Range: host.doc.Range(0, selEnd) };
+  const selection = { StoryType: 1, Start: 0, End: selEnd, Text: host.fullText(), Range: host.doc.Range(0, selEnd) };
   c.wps = { Application: { ActiveDocument: host.doc, Selection: selection } };
   const { pane, messages } = mockToggleProgress(c);
   c.ajaxPost = mockBridgeAjax(item => {
@@ -2149,7 +2202,7 @@ for (const collectionMode of ['empty', 'missing', 'throws']) {
       } });
     }
     const selection = hideCollections({
-      Start: selectionStart, End: selectionEnd,
+      StoryType: 1, Start: selectionStart, End: selectionEnd,
       Text: originalText.slice(selectionStart, selectionEnd),
       Range: host.doc.Range(selectionStart, selectionEnd)
     });
@@ -2201,9 +2254,9 @@ for (const fieldMode of ['inlineShape', 'codeResult', 'hiddenDelimiters']) {
       const shape = shapes.Item(index);
       const source = shape.Range;
       return {
-        Code: { Start: exposeInlineShape ? undefined : source.Start + 1,
+        Code: { StoryType: 1, Start: exposeInlineShape ? undefined : source.Start + 1,
           End: source.End - 3, Text: ' EMBED Equation.DSMT4 ' },
-        Result: { Start: source.End - 2, End: source.End - 1 },
+        Result: { StoryType: 1, Start: source.End - 2, End: source.End - 1 },
         get InlineShape() {
           if (!exposeInlineShape) throw Error('InlineShape not indexed yet');
           return shape;
@@ -2235,7 +2288,7 @@ for (const fieldMode of ['inlineShape', 'codeResult', 'hiddenDelimiters']) {
   const selectionStart = '😀 Trước. '.length;
   const selectionEnd = secondStart + fieldText.length;
   const selection = {
-    Start: selectionStart, End: selectionEnd,
+    StoryType: 1, Start: selectionStart, End: selectionEnd,
     Text: originalText.slice(selectionStart, selectionEnd),
     Range: host.doc.Range(selectionStart, selectionEnd)
   };
@@ -2248,7 +2301,7 @@ for (const fieldMode of ['inlineShape', 'codeResult', 'hiddenDelimiters']) {
     label + ': whole fields, including hidden codes and delimiters');
   assert.equal(context.findAllEquationTargetsInRange(host.doc.Range(firstStart + 1, firstStart + fieldText.length - 1), host.doc).length,
     0, label + ': a partial field cannot consume unselected text');
-  const caret = { Start: secondStart + fieldText.length, End: secondStart + fieldText.length,
+  const caret = { StoryType: 1, Start: secondStart + fieldText.length, End: secondStart + fieldText.length,
     Range: host.doc.Range(secondStart + fieldText.length, secondStart + fieldText.length) };
   assert.equal(context.findEquationTarget(caret, host.doc, false).Start, secondStart,
     label + ': caret and Edit Equation share the live-field lookup');
@@ -2278,11 +2331,14 @@ console.log('WPS unsaved EMBED field selection regressions passed');
 {
   const context = controller();
   const writes = [];
-  const doc = { Range(start, end) { return {
-    Start: start, End: end,
-    InlineShapes: { Count: 1, Item: () => ({ Range: { Start: 5, End: 6 } }) },
-    set Text(value) { writes.push([start, end, value]); }
-  }; } };
+  let text = 'prefix plus the complete field span and suffix';
+  const doc = plainTextDocument({ get Content() { return { End: text.length }; },
+    Range(start = 0, end = text.length) { return {
+    StoryType: 1, Start: start, End: end, Font: {},
+    InlineShapes: { Count: 1, Item: () => ({ Range: { StoryType: 1, Start: 5, End: 6 } }) },
+    get Text() { return text.slice(start, end); },
+    set Text(value) { writes.push([start, end, value]); text = text.slice(0, start) + value + text.slice(end); }
+  }; } });
   context.replaceEquationWithLatex(doc, 5, 31, '$x$', false);
   assert.deepEqual(writes, [[5, 31, '$x$']]);
 }
@@ -2320,22 +2376,22 @@ for (const isOmml of [true, false]) {
     ? '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData><w:p xmlns:w="' + nsW + '" xmlns:m="' + nsM + '"><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p></pkg:xmlData></pkg:part></pkg:package>'
     : '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData><w:p xmlns:w="' + nsW + '" xmlns:o="urn:schemas-microsoft-com:office:office"><w:r><w:object><o:OLEObject ProgID="Equation.DSMT4"/></w:object></w:r></w:p></pkg:xmlData></pkg:part></pkg:package>';
   const eqRange = {
-    Start: 4,
+    StoryType: 1, Start: 4,
     End: 5,
     WordOpenXML: eqXml,
-    OMaths: { Count: isOmml ? 1 : 0, Item: () => ({ Range: { Start: 4, End: 5 } }) },
-    InlineShapes: { Count: isOmml ? 0 : 1, Item: () => ({ Range: { Start: 4, End: 5 } }) },
+    OMaths: { Count: isOmml ? 1 : 0, Item: () => ({ Range: { StoryType: 1, Start: 4, End: 5 } }) },
+    InlineShapes: { Count: isOmml ? 0 : 1, Item: () => ({ Range: { StoryType: 1, Start: 4, End: 5 } }) },
   };
-  const doc = {
+  const doc = plainTextDocument({
     Range(s, e) {
       return {
-        Start: s, End: e, Font: {}, Text: '',
+        StoryType: 1, Start: s, End: e, Font: {}, Text: '',
         OMaths: { Count: 0 }, InlineShapes: { Count: 0 },
         Select() {}, Delete() {}
       };
     }
-  };
-  const selection = { Start: 4, End: 4, Range: doc.Range(4, 4), Font: {}, Collapse() {} };
+  });
+  const selection = { StoryType: 1, Start: 4, End: 4, Range: doc.Range(4, 4), Font: {}, Collapse() {} };
   c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
   c.ensureBridgeRunning = cb => cb();
   c.findEquationTarget = () => eqRange;

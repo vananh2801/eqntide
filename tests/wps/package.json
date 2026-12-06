@@ -2,7 +2,7 @@
   "name": "eqntide-wps-regression-tests",
   "private": true,
   "scripts": {
-    "test": "node ../../scripts/checks/check_addin_scripts.js && node test_entry_scripts.js && node test_wps_insertion.js && node test_wps_collection_performance.js && node test_caret_formatting.js && node test_wps_ribbon.js && node test_wps_slides.js"
+    "test": "node ../../scripts/checks/check_addin_scripts.js && node test_entry_scripts.js && node test_story_safety.js && node test_baseline_ownership.js && node test_mutation_recovery.js && node test_session_lifecycle.js && node test_session_actions.js && node test_source_validation.js && node test_slides_mutation.js && node test_wps_insertion.js && node test_wps_collection_performance.js && node test_caret_formatting.js && node test_wps_ribbon.js && node test_wps_slides.js"
   },
   "devDependencies": {
     "@xmldom/xmldom": "0.9.12"

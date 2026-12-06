@@ -24,14 +24,14 @@ function setup(saved = null) {
   c.wps = { Application: { ActiveDocument: { FullName: '/sample.docx' }, Selection: null } };
   c.OnAddinLoad(ribbon);
   function select(kind, start = 5) {
-    const picture = { Range: { Start: start, End: start + 1, WordOpenXML: '' } };
+    const picture = { Range: { StoryType: 1, Start: start, End: start + 1, WordOpenXML: '' } };
     if (kind === 'tagged') picture.AlternativeText = 'EqnTide equation';
     if (kind === 'ole') picture.OLEFormat = { ProgID: 'Equation.DSMT4' };
     if (kind === 'xml-ole') picture.Range.WordOpenXML = '<o:OLEObject ProgID="Equation.3"/>';
     if (kind === 'emf' || kind === 'plain-emf') {
       picture.Range.WordOpenXML = '<pkg:binaryData>' + Buffer.from(kind === 'emf' ? '\x00AppsMFCC\x01' : 'ordinary EMF').toString('base64') + '</pkg:binaryData>';
     }
-    const selection = { Start: start, End: start + 1, InlineShapes: { Count: 1, Item: () => picture } };
+    const selection = { StoryType: 1, Start: start, End: start + 1, InlineShapes: { Count: 1, Item: () => picture } };
     if (kind === 'cursor') selection.End = start;
     if (kind === 'paragraph') selection.End += 10;
     if (kind === 'multiple') selection.InlineShapes.Count = 2;

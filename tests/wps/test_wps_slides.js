@@ -1,4 +1,5 @@
 const { loadEntry } = require('./entry_scripts');
+const { failurePlan } = require('./helpers/failures');
 // Mocked regression tests for wps-slides-addin (WPS Presentation).
 // Run via: npm test --prefix tests/wps. No WPS process is controlled by this test.
 const assert = require('node:assert/strict');
@@ -23,7 +24,50 @@ const OMML_READY = {
 // ---------------------------------------------------------------------------
 
 function makeHost(env) {
-  const host = { slides: [], selection: { Type: 0 }, clip: null };
+  const host = { slides: [], selection: { Type: 0 }, clip: null, nextShapeId: 1 };
+  const noActions = { Item() { return { Action: 0, SoundEffect: { Type: 0 } }; } };
+  function defaultFont(shape) {
+    return { Name: 'Arial', NameAscii: 'Arial', NameComplexScript: 'Arial', NameFarEast: 'Arial', NameOther: 'Arial',
+      Size: shape.fontSize, Bold: 0, Italic: 0, Underline: 0, Shadow: 0, Emboss: 0, BaselineOffset: 0,
+      color: { Type: 1, RGB: 0, SchemeColor: 0 } };
+  }
+  function ensureFonts(shape) {
+    while (shape.fonts.length < shape.text.length) shape.fonts.push(defaultFont(shape));
+    shape.fonts.length = shape.text.length;
+  }
+  function replaceText(shape, start, finish, value) {
+    ensureFonts(shape);
+    const inherited = shape.fonts[start] || shape.fonts[start - 1] || defaultFont(shape);
+    shape.fonts.splice(start, finish - start, ...Array.from({ length: value.length }, () => JSON.parse(JSON.stringify(inherited))));
+    shape.text = shape.text.slice(0, start) + value + shape.text.slice(finish);
+  }
+  function fontRange(shape, start, finish) {
+    return new Proxy({}, {
+      get(_target, name) {
+        ensureFonts(shape);
+        const selected = shape.fonts.slice(start, finish());
+        if (name === 'Color') return new Proxy({}, {
+          get(_color, property) { return selected[0]?.color[property] ?? defaultFont(shape).color[property]; },
+          set(_color, property, value) {
+            for (const font of selected) {
+              font.color[property] = value;
+              if (property === 'RGB') font.color.Type = 1;
+              if (property === 'SchemeColor') font.color.Type = 2;
+            }
+            return true;
+          }
+        });
+        const values = selected.map(font => font[name]);
+        return new Set(values).size > 1 ? 9999999 : (values[0] ?? defaultFont(shape)[name]);
+      },
+      set(_target, name, value) {
+        ensureFonts(shape);
+        for (let index = start; index < finish(); index++) shape.fonts[index][name] = value;
+        if (name === 'Size' && start === 0 && finish() === shape.text.length) shape.fontSize = value;
+        return true;
+      }
+    });
+  }
 
   function textRange(shape, start0 = 0, length = null) {
     const range = {
@@ -31,23 +75,23 @@ function makeHost(env) {
       get Length() { return length === null ? shape.text.length : length; },
       get Text() { return length === null ? shape.text : shape.text.substr(start0, length); },
       set Text(value) {
-        if (length === null) shape.text = value;
-        else shape.text = shape.text.slice(0, start0) + value + shape.text.slice(start0 + length);
+        env.faults.run('Text', () => replaceText(shape, start0, start0 + this.Length, value));
       },
       Characters(from, count) { return textRange(shape, (length === null ? 0 : start0) + from - 1, count); },
-      Delete() { shape.text = shape.text.slice(0, start0) + shape.text.slice(start0 + this.Length); length = 0; },
-      InsertBefore(text) { shape.text = shape.text.slice(0, start0) + text + shape.text.slice(start0); },
+      Delete() { env.faults.run('text.Delete', () => { replaceText(shape, start0, start0 + this.Length, ''); length = 0; }); },
+      InsertBefore(text) { env.faults.run('text.Insert', () => replaceText(shape, start0, start0, text)); },
       InsertAfter(text) {
         if (text === '') return this; // WPP returns the original range.
         const end = start0 + this.Length;
-        shape.text = shape.text.slice(0, end) + text + shape.text.slice(end);
+        env.faults.run('text.Insert', () => replaceText(shape, end, end, text));
         return textRange(shape, end, text.length);
       },
       BoundLeft: shape.Left + 10 + start0,
       BoundTop: shape.Top + 5,
       BoundWidth: length === 0 ? 0 : 20,
       BoundHeight: 12,
-      Font: { Size: shape.fontSize },
+      Font: fontRange(shape, start0, () => length === null ? shape.text.length : start0 + length),
+      ActionSettings: noActions,
       Select() { host.selectedText = this; },
       Copy() { host.clip = { text: this.Text, mathZones: shape.mathZones }; },
       Parent: null
@@ -72,35 +116,52 @@ function makeHost(env) {
   function addShape(slide, kind, left, top, width, height) {
     const tags = new Map();
     const shape = {
-      kind, Left: left, Top: top, Width: width, Height: height, AlternativeText: '', Name: '',
-      text: '', fontSize: 18, mathZones: 0, Parent: slide, HasTextFrame: kind !== 'picture',
+      kind, Id: host.nextShapeId++, Type: kind === 'picture' ? 13 : 17,
+      Left: left, Top: top, Width: width, Height: height, AlternativeText: '', Name: '',
+      Rotation: 0, HorizontalFlip: 0, VerticalFlip: 0, ActionSettings: noActions,
+      get ZOrderPosition() { return slide.list.indexOf(shape) + 1; },
+      ZOrder(command) {
+        const position = slide.list.indexOf(shape);
+        slide.list.splice(position, 1);
+        slide.list.splice(command === 3 ? Math.max(0, position - 1) : Math.min(slide.list.length, position + 1), 0, shape);
+      },
+      Flip(direction) { this[direction === 0 ? 'HorizontalFlip' : 'VerticalFlip'] = -1; },
+      text: '', fonts: [], fontSize: 18, mathZones: 0, Parent: slide, HasTextFrame: kind !== 'picture',
       Tags: { Add(key, value) { tags.set(key, value); }, Item(key) { return tags.get(key) || ''; } },
-      Delete() { slide.list.splice(slide.list.indexOf(shape), 1); },
+      Delete() { env.faults.run('shape.Delete', () => { const position = slide.list.indexOf(shape); if (position >= 0) slide.list.splice(position, 1); }); },
       Select() { host.selected = shape; },
       Copy() { host.clip = shape; }
     };
     shape.tagMap = tags;
     shape.TextFrame = {
+      Parent: shape,
       get HasText() { return shape.text ? -1 : 0; },
       WordWrap: true,
       get TextRange() { return textRange(shape); }
     };
+    const advancedFont = {
+      Fill: { Type: 1, Transparency: 0 }, Line: { Visible: 0 }, Glow: { Radius: 0 },
+      Reflection: { Type: 0 }, Shadow: { Visible: 0 }, SoftEdgeFormat: 0, UnderlineStyle: 0,
+      Allcaps: 0, Smallcaps: 0, Caps: 0, DoubleStrikeThrough: 0, Strike: 0, StrikeThrough: 0,
+      Equalize: 0, Kerning: 0, Spacing: 0, Subscript: 0, Superscript: 0
+    };
+    shape.TextFrame2 = { ThreeD: { Visible: 0 }, TextRange: { Characters() { return { Font: advancedFont }; } } };
     slide.list.push(shape);
     return shape;
   }
 
   function addSlide(position) {
-    const slide = { list: [] };
+    const slide = { list: [], SlideID: host.slides.length + 1, TimeLine: { MainSequence: { Count: 0 }, InteractiveSequences: { Count: 0 } } };
     slide.Shapes = {
       get Count() { return slide.list.length; },
       Item(index) { return slide.list[index - 1]; },
       AddPicture(file, link, save, left, top, width, height) {
         env.pictureCalls.push({ file, link, save, left, top, width, height });
         if (env.rejectEmf && file.endsWith('.emf')) throw new Error('EMF rejected by host');
-        return addShape(slide, 'picture', left, top, width, height);
+        return env.faults.run('AddPicture', () => addShape(slide, 'picture', left, top, width, height));
       },
       AddTextbox(orientation, left, top, width, height) {
-        return addShape(slide, 'textbox', left, top, width, height);
+        return env.faults.run('AddTextbox', () => addShape(slide, 'textbox', left, top, width, height));
       },
       Paste() {
         const source = host.clip;
@@ -160,7 +221,7 @@ function makeEnv(options = {}) {
   const env = Object.assign({
     target: 'mathtype', inline: 'works', requests: [], timers: [], pasted: [], clipboard: [], removed: [], alerts: [],
     pictureCalls: [], insertedFiles: [], slidesDeleted: 0, pending: 0, health: 200, waitData: MATHTYPE_READY,
-    rejectEmf: false, failInsertFromFile: false, clickedUris: [], shellExecuted: []
+    rejectEmf: false, failInsertFromFile: false, clickedUris: [], shellExecuted: [], faults: failurePlan()
   }, options);
   env.analyzeLatex = env.analyzeLatex || function (body) {
     const text = String((body && body.text) || '');
@@ -201,7 +262,7 @@ function makeEnv(options = {}) {
     if (method === 'POST' && pathName === '/analyze/latex') return env.analyzeLatex(body || {});
     if (method === 'POST' && pathName === '/diagnostics/client-error') return { status: 200, json: { status: 'ok' } };
     if (method === 'POST' && pathName === '/session/open') {
-      return { status: 200, json: { status: 'ok', session_id: 's1', mathml: body.format === 'mathml' ? body.data : '<math/>', latex: body.format === 'latex' ? body.data : undefined } };
+      return { status: 200, json: { status: 'opened', session_id: 's1', mathml: body.format === 'mathml' ? body.data : '<math/>', latex: body.format === 'latex' ? body.data : undefined } };
     }
     if (method === 'GET' && pathName === '/session/s1/wait') return { status: 200, json: env.waitData };
     if (method === 'POST' && pathName === '/convert/snippet') return env.snippet(body);
@@ -474,8 +535,8 @@ test('deferred tab activation cancels stale selection, slide, and presentation',
 test('selection listeners register once with app API fallback and tolerate unsupported hosts', () => {
   const state = setupEquationTab(true);
   state.c.OnAddinLoad(state.ribbon);
-  assert.equal(state.listeners.length, 1);
-  assert.equal(state.listeners[0].name, 'WindowSelectionChange');
+  assert.deepEqual(state.listeners.map(listener => listener.name),
+    ['WindowSelectionChange', 'WindowActivate', 'WindowDeactivate', 'PresentationOpen', 'PresentationClose']);
   const shape = tagEquation(state.host, state.host.addShape(state.host.main, 'picture', 0, 0, 30, 20), { mode: 'mathtype', mathml: '<math/>' });
   delete state.ribbon.ActivateTab;
   state.select([shape]);
@@ -544,9 +605,13 @@ test('OnAction dispatches asynchronously without blocking the Ribbon thread', ()
   c.EditEquation = () => calls.push('edit');
   c.ToggleLatex = () => calls.push('toggle');
   c.OpenBatchConverter = () => calls.push('batch');
-  for (const id of ['btnInsertEquation', 'btnEditEquation', 'btnToggleLatex', 'btnBatchConverter', 'btnOther']) c.OnAction({ Id: id });
-  assert.deepEqual(calls, [], 'must defer to a timer');
-  flushTimers(env);
+  for (const id of ['btnInsertEquation', 'btnEditEquation', 'btnToggleLatex', 'btnBatchConverter', 'btnOther']) {
+    const before = calls.length;
+    c.OnAction({ Id: id });
+    assert.equal(calls.length, before, 'must defer to a timer');
+    flushTimers(env);
+    if (c.g_currentAction) c.finishOfficeAction(c.g_currentAction, 'completed', false);
+  }
   assert.deepEqual(calls, ['insert', 'edit', 'toggle', 'batch']);
   c.OnAddinLoad({});
 });
@@ -596,7 +661,7 @@ test('InsertEquation in mathtype mode adds a floating EMF picture with metadata 
   assert.equal(host.selected, picture);
 });
 
-test('InsertEquation sends X-EqnTide-Token on target, session, window and wait requests', async () => {
+test('InsertEquation authenticates session, window and wait requests', async () => {
   const { c, env } = setup();
   c.InsertEquation();
   await settle(env);
@@ -671,21 +736,36 @@ test('EditEquation rejects tagged and untagged native OMML before opening a sess
   }
 });
 
-test('EditEquation on delimited LaTeX text replaces only the span and honors GET /target', async () => {
+test('EditEquation declines delimited LaTeX text and points to Toggle LaTeX', async () => {
   const { c, env, host } = setup({ target: 'mathtype', waitData: MATHTYPE_READY });
   const box = host.addShape(host.main, 'textbox', 50, 60, 300, 40);
   box.text = 'Before $a+b$ after';
   host.selection = host.textSelection(box, 9, 0);
   c.EditEquation();
   await settle(env);
-  const open = requestsTo(env, 'POST', '/session/open')[0].body;
-  assert.equal(open.data, '$a+b$');
-  assert.equal(open.format, 'latex');
-  assert.equal(open.target_mode, 'mathtype');
-  assert.equal(box.text, 'Before  after');
-  const picture = host.main.list.find(shape => shape.kind === 'picture');
-  assert.ok(picture);
-  assert.equal(picture.Left, 50 + 10 + 7);
+  assert.equal(requestsTo(env, 'POST', '/session/open').length, 0);
+  assert.match(env.alerts[0], /Select a single EqnTide equation picture.*Toggle LaTeX/);
+  assert.equal(box.text, 'Before $a+b$ after');
+});
+
+test('EditEquation warns when multiple equations or shapes are selected', async () => {
+  const { c, env, host } = setup({ target: 'mathtype', waitData: MATHTYPE_READY });
+  const first = tagEquation(host, host.addShape(host.main, 'picture', 10, 20, 30, 18),
+    { mode: 'mathtype', mathml: '<math><mi>x</mi></math>', latex: 'x' });
+  const second = tagEquation(host, host.addShape(host.main, 'picture', 60, 20, 30, 18),
+    { mode: 'mathtype', mathml: '<math><mi>y</mi></math>', latex: 'y' });
+  host.selection = host.shapeSelection([first, second]);
+  c.EditEquation();
+  await settle(env);
+  assert.equal(requestsTo(env, 'POST', '/session/open').length, 0);
+  assert.match(env.alerts[0], /Multiple equations are selected/);
+
+  const plain = host.addShape(host.main, 'textbox', 120, 20, 80, 24);
+  host.selection = host.shapeSelection([first, plain]);
+  c.EditEquation();
+  await settle(env);
+  assert.equal(requestsTo(env, 'POST', '/session/open').length, 0);
+  assert.match(env.alerts[1], /Multiple objects are selected/);
 });
 
 test('EditEquation without an equation alerts the user and opens no session', async () => {
@@ -996,7 +1076,136 @@ test('ToggleLatex shows non-error notice when selection contains only tagged or 
   }
 });
 
-(async () => {
+test('WPS Slides parity: bare LaTeX toggle, grouped/linked rejection, empty metadata decline, slide-center insert, and textbox wrap', async () => {
+  // 1. Highlighted bare LaTeX converts via bare_check
+  {
+    const { c, env, host } = setup({ target: 'mathtype' });
+    const origAnalyze = env.analyzeLatex;
+    env.analyzeLatex = body => body.mode === 'bare_check'
+      ? { status: 200, json: { status: 'ok', matches: [], enclosing_index: null, is_bare_latex: true } }
+      : origAnalyze(body);
+    const box = host.addShape(host.main, 'textbox', 20, 30, 200, 30);
+    box.text = 'x^2 + 1 = 0';
+    host.selection = host.textSelection(box, 0, box.text.length);
+    c.ToggleLatex();
+    await settle(env);
+    assert.equal(requestsTo(env, 'POST', '/analyze/latex')[0].body.mode, 'bare_check');
+    assert.equal(host.main.list.filter(shape => shape.kind === 'picture').length, 1);
+    assert.deepEqual(env.alerts, []);
+  }
+
+  // 2. Top-level grouped and linked shapes are rejected in EditEquation and ToggleLatex
+  {
+    const { c, env, host } = setup({ target: 'mathtype' });
+    const group = host.addShape(host.main, 'picture', 10, 10, 60, 40);
+    group.Type = 6;
+    host.selection = host.shapeSelection([group]);
+    c.EditEquation();
+    await settle(env);
+    assert.match(env.alerts.pop(), /Grouped or linked targets cannot be replaced safely/);
+    c.ToggleLatex();
+    await settle(env);
+    assert.match(env.alerts.pop(), /Grouped or linked targets cannot be replaced safely/);
+  }
+
+  // 3. Corrupted equation picture with empty mathml and latex declines EditEquation
+  {
+    const { c, env, host } = setup({ target: 'mathtype' });
+    const broken = tagEquation(host, host.addShape(host.main, 'picture', 20, 20, 40, 20),
+      { mode: 'mathtype', mathml: '', latex: '' });
+    host.selection = host.shapeSelection([broken]);
+    c.EditEquation();
+    await settle(env);
+    assert.equal(requestsTo(env, 'POST', '/session/open').length, 0);
+    assert.match(env.alerts.pop(), /does not contain EqnTide equation metadata/);
+  }
+
+  // 4. Default InsertEquation places at slide center, addLatexTextbox enables WordWrap/AutoSize, and getSlideFontSize falls back to shape font
+  {
+    const { c, env, host } = setup({ target: 'mathtype', waitData: MATHTYPE_READY });
+    c.InsertEquation();
+    await settle(env);
+    const placed = host.main.list[0];
+    assert.equal(placed.Left, (960 - 240) / 2);
+    assert.equal(placed.Top, (540 - 48) / 2);
+    host.selection = host.shapeSelection([placed]);
+    c.ToggleLatex();
+    await settle(env);
+    const box = host.main.list[0];
+    assert.equal(box.TextFrame.WordWrap, true);
+    assert.equal(box.TextFrame.AutoSize, 1);
+    assert.ok(box.Width >= 140);
+    assert.ok(box.Height >= 36);
+    assert.equal(c.getSlideFontSize({ Font: { Size: -2 } }, { TextFrame: { TextRange: { Font: { Size: 24 } } } }), 24);
+  }
+});
+
+test('WPS Slides Linux sentinel ActionSettings (-1 with empty hyperlink/run/sound) allows edit/toggle while rejecting real actions', async () => {
+  const { c, env, host } = setup({ target: 'mathtype', waitData: MATHTYPE_READY });
+  const sentinelActions = {
+    Item() {
+      return {
+        Action: -1,
+        Hyperlink: { Address: '', SubAddress: '' },
+        Run: '',
+        SlideShowName: '',
+        ActionVerb: '',
+        AnimateAction: 0,
+        SoundEffect: { Type: 0 }
+      };
+    }
+  };
+  const picture = tagEquation(host, host.addShape(host.main, 'picture', 40, 50, 30, 18),
+    { mode: 'mathtype', mathml: '<math><mi>x</mi></math>', latex: 'x' });
+  picture.ActionSettings = sentinelActions;
+  host.selection = host.shapeSelection([picture]);
+  c.EditEquation();
+  await settle(env);
+  assert.equal(requestsTo(env, 'POST', '/session/open').length, 1);
+  assert.deepEqual(env.alerts, []);
+
+  // A -1 action with a real hyperlink or run or animate flag must still be rejected.
+  const linked = tagEquation(host, host.addShape(host.main, 'picture', 40, 90, 30, 18),
+    { mode: 'mathtype', mathml: '<math><mi>y</mi></math>', latex: 'y' });
+  linked.ActionSettings = {
+    Item() {
+      return {
+        Action: -1,
+        Hyperlink: { Address: 'https://example.com', SubAddress: '' },
+        Run: '',
+        AnimateAction: 0,
+        SoundEffect: { Type: 0 }
+      };
+    }
+  };
+  host.selection = host.shapeSelection([linked]);
+  c.EditEquation();
+  await settle(env);
+  assert.match(env.alerts.pop(), /Targets with hyperlinks or slide-show actions cannot be replaced safely/);
+});
+
+test('hostOnAction btnEditEquation preserves active slide for empty and multi-equation selections', async () => {
+  const { c, env, host } = setup({ target: 'mathtype' });
+  host.selection = { Type: 0 };
+  c.hostOnAction({ Id: 'btnEditEquation' });
+  flushTimers(env);
+  await settle(env);
+  assert.match(env.alerts.pop(), /Select a single EqnTide equation picture to edit/);
+
+  const first = tagEquation(host, host.addShape(host.main, 'picture', 20, 20, 30, 18),
+    { mode: 'mathtype', mathml: '<math><mi>a</mi></math>', latex: 'a' });
+  const second = tagEquation(host, host.addShape(host.main, 'picture', 80, 20, 30, 18),
+    { mode: 'mathtype', mathml: '<math><mi>b</mi></math>', latex: 'b' });
+  host.selection = host.shapeSelection([first, second]);
+  c.hostOnAction({ Id: 'btnEditEquation' });
+  flushTimers(env);
+  await settle(env);
+  assert.match(env.alerts.pop(), /Multiple equations are selected\. Select a single EqnTide equation to edit\./);
+});
+
+module.exports = { setup, settle, flushTimers, tagEquation, MATHTYPE_READY };
+
+if (require.main === module) (async () => {
   let failed = 0;
   for (const [name, fn] of tests) {
     try {
