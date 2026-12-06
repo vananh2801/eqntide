@@ -28,6 +28,39 @@ class WordRibbon(unittest.TestCase):
                 for name in ('EqnTideMacros', 'ThisDocument')
             }
 
+    def test_pending_results_validate_captured_native_sources(self):
+        source = self.modules['EqnTideMacros']
+        editor = source.split('Private Sub EditInNativeDesktop(', 1)[1].split('End Sub', 1)[0]
+        self.assertLess(editor.index('Set editorSource = CaptureWordSource(target)'), editor.index('"/session/open"'))
+        self.assertLess(editor.index('Set target = ValidateWordSource(editorSource)'), editor.index('InsertFlatOpcInline target, flatOpc'))
+        self.assertIn('target.InStory(source("Story"))', source)
+        self.assertIn('Set shapeRange = ValidateWordSource(shpSources(shpChunkIdx))', source)
+        self.assertIn('Set subRng = ValidateWordSource(omSources(omChunkIdx))', source)
+        self.assertNotIn('omChunkRanges', source)
+        self.assertNotIn('omChunkStarts', source)
+
+    def test_batch_ids_and_recovery_export_are_packaged(self):
+        source = self.modules['EqnTideMacros']
+        request = source.split('Private Function CallBridgeSnippets(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('OrderBatchResults(sendItems, chunkCount, results, resultCount)', request)
+        ordering = source.split('Private Function OrderBatchResults(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('If resultCount <> count Then Exit Function', ordering)
+        self.assertIn('Not expected.Exists(identifier) Or seen.Exists(identifier)', ordering)
+        self.assertIn('CreateObject("ADODB.Stream")', source)
+        self.assertIn('stream.Charset = "utf-8"', source)
+        self.assertIn('stream.SaveToFile recoveryPath, 1', source)
+
+    def test_native_actions_guard_reentry_and_release_owned_state(self):
+        source = self.modules['EqnTideMacros']
+        for signature in ('Public Sub ToggleLatexMacro()', 'Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)'):
+            body = source.split(signature, 1)[1].split('End Sub', 1)[0]
+            self.assertIn('If Not BeginNativeAction() Then Exit Sub', body)
+            self.assertIn('EndNativeAction', body)
+        guard = source.split('Private Function BeginNativeAction()', 1)[1].split('End Function', 1)[0]
+        self.assertLess(guard.index('If m_ActionBusy Then'), guard.index('m_ActionBusy = True'))
+        self.assertIn('ValidateNativeActionOwner', source)
+        self.assertIn('NATIVE_SOURCE_CONFLICT', source)
+
     def test_vba_project_modules_and_names_avoid_vbe_collision(self):
         self.assertIn(b'Name="EqnTide"\r\n', self.project)
         self.assertIn(b'Document=ThisDocument/&H00000000\r\n', self.project)
@@ -60,7 +93,7 @@ class WordRibbon(unittest.TestCase):
     def test_packaged_word_output_policy_uses_dual_mathtype_package(self):
         source = self.modules['EqnTideMacros']
         self.assertIn('BuildBatchItemJson(CStr(i), matches(i).LatexText, "latex", "flat_opc_mathtype", matchFonts(i))', source)
-        self.assertIn('CallBridgeEx(cleanLatex, "latex", "flat_opc_mathtype", False, errKind, lastHttpErr, EquationFontSize(sel.Range), actionId, "toggle_tex")', source)
+        self.assertIn('CallBridgeEx(cleanLatex, "latex", "flat_opc_mathtype", False, errKind, lastHttpErr, EquationFontSize(initialRange), actionId, "toggle_tex")', source)
         self.assertNotIn('"latex", "flat_opc_omml"', source)
         self.assertIn('""target_mode"":""mathtype""', source)
         self.assertIn('BuildBatchItemJson(CStr(i), CompactFlatOpc(shapeXml), "flat_opc_mathtype", "latex"', source)
@@ -95,14 +128,12 @@ class WordRibbon(unittest.TestCase):
         omath_flush = source.split('Private Sub FlushWordOMathBatch(', 1)[1].split('End Sub', 1)[0]
         replace_omath = source.split('Private Sub ReplaceWordOMathWithLatex(', 1)[1].split('End Sub', 1)[0]
         self.assertIn('FlushWordOMathBatch', toggle)
-        self.assertIn('ReplaceWordOMathWithLatex', toggle)
-        self.assertIn('ReplaceWordOMathWithLatex', omath_flush)
+        self.assertIn('TryReplaceWordOMath', toggle)
+        self.assertIn('TryReplaceWordOMath', omath_flush)
         self.assertIn('TrimTrailingRangeBreaks mathRange', replace_omath)
-        self.assertIn('mathRange.Delete', replace_omath)
-        self.assertIn('On Error Resume Next', replace_omath)
-        self.assertIn('om.Remove', replace_omath)
-        self.assertIn('mathRange.SetRange omStart, omStart', replace_omath)
-        self.assertIn('mathRange.Text = "$" & latexStr & "$"', replace_omath)
+        self.assertIn('IsWordDisplayOMath(om)', replace_omath)
+        self.assertIn('"$$" & latexStr & "$$"', replace_omath)
+        self.assertIn('ReplaceWordRangeWithLatex mathRange, wrappedLatex, om, moveCursorAfter', replace_omath)
         self.assertLess(toggle.index('Set shapesCol = scope.InlineShapes'), toggle.index('Set omathsCol = scope.OMaths'))
         self.assertIn('origStoryLen = scope.StoryLength', toggle)
         self.assertIn('scope.SetRange origStart, newEnd', toggle)
@@ -115,6 +146,9 @@ class WordRibbon(unittest.TestCase):
         self.assertNotIn('omathsCol(i)', toggle)
         self.assertEqual(toggle.count('shapeRange.WordOpenXML'), 1)
         self.assertIn('Application.Options.Pagination = False', toggle)
+        self.assertLess(toggle.index('Set initialRange = sel.Range.Duplicate'), toggle.index('Application.Options.Pagination = False'))
+        self.assertLess(toggle.index('selType = sel.Type'), toggle.index('Application.Options.Pagination = False'))
+        self.assertIn('If Not atCaret And selType <> wdSelectionInlineShape Then', toggle)
         self.assertIn('Application.UndoRecord.StartCustomRecord', toggle)
         self.assertIn('Private Const MAX_SNIPPET_CHUNK_ITEMS As Long = 64', source)
         self.assertIn('Private Const MAX_SNIPPET_CHUNK_BYTES As Long = 4194304', source)
@@ -163,15 +197,84 @@ class WordRibbon(unittest.TestCase):
     def test_all_flat_opc_insertions_use_inline_break_cleanup(self):
         source = self.modules['EqnTideMacros']
         self.assertIn('Private Sub InsertFlatOpcInline(', source)
-        self.assertEqual(source.count('.InsertXML'), 1)
+        self.assertEqual(source.count('.InsertXML'), 2)
         self.assertIn('target.InsertXML flatOpc', source)
+        self.assertIn('probe.InsertXML snapshot.SourceXml', source)
         self.assertIn('atCaret = (scope.Start = scope.End)', source)
-        self.assertIn('InsertFlatOpcInline subRng, results(idx).ResultText, moveCursorAfter', source)
-        self.assertIn('InsertFlatOpcInline sel.Range.Duplicate, opc, True', source)
+        self.assertIn('If TryInsertWordPackage(subRng, results(idx).ResultText, moveCursorAfter, lastHttpErr) Then batchConverted', source)
+        self.assertIn('InsertFlatOpcInline bareTarget, opc, True', source)
         self.assertIn('InsertFlatOpcInline target, flatOpc, True', source)
         self.assertIn('If actualSuffix = suffix Then', source)
         self.assertIn('tail.SetRange insertedEnd - 1, insertedEnd', source)
         self.assertIn('tail.Delete', source)
+
+    def test_word_recovery_stays_within_the_snapshot_story(self):
+        source = self.modules['EqnTideMacros']
+        for name, mutation in [('InsertFlatOpcInline', 'target.InsertXML flatOpc'),
+                               ('ReplaceWordRangeWithLatex', 'target.Delete')]:
+            body = source.split(f'Private Sub {name}(', 1)[1].split('End Sub', 1)[0]
+            self.assertLess(body.index('CaptureWordMutation target, snapshot'), body.index(mutation))
+            self.assertIn('FailWordMutation snapshot, Err.Number, Err.Description', body)
+        recovery = source.split('Private Function RestoreWordMutation(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('Set probe = snapshot.Anchor.Duplicate', recovery)
+        self.assertIn('If probe.Text <> snapshot.Prefix Then Exit Function', recovery)
+        self.assertIn('If probe.Text <> snapshot.Suffix Then Exit Function', recovery)
+        self.assertIn('WordMutationIntact(snapshot)', recovery)
+        self.assertNotIn('ActiveDocument.Range', recovery)
+        self.assertNotIn('DoEvents', recovery)
+        self.assertNotRegex(source, r'\.Undo(?:\s|\()')
+        self.assertIn('WORD_RECOVERY_REQUIRED', source)
+        self.assertIn('ReleaseWordMutation snapshot', source)
+
+    def test_hardened_vba_word_rollback_and_session_contracts(self):
+        source = self.modules['EqnTideMacros']
+        toggle_macro = source.split('Public Sub ToggleLatexMacro()', 1)[1].split('End Sub', 1)[0]
+        edit_macro = source.split('Private Sub EditInNativeDesktop(', 1)[1].split('End Sub', 1)[0]
+        save_recovery = source.split('Private Function SaveRecoveryPayload(', 1)[1].split('End Function', 1)[0]
+        flush_latex = source.split('Private Sub FlushWordLatexBatch(', 1)[1].split('End Sub', 1)[0]
+        insert_opc = source.split('Private Sub InsertFlatOpcInline(', 1)[1].split('End Sub', 1)[0]
+        restore_word = source.split('Private Function RestoreWordMutation(', 1)[1].split('End Function', 1)[0]
+        trim_breaks = source.split('Private Sub TrimTrailingRangeBreaks(', 1)[1].split('End Sub', 1)[0]
+        send_post = source.split('Private Function SendBridgePostJson(', 1)[1].split('End Function', 1)[0]
+
+        self.assertIn('PrefixSpan As Long', source)
+        self.assertIn('SuffixSpan As Long', source)
+        self.assertIn('snapshot.PrefixSpan', restore_word)
+        self.assertIn('snapshot.SuffixSpan', restore_word)
+        self.assertIn('On Error GoTo -1', toggle_macro)
+        self.assertIn('Toggle LaTeX completed with errors.', toggle_macro)
+        self.assertIn('On Error GoTo -1', edit_macro)
+        self.assertIn('Set cancelHttp = CreateObject(', edit_macro)
+        self.assertIn('probeHttp.Open "GET", BRIDGE_ROOT & "/session/" & sessionId, False', edit_macro)
+        self.assertIn('On Error GoTo -1', save_recovery)
+        self.assertIn('If stream.State <> 0 Then stream.Close', save_recovery)
+        self.assertIn('original.Text <> chunkRawTexts(sourceIndex)', flush_latex)
+        self.assertIn('WordEquationCoreSignature(', insert_opc)
+        self.assertIn('vbCr & Chr$(7)', trim_breaks)
+        self.assertIn('tail.OMaths.Count', trim_breaks)
+        is_display = source.split('Private Function IsWordDisplayOMath(', 1)[1].split('End Function', 1)[0]
+        self.assertNotIn('ElseIf Not om.ParentOMathPara Is Nothing', is_display)
+        self.assertIn('Set parentPara = om.ParentOMathPara', is_display)
+        self.assertIn('m_CachedBridgeToken = ""', send_post)
+        self.assertIn('Private Const wdSelectionInlineShape As Long = 7', source)
+        self.assertIn('FindWordClickedInlineShape(sel, scope)', toggle_macro)
+        self.assertIn('FindWordClickedInlineShape(editSel, editRange)', edit_macro)
+        self.assertIn('Multiple equations are selected. Select a single MathType or Word equation to edit.', edit_macro)
+        self.assertIn('Select a single MathType or Word equation to edit. To convert LaTeX text, use Toggle LaTeX.', edit_macro)
+        self.assertNotIn('StripDelimiters', source)
+        self.assertNotIn('inputFormat = "latex"', edit_macro)
+        self.assertIn('Private Const wdOMathDisplay As Long = 0', source)
+        self.assertIn('WaitForWordBridgeReady(25)', send_post)
+        self.assertIn('eqntide://open', send_post)
+        replace_range = source.split('Private Sub ReplaceWordRangeWithLatex(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('verify.Font.Italic = False', replace_range)
+        self.assertIn('verify.Collapse wdCollapseEnd', replace_range)
+        self.assertIn('Open a document before editing equations.', source)
+        self.assertIn('Failed to edit equation: ', edit_macro)
+        self.assertIn('Failed to insert equation: ', edit_macro)
+        ns = {'r': 'http://schemas.microsoft.com/office/2009/07/customui'}
+        toggle_btn = self.ribbon.find('.//r:button[@id="btnToggleLatex"]', ns)
+        self.assertEqual(toggle_btn.attrib.get('screentip'), 'Toggle LaTeX')
 
 
 if __name__ == '__main__':

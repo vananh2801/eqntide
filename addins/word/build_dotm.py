@@ -374,9 +374,9 @@ customui14_xml = r"""<customUI xmlns="http://schemas.microsoft.com/office/2009/0
     <tabs>
       <tab id="EqnTideTab" label="EqnTide">
         <group id="EqnTideEqGroup" label="Equations">
-          <button id="btnInsertEquation" label="Insert Equation" size="large" image="iconInsertEq" onAction="RibbonInsertEquation" screentip="Insert Equation" supertip="Opens the fast popup EqnTide editor to insert a new equation at current cursor position." />
-          <button id="btnEditEquation" label="Edit Equation" size="large" image="iconEditEq" onAction="RibbonEditEquation" screentip="Edit Equation" supertip="Reads the selected equation (OMML or MathType) and opens it in the editor." />
-          <button id="btnToggleLatex" label="Toggle LaTeX" size="large" image="iconToggleLatex" onAction="RibbonToggleLatex" screentip="Toggle LaTeX (Alt + \)" supertip="Converts selected $...$ or \[...\] text into a native equation, or selected equation into LaTeX text." />
+          <button id="btnInsertEquation" label="Insert Equation" size="large" image="iconInsertEq" onAction="RibbonInsertEquation" screentip="Insert Equation" supertip="Opens EqnTide desktop to insert a new equation at the current cursor position." />
+          <button id="btnEditEquation" label="Edit Equation" size="large" image="iconEditEq" onAction="RibbonEditEquation" screentip="Edit Equation" supertip="Opens the selected equation (OMML or MathType) in EqnTide desktop." />
+          <button id="btnToggleLatex" label="Toggle LaTeX" size="large" image="iconToggleLatex" onAction="RibbonToggleLatex" screentip="Toggle LaTeX" supertip="Converts selected $...$ or \[...\] text into a native equation, or selected equation into LaTeX text." />
         </group>
         <group id="EqnTideToolsGroup" label="Tools">
           <button id="btnBatchConverter" label="Batch Converter" size="large" image="iconBatchConv" onAction="RibbonBatchConverter" screentip="Batch Converter" supertip="Launches the desktop batch document converter for bulk .docx processing." />

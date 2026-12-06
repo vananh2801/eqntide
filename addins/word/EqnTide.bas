@@ -7,6 +7,7 @@ Private Const SOURCE_APP As String = "word"
 Private Const MAX_SNIPPET_CHUNK_ITEMS As Long = 64
 Private Const MAX_SNIPPET_CHUNK_BYTES As Long = 4194304
 Private Const MAX_FLAT_OPC_BATCH_BYTES As Long = 6291456
+Private Const WORD_RECOVERY_REQUIRED As Long = vbObjectError + 130
 
 ' Word Key and Category Constants
 Private Const wdKeyAlt As Long = 1024
@@ -17,6 +18,8 @@ Private Const wdInlineShapeEmbeddedOLEObject As Long = 1
 Private Const wdInlineShapeLinkedOLEObject As Long = 2
 Private Const wdInlineShapePicture As Long = 3
 Private Const wdInlineShapeLinkedPicture As Long = 4
+Private Const wdSelectionInlineShape As Long = 7
+Private Const wdOMathDisplay As Long = 0
 
 Private Const BRIDGE_ERR_NONE As Long = 0
 Private Const BRIDGE_ERR_HTTP As Long = 1
@@ -63,11 +66,66 @@ Private Type FlatOpcBatchItem
     ErrorText As String
 End Type
 
+' Keep a rich snapshot and story anchor only for the current synchronous mutation.
+Private Type WordMutationSnapshot
+    Anchor As Object
+    Start As Long
+    Finish As Long
+    StoryLength As Long
+    SourceText As String
+    SourceXml As String
+    Signature As String
+    Prefix As String
+    PrefixSpan As Long
+    Suffix As String
+    SuffixSpan As Long
+    Phase As String
+End Type
+
 Private m_CachedBridgeToken As String
 Private m_SnippetHttp As Object
 Private m_LastYield As Double
 Private m_LastStatus As Double
 Private m_ActionSeq As Long
+Private m_ActionBusy As Boolean
+Private m_ActionOwner As Object
+Private m_ActionOwnerInvalidated As Boolean
+Private Const NATIVE_SOURCE_CONFLICT As Long = vbObjectError + 151
+
+
+Private Function BeginNativeAction() As Boolean
+    If m_ActionBusy Then
+        MsgBox "An equation conversion is already running. Wait for it to finish.", vbInformation, "EqnTide"
+        Exit Function
+    End If
+    m_ActionBusy = True
+    On Error GoTo Unavailable
+    Set m_ActionOwner = ActiveDocument
+    m_ActionOwnerInvalidated = False
+    BeginNativeAction = True
+    Exit Function
+Unavailable:
+    m_ActionBusy = False
+    Set m_ActionOwner = Nothing
+    MsgBox "Open a document before editing equations.", vbInformation, "EqnTide"
+End Function
+
+Private Sub EndNativeAction()
+    Set m_ActionOwner = Nothing
+    Set m_SnippetHttp = Nothing
+    m_ActionBusy = False
+End Sub
+
+Private Sub ValidateNativeActionOwner()
+    If Not m_ActionBusy Then Exit Sub
+    On Error GoTo Changed
+    If m_ActionOwnerInvalidated Then GoTo Changed
+    If Not (ActiveDocument Is m_ActionOwner) Then GoTo Changed
+    Exit Sub
+Changed:
+    m_ActionOwnerInvalidated = True
+    Err.Raise NATIVE_SOURCE_CONFLICT, , "The source document or presentation changed. Start a new equation action."
+End Sub
 
 ' =========================================================================
 ' Ribbon Callbacks
@@ -102,16 +160,46 @@ End Sub
 ' =========================================================================
 
 Public Sub ToggleLatexMacro()
+    If Not BeginNativeAction() Then Exit Sub
     Dim prevScreenUpdating As Boolean
     Dim prevPagination As Boolean
+    Dim changedPagination As Boolean
     Dim hasUndoRecord As Boolean
     prevScreenUpdating = True
     prevPagination = True
+    changedPagination = False
+
+    On Error GoTo ErrorHandler
+    Dim sel As Object
+    Set sel = Selection
+
+    ' Capture selection and type before toggling Pagination; Word collapses
+    ' wdSelectionInlineShape to an insertion point when Options.Pagination changes.
+    Dim initialRange As Object
+    Set initialRange = sel.Range.Duplicate
+    Dim selType As Long
+    selType = 0
+    On Error Resume Next
+    selType = sel.Type
+    Err.Clear
+    On Error GoTo ErrorHandler
+
+    Dim scope As Object
+    Set scope = initialRange.Duplicate
+    Dim atCaret As Boolean
+    atCaret = (scope.Start = scope.End) And (selType <> wdSelectionInlineShape)
+    Dim caretPos As Long
+    caretPos = scope.Start
+
     On Error Resume Next
     prevScreenUpdating = Application.ScreenUpdating
     Application.ScreenUpdating = False
-    prevPagination = Application.Options.Pagination
-    Application.Options.Pagination = False
+    If Not atCaret And selType <> wdSelectionInlineShape Then
+        prevPagination = Application.Options.Pagination
+        Application.Options.Pagination = False
+        If Err.Number = 0 Then changedPagination = True
+        Err.Clear
+    End If
     Application.UndoRecord.StartCustomRecord "EqnTide Toggle LaTeX"
     If Err.Number = 0 Then hasUndoRecord = True
     Err.Clear
@@ -123,18 +211,6 @@ Public Sub ToggleLatexMacro()
     Dim actionId As String
     actionId = NewActionId("word")
 
-    Dim sel As Object
-    Set sel = Selection
-    Dim toggleContinuation As Variant
-    toggleContinuation = CaptureContinuationFont(sel.Range.Duplicate, _
-        sel.InlineShapes.Count > 0 Or sel.OMaths.Count > 0)
-
-    Dim scope As Object
-    Set scope = sel.Range.Duplicate
-    Dim atCaret As Boolean
-    atCaret = (scope.Start = scope.End)
-    Dim caretPos As Long
-    caretPos = scope.Start
     If atCaret Then Set scope = scope.Paragraphs(1).Range.Duplicate
     Dim txt As String
     txt = scope.Text
@@ -165,10 +241,10 @@ Public Sub ToggleLatexMacro()
             Dim matches() As LatexMatchSpan
             Dim matchCount As Long, enclosingIndex As Long, isBareLatex As Boolean
             If CallAnalyzeLatex(txt, analyzeMode, caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr) Then
+                If scope.Text <> txt Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: the Word scope changed during analysis."
                 If matchCount > 0 Then
-                    Dim matchStarts() As Long, matchEnds() As Long, matchFonts() As Single
-                    ReDim matchStarts(0 To matchCount - 1)
-                    ReDim matchEnds(0 To matchCount - 1)
+                    Dim matchFonts() As Single, matchRanges() As Object
+                    ReDim matchRanges(0 To matchCount - 1)
                     ReDim matchFonts(0 To matchCount - 1)
                     Dim scanMin As Long, cumShift As Long, resolveLimit As Long
                     scanMin = scope.Start
@@ -186,8 +262,7 @@ Public Sub ToggleLatexMacro()
                     For i = 0 To resolveLimit
                         Set subRng = ResolveMatchRange(scope, matches(i).RawText, scope.Start + matches(i).Utf16Start + cumShift, scanMin, scope.End)
                         If Not subRng Is Nothing Then
-                            matchStarts(i) = subRng.Start
-                            matchEnds(i) = subRng.End
+                            Set matchRanges(i) = subRng.Duplicate
                             If Not atCaret Or i = resolveLimit Then
                                 matchFonts(i) = EquationFontSize(subRng)
                             End If
@@ -197,8 +272,7 @@ Public Sub ToggleLatexMacro()
                             If Not atCaret Then
                                 Err.Raise vbObjectError + 112, , "Word's text range differs from the selected formula. Select the formula alone."
                             End If
-                            matchStarts(i) = -1
-                            matchEnds(i) = -1
+                            Set matchRanges(i) = Nothing
                         End If
                         If (i And 31) = 0 Then UpdateProgressStatus m_LastStatus, i, 0
                         YieldIfNeeded m_LastYield
@@ -206,22 +280,22 @@ Public Sub ToggleLatexMacro()
 
                     If atCaret Then
                         If resolveLimit >= 0 Then
-                            If matchStarts(resolveLimit) >= 0 Then
+                            If Not matchRanges(resolveLimit) Is Nothing Then
                                 batchFound = 1
-                                Dim singleStarts(0 To 0) As Long, singleEnds(0 To 0) As Long, singleItems(0 To 0) As String
-                                singleStarts(0) = matchStarts(resolveLimit)
-                                singleEnds(0) = matchEnds(resolveLimit)
+                                Dim singleRanges(0 To 0) As Object, singleItems(0 To 0) As String, singleRawTexts(0 To 0) As String
+                                Set singleRanges(0) = matchRanges(resolveLimit)
                                 singleItems(0) = BuildBatchItemJson("0", matches(resolveLimit).LatexText, "latex", "flat_opc_mathtype", matchFonts(resolveLimit))
-                                FlushWordLatexBatch actionId, scope, singleStarts, singleEnds, singleItems, 1, True, 1, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                                singleRawTexts(0) = matches(resolveLimit).RawText
+                                FlushWordLatexBatch actionId, singleRanges, singleItems, singleRawTexts, 1, True, 1, stepCount, batchConverted, bridgeAborted, lastHttpErr
                                 handled = True
                             End If
                         End If
                     Else
                         batchFound = matchCount
-                        Dim chunkStarts() As Long, chunkEnds() As Long, chunkItems() As String
-                        ReDim chunkStarts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
-                        ReDim chunkEnds(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+                        Dim chunkRanges() As Object, chunkItems() As String, chunkRawTexts() As String
+                        ReDim chunkRanges(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
                         ReDim chunkItems(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+                        ReDim chunkRawTexts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
                         Dim chunkCount As Long, chunkBytes As Long, itemJson As String
                         chunkCount = 0
                         chunkBytes = 0
@@ -229,20 +303,20 @@ Public Sub ToggleLatexMacro()
                         For i = matchCount - 1 To 0 Step -1
                             itemJson = BuildBatchItemJson(CStr(i), matches(i).LatexText, "latex", "flat_opc_mathtype", matchFonts(i))
                             If chunkCount > 0 And (chunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or chunkBytes + Len(itemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
-                                FlushWordLatexBatch actionId, scope, chunkStarts, chunkEnds, chunkItems, chunkCount, False, matchCount, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                                FlushWordLatexBatch actionId, chunkRanges, chunkItems, chunkRawTexts, chunkCount, False, matchCount, stepCount, batchConverted, bridgeAborted, lastHttpErr
                                 chunkCount = 0
                                 chunkBytes = 0
                                 If bridgeAborted Then Exit For
                             End If
-                            chunkStarts(chunkCount) = matchStarts(i)
-                            chunkEnds(chunkCount) = matchEnds(i)
+                            Set chunkRanges(chunkCount) = matchRanges(i)
                             chunkItems(chunkCount) = itemJson
+                            chunkRawTexts(chunkCount) = matches(i).RawText
                             chunkCount = chunkCount + 1
                             chunkBytes = chunkBytes + Len(itemJson)
                             YieldIfNeeded m_LastYield
                         Next i
                         If chunkCount > 0 And Not bridgeAborted Then
-                            FlushWordLatexBatch actionId, scope, chunkStarts, chunkEnds, chunkItems, chunkCount, False, matchCount, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                            FlushWordLatexBatch actionId, chunkRanges, chunkItems, chunkRawTexts, chunkCount, False, matchCount, stepCount, batchConverted, bridgeAborted, lastHttpErr
                         End If
                         handled = True
                     End If
@@ -260,7 +334,7 @@ Public Sub ToggleLatexMacro()
     End If
     If bridgeAborted Or handled Then GoTo Cleanup
 
-    Set scope = sel.Range.Duplicate
+    Set scope = initialRange.Duplicate
     Dim origStart As Long, origEnd As Long, origStoryLen As Long
     origStart = scope.Start
     origEnd = scope.End
@@ -271,22 +345,32 @@ Public Sub ToggleLatexMacro()
     If omCountInitial = 0 And atCaret Then omCountInitial = sel.OMaths.Count
 
     Dim shapesCol As Object, shape As Object, shapeRange As Object, shapeXml As String
+    Dim clickedShape As Object
     Set shapesCol = scope.InlineShapes
     If shapesCol.Count = 0 Then Set shapesCol = sel.InlineShapes
     Dim rawShapeCount As Long, scanIdx As Long, totalProgress As Long
     rawShapeCount = shapesCol.Count
+    If rawShapeCount = 0 Then
+        Set clickedShape = FindWordClickedInlineShape(sel, scope)
+        If Not clickedShape Is Nothing Then rawShapeCount = 1
+    End If
     scanIdx = 0
     If rawShapeCount > 0 Then
         Dim allShapes() As Object
         ReDim allShapes(1 To rawShapeCount)
         Dim cls As Long
-        For Each shape In shapesCol
-            scanIdx = scanIdx + 1
-            If scanIdx > UBound(allShapes) Then ReDim Preserve allShapes(1 To scanIdx + 64)
-            Set allShapes(scanIdx) = shape
-            If (scanIdx And 31) = 0 Then UpdateProgressStatus m_LastStatus, scanIdx, 0
-            YieldIfNeeded m_LastYield
-        Next shape
+        If Not clickedShape Is Nothing Then
+            scanIdx = 1
+            Set allShapes(1) = clickedShape
+        Else
+            For Each shape In shapesCol
+                scanIdx = scanIdx + 1
+                If scanIdx > UBound(allShapes) Then ReDim Preserve allShapes(1 To scanIdx + 64)
+                Set allShapes(scanIdx) = shape
+                If (scanIdx And 31) = 0 Then UpdateProgressStatus m_LastStatus, scanIdx, 0
+                YieldIfNeeded m_LastYield
+            Next shape
+        End If
 
         Dim shpChunkRanges() As Object, shpChunkItems() As String
         ReDim shpChunkRanges(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
@@ -342,6 +426,11 @@ Public Sub ToggleLatexMacro()
                     On Error GoTo ErrorHandler
 
                     If shpRangeReady Then
+                        Dim shpSources() As Object, sourceIndex As Long
+                        ReDim shpSources(0 To shpSpanCount - 1)
+                        For sourceIndex = 0 To shpSpanCount - 1
+                            Set shpSources(sourceIndex) = CaptureWordSource(allShapes(shpFirstIdx + sourceIndex).Range)
+                        Next sourceIndex
                         If CallConvertFlatOpcBatch(actionId, shpBatchXml, "inline_shapes", shpSpanCount, shpStatus, shpItems, shpItemCount, shpErrKind, shpErrMsg) Then
                             shpBatchXml = ""
                             If shpStatus = "ok" And shpItemCount = shpSpanCount Then
@@ -351,17 +440,14 @@ Public Sub ToggleLatexMacro()
                                         handled = True
                                         batchFound = batchFound + 1
                                         If shpItems(shpChunkIdx).Ok And Len(shpItems(shpChunkIdx).LatexText) > 0 Then
-                                            Set shapeRange = allShapes(shpFirstIdx + shpChunkIdx).Range.Duplicate
+                                            Set shapeRange = ValidateWordSource(shpSources(shpChunkIdx))
                                             TrimTrailingRangeBreaks shapeRange
-                                            shapeRange.Text = "$" & shpItems(shpChunkIdx).LatexText & "$"
-                                            shapeRange.Font.Position = 0
-                                            shapeRange.Font.Subscript = False
-                                            shapeRange.Font.Superscript = False
-                                            batchConverted = batchConverted + 1
+                                            If TryReplaceWordRange(shapeRange, "$" & shpItems(shpChunkIdx).LatexText & "$", lastHttpErr, Nothing) Then batchConverted = batchConverted + 1
                                         ElseIf Len(shpItems(shpChunkIdx).ErrorText) > 0 Then
                                             lastHttpErr = shpItems(shpChunkIdx).ErrorText
                                         End If
                                     End If
+                                    Set shpSources(shpChunkIdx) = Nothing
                                     stepCount = stepCount + 1
                                     UpdateProgressStatus m_LastStatus, stepCount, totalProgress
                                     YieldIfNeeded m_LastYield
@@ -448,11 +534,11 @@ Public Sub ToggleLatexMacro()
     scope.SetRange origStart, newEnd
     If Err.Number <> 0 Then
         Err.Clear
-        Set scope = sel.Range.Duplicate
+        Set scope = initialRange.Duplicate
     End If
     On Error GoTo ErrorHandler
 
-    Dim omathsCol As Object, om As Object, mathRange As Object, omStart As Long
+    Dim omathsCol As Object, om As Object, mathRange As Object
     Set omathsCol = scope.OMaths
     If omathsCol.Count = 0 And atCaret Then Set omathsCol = sel.OMaths
     Dim omCount As Long, omIdx As Long
@@ -468,10 +554,8 @@ Public Sub ToggleLatexMacro()
             YieldIfNeeded m_LastYield
         Next om
 
-        Dim omChunkObjs() As Object, omChunkRanges() As Object, omChunkStarts() As Long, omChunkItems() As String
+        Dim omChunkObjs() As Object, omChunkItems() As String
         ReDim omChunkObjs(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
-        ReDim omChunkRanges(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
-        ReDim omChunkStarts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
         ReDim omChunkItems(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
         Dim omChunkCount As Long, omChunkBytes As Long, omItemJson As String
         omChunkCount = 0
@@ -512,18 +596,24 @@ Public Sub ToggleLatexMacro()
                 On Error GoTo ErrorHandler
 
                 If omRangeReady Then
+                        Dim omSources() As Object
+                        ReDim omSources(0 To omSpanCount - 1)
+                        For sourceIndex = 0 To omSpanCount - 1
+                            Set omSources(sourceIndex) = CaptureWordSource(omList(omFirstIdx + sourceIndex).Range)
+                        Next sourceIndex
                     If CallConvertFlatOpcBatch(actionId, omBatchXml, "omaths", omSpanCount, omStatus, omItems, omItemCount, omErrKind, omErrMsg) Then
                         omBatchXml = ""
                         If omStatus = "ok" And omItemCount = omSpanCount Then
                             omBulkHandled = True
                             For omChunkIdx = omSpanCount - 1 To 0 Step -1
+                                Set subRng = ValidateWordSource(omSources(omChunkIdx))
                                 Set om = omList(omFirstIdx + omChunkIdx)
                                 If omItems(omChunkIdx).Ok And Len(omItems(omChunkIdx).LatexText) > 0 Then
-                                    ReplaceWordOMathWithLatex om, omItems(omChunkIdx).LatexText
-                                    batchConverted = batchConverted + 1
+                                    If TryReplaceWordOMath(om, omItems(omChunkIdx).LatexText, lastHttpErr) Then batchConverted = batchConverted + 1
                                 ElseIf Len(omItems(omChunkIdx).ErrorText) > 0 Then
                                     lastHttpErr = omItems(omChunkIdx).ErrorText
                                 End If
+                                Set omSources(omChunkIdx) = Nothing
                                 stepCount = stepCount + 1
                                 UpdateProgressStatus m_LastStatus, stepCount, totalProgress
                                 YieldIfNeeded m_LastYield
@@ -550,24 +640,21 @@ Public Sub ToggleLatexMacro()
                 For i = omLastIdx To omFirstIdx Step -1
                     Set om = omList(i)
                     Set mathRange = om.Range.Duplicate
-                    omStart = mathRange.Start
                     omItemJson = BuildBatchItemJson(CStr(i), CompactFlatOpc(mathRange.WordOpenXML), "flat_opc_omml", "latex", 12)
                     If omChunkCount > 0 And (omChunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or omChunkBytes + Len(omItemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
-                        FlushWordOMathBatch actionId, omChunkObjs, omChunkRanges, omChunkStarts, omChunkItems, omChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                        FlushWordOMathBatch actionId, omChunkObjs, omChunkItems, omChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr
                         omChunkCount = 0
                         omChunkBytes = 0
                         If bridgeAborted Then Exit For
                     End If
                     Set omChunkObjs(omChunkCount) = om
-                    Set omChunkRanges(omChunkCount) = mathRange
-                    omChunkStarts(omChunkCount) = omStart
                     omChunkItems(omChunkCount) = omItemJson
                     omChunkCount = omChunkCount + 1
                     omChunkBytes = omChunkBytes + Len(omItemJson)
                     YieldIfNeeded m_LastYield
                 Next i
                 If omChunkCount > 0 And Not bridgeAborted Then
-                    FlushWordOMathBatch actionId, omChunkObjs, omChunkRanges, omChunkStarts, omChunkItems, omChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                    FlushWordOMathBatch actionId, omChunkObjs, omChunkItems, omChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr
                     omChunkCount = 0
                     omChunkBytes = 0
                 End If
@@ -606,60 +693,79 @@ Public Sub ToggleLatexMacro()
         Loop
         cleanLatex = Trim$(cleanLatex)
         If Len(cleanLatex) > 0 Then
+            If initialRange.Text <> txt Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: the Word selection changed during analysis."
+            batchFound = 1
+            Dim bareSource As Object, bareTarget As Object
+            Set bareSource = CaptureWordSource(initialRange)
             Dim opc As String
-            opc = CallBridgeEx(cleanLatex, "latex", "flat_opc_mathtype", False, errKind, lastHttpErr, EquationFontSize(sel.Range), actionId, "toggle_tex")
+            opc = CallBridgeEx(cleanLatex, "latex", "flat_opc_mathtype", False, errKind, lastHttpErr, EquationFontSize(initialRange), actionId, "toggle_tex")
             If errKind = BRIDGE_ERR_CONNECT Then
                 bridgeAborted = True
             ElseIf errKind = BRIDGE_ERR_HTTP Then
                 ReportClientError actionId, "", "toggle_tex", "convert_bare", lastHttpErr, Left$(cleanLatex, 200)
                 MsgBox lastHttpErr, vbExclamation, "EqnTide Bridge"
+                bridgeAborted = True
             ElseIf Len(opc) > 0 Then
-                InsertFlatOpcInline sel.Range.Duplicate, opc, True
+                Set bareTarget = ValidateWordSource(bareSource)
+                InsertFlatOpcInline bareTarget, opc, True
+                batchConverted = 1
             End If
         End If
     End If
 
 Cleanup:
     On Error Resume Next
-    If IsArray(toggleContinuation) Then RestoreContinuationFont toggleContinuation
     If hasUndoRecord Then Application.UndoRecord.EndCustomRecord
-    Application.Options.Pagination = prevPagination
+    If changedPagination Then Application.Options.Pagination = prevPagination
     Application.ScreenUpdating = prevScreenUpdating
     Application.StatusBar = False
     On Error GoTo 0
     If Not bridgeAborted Then
         If batchFound > 1 Then
-            MsgBox "Toggle LaTeX Succeeded!" & vbCrLf & vbCrLf & _
+            Dim summaryHeading As String, summaryStyle As Long
+            If batchConverted = batchFound Then
+                summaryHeading = "Toggle LaTeX Succeeded!"
+                summaryStyle = vbInformation
+            Else
+                summaryHeading = "Toggle LaTeX completed with errors."
+                summaryStyle = vbExclamation
+            End If
+            MsgBox summaryHeading & vbCrLf & vbCrLf & _
                    "Found: " & batchFound & vbCrLf & _
                    "Converted: " & batchConverted & vbCrLf & _
-                   "Errors: " & (batchFound - batchConverted), vbInformation, "EqnTide"
+                   "Errors: " & (batchFound - batchConverted), summaryStyle, "EqnTide"
         ElseIf batchFound = 1 And batchConverted = 0 And Len(lastHttpErr) > 0 Then
             MsgBox lastHttpErr, vbExclamation, "EqnTide Bridge"
         End If
     End If
-    Exit Sub
+    GoTo ToggleActionCleanup
 
 ErrorHandler:
     Dim errDesc As String, errNum As Long
     errNum = Err.Number
     errDesc = Err.Description
     If Len(errDesc) = 0 Then errDesc = "VBA Error " & CStr(errNum)
+    On Error GoTo -1
     On Error Resume Next
     If hasUndoRecord Then Application.UndoRecord.EndCustomRecord
-    Application.Options.Pagination = prevPagination
+    If changedPagination Then Application.Options.Pagination = prevPagination
     Application.ScreenUpdating = prevScreenUpdating
     Application.StatusBar = False
     On Error GoTo 0
     ReportClientError actionId, "", "toggle_tex", "toggle_latex_macro", errDesc, Left$(txt, 200)
-    MsgBox "Error in Toggle LaTeX: " & errDesc, vbExclamation, "EqnTide"
+    MsgBox "Error in Toggle LaTeX: " & errDesc & vbCrLf & _
+        "Found: " & batchFound & vbCrLf & "Converted: " & batchConverted & vbCrLf & _
+        "Errors: " & (batchFound - batchConverted), vbExclamation, "EqnTide"
+ToggleActionCleanup:
+    EndNativeAction
+
 End Sub
 
 Private Sub FlushWordLatexBatch( _
     ByVal actionId As String, _
-    ByVal scope As Object, _
-    ByRef chunkStarts() As Long, _
-    ByRef chunkEnds() As Long, _
+    ByRef chunkRanges() As Object, _
     ByRef chunkItems() As String, _
+    ByRef chunkRawTexts() As String, _
     ByVal chunkCount As Long, _
     ByVal moveCursorAfter As Boolean, _
     ByVal totalCount As Long, _
@@ -669,6 +775,13 @@ Private Sub FlushWordLatexBatch( _
     ByRef lastHttpErr As String _
 )
     If chunkCount <= 0 Then Exit Sub
+    Dim sources() As Object, sourceIndex As Long, original As Object
+    ReDim sources(0 To chunkCount - 1)
+    For sourceIndex = 0 To chunkCount - 1
+        Set original = chunkRanges(sourceIndex)
+        If original.Text <> chunkRawTexts(sourceIndex) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: a LaTeX span changed before conversion."
+        Set sources(sourceIndex) = CaptureWordSource(original)
+    Next sourceIndex
     Dim results() As BatchSnippetResultItem
     Dim resultCount As Long, errKind As Long, errMsg As String
     If Not CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg) Then
@@ -684,43 +797,121 @@ Private Sub FlushWordLatexBatch( _
     Dim applyCount As Long, idx As Long, subRng As Object
     applyCount = chunkCount
     If resultCount < applyCount Then applyCount = resultCount
-    Set subRng = scope.Duplicate
     For idx = 0 To applyCount - 1
         If results(idx).Ok And Len(results(idx).ResultText) > 0 Then
-            subRng.SetRange chunkStarts(idx), chunkEnds(idx)
-            InsertFlatOpcInline subRng, results(idx).ResultText, moveCursorAfter
-            batchConverted = batchConverted + 1
+            Set subRng = ValidateWordSource(sources(idx))
+            If TryInsertWordPackage(subRng, results(idx).ResultText, moveCursorAfter, lastHttpErr) Then batchConverted = batchConverted + 1
         ElseIf Len(results(idx).ErrorText) > 0 Then
             lastHttpErr = results(idx).ErrorText
         End If
+        Set sources(idx) = Nothing
         stepCount = stepCount + 1
         UpdateProgressStatus m_LastStatus, stepCount, totalCount
         YieldIfNeeded m_LastYield
     Next idx
 End Sub
 
-Private Sub ReplaceWordOMathWithLatex(ByVal om As Object, ByVal latexStr As String)
-    Dim mathRange As Object, omStart As Long
-    Set mathRange = om.Range.Duplicate
-    omStart = mathRange.Start
-    TrimTrailingRangeBreaks mathRange
-    mathRange.Delete
+Private Function IsWordDisplayOMath(ByVal om As Object) As Boolean
+    Dim omType As Long
+    omType = -1
     On Error Resume Next
-    om.Remove
+    omType = om.Type
     Err.Clear
     On Error GoTo 0
-    mathRange.SetRange omStart, omStart
-    mathRange.Text = "$" & latexStr & "$"
-    mathRange.Font.Position = 0
-    mathRange.Font.Subscript = False
-    mathRange.Font.Superscript = False
+    If omType = wdOMathDisplay Then
+        IsWordDisplayOMath = True
+        Exit Function
+    End If
+    Dim parentPara As Object
+    Set parentPara = Nothing
+    On Error Resume Next
+    Set parentPara = om.ParentOMathPara
+    Err.Clear
+    On Error GoTo 0
+    If Not parentPara Is Nothing Then
+        IsWordDisplayOMath = True
+    End If
+End Function
+
+Private Sub ReplaceWordOMathWithLatex(ByVal om As Object, ByVal latexStr As String, Optional ByVal moveCursorAfter As Boolean = False)
+    Dim mathRange As Object, wrappedLatex As String
+    Set mathRange = om.Range.Duplicate
+    TrimTrailingRangeBreaks mathRange
+    If IsWordDisplayOMath(om) Then
+        wrappedLatex = "$$" & latexStr & "$$"
+    Else
+        wrappedLatex = "$" & latexStr & "$"
+    End If
+    ReplaceWordRangeWithLatex mathRange, wrappedLatex, om, moveCursorAfter
 End Sub
+
+Private Function TryReplaceWordOMath(ByVal nativeMath As Object, ByVal latexText As String, ByRef errorText As String, Optional ByVal moveCursorAfter As Boolean = False) As Boolean
+    On Error GoTo Failed
+    ReplaceWordOMathWithLatex nativeMath, latexText, moveCursorAfter
+    TryReplaceWordOMath = True
+    Exit Function
+Failed:
+    Dim errorNumber As Long
+    errorNumber = Err.Number
+    errorText = Err.Description
+    If errorNumber = WORD_RECOVERY_REQUIRED Or errorNumber = NATIVE_SOURCE_CONFLICT Then Err.Raise errorNumber, , errorText
+End Function
+
+Private Sub ReplaceWordRangeWithLatex(ByVal target As Object, ByVal latexText As String, ByVal nativeMath As Object, Optional ByVal moveCursorAfter As Boolean = False)
+    Dim normalizedText As String
+    normalizedText = Replace$(Replace$(latexText, vbCrLf, vbCr), vbLf, vbCr)
+    Dim snapshot As WordMutationSnapshot
+    CaptureWordMutation target, snapshot
+    On Error GoTo Failed
+    snapshot.Phase = "mutating"
+    If Not nativeMath Is Nothing Then
+        target.Delete
+        On Error Resume Next
+        nativeMath.Remove
+        Err.Clear
+        On Error GoTo Failed
+        If snapshot.Anchor.StoryLength <> snapshot.StoryLength - (snapshot.Finish - snapshot.Start) Then
+            Err.Raise vbObjectError + 131, , "Word did not remove the complete equation source."
+        End If
+        target.SetRange snapshot.Start, snapshot.Start
+    End If
+    target.Text = normalizedText
+    Dim verify As Object
+    Set verify = snapshot.Anchor.Duplicate
+    verify.SetRange snapshot.Start, snapshot.Start + Len(normalizedText)
+    If verify.Text <> normalizedText Then Err.Raise vbObjectError + 131, , "Word did not replace the equation."
+    snapshot.Phase = "committed"
+    On Error Resume Next
+    verify.Font.Italic = False
+    verify.Font.Position = 0
+    verify.Font.Subscript = False
+    verify.Font.Superscript = False
+    If moveCursorAfter Then
+        verify.Collapse wdCollapseEnd
+        verify.Select
+    End If
+    On Error GoTo 0
+    ReleaseWordMutation snapshot
+    Exit Sub
+Failed:
+    FailWordMutation snapshot, Err.Number, Err.Description
+End Sub
+
+Private Function TryReplaceWordRange(ByVal target As Object, ByVal latexText As String, ByRef errorText As String, ByVal nativeMath As Object, Optional ByVal moveCursorAfter As Boolean = False) As Boolean
+    On Error GoTo Failed
+    ReplaceWordRangeWithLatex target, latexText, nativeMath, moveCursorAfter
+    TryReplaceWordRange = True
+    Exit Function
+Failed:
+    Dim errorNumber As Long
+    errorNumber = Err.Number
+    errorText = Err.Description
+    If errorNumber = WORD_RECOVERY_REQUIRED Or errorNumber = NATIVE_SOURCE_CONFLICT Then Err.Raise errorNumber, , errorText
+End Function
 
 Private Sub FlushWordOMathBatch( _
     ByVal actionId As String, _
     ByRef chunkOms() As Object, _
-    ByRef chunkRanges() As Object, _
-    ByRef chunkStarts() As Long, _
     ByRef chunkItems() As String, _
     ByVal chunkCount As Long, _
     ByVal totalCount As Long, _
@@ -730,6 +921,14 @@ Private Sub FlushWordOMathBatch( _
     ByRef lastHttpErr As String _
 )
     If chunkCount <= 0 Then Exit Sub
+    Dim sources() As Object, sourceIndex As Long, original As Object, payloadSource As String
+    ReDim sources(0 To chunkCount - 1)
+    For sourceIndex = 0 To chunkCount - 1
+        Set original = chunkOms(sourceIndex).Range
+        payloadSource = ExtractJsonField(chunkItems(sourceIndex), "data")
+        If WordSourceSignature(CompactFlatOpc(original.WordOpenXML)) <> WordSourceSignature(payloadSource) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: an equation changed before conversion."
+        Set sources(sourceIndex) = CaptureWordSource(original)
+    Next sourceIndex
     Dim results() As BatchSnippetResultItem
     Dim resultCount As Long, errKind As Long, errMsg As String
     If Not CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg) Then
@@ -746,12 +945,13 @@ Private Sub FlushWordOMathBatch( _
     applyCount = chunkCount
     If resultCount < applyCount Then applyCount = resultCount
     For idx = 0 To applyCount - 1
+        Set original = ValidateWordSource(sources(idx))
         If results(idx).Ok And Len(results(idx).ResultText) > 0 Then
-            ReplaceWordOMathWithLatex chunkOms(idx), results(idx).ResultText
-            batchConverted = batchConverted + 1
+            If TryReplaceWordOMath(chunkOms(idx), results(idx).ResultText, lastHttpErr, (totalCount <= 1)) Then batchConverted = batchConverted + 1
         ElseIf Len(results(idx).ErrorText) > 0 Then
             lastHttpErr = results(idx).ErrorText
         End If
+        Set sources(idx) = Nothing
         stepCount = stepCount + 1
         UpdateProgressStatus m_LastStatus, stepCount, totalCount
         YieldIfNeeded m_LastYield
@@ -770,6 +970,14 @@ Private Sub FlushWordShapeBatch( _
     ByRef lastHttpErr As String _
 )
     If chunkCount <= 0 Then Exit Sub
+    Dim sources() As Object, sourceIndex As Long, original As Object, payloadSource As String
+    ReDim sources(0 To chunkCount - 1)
+    For sourceIndex = 0 To chunkCount - 1
+        Set original = chunkRanges(sourceIndex)
+        payloadSource = ExtractJsonField(chunkItems(sourceIndex), "data")
+        If WordSourceSignature(CompactFlatOpc(original.WordOpenXML)) <> WordSourceSignature(payloadSource) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: an equation changed before conversion."
+        Set sources(sourceIndex) = CaptureWordSource(original)
+    Next sourceIndex
     Dim results() As BatchSnippetResultItem
     Dim resultCount As Long, errKind As Long, errMsg As String
     If Not CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg) Then
@@ -787,16 +995,13 @@ Private Sub FlushWordShapeBatch( _
     If resultCount < applyCount Then applyCount = resultCount
     For idx = 0 To applyCount - 1
         If results(idx).Ok And Len(results(idx).ResultText) > 0 Then
-            Set shapeRange = chunkRanges(idx)
+            Set shapeRange = ValidateWordSource(sources(idx))
             TrimTrailingRangeBreaks shapeRange
-            shapeRange.Text = "$" & results(idx).ResultText & "$"
-            shapeRange.Font.Position = 0
-            shapeRange.Font.Subscript = False
-            shapeRange.Font.Superscript = False
-            batchConverted = batchConverted + 1
+            If TryReplaceWordRange(shapeRange, "$" & results(idx).ResultText & "$", lastHttpErr, Nothing, (totalCount <= 1)) Then batchConverted = batchConverted + 1
         ElseIf Len(results(idx).ErrorText) > 0 Then
             lastHttpErr = results(idx).ErrorText
         End If
+        Set sources(idx) = Nothing
         stepCount = stepCount + 1
         UpdateProgressStatus m_LastStatus, stepCount, totalCount
         YieldIfNeeded m_LastYield
@@ -824,6 +1029,7 @@ LaunchError:
 End Sub
 
 Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
+    If Not BeginNativeAction() Then Exit Sub
     Dim actionId As String, opName As String
     actionId = NewActionId("word")
     If editExisting Then
@@ -833,29 +1039,89 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
     End If
 
     On Error GoTo EditError
-    Dim target As Object
+    Dim target As Object, editNativeMath As Object
     Set target = Selection.Range.Duplicate
     Dim inputData As String, inputFormat As String
     inputFormat = "mathml"
     If editExisting Then
-        If Selection.OMaths.Count > 0 Then
-            Set target = Selection.OMaths(1).Range.Duplicate
-            inputData = CompactFlatOpc(target.WordOpenXML)
-            inputFormat = "flat_opc"
-        ElseIf Selection.InlineShapes.Count > 0 Then
-            Set target = Selection.InlineShapes(1).Range.Duplicate
+        Dim editSel As Object, editRange As Object
+        Set editSel = Selection
+        Set editRange = editSel.Range.Duplicate
+        Dim omEditCol As Object, omEditCount As Long
+        Set omEditCol = editRange.OMaths
+        If omEditCol.Count = 0 Then Set omEditCol = editSel.OMaths
+        omEditCount = omEditCol.Count
+        If omEditCount > 0 Then Set editNativeMath = omEditCol(1)
+
+        Dim editShapesCol As Object, editCand As Object, editEqShape As Object
+        Dim editEqShapeCount As Long, editCls As Long, editCandXml As String
+        Set editShapesCol = editRange.InlineShapes
+        If editShapesCol.Count = 0 Then Set editShapesCol = editSel.InlineShapes
+        editEqShapeCount = 0
+        If editShapesCol.Count > 0 Then
+            For Each editCand In editShapesCol
+                editCls = QuickClassifyShape(editCand)
+                If editCls = 1 Then
+                    editEqShapeCount = editEqShapeCount + 1
+                    If editEqShape Is Nothing Then Set editEqShape = editCand
+                ElseIf editCls = 0 Then
+                    editCandXml = ""
+                    On Error Resume Next
+                    editCandXml = editCand.Range.WordOpenXML
+                    Err.Clear
+                    On Error GoTo EditError
+                    If IsEquationShape(editCand, editCandXml) Then
+                        editEqShapeCount = editEqShapeCount + 1
+                        If editEqShape Is Nothing Then Set editEqShape = editCand
+                    End If
+                End If
+            Next editCand
+        Else
+            Set editCand = FindWordClickedInlineShape(editSel, editRange)
+            If Not editCand Is Nothing Then
+                editCls = QuickClassifyShape(editCand)
+                If editCls = 1 Then
+                    editEqShapeCount = 1
+                    Set editEqShape = editCand
+                ElseIf editCls = 0 Then
+                    editCandXml = ""
+                    On Error Resume Next
+                    editCandXml = editCand.Range.WordOpenXML
+                    Err.Clear
+                    On Error GoTo EditError
+                    If IsEquationShape(editCand, editCandXml) Then
+                        editEqShapeCount = 1
+                        Set editEqShape = editCand
+                    End If
+                End If
+            End If
+        End If
+
+        Dim totalEditEquations As Long
+        totalEditEquations = omEditCount + editEqShapeCount
+        If totalEditEquations > 1 Then
+            MsgBox "Multiple equations are selected. Select a single MathType or Word equation to edit.", vbInformation, "EqnTide"
+            GoTo EditorActionCleanup
+        ElseIf totalEditEquations = 0 Then
+            MsgBox "Select a single MathType or Word equation to edit. To convert LaTeX text, use Toggle LaTeX.", vbInformation, "EqnTide"
+            GoTo EditorActionCleanup
+        ElseIf omEditCount = 1 Then
+            Set target = editNativeMath.Range.Duplicate
+            TrimTrailingRangeBreaks target
             inputData = CompactFlatOpc(target.WordOpenXML)
             inputFormat = "flat_opc"
         Else
-            inputData = StripDelimiters(target.Text)
-            inputFormat = "latex"
+            Set target = editEqShape.Range.Duplicate
+            TrimTrailingRangeBreaks target
+            inputData = CompactFlatOpc(target.WordOpenXML)
+            inputFormat = "flat_opc"
         End If
     End If
 
+    Dim editorSource As Object
+    Set editorSource = CaptureWordSource(target)
     Dim continuation As Variant
     continuation = CaptureContinuationFont(target, editExisting)
-    Dim sourceDocument As Object
-    Set sourceDocument = target.Document
 
     Dim fontPt As Single
     fontPt = EquationFontSize(target, Not editExisting)
@@ -863,8 +1129,10 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
     ' Registered by the native NSIS installer or portable register-uri.ps1.
     CreateObject("WScript.Shell").Run "eqntide://open", 1, False
     Dim http As Object, response As String, sessionId As String
-    Dim attempts As Long
+    Dim attempts As Long, openStatus As Long, openErrBody As String
     For attempts = 1 To 20
+        openStatus = 0
+        openErrBody = ""
         On Error Resume Next
         Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
         http.setTimeouts 1000, 1000, 2000, 3000
@@ -874,17 +1142,32 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
         http.send "{""action_id"":" & JsonEscape(actionId) & ",""source_app"":" & JsonEscape(SOURCE_APP) & ",""operation"":" & JsonEscape(opName) & ",""data"":" & JsonEscapeForFormat(inputData, inputFormat) & ",""format"":" & JsonEscape(inputFormat) & ",""target_mode"":""mathtype"",""font_pt"":" & FormatSingleInvariant(fontPt) & "}"
         response = ""
         If Err.Number = 0 Then
-            If http.Status = 200 Then response = http.responseText
+            openStatus = http.Status
+            If openStatus = 200 Then
+                response = http.responseText
+            Else
+                openErrBody = http.responseText
+            End If
+        Else
+            m_CachedBridgeToken = ""
         End If
         Err.Clear
         On Error GoTo EditError
+        If openStatus = 401 Or openStatus = 403 Then
+            m_CachedBridgeToken = ""
+        ElseIf openStatus >= 400 And openStatus < 500 Then
+            Err.Raise vbObjectError + 101, , "The editor rejected the session request (HTTP " & CStr(openStatus) & "): " & Left$(openErrBody, 200)
+        End If
         sessionId = ExtractJsonField(response, "session_id")
         If Len(sessionId) > 0 Then Exit For
         DoEvents
+        ValidateNativeActionOwner
     Next attempts
     If Len(sessionId) = 0 Then Err.Raise vbObjectError + 101, , "The local bridge did not start."
 
     ' The bridge also launches/focuses the native editor for this exact session.
+    Dim timeoutCount As Long
+    timeoutCount = 0
     Do
         Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
         http.setTimeouts 1000, 1000, 2000, 3000
@@ -895,33 +1178,63 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
         response = http.responseText
         Dim state As String
         state = ExtractJsonField(response, "status")
-        If state = "cancelled" Then Exit Sub
+        If state = "cancelled" Then GoTo EditorActionCleanup
         If state = "ready" Then
             Dim flatOpc As String
             flatOpc = ExtractJsonField(response, "flat_opc")
             If Len(flatOpc) = 0 Then Err.Raise vbObjectError + 103, , "The editor returned an empty result."
-            If Not (ActiveDocument Is sourceDocument) Then Exit Sub
-            InsertFlatOpcInline target, flatOpc, True, continuation
-            RestoreContinuationFont continuation
-            Exit Sub
+            Set target = ValidateWordSource(editorSource)
+            InsertFlatOpcInline target, flatOpc, True, continuation, editNativeMath
+            GoTo EditorActionCleanup
+        End If
+        If state <> "timeout" And state <> "waiting" Then
+            Err.Raise vbObjectError + 102, , "The editing session returned an invalid status."
+        End If
+        timeoutCount = timeoutCount + 1
+        If timeoutCount >= 30 Then
+            timeoutCount = 0
+            Dim probeHttp As Object, probeState As String
+            Set probeHttp = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+            probeHttp.setTimeouts 1000, 1000, 2000, 3000
+            probeHttp.Open "GET", BRIDGE_ROOT & "/session/" & sessionId, False
+            SetBridgeTokenHeader probeHttp
+            probeHttp.send
+            If probeHttp.Status <> 200 Then Err.Raise vbObjectError + 102, , "The editing session expired."
+            probeState = ExtractJsonField(probeHttp.responseText, "state")
+            If probeState = "cancelled" Then GoTo EditorActionCleanup
+            If probeState <> "waiting" And probeState <> "ready" Then
+                Err.Raise vbObjectError + 102, , "The editing session snapshot is invalid."
+            End If
         End If
         DoEvents
+        ValidateNativeActionOwner
     Loop
 EditError:
     Dim message As String, errNum As Long
     errNum = Err.Number
     message = Err.Description
     If Len(message) = 0 Then message = "VBA Error " & CStr(errNum)
+    On Error GoTo -1
     On Error Resume Next
     If Len(sessionId) > 0 Then
-        http.Open "POST", BRIDGE_ROOT & "/session/" & sessionId & "/cancel", False
-        http.setRequestHeader "Content-Type", "application/json"
-        SetBridgeTokenHeader http
-        http.send "{}"
+        Dim cancelHttp As Object
+        Set cancelHttp = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+        cancelHttp.setTimeouts 500, 500, 1000, 1500
+        cancelHttp.Open "POST", BRIDGE_ROOT & "/session/" & sessionId & "/cancel", False
+        cancelHttp.setRequestHeader "Content-Type", "application/json"
+        SetBridgeTokenHeader cancelHttp
+        cancelHttp.send "{}"
     End If
     On Error GoTo 0
     ReportClientError actionId, sessionId, opName, "native_edit", message, Left$(inputData, 200)
-    MsgBox "Cannot complete native editing: " & message, vbExclamation, "EqnTide"
+    If editExisting Then
+        MsgBox "Failed to edit equation: " & message, vbExclamation, "EqnTide"
+    Else
+        MsgBox "Failed to insert equation: " & message, vbExclamation, "EqnTide"
+    End If
+EditorActionCleanup:
+    EndNativeAction
+
 End Sub
 
 ' =========================================================================
@@ -933,6 +1246,7 @@ Private Sub YieldIfNeeded(ByRef lastYield As Double)
     nowT = Timer
     If nowT < lastYield Or (nowT - lastYield) >= 0.15 Then
         DoEvents
+        ValidateNativeActionOwner
         lastYield = Timer
     End If
 End Sub
@@ -955,20 +1269,141 @@ End Sub
 Private Sub TrimTrailingRangeBreaks(ByVal target As Object)
     Dim tail As Object
     Set tail = target.Duplicate
+    Dim inMath As Long
     Do While target.End > target.Start
+        If target.End - target.Start >= 2 Then
+            tail.SetRange target.End - 2, target.End
+            If tail.Text = vbCr & Chr$(7) Then
+                target.End = target.End - 2
+                GoTo ContinueTrim
+            End If
+        End If
         tail.SetRange target.End - 1, target.End
         If tail.Text <> vbCr And tail.Text <> vbLf And tail.Text <> Chr$(7) Then Exit Do
+        ' Word represents internal OMML structure delimiters as vbCr inside OMath.Range.
+        inMath = 0
+        On Error Resume Next
+        inMath = tail.OMaths.Count
+        Err.Clear
+        On Error GoTo 0
+        If inMath > 0 Then Exit Do
         target.End = target.End - 1
+ContinueTrim:
     Loop
 End Sub
 
+Private Function InlineShapeFromField(ByVal fld As Object) As Object
+    If fld Is Nothing Then Exit Function
+    On Error Resume Next
+    Set InlineShapeFromField = fld.InlineShape
+    If Not InlineShapeFromField Is Nothing Then Exit Function
+    Err.Clear
+    If Not fld.Result Is Nothing Then
+        If fld.Result.InlineShapes.Count > 0 Then
+            Set InlineShapeFromField = fld.Result.InlineShapes(1)
+        End If
+    End If
+    Err.Clear
+End Function
+
+Private Function FindWordClickedInlineShape(ByVal sel As Object, ByVal scope As Object) As Object
+    On Error Resume Next
+    Dim fld As Object, cand As Object
+    If Not sel Is Nothing Then
+        If sel.Fields.Count > 0 Then
+            For Each fld In sel.Fields
+                Set cand = InlineShapeFromField(fld)
+                If Not cand Is Nothing Then
+                    Set FindWordClickedInlineShape = cand
+                    Exit Function
+                End If
+            Next fld
+        End If
+    End If
+    Err.Clear
+    If Not scope Is Nothing Then
+        If scope.Fields.Count > 0 Then
+            For Each fld In scope.Fields
+                Set cand = InlineShapeFromField(fld)
+                If Not cand Is Nothing Then
+                    Set FindWordClickedInlineShape = cand
+                    Exit Function
+                End If
+            Next fld
+        End If
+    End If
+    Err.Clear
+    Dim selType As Long
+    selType = 0
+    If Not sel Is Nothing Then selType = sel.Type
+    Err.Clear
+    Dim selRng As Object, paraRng As Object, selStart As Long, selEnd As Long, selText As String
+    Set selRng = sel.Range.Duplicate
+    selStart = selRng.Start
+    selEnd = selRng.End
+    selText = selRng.Text
+    Err.Clear
+    If selType <> wdSelectionInlineShape Then
+        If selEnd <= selStart Or (selEnd - selStart) > 2 Then Exit Function
+        If InStr(1, selText, Chr$(1), vbBinaryCompare) = 0 And InStr(1, selText, Chr$(19), vbBinaryCompare) = 0 And InStr(1, selText, Chr$(21), vbBinaryCompare) = 0 Then Exit Function
+    End If
+    Set paraRng = selRng.Paragraphs(1).Range.Duplicate
+    Err.Clear
+    If paraRng Is Nothing Then Exit Function
+
+    If selEnd > selStart Then
+        For Each cand In paraRng.InlineShapes
+            If cand.Range.Start < selEnd And cand.Range.End > selStart Then
+                Set FindWordClickedInlineShape = cand
+                Exit Function
+            End If
+        Next cand
+    End If
+    Err.Clear
+    For Each cand In paraRng.InlineShapes
+        If cand.Range.Start = selStart Then
+            Set FindWordClickedInlineShape = cand
+            Exit Function
+        End If
+    Next cand
+    Err.Clear
+    For Each cand In paraRng.InlineShapes
+        If cand.Range.Start <= selStart And cand.Range.End >= selStart Then
+            Set FindWordClickedInlineShape = cand
+            Exit Function
+        End If
+    Next cand
+    Err.Clear
+    For Each fld In paraRng.Fields
+        If fld.Code.Start <= selEnd And fld.Result.End >= selStart Then
+            Set cand = InlineShapeFromField(fld)
+            If Not cand Is Nothing Then
+                Set FindWordClickedInlineShape = cand
+                Exit Function
+            End If
+        End If
+    Next fld
+    Err.Clear
+    If sel.ShapeRange.Count = 1 Then
+        If sel.ShapeRange(1).Anchor.InlineShapes.Count > 0 Then
+            Set FindWordClickedInlineShape = sel.ShapeRange(1).Anchor.InlineShapes(1)
+            Exit Function
+        End If
+    End If
+    Err.Clear
+End Function
+
 ' Returns 1 if definitely an equation, -1 if definitely NOT an equation, 0 if XML check is needed.
 Private Function QuickClassifyShape(ByVal shape As Object) As Long
+    Dim altText As String
+    altText = ""
     On Error Resume Next
-    If shape.AlternativeText = "EqnTide equation" Then
+    altText = shape.AlternativeText
+    If Err.Number = 0 And altText = "EqnTide equation" Then
         QuickClassifyShape = 1
         Exit Function
     End If
+    Err.Clear
     Dim st As Long
     st = 0
     st = shape.Type
@@ -1177,7 +1612,9 @@ Private Function CaptureContinuationFont(ByVal target As Object, ByVal editing A
         If fontSource Is Nothing Then Set fontSource = paragraphRange.Style.Font
     Else
         Set fontSource = target.Font
-        If Selection.Start = Selection.End Then Set fontSource = Selection.Font
+        If Selection.Start = Selection.End And Selection.Start = target.Start And Selection.End = target.End Then
+            If Selection.Range.InStory(target) Then Set fontSource = Selection.Font
+        End If
     End If
     Err.Clear
     Dim value As Variant
@@ -1218,9 +1655,13 @@ Private Sub RestoreContinuationFont(ByVal values As Variant)
     On Error GoTo 0
 End Sub
 
-Private Sub InsertFlatOpcInline(ByVal target As Object, ByVal flatOpc As String, ByVal moveCursorAfter As Boolean, Optional ByVal continuation As Variant)
+Private Sub InsertFlatOpcInline(ByVal target As Object, ByVal flatOpc As String, ByVal moveCursorAfter As Boolean, Optional ByVal continuation As Variant, Optional ByVal nativeMath As Object = Nothing)
     If IsMissing(continuation) Then continuation = CaptureContinuationFont(target, False)
     TrimTrailingRangeBreaks target
+    ValidateWordPackage flatOpc
+    Dim snapshot As WordMutationSnapshot
+    CaptureWordMutation target, snapshot
+    On Error GoTo Failed
     Dim tail As Object
     Set tail = target.Duplicate
 
@@ -1241,16 +1682,32 @@ Private Sub InsertFlatOpcInline(ByVal target As Object, ByVal flatOpc As String,
         suffix = ""
     End If
 
+    snapshot.Phase = "mutating"
+    If Not nativeMath Is Nothing Then
+        target.Delete
+        On Error Resume Next
+        nativeMath.Remove
+        Err.Clear
+        On Error GoTo Failed
+        target.SetRange insertPos, insertPos
+    End If
     target.InsertXML flatOpc
 
     Dim newEnd As Long
     newEnd = target.StoryLength
     Dim insertedEnd As Long
     insertedEnd = insertPos + newEnd - originalEnd + replaced
+    If insertedEnd <= insertPos Or insertedEnd > newEnd Then Err.Raise vbObjectError + 132, , "Word did not insert the equation."
+    If WordMutationIntact(snapshot) Then
+        Dim replacementCore As String, sourceCore As String
+        replacementCore = WordEquationCoreSignature(flatOpc)
+        sourceCore = WordEquationCoreSignature(snapshot.SourceXml)
+        If Len(sourceCore) = 0 Or replacementCore <> sourceCore Then Err.Raise vbObjectError + 132, , "Word did not replace the source."
+    End If
 
     If insertedEnd > insertPos And insertedEnd <= newEnd Then
         Dim verifyLen As Long
-        verifyLen = Len(suffix)
+        verifyLen = suffixLen
         Dim actualSuffix As String
         If verifyLen > 0 And insertedEnd + verifyLen <= newEnd Then
             tail.SetRange insertedEnd, insertedEnd + verifyLen
@@ -1274,6 +1731,8 @@ Private Sub InsertFlatOpcInline(ByVal target As Object, ByVal flatOpc As String,
         End If
     End If
 
+    snapshot.Phase = "committed"
+    ReleaseWordMutation snapshot
     ' Persist the prose font on OLE runs for navigation back to the equation.
     On Error Resume Next
     Dim importedRange As Object, importedShape As Object
@@ -1289,18 +1748,399 @@ Private Sub InsertFlatOpcInline(ByVal target As Object, ByVal flatOpc As String,
 
     If moveCursorAfter And insertedEnd >= insertPos Then
         Dim afterRng As Object
+        On Error Resume Next
         Set afterRng = target.Duplicate
         afterRng.SetRange insertedEnd, insertedEnd
         afterRng.Select
-        On Error Resume Next
-        Selection.Collapse wdCollapseEnd
-        Selection.Font.Position = 0
-        Selection.Font.Subscript = False
-        Selection.Font.Superscript = False
-        RestoreContinuationFont continuation
+        If Err.Number = 0 Then
+            If Selection.Start = insertedEnd And Selection.End = insertedEnd Then
+                If Selection.Range.InStory(afterRng) Then RestoreContinuationFont continuation
+            End If
+        End If
         On Error GoTo 0
     End If
+    Exit Sub
+Failed:
+    FailWordMutation snapshot, Err.Number, Err.Description
 End Sub
+
+Private Function TryInsertWordPackage(ByVal target As Object, ByVal flatOpc As String, ByVal moveCursorAfter As Boolean, ByRef errorText As String) As Boolean
+    On Error GoTo Failed
+    InsertFlatOpcInline target, flatOpc, moveCursorAfter
+    TryInsertWordPackage = True
+    Exit Function
+Failed:
+    Dim errorNumber As Long
+    errorNumber = Err.Number
+    errorText = Err.Description
+    If errorNumber = WORD_RECOVERY_REQUIRED Or errorNumber = NATIVE_SOURCE_CONFLICT Then Err.Raise errorNumber, , errorText
+End Function
+
+Private Function CaptureWordSource(ByVal target As Object) As Object
+    ValidateNativeActionOwner
+    Dim source As Object
+    Set source = CreateObject("Scripting.Dictionary")
+    Set source("Range") = target.Duplicate
+    Set source("Story") = target.Duplicate
+    source("Text") = target.Text
+    source("Signature") = WordSourceSignature(target.WordOpenXML)
+    source("StoryLength") = target.StoryLength
+    Set CaptureWordSource = source
+End Function
+
+Private Function ValidateWordSource(ByVal source As Object) As Object
+    On Error GoTo Changed
+    ValidateNativeActionOwner
+    Dim target As Object
+    Set target = source("Range")
+    If Not (target.Document Is m_ActionOwner) Then GoTo Changed
+    If Not target.InStory(source("Story")) Then GoTo Changed
+    If target.Text <> source("Text") Then GoTo Changed
+    If WordSourceSignature(target.WordOpenXML) <> source("Signature") Then GoTo Changed
+    If Len(source("Text")) = 0 And target.StoryLength <> source("StoryLength") Then GoTo Changed
+    Set ValidateWordSource = target
+    Exit Function
+Changed:
+    Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: the original Word target changed or became unavailable. Start a new action."
+End Function
+
+Private Sub CaptureWordMutation(ByVal target As Object, ByRef snapshot As WordMutationSnapshot)
+    ValidateNativeActionOwner
+    If target.Document.ReadOnly Then Err.Raise vbObjectError + 133, , "The source document is read-only."
+    Set snapshot.Anchor = target.Duplicate
+    snapshot.Start = target.Start
+    snapshot.Finish = target.End
+    snapshot.StoryLength = target.StoryLength
+    If snapshot.Start < 0 Or snapshot.Finish < snapshot.Start Or snapshot.Finish > snapshot.StoryLength Then
+        Err.Raise vbObjectError + 133, , "Invalid source range."
+    End If
+    Dim probe As Object, boundary As Long
+    Set probe = target.Duplicate
+    probe.WholeStory
+    If Not target.InStory(probe) Then Err.Raise vbObjectError + 133, , "The source story is unavailable."
+    snapshot.SourceText = target.Text
+    If snapshot.Finish > snapshot.Start Then
+        snapshot.SourceXml = target.WordOpenXML
+        If Len(snapshot.SourceXml) = 0 Then Err.Raise vbObjectError + 133, , "Word could not capture rich source content."
+        snapshot.Signature = WordSourceSignature(snapshot.SourceXml)
+    Else
+        snapshot.SourceXml = ""
+        snapshot.Signature = ""
+    End If
+    boundary = snapshot.Start - 32
+    If boundary < 0 Then boundary = 0
+    snapshot.PrefixSpan = snapshot.Start - boundary
+    probe.SetRange boundary, snapshot.Start
+    snapshot.Prefix = probe.Text
+    boundary = snapshot.Finish + 32
+    If boundary > snapshot.StoryLength Then boundary = snapshot.StoryLength
+    snapshot.SuffixSpan = boundary - snapshot.Finish
+    probe.SetRange snapshot.Finish, boundary
+    snapshot.Suffix = probe.Text
+    snapshot.Phase = "prepared"
+End Sub
+
+Private Function WordMutationIntact(ByRef snapshot As WordMutationSnapshot) As Boolean
+    On Error GoTo Unavailable
+    If snapshot.Anchor.StoryLength <> snapshot.StoryLength Then Exit Function
+    Dim probe As Object
+    Set probe = snapshot.Anchor.Duplicate
+    If snapshot.Finish = snapshot.Start Then
+        probe.SetRange snapshot.Start - snapshot.PrefixSpan, snapshot.Start
+        If probe.Text <> snapshot.Prefix Then Exit Function
+        probe.SetRange snapshot.Finish, snapshot.Finish + snapshot.SuffixSpan
+        WordMutationIntact = (probe.Text = snapshot.Suffix)
+        Exit Function
+    End If
+    probe.SetRange snapshot.Start, snapshot.Finish
+    If probe.Text <> snapshot.SourceText Then Exit Function
+    WordMutationIntact = (WordSourceSignature(probe.WordOpenXML) = snapshot.Signature)
+Unavailable:
+End Function
+
+Private Function RestoreWordMutation(ByRef snapshot As WordMutationSnapshot) As Boolean
+    On Error GoTo Unavailable
+    If WordMutationIntact(snapshot) Then
+        RestoreWordMutation = True
+        Exit Function
+    End If
+    Dim probe As Object, changedEnd As Long, currentEnd As Long, boundary As Long
+    Set probe = snapshot.Anchor.Duplicate
+    currentEnd = probe.StoryLength
+    changedEnd = snapshot.Finish + currentEnd - snapshot.StoryLength
+    If changedEnd < snapshot.Start Or changedEnd > currentEnd Then Exit Function
+    boundary = snapshot.Start - snapshot.PrefixSpan
+    If boundary < 0 Then Exit Function
+    probe.SetRange boundary, snapshot.Start
+    If probe.Text <> snapshot.Prefix Then Exit Function
+    boundary = changedEnd + snapshot.SuffixSpan
+    If boundary > currentEnd Then Exit Function
+    probe.SetRange changedEnd, boundary
+    If probe.Text <> snapshot.Suffix Then Exit Function
+    probe.SetRange snapshot.Start, changedEnd
+    snapshot.Phase = "recovering"
+    On Error Resume Next
+    If snapshot.Finish = snapshot.Start Then
+        If changedEnd > snapshot.Start Then probe.Delete
+    Else
+        probe.InsertXML snapshot.SourceXml
+    End If
+    Err.Clear
+    On Error GoTo Unavailable
+    If snapshot.Finish > snapshot.Start Then
+        Dim added As Long, expectedEnd As Long, extra As String
+        added = probe.StoryLength - snapshot.StoryLength
+        expectedEnd = snapshot.Finish
+        If added > 0 And added <= 2 And expectedEnd + added + snapshot.SuffixSpan <= probe.StoryLength Then
+            probe.SetRange snapshot.Start, expectedEnd
+            If probe.Text = snapshot.SourceText Then
+                probe.SetRange expectedEnd, expectedEnd + added
+                extra = Replace$(Replace$(probe.Text, vbCr, ""), vbLf, "")
+                If Len(extra) = 0 Then
+                    probe.SetRange expectedEnd + added, expectedEnd + added + snapshot.SuffixSpan
+                    If probe.Text = snapshot.Suffix Then
+                        probe.SetRange expectedEnd, expectedEnd + added
+                        probe.Delete
+                    End If
+                End If
+            End If
+        End If
+    End If
+    RestoreWordMutation = WordMutationIntact(snapshot)
+Unavailable:
+End Function
+
+Private Sub ReleaseWordMutation(ByRef snapshot As WordMutationSnapshot)
+    snapshot.SourceXml = ""
+    snapshot.SourceText = ""
+    snapshot.Signature = ""
+    snapshot.Prefix = ""
+    snapshot.PrefixSpan = 0
+    snapshot.Suffix = ""
+    snapshot.SuffixSpan = 0
+    Set snapshot.Anchor = Nothing
+End Sub
+
+Private Sub FailWordMutation(ByRef snapshot As WordMutationSnapshot, ByVal errorNumber As Long, ByVal errorText As String)
+    Dim restored As Boolean, targetStart As Long
+    targetStart = snapshot.Start
+    restored = RestoreWordMutation(snapshot)
+    If restored Then
+        snapshot.Phase = "restored"
+    Else
+        snapshot.Phase = "recovery_required"
+    End If
+    Dim recoveryInfo As String
+    If Not restored And Len(snapshot.SourceXml) > 0 Then recoveryInfo = SaveRecoveryPayload(snapshot.SourceXml, ".xml")
+    ReleaseWordMutation snapshot
+    If Not restored Then Err.Raise WORD_RECOVERY_REQUIRED, , "Recovery required at " & targetStart & ". " & errorText & recoveryInfo
+    Err.Raise errorNumber, , errorText
+End Sub
+
+Private Function SaveRecoveryPayload(ByRef payload As String, ByVal extension As String) As String
+    ' Deliberate recovery output belongs to the user; never include it in diagnostics.
+    On Error GoTo Unavailable
+    Dim files As Object, stream As Object, recoveryPath As String
+    Set files = CreateObject("Scripting.FileSystemObject")
+    recoveryPath = files.BuildPath(files.GetSpecialFolder(2), "EqnTide-recovery-" & files.GetTempName & extension)
+    Set stream = CreateObject("ADODB.Stream")
+    stream.Type = 2
+    stream.Charset = "utf-8"
+    stream.Open
+    stream.WriteText payload
+    stream.SaveToFile recoveryPath, 1
+    stream.Close
+    SaveRecoveryPayload = " Recovery source saved to: " & recoveryPath & ". Keep this file until recovery is verified, then delete it."
+    Exit Function
+Unavailable:
+    On Error GoTo -1
+    On Error Resume Next
+    If Not stream Is Nothing Then
+        If stream.State <> 0 Then stream.Close
+    End If
+    SaveRecoveryPayload = " Recovery export failed. Keep this document open and save a separate copy for inspection."
+End Function
+
+Private Function LoadWordXml(ByVal xml As String) As Object
+    Dim tree As Object
+    Set tree = CreateObject("MSXML2.DOMDocument.6.0")
+    tree.async = False
+    tree.resolveExternals = False
+    tree.validateOnParse = False
+    If Not tree.LoadXML(xml) Then Err.Raise vbObjectError + 134, , "Invalid source or replacement XML."
+    Set LoadWordXml = tree
+End Function
+
+Private Sub ValidateWordPackage(ByVal xml As String)
+    Dim tree As Object, equation As Object
+    Set tree = LoadWordXml(xml)
+    If tree.documentElement.baseName <> "package" Then Err.Raise vbObjectError + 134, , "A Flat OPC package is required."
+    Set equation = tree.SelectSingleNode("//*[local-name()='oMath' or local-name()='OLEObject']")
+    If equation Is Nothing Then Err.Raise vbObjectError + 134, , "The replacement contains no supported equation."
+End Sub
+
+Private Function WordXmlAttribute(ByVal node As Object, ByVal name As String) As String
+    Dim xmlAttribute As Object
+    For Each xmlAttribute In node.Attributes
+        If xmlAttribute.baseName = name Then
+            WordXmlAttribute = xmlAttribute.Text
+            Exit Function
+        End If
+    Next xmlAttribute
+End Function
+
+Private Function ResolveWordPartTarget(ByVal target As String) As String
+    If Left$(target, 1) <> "/" Then target = "/word/" & target
+    Dim segments As Variant, segment As Variant, normalized As String, splitAt As Long
+    segments = Split(target, "/")
+    For Each segment In segments
+        If segment = ".." Then
+            splitAt = InStrRev(normalized, "/")
+            If splitAt > 0 Then normalized = Left$(normalized, splitAt - 1)
+        ElseIf Len(segment) > 0 And segment <> "." Then
+            normalized = normalized & "/" & segment
+        End If
+    Next segment
+    ResolveWordPartTarget = normalized
+End Function
+
+' Resolve relationship references to their content, retaining run order and rich properties.
+Private Function WordSourceSignature(ByVal xml As String) As String
+    Dim tree As Object, parts As Object, references As Object, emptyReferences As Object
+    Set tree = LoadWordXml(xml)
+    Set parts = CreateObject("Scripting.Dictionary")
+    Set references = CreateObject("Scripting.Dictionary")
+    Set emptyReferences = CreateObject("Scripting.Dictionary")
+    Dim part As Object, relation As Object, name As String, target As String, payload As Object, used As Object, usedAttribute As Object
+    Set used = CreateObject("Scripting.Dictionary")
+    For Each usedAttribute In tree.SelectNodes("//*[local-name()='part' and @*[local-name()='name']='/word/document.xml']//@*")
+        If usedAttribute.namespaceURI = "http://schemas.openxmlformats.org/officeDocument/2006/relationships" Then used(usedAttribute.Text) = True
+    Next usedAttribute
+    For Each part In tree.SelectNodes("//*[local-name()='part']")
+        name = WordXmlAttribute(part, "name")
+        If Len(name) > 0 Then Set parts(name) = part
+    Next part
+    If parts.Exists("/word/_rels/document.xml.rels") Then
+        For Each relation In parts("/word/_rels/document.xml.rels").SelectNodes(".//*[local-name()='Relationship']")
+            If used.Exists(WordXmlAttribute(relation, "Id")) Then
+            target = WordXmlAttribute(relation, "Target")
+            If LCase$(WordXmlAttribute(relation, "TargetMode")) <> "external" Then
+                name = ResolveWordPartTarget(target)
+                If Not parts.Exists(name) Then Err.Raise vbObjectError + 134, , "A source relationship is unavailable."
+                Set payload = parts(name).SelectSingleNode("*[local-name()='binaryData' or local-name()='xmlData']")
+                target = CanonicalWordNode(payload, emptyReferences)
+            End If
+            references(WordXmlAttribute(relation, "Id")) = WordXmlAttribute(relation, "Type") & "|" & target
+            End If
+        Next relation
+    End If
+    If parts.Exists("/word/document.xml") Then
+        Set payload = parts("/word/document.xml").SelectSingleNode("*[local-name()='xmlData']")
+    Else
+        Set payload = tree.documentElement
+    End If
+    WordSourceSignature = CanonicalWordNode(payload, references)
+End Function
+
+Private Function WordEquationCoreSignature(ByVal xml As String) As String
+    If Len(xml) = 0 Then Exit Function
+    On Error GoTo Unavailable
+    Dim tree As Object, parts As Object, references As Object, emptyReferences As Object
+    Set tree = LoadWordXml(xml)
+    Set parts = CreateObject("Scripting.Dictionary")
+    Set references = CreateObject("Scripting.Dictionary")
+    Set emptyReferences = CreateObject("Scripting.Dictionary")
+    Dim part As Object, relation As Object, name As String, target As String, payload As Object, used As Object, usedAttribute As Object
+    Set used = CreateObject("Scripting.Dictionary")
+    For Each usedAttribute In tree.SelectNodes("//*[local-name()='part' and @*[local-name()='name']='/word/document.xml']//@*")
+        If usedAttribute.namespaceURI = "http://schemas.openxmlformats.org/officeDocument/2006/relationships" Then used(usedAttribute.Text) = True
+    Next usedAttribute
+    For Each part In tree.SelectNodes("//*[local-name()='part']")
+        name = WordXmlAttribute(part, "name")
+        If Len(name) > 0 Then Set parts(name) = part
+    Next part
+    If parts.Exists("/word/_rels/document.xml.rels") Then
+        For Each relation In parts("/word/_rels/document.xml.rels").SelectNodes(".//*[local-name()='Relationship']")
+            If used.Exists(WordXmlAttribute(relation, "Id")) Then
+                target = WordXmlAttribute(relation, "Target")
+                If LCase$(WordXmlAttribute(relation, "TargetMode")) <> "external" Then
+                    name = ResolveWordPartTarget(target)
+                    If parts.Exists(name) Then
+                        Set payload = parts(name).SelectSingleNode("*[local-name()='binaryData' or local-name()='xmlData']")
+                        target = CanonicalWordNode(payload, emptyReferences)
+                    End If
+                End If
+                references(WordXmlAttribute(relation, "Id")) = WordXmlAttribute(relation, "Type") & "|" & target
+            End If
+        Next relation
+    End If
+    Dim eqNodes As Object, eqNode As Object, acc As String
+    Set eqNodes = tree.SelectNodes("//*[local-name()='oMath' or local-name()='object']")
+    For Each eqNode In eqNodes
+        acc = acc & CanonicalWordNode(eqNode, references)
+    Next eqNode
+    WordEquationCoreSignature = acc
+Unavailable:
+End Function
+
+Private Function CanonicalWordNode(ByVal node As Object, ByVal references As Object) As String
+    If node Is Nothing Then Exit Function
+    Dim value As String, xmlAttribute As Object, child As Object, name As String, attributes() As String
+    Dim xmlAttributeCount As Long, leftIndex As Long, rightIndex As Long, swap As String
+    If node.nodeType = 3 Or node.nodeType = 4 Then
+        value = node.nodeValue
+        If node.parentNode.baseName = "binaryData" Then
+            value = Replace$(Replace$(Replace$(Replace$(value, vbCr, ""), vbLf, ""), vbTab, ""), " ", "")
+        End If
+        CanonicalWordNode = CStr(Len(value)) & ":" & value
+        Exit Function
+    End If
+    If node.nodeType <> 1 Then Exit Function
+    Dim localName As String
+    localName = LCase$(node.baseName)
+    If localName = "prooferr" Or localName = "sectpr" Then Exit Function
+    If localName = "bookmarkstart" And WordXmlAttribute(node, "name") = "_GoBack" Then Exit Function
+    ReDim attributes(0 To node.Attributes.Length)
+    For Each xmlAttribute In node.Attributes
+        name = LCase$(xmlAttribute.baseName)
+        If xmlAttribute.prefix <> "xmlns" And xmlAttribute.nodeName <> "xmlns" And _
+            Left$(name, 4) <> "rsid" And name <> "paraid" And name <> "textid" And _
+            name <> "objectid" And name <> "shapeid" And name <> "spid" And name <> "id" And _
+            Not (node.namespaceURI = "urn:schemas-microsoft-com:vml" And name = "type") Then
+            value = xmlAttribute.Text
+            If xmlAttribute.namespaceURI = "http://schemas.openxmlformats.org/officeDocument/2006/relationships" Then
+                If references.Exists(value) Then value = references(value)
+            End If
+            attributes(xmlAttributeCount) = xmlAttribute.namespaceURI & ":" & xmlAttribute.baseName & "=" & Len(value) & ":" & value
+            xmlAttributeCount = xmlAttributeCount + 1
+        ElseIf xmlAttribute.namespaceURI = "http://schemas.openxmlformats.org/officeDocument/2006/relationships" Then
+            value = xmlAttribute.Text
+            If references.Exists(value) Then value = references(value)
+            attributes(xmlAttributeCount) = xmlAttribute.namespaceURI & ":" & xmlAttribute.baseName & "=" & Len(value) & ":" & value
+            xmlAttributeCount = xmlAttributeCount + 1
+        End If
+    Next xmlAttribute
+    If xmlAttributeCount > 0 Then
+        ReDim Preserve attributes(0 To xmlAttributeCount - 1)
+        For leftIndex = 0 To xmlAttributeCount - 2
+            For rightIndex = leftIndex + 1 To xmlAttributeCount - 1
+                If attributes(leftIndex) > attributes(rightIndex) Then
+                    swap = attributes(leftIndex)
+                    attributes(leftIndex) = attributes(rightIndex)
+                    attributes(rightIndex) = swap
+                End If
+            Next rightIndex
+        Next leftIndex
+        value = Join(attributes, "|")
+    Else
+        value = ""
+    End If
+    CanonicalWordNode = "<" & node.namespaceURI & ":" & node.baseName & "[" & value & "]>"
+    For Each child In node.childNodes
+        CanonicalWordNode = CanonicalWordNode & CanonicalWordNode(child, references)
+    Next child
+    CanonicalWordNode = CanonicalWordNode & "</>"
+End Function
 
 Private Function IsEquationShape(ByVal shape As Object, ByVal shapeXml As String) As Boolean
     Dim cls As Long
@@ -1411,21 +2251,6 @@ Private Function HasDelimitedLatexCue(ByRef text As String) As Boolean
     End If
 End Function
 
-Private Function StripDelimiters(ByVal s As String) As String
-    s = Trim(s)
-    If Left(s, 2) = "$$" And Right(s, 2) = "$$" Then
-        StripDelimiters = Mid(s, 3, Len(s) - 4)
-    ElseIf Left(s, 2) = "\[" And Right(s, 2) = "\]" Then
-        StripDelimiters = Mid(s, 3, Len(s) - 4)
-    ElseIf Left(s, 2) = "\(" And Right(s, 2) = "\)" Then
-        StripDelimiters = Mid(s, 3, Len(s) - 4)
-    ElseIf Left(s, 1) = "$" And Right(s, 1) = "$" Then
-        StripDelimiters = Mid(s, 2, Len(s) - 2)
-    Else
-        StripDelimiters = s
-    End If
-End Function
-
 Private Function ReadBridgeToken() As String
     If Len(m_CachedBridgeToken) > 0 Then
         ReadBridgeToken = m_CachedBridgeToken
@@ -1524,6 +2349,33 @@ Private Sub ReportClientError( _
     On Error GoTo 0
 End Sub
 
+Private Function WaitForWordBridgeReady(ByVal maxAttempts As Long) As Boolean
+    Dim attempt As Long, http As Object, ready As Boolean, deadline As Double
+    For attempt = 1 To maxAttempts
+        ready = False
+        On Error Resume Next
+        Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+        http.setTimeouts 1000, 1000, 2000, 3000
+        http.Open "GET", BRIDGE_ROOT & "/target", False
+        SetBridgeTokenHeader http
+        http.send
+        If Err.Number = 0 Then ready = (http.Status = 200)
+        If Not ready Then m_CachedBridgeToken = ""
+        Err.Clear
+        On Error GoTo 0
+        If ready Then
+            WaitForWordBridgeReady = True
+            Exit Function
+        End If
+        deadline = Timer + 0.15
+        Do While Timer < deadline
+            DoEvents
+            ValidateNativeActionOwner
+            If Timer < deadline - 1 Then Exit Do
+        Loop
+    Next attempt
+End Function
+
 Private Function SendBridgePostJson( _
     ByVal endpointPath As String, _
     ByRef payload As String, _
@@ -1538,8 +2390,10 @@ Private Function SendBridgePostJson( _
 
     Dim targetUrl As String
     targetUrl = BRIDGE_ROOT & endpointPath
-    Dim attempt As Long
-    For attempt = 1 To 2
+    Dim attempt As Long, launchedBridge As Boolean, hadConnectErr As Boolean
+    launchedBridge = False
+    For attempt = 1 To 3
+        hadConnectErr = False
         On Error GoTo HttpError
         If m_SnippetHttp Is Nothing Then
             Set m_SnippetHttp = CreateObject("MSXML2.ServerXMLHTTP.6.0")
@@ -1553,19 +2407,38 @@ Private Function SendBridgePostJson( _
         If m_SnippetHttp.Status = 200 Then
             respText = m_SnippetHttp.responseText
             SendBridgePostJson = True
+            Exit Function
+        ElseIf (m_SnippetHttp.Status = 401 Or m_SnippetHttp.Status = 403) And attempt < 3 Then
+            m_CachedBridgeToken = ""
+            Set m_SnippetHttp = Nothing
         Else
             errKind = BRIDGE_ERR_HTTP
             errMsg = "Bridge Server returned HTTP " & m_SnippetHttp.Status & ": " & m_SnippetHttp.responseText
             If showHttpErrors Then
                 MsgBox errMsg, vbExclamation, "EqnTide Bridge"
             End If
+            Exit Function
         End If
-        Exit Function
+        GoTo RetryNext
 
 HttpError:
+        m_CachedBridgeToken = ""
         Set m_SnippetHttp = Nothing
+        hadConnectErr = True
         Resume RetryNext
 RetryNext:
+        If hadConnectErr Then
+            If Not launchedBridge Then
+                launchedBridge = True
+                On Error Resume Next
+                CreateObject("WScript.Shell").Run "eqntide://open", 0, False
+                Err.Clear
+                On Error GoTo 0
+                If Not WaitForWordBridgeReady(25) Then Exit For
+            Else
+                Exit For
+            End If
+        End If
     Next attempt
 
     errKind = BRIDGE_ERR_CONNECT
@@ -1624,6 +2497,35 @@ Private Function BuildBatchItemJson( _
     BuildBatchItemJson = itemHead & JsonEscapeForFormat(dataStr, fromFmt) & itemTail
 End Function
 
+Private Function OrderBatchResults(ByRef sent() As String, ByVal count As Long, ByRef results() As BatchSnippetResultItem, ByVal resultCount As Long) As Boolean
+    If resultCount <> count Then Exit Function
+    Dim expected As Object, seen As Object, identifier As String
+    Set expected = CreateObject("Scripting.Dictionary")
+    Set seen = CreateObject("Scripting.Dictionary")
+    Dim index As Long, found As Long, swap As BatchSnippetResultItem
+    For index = 0 To count - 1
+        identifier = ExtractJsonField(sent(index), "id")
+        If Len(identifier) = 0 Or expected.Exists(identifier) Then Exit Function
+        expected.Add identifier, True
+    Next index
+    For index = 0 To resultCount - 1
+        identifier = results(index).ItemId
+        If Not expected.Exists(identifier) Or seen.Exists(identifier) Then Exit Function
+        seen.Add identifier, True
+    Next index
+    For index = 0 To count - 1
+        identifier = ExtractJsonField(sent(index), "id")
+        For found = index To count - 1
+            If results(found).ItemId = identifier Then Exit For
+        Next found
+        If found >= count Then Exit Function
+        swap = results(index)
+        results(index) = results(found)
+        results(found) = swap
+    Next index
+    OrderBatchResults = True
+End Function
+
 Private Function CallBridgeSnippets( _
     ByVal actionId As String, _
     ByVal operation As String, _
@@ -1658,6 +2560,11 @@ Private Function CallBridgeSnippets( _
     If Not ParseBatchConvertResponse(respText, results, resultCount) Then
         errKind = BRIDGE_ERR_HTTP
         errMsg = "Invalid JSON response from /convert/snippets"
+        Exit Function
+    End If
+    If Not OrderBatchResults(sendItems, chunkCount, results, resultCount) Then
+        errKind = BRIDGE_ERR_HTTP
+        errMsg = "Missing, duplicate or unexpected batch result IDs."
         Exit Function
     End If
     CallBridgeSnippets = True
