@@ -473,7 +473,7 @@ customui14_xml = r"""<customUI xmlns="http://schemas.microsoft.com/office/2009/0
       <tab id="EqnTideTab" label="EqnTide">
         <group id="EqnTideEqGroup" label="Equations">
           <button id="btnInsertEquation" label="Insert Equation" size="large" image="iconInsertEq" onAction="RibbonInsertEquation" screentip="Insert Equation" supertip="Opens EqnTide desktop to insert a new equation onto the slide." />
-          <button id="btnEditEquation" label="Edit Equation" size="large" image="iconEditEq" onAction="RibbonEditEquation" screentip="Edit Equation" supertip="Opens the selected EqnTide picture or LaTeX in the editor. Native OMML editing is unavailable." />
+          <button id="btnEditEquation" label="Edit Equation" size="large" image="iconEditEq" onAction="RibbonEditEquation" screentip="Edit Equation" supertip="Opens the selected EqnTide equation picture in the editor. Native OMML editing is unavailable." />
           <button id="btnToggleLatex" label="Toggle LaTeX" size="large" image="iconToggleLatex" onAction="RibbonToggleLatex" screentip="Toggle LaTeX" supertip="Converts delimited $...$ or \[...\] text into slide equations, or selected equations back to LaTeX text." />
         </group>
         <group id="EqnTideToolsGroup" label="Tools">

@@ -43,6 +43,39 @@ class PowerPointRibbonTests(unittest.TestCase):
                 ole.openstream("VBA/EqnTideMacros").read()
             ).decode("ascii")
 
+    def test_pending_results_validate_captured_native_sources(self):
+        source = self.vba_module
+        editor = source.split('Private Sub EditInNativeDesktop(', 1)[1].split('End Sub', 1)[0]
+        self.assertLess(editor.index('Set editorSource = CapturePptSource(targetShape)'), editor.index('"/session/open"'))
+        self.assertLess(editor.rindex('ValidatePptSource editorSource, slide'), editor.index('ApplySessionReadyResult slide, response'))
+        self.assertIn('If Not (slide.Parent Is m_ActionOwner) Then', source)
+        self.assertIn('ValidatePptSource sources(idx), slide', source)
+        insertion = source.split('Private Function InsertPictureEquation(', 1)[1].split('End Function', 1)[0]
+        self.assertLess(insertion.index('ValidatePptSource mutationSource, slide'), insertion.index('DeletePptText snapshot'))
+        self.assertIn('If hasTextSnapshot And sourceMutationStarted Then recovered = RestorePptText(snapshot)', insertion)
+
+    def test_batch_ids_and_recovery_export_are_packaged(self):
+        source = self.vba_module
+        request = source.split('Private Function CallBridgeSnippets(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('OrderBatchResults(sendItems, chunkCount, results, resultCount)', request)
+        ordering = source.split('Private Function OrderBatchResults(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('If resultCount <> count Then Exit Function', ordering)
+        self.assertIn('Not expected.Exists(identifier) Or seen.Exists(identifier)', ordering)
+        self.assertIn('CreateObject("ADODB.Stream")', source)
+        self.assertIn('stream.Charset = "utf-8"', source)
+        self.assertIn('stream.SaveToFile recoveryPath, 1', source)
+
+    def test_native_actions_guard_reentry_and_release_owned_state(self):
+        source = self.vba_module
+        for signature in ('Public Sub ToggleLatexMacro()', 'Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)'):
+            body = source.split(signature, 1)[1].split('End Sub', 1)[0]
+            self.assertIn('If Not BeginNativeAction() Then Exit Sub', body)
+            self.assertIn('EndNativeAction', body)
+        guard = source.split('Private Function BeginNativeAction()', 1)[1].split('End Function', 1)[0]
+        self.assertLess(guard.index('If m_ActionBusy Then'), guard.index('m_ActionBusy = True'))
+        self.assertIn('ValidateNativeActionOwner', source)
+        self.assertIn('NATIVE_SOURCE_CONFLICT', source)
+
     def test_presentationml_parts_and_content_types_are_valid(self):
         required_parts = {
             "[Content_Types].xml",
@@ -224,18 +257,42 @@ class PowerPointRibbonTests(unittest.TestCase):
         delete_idx = toggle_shapes.index("DeleteShapeIfEmptyText shapes(idx)")
         self.assertLess(queue_idx, flush_idx)
         self.assertLess(flush_idx, delete_idx)
-        self.assertLess(toggle_shapes.index("Dim targetMode As String"), toggle_shapes.index("TryReadEqnTidePictureMetadata("))
+        self.assertNotIn("targetMode", toggle_shapes)
 
         queue_fn = source.split("Private Function QueueDelimitedLatexInTextRange(", 1)[1].split("End Function", 1)[0]
         self.assertIn("matchFonts(idx) = ResolveTextRangeFontSize(subTr, parentShape)", queue_fn)
-        self.assertIn("If Len(targetMode) = 0 Then targetMode = QueryBridgeTargetMode()", queue_fn)
+        self.assertNotIn("QueryBridgeTargetMode", source)
+        self.assertNotIn("WaitForBridgeTargetMode", source)
+        self.assertIn("Private Function WaitForBridgeReady(", source)
         self.assertIn("For idx = startIdx To endIdx Step -1", queue_fn)
         self.assertNotIn("fullTr.Characters(matchStarts(idx)", queue_fn)
         self.assertNotIn("matchValues(", queue_fn)
 
         flush_fn = source.split("Private Sub FlushPptLatexBatch(", 1)[1].split("End Sub", 1)[0]
-        self.assertIn("chunkFullTrs(idx).Characters(chunkStarts(idx), chunkLens(idx))", flush_fn)
+        self.assertIn("chunkShapes(idx).TextFrame.TextRange.Characters(chunkStarts(idx), chunkLens(idx))", flush_fn)
         self.assertIn("ResolveTextRangeCoords subTr, chunkShapes(idx)", flush_fn)
+
+    def test_replacements_prepare_and_verify_before_source_removal(self):
+        source = self.vba_module
+        insertion = source.split('Private Function InsertPictureEquation(', 1)[1].split('End Function', 1)[0]
+        self.assertIn(') As Object', insertion)
+        self.assertLess(insertion.index('TagShapeMetadata picShape'), insertion.index('DeletePptText snapshot'))
+        self.assertLess(insertion.index('PreparePptLayer slide, picShape'), insertion.index('CommitPptSourceRemoval'))
+        placement = source.split('Private Sub PreparePptLayer(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('PptAngleDelta(stage.Rotation, source.Rotation) > 0.02', placement)
+        self.assertLess(placement.index('stage.Flip 0'), placement.index('stage.Rotation = source.Rotation'))
+        self.assertIn('stage.HorizontalFlip <> source.HorizontalFlip', placement)
+        self.assertIn('stage.VerticalFlip <> source.VerticalFlip', placement)
+        self.assertIn('RestorePptText(snapshot)', insertion)
+        self.assertIn('RemovePptStage(slide, picShape)', insertion)
+        result_handler = source.split('Private Sub ApplySessionReadyResult(', 1)[1].split('End Sub', 1)[0]
+        self.assertNotIn('targetShape.Delete', result_handler)
+        self.assertNotIn('targetSubRange.Delete', result_handler)
+        replacement = source.split('Private Sub ReplacePictureShapeWithLatexTextbox(', 1)[1].split('End Sub', 1)[0]
+        self.assertLess(replacement.index('Shapes.AddTextbox'), replacement.index('CommitPptSourceRemoval'))
+        self.assertIn('RequireReplaceablePptShape slide, shp', replacement)
+        self.assertIn('PPT_RECOVERY_REQUIRED', source)
+        self.assertNotRegex(source, r'\.Undo(?:\s|\()')
 
     def test_toggle_latex_skips_native_omml_without_aborting_mixed_selections(self):
         source = self.vba_module
@@ -263,6 +320,71 @@ class PowerPointRibbonTests(unittest.TestCase):
         omml_branch = toggle_text.split("If hasOverlappingMathZone Then", 1)[1].split("End If", 1)[0]
         self.assertNotIn("bridgeAborted = True", omml_branch)
         self.assertNotIn("ReportClientError", omml_branch)
+
+    def test_hardened_vba_session_color_and_cleanup_contracts(self):
+        source = self.vba_module
+        toggle_macro = source.split("Public Sub ToggleLatexMacro()", 1)[1].split("End Sub", 1)[0]
+        edit_macro = source.split("Private Sub EditInNativeDesktop(", 1)[1].split("End Sub", 1)[0]
+        save_recovery = source.split("Private Function SaveRecoveryPayload(", 1)[1].split("End Function", 1)[0]
+        flush_latex = source.split("Private Sub FlushPptLatexBatch(", 1)[1].split("End Sub", 1)[0]
+        restore_text = source.split("Private Function RestorePptText(", 1)[1].split("End Function", 1)[0]
+        try_add = source.split("Private Function TryAddPptPicture(", 1)[1].split("End Function", 1)[0]
+        require_shape = source.split("Private Sub RequireReplaceablePptShape(", 1)[1].split("End Sub", 1)[0]
+        require_anim = source.split("Private Sub RequireNoPptAnimation(", 1)[1].split("End Sub", 1)[0]
+        send_post = source.split("Private Function SendBridgePostJson(", 1)[1].split("End Function", 1)[0]
+        call_batch = source.split("Private Function CallBridgeSnippets(", 1)[1].split("End Function", 1)[0]
+
+        self.assertIn("On Error GoTo -1", toggle_macro)
+        self.assertIn("Toggle LaTeX completed with errors.", toggle_macro)
+        self.assertIn("On Error GoTo -1", edit_macro)
+        self.assertIn("Set cancelHttp = CreateObject(", edit_macro)
+        self.assertIn('probeHttp.Open "GET", BRIDGE_ROOT & "/session/" & sessionId, False', edit_macro)
+        self.assertIn("RequireReplaceablePptShape slide, targetShape", edit_macro)
+        self.assertIn("Multiple equations are selected. Select a single EqnTide equation to edit.", edit_macro)
+        self.assertIn("Multiple objects are selected. Select a single EqnTide equation to edit.", edit_macro)
+        self.assertIn("Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.", edit_macro)
+        self.assertNotIn("FindDelimitedLatexAtCaret", source)
+        self.assertNotIn("StripDelimiters", source)
+        self.assertNotIn('editKind = "shape_text"', edit_macro)
+        self.assertNotIn('editKind = "text_range"', edit_macro)
+        self.assertIn("On Error GoTo -1", save_recovery)
+        self.assertIn("If stream.State <> 0 Then stream.Close", save_recovery)
+        self.assertIn("sourceText.Text <> chunkRawTexts(sourceIndex)", flush_latex)
+        self.assertIn("CleanupBatchResultFiles results, idx, resultCount", flush_latex)
+        self.assertIn("On Error GoTo -1\r\n    On Error GoTo 0", flush_latex)
+        commit_rm = source.split("Private Sub CommitPptSourceRemoval(", 1)[1].split("End Sub", 1)[0]
+        self.assertIn("On Error GoTo -1\r\n    On Error GoTo 0", commit_rm)
+        delete_text = source.split("Private Sub DeletePptText(", 1)[1].split("End Sub", 1)[0]
+        self.assertIn('.Text = ""', delete_text)
+        self.assertNotIn('.Delete', delete_text)
+        self.assertIn('ExtractJsonField(probeHttp.responseText, "state")', edit_macro)
+        self.assertIn("PptColorMatches(character.Font.Color,", restore_text)
+        self.assertIn("picture.LockAspectRatio = msoFalse", try_add)
+        self.assertIn("Abs(picture.Width - widthPt) > 0.5", try_add)
+        self.assertIn("isChild = shape.Child", require_shape)
+        self.assertIn("FindPptShapeIndex(slide, shape.Id)", require_shape)
+        self.assertNotIn("slide.Shapes(shape.ZOrderPosition)", source)
+        self.assertIn("FindPptShapeIndex(slide, sourceId)", commit_rm)
+        validate_source = source.split("Private Sub ValidatePptSource(", 1)[1].split("End Sub", 1)[0]
+        self.assertIn('FindPptShapeIndex(slide, source("Id"))', validate_source)
+        self.assertIn("effect.Timing.TriggerShape", require_anim)
+        self.assertIn('m_CachedBridgeToken = ""', send_post)
+        self.assertIn('WaitForBridgeReady(25)', send_post)
+        self.assertIn('eqntide://open', send_post)
+        self.assertIn("CleanupBatchResultFiles results, 0, resultCount", call_batch)
+        self.assertNotIn('Toggle LaTeX Succeeded!', toggle_macro)
+        self.assertIn('If Len(lastHttpErr) > 0 Then', toggle_macro)
+        toggle_shapes = source.split('Private Sub ToggleSelectedShapes(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('If LCase$(eqMode) = "omml" Then', toggle_shapes)
+        self.assertIn('No LaTeX source stored for an equation shape.', toggle_shapes)
+        get_slide = source.split('Private Function GetActiveSlide(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('win.Selection.SlideRange(1)', get_slide)
+        self.assertIn('Open a presentation before editing equations.', source)
+        self.assertIn('Failed to edit EqnTide equation: ', edit_macro)
+        self.assertIn('Failed to insert EqnTide equation: ', edit_macro)
+        ns = {'r': 'http://schemas.microsoft.com/office/2009/07/customui'}
+        edit_btn = self.ribbon.find('.//r:button[@id="btnEditEquation"]', ns)
+        self.assertNotIn('LaTeX', edit_btn.attrib.get('supertip', ''))
 
 
 if __name__ == "__main__":

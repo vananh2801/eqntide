@@ -2,10 +2,10 @@ Attribute VB_Name = "EqnTideMacros"
 Option Explicit
 
 Private Const BRIDGE_ROOT As String = "http://127.0.0.1:17890"
-Private Const BRIDGE_URL As String = "http://127.0.0.1:17890/convert/snippet"
 Private Const SOURCE_APP As String = "powerpoint"
 Private Const MAX_SNIPPET_CHUNK_ITEMS As Long = 64
 Private Const MAX_SNIPPET_CHUNK_BYTES As Long = 4194304
+Private Const PPT_RECOVERY_REQUIRED As Long = vbObjectError + 140
 
 ' PowerPoint & Office Constants (late-bound; no PowerPoint TypeLib dependency)
 Private Const ppSelectionNone As Long = 0
@@ -16,8 +16,10 @@ Private Const ppSelectionText As Long = 3
 Private Const msoFalse As Long = 0
 Private Const msoTrue As Long = -1
 Private Const msoGroup As Long = 6
+Private Const msoLinkedOLEObject As Long = 10
 Private Const msoLinkedPicture As Long = 11
 Private Const msoPicture As Long = 13
+Private Const msoLinkedGraphic As Long = 29
 Private Const msoTextOrientationHorizontal As Long = 1
 Private Const ppAutoSizeShapeToFitText As Long = 1
 
@@ -59,6 +61,16 @@ Private Type BatchSnippetResultItem
     ErrorText As String
 End Type
 
+Private Type PptTextSnapshot
+    OwnerShape As Object
+    FullRange As Object
+    SourceText As String
+    RawText As String
+    Start As Long
+    Fonts As Collection
+    Paragraphs As Collection
+End Type
+
 #If VBA7 Then
 Private Declare PtrSafe Sub SleepMs Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds As Long)
 #Else
@@ -68,6 +80,45 @@ Private Declare Sub SleepMs Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds A
 Private m_CachedBridgeToken As String
 Private m_SnippetHttp As Object
 Private m_ActionSeq As Long
+Private m_ActionBusy As Boolean
+Private m_ActionOwner As Object
+Private m_ActionOwnerInvalidated As Boolean
+Private Const NATIVE_SOURCE_CONFLICT As Long = vbObjectError + 151
+
+
+Private Function BeginNativeAction() As Boolean
+    If m_ActionBusy Then
+        MsgBox "An equation conversion is already running. Wait for it to finish.", vbInformation, "EqnTide"
+        Exit Function
+    End If
+    m_ActionBusy = True
+    On Error GoTo Unavailable
+    Set m_ActionOwner = ActivePresentation
+    m_ActionOwnerInvalidated = False
+    BeginNativeAction = True
+    Exit Function
+Unavailable:
+    m_ActionBusy = False
+    Set m_ActionOwner = Nothing
+    MsgBox "Open a presentation before editing equations.", vbInformation, "EqnTide"
+End Function
+
+Private Sub EndNativeAction()
+    Set m_ActionOwner = Nothing
+    Set m_SnippetHttp = Nothing
+    m_ActionBusy = False
+End Sub
+
+Private Sub ValidateNativeActionOwner()
+    If Not m_ActionBusy Then Exit Sub
+    On Error GoTo Changed
+    If m_ActionOwnerInvalidated Then GoTo Changed
+    If Not (ActivePresentation Is m_ActionOwner) Then GoTo Changed
+    Exit Sub
+Changed:
+    m_ActionOwnerInvalidated = True
+    Err.Raise NATIVE_SOURCE_CONFLICT, , "The source document or presentation changed. Start a new equation action."
+End Sub
 
 ' =========================================================================
 ' Ribbon Callbacks & Add-in Entry Point
@@ -114,6 +165,7 @@ LaunchError:
 End Sub
 
 Public Sub ToggleLatexMacro()
+    If Not BeginNativeAction() Then Exit Sub
     Dim actionId As String
     actionId = NewActionId("ppt")
 
@@ -123,7 +175,7 @@ Public Sub ToggleLatexMacro()
     Set slide = GetActiveSlide()
     If slide Is Nothing Then
         MsgBox "Open a presentation slide before toggling equations.", vbInformation, "EqnTide"
-        Exit Sub
+        GoTo ToggleActionCleanup
     End If
 
     Dim sel As Object
@@ -140,28 +192,41 @@ Public Sub ToggleLatexMacro()
         ToggleSelectedShapes slide, sel, actionId, batchFound, batchConverted, bridgeAborted, lastHttpErr
     Else
         MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
-        Exit Sub
+        GoTo ToggleActionCleanup
     End If
 
     If Not bridgeAborted Then
-        If batchFound > 1 Then
-            MsgBox "Toggle LaTeX Succeeded!" & vbCrLf & vbCrLf & _
-                   "Found: " & batchFound & vbCrLf & _
-                   "Converted: " & batchConverted & vbCrLf & _
-                   "Errors: " & (batchFound - batchConverted), vbInformation, "EqnTide"
+        If batchFound > 1 And batchConverted < batchFound Then
+            Dim summaryDetail As String
+            summaryDetail = "Toggle LaTeX completed with errors." & vbCrLf & vbCrLf & _
+                            "Found: " & batchFound & vbCrLf & _
+                            "Converted: " & batchConverted & vbCrLf & _
+                            "Errors: " & (batchFound - batchConverted)
+            If Len(lastHttpErr) > 0 Then
+                summaryDetail = summaryDetail & vbCrLf & vbCrLf & lastHttpErr
+            End If
+            MsgBox summaryDetail, vbExclamation, "EqnTide"
         ElseIf batchFound = 1 And batchConverted = 0 And Len(lastHttpErr) > 0 Then
             MsgBox lastHttpErr, vbExclamation, "EqnTide Bridge"
         End If
     End If
-    Exit Sub
+    GoTo ToggleActionCleanup
 
 ToggleError:
     Dim errDesc As String, errNum As Long
     errNum = Err.Number
     errDesc = Err.Description
+    On Error GoTo -1
+    On Error Resume Next
     If Len(errDesc) = 0 Then errDesc = "VBA Error " & CStr(errNum)
     ReportClientError actionId, "", "toggle_tex", "toggle_latex_macro", errDesc, ""
-    MsgBox "Error in Toggle LaTeX: " & errDesc, vbExclamation, "EqnTide"
+    MsgBox "Error in Toggle LaTeX: " & errDesc & vbCrLf & _
+        "Found: " & batchFound & vbCrLf & "Converted: " & batchConverted & vbCrLf & _
+        "Errors: " & (batchFound - batchConverted), vbExclamation, "EqnTide"
+    On Error GoTo 0
+ToggleActionCleanup:
+    EndNativeAction
+
 End Sub
 
 ' =========================================================================
@@ -200,11 +265,10 @@ Private Sub ToggleSelectionText( _
         Set scopeTr = selTr
     End If
 
-    Dim targetMode As String
     Dim handled As Boolean
     handled = ConvertDelimitedLatexInTextRange( _
         slide, parentShape, fullTr, scopeTr, atCaret, caretPos, actionId, _
-        targetMode, batchFound, batchConverted, bridgeAborted, lastHttpErr _
+        batchFound, batchConverted, bridgeAborted, lastHttpErr _
     )
     If bridgeAborted Or handled Then Exit Sub
 
@@ -270,9 +334,8 @@ Private Sub ToggleSelectionText( _
                 Loop
                 rawSel = Trim$(rawSel)
                 If Len(rawSel) > 0 Then
-                    If Len(targetMode) = 0 Then targetMode = QueryBridgeTargetMode()
-                    ConvertSingleLatexSlice slide, parentShape, selTr, rawSel, targetMode, batchFound, batchConverted, bridgeAborted, lastHttpErr, actionId
-                    If Not bridgeAborted And batchConverted > 0 And targetMode = "mathtype" Then
+                            ConvertSingleLatexSlice slide, parentShape, selTr, rawSel, batchFound, batchConverted, bridgeAborted, lastHttpErr, actionId
+                    If Not bridgeAborted And batchConverted > 0 Then
                         DeleteShapeIfEmptyText parentShape
                     End If
                     Exit Sub
@@ -319,12 +382,13 @@ Private Sub ToggleSelectedShapes( _
 
     Dim ltxChunkShapes() As Object, ltxChunkFullTrs() As Object
     Dim ltxChunkStarts() As Long, ltxChunkLens() As Long, ltxChunkFonts() As Single
-    Dim ltxChunkLatexes() As String, ltxChunkItems() As String
+    Dim ltxChunkRawTexts() As String, ltxChunkLatexes() As String, ltxChunkItems() As String
     ReDim ltxChunkShapes(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     ReDim ltxChunkFullTrs(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     ReDim ltxChunkStarts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     ReDim ltxChunkLens(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     ReDim ltxChunkFonts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+    ReDim ltxChunkRawTexts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     ReDim ltxChunkLatexes(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     ReDim ltxChunkItems(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     Dim ltxChunkCount As Long, ltxChunkBytes As Long
@@ -334,7 +398,6 @@ Private Sub ToggleSelectedShapes( _
     Dim shapeHasLatex() As Boolean
     ReDim shapeHasLatex(1 To shpCount)
 
-    Dim targetMode As String
     Dim anyHandled As Boolean
     Dim skippedOmml As Long
     skippedOmml = 0
@@ -344,24 +407,29 @@ Private Sub ToggleSelectedShapes( _
         If shp.Type = msoPicture Or shp.Type = msoLinkedPicture Then
             Dim mml As String, ltx As String, fontPt As Single, depthPt As Single, eqMode As String
             If TryReadEqnTidePictureMetadata(shp, mml, ltx, fontPt, depthPt, eqMode) Then
-                anyHandled = True
-                batchFound = batchFound + 1
-                If Len(ltx) > 0 Then
-                    ReplacePictureShapeWithLatexTextbox slide, shp, ltx, fontPt
-                    batchConverted = batchConverted + 1
-                ElseIf Len(mml) > 0 Then
-                    picItemJson = BuildBatchItemJson(CStr(batchFound), mml, "mathml", "latex", fontPt)
-                    If picChunkCount > 0 And (picChunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or picChunkBytes + Len(picItemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
-                        FlushPptPictureBatch slide, actionId, picChunkShapes, picChunkFonts, picChunkItems, picChunkCount, batchConverted, bridgeAborted, lastHttpErr
-                        picChunkCount = 0
-                        picChunkBytes = 0
-                        If bridgeAborted Then Exit Sub
+                If LCase$(eqMode) = "omml" Then
+                    skippedOmml = skippedOmml + 1
+                Else
+                    anyHandled = True
+                    batchFound = batchFound + 1
+                    If Len(ltx) > 0 Then
+                        If TryReplacePptPicture(slide, shp, ltx, fontPt, lastHttpErr) Then batchConverted = batchConverted + 1
+                    ElseIf Len(mml) > 0 Then
+                        picItemJson = BuildBatchItemJson(CStr(batchFound), mml, "mathml", "latex", fontPt)
+                        If picChunkCount > 0 And (picChunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or picChunkBytes + Len(picItemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
+                            FlushPptPictureBatch slide, actionId, picChunkShapes, picChunkFonts, picChunkItems, picChunkCount, batchConverted, bridgeAborted, lastHttpErr
+                            picChunkCount = 0
+                            picChunkBytes = 0
+                            If bridgeAborted Then Exit Sub
+                        End If
+                        Set picChunkShapes(picChunkCount) = shp
+                        picChunkFonts(picChunkCount) = fontPt
+                        picChunkItems(picChunkCount) = picItemJson
+                        picChunkCount = picChunkCount + 1
+                        picChunkBytes = picChunkBytes + Len(picItemJson)
+                    Else
+                        lastHttpErr = "No LaTeX source stored for an equation shape."
                     End If
-                    Set picChunkShapes(picChunkCount) = shp
-                    picChunkFonts(picChunkCount) = fontPt
-                    picChunkItems(picChunkCount) = picItemJson
-                    picChunkCount = picChunkCount + 1
-                    picChunkBytes = picChunkBytes + Len(picItemJson)
                 End If
             End If
         ElseIf ShapeHasTextFrame(shp) Then
@@ -370,8 +438,8 @@ Private Sub ToggleSelectedShapes( _
             Dim hadTextMatch As Boolean
             hadTextMatch = QueueDelimitedLatexInTextRange( _
                 slide, shp, fullTr, fullTr, False, 1, actionId, _
-                targetMode, batchFound, batchConverted, bridgeAborted, lastHttpErr, _
-                ltxChunkShapes, ltxChunkFullTrs, ltxChunkStarts, ltxChunkLens, ltxChunkFonts, ltxChunkLatexes, ltxChunkItems, ltxChunkCount, ltxChunkBytes _
+                batchFound, batchConverted, bridgeAborted, lastHttpErr, _
+                ltxChunkShapes, ltxChunkFullTrs, ltxChunkStarts, ltxChunkLens, ltxChunkFonts, ltxChunkRawTexts, ltxChunkLatexes, ltxChunkItems, ltxChunkCount, ltxChunkBytes _
             )
             If bridgeAborted Then Exit Sub
             If hadTextMatch Then
@@ -389,6 +457,10 @@ Private Sub ToggleSelectedShapes( _
                     End If
                 End If
             End If
+        ElseIf shp.Type = msoGroup Or shp.Type = msoLinkedOLEObject Or shp.Type = msoLinkedGraphic Then
+            anyHandled = True
+            batchFound = batchFound + 1
+            lastHttpErr = "Grouped or linked targets cannot be replaced safely."
         End If
     Next idx
 
@@ -396,9 +468,9 @@ Private Sub ToggleSelectedShapes( _
         FlushPptPictureBatch slide, actionId, picChunkShapes, picChunkFonts, picChunkItems, picChunkCount, batchConverted, bridgeAborted, lastHttpErr
     End If
     If ltxChunkCount > 0 And Not bridgeAborted Then
-        FlushPptLatexBatch slide, actionId, ltxChunkShapes, ltxChunkFullTrs, ltxChunkStarts, ltxChunkLens, ltxChunkFonts, ltxChunkLatexes, ltxChunkItems, ltxChunkCount, batchConverted, bridgeAborted, lastHttpErr
+        FlushPptLatexBatch slide, actionId, ltxChunkShapes, ltxChunkFullTrs, ltxChunkStarts, ltxChunkLens, ltxChunkFonts, ltxChunkRawTexts, ltxChunkLatexes, ltxChunkItems, ltxChunkCount, batchConverted, bridgeAborted, lastHttpErr
     End If
-    If targetMode = "mathtype" And batchConverted > 0 Then
+    If batchConverted > 0 Then
         For idx = 1 To shpCount
             If shapeHasLatex(idx) Then DeleteShapeIfEmptyText shapes(idx)
         Next idx
@@ -422,7 +494,6 @@ Private Function ConvertDelimitedLatexInTextRange( _
     ByVal atCaret As Boolean, _
     ByVal caretPos As Long, _
     ByVal actionId As String, _
-    ByRef targetMode As String, _
     ByRef batchFound As Long, _
     ByRef batchConverted As Long, _
     ByRef bridgeAborted As Boolean, _
@@ -430,12 +501,13 @@ Private Function ConvertDelimitedLatexInTextRange( _
 ) As Boolean
     Dim chunkShapes() As Object, chunkFullTrs() As Object
     Dim chunkStarts() As Long, chunkLens() As Long, chunkFonts() As Single
-    Dim chunkLatexes() As String, chunkItems() As String
+    Dim chunkRawTexts() As String, chunkLatexes() As String, chunkItems() As String
     ReDim chunkShapes(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     ReDim chunkFullTrs(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     ReDim chunkStarts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     ReDim chunkLens(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     ReDim chunkFonts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+    ReDim chunkRawTexts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     ReDim chunkLatexes(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     ReDim chunkItems(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
     Dim chunkCount As Long, chunkBytes As Long
@@ -444,17 +516,17 @@ Private Function ConvertDelimitedLatexInTextRange( _
 
     ConvertDelimitedLatexInTextRange = QueueDelimitedLatexInTextRange( _
         slide, parentShape, fullTr, scopeTr, atCaret, caretPos, actionId, _
-        targetMode, batchFound, batchConverted, bridgeAborted, lastHttpErr, _
-        chunkShapes, chunkFullTrs, chunkStarts, chunkLens, chunkFonts, chunkLatexes, chunkItems, chunkCount, chunkBytes _
+        batchFound, batchConverted, bridgeAborted, lastHttpErr, _
+        chunkShapes, chunkFullTrs, chunkStarts, chunkLens, chunkFonts, chunkRawTexts, chunkLatexes, chunkItems, chunkCount, chunkBytes _
     )
     If bridgeAborted Then Exit Function
 
     If chunkCount > 0 Then
-        FlushPptLatexBatch slide, actionId, chunkShapes, chunkFullTrs, chunkStarts, chunkLens, chunkFonts, chunkLatexes, chunkItems, chunkCount, batchConverted, bridgeAborted, lastHttpErr
+        FlushPptLatexBatch slide, actionId, chunkShapes, chunkFullTrs, chunkStarts, chunkLens, chunkFonts, chunkRawTexts, chunkLatexes, chunkItems, chunkCount, batchConverted, bridgeAborted, lastHttpErr
         If bridgeAborted Then Exit Function
     End If
 
-    If targetMode = "mathtype" And batchConverted > 0 Then
+    If batchConverted > 0 Then
         DeleteShapeIfEmptyText parentShape
     End If
 End Function
@@ -467,7 +539,6 @@ Private Function QueueDelimitedLatexInTextRange( _
     ByVal atCaret As Boolean, _
     ByVal caretPos As Long, _
     ByVal actionId As String, _
-    ByRef targetMode As String, _
     ByRef batchFound As Long, _
     ByRef batchConverted As Long, _
     ByRef bridgeAborted As Boolean, _
@@ -477,6 +548,7 @@ Private Function QueueDelimitedLatexInTextRange( _
     ByRef chunkStarts() As Long, _
     ByRef chunkLens() As Long, _
     ByRef chunkFonts() As Single, _
+    ByRef chunkRawTexts() As String, _
     ByRef chunkLatexes() As String, _
     ByRef chunkItems() As String, _
     ByRef chunkCount As Long, _
@@ -509,6 +581,7 @@ Private Function QueueDelimitedLatexInTextRange( _
         End If
         Exit Function
     End If
+    If scopeTr.Text <> scopeText Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: the text changed during analysis."
     If matchCount = 0 Then Exit Function
 
     Dim resolveLimit As Long
@@ -525,10 +598,12 @@ Private Function QueueDelimitedLatexInTextRange( _
     Dim matchStarts() As Long
     Dim matchLengths() As Long
     Dim matchFonts() As Single
+    Dim matchRawTexts() As String
     Dim matchLatexes() As String
     ReDim matchStarts(0 To resolveLimit)
     ReDim matchLengths(0 To resolveLimit)
     ReDim matchFonts(0 To resolveLimit)
+    ReDim matchRawTexts(0 To resolveLimit)
     ReDim matchLatexes(0 To resolveLimit)
 
     Dim scopeBaseStart As Long
@@ -544,12 +619,12 @@ Private Function QueueDelimitedLatexInTextRange( _
             matchStarts(idx) = subTr.Start
             matchLengths(idx) = subTr.Length
             matchFonts(idx) = ResolveTextRangeFontSize(subTr, parentShape)
+            matchRawTexts(idx) = matches(idx).RawText
             matchLatexes(idx) = matches(idx).LatexText
             minSearch = subTr.Start + subTr.Length
         End If
     Next idx
 
-    If Len(targetMode) = 0 Then targetMode = QueryBridgeTargetMode()
 
     Dim startIdx As Long, endIdx As Long
     If atCaret Then
@@ -568,7 +643,7 @@ Private Function QueueDelimitedLatexInTextRange( _
             batchFound = batchFound + 1
             itemJson = BuildBatchItemJson(CStr(batchFound), matchLatexes(idx), "latex", "picture", matchFonts(idx))
             If chunkCount > 0 And (chunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or chunkBytes + Len(itemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
-                FlushPptLatexBatch slide, actionId, chunkShapes, chunkFullTrs, chunkStarts, chunkLens, chunkFonts, chunkLatexes, chunkItems, chunkCount, batchConverted, bridgeAborted, lastHttpErr
+                FlushPptLatexBatch slide, actionId, chunkShapes, chunkFullTrs, chunkStarts, chunkLens, chunkFonts, chunkRawTexts, chunkLatexes, chunkItems, chunkCount, batchConverted, bridgeAborted, lastHttpErr
                 chunkCount = 0
                 chunkBytes = 0
                 If bridgeAborted Then Exit Function
@@ -578,6 +653,7 @@ Private Function QueueDelimitedLatexInTextRange( _
             chunkStarts(chunkCount) = matchStarts(idx)
             chunkLens(chunkCount) = matchLengths(idx)
             chunkFonts(chunkCount) = matchFonts(idx)
+            chunkRawTexts(chunkCount) = matchRawTexts(idx)
             chunkLatexes(chunkCount) = matchLatexes(idx)
             chunkItems(chunkCount) = itemJson
             chunkCount = chunkCount + 1
@@ -594,6 +670,7 @@ Private Sub FlushPptLatexBatch( _
     ByRef chunkStarts() As Long, _
     ByRef chunkLens() As Long, _
     ByRef chunkFonts() As Single, _
+    ByRef chunkRawTexts() As String, _
     ByRef chunkLatexes() As String, _
     ByRef chunkItems() As String, _
     ByVal chunkCount As Long, _
@@ -602,6 +679,13 @@ Private Sub FlushPptLatexBatch( _
     ByRef lastHttpErr As String _
 )
     If chunkCount <= 0 Then Exit Sub
+    Dim sources() As Object, sourceIndex As Long, sourceText As Object
+    ReDim sources(0 To chunkCount - 1)
+    For sourceIndex = 0 To chunkCount - 1
+        Set sources(sourceIndex) = CapturePptSource(chunkShapes(sourceIndex))
+        Set sourceText = chunkShapes(sourceIndex).TextFrame.TextRange.Characters(chunkStarts(sourceIndex), chunkLens(sourceIndex))
+        If sourceText.Text <> chunkRawTexts(sourceIndex) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: a LaTeX span changed before conversion."
+    Next sourceIndex
     Dim results() As BatchSnippetResultItem
     Dim resultCount As Long, errKind As Long, errMsg As String
     If Not CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg) Then
@@ -618,21 +702,37 @@ Private Sub FlushPptLatexBatch( _
     Dim leftPt As Single, topPt As Single, latexVal As String
     applyCount = chunkCount
     If resultCount < applyCount Then applyCount = resultCount
+    On Error GoTo FlushError
     For idx = 0 To applyCount - 1
+        ValidatePptSource sources(idx), slide
+        DeleteTempFileQuietly results(idx).PptxPath
         If results(idx).Ok And (Len(results(idx).EmfPath) > 0 Or Len(results(idx).PngPath) > 0) Then
-            Set subTr = chunkFullTrs(idx).Characters(chunkStarts(idx), chunkLens(idx))
+            Set subTr = chunkShapes(idx).TextFrame.TextRange.Characters(chunkStarts(idx), chunkLens(idx))
             ResolveTextRangeCoords subTr, chunkShapes(idx), leftPt, topPt
             latexVal = results(idx).Latex
             If Len(latexVal) = 0 Then latexVal = chunkLatexes(idx)
-            InsertPictureEquation slide, leftPt, topPt, results(idx).EmfPath, results(idx).PngPath, results(idx).WidthPt, results(idx).HeightPt, results(idx).Mathml, latexVal, chunkFonts(idx), results(idx).DepthPt
-            subTr.Delete
-            batchConverted = batchConverted + 1
-        ElseIf Len(results(idx).ErrorText) > 0 Then
-            lastHttpErr = results(idx).ErrorText
+            If TryInsertPptBatchPicture(slide, chunkShapes(idx), subTr, leftPt, topPt, results(idx), latexVal, chunkFonts(idx), lastHttpErr) Then batchConverted = batchConverted + 1
+        Else
+            DeleteTempFileQuietly results(idx).EmfPath
+            DeleteTempFileQuietly results(idx).PngPath
+            If Len(results(idx).ErrorText) > 0 Then lastHttpErr = results(idx).ErrorText
         End If
+        For sourceIndex = idx + 1 To applyCount - 1
+            If sources(sourceIndex)("Id") = sources(idx)("Id") Then sources(sourceIndex)("Text") = chunkShapes(idx).TextFrame.TextRange.Text
+        Next sourceIndex
+        Set sources(idx) = Nothing
         Set chunkShapes(idx) = Nothing
         Set chunkFullTrs(idx) = Nothing
     Next idx
+    Exit Sub
+FlushError:
+    Dim flushErrNum As Long, flushErrDesc As String
+    flushErrNum = Err.Number
+    flushErrDesc = Err.Description
+    On Error GoTo -1
+    On Error GoTo 0
+    CleanupBatchResultFiles results, idx, resultCount
+    Err.Raise flushErrNum, , flushErrDesc
 End Sub
 
 Private Sub FlushPptPictureBatch( _
@@ -647,6 +747,14 @@ Private Sub FlushPptPictureBatch( _
     ByRef lastHttpErr As String _
 )
     If chunkCount <= 0 Then Exit Sub
+    Dim sources() As Object, sourceIndex As Long
+    ReDim sources(0 To chunkCount - 1)
+    For sourceIndex = 0 To chunkCount - 1
+        Set sources(sourceIndex) = CapturePptSource(chunkShapes(sourceIndex))
+        Dim mathml As String, latex As String, fontPt As Single, depthPt As Single, mode As String
+        If Not TryReadEqnTidePictureMetadata(chunkShapes(sourceIndex), mathml, latex, fontPt, depthPt, mode) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: equation metadata is unavailable."
+        If mathml <> ExtractJsonField(chunkItems(sourceIndex), "data") Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: equation metadata changed before conversion."
+    Next sourceIndex
     Dim results() As BatchSnippetResultItem
     Dim resultCount As Long, errKind As Long, errMsg As String
     If Not CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg) Then
@@ -663,12 +771,13 @@ Private Sub FlushPptPictureBatch( _
     applyCount = chunkCount
     If resultCount < applyCount Then applyCount = resultCount
     For idx = 0 To applyCount - 1
+        ValidatePptSource sources(idx), slide
         If results(idx).Ok And Len(results(idx).ResultText) > 0 Then
-            ReplacePictureShapeWithLatexTextbox slide, chunkShapes(idx), results(idx).ResultText, chunkFonts(idx)
-            batchConverted = batchConverted + 1
+            If TryReplacePptPicture(slide, chunkShapes(idx), results(idx).ResultText, chunkFonts(idx), lastHttpErr) Then batchConverted = batchConverted + 1
         ElseIf Len(results(idx).ErrorText) > 0 Then
             lastHttpErr = results(idx).ErrorText
         End If
+        Set sources(idx) = Nothing
     Next idx
 End Sub
 
@@ -677,7 +786,6 @@ Private Sub ConvertSingleLatexSlice( _
     ByVal parentShape As Object, _
     ByVal subTr As Object, _
     ByVal rawLatex As String, _
-    ByVal targetMode As String, _
     ByRef batchFound As Long, _
     ByRef batchConverted As Long, _
     ByRef bridgeAborted As Boolean, _
@@ -685,6 +793,9 @@ Private Sub ConvertSingleLatexSlice( _
     Optional ByVal actionId As String = "" _
 )
     batchFound = batchFound + 1
+    Dim sourceGuard As Object, originalText As String
+    Set sourceGuard = CapturePptSource(parentShape)
+    originalText = subTr.Text
     Dim fontPt As Single
     fontPt = ResolveTextRangeFontSize(subTr, parentShape)
 
@@ -711,11 +822,13 @@ Private Sub ConvertSingleLatexSlice( _
     latexVal = ExtractJsonField(respJson, "latex")
     If Len(latexVal) = 0 Then latexVal = rawLatex
 
+    ValidatePptSource sourceGuard, slide
+    If subTr.Text <> originalText Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: the original text span changed."
     Dim leftPt As Single, topPt As Single
     ResolveTextRangeCoords subTr, parentShape, leftPt, topPt
-    InsertPictureEquation slide, leftPt, topPt, emfPath, pngPath, widthPt, heightPt, mathmlVal, latexVal, fontPt, depthPt
-    subTr.Delete
-    batchConverted = batchConverted + 1
+    Dim stage As Object
+    Set stage = InsertPictureEquation(slide, leftPt, topPt, emfPath, pngPath, widthPt, heightPt, mathmlVal, latexVal, fontPt, depthPt, parentShape, subTr)
+    If Not stage Is Nothing Then batchConverted = batchConverted + 1
 End Sub
 
 Private Sub ReplacePictureShapeWithLatexTextbox( _
@@ -724,30 +837,80 @@ Private Sub ReplacePictureShapeWithLatexTextbox( _
     ByVal latexText As String, _
     ByVal fontPt As Single _
 )
-    Dim leftPt As Single, topPt As Single, boxW As Single, boxH As Single
-    leftPt = shp.Left
-    topPt = shp.Top
-    boxW = shp.Width + 24
-    If boxW < 140 Then boxW = 140
-    boxH = shp.Height + 12
-    If boxH < 36 Then boxH = 36
-    shp.Delete
-
-    Dim tb As Object
-    Set tb = slide.Shapes.AddTextbox(msoTextOrientationHorizontal, leftPt, topPt, boxW, boxH)
-    On Error Resume Next
+    RequireReplaceablePptShape slide, shp
+    Dim originalCount As Long, tb As Object, mutationSource As Object
+    Set mutationSource = CapturePptSource(shp)
+    originalCount = slide.Shapes.Count
+    On Error GoTo Failed
+    Dim boxWidth As Single, boxHeight As Single
+    boxWidth = shp.Width + 24
+    If boxWidth < 140 Then boxWidth = 140
+    boxHeight = shp.Height + 12
+    If boxHeight < 36 Then boxHeight = 36
+    Set tb = slide.Shapes.AddTextbox(msoTextOrientationHorizontal, shp.Left, shp.Top, boxWidth, boxHeight)
+    If tb Is Nothing Then Err.Raise vbObjectError + 141, , "The replacement text box was not created."
+    If slide.Shapes.Count <> originalCount + 1 Then Err.Raise vbObjectError + 141, , "Unexpected replacement shape count."
+    If slide.Shapes(originalCount + 1).Id <> tb.Id Then Err.Raise vbObjectError + 141, , "The replacement shape could not be verified."
+    If Abs(tb.Left - shp.Left) > 0.5 Or Abs(tb.Top - shp.Top) > 0.5 Then Err.Raise vbObjectError + 141, , "The replacement position could not be verified."
+    Dim expectedText As String
+    expectedText = "$" & Replace$(Replace$(latexText, vbCrLf, vbCr), vbLf, vbCr) & "$"
     tb.TextFrame.WordWrap = msoTrue
     tb.TextFrame.AutoSize = ppAutoSizeShapeToFitText
-    tb.TextFrame.TextRange.Text = "$" & latexText & "$"
+    tb.TextFrame.TextRange.Text = expectedText
     tb.TextFrame.TextRange.Font.Size = fontPt
-    On Error GoTo 0
+    If tb.TextFrame.TextRange.Text <> expectedText Then Err.Raise vbObjectError + 141, , "The replacement text could not be verified."
+    PreparePptLayer slide, tb, shp
+    ValidatePptSource mutationSource, slide
+    CommitPptSourceRemoval slide, shp, tb, originalCount
+    Exit Sub
+Failed:
+    Dim errorNumber As Long, errorText As String, cleaned As Boolean
+    errorNumber = Err.Number
+    errorText = Err.Description
+    If errorNumber <> PPT_RECOVERY_REQUIRED Then
+        If tb Is Nothing Then
+            cleaned = CleanPptPreparedShapes(slide, originalCount)
+        Else
+            cleaned = RemovePptStage(slide, tb)
+        End If
+    End If
+    If Not cleaned Then Err.Raise PPT_RECOVERY_REQUIRED, , "Recovery required on slide " & slide.SlideID & ": " & errorText & SavePptSourceRecovery(mutationSource)
+    Err.Raise errorNumber, , errorText
 End Sub
+
+Private Function TryReplacePptPicture(ByVal slide As Object, ByVal shape As Object, ByVal latexText As String, ByVal fontPt As Single, ByRef errorText As String) As Boolean
+    On Error GoTo Failed
+    ReplacePictureShapeWithLatexTextbox slide, shape, latexText, fontPt
+    TryReplacePptPicture = True
+    Exit Function
+Failed:
+    Dim errorNumber As Long
+    errorNumber = Err.Number
+    errorText = Err.Description
+    If errorNumber = PPT_RECOVERY_REQUIRED Or errorNumber = NATIVE_SOURCE_CONFLICT Then Err.Raise errorNumber, , errorText
+End Function
+
+Private Function TryInsertPptBatchPicture(ByVal slide As Object, ByVal source As Object, ByVal textRange As Object, _
+    ByVal leftPt As Single, ByVal topPt As Single, ByRef result As BatchSnippetResultItem, ByVal latexText As String, ByVal fontPt As Single, ByRef errorText As String) As Boolean
+    On Error GoTo Failed
+    Dim stage As Object
+    Set stage = InsertPictureEquation(slide, leftPt, topPt, result.EmfPath, result.PngPath, result.WidthPt, result.HeightPt, _
+        result.Mathml, latexText, fontPt, result.DepthPt, source, textRange)
+    TryInsertPptBatchPicture = Not stage Is Nothing
+    Exit Function
+Failed:
+    Dim errorNumber As Long
+    errorNumber = Err.Number
+    errorText = Err.Description
+    If errorNumber = PPT_RECOVERY_REQUIRED Or errorNumber = NATIVE_SOURCE_CONFLICT Then Err.Raise errorNumber, , errorText
+End Function
 
 ' =========================================================================
 ' Native Desktop Editor Session Flow (Insert & Edit)
 ' =========================================================================
 
 Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
+    If Not BeginNativeAction() Then Exit Sub
     Dim actionId As String, opName As String
     actionId = NewActionId("ppt")
     If editExisting Then
@@ -762,7 +925,7 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
     Set slide = GetActiveSlide()
     If slide Is Nothing Then
         MsgBox "Open a presentation slide before editing equations.", vbInformation, "EqnTide"
-        Exit Sub
+        GoTo EditorActionCleanup
     End If
 
     Dim sel As Object
@@ -779,25 +942,49 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
     Dim parentShape As Object
     Dim targetSubRange As Object
     Dim targetMz As Object
+    Dim editorSource As Object
     Dim insertLeft As Single, insertTop As Single
     Dim hasSavedTextCursor As Boolean
-    Dim bridgeLaunched As Boolean
 
     inputFormat = "mathml"
     editKind = "insert"
 
     If editExisting Then
         If selType = ppSelectionShapes Then
-            If sel.ShapeRange.Count <> 1 Then
-                MsgBox "Select a single EqnTide equation or place the cursor inside a formula.", vbInformation, "EqnTide"
-                Exit Sub
+            If sel.ShapeRange.Count > 1 Then
+                Dim multiIdx As Long, multiEqCount As Long, multiCand As Object
+                Dim multiMathml As String, multiLatex As String, multiMode As String
+                Dim multiFont As Single, multiDepth As Single
+                multiEqCount = 0
+                For multiIdx = 1 To sel.ShapeRange.Count
+                    Set multiCand = sel.ShapeRange.Item(multiIdx)
+                    If multiCand.Type = msoPicture Or multiCand.Type = msoLinkedPicture Then
+                        If TryReadEqnTidePictureMetadata(multiCand, multiMathml, multiLatex, multiFont, multiDepth, multiMode) Then
+                            multiEqCount = multiEqCount + 1
+                        End If
+                    End If
+                Next multiIdx
+                If multiEqCount > 1 Then
+                    MsgBox "Multiple equations are selected. Select a single EqnTide equation to edit.", vbInformation, "EqnTide"
+                Else
+                    MsgBox "Multiple objects are selected. Select a single EqnTide equation to edit.", vbInformation, "EqnTide"
+                End If
+                GoTo EditorActionCleanup
+            ElseIf sel.ShapeRange.Count = 0 Then
+                MsgBox "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.", vbInformation, "EqnTide"
+                GoTo EditorActionCleanup
             End If
             Set targetShape = sel.ShapeRange.Item(1)
+            Set editorSource = CapturePptSource(targetShape)
             If targetShape.Type = msoPicture Or targetShape.Type = msoLinkedPicture Then
                 Dim picDepth As Single, picMode As String, picLatex As String, picMathml As String
                 If Not TryReadEqnTidePictureMetadata(targetShape, picMathml, picLatex, fontPt, picDepth, picMode) Then
                     MsgBox "Selected shape is not an EqnTide equation.", vbInformation, "EqnTide"
-                    Exit Sub
+                    GoTo EditorActionCleanup
+                End If
+                If LCase$(picMode) = "omml" Then
+                    MsgBox "Editing native OMML equations is not supported in PowerPoint.", vbInformation, "EqnTide"
+                    GoTo EditorActionCleanup
                 End If
                 If Len(picMathml) > 0 Then
                     inputData = picMathml
@@ -807,7 +994,7 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
                     inputFormat = "latex"
                 Else
                     MsgBox "Selected picture does not contain EqnTide equation metadata.", vbInformation, "EqnTide"
-                    Exit Sub
+                    GoTo EditorActionCleanup
                 End If
                 initialMode = "mathtype"
                 editKind = "picture"
@@ -822,44 +1009,16 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
                 If Not shpZones Is Nothing Then
                     If shpZones.Count > 0 Then
                         MsgBox "Editing native OMML equations is not supported in PowerPoint.", vbInformation, "EqnTide"
-                        Exit Sub
+                        GoTo EditorActionCleanup
                     End If
                 End If
-                If editKind <> "mathzone" Then
-                    Dim shpText As String
-                    shpText = Trim$(parentShape.TextFrame.TextRange.Text)
-                    Dim shpMatches() As LatexMatchSpan
-                    Dim shpMatchCount As Long, shpEnclosing As Long, shpBare As Boolean
-                    Dim shpErrKind As Long, shpErrMsg As String
-                    Dim shpAnalyzed As Boolean
-                    shpAnalyzed = CallAnalyzeLatex(shpText, "delimited", -1, shpMatches, shpMatchCount, shpEnclosing, shpBare, shpErrKind, shpErrMsg, False)
-                    If Not shpAnalyzed And shpErrKind = BRIDGE_ERR_CONNECT Then
-                        CreateObject("WScript.Shell").Run "eqntide://open", 1, False
-                        bridgeLaunched = True
-                        initialMode = WaitForBridgeTargetMode(20)
-                        shpAnalyzed = CallAnalyzeLatex(shpText, "delimited", -1, shpMatches, shpMatchCount, shpEnclosing, shpBare, shpErrKind, shpErrMsg, True)
-                    End If
-                    Dim isSingleDelimited As Boolean
-                    If shpAnalyzed And shpMatchCount = 1 Then
-                        If Trim$(shpMatches(0).RawText) = shpText Then isSingleDelimited = True
-                    End If
-                    If isSingleDelimited Then
-                        inputData = shpMatches(0).LatexText
-                        inputFormat = "latex"
-                        initialMode = QueryBridgeTargetMode()
-                        editKind = "shape_text"
-                        Set targetSubRange = parentShape.TextFrame.TextRange
-                        fontPt = ResolveTextRangeFontSize(targetSubRange, parentShape)
-                        insertLeft = parentShape.Left
-                        insertTop = parentShape.Top
-                    Else
-                        MsgBox "Selected shape does not contain an EqnTide equation or delimited LaTeX formula.", vbInformation, "EqnTide"
-                        Exit Sub
-                    End If
-                End If
+                MsgBox "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.", vbInformation, "EqnTide"
+                GoTo EditorActionCleanup
+            ElseIf targetShape.Type = msoGroup Or targetShape.Type = msoLinkedOLEObject Or targetShape.Type = msoLinkedGraphic Then
+                RequireReplaceablePptShape slide, targetShape
             Else
                 MsgBox "Selected shape is not an EqnTide equation.", vbInformation, "EqnTide"
-                Exit Sub
+                GoTo EditorActionCleanup
             End If
         ElseIf selType = ppSelectionText Then
             Dim selTr As Object, selTr2 As Object
@@ -870,51 +1029,19 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
             If Not selTr Is Nothing Then Set parentShape = ResolveParentShape(selTr)
             If parentShape Is Nothing Then Set parentShape = sel.ShapeRange.Item(1)
             On Error GoTo EditError
-            If parentShape Is Nothing Or selTr Is Nothing Then
-                MsgBox "Place the cursor inside an equation or LaTeX formula to edit.", vbInformation, "EqnTide"
-                Exit Sub
+            If Not parentShape Is Nothing And Not selTr Is Nothing Then
+                If Not selTr2 Is Nothing Then Set targetMz = FindMathZoneAtTextRange(parentShape, selTr2)
+                If targetMz Is Nothing Then Set targetMz = FindMathZoneAtTextRange(parentShape, selTr)
+                If Not targetMz Is Nothing Then
+                    MsgBox "Editing native OMML equations is not supported in PowerPoint.", vbInformation, "EqnTide"
+                    GoTo EditorActionCleanup
+                End If
             End If
-            fontPt = ResolveTextRangeFontSize(selTr, parentShape)
-            If Not selTr2 Is Nothing Then Set targetMz = FindMathZoneAtTextRange(parentShape, selTr2)
-            If targetMz Is Nothing Then Set targetMz = FindMathZoneAtTextRange(parentShape, selTr)
-            If Not targetMz Is Nothing Then
-                MsgBox "Editing native OMML equations is not supported in PowerPoint.", vbInformation, "EqnTide"
-                Exit Sub
-            ElseIf selTr.Length > 0 Then
-                Dim selRaw As String
-                selRaw = Trim$(selTr.Text)
-                If Len(selRaw) = 0 Or Len(selRaw) > 2000 Then
-                    MsgBox "Select a valid LaTeX formula or place the cursor in an equation.", vbInformation, "EqnTide"
-                    Exit Sub
-                End If
-                inputData = StripDelimiters(selRaw)
-                inputFormat = "latex"
-                initialMode = QueryBridgeTargetMode()
-                editKind = "text_range"
-                Set targetSubRange = selTr
-                ResolveTextRangeCoords selTr, parentShape, insertLeft, insertTop
-            Else
-                Dim caretErrKind As Long
-                Set targetSubRange = FindDelimitedLatexAtCaret(parentShape.TextFrame.TextRange, selTr.Start, caretErrKind)
-                If targetSubRange Is Nothing And caretErrKind = BRIDGE_ERR_CONNECT Then
-                    CreateObject("WScript.Shell").Run "eqntide://open", 1, False
-                    bridgeLaunched = True
-                    initialMode = WaitForBridgeTargetMode(20)
-                    Set targetSubRange = FindDelimitedLatexAtCaret(parentShape.TextFrame.TextRange, selTr.Start, caretErrKind)
-                End If
-                If targetSubRange Is Nothing Then
-                    MsgBox "Place the cursor inside an equation or delimited LaTeX formula to edit, or use Insert Equation.", vbInformation, "EqnTide"
-                    Exit Sub
-                End If
-                inputData = StripDelimiters(targetSubRange.Text)
-                inputFormat = "latex"
-                initialMode = QueryBridgeTargetMode()
-                editKind = "text_range"
-                ResolveTextRangeCoords targetSubRange, parentShape, insertLeft, insertTop
-            End If
+            MsgBox "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.", vbInformation, "EqnTide"
+            GoTo EditorActionCleanup
         Else
-            MsgBox "Select an EqnTide equation or place the cursor inside an equation or LaTeX formula.", vbInformation, "EqnTide"
-            Exit Sub
+            MsgBox "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.", vbInformation, "EqnTide"
+            GoTo EditorActionCleanup
         End If
     Else
         ' Insert new equation: capture cursor/slide placement
@@ -941,20 +1068,23 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
         End If
     End If
 
-    ' Launch/focus EqnTide desktop editor via URI handler
-    If Not bridgeLaunched Then
-        CreateObject("WScript.Shell").Run "eqntide://open", 1, False
+    ' Validate replaceability before opening the desktop editor.
+    If editKind = "picture" Then
+        RequireReplaceablePptShape slide, targetShape
     End If
+    If Not editorSource Is Nothing Then ValidatePptSource editorSource, slide
+    CreateObject("WScript.Shell").Run "eqntide://open", 1, False
 
-    ' Resolve target mode synced with Desktop (wait for cold start if needed)
+    ' Wait for an authenticated bridge without reading the shared output preference.
     Dim http As Object, response As String, sessionId As String
-    Dim attempts As Long
-    If Len(initialMode) = 0 Then
-        initialMode = WaitForBridgeTargetMode(20)
-    End If
+    Dim attempts As Long, openStatus As Long, openErrBody As String
+    If Not WaitForBridgeReady(20) Then Err.Raise vbObjectError + 101, , "The local bridge did not start."
 
     initialMode = "mathtype"
     For attempts = 1 To 20
+        openStatus = 0
+        openErrBody = ""
+        response = ""
         On Error Resume Next
         Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
         http.setTimeouts 1000, 1000, 2000, 3000
@@ -962,19 +1092,32 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
         http.setRequestHeader "Content-Type", "application/json"
         SetBridgeTokenHeader http
         http.send "{""action_id"":" & JsonEscape(actionId) & ",""source_app"":" & JsonEscape(SOURCE_APP) & ",""operation"":" & JsonEscape(opName) & ",""data"":" & JsonEscape(inputData) & ",""format"":" & JsonEscape(inputFormat) & ",""target_mode"":" & JsonEscape(initialMode) & ",""font_pt"":" & FormatSingleInvariant(fontPt) & "}"
-        response = ""
         If Err.Number = 0 Then
-            If http.Status = 200 Then response = http.responseText
+            openStatus = http.Status
+            If openStatus = 200 Then
+                response = http.responseText
+            Else
+                openErrBody = http.responseText
+                If openStatus = 401 Or openStatus = 403 Then m_CachedBridgeToken = ""
+            End If
+        Else
+            m_CachedBridgeToken = ""
         End If
         Err.Clear
         On Error GoTo EditError
+        If openStatus >= 400 And openStatus < 500 And openStatus <> 401 And openStatus <> 403 Then
+            Err.Raise vbObjectError + 101, , "Bridge rejected the editing session (HTTP " & CStr(openStatus) & "): " & openErrBody
+        End If
         sessionId = ExtractJsonField(response, "session_id")
         If Len(sessionId) > 0 Then Exit For
         DoEvents
+        ValidateNativeActionOwner
         SleepMs 150
     Next attempts
     If Len(sessionId) = 0 Then Err.Raise vbObjectError + 101, , "The local bridge did not start."
 
+    Dim timeoutCount As Long, probeHttp As Object, probeState As String
+    timeoutCount = 0
     Do
         Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
         http.setTimeouts 1000, 1000, 2000, 3000
@@ -985,29 +1128,58 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
         response = http.responseText
         Dim state As String
         state = ExtractJsonField(response, "status")
-        If state = "cancelled" Then Exit Sub
+        If state = "cancelled" Then GoTo EditorActionCleanup
         If state = "ready" Then
+            ValidateNativeActionOwner
+            If Not editorSource Is Nothing Then ValidatePptSource editorSource, slide
             ApplySessionReadyResult slide, response, editKind, targetShape, parentShape, targetSubRange, insertLeft, insertTop, fontPt
-            Exit Sub
+            GoTo EditorActionCleanup
+        End If
+        If state <> "timeout" And state <> "waiting" Then
+            Err.Raise vbObjectError + 102, , "The editing session returned an invalid status."
+        End If
+        timeoutCount = timeoutCount + 1
+        If timeoutCount >= 30 Then
+            timeoutCount = 0
+            Set probeHttp = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+            probeHttp.setTimeouts 1000, 1000, 2000, 3000
+            probeHttp.Open "GET", BRIDGE_ROOT & "/session/" & sessionId, False
+            SetBridgeTokenHeader probeHttp
+            probeHttp.send
+            If probeHttp.Status <> 200 Then Err.Raise vbObjectError + 102, , "The editing session is no longer available."
+            probeState = ExtractJsonField(probeHttp.responseText, "state")
+            If probeState = "cancelled" Then GoTo EditorActionCleanup
+            If probeState <> "waiting" And probeState <> "ready" Then Err.Raise vbObjectError + 102, , "The editing session is no longer available."
         End If
         DoEvents
+        ValidateNativeActionOwner
     Loop
 
 EditError:
-    Dim message As String, errNum As Long
+    Dim message As String, errNum As Long, cancelHttp As Object
     errNum = Err.Number
     message = Err.Description
+    On Error GoTo -1
     If Len(message) = 0 Then message = "VBA Error " & CStr(errNum)
     On Error Resume Next
     If Len(sessionId) > 0 Then
-        http.Open "POST", BRIDGE_ROOT & "/session/" & sessionId & "/cancel", False
-        http.setRequestHeader "Content-Type", "application/json"
-        SetBridgeTokenHeader http
-        http.send "{}"
+        Set cancelHttp = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+        cancelHttp.setTimeouts 500, 500, 1000, 1500
+        cancelHttp.Open "POST", BRIDGE_ROOT & "/session/" & sessionId & "/cancel", False
+        cancelHttp.setRequestHeader "Content-Type", "application/json"
+        SetBridgeTokenHeader cancelHttp
+        cancelHttp.send "{}"
+    End If
+    ReportClientError actionId, sessionId, opName, "native_edit", message, Left$(inputData, 200)
+    If editExisting Then
+        MsgBox "Failed to edit EqnTide equation: " & message, vbExclamation, "EqnTide"
+    Else
+        MsgBox "Failed to insert EqnTide equation: " & message, vbExclamation, "EqnTide"
     End If
     On Error GoTo 0
-    ReportClientError actionId, sessionId, opName, "native_edit", message, Left$(inputData, 200)
-    MsgBox "Cannot complete native editing: " & message, vbExclamation, "EqnTide"
+EditorActionCleanup:
+    EndNativeAction
+
 End Sub
 
 Private Sub ApplySessionReadyResult( _
@@ -1052,20 +1224,13 @@ Private Sub ApplySessionReadyResult( _
         End If
         DeleteTempFileQuietly pptxPath
 
+        Dim sourceShape As Object, stage As Object
         If editKind = "picture" Then
             insertLeft = targetShape.Left
             insertTop = targetShape.Top
-            targetShape.Delete
-        ElseIf editKind = "text_range" Or editKind = "shape_text" Then
-            targetSubRange.Delete
-            If IsShapeTextEmpty(parentShape) Then
-                insertLeft = parentShape.Left
-                insertTop = parentShape.Top
-                parentShape.Delete
-            End If
+            Set sourceShape = targetShape
         End If
-
-        InsertPictureEquation slide, insertLeft, insertTop, emfPath, pngPath, widthPt, heightPt, mathmlVal, latexVal, outFontPt, depthPt
+        Set stage = InsertPictureEquation(slide, insertLeft, insertTop, emfPath, pngPath, widthPt, heightPt, mathmlVal, latexVal, outFontPt, depthPt, sourceShape, Nothing)
     Else
         DeleteTempFileQuietly emfPath
         DeleteTempFileQuietly pngPath
@@ -1084,6 +1249,12 @@ Private Function GetActiveSlide() As Object
     Set win = Application.ActiveWindow
     If win Is Nothing Then Exit Function
     Set GetActiveSlide = win.View.Slide
+    If GetActiveSlide Is Nothing Then
+        If win.Selection.SlideRange.Count > 0 Then
+            Set GetActiveSlide = win.Selection.SlideRange(1)
+        End If
+    End If
+    Err.Clear
     On Error GoTo 0
 End Function
 
@@ -1154,7 +1325,7 @@ Private Sub ResolveSlideCenterCoords(ByVal boxW As Single, ByVal boxH As Single,
     If outTop < 12 Then outTop = 12
 End Sub
 
-Private Sub InsertPictureEquation( _
+Private Function InsertPictureEquation( _
     ByVal slide As Object, _
     ByVal leftPt As Single, _
     ByVal topPt As Single, _
@@ -1165,54 +1336,645 @@ Private Sub InsertPictureEquation( _
     ByVal mathmlVal As String, _
     ByVal latexVal As String, _
     ByVal fontPt As Single, _
-    ByVal depthPt As Single _
-)
+    ByVal depthPt As Single, _
+    Optional ByVal sourceShape As Object = Nothing, _
+    Optional ByVal sourceText As Object = Nothing _
+) As Object
+    Dim snapshot As PptTextSnapshot, hasTextSnapshot As Boolean, sourceMutationStarted As Boolean
+    Dim mutationSource As Object
+    Dim originalCount As Long, picShape As Object, slideIdText As String
+    slideIdText = "unknown"
+    On Error GoTo Failed
+    slideIdText = CStr(slide.SlideID)
+    originalCount = slide.Shapes.Count
+    ValidateNativeActionOwner
+    If Not sourceShape Is Nothing Then
+        RequireReplaceablePptShape slide, sourceShape
+        Set mutationSource = CapturePptSource(sourceShape)
+    End If
+    If Not sourceText Is Nothing Then
+        CapturePptText sourceShape, sourceText, snapshot
+        hasTextSnapshot = True
+    End If
     Dim fso As Object
     Set fso = CreateObject("Scripting.FileSystemObject")
-
-    Dim wArg As Single, hArg As Single
+    Dim widthArg As Single, heightArg As Single
+    widthArg = -1
+    heightArg = -1
     If widthPt > 0 And heightPt > 0 Then
-        wArg = widthPt
-        hArg = heightPt
-    Else
-        wArg = -1
-        hArg = -1
+        widthArg = widthPt
+        heightArg = heightPt
     End If
-
-    Dim picShape As Object
     If Len(emfPath) > 0 Then
-        If fso.FileExists(emfPath) Then
-            On Error Resume Next
-            Set picShape = slide.Shapes.AddPicture(emfPath, msoFalse, msoTrue, leftPt, topPt, wArg, hArg)
-            On Error GoTo 0
-        End If
+        If fso.FileExists(emfPath) Then Set picShape = TryAddPptPicture(slide, emfPath, leftPt, topPt, widthArg, heightArg)
     End If
-
     If picShape Is Nothing And Len(pngPath) > 0 Then
-        If fso.FileExists(pngPath) Then
-            Set picShape = slide.Shapes.AddPicture(pngPath, msoFalse, msoTrue, leftPt, topPt, wArg, hArg)
-        End If
+        If fso.FileExists(pngPath) Then Set picShape = TryAddPptPicture(slide, pngPath, leftPt, topPt, widthArg, heightArg)
     End If
-
-    If picShape Is Nothing Then
-        DeleteTempFileQuietly emfPath
-        DeleteTempFileQuietly pngPath
-        Err.Raise vbObjectError + 105, , "Failed to insert equation picture onto slide."
-    End If
-
-    On Error Resume Next
-    picShape.LockAspectRatio = msoTrue
-    If widthPt > 0 And heightPt > 0 Then
-        picShape.Width = widthPt
-        picShape.Height = heightPt
-    End If
+    If picShape Is Nothing Then Err.Raise vbObjectError + 105, , "Failed to prepare the equation picture."
     TagShapeMetadata picShape, "mathtype", mathmlVal, latexVal, fontPt, depthPt
+    Dim alternative As String
+    alternative = picShape.AlternativeText
+    If Left$(alternative, 8) <> "EqnTide:" Then Err.Raise vbObjectError + 105, , "Equation metadata was not stored."
+    alternative = Mid$(alternative, 9)
+    If ExtractJsonField(alternative, "mathml") <> mathmlVal Or ExtractJsonField(alternative, "latex") <> latexVal Then
+        Err.Raise vbObjectError + 105, , "Equation metadata could not be verified."
+    End If
+    PreparePptLayer slide, picShape, sourceShape
+    ValidateNativeActionOwner
+    If Not mutationSource Is Nothing Then ValidatePptSource mutationSource, slide
+    If hasTextSnapshot Then
+        If snapshot.OwnerShape.TextFrame.TextRange.Text <> snapshot.SourceText Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: the original text changed during preparation."
+        sourceMutationStarted = True
+        DeletePptText snapshot
+    ElseIf Not sourceShape Is Nothing Then
+        CommitPptSourceRemoval slide, sourceShape, picShape, originalCount
+    End If
+    Set InsertPictureEquation = picShape
+    On Error Resume Next
     picShape.Select
     On Error GoTo 0
-
+    ReleasePptText snapshot
     DeleteTempFileQuietly emfPath
     DeleteTempFileQuietly pngPath
+    Exit Function
+Failed:
+    Dim errorNumber As Long, errorText As String, recovered As Boolean, stageRemoved As Boolean
+    errorNumber = Err.Number
+    errorText = Err.Description
+    recovered = True
+    If hasTextSnapshot And sourceMutationStarted Then recovered = RestorePptText(snapshot)
+    If errorNumber = PPT_RECOVERY_REQUIRED And Not hasTextSnapshot Then
+        ' Retain the prepared equation when source removal itself is uncertain.
+        stageRemoved = False
+    ElseIf Not picShape Is Nothing Then
+        stageRemoved = RemovePptStage(slide, picShape)
+    Else
+        stageRemoved = CleanPptPreparedShapes(slide, originalCount)
+    End If
+    Dim recoveryInfo As String
+    If Not recovered Then
+        recoveryInfo = SavePptRecovery(snapshot)
+    ElseIf Not stageRemoved Or errorNumber = PPT_RECOVERY_REQUIRED Then
+        If Not mutationSource Is Nothing Then recoveryInfo = SavePptSourceRecovery(mutationSource)
+    End If
+    ReleasePptText snapshot
+    DeleteTempFileQuietly emfPath
+    DeleteTempFileQuietly pngPath
+    If Not recovered Or Not stageRemoved Or errorNumber = PPT_RECOVERY_REQUIRED Then
+        Dim locationText As String
+        locationText = "slide " & slideIdText
+        If hasTextSnapshot Then locationText = locationText & " near text offset " & snapshot.Start
+        Err.Raise PPT_RECOVERY_REQUIRED, , "Recovery required on " & locationText & ": " & errorText & recoveryInfo
+    End If
+    Err.Raise errorNumber, , errorText
+End Function
+
+Private Function TryAddPptPicture(ByVal slide As Object, ByVal file As String, ByVal leftPt As Single, ByVal topPt As Single, ByVal widthPt As Single, ByVal heightPt As Single) As Object
+    Dim originalCount As Long, picture As Object
+    originalCount = slide.Shapes.Count
+    On Error GoTo Failed
+    Set picture = slide.Shapes.AddPicture(file, msoFalse, msoTrue, leftPt, topPt, widthPt, heightPt)
+    If picture Is Nothing Then Err.Raise vbObjectError + 105
+    If slide.Shapes.Count <> originalCount + 1 Then Err.Raise vbObjectError + 105
+    If slide.Shapes(originalCount + 1).Id <> picture.Id Then Err.Raise vbObjectError + 105
+    If widthPt > 0 And heightPt > 0 Then
+        picture.LockAspectRatio = msoFalse
+        picture.Width = widthPt
+        picture.Height = heightPt
+        picture.LockAspectRatio = msoTrue
+    End If
+    If Abs(picture.Left - leftPt) > 0.5 Or Abs(picture.Top - topPt) > 0.5 Then Err.Raise vbObjectError + 105
+    If picture.Width <= 0 Or picture.Height <= 0 Then Err.Raise vbObjectError + 105
+    If widthPt > 0 And heightPt > 0 Then
+        If Abs(picture.Width - widthPt) > 0.5 Or Abs(picture.Height - heightPt) > 0.5 Then Err.Raise vbObjectError + 105
+    End If
+    Set TryAddPptPicture = picture
+    Exit Function
+Failed:
+    If Not CleanPptPreparedShapes(slide, originalCount) Then
+        Err.Raise PPT_RECOVERY_REQUIRED, , "A partially created picture could not be removed."
+    End If
+End Function
+
+Private Function FindPptShapeIndex(ByVal slide As Object, ByVal shapeId As Long) As Long
+    Dim idx As Long
+    On Error GoTo Unavailable
+    For idx = 1 To slide.Shapes.Count
+        If slide.Shapes(idx).Id = shapeId Then
+            FindPptShapeIndex = idx
+            Exit Function
+        End If
+    Next idx
+Unavailable:
+End Function
+
+Private Function RemovePptStage(ByVal slide As Object, ByVal stage As Object) As Boolean
+    On Error GoTo Unavailable
+    Dim originalCount As Long
+    originalCount = slide.Shapes.Count
+    If FindPptShapeIndex(slide, stage.Id) = 0 Then Exit Function
+    On Error Resume Next
+    stage.Delete
+    Err.Clear
+    On Error GoTo Unavailable
+    RemovePptStage = (slide.Shapes.Count = originalCount - 1)
+Unavailable:
+End Function
+
+Private Function CleanPptPreparedShapes(ByVal slide As Object, ByVal originalCount As Long) As Boolean
+    On Error GoTo Unavailable
+    If slide.Shapes.Count < originalCount Then Exit Function
+    Do While slide.Shapes.Count > originalCount
+        If Not RemovePptStage(slide, slide.Shapes(slide.Shapes.Count)) Then Exit Function
+    Loop
+    CleanPptPreparedShapes = True
+Unavailable:
+End Function
+
+Private Function PptAngleDelta(ByVal firstAngle As Single, ByVal secondAngle As Single) As Single
+    Dim diff As Single
+    diff = firstAngle - secondAngle
+    Do While diff > 180
+        diff = diff - 360
+    Loop
+    Do While diff < -180
+        diff = diff + 360
+    Loop
+    PptAngleDelta = Abs(diff)
+End Function
+
+Private Sub PreparePptLayer(ByVal slide As Object, ByVal stage As Object, ByVal source As Object)
+    If source Is Nothing Then Exit Sub
+    If source.HorizontalFlip <> msoTrue And source.HorizontalFlip <> msoFalse Then Err.Raise vbObjectError + 141, , "The source horizontal flip cannot be verified."
+    If source.VerticalFlip <> msoTrue And source.VerticalFlip <> msoFalse Then Err.Raise vbObjectError + 141, , "The source vertical flip cannot be verified."
+    stage.Rotation = 0
+    If source.HorizontalFlip = msoTrue Then stage.Flip 0
+    If source.VerticalFlip = msoTrue Then stage.Flip 1
+    stage.Rotation = source.Rotation
+    Dim sourceIndex As Long, desiredIndex As Long, remaining As Long
+    sourceIndex = FindPptShapeIndex(slide, source.Id)
+    If sourceIndex = 0 Then Err.Raise vbObjectError + 141, , "The source shape is unavailable."
+    desiredIndex = sourceIndex + 1
+    remaining = slide.Shapes.Count
+    Do While FindPptShapeIndex(slide, stage.Id) > desiredIndex And remaining > 0
+        stage.ZOrder 3
+        remaining = remaining - 1
+    Loop
+    If FindPptShapeIndex(slide, stage.Id) <> desiredIndex Or PptAngleDelta(stage.Rotation, source.Rotation) > 0.02 Or _
+        stage.HorizontalFlip <> source.HorizontalFlip Or stage.VerticalFlip <> source.VerticalFlip Then
+        Err.Raise vbObjectError + 141, , "Replacement rotation, flips or stacking order could not be verified."
+    End If
 End Sub
+
+Private Sub CommitPptSourceRemoval(ByVal slide As Object, ByVal source As Object, ByVal stage As Object, ByVal originalCount As Long)
+    ValidateNativeActionOwner
+    Dim position As Long, sourceId As Long, errorText As String
+    sourceId = source.Id
+    position = FindPptShapeIndex(slide, sourceId)
+    If position = 0 Then GoTo Uncertain
+    On Error Resume Next
+    source.Delete
+    errorText = Err.Description
+    Err.Clear
+    On Error GoTo Uncertain
+    Dim currentCount As Long
+    currentCount = slide.Shapes.Count
+    If currentCount = originalCount Then
+        If position >= 1 And position <= currentCount Then
+            If slide.Shapes(position).Id = stage.Id Then Exit Sub
+        End If
+    ElseIf currentCount = originalCount + 1 Then
+        If position >= 1 And position <= currentCount Then
+            If slide.Shapes(position).Id = sourceId Then
+                On Error GoTo 0
+                Err.Raise vbObjectError + 141, , "The source shape was not removed. " & errorText
+            End If
+        End If
+    End If
+Uncertain:
+    On Error GoTo -1
+    On Error GoTo 0
+    Err.Raise PPT_RECOVERY_REQUIRED, , "Removal of source shape " & sourceId & " could not be verified."
+End Sub
+
+Private Sub RequireNoPptActions(ByVal owner As Object)
+    Dim actionIndex As Long, action As Object
+    For actionIndex = 1 To 2
+        Set action = owner.ActionSettings(actionIndex)
+        If action.Action <> 0 Then Err.Raise vbObjectError + 142, , "Targets with hyperlinks or slide-show actions cannot be replaced safely."
+        If action.SoundEffect.Type <> 0 Then Err.Raise vbObjectError + 142, , "Targets with slide-show sounds cannot be replaced safely."
+    Next actionIndex
+End Sub
+
+Private Sub RequireReplaceablePptShape(ByVal slide As Object, ByVal shape As Object)
+    ValidateNativeActionOwner
+    If Not (slide.Parent Is m_ActionOwner) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: the original slide is unavailable."
+    Dim isChild As Long
+    isChild = msoFalse
+    On Error Resume Next
+    isChild = shape.Child
+    Err.Clear
+    On Error GoTo 0
+    If isChild = msoTrue Or shape.Type = msoGroup Or shape.Type = msoLinkedPicture Or _
+        shape.Type = msoLinkedOLEObject Or shape.Type = msoLinkedGraphic Then
+        Err.Raise vbObjectError + 142, , "Grouped or linked targets cannot be replaced safely."
+    End If
+    If Not (shape.Parent Is slide) Then Err.Raise vbObjectError + 142, , "The source slide changed."
+    If FindPptShapeIndex(slide, shape.Id) = 0 Then Err.Raise vbObjectError + 142, , "The source shape is unavailable."
+    RequireNoPptActions shape
+    If ShapeHasTextFrame(shape) Then RequireNoPptActions shape.TextFrame.TextRange
+    RequireNoPptAnimation slide.TimeLine.MainSequence, shape.Id
+    Dim sequenceIndex As Long
+    For sequenceIndex = 1 To slide.TimeLine.InteractiveSequences.Count
+        RequireNoPptAnimation slide.TimeLine.InteractiveSequences(sequenceIndex), shape.Id
+    Next sequenceIndex
+End Sub
+
+Private Sub RequireNoPptAnimation(ByVal sequence As Object, ByVal shapeId As Long)
+    Dim effectIndex As Long, effect As Object, effectShape As Object, triggerShape As Object
+    For effectIndex = 1 To sequence.Count
+        Set effect = sequence(effectIndex)
+        Set effectShape = Nothing
+        Set triggerShape = Nothing
+        On Error Resume Next
+        Set effectShape = effect.Shape
+        Set triggerShape = effect.Timing.TriggerShape
+        Err.Clear
+        On Error GoTo 0
+        If Not effectShape Is Nothing Then
+            If effectShape.Id = shapeId Then Err.Raise vbObjectError + 142, , "Animated targets cannot be replaced safely."
+        End If
+        If Not triggerShape Is Nothing Then
+            If triggerShape.Id = shapeId Then Err.Raise vbObjectError + 142, , "Animated targets cannot be replaced safely."
+        End If
+    Next effectIndex
+End Sub
+
+Private Function PptSourceMetadata(ByVal shape As Object) As String
+    Dim mathml As String, latex As String, fontPt As Single, depthPt As Single, mode As String
+    Dim hasMetadata As Boolean
+    hasMetadata = TryReadEqnTidePictureMetadata(shape, mathml, latex, fontPt, depthPt, mode)
+    PptSourceMetadata = CStr(hasMetadata) & "|" & Len(mathml) & ":" & mathml & "|" & Len(latex) & ":" & latex & _
+        "|" & mode & "|" & FormatSingleInvariant(fontPt) & "|" & FormatSingleInvariant(depthPt)
+End Function
+
+Private Function CapturePptSource(ByVal shape As Object) As Object
+    ValidateNativeActionOwner
+    Dim source As Object
+    Set source = CreateObject("Scripting.Dictionary")
+    Set source("Shape") = shape
+    Set source("Slide") = shape.Parent
+    source("Id") = shape.Id
+    source("Type") = shape.Type
+    source("AlternativeText") = shape.AlternativeText
+    source("Metadata") = PptSourceMetadata(shape)
+    source("Text") = ""
+    If ShapeHasTextFrame(shape) Then source("Text") = shape.TextFrame.TextRange.Text
+    Set CapturePptSource = source
+End Function
+
+Private Sub ValidatePptSource(ByVal source As Object, ByVal slide As Object)
+    On Error GoTo Changed
+    ValidateNativeActionOwner
+    Dim shape As Object
+    Set shape = source("Shape")
+    If Not (shape.Parent Is source("Slide")) Then GoTo Changed
+    If Not (slide Is source("Slide")) Then GoTo Changed
+    If Not (slide.Parent Is m_ActionOwner) Then GoTo Changed
+    If shape.Id <> source("Id") Or shape.Type <> source("Type") Then GoTo Changed
+    If FindPptShapeIndex(slide, source("Id")) = 0 Then GoTo Changed
+    If shape.AlternativeText <> source("AlternativeText") Then GoTo Changed
+    If PptSourceMetadata(shape) <> source("Metadata") Then GoTo Changed
+    If ShapeHasTextFrame(shape) Then
+        If shape.TextFrame.TextRange.Text <> source("Text") Then GoTo Changed
+    End If
+    Exit Sub
+Changed:
+    Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: the original PowerPoint shape or text changed. Start a new action."
+End Sub
+
+Private Function CapturePptFormat(ByVal owner As Object, ByVal names As Variant) As Object
+    Dim values As Object, name As Variant, value As Variant
+    Set values = CreateObject("Scripting.Dictionary")
+    For Each name In names
+        value = Empty
+        On Error Resume Next
+        value = CallByName(owner, CStr(name), VbGet)
+        If Err.Number = 0 And Not IsEmpty(value) And Not IsNull(value) Then values(CStr(name)) = value
+        Err.Clear
+        On Error GoTo 0
+    Next name
+    Set CapturePptFormat = values
+End Function
+
+Private Sub RestorePptFormat(ByVal owner As Object, ByVal values As Object)
+    Dim name As Variant, current As Variant, ignored As Variant, keyName As String
+    For Each name In values.Keys
+        If Not IsObject(values(name)) Then
+            keyName = CStr(name)
+            If Left$(keyName, 4) = "Name" And VarType(values(name)) = vbString Then
+                If Len(values(name)) = 0 Then GoTo NextRestoreKey
+            End If
+            current = CallByName(owner, keyName, VbGet)
+            If current <> values(name) Then ignored = CallByName(owner, keyName, VbLet, values(name))
+        End If
+NextRestoreKey:
+    Next name
+End Sub
+
+Private Function PptFormatMatches(ByVal owner As Object, ByVal values As Object) As Boolean
+    On Error GoTo Unavailable
+    Dim name As Variant, current As Variant, keyName As String
+    For Each name In values.Keys
+        If Not IsObject(values(name)) Then
+            keyName = CStr(name)
+            If Left$(keyName, 4) = "Name" And VarType(values(name)) = vbString Then
+                If Len(values(name)) = 0 Then GoTo NextMatchKey
+            End If
+            current = CallByName(owner, keyName, VbGet)
+            If VarType(values(name)) = vbSingle Or VarType(values(name)) = vbDouble Then
+                If Abs(CDbl(current) - CDbl(values(name))) > 0.002 Then Exit Function
+            ElseIf current <> values(name) Then
+                Exit Function
+            End If
+        End If
+NextMatchKey:
+    Next name
+    PptFormatMatches = True
+Unavailable:
+End Function
+
+Private Function CapturePptFont(ByVal font As Object, ByVal advanced As Object) As Object
+    Dim values As Object, color As Object
+    Set values = CapturePptFormat(font, Array("Name", "NameAscii", "NameComplexScript", "NameFarEast", "NameOther", _
+        "Size", "Bold", "Italic", "Underline", "Shadow", "Emboss", "BaselineOffset"))
+    If Not values.Exists("Name") Or Not values.Exists("Size") Or Not values.Exists("Bold") Or Not values.Exists("Italic") Then
+        Err.Raise vbObjectError + 143, , "The source font cannot be captured safely."
+    End If
+    If Len(values("Name")) = 0 Or values("Size") <= 0 Or values("Size") = 9999999 Then Err.Raise vbObjectError + 143, , "The source font is unresolved."
+    If values("Bold") <> 0 And values("Bold") <> -1 Then Err.Raise vbObjectError + 143, , "The source font is mixed."
+    If values("Italic") <> 0 And values("Italic") <> -1 Then Err.Raise vbObjectError + 143, , "The source font is mixed."
+    Set color = CapturePptFormat(font.Color, Array("Type", "RGB", "SchemeColor", "ObjectThemeColor", "Brightness", "TintAndShade"))
+    If Not color.Exists("Type") Then Err.Raise vbObjectError + 143, , "The source color cannot be captured safely."
+    If color("Type") <> 1 And color("Type") <> 2 Then Err.Raise vbObjectError + 143, , "This source color is not supported for recovery."
+    Set values("Color") = color
+    If advanced.Fill.Type <> 1 Or advanced.Fill.Transparency <> 0 Or advanced.Line.Visible <> 0 Or _
+        advanced.Glow.Radius <> 0 Or advanced.Reflection.Type <> 0 Or advanced.Shadow.Visible <> 0 Or _
+        advanced.SoftEdgeFormat <> 0 Or advanced.UnderlineStyle <> 0 Then
+        Err.Raise vbObjectError + 143, , "Text effects or underline styles cannot be recovered safely; use plain text for this conversion."
+    End If
+    Set values("Advanced") = CapturePptFormat(advanced, Array("Allcaps", "Smallcaps", "Caps", "DoubleStrikeThrough", _
+        "Strike", "StrikeThrough", "Equalize", "Kerning", "Spacing", "Subscript", "Superscript"))
+    Set CapturePptFont = values
+End Function
+
+Private Sub RestorePptFont(ByVal font As Object, ByVal values As Object, ByVal advanced As Object)
+    RestorePptFormat font, values
+    RestorePptFormat advanced, values("Advanced")
+    Dim color As Object, ignored As Variant, name As Variant
+    Set color = values("Color")
+    If color("Type") = 1 Then
+        If color.Exists("RGB") Then
+            If font.Color.RGB <> color("RGB") Then font.Color.RGB = color("RGB")
+        End If
+    Else
+        If color.Exists("ObjectThemeColor") Then
+            If color("ObjectThemeColor") > 0 Then
+                If font.Color.ObjectThemeColor <> color("ObjectThemeColor") Then font.Color.ObjectThemeColor = color("ObjectThemeColor")
+            ElseIf color.Exists("SchemeColor") Then
+                If color("SchemeColor") > 0 Then
+                    If font.Color.SchemeColor <> color("SchemeColor") Then font.Color.SchemeColor = color("SchemeColor")
+                End If
+            End If
+        ElseIf color.Exists("SchemeColor") Then
+            If color("SchemeColor") > 0 Then
+                If font.Color.SchemeColor <> color("SchemeColor") Then font.Color.SchemeColor = color("SchemeColor")
+            End If
+        End If
+        For Each name In Array("Brightness", "TintAndShade")
+            If color.Exists(name) Then
+                If Abs(CDbl(CallByName(font.Color, CStr(name), VbGet)) - CDbl(color(name))) > 0.002 Then
+                    ignored = CallByName(font.Color, CStr(name), VbLet, color(name))
+                End If
+            End If
+        Next name
+    End If
+End Sub
+
+Private Function PptColorMatches(ByVal actualColor As Object, ByVal expectedColor As Object) As Boolean
+    On Error GoTo Unavailable
+    If actualColor.Type <> expectedColor("Type") Then Exit Function
+    If expectedColor("Type") = 1 Then
+        If expectedColor.Exists("RGB") Then
+            If actualColor.RGB <> expectedColor("RGB") Then Exit Function
+        End If
+    Else
+        If expectedColor.Exists("ObjectThemeColor") And expectedColor("ObjectThemeColor") > 0 Then
+            If actualColor.ObjectThemeColor <> expectedColor("ObjectThemeColor") Then Exit Function
+        ElseIf expectedColor.Exists("SchemeColor") And expectedColor("SchemeColor") > 0 Then
+            If actualColor.SchemeColor <> expectedColor("SchemeColor") Then Exit Function
+        End If
+        Dim name As Variant
+        For Each name In Array("Brightness", "TintAndShade")
+            If expectedColor.Exists(name) Then
+                If Abs(CDbl(CallByName(actualColor, CStr(name), VbGet)) - CDbl(expectedColor(name))) > 0.002 Then Exit Function
+            End If
+        Next name
+    End If
+    PptColorMatches = True
+Unavailable:
+End Function
+
+Private Function CapturePptParagraph(ByVal character As Object, ByVal offset As Long) As Object
+    Dim paragraph As Object, format As Object
+    Set paragraph = CreateObject("Scripting.Dictionary")
+    paragraph("Offset") = offset
+    Set format = character.ParagraphFormat
+    Set paragraph("Format") = CapturePptFormat(format, Array("Alignment", "BaseLineAlignment", "FarEastLineBreakControl", _
+        "HangingPunctuation", "LineRuleAfter", "LineRuleBefore", "LineRuleWithin", "SpaceAfter", "SpaceBefore", "SpaceWithin", "TextDirection", "WordWrap"))
+    If format.Bullet.Type <> 0 Then Err.Raise vbObjectError + 143, , "Multiline bulleted text cannot be recovered safely."
+    Set paragraph("Bullet") = CapturePptFormat(format.Bullet, Array("Type"))
+    Set CapturePptParagraph = paragraph
+End Function
+
+Private Sub CapturePptText(ByVal shape As Object, ByVal source As Object, ByRef snapshot As PptTextSnapshot)
+    If shape.TextFrame2.ThreeD.Visible <> 0 Then Err.Raise vbObjectError + 143, , "3D text cannot be recovered safely."
+    Set snapshot.OwnerShape = shape
+    Set snapshot.FullRange = shape.TextFrame.TextRange
+    snapshot.SourceText = snapshot.FullRange.Text
+    snapshot.RawText = source.Text
+    snapshot.Start = source.Start - snapshot.FullRange.Start + 1
+    If snapshot.Start < 1 Or snapshot.Start + Len(snapshot.RawText) - 1 > Len(snapshot.SourceText) Then Err.Raise vbObjectError + 143, , "Invalid source text bounds."
+    If Mid$(snapshot.SourceText, snapshot.Start, Len(snapshot.RawText)) <> snapshot.RawText Then Err.Raise vbObjectError + 143, , "The source text is unavailable."
+    Set snapshot.Fonts = New Collection
+    Set snapshot.Paragraphs = New Collection
+    Dim index As Long, character As Object, beginsParagraph As Boolean
+    For index = 1 To Len(snapshot.RawText)
+        Set character = snapshot.FullRange.Characters(snapshot.Start + index - 1, 1)
+        RequireNoPptActions character
+        snapshot.Fonts.Add CapturePptFont(character.Font, shape.TextFrame2.TextRange.Characters(snapshot.Start + index - 1, 1).Font)
+        Set snapshot.Fonts(index)("Range") = CapturePptFormat(character, Array("LanguageID", "IndentLevel"))
+        If InStr(snapshot.RawText, vbCr) > 0 Or InStr(snapshot.RawText, vbLf) > 0 Then
+            beginsParagraph = (index = 1)
+            If index > 1 Then beginsParagraph = (InStr(vbCrLf, Mid$(snapshot.RawText, index - 1, 1)) > 0)
+            If beginsParagraph Then
+                snapshot.Paragraphs.Add CapturePptParagraph(character, index - 1)
+            End If
+        End If
+    Next index
+    If snapshot.Start + Len(snapshot.RawText) <= Len(snapshot.SourceText) And Len(snapshot.RawText) > 0 Then
+        If InStr(vbCrLf, Right$(snapshot.RawText, 1)) > 0 Then
+            Set character = snapshot.FullRange.Characters(snapshot.Start + Len(snapshot.RawText), 1)
+            snapshot.Paragraphs.Add CapturePptParagraph(character, Len(snapshot.RawText))
+        End If
+    End If
+End Sub
+
+Private Sub DeletePptText(ByRef snapshot As PptTextSnapshot)
+    Set snapshot.FullRange = snapshot.OwnerShape.TextFrame.TextRange
+    If snapshot.FullRange.Text <> snapshot.SourceText Then Err.Raise vbObjectError + 144, , "The source text changed before replacement."
+    ' Use Text = "" instead of Delete so PowerPoint Smart Cut does not collapse adjacent spaces.
+    snapshot.FullRange.Characters(snapshot.Start, Len(snapshot.RawText)).Text = ""
+    Set snapshot.FullRange = snapshot.OwnerShape.TextFrame.TextRange
+    Dim expected As String
+    expected = Left$(snapshot.SourceText, snapshot.Start - 1) & Mid$(snapshot.SourceText, snapshot.Start + Len(snapshot.RawText))
+    If snapshot.FullRange.Text <> expected Then Err.Raise vbObjectError + 144, , "The source text was not removed completely."
+End Sub
+
+Private Function RestorePptText(ByRef snapshot As PptTextSnapshot) As Boolean
+    On Error GoTo Unavailable
+    Set snapshot.FullRange = snapshot.OwnerShape.TextFrame.TextRange
+    Dim current As String, prefix As String, suffix As String, changedLength As Long
+    current = snapshot.FullRange.Text
+    prefix = Left$(snapshot.SourceText, snapshot.Start - 1)
+    suffix = Mid$(snapshot.SourceText, snapshot.Start + Len(snapshot.RawText))
+    If current <> snapshot.SourceText Then
+        If Left$(current, Len(prefix)) <> prefix Or Right$(current, Len(suffix)) <> suffix Then Exit Function
+        changedLength = Len(current) - Len(prefix) - Len(suffix)
+        If changedLength < 0 Then Exit Function
+        If changedLength > 0 Then
+            snapshot.FullRange.Characters(snapshot.Start, changedLength).Text = snapshot.RawText
+        ElseIf snapshot.Start > Len(current) Then
+            snapshot.FullRange.InsertAfter snapshot.RawText
+        Else
+            snapshot.FullRange.Characters(snapshot.Start, 1).InsertBefore snapshot.RawText
+        End If
+    End If
+    Set snapshot.FullRange = snapshot.OwnerShape.TextFrame.TextRange
+    Dim index As Long, paragraph As Object, character As Object
+    For index = 1 To snapshot.Fonts.Count
+        Set character = snapshot.FullRange.Characters(snapshot.Start + index - 1, 1)
+        RestorePptFont character.Font, snapshot.Fonts(index), snapshot.OwnerShape.TextFrame2.TextRange.Characters(snapshot.Start + index - 1, 1).Font
+        RestorePptFormat character, snapshot.Fonts(index)("Range")
+    Next index
+    For Each paragraph In snapshot.Paragraphs
+        Set character = snapshot.FullRange.Characters(snapshot.Start + paragraph("Offset"), 1)
+        RestorePptFormat character.ParagraphFormat, paragraph("Format")
+        RestorePptFormat character.ParagraphFormat.Bullet, paragraph("Bullet")
+    Next paragraph
+    If snapshot.FullRange.Text <> snapshot.SourceText Then Exit Function
+    For index = 1 To snapshot.Fonts.Count
+        Set character = snapshot.FullRange.Characters(snapshot.Start + index - 1, 1)
+        If Not PptFormatMatches(character, snapshot.Fonts(index)("Range")) Then Exit Function
+        If Not PptFormatMatches(character.Font, snapshot.Fonts(index)) Then Exit Function
+        If Not PptColorMatches(character.Font.Color, snapshot.Fonts(index)("Color")) Then Exit Function
+        If Not PptFormatMatches(snapshot.OwnerShape.TextFrame2.TextRange.Characters(snapshot.Start + index - 1, 1).Font, snapshot.Fonts(index)("Advanced")) Then Exit Function
+    Next index
+    For Each paragraph In snapshot.Paragraphs
+        Set character = snapshot.FullRange.Characters(snapshot.Start + paragraph("Offset"), 1)
+        If Not PptFormatMatches(character.ParagraphFormat, paragraph("Format")) Then Exit Function
+        If Not PptFormatMatches(character.ParagraphFormat.Bullet, paragraph("Bullet")) Then Exit Function
+    Next paragraph
+    RestorePptText = True
+Unavailable:
+End Function
+
+Private Sub ReleasePptText(ByRef snapshot As PptTextSnapshot)
+    Set snapshot.OwnerShape = Nothing
+    Set snapshot.FullRange = Nothing
+    Set snapshot.Fonts = Nothing
+    Set snapshot.Paragraphs = Nothing
+    snapshot.SourceText = ""
+    snapshot.RawText = ""
+End Sub
+
+Private Function RecoveryValueJson(ByVal value As Variant) As String
+    Dim result As String, key As Variant, index As Long
+    If IsObject(value) Then
+        If TypeName(value) = "Collection" Then
+            result = "["
+            For index = 1 To value.Count
+                If index > 1 Then result = result & ","
+                result = result & RecoveryValueJson(value(index))
+            Next index
+            RecoveryValueJson = result & "]"
+        Else
+            result = "{"
+            For Each key In value.Keys
+                If Len(result) > 1 Then result = result & ","
+                result = result & JsonEscape(CStr(key)) & ":" & RecoveryValueJson(value(key))
+            Next key
+            RecoveryValueJson = result & "}"
+        End If
+    ElseIf VarType(value) = vbString Then
+        RecoveryValueJson = JsonEscape(CStr(value))
+    ElseIf VarType(value) = vbBoolean Then
+        If value Then RecoveryValueJson = "true" Else RecoveryValueJson = "false"
+    ElseIf IsNumeric(value) Then
+        RecoveryValueJson = Replace$(CStr(value), ",", ".")
+    Else
+        RecoveryValueJson = "null"
+    End If
+End Function
+
+Private Function SavePptSourceRecovery(ByVal source As Object) As String
+    On Error GoTo Unavailable
+    Dim payload As String
+    payload = "{""shape_id"":" & CStr(source("Id")) & ",""source_text"":" & JsonEscape(CStr(source("Text"))) & _
+        ",""alternative_text"":" & JsonEscape(CStr(source("AlternativeText"))) & ",""metadata"":" & JsonEscape(CStr(source("Metadata"))) & "}"
+    SavePptSourceRecovery = SaveRecoveryPayload(payload, ".json")
+    Exit Function
+Unavailable:
+    SavePptSourceRecovery = " Keep this presentation open and save a separate copy for inspection."
+End Function
+
+Private Function SavePptRecovery(ByRef snapshot As PptTextSnapshot) As String
+    On Error GoTo Unavailable
+    Dim payload As String
+    payload = "{""source_text"":" & JsonEscape(snapshot.SourceText) & ",""raw_text"":" & JsonEscape(snapshot.RawText) & _
+        ",""start"":" & CStr(snapshot.Start) & ",""fonts"":" & RecoveryValueJson(snapshot.Fonts) & _
+        ",""paragraphs"":" & RecoveryValueJson(snapshot.Paragraphs) & "}"
+    SavePptRecovery = SaveRecoveryPayload(payload, ".json")
+    Exit Function
+Unavailable:
+    SavePptRecovery = SaveRecoveryPayload(snapshot.SourceText, ".txt")
+End Function
+
+Private Function SaveRecoveryPayload(ByRef payload As String, ByVal extension As String) As String
+    ' Deliberate recovery output belongs to the user; never include it in diagnostics.
+    On Error GoTo Unavailable
+    Dim files As Object, stream As Object, recoveryPath As String
+    Set files = CreateObject("Scripting.FileSystemObject")
+    recoveryPath = files.BuildPath(files.GetSpecialFolder(2), "EqnTide-recovery-" & files.GetTempName & extension)
+    Set stream = CreateObject("ADODB.Stream")
+    stream.Type = 2
+    stream.Charset = "utf-8"
+    stream.Open
+    stream.WriteText payload
+    stream.SaveToFile recoveryPath, 1
+    stream.Close
+    SaveRecoveryPayload = " Recovery source saved to: " & recoveryPath & ". Keep this file until recovery is verified, then delete it."
+    Exit Function
+Unavailable:
+    On Error GoTo -1
+    On Error Resume Next
+    If Not stream Is Nothing Then
+        If stream.State <> 0 Then stream.Close
+    End If
+    On Error GoTo 0
+    SaveRecoveryPayload = " Recovery export failed. Keep this document open and save a separate copy for inspection."
+End Function
 
 Private Sub TagShapeMetadata( _
     ByVal shp As Object, _
@@ -1387,38 +2149,6 @@ Private Function ResolvePptMatchRange(ByVal fullTr As Object, ByVal expected As 
     Next pos
 End Function
 
-Private Function FindDelimitedLatexAtCaret(ByVal fullTr As Object, ByVal caretPos As Long, Optional ByRef outErrKind As Long = 0) As Object
-    outErrKind = BRIDGE_ERR_NONE
-    Dim fullText As String
-    fullText = fullTr.Text
-    If Len(fullText) = 0 Then Exit Function
-    If Not HasDelimitedLatexCue(fullText) Then Exit Function
-
-    Dim caretUtf16 As Long
-    caretUtf16 = caretPos - fullTr.Start
-    If caretUtf16 < 0 Then caretUtf16 = 0
-
-    Dim matches() As LatexMatchSpan
-    Dim matchCount As Long, enclosingIndex As Long, isBareLatex As Boolean, errMsg As String
-    If Not CallAnalyzeLatex(fullText, "caret", caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, outErrKind, errMsg, False) Then
-        Exit Function
-    End If
-    If enclosingIndex < 0 Or enclosingIndex >= matchCount Then Exit Function
-
-    Dim idx As Long, subTr As Object, minSearch As Long
-    minSearch = fullTr.Start
-    For idx = 0 To enclosingIndex
-        Set subTr = ResolvePptMatchRange(fullTr, matches(idx).RawText, fullTr.Start + matches(idx).Utf16Start, minSearch)
-        If Not subTr Is Nothing Then
-            minSearch = subTr.Start + subTr.Length
-            If idx = enclosingIndex Then
-                Set FindDelimitedLatexAtCaret = subTr
-                Exit Function
-            End If
-        End If
-    Next idx
-End Function
-
 ' Delimited LaTeX needs at least two "$", or "\[" or "\("; skip /analyze/latex otherwise.
 Private Function HasDelimitedLatexCue(ByRef text As String) As Boolean
     Dim pos As Long
@@ -1433,21 +2163,6 @@ Private Function HasDelimitedLatexCue(ByRef text As String) As Boolean
         HasDelimitedLatexCue = True
     ElseIf InStr(1, text, "\(", vbBinaryCompare) > 0 Then
         HasDelimitedLatexCue = True
-    End If
-End Function
-
-Private Function StripDelimiters(ByVal s As String) As String
-    s = Trim$(s)
-    If Left$(s, 2) = "$$" And Right$(s, 2) = "$$" And Len(s) >= 4 Then
-        StripDelimiters = Mid$(s, 3, Len(s) - 4)
-    ElseIf Left$(s, 2) = "\[" And Right$(s, 2) = "\]" And Len(s) >= 4 Then
-        StripDelimiters = Mid$(s, 3, Len(s) - 4)
-    ElseIf Left$(s, 2) = "\(" And Right$(s, 2) = "\)" And Len(s) >= 4 Then
-        StripDelimiters = Mid$(s, 3, Len(s) - 4)
-    ElseIf Left$(s, 1) = "$" And Right$(s, 1) = "$" And Len(s) >= 2 Then
-        StripDelimiters = Mid$(s, 2, Len(s) - 2)
-    Else
-        StripDelimiters = s
     End If
 End Function
 
@@ -1486,35 +2201,26 @@ Private Sub SetBridgeTokenHeader(ByVal http As Object)
     End If
 End Sub
 
-Private Function QueryBridgeTargetMode() As String
-    QueryBridgeTargetMode = "mathtype"
-End Function
-
-Private Function WaitForBridgeTargetMode(ByVal maxAttempts As Long) As String
-    WaitForBridgeTargetMode = "mathtype"
-    Dim attempt As Long, http As Object, resp As String, modeVal As String
+Private Function WaitForBridgeReady(ByVal maxAttempts As Long) As Boolean
+    Dim attempt As Long, http As Object, ready As Boolean
     For attempt = 1 To maxAttempts
+        ready = False
         On Error Resume Next
         Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
         http.setTimeouts 1000, 1000, 2000, 3000
         http.Open "GET", BRIDGE_ROOT & "/target", False
         SetBridgeTokenHeader http
         http.send
-        resp = ""
-        If Err.Number = 0 And http.Status = 200 Then
-            resp = http.responseText
-        End If
+        If Err.Number = 0 Then ready = (http.Status = 200)
+        If Not ready Then m_CachedBridgeToken = ""
         Err.Clear
         On Error GoTo 0
-        If Len(resp) > 0 Then
-            modeVal = LCase$(ExtractJsonField(resp, "target_mode"))
-            If Len(modeVal) = 0 Then modeVal = LCase$(ExtractJsonField(resp, "target"))
-            If modeVal = "mathtype" Or modeVal = "omml" Then
-                WaitForBridgeTargetMode = "mathtype"
-            End If
+        If ready Then
+            WaitForBridgeReady = True
             Exit Function
         End If
         DoEvents
+        ValidateNativeActionOwner
         SleepMs 150
     Next attempt
 End Function
@@ -1586,8 +2292,10 @@ Private Function SendBridgePostJson( _
 
     Dim targetUrl As String
     targetUrl = BRIDGE_ROOT & endpointPath
-    Dim attempt As Long
-    For attempt = 1 To 2
+    Dim attempt As Long, launchedBridge As Boolean, hadConnectErr As Boolean
+    launchedBridge = False
+    For attempt = 1 To 3
+        hadConnectErr = False
         On Error GoTo HttpError
         If m_SnippetHttp Is Nothing Then
             Set m_SnippetHttp = CreateObject("MSXML2.ServerXMLHTTP.6.0")
@@ -1601,7 +2309,12 @@ Private Function SendBridgePostJson( _
         If m_SnippetHttp.Status = 200 Then
             respText = m_SnippetHttp.responseText
             SendBridgePostJson = True
+        ElseIf (m_SnippetHttp.Status = 401 Or m_SnippetHttp.Status = 403) And attempt < 3 Then
+            m_CachedBridgeToken = ""
+            Set m_SnippetHttp = Nothing
+            GoTo RetryNext
         Else
+            If m_SnippetHttp.Status = 401 Or m_SnippetHttp.Status = 403 Then m_CachedBridgeToken = ""
             errKind = BRIDGE_ERR_HTTP
             errMsg = "Bridge Server returned HTTP " & m_SnippetHttp.Status & ": " & m_SnippetHttp.responseText
             If showHttpErrors Then
@@ -1611,9 +2324,23 @@ Private Function SendBridgePostJson( _
         Exit Function
 
 HttpError:
+        m_CachedBridgeToken = ""
         Set m_SnippetHttp = Nothing
+        hadConnectErr = True
         Resume RetryNext
 RetryNext:
+        If hadConnectErr Then
+            If Not launchedBridge Then
+                launchedBridge = True
+                On Error Resume Next
+                CreateObject("WScript.Shell").Run "eqntide://open", 0, False
+                Err.Clear
+                On Error GoTo 0
+                If Not WaitForBridgeReady(25) Then Exit For
+            Else
+                Exit For
+            End If
+        End If
     Next attempt
 
     errKind = BRIDGE_ERR_CONNECT
@@ -1675,6 +2402,35 @@ Private Function BuildBatchItemJson( _
     BuildBatchItemJson = itemHead & JsonEscape(dataStr) & itemTail
 End Function
 
+Private Function OrderBatchResults(ByRef sent() As String, ByVal count As Long, ByRef results() As BatchSnippetResultItem, ByVal resultCount As Long) As Boolean
+    If resultCount <> count Then Exit Function
+    Dim expected As Object, seen As Object, identifier As String
+    Set expected = CreateObject("Scripting.Dictionary")
+    Set seen = CreateObject("Scripting.Dictionary")
+    Dim index As Long, found As Long, swap As BatchSnippetResultItem
+    For index = 0 To count - 1
+        identifier = ExtractJsonField(sent(index), "id")
+        If Len(identifier) = 0 Or expected.Exists(identifier) Then Exit Function
+        expected.Add identifier, True
+    Next index
+    For index = 0 To resultCount - 1
+        identifier = results(index).ItemId
+        If Not expected.Exists(identifier) Or seen.Exists(identifier) Then Exit Function
+        seen.Add identifier, True
+    Next index
+    For index = 0 To count - 1
+        identifier = ExtractJsonField(sent(index), "id")
+        For found = index To count - 1
+            If results(found).ItemId = identifier Then Exit For
+        Next found
+        If found >= count Then Exit Function
+        swap = results(index)
+        results(index) = results(found)
+        results(found) = swap
+    Next index
+    OrderBatchResults = True
+End Function
+
 Private Function CallBridgeSnippets( _
     ByVal actionId As String, _
     ByVal operation As String, _
@@ -1711,8 +2467,23 @@ Private Function CallBridgeSnippets( _
         errMsg = "Invalid JSON response from /convert/snippets"
         Exit Function
     End If
+    If Not OrderBatchResults(sendItems, chunkCount, results, resultCount) Then
+        CleanupBatchResultFiles results, 0, resultCount
+        errKind = BRIDGE_ERR_HTTP
+        errMsg = "Missing, duplicate or unexpected batch result IDs."
+        Exit Function
+    End If
     CallBridgeSnippets = True
 End Function
+
+Private Sub CleanupBatchResultFiles(ByRef results() As BatchSnippetResultItem, ByVal startIndex As Long, ByVal resultCount As Long)
+    Dim idx As Long
+    For idx = startIndex To resultCount - 1
+        DeleteTempFileQuietly results(idx).EmfPath
+        DeleteTempFileQuietly results(idx).PngPath
+        DeleteTempFileQuietly results(idx).PptxPath
+    Next idx
+End Sub
 
 Private Function CallBridgeSnippet( _
     ByRef dataStr As String, _
@@ -1793,31 +2564,6 @@ Private Function JsonEscape(ByRef s As String) As String
     JsonEscape = """" & out & """"
 End Function
 
-' Fast escape for WordOpenXML-style payloads, which never contain control characters
-' other than CR, LF and TAB.
-Private Function JsonEscapeXml(ByRef s As String) As String
-    If Len(s) = 0 Then
-        JsonEscapeXml = """"""
-        Exit Function
-    End If
-    Dim out As String
-    out = s
-    If InStr(1, out, "\", vbBinaryCompare) > 0 Then out = Replace$(out, "\", "\\", 1, -1, vbBinaryCompare)
-    If InStr(1, out, """", vbBinaryCompare) > 0 Then out = Replace$(out, """", "\""", 1, -1, vbBinaryCompare)
-    If InStr(1, out, vbCr, vbBinaryCompare) > 0 Then out = Replace$(out, vbCr, "\r", 1, -1, vbBinaryCompare)
-    If InStr(1, out, vbLf, vbBinaryCompare) > 0 Then out = Replace$(out, vbLf, "\n", 1, -1, vbBinaryCompare)
-    If InStr(1, out, vbTab, vbBinaryCompare) > 0 Then out = Replace$(out, vbTab, "\t", 1, -1, vbBinaryCompare)
-    JsonEscapeXml = """" & out & """"
-End Function
-
-' Picks the XML fast path for flat_opc payloads and the general escaper otherwise.
-Private Function JsonEscapeForFormat(ByRef dataStr As String, ByRef fmt As String) As String
-    If fmt = "flat_opc" Then
-        JsonEscapeForFormat = JsonEscapeXml(dataStr)
-    Else
-        JsonEscapeForFormat = JsonEscape(dataStr)
-    End If
-End Function
 Private Sub JsonSkipWs(ByRef json As String, ByRef pos As Long)
     Dim nLen As Long, ch As String
     nLen = Len(json)
