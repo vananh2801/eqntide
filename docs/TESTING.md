@@ -184,6 +184,144 @@ Shared configuration checks use `cargo test -p eqntide config::` plus the diagno
 
 ## Add-in source modules
 
+### Mutation safety coverage
+
+The `harden-office-addin-mutations` change defines ST (story), BL (baseline),
+RB (recovery), SE (session), SV (source validation), CO (compatibility) and FU
+(follow-up probe) case IDs. Run `npm test --prefix tests/wps` for the collected
+suites, or run `node tests/wps/test_story_safety.js`,
+`node tests/wps/test_mutation_recovery.js` and
+`node tests/wps/test_session_lifecycle.js` separately.
+
+The story fixture keeps body, headers, footnotes and text frames in independent
+buffers, including multiple instances of the same story type. Failure injection
+supports errors before or after mutation and successful no-op calls. The fake
+clock and controlled XHR support reordered replies, late abort callbacks and
+five-minute timeout cases without wall-clock waits.
+
+These harness tests establish fixture behavior. Production ST/BL/RB/SE/SV
+regressions are added with their implementation milestones. Package tests verify
+shipped VBA and Ribbon contents; they do not execute Word or PowerPoint macros.
+Native acceptance requires Word and PowerPoint on Windows and WPS Writer and
+Slides on Windows/Linux, using copies of the source fixtures. Record the app
+build, OS, case ID, operation, result and evidence for each native run. Missing
+hosts stay **untested**, never passed or hidden behind expected failures. FU01
+and FU02 record metadata and byte-budget probes for separate follow-up changes.
+
+Story regressions ST01-ST05 now exercise the shipped Writer implementation for
+header/body offset collisions, distinct headers sharing a story type, footer,
+footnote/endnote and text-frame targets, complete EMBED fields, source-story
+continuation and reverse-order batch insertion. Non-main stories require usable
+`Duplicate`, `SetRange`, `WholeStory` and `InStory` APIs. If the host cannot retain
+that story instance, conversion must stop before deletion rather than rebuilding
+a body range. A missing `StoryType` also requires a verified story handle; it
+does not imply the main story. Legacy single-story test fixtures explicitly
+declare their main-story identity. `helpers/plain_text_document.js` supplies
+snapshot serialization only for their uniform plain-text runs, while rich
+formatting and multiple stories use `helpers/writer_host.js`.
+Native coverage for those APIs remains unverified until the
+corresponding host/build is exercised; their presence in mocks is not proof of
+native support. Word already derives mutation subranges from target duplicates;
+its non-main-story acceptance still requires the native ST01-ST05 procedure.
+
+Baseline ownership tests run with `node tests/wps/test_baseline_ownership.js`.
+BL01/BL02 assert that navigation and document events preserve intentional
+positive/negative text positioning, ordinary subscript/superscript and dirty
+state. BL04 preserves formatting on the existing suffix and paragraph mark
+after import. BL06 permits batch caret normalization only at the verified
+replacement boundary in the same story. The continuation suite retains BL03
+and XML persistence coverage for BL05; native navigation/save/reopen checks at
+12pt, 24pt and 72pt remain required before claiming host baseline acceptance.
+
+Writer recovery tests exercise RB01-RB03 and RB06-RB08 using single imports, mixed fonts,
+equation carrier fonts and complete paragraph snapshots containing both native
+and MathType objects. The shipped transaction code restores only a verified
+replacement span in the original story. A restored failure remains failed in
+the summary, while other verified batch targets can continue. A failed recovery
+stops further mutations and records the failed bounds, reason and detached rich
+source in `g_writerRecoveryRequired` for 15 minutes. Only the latest recovery
+record is retained; its timer clears the serialized data. Live document wrappers
+are released on every exit, and no snapshot XML is logged by the transaction helper. Missing rich XML on a
+nonempty source declines replacement before deletion. Recheck the reported
+location before attempting further conversion.
+Native Word/WPS restoration and Undo/Redo acceptance remain separate from these
+mock results and must stay incomplete until exercised on the required hosts.
+
+Presentation recovery runs with `node tests/wps/test_slides_mutation.js` and the
+existing Slides suite. It covers staged pictures/textboxes, partial/no-op API
+results, metadata verification, rich-text recovery, PNG fallback, layer order,
+special-target preflight, cleanup failures and partial batch counts. Required
+metadata is verified before deleting the source. Optional selection/refresh
+errors do not undo a committed replacement. Word and PPT packages now contain
+corresponding story/text snapshots and staged replacements; Python checks their
+packaged source contracts but cannot compile or execute VBA in Office.
+
+The consolidated native acceptance checklist and recorded results across all
+six host environments are documented in
+[`OFFICE_ADDIN_NATIVE_TESTS.md`](OFFICE_ADDIN_NATIVE_TESTS.md).
+
+Session behavior runs with `node tests/wps/test_session_actions.js`. Both hosts
+create generations at the Ribbon click, retain their owner until terminal
+cleanup, cancel late abandoned opens and settle each wait request once. SE01-SE08
+cover supersession, duplicate/late callbacks, owner switching/closing, fresh
+wrappers, Save As, pending Toggle busy guards and terminal errors. Native re-entry
+and event availability remain untested; package checks verify the VBA guards.
+
+The WPS wait uses `SESSION_WAIT_TIMEOUT_SECONDS = 300`,
+`SESSION_WAIT_XHR_TIMEOUT_MS = 315000`, three consecutive transport retries and
+250/1000/2000ms backoff. Normal wait timeout does not consume retries. It queries
+`GET /session/:id`, requires `status: "ok"` with `state` equal to waiting, ready
+or cancelled, and resumes `/wait` for a live session. Snapshot readiness does
+not replace the result contract. HTTP errors, invalid JSON/status/identity and
+retry exhaustion terminate the action without applying its result. Native Save
+after five minutes remains part of the consolidated acceptance run.
+
 Each WPS host ships a self-contained `scripts/` tree and an explicit ordinary-script order in `index.html`. `main.js` only exposes the three Ribbon callbacks. `tests/wps/entry_scripts.js` derives loading from the shipped page; entry tests reject missing/reordered modules and load the independent Writer progress page. `node scripts/checks/check_addin_scripts.js` syntax-checks every shipped `.js`; `npm test --prefix tests/wps` runs that check and the host behavior/budget regressions. No bundler or host runtime dependency is required.
 
 The Word and PowerPoint Python builders share MS-CFB directory encoding and MS-OVBA project-view helpers under `addins/shared/`. Host-specific references, `ThisDocument`, stream order/tree, and public macro/module names stay in each builder and VBA source. Rebuild both artifacts with the documented Python commands after changing shared helpers; full Python discovery checks the rebuilt VBA/Ribbon/source contents and complete WPS resource trees.
+
+
+### Source validation and final integration
+
+Run `node tests/wps/test_source_validation.js` for SV01-SV06 and the additional
+CO02 text-effect preflight cases. Writer retains source-story ranges and source
+signatures from the original click. An anchored Insert uses that range even if
+the active selection moves. Changed source content, a deleted target or an
+unverifiable owner stops the pending action before destructive replacement.
+Initial Writer field-coordinate mapping runs only within the unchanged captured
+selection; application never searches for another matching formula.
+
+Slides retains the originating slide and shape plus the original container text
+and metadata. Shape IDs are scoped to their original slide and presentation.
+Navigating within one deck does not redirect insertion. A same-length text change,
+an ambiguously relocated/deleted source or changed metadata cannot authorize replacement of another
+identical formula. Preparation failures and conflicts remove staged shapes before
+returning; restoration runs only after an owned source mutation actually started.
+
+Both WPS hosts reject missing, duplicate, unexpected and non-string batch IDs.
+Native Word/PPT packages contain corresponding captured-source checks and strict
+ID ordering for `/convert/snippets`; the ordered `/convert/flat-opc-batch` response
+has no ID field and retains its existing count and source checks. Source conflicts
+stop the action and preserve earlier commits. Summaries count remaining targets
+as skipped/errors, and progress ownership ends on every terminal path.
+
+Presentation text replacement captures legacy fonts, supported Font2 scalar
+properties, language/indent values and supported paragraph formatting. Text with
+unsupported fills, outlines, glow, reflection, shadow, soft edges, underline styles,
+3D effects or multiline bullets is declined before deletion. Missing host APIs
+also decline safely. Native verification must establish the actual support on each
+application build; these guards do not claim arbitrary rich-text reconstruction.
+
+On uncertain native recovery, Word exports its original Flat OPC as UTF-8 XML;
+PPT exports available text/font/paragraph or source metadata as UTF-8 JSON. The
+error shows the recovery file path. These files are deliberate recovery output:
+keep them until recovery is verified, then delete them. Failed export explicitly
+asks for an inspection copy; it does not claim restoration. WPS Slides retains
+only the latest detached recovery record in `g_slideRecoveryRequired` for 15
+minutes. Inspect/export recovery records from the add-in debugging console if
+needed; they contain document data and are never included in automatic logs.
+
+Session/owner native cases, save/reopen, Undo/Redo, and clipboard/visibility
+evidence are recorded in [`OFFICE_ADDIN_NATIVE_TESTS.md`](OFFICE_ADDIN_NATIVE_TESTS.md).
+Follow-up probe commands, observed mock limitations, and separate acceptance
+criteria are recorded in [`OFFICE_ADDIN_FOLLOWUPS.md`](OFFICE_ADDIN_FOLLOWUPS.md).

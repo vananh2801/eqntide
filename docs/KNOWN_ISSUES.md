@@ -73,3 +73,25 @@ when toggling from MathType to LaTeX.
 
 - A CRLF produced by numeric XML entities (`&#13;&#10;`) is not normalized to
   LF by the XML parser, matching the W3C XML 1.0 rule for character references.
+
+
+## Office mutation recovery and native limits
+
+The Office and WPS add-in mutation hardening has been verified with automated
+mock/package suites and live native acceptance across all six target
+environments; see [OFFICE_ADDIN_NATIVE_TESTS.md](OFFICE_ADDIN_NATIVE_TESTS.md)
+for the recorded builds and evidence. Unsupported or unverifiable presentation
+groups, linked shapes, actions, animation, and advanced text effects are
+declined before destructive replacement. Multiline bulleted text and unsupported
+underline styles are also declined.
+
+If a host prevents verified restoration, conversion stops and identifies the
+uncertain target. WPS retains one detached recovery snapshot for 15 minutes;
+native Word/PowerPoint attempt a UTF-8 recovery export and show its path. Save
+a separate inspection copy and retain any recovery output until the source is
+recovered, as host restrictions can still prevent export or restoration on
+untested builds.
+
+Case-sensitive presentation metadata and exact UTF-8/single-item request budgets
+remain separate follow-ups. Reproduction probes and acceptance criteria are in
+[OFFICE_ADDIN_FOLLOWUPS.md](OFFICE_ADDIN_FOLLOWUPS.md).
