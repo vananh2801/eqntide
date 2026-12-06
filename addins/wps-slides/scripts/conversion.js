@@ -5,28 +5,42 @@ function newSummary() {
 }
 
 function reportSummary(summary) {
+  if (summary.recoveryRequired || summary.sourceConflict) summary.skipped = Math.max(summary.skipped, summary.found - summary.converted);
   g_lastToggleSummary = summary;
   wpsLog("Toggle LaTeX: found " + summary.found + ", converted " + summary.converted + ", skipped " + summary.skipped);
-  if (summary.found === 0) {
+  if (summary.found === 0 && summary.errors.length === 0) {
     alert("No EqnTide equations or LaTeX formulas found in the selection.");
-  } else if (summary.skipped > 0) {
+  } else if (summary.skipped > 0 || summary.errors.length > 0) {
     alert(
       "Toggle LaTeX summary: found " + summary.found + ", converted " + summary.converted + ", skipped " + summary.skipped + ".\n" +
-      "Formulas that could not be converted were left unchanged.\n" + summary.errors.slice(0, 3).join("\n")
+      ((summary.recoveryRequired || summary.sourceConflict) ? "Replacement stopped. Inspect the reported target before continuing.\n" : "Formulas that could not be converted were left unchanged.\n") + summary.errors.slice(0, 3).join("\n")
     );
   }
 }
 
 /** Create a `$latex$` textbox at the given coordinates. */
-function addLatexTextbox(slide, latex, left, top, width, fontPt) {
-  var box = slide.Shapes.AddTextbox(MSO_TEXT_ORIENTATION_HORIZONTAL, left, top, Math.max(width || 0, 120), Math.max(fontPt * 1.5, 24));
-  box.TextFrame.TextRange.Text = "$" + latex + "$";
-  try { box.TextFrame.TextRange.Font.Size = fontPt; } catch (_) {}
-  try { box.TextFrame.WordWrap = false; } catch (_) {}
+function addLatexTextbox(slide, latex, left, top, width, fontPt, height) {
+  var originalCount = Number(slide.Shapes.Count);
+  var boxWidth = Math.max((width || 0) + 24, 140);
+  var boxHeight = Math.max((height || 0) + 12, Math.max(fontPt * 1.5, 36));
+  var box = slide.Shapes.AddTextbox(MSO_TEXT_ORIENTATION_HORIZONTAL, left, top, boxWidth, boxHeight);
+  if (!box || Number(slide.Shapes.Count) !== originalCount + 1 || !shapeIsAt(slide, box, originalCount + 1)) {
+    throw new Error("The host did not create a new text box.");
+  }
+  if (!isFinite(box.Left) || !isFinite(box.Top) || Math.abs(box.Left - left) > 0.5 || Math.abs(box.Top - top) > 0.5) {
+    throw new Error("The replacement text box's position could not be verified.");
+  }
+  var normalized = "$" + String(latex).replace(/\r\n|\n/g, "\r") + "$";
+  box.TextFrame.TextRange.Text = normalized;
+  box.TextFrame.TextRange.Font.Size = fontPt;
+  var actual = String(box.TextFrame.TextRange.Text || "").replace(/\r\n|\n/g, "\r");
+  if (actual !== normalized) throw new Error("The replacement LaTeX text could not be verified.");
+  try { box.TextFrame.WordWrap = true; } catch (_) {}
+  try { box.TextFrame.AutoSize = 1; } catch (_) {}
   return box;
 }
 
-function applyEquationShapeToLatex(shape, meta, latex, summary, actionId, selectBox) {
+function applyEquationShapeToLatex(shape, meta, latex, summary, actionId, selectBox, snapshot, actionContext) {
   if (!latex) {
     summary.skipped++;
     summary.errors.push("No LaTeX source stored for an equation shape.");
@@ -34,8 +48,10 @@ function applyEquationShapeToLatex(shape, meta, latex, summary, actionId, select
   }
   try {
     var slide = shapeSlide(shape);
-    var box = addLatexTextbox(slide, latex, shape.Left, shape.Top, shape.Width, meta.fontPt);
-    shape.Delete();
+    var ctx = { slide: slide, replaceShape: shape, sourceSnapshot: snapshot, actionContext: actionContext };
+    var box = withSlideMutation(ctx, function () {
+      return addLatexTextbox(slide, latex, shape.Left, shape.Top, shape.Width, meta.fontPt, shape.Height);
+    });
     if (selectBox !== false) {
       try { box.Select(); } catch (_) {}
     }
@@ -51,10 +67,22 @@ function applyEquationShapeToLatex(shape, meta, latex, summary, actionId, select
     });
     summary.skipped++;
     summary.errors.push(errMsg);
+    if (error.eqntideRecoveryRequired) summary.recoveryRequired = true;
+    if (error.eqntideSourceConflict || /Source conflict/.test(error.message)) summary.sourceConflict = true;
   }
 }
 
 function applyConvertedLatexResult(item, res, summary, actionId) {
+  try { applyPreparedLatexResult(item, res, summary, actionId); }
+  catch (error) {
+    summary.skipped++;
+    summary.errors.push(error.message || String(error));
+    if (error.eqntideSourceConflict || /Source conflict/.test(error.message)) summary.sourceConflict = true;
+    if (error.eqntideRecoveryRequired) summary.recoveryRequired = true;
+  }
+}
+
+function applyPreparedLatexResult(item, res, summary, actionId) {
   if (!res || !res.ok || res.status !== 200) {
     summary.skipped++;
     var status = res ? res.status : 0;
@@ -63,6 +91,7 @@ function applyConvertedLatexResult(item, res, summary, actionId) {
     return;
   }
   var source = item.source;
+  validateSlideSource(source.snapshot);
   var match = item.match;
   var fontPt = item.font_pt;
   var bounds = boundOf(charactersRange(source.full, match.start, match.end - match.start), source.shape);
@@ -71,15 +100,17 @@ function applyConvertedLatexResult(item, res, summary, actionId) {
     actionId: actionId,
     operation: "toggle_tex",
     suppressAlert: true,
+    selectPlaced: item.selectPlaced !== false,
     slide: source.slide,
+    sourceShape: source.shape,
+    sourceSnapshot: source.snapshot,
+    actionContext: source.actionContext,
     left: bounds.left,
     top: bounds.top,
     latex: match.latex,
     fontPt: fontPt,
-    removeSpan: function () {
-      replacer.removeSpan();
-      ctx.inlineRange = charactersRange(source.full, match.start, 0);
-    },
+    recoverySnapshot: replacer.recoverySnapshot,
+    removeSpan: replacer.removeSpan,
     restoreSpan: replacer.restoreSpan,
     afterInsert: function (placed) {
       if (!placed.inline) dropEmptyTextbox(source.shape, source.full);
@@ -100,9 +131,12 @@ function applyConvertedLatexResult(item, res, summary, actionId) {
   };
   if (HandleSessionResult(waitData, ctx)) {
     summary.converted++;
+    source.snapshot.text = shapeText(source.shape);
   } else {
     summary.skipped++;
-    summary.errors.push("Could not insert converted equation for: " + match.latex);
+    summary.errors.push(ctx.errorMessage || ("Could not insert converted equation for: " + match.latex));
+    if (ctx.recoveryRequired) summary.recoveryRequired = true;
+    if (ctx.sourceConflict) summary.sourceConflict = true;
   }
 }
 

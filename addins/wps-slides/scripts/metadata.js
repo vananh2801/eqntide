@@ -44,7 +44,7 @@ function readMeta(shape) {
   var alt = "";
   try { alt = String(shape.AlternativeText || ""); } catch (_) {}
   var markerAt = alt.indexOf(META_MARKER);
-  if (markerAt !== -1 && (!mathml || !mode)) {
+  if (markerAt !== -1 && (!mathml || !latex || !mode || !isFinite(fontPt) || !isFinite(depthPt))) {
     var parsed = parseJsonSafe(alt.slice(markerAt + META_MARKER.length));
     if (parsed) {
       mathml = mathml || parsed.mathml || "";
@@ -62,10 +62,6 @@ function readMeta(shape) {
     fontPt: isFinite(fontPt) ? fontPt : DEFAULT_SLIDE_FONT_PT,
     depthPt: isFinite(depthPt) ? depthPt : undefined
   };
-}
-
-function deleteShapeQuietly(shape) {
-  try { shape.Delete(); } catch (_) {}
 }
 
 /** Best-effort removal of consumed bridge temp files (.emf/.png/.pptx). */

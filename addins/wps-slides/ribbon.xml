@@ -4,7 +4,7 @@
       <tab id="TabEqnTide" label="EqnTide">
         <group id="GroupEquation" label="Equations">
           <button id="btnInsertEquation" label="Insert Equation" size="large" onAction="OnAction" getImage="GetImage" screentip="Insert Equation" supertip="Opens the fast popup EqnTide to insert a new equation as a MathType-compatible picture on the current slide."/>
-          <button id="btnEditEquation" label="Edit Equation" size="large" onAction="OnAction" getImage="GetImage" screentip="Edit Equation" supertip="Opens the selected EqnTide equation picture or delimited LaTeX text in the editor. Native OMML editing is unavailable."/>
+          <button id="btnEditEquation" label="Edit Equation" size="large" onAction="OnAction" getImage="GetImage" screentip="Edit Equation" supertip="Opens the selected EqnTide equation picture in the editor. Native OMML editing is unavailable."/>
           <button id="btnToggleLatex" label="Toggle LaTeX" size="large" onAction="OnAction" getImage="GetImage" screentip="Toggle LaTeX" supertip="Converts selected $...$ or \[...\] text into an equation, or selected equations into LaTeX text."/>
         </group>
         <group id="GroupConvert" label="Tools">

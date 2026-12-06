@@ -22,6 +22,8 @@ function equationTabSelectionKey(selection) {
 
 /** Activate once after selection settles, allowing WPP's queued picture tab update. */
 function onWindowSelectionChange(selection) {
+  if (g_slideMutating) return;
+  validateActionOwner();
   if (g_activatingEquationTab) return;
   if (g_equationTabTimer !== null) clearTimeout(g_equationTabTimer);
   g_equationTabTimer = null;
@@ -31,6 +33,7 @@ function onWindowSelectionChange(selection) {
     if (!key || key === g_lastEquationTabSelection) return;
     g_equationTabTimer = setTimeout(function () {
       g_equationTabTimer = null;
+      if (g_slideMutating) return;
       try {
         if (equationTabSelectionKey(getSelection()) !== key) return;
         var app = getApp();
@@ -53,6 +56,10 @@ function initAppEventListeners() {
     var eventApi = wps.ApiEvent || (app && app.ApiEvent);
     if (eventApi && typeof eventApi.AddApiEventListener === "function") {
       eventApi.AddApiEventListener("WindowSelectionChange", onWindowSelectionChange);
+      try { eventApi.AddApiEventListener("WindowActivate", validateActionOwner); } catch (_) {}
+      try { eventApi.AddApiEventListener("WindowDeactivate", onWindowDeactivateOwnerCheck); } catch (_) {}
+      try { eventApi.AddApiEventListener("PresentationOpen", validateActionOwner); } catch (_) {}
+      try { eventApi.AddApiEventListener("PresentationClose", onActionOwnerClose); } catch (_) {}
       g_eventListenerRegistered = true;
     }
   } catch (_) {}
@@ -87,18 +94,36 @@ function hostGetImage(control) {
  */
 function hostOnAction(control) {
   var controlId = control && control.Id;
-  var insertContext = controlId === "btnInsertEquation" ? captureInsertContext() : null;
-  var editSelection = controlId === "btnEditEquation" ? captureEditSelection() : null;
+  var operation = controlId === "btnInsertEquation" ? "insert" : controlId === "btnEditEquation" ? "edit" : controlId === "btnToggleLatex" ? "toggle_tex" : null;
+  var action = operation ? beginOfficeAction(operation) : null;
+  if (operation && !action) return;
+  var editSelection = null;
+  try {
+    if (controlId === "btnInsertEquation") {
+      var insertContext = captureInsertContext();
+      Object.keys(insertContext).forEach(function (name) { action[name] = insertContext[name]; });
+    } else if (controlId === "btnEditEquation" || controlId === "btnToggleLatex") {
+      editSelection = captureEditSelection();
+      action.slide = currentSlide() || (editSelection.text && editSelection.text.slide) ||
+        (editSelection.shapes && editSelection.shapes.length > 0 && shapeSlide(editSelection.shapes[0])) || null;
+      editSelection.actionContext = action;
+      action.clickSelection = editSelection;
+    }
+  } catch (error) {
+    failOfficeAction(action, error && error.message ? error.message : String(error));
+    return;
+  }
   setTimeout(function () {
+    if (action && !actionIsCurrent(action)) return;
     switch (controlId) {
       case "btnInsertEquation":
-        InsertEquation(insertContext);
+        InsertEquation(action);
         break;
       case "btnEditEquation":
         EditEquation(editSelection);
         break;
       case "btnToggleLatex":
-        ToggleLatex();
+        ToggleLatex(action);
         break;
       case "btnBatchConverter":
         OpenBatchConverter();

@@ -1,74 +1,111 @@
 // wps-slides: toggle responsibilities.
 
-function ToggleLatex() {
+function ToggleLatex(captured) {
   wpsLog("ToggleLatex clicked");
   var actionId = newActionId();
+  var action = captured || null;
   try {
-    var selection = getSelection();
-    var type = selectionType(selection);
-    var shapes = selectedShapes(selection);
+    action = beginOfficeAction("toggle_tex", captured);
+    if (!action) return;
+    actionId = action.actionId;
+    var click = action.clickSelection || captureEditSelection();
+    var activeSlide = currentSlide() || (click.text && click.text.slide) || (click.shapes && click.shapes.length > 0 && shapeSlide(click.shapes[0]));
+    if (!activeSlide) {
+      finishOfficeAction(action, "failed", false);
+      alert("Open a presentation slide before toggling equations.");
+      return;
+    }
+    var type = click.type;
+    var shapes = click.shapes;
     var summary = newSummary();
     var equationShapes = [];
     var pendingTextScans = [];
     var skippedOmml = 0;
 
     if (type === PP_SELECTION_TEXT) {
-      var text = textContext(selection);
-      var textShapeMeta = (text && text.shape) ? readMeta(text.shape) : null;
-      if (textShapeMeta) {
-        if (textShapeMeta.mode === "omml") {
-          skippedOmml++;
-        } else {
-          equationShapes.push({ shape: text.shape, meta: textShapeMeta });
-        }
-      } else if (text) {
-        var fullText = "";
-        try { fullText = String(text.full.Text || ""); } catch (_) {}
-        if (text.length > 0) {
-          var selectedSlice = fullText.slice(text.start, text.start + text.length);
-          if (hasDelimitedLatexCue(selectedSlice)) {
+      var text = click.text;
+      if (text && text.snapshot && text.snapshot.captureError) {
+        summary.found++;
+        summary.skipped++;
+        summary.errors.push(text.snapshot.captureError);
+      } else {
+        var textShapeMeta = (text && text.snapshot) ? text.snapshot.meta : null;
+        if (textShapeMeta) {
+          if (textShapeMeta.mode === "omml") {
+            skippedOmml++;
+          } else {
+            equationShapes.push({ shape: text.shape, meta: textShapeMeta, snapshot: text.snapshot });
+          }
+        } else if (text) {
+          var fullText = "";
+          try { fullText = String(text.full.Text || ""); } catch (_) {}
+          if (text.length > 0) {
+            var selectedSlice = fullText.slice(text.start, text.start + text.length);
+            var trimmedSlice = selectedSlice.trim();
+            if (hasDelimitedLatexCue(selectedSlice)) {
+              pendingTextScans.push({
+                source: text,
+                scanText: selectedSlice,
+                mode: "delimited",
+                offset: text.start,
+                allowBareFallback: trimmedSlice.length > 0 && trimmedSlice.length <= MAX_LATEX_SPAN
+              });
+            } else if (trimmedSlice.length > 0 && trimmedSlice.length <= MAX_LATEX_SPAN) {
+              pendingTextScans.push({
+                source: text,
+                scanText: selectedSlice,
+                mode: "bare_check",
+                offset: text.start
+              });
+            }
+          } else if (hasDelimitedLatexCue(fullText)) {
             pendingTextScans.push({
               source: text,
-              scanText: selectedSlice,
-              mode: "delimited",
-              offset: text.start
+              scanText: fullText,
+              mode: "caret",
+              caret_utf16: text.start,
+              offset: 0
             });
           }
-        } else if (hasDelimitedLatexCue(fullText)) {
-          pendingTextScans.push({
-            source: text,
-            scanText: fullText,
-            mode: "caret",
-            caret_utf16: text.start,
-            offset: 0
-          });
         }
       }
     } else {
       for (var i = 0; i < shapes.length; i++) {
-        var shapeMeta = readMeta(shapes[i]);
+        var snapshot = click.snapshots[i];
+        if (snapshot && snapshot.captureError) {
+          summary.found++;
+          summary.skipped++;
+          summary.errors.push(snapshot.captureError);
+          continue;
+        }
+        var shapeMeta = snapshot ? snapshot.meta : null;
         if (shapeMeta) {
           if (shapeMeta.mode === "omml") {
             skippedOmml++;
           } else {
-            equationShapes.push({ shape: shapes[i], meta: shapeMeta });
+            equationShapes.push({ shape: shapes[i], meta: shapeMeta, snapshot: snapshot });
           }
           continue;
         }
         var frameText = shapeText(shapes[i]);
-        if (!frameText || !hasDelimitedLatexCue(frameText)) continue;
-        var frame = shapes[i].TextFrame.TextRange;
-        pendingTextScans.push({
-          source: { selection: frame, full: frame, shape: shapes[i], start: 0, length: frameText.length, slide: shapeSlide(shapes[i]) },
-          scanText: frameText,
-          mode: "delimited",
-          offset: 0
-        });
+        if (frameText && hasDelimitedLatexCue(frameText)) {
+          var frame = shapes[i].TextFrame.TextRange;
+          pendingTextScans.push({
+            source: { selection: frame, full: frame, shape: shapes[i], start: 0, length: frameText.length, slide: shapeSlide(shapes[i]), snapshot: snapshot },
+            scanText: frameText,
+            mode: "delimited",
+            offset: 0
+          });
+        } else if (isGroupedOrLinkedShape(shapes[i])) {
+          summary.found++;
+          summary.skipped++;
+          summary.errors.push("Grouped or linked targets cannot be replaced safely.");
+        }
       }
     }
 
     if (equationShapes.length === 0 && pendingTextScans.length === 0) {
-      if (skippedOmml > 0) {
+      if (skippedOmml > 0 && summary.errors.length === 0) {
         g_lastToggleSummary = summary;
         alert("Native OMML equations are not supported in WPS Slides.");
       } else {
@@ -77,34 +114,56 @@ function ToggleLatex() {
       return;
     }
 
+    var finished = false;
     function finish() {
+      if (finished) return;
+      finished = true;
+      if (action.terminal && action.phase !== "completed") {
+        summary.sourceConflict = true;
+        summary.errors.push("Source conflict: the original presentation changed or the action was cancelled.");
+      }
+      if (g_currentBatchAction === action) {
+        g_currentBatchAction = null;
+        g_toggleBatchActive = false;
+      }
+      action.hold = false;
+      action.cancelBatch = null;
+      finishOfficeAction(action, "completed", false);
       reportSummary(summary);
     }
 
     function convertText(textSources) {
+      if ((summary.recoveryRequired || summary.sourceConflict)) { finish(); return; }
       if (textSources.length === 0) {
         finish();
         return;
       }
       var textItems = [];
+      textSources.forEach(function (entry) { entry.source.actionContext = action; });
       for (var sIdx = 0; sIdx < textSources.length; sIdx++) {
         var entry = textSources[sIdx];
-        var fontPt = getSlideFontSize(entry.source.selection);
+        var fallbackFontPt = getSlideFontSize(entry.source.selection, entry.source.shape);
         var ordered = entry.matches.slice().sort(function (left, right) { return right.start - left.start; });
         for (var mIdx = 0; mIdx < ordered.length; mIdx++) {
           var match = ordered[mIdx];
+          var matchFontPt = fallbackFontPt;
+          try {
+            var spanRange = charactersRange(entry.source.full, match.start, match.end - match.start);
+            matchFontPt = getSlideFontSize(spanRange, entry.source.shape);
+          } catch (_) {}
           textItems.push({
             id: String(textItems.length),
             data: match.raw,
             from: "latex",
             to: "picture",
-            font_pt: fontPt,
+            font_pt: matchFontPt,
             source: entry.source,
-            match: match
+            match: match,
+            selectPlaced: false
           });
         }
       }
-      summary.found += textItems.length;
+      if (textItems.length === 1 && equationShapes.length === 0) textItems[0].selectPlaced = true;
       convertSnippetsChunked(
         actionId,
         "toggle_tex",
@@ -121,32 +180,43 @@ function ToggleLatex() {
               summary.skipped++;
               summary.errors.push("Bridge error " + chunkError.status + ": " + chunkError.message);
             }
+            if (chunkError.strictError) {
+              summary.sourceConflict = true;
+              return false;
+            }
             return;
           }
           for (var cIdx2 = 0; cIdx2 < chunk.length; cIdx2++) {
             var chunkEntry = chunk[cIdx2];
             applyConvertedLatexResult(chunkEntry.item, resultsById[chunkEntry.payload.id], summary, actionId);
+            if ((summary.recoveryRequired || summary.sourceConflict)) return false;
           }
         },
-        finish
+        finish,
+        action
       );
     }
 
     function convertShapes(textSources) {
+      action.hold = true;
+      action.cancelBatch = finish;
+      g_currentBatchAction = action;
+      g_toggleBatchActive = true;
+      summary.found += equationShapes.length;
+      for (var sourceIndex = 0; sourceIndex < textSources.length; sourceIndex++) summary.found += textSources[sourceIndex].matches.length;
       if (equationShapes.length === 0) {
         convertText(textSources);
         return;
       }
-      var selectConvertedBox = equationShapes.length === 1;
+      var selectConvertedBox = equationShapes.length === 1 && textSources.length === 0;
       var directShapes = [];
       var mathmlShapeItems = [];
       for (var sIdx = 0; sIdx < equationShapes.length; sIdx++) {
         var eqEntry = equationShapes[sIdx];
         var shape = eqEntry.shape;
         var meta = eqEntry.meta;
-        summary.found++;
         if (meta.latex) {
-          directShapes.push({ shape: shape, meta: meta, latex: meta.latex });
+          directShapes.push({ shape: shape, meta: meta, latex: meta.latex, snapshot: eqEntry.snapshot });
         } else if (meta.mathml) {
           mathmlShapeItems.push({
             id: String(mathmlShapeItems.length),
@@ -155,7 +225,7 @@ function ToggleLatex() {
             to: "latex",
             font_pt: meta.fontPt,
             shape: shape,
-            meta: meta
+            meta: meta, snapshot: eqEntry.snapshot
           });
         } else {
           summary.skipped++;
@@ -169,8 +239,13 @@ function ToggleLatex() {
           directShapes[dIdx].latex,
           summary,
           actionId,
-          selectConvertedBox
+          selectConvertedBox, directShapes[dIdx].snapshot, action
         );
+        if ((summary.recoveryRequired || summary.sourceConflict)) break;
+      }
+      if (summary.recoveryRequired || summary.sourceConflict) {
+        finish();
+        return;
       }
       if (mathmlShapeItems.length === 0) {
         convertText(textSources);
@@ -192,22 +267,35 @@ function ToggleLatex() {
               summary.skipped++;
               summary.errors.push("Bridge error " + chunkError.status + ": " + chunkError.message);
             }
+            if (chunkError.strictError) {
+              summary.sourceConflict = true;
+              return false;
+            }
             return;
           }
           for (var cIdx2 = 0; cIdx2 < chunk.length; cIdx2++) {
             var entry = chunk[cIdx2];
             var res = resultsById[entry.payload.id];
-            var resolvedLatex = (res && res.ok && res.status === 200 && res.result) ? String(res.result) : "";
-            applyEquationShapeToLatex(entry.item.shape, entry.item.meta, resolvedLatex, summary, actionId, selectConvertedBox);
+            if (!res || !res.ok || res.status !== 200) {
+              summary.skipped++;
+              var status = res ? res.status : 0;
+              var errText = (res && res.error) || "conversion failed";
+              summary.errors.push("Bridge error " + status + ": " + errText);
+              continue;
+            }
+            var resolvedLatex = res.result ? String(res.result) : "";
+            applyEquationShapeToLatex(entry.item.shape, entry.item.meta, resolvedLatex, summary, actionId, selectConvertedBox, entry.item.snapshot, action);
+            if ((summary.recoveryRequired || summary.sourceConflict)) return false;
           }
         },
         function () {
           convertText(textSources);
-        }
+        },
+        action
       );
     }
 
-    ensureBridgeRunning(function () {
+    ensureBridgeRunning(guardOfficeCallback(action, function () {
       if (pendingTextScans.length === 0) {
         convertShapes([]);
         return;
@@ -215,7 +303,7 @@ function ToggleLatex() {
       var scanMatches = new Array(pendingTextScans.length);
       var scanErrors = new Array(pendingTextScans.length);
       runWithConcurrency(pendingTextScans, MAX_ANALYZE_CONCURRENCY, function (scan, index, next) {
-        analyzeLatexRemote(scan.scanText, { mode: scan.mode, caret_utf16: scan.caret_utf16 }, function (err, analysis) {
+        analyzeLatexRemote(scan.scanText, { mode: scan.mode, caret_utf16: scan.caret_utf16 }, guardOfficeCallback(action, function (err, analysis) {
           if (err) {
             reportClientError({
               action_id: actionId,
@@ -228,21 +316,41 @@ function ToggleLatex() {
             next();
             return;
           }
+          validateSlideSource(scan.source.snapshot);
           var matches = [];
           if (scan.mode === "caret") {
             if (typeof analysis.enclosing_index === "number" && analysis.matches[analysis.enclosing_index]) {
               matches = [normalizeLatexMatch(analysis.matches[analysis.enclosing_index], 0)];
             }
+          } else if (scan.mode === "bare_check") {
+            if (analysis && analysis.is_bare_latex) {
+              matches = [{
+                start: scan.offset,
+                end: scan.offset + scan.scanText.length,
+                raw: scan.scanText,
+                latex: scan.scanText.trim(),
+                isDisplay: false
+              }];
+            }
           } else {
             matches = analysis.matches.map(function (item) {
               return normalizeLatexMatch(item, scan.offset);
             });
+            if (matches.length === 0 && scan.allowBareFallback && analysis && analysis.is_bare_latex) {
+              matches = [{
+                start: scan.offset,
+                end: scan.offset + scan.scanText.length,
+                raw: scan.scanText,
+                latex: scan.scanText.trim(),
+                isDisplay: false
+              }];
+            }
           }
           if (matches.length > 0) {
             scanMatches[index] = { source: scan.source, matches: matches };
           }
           next();
-        });
+        }));
       }, function () {
         var textSources = [];
         for (var idx = 0; idx < pendingTextScans.length; idx++) {
@@ -262,8 +370,9 @@ function ToggleLatex() {
         }
         convertShapes(textSources);
       });
-    });
+    }), action);
   } catch (err) {
+    finishOfficeAction(action, "failed", true);
     var errMsg = err && err.message ? err.message : String(err);
     wpsLog("ToggleLatex error: " + errMsg);
     reportClientError({
@@ -273,6 +382,8 @@ function ToggleLatex() {
       message: errMsg
     });
     alert("Toggle LaTeX failed: " + errMsg);
+  } finally {
+    settleToggleAction(action);
   }
 }
 

@@ -1,5 +1,35 @@
 // wps-slides: batch responsibilities.
 
+function strictBatchResults(expectedIds, results) {
+  var expected = Object.create(null);
+  var mapped = Object.create(null);
+  expectedIds.forEach(function (identifier) {
+    if (typeof identifier !== "string" || expected[identifier]) throw new Error("Duplicate or invalid requested batch ID.");
+    expected[identifier] = true;
+  });
+  if (!Array.isArray(results) || results.length !== expectedIds.length) throw new Error("Missing batch result IDs.");
+  results.forEach(function (result) {
+    if (!result || typeof result.id !== "string" || !expected[result.id] || mapped[result.id]) {
+      throw new Error("Duplicate, unexpected or invalid batch result ID.");
+    }
+    mapped[result.id] = result;
+  });
+  return mapped;
+}
+
+function cleanupBatchResultFiles(results) {
+  if (!Array.isArray(results)) return;
+  var paths = [];
+  for (var i = 0; i < results.length; i++) {
+    var entry = results[i];
+    if (!entry) continue;
+    if (entry.emf_path) paths.push(entry.emf_path);
+    if (entry.png_path) paths.push(entry.png_path);
+    if (entry.pptx_path) paths.push(entry.pptx_path);
+  }
+  if (paths.length > 0) cleanupTempFiles(paths);
+}
+
 function buildSnippetChunks(items) {
   var chunks = [];
   var current = [];
@@ -28,10 +58,12 @@ function buildSnippetChunks(items) {
 }
 
 /** Dispatch size-bounded chunks to POST /convert/snippets with UI yields between chunks. */
-function convertSnippetsChunked(actionId, operation, items, onChunk, onDone) {
+function convertSnippetsChunked(actionId, operation, items, onChunk, onDone, action) {
+  var context = action || g_currentAction;
   var chunks = buildSnippetChunks(items);
   var chunkIndex = 0;
   function nextChunk() {
+    if (context && !actionIsCurrent(context)) { onDone(); return; }
     if (chunkIndex >= chunks.length) {
       onDone();
       return;
@@ -51,16 +83,28 @@ function convertSnippetsChunked(actionId, operation, items, onChunk, onDone) {
       }),
       function (status, responseText) {
         var json = parseJsonSafe(responseText);
+        if (context && !actionIsCurrent(context)) {
+          if (json && Array.isArray(json.results)) cleanupBatchResultFiles(json.results);
+          onDone();
+          return;
+        }
         if (status === 200 && json && Array.isArray(json.results)) {
-          var byId = Object.create(null);
-          for (var j = 0; j < json.results.length; j++) {
-            var res = json.results[j];
-            if (res && res.id !== undefined) byId[String(res.id)] = res;
+          var byId;
+          try { byId = strictBatchResults(chunk.map(function (entry) { return entry.payload.id; }), json.results); }
+          catch (error) {
+            cleanupBatchResultFiles(json.results);
+            onChunk(chunk, null, { status: 200, message: error.message, strictError: true });
+            onDone();
+            return;
           }
-          onChunk(chunk, byId, null);
+          if (onChunk(chunk, byId, null) === false) {
+            cleanupBatchResultFiles(json.results);
+            onDone();
+            return;
+          }
         } else {
           var errMsg = (json && json.error) || responseText || ("HTTP " + status);
-          onChunk(chunk, null, { status: status, message: errMsg });
+          if (onChunk(chunk, null, { status: status, message: errMsg }) === false) { onDone(); return; }
         }
         if (chunkIndex < chunks.length && typeof setTimeout === "function") {
           setTimeout(nextChunk, 0);

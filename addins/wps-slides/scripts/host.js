@@ -36,14 +36,20 @@ function selectionType(selection) {
 }
 
 function isValidFontSizePt(size) {
-  return typeof size === "number" && isFinite(size) && size >= 1.0 && size <= 200.0;
+  return typeof size === "number" && isFinite(size) && size >= 6.0 && size <= 200.0;
 }
 
-function getSlideFontSize(textRange) {
+function getSlideFontSize(textRange, fallbackShape) {
   try {
     if (textRange && textRange.Font) {
       var size = Number(textRange.Font.Size);
       if (isValidFontSizePt(size)) return size;
+    }
+  } catch (_) {}
+  try {
+    if (fallbackShape && fallbackShape.TextFrame && fallbackShape.TextFrame.TextRange && fallbackShape.TextFrame.TextRange.Font) {
+      var fallbackSize = Number(fallbackShape.TextFrame.TextRange.Font.Size);
+      if (isValidFontSizePt(fallbackSize)) return fallbackSize;
     }
   } catch (_) {}
   return DEFAULT_SLIDE_FONT_PT;
@@ -54,8 +60,16 @@ function slideSize() {
   try {
     return { width: pres.PageSetup.SlideWidth, height: pres.PageSetup.SlideHeight };
   } catch (_) {
-    return { width: 720, height: 540 };
+    return { width: 960, height: 540 };
   }
+}
+
+function slideCenterCoords(boxW, boxH) {
+  var size = slideSize();
+  return {
+    left: Math.max(12, (size.width - boxW) / 2),
+    top: Math.max(12, (size.height - boxH) / 2)
+  };
 }
 
 function currentSlide() {
@@ -68,9 +82,6 @@ function currentSlide() {
     var selection = getSelection();
     if (selection && selection.SlideRange && selection.SlideRange.Count > 0) return selection.SlideRange.Item(1);
   } catch (_) {}
-  try {
-    return getPresentation().Slides.Item(1);
-  } catch (_) {}
   return null;
 }
 
@@ -78,7 +89,7 @@ function shapeSlide(shape) {
   try {
     if (shape && shape.Parent && shape.Parent.Shapes) return shape.Parent;
   } catch (_) {}
-  return currentSlide();
+  return null;
 }
 
 function shapeText(shape) {
@@ -148,9 +159,9 @@ function boundOf(range, shape) {
     } catch (_) {}
   }
   if (bounds.left === null) {
-    var size = slideSize();
-    bounds.left = size.width / 4;
-    bounds.top = size.height / 2;
+    var center = slideCenterCoords(120, 36);
+    bounds.left = center.left;
+    bounds.top = center.top;
   }
   return bounds;
 }

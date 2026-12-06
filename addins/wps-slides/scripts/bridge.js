@@ -44,7 +44,15 @@ function getBridgeToken() {
   return "";
 }
 
-function refreshBridgeToken(callback) {
+function refreshBridgeToken(callback, force) {
+  if (force) {
+    g_bridgeToken = null;
+    try {
+      var hasFileSystem = typeof wps !== "undefined" && wps && wps.FileSystem && typeof wps.FileSystem.ReadFile === "function";
+      var hasDomHead = typeof document !== "undefined" && document && document.head;
+      if ((hasFileSystem || hasDomHead) && typeof window !== "undefined") window.EQNTIDE_BRIDGE_TOKEN = null;
+    } catch (_) {}
+  }
   if (getBridgeToken()) {
     if (callback) callback();
     return;
@@ -59,12 +67,14 @@ function refreshBridgeToken(callback) {
         if (callback) callback();
       };
       script.onerror = function () {
+        getBridgeToken();
         if (callback) callback();
       };
       document.head.appendChild(script);
       return;
     }
   } catch (_) {}
+  getBridgeToken();
   if (callback) callback();
 }
 
@@ -76,35 +86,66 @@ function wpsLog(msg) {
   } catch (_) {}
 }
 
-function ajaxGet(url, callback) {
+function ajaxGet(url, callback, timeoutMs, authRetried) {
   var xhr = new XMLHttpRequest();
   xhr.open("GET", url, true);
-  if (url.indexOf("/health") === -1) {
-    var token = getBridgeToken();
+  if (timeoutMs) xhr.timeout = timeoutMs;
+  var token = "";
+  var isHealth = url.indexOf("/health") !== -1;
+  if (!isHealth) {
+    token = getBridgeToken();
     if (token) xhr.setRequestHeader(BRIDGE_TOKEN_HEADER, token);
   }
-  xhr.onreadystatechange = function () {
-    if (xhr.readyState === 4) {
-      callback(xhr.status, xhr.responseText);
+  var settled = false;
+  function finish(status, responseText) {
+    if (settled) return;
+    settled = true;
+    xhr.onreadystatechange = xhr.ontimeout = xhr.onerror = xhr.onabort = null;
+    if (!authRetried && !isHealth && (status === 401 || status === 403)) {
+      refreshBridgeToken(function () {
+        var refreshed = getBridgeToken();
+        if (refreshed && refreshed !== token) {
+          ajaxGet(url, callback, timeoutMs, true);
+          return;
+        }
+        callback(status, responseText);
+      }, true);
+      return;
     }
-  };
-  xhr.send();
+    callback(status, responseText);
+  }
+  xhr.onreadystatechange = function () { if (xhr.readyState === 4) finish(xhr.status, xhr.responseText); };
+  xhr.ontimeout = function () { finish(0, "Request timed out"); };
+  xhr.onerror = function () { finish(0, "Connection failed"); };
+  xhr.onabort = function () { finish(0, "Request aborted"); };
+  try { xhr.send(); } catch (error) { finish(0, error.message || String(error)); }
   return xhr;
 }
 
-function ajaxPost(url, payload, callback, timeoutMs) {
+function ajaxPost(url, payload, callback, timeoutMs, authRetried) {
   var xhr = new XMLHttpRequest();
   xhr.open("POST", url, true);
   if (timeoutMs) xhr.timeout = timeoutMs;
   xhr.setRequestHeader("Content-Type", "application/json");
   var token = getBridgeToken();
   if (token) xhr.setRequestHeader(BRIDGE_TOKEN_HEADER, token);
+  var isDiagnostic = url.indexOf("/diagnostics/client-error") !== -1 || url.indexOf("/log") !== -1;
   var settled = false;
   function finish(status, responseText) {
     if (settled) return;
     settled = true;
-    xhr.onreadystatechange = null;
-    xhr.ontimeout = null;
+    xhr.onreadystatechange = xhr.ontimeout = xhr.onerror = xhr.onabort = null;
+    if (!authRetried && !isDiagnostic && (status === 401 || status === 403)) {
+      refreshBridgeToken(function () {
+        var refreshed = getBridgeToken();
+        if (refreshed && refreshed !== token) {
+          ajaxPost(url, payload, callback, timeoutMs, true);
+          return;
+        }
+        callback(status, responseText);
+      }, true);
+      return;
+    }
     callback(status, responseText);
   }
   xhr.onreadystatechange = function () {
@@ -115,7 +156,9 @@ function ajaxPost(url, payload, callback, timeoutMs) {
   xhr.ontimeout = function () {
     finish(0, "Request timed out");
   };
-  xhr.send(payload);
+  xhr.onerror = function () { finish(0, "Connection failed"); };
+  xhr.onabort = function () { finish(0, "Request aborted"); };
+  try { xhr.send(payload); } catch (error) { finish(0, error.message || String(error)); }
   return xhr;
 }
 
@@ -131,32 +174,44 @@ function parseJsonSafe(text) {
  * Ensure the desktop app and bridge server are running before bridge requests.
  * Wakes the app through cold-start when the bridge is offline.
  */
-function ensureBridgeRunning(callback) {
-  refreshBridgeToken(function () {
-    ajaxGet(BRIDGE_URL + "/health", function (status) {
+function ensureBridgeRunning(callback, context) {
+  function current() { return !context || actionIsCurrent(context); }
+  if (!current()) return;
+  if (context && context.bridgeReady) { callback(); return; }
+  var attempts = 0;
+  var launched = false;
+  function checkHealth() {
+    if (!current()) return;
+    var request = { xhr: null, settled: false };
+    if (context) context.healthRequest = request;
+    request.xhr = ajaxGet(BRIDGE_URL + "/health", function (status) {
+      if (request.settled || !current()) return;
+      request.settled = true;
+      if (context && context.healthRequest === request) context.healthRequest = null;
       if (status === 200) {
-        callback();
+        refreshBridgeToken(function () {
+          if (!current()) return;
+          if (context) context.bridgeReady = true;
+          callback();
+        }, launched);
         return;
       }
-      ColdStartDesktopEditor();
-      var attempts = 0;
-      var poll = setInterval(function () {
-        attempts++;
-        ajaxGet(BRIDGE_URL + "/health", function (healthStatus) {
-          if (healthStatus === 200) {
-            clearInterval(poll);
-            refreshBridgeToken(callback);
-          } else if (attempts >= 30) {
-            clearInterval(poll);
-            setTimeout(function () {
-              alert("EqnTide is currently not running.\n\nPlease launch EqnTide from your application menu, then try again.");
-            }, 50);
-          }
-        });
+      if (!launched) { launched = true; g_bridgeToken = null; ColdStartDesktopEditor(); }
+      if (++attempts >= 30) {
+        if (context) failOfficeAction(context, "EqnTide did not start. Launch the desktop app and try again.");
+        else alert("EqnTide is currently not running. Launch EqnTide and try again.");
+        return;
+      }
+      var timer = setTimeout(function () {
+        if (context) context.healthTimer = null;
+        checkHealth();
       }, 500);
-    });
-  });
+      if (context) context.healthTimer = timer;
+    }, 2000);
+  }
+  refreshBridgeToken(function () { if (current()) checkHealth(); }, false);
 }
+
 
 /** Bring the running desktop editor window to front via the local bridge. */
 function LaunchDesktopEditor(param) {
@@ -205,11 +260,6 @@ function ColdStartDesktopEditor() {
   } catch (_) {}
 }
 
-/** Long-poll the bridge for the session result. */
-function getTargetMode(callback) {
-  callback("mathtype");
-}
-
 function newActionId() {
   var rand = Math.floor(Math.random() * 0x100000000).toString(16);
   return SOURCE_APP + "-" + Date.now().toString(36) + "-" + rand;
@@ -235,31 +285,6 @@ function reportClientError(details) {
     }
     ajaxPost(BRIDGE_URL + "/diagnostics/client-error", JSON.stringify(payload), function () {}, 5000);
   } catch (_) {}
-}
-
-/** POST /convert/snippet and hand back (status, parsed json or error text). */
-function convertSnippet(data, from, to, fontPt, callback, meta) {
-  var body = {
-    data: data,
-    from: from,
-    to: to,
-    font_pt: fontPt,
-    source_app: SOURCE_APP
-  };
-  if (meta && meta.action_id) body.action_id = meta.action_id;
-  if (meta && meta.operation) body.operation = meta.operation;
-  ajaxPost(
-    BRIDGE_URL + "/convert/snippet",
-    JSON.stringify(body),
-    function (status, responseText) {
-      var json = parseJsonSafe(responseText);
-      if (status === 200 && json) {
-        callback(200, json);
-      } else {
-        callback(status, (json && json.error) || responseText || "conversion failed");
-      }
-    }
-  );
 }
 
 // ---------------------------------------------------------------------------
