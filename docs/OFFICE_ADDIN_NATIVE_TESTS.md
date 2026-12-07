@@ -61,6 +61,28 @@ formula at the end of a table cell.
    replacement stays successful and recovery must preserve earlier user edits.
    Record the actual Undo grouping rather than assuming one Undo per batch.
 
+### WPS Writer keyboard re-entry after Insert
+
+On Fedora with WPS Writer 12.1.2.29182, the add-in's JavaScript insertion
+entry point and selection handlers ran against a temporary native document
+through a WPS RPC adapter. X11 key events targeted the Writer window. The
+input was the bridge's MathType Flat OPC for an 18pt fraction. The inserted
+EMBED field occupied offsets 5–31 and its result retained a −14pt baseline.
+
+| Writer add-in | Immediately type a | Left then Right | Position of a after typing |
+| --- | --- | --- | --- |
+| Installed release scripts matching tag v1.6.2 | 0pt | 5 then 31 | 0pt |
+| v1.6.3 | 0pt | 5 then 31 | −14pt |
+| Field terminator correction | 0pt | 5 then 31 | 0pt |
+
+The corrected result also held before an existing +3pt suffix. Saving and
+reopening after typing preserved the letter at 0pt, the suffix at +3pt and
+the object at −14pt. In a separate run saved **before typing**, reopening
+the bare equation reconstructed the EMBED terminator with the object's
+−14pt position. Crossing it then typing still reproduced the drop.
+A trial with a trailing U+200C placed the returning caret before the anchor
+and reproduced the same −14pt drop.
+
 ## PowerPoint and WPS Presentation fixture
 
 Create a PPTX copy with ordinary pictures, several tagged equation pictures and

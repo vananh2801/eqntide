@@ -94,6 +94,30 @@ function findInsertedInlineShape(doc, range, insertPos, localOnly) {
   return null;
 }
 
+// Resetting Selection.Font protects immediate typing only. After Left then Right,
+// WPS reads the pending baseline from the hidden character at Field.Result.End.
+// The picture immediately before it needs its negative position for alignment.
+// Only format the terminator of the EMBED field verified inside this import.
+function resetMathTypeFieldEndBaseline(doc, inserted, fallbackEnd) {
+  try {
+    var fields = inserted.Fields;
+    if (!fields || fields.Count !== 1) return fallbackEnd;
+    var field = fields.Item(1);
+    var complete = mathTypeFieldRange(field, doc);
+    if (!complete || complete.Start !== inserted.Start || complete.End > inserted.End ||
+        complete.End !== field.Result.End + 1 || complete.Start !== field.Code.Start - 1) return fallbackEnd;
+    var terminator = doc.Range(complete.End - 1, complete.End);
+    terminator.Font.Position = 0;
+    return complete.End;
+  } catch (_) { return fallbackEnd; }
+}
+
+function placeCaretAfterMathTypeImport(doc, inserted, fallbackEnd, context) {
+  var end = resetMathTypeFieldEndBaseline(doc, inserted, fallbackEnd);
+  if (context) context.committedEnd = end;
+  moveCursorAfterRange(doc, end);
+}
+
 function moveCursorAfterRange(doc, cursorTarget) {
   try {
     var app = typeof wps !== "undefined" ? wps.Application : null;
@@ -404,7 +428,7 @@ function importPreparedMathType(doc, targetRange, waitData, shouldMoveCursor, ba
     }
     if (shouldMoveCursor) {
       try {
-        moveCursorAfterRange(doc, insertedEnd);
+        placeCaretAfterMathTypeImport(doc, range, insertedEnd, activeContext);
       } catch (moveErr) {
         wpsLog("Optional cursor placement failed: " + moveErr);
       }
@@ -460,7 +484,7 @@ function importPreparedMathType(doc, targetRange, waitData, shouldMoveCursor, ba
     }
 
     if (shouldMoveCursor) {
-      moveCursorAfterRange(doc, shapeEnd);
+      placeCaretAfterMathTypeImport(doc, range, shapeEnd, activeContext);
     }
 
     return pic;
