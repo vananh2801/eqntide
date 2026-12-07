@@ -132,7 +132,7 @@ fn parse_at(source: &str, depth: usize) -> Result<MathNode> {
             output.push_str(&source[start..scanner.pos]);
         }
     }
-    let rewritten = rewrite_script_pairs(&output, &marker, &mut scanner.nodes)?;
+    let rewritten = rewrite_script_pairs(&output, &marker, &mut scanner.nodes, depth)?;
     let mut math = crate::latex::parse_standard(&rewritten)?;
     replace_markers(&mut math, &marker, &scanner.nodes);
     flatten_prime_superscripts(&mut math);
@@ -253,13 +253,21 @@ impl<'a> Scanner<'a> {
         let start = self.pos;
         if self.next() == Some('{') {
             let begin = self.pos;
-            let mut level = 1;
+            let mut level = 1usize;
+            if self.depth + level > MAX_DEPTH {
+                return Err(error("expression nesting exceeds 64 levels"));
+            }
             while let Some(ch) = self.next() {
                 match ch {
                     '\\' => {
                         self.next();
                     }
-                    '{' => level += 1,
+                    '{' => {
+                        level += 1;
+                        if self.depth + level > MAX_DEPTH {
+                            return Err(error("expression nesting exceeds 64 levels"));
+                        }
+                    }
                     '}' => {
                         level -= 1;
                         if level == 0 {
@@ -296,7 +304,12 @@ impl<'a> Scanner<'a> {
                 '\\' => {
                     self.next();
                 }
-                '{' => brace_level += 1,
+                '{' => {
+                    brace_level += 1;
+                    if self.depth + brace_level > MAX_DEPTH {
+                        return Err(error("expression nesting exceeds 64 levels"));
+                    }
+                }
                 '}' => brace_level = brace_level.saturating_sub(1),
                 ']' if brace_level == 0 => {
                     return Ok(Some(&self.source[begin..self.pos - 1]));
@@ -337,6 +350,9 @@ impl<'a> Scanner<'a> {
     fn environment_body(&mut self, environment: &str) -> Result<&'a str> {
         let start = self.pos;
         let mut level = 1usize;
+        if self.depth + level > MAX_DEPTH {
+            return Err(error("expression nesting exceeds 64 levels"));
+        }
         while self.pos < self.source.len() {
             if self.source[self.pos..].starts_with('\\') {
                 let command_start = self.pos;
@@ -346,6 +362,9 @@ impl<'a> Scanner<'a> {
                     if name == environment {
                         if command == "begin" {
                             level += 1;
+                            if self.depth + level > MAX_DEPTH {
+                                return Err(error("expression nesting exceeds 64 levels"));
+                            }
                         } else {
                             level -= 1;
                             if level == 0 {

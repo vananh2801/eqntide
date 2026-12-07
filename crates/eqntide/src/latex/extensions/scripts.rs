@@ -7,396 +7,22 @@ pub(super) fn rewrite_script_pairs(
     src: &str,
     marker: &str,
     nodes: &mut Vec<MathNode>,
+    depth: usize,
 ) -> Result<String> {
+    if depth > MAX_DEPTH {
+        return Err(error("expression nesting exceeds 64 levels"));
+    }
     ScriptRewriter {
         src,
         pos: 0,
         marker,
         nodes,
+        depth,
     }
-    .rewrite()
+    .rewrite_until(StopCondition::Eof)
 }
 
-struct ScriptRewriter<'a> {
-    src: &'a str,
-    pos: usize,
-    marker: &'a str,
-    nodes: &'a mut Vec<MathNode>,
-}
-
-impl<'a> ScriptRewriter<'a> {
-    fn peek_char(&self) -> Option<char> {
-        self.src[self.pos..].chars().next()
-    }
-
-    fn next(&mut self) -> Option<char> {
-        let ch = self.peek_char()?;
-        self.pos += ch.len_utf8();
-        Some(ch)
-    }
-
-    fn skip_ws(&mut self) {
-        while self.peek_char().is_some_and(char::is_whitespace) {
-            self.next();
-        }
-    }
-
-    fn read_command_name(&mut self) -> &'a str {
-        debug_assert!(self.src[self.pos..].starts_with('\\'));
-        self.next();
-        let start = self.pos;
-        while self.peek_char().is_some_and(|ch| ch.is_ascii_alphabetic()) {
-            self.next();
-        }
-        if start == self.pos {
-            self.next();
-        }
-        &self.src[start..self.pos]
-    }
-
-    fn read_braced(&mut self) -> Result<&'a str> {
-        if self.next() != Some('{') {
-            return Err(error("expected '{'"));
-        }
-        let begin = self.pos;
-        let mut level = 1usize;
-        while let Some(ch) = self.next() {
-            match ch {
-                '\\' => {
-                    self.next();
-                }
-                '{' => level += 1,
-                '}' => {
-                    level -= 1;
-                    if level == 0 {
-                        return Ok(&self.src[begin..self.pos - 1]);
-                    }
-                }
-                _ => {}
-            }
-        }
-        Err(error("unclosed group"))
-    }
-
-    fn read_delim(&mut self) -> Result<&'a str> {
-        let start = self.pos;
-        self.skip_ws();
-        if self.src[self.pos..].starts_with('\\') {
-            self.read_command_name();
-        } else if self.next().is_none() {
-            return Err(error("missing delimiter"));
-        }
-        Ok(&self.src[start..self.pos])
-    }
-
-    fn read_tex_arg(&mut self) -> Result<String> {
-        let ws_start = self.pos;
-        self.skip_ws();
-        let ws = &self.src[ws_start..self.pos];
-        let atom = self
-            .read_atom()?
-            .ok_or_else(|| error("missing command argument"))?;
-        Ok(format!("{ws}{atom}"))
-    }
-
-    fn read_left_right(&mut self, delim1: &str) -> Result<String> {
-        let body_start = self.pos;
-        let mut depth = 1usize;
-        while self.pos < self.src.len() {
-            if self.src[self.pos..].starts_with('\\') {
-                let cmd_start = self.pos;
-                let cmd = self.read_command_name();
-                if matches!(cmd, "text" | "operatorname") {
-                    self.skip_ws();
-                    if self.peek_char() == Some('{') {
-                        self.read_braced()?;
-                    }
-                } else if cmd == "left" {
-                    depth += 1;
-                } else if cmd == "right" {
-                    depth -= 1;
-                    if depth == 0 {
-                        let body = &self.src[body_start..cmd_start];
-                        let delim2 = self.read_delim()?;
-                        let rewritten_body = rewrite_script_pairs(body, self.marker, self.nodes)?;
-                        return Ok(format!("\\left{delim1}{rewritten_body}\\right{delim2}"));
-                    }
-                }
-            } else {
-                self.next();
-            }
-        }
-        Err(error("unclosed \\left delimiter"))
-    }
-
-    fn read_begin_end(&mut self, env: &str) -> Result<String> {
-        let body_start = self.pos;
-        let mut level = 1usize;
-        while self.pos < self.src.len() {
-            if self.src[self.pos..].starts_with('\\') {
-                let cmd_start = self.pos;
-                let cmd = self.read_command_name();
-                if matches!(cmd, "text" | "operatorname") {
-                    self.skip_ws();
-                    if self.peek_char() == Some('{') {
-                        self.read_braced()?;
-                    }
-                } else if matches!(cmd, "begin" | "end") {
-                    self.skip_ws();
-                    if self.peek_char() == Some('{') {
-                        let name = self.read_braced()?;
-                        if name == env {
-                            if cmd == "begin" {
-                                level += 1;
-                            } else {
-                                level -= 1;
-                                if level == 0 {
-                                    let body = &self.src[body_start..cmd_start];
-                                    let rewritten_body =
-                                        rewrite_script_pairs(body, self.marker, self.nodes)?;
-                                    return Ok(format!(
-                                        "\\begin{{{env}}}{rewritten_body}\\end{{{env}}}"
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                self.next();
-            }
-        }
-        Err(error(format!("unclosed {env} environment")))
-    }
-
-    fn read_atom(&mut self) -> Result<Option<String>> {
-        let Some(ch) = self.peek_char() else {
-            return Ok(None);
-        };
-        if matches!(ch, '_' | '^' | '}' | '&') {
-            return Ok(None);
-        }
-        if ch == '{' {
-            let inner = self.read_braced()?;
-            let rewritten = rewrite_script_pairs(inner, self.marker, self.nodes)?;
-            return Ok(Some(format!("{{{rewritten}}}")));
-        }
-        if ch == '\\' {
-            let start = self.pos;
-            let cmd = self.read_command_name();
-            let raw = &self.src[start..self.pos];
-            return match cmd {
-                "text" | "operatorname" => {
-                    let ws_start = self.pos;
-                    self.skip_ws();
-                    let ws = &self.src[ws_start..self.pos];
-                    if self.peek_char() == Some('{') {
-                        let inner = self.read_braced()?;
-                        Ok(Some(format!("{raw}{ws}{{{inner}}}")))
-                    } else {
-                        Ok(Some(format!("{raw}{ws}")))
-                    }
-                }
-                "left" => {
-                    let delim1 = self.read_delim()?;
-                    Ok(Some(self.read_left_right(delim1)?))
-                }
-                "right" => {
-                    let delim = self.read_delim()?;
-                    Ok(Some(format!("{raw}{delim}")))
-                }
-                "begin" => {
-                    let ws_start = self.pos;
-                    self.skip_ws();
-                    let ws = &self.src[ws_start..self.pos];
-                    if self.peek_char() == Some('{') {
-                        let env = self.read_braced()?;
-                        let mut out = String::from(raw);
-                        out.push_str(ws);
-                        let body_and_end = self.read_begin_end(env)?;
-                        if let Some(rest) = body_and_end.strip_prefix("\\begin") {
-                            out.push_str(rest);
-                            Ok(Some(out))
-                        } else {
-                            Ok(Some(body_and_end))
-                        }
-                    } else {
-                        Ok(Some(format!("{raw}{ws}")))
-                    }
-                }
-                "sqrt" => {
-                    let mut out = String::from(raw);
-                    let ws_pos = self.pos;
-                    self.skip_ws();
-                    if self.peek_char() == Some('[') {
-                        out.push_str(&self.src[ws_pos..self.pos]);
-                        self.next();
-                        let deg_start = self.pos;
-                        let mut brace_level = 0usize;
-                        let mut found = false;
-                        while let Some(next_ch) = self.next() {
-                            match next_ch {
-                                '\\' => {
-                                    self.next();
-                                }
-                                '{' => brace_level += 1,
-                                '}' => brace_level = brace_level.saturating_sub(1),
-                                ']' if brace_level == 0 => {
-                                    let deg = &self.src[deg_start..self.pos - 1];
-                                    let rewritten_deg =
-                                        rewrite_script_pairs(deg, self.marker, self.nodes)?;
-                                    out.push('[');
-                                    out.push_str(&rewritten_deg);
-                                    out.push(']');
-                                    found = true;
-                                    break;
-                                }
-                                _ => {}
-                            }
-                        }
-                        if !found {
-                            return Err(error("unclosed root degree"));
-                        }
-                    } else {
-                        self.pos = ws_pos;
-                    }
-                    out.push_str(&self.read_tex_arg()?);
-                    Ok(Some(out))
-                }
-                "frac" | "binom" | "dbinom" | "tbinom" | "overset" | "underset" => {
-                    let first = self.read_tex_arg()?;
-                    let second = self.read_tex_arg()?;
-                    Ok(Some(format!("{raw}{first}{second}")))
-                }
-                "mathrm" | "mathit" | "mathbf" | "mathbb" | "mathfrak" | "mathscr" | "mathsf"
-                | "texttt" | "textit" | "textbf" | "bm" | "symbf" | "boldsymbol" | "underline"
-                | "overline" | "slashed" => {
-                    let arg = self.read_tex_arg()?;
-                    Ok(Some(format!("{raw}{arg}")))
-                }
-                "bigl" | "bigr" | "Bigl" | "Bigr" | "biggl" | "biggr" | "Biggl" | "Biggr" => {
-                    let delim = self.read_delim()?;
-                    Ok(Some(format!("{raw}{delim}")))
-                }
-                _ => Ok(Some(raw.to_string())),
-            };
-        }
-        if ch.is_ascii_digit() {
-            let start = self.pos;
-            let mut has_period = false;
-            while let Some(next_ch) = self.peek_char() {
-                if next_ch.is_ascii_digit() {
-                    self.next();
-                } else if next_ch == '.' && !has_period {
-                    has_period = true;
-                    self.next();
-                } else {
-                    break;
-                }
-            }
-            return Ok(Some(self.src[start..self.pos].to_string()));
-        }
-        if self.src[self.pos..].starts_with(":=") {
-            self.pos += 2;
-            return Ok(Some(":=".to_string()));
-        }
-        self.next();
-        Ok(Some(ch.to_string()))
-    }
-
-    fn rewrite(&mut self) -> Result<String> {
-        let mut out = String::with_capacity(self.src.len());
-        while self.pos < self.src.len() {
-            let ws_start = self.pos;
-            self.skip_ws();
-            out.push_str(&self.src[ws_start..self.pos]);
-            if self.pos >= self.src.len() {
-                break;
-            }
-            let Some(mut atom) = self.read_atom()? else {
-                let Some(ch) = self.next() else {
-                    break;
-                };
-                out.push(ch);
-                continue;
-            };
-            if atom != "'" {
-                let save_prime = self.pos;
-                self.skip_ws();
-                let mut primes = 0usize;
-                while self.peek_char() == Some('\'') {
-                    self.next();
-                    primes += 1;
-                }
-                if primes > 0 {
-                    let after_prime = self.pos;
-                    self.skip_ws();
-                    if matches!(self.peek_char(), Some('_') | Some('^')) {
-                        for _ in 0..primes {
-                            atom.push('\'');
-                        }
-                        self.pos = after_prime;
-                    } else {
-                        self.pos = save_prime;
-                    }
-                } else {
-                    self.pos = save_prime;
-                }
-            }
-            loop {
-                let save = self.pos;
-                self.skip_ws();
-                if let Some(op1) = self.peek_char().filter(|&ch| ch == '_' || ch == '^') {
-                    self.next();
-                    self.skip_ws();
-                    let Some(arg1) = self.read_atom()? else {
-                        self.pos = save;
-                        break;
-                    };
-                    let after_arg1 = self.pos;
-                    self.skip_ws();
-                    if self
-                        .peek_char()
-                        .is_some_and(|ch| (op1 == '_' && ch == '^') || (op1 == '^' && ch == '_'))
-                    {
-                        self.next();
-                        self.skip_ws();
-                        if let Some(arg2) = self.read_atom()? {
-                            let (sub_src, sup_src) = if op1 == '_' {
-                                (arg1, arg2)
-                            } else {
-                                (arg2, arg1)
-                            };
-                            let base_node = parse_fragment(&atom, self.marker, self.nodes)?;
-                            let sub_node = parse_fragment(&sub_src, self.marker, self.nodes)?;
-                            let sup_node = parse_fragment(&sup_src, self.marker, self.nodes)?;
-                            let msubsup = MathNode::with_children(
-                                "msubsup",
-                                vec![base_node, sub_node, sup_node],
-                            );
-                            let idx = self.nodes.len();
-                            self.nodes.push(msubsup);
-                            atom = format!("\\text{{{}{}}}", self.marker, encode_marker_index(idx));
-                            continue;
-                        }
-                    }
-                    self.pos = after_arg1;
-                    atom = format!("{atom}{op1}{arg1}");
-                    break;
-                } else {
-                    self.pos = save;
-                    break;
-                }
-            }
-            out.push_str(&atom);
-        }
-        Ok(out)
-    }
-}
-
-// ── Native Macro Scanner ────────────────────────────────────────────────────
-
-/// Rewrite script pairs and normalize prime nodes.
+/// Normalize consecutive and nested prime superscripts into single prime glyphs.
 pub(super) fn flatten_prime_superscripts(node: &mut MathNode) {
     for child in &mut node.children {
         flatten_prime_superscripts(child);
@@ -445,6 +71,417 @@ pub(super) fn flatten_prime_superscripts(node: &mut MathNode) {
                 node.children[1] = MathNode::leaf("mo", prime_glyph_for_count(total));
             }
         }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StopCondition<'a> {
+    Eof,
+    CloseBrace,
+    RightDelim,
+    EndEnv(&'a str),
+    CloseBracket,
+}
+
+struct ScriptRewriter<'a> {
+    src: &'a str,
+    pos: usize,
+    marker: &'a str,
+    nodes: &'a mut Vec<MathNode>,
+    depth: usize,
+}
+
+impl<'a> ScriptRewriter<'a> {
+    fn peek_char(&self) -> Option<char> {
+        self.src[self.pos..].chars().next()
+    }
+
+    fn peek_command(&self) -> Option<&'a str> {
+        if !self.src[self.pos..].starts_with('\\') {
+            return None;
+        }
+        let start = self.pos + 1;
+        let mut end = start;
+        for ch in self.src[start..].chars() {
+            if ch.is_ascii_alphabetic() {
+                end += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if end == start {
+            let ch = self.src[start..].chars().next()?;
+            end += ch.len_utf8();
+        }
+        Some(&self.src[start..end])
+    }
+
+    fn next(&mut self) -> Option<char> {
+        let ch = self.peek_char()?;
+        self.pos += ch.len_utf8();
+        Some(ch)
+    }
+
+    fn skip_ws(&mut self) {
+        while self.peek_char().is_some_and(char::is_whitespace) {
+            self.next();
+        }
+    }
+
+    fn with_nested<T>(&mut self, action: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.depth >= MAX_DEPTH {
+            return Err(error("expression nesting exceeds 64 levels"));
+        }
+        self.depth += 1;
+        let result = action(self);
+        self.depth -= 1;
+        result
+    }
+
+    fn read_command_name(&mut self) -> &'a str {
+        debug_assert!(self.src[self.pos..].starts_with('\\'));
+        self.next();
+        let start = self.pos;
+        while self.peek_char().is_some_and(|ch| ch.is_ascii_alphabetic()) {
+            self.next();
+        }
+        if start == self.pos {
+            self.next();
+        }
+        &self.src[start..self.pos]
+    }
+
+    fn read_braced(&mut self) -> Result<&'a str> {
+        if self.next() != Some('{') {
+            return Err(error("expected '{'"));
+        }
+        let begin = self.pos;
+        let mut level = 1usize;
+        if self.depth + level > MAX_DEPTH {
+            return Err(error("expression nesting exceeds 64 levels"));
+        }
+        while let Some(ch) = self.next() {
+            match ch {
+                '\\' => {
+                    self.next();
+                }
+                '{' => {
+                    level += 1;
+                    if self.depth + level > MAX_DEPTH {
+                        return Err(error("expression nesting exceeds 64 levels"));
+                    }
+                }
+                '}' => {
+                    level -= 1;
+                    if level == 0 {
+                        return Ok(&self.src[begin..self.pos - 1]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Err(error("unclosed group"))
+    }
+
+    fn read_delim(&mut self) -> Result<&'a str> {
+        let start = self.pos;
+        self.skip_ws();
+        if self.src[self.pos..].starts_with('\\') {
+            self.read_command_name();
+        } else if self.next().is_none() {
+            return Err(error("missing delimiter"));
+        }
+        Ok(&self.src[start..self.pos])
+    }
+
+    fn read_tex_arg(&mut self) -> Result<String> {
+        let ws_start = self.pos;
+        self.skip_ws();
+        let ws = &self.src[ws_start..self.pos];
+        let atom = if self.peek_char() == Some('{') {
+            self.read_atom()?
+        } else {
+            self.with_nested(|rewriter| rewriter.read_atom())?
+        }
+        .ok_or_else(|| error("missing command argument"))?;
+        Ok(format!("{ws}{atom}"))
+    }
+
+    fn read_left_right(&mut self, delim1: &str) -> Result<String> {
+        let body =
+            self.with_nested(|rewriter| rewriter.rewrite_until(StopCondition::RightDelim))?;
+        let delim2 = self.read_delim()?;
+        Ok(format!("\\left{delim1}{body}\\right{delim2}"))
+    }
+
+    fn read_begin_end(&mut self, env: &str) -> Result<String> {
+        self.with_nested(|rewriter| rewriter.rewrite_until(StopCondition::EndEnv(env)))
+    }
+
+    fn read_atom_with_extra_depth(&mut self, extra_depth: usize) -> Result<Option<String>> {
+        self.depth += extra_depth;
+        let result = self.read_atom();
+        self.depth -= extra_depth;
+        result
+    }
+
+    fn read_atom(&mut self) -> Result<Option<String>> {
+        let Some(ch) = self.peek_char() else {
+            return Ok(None);
+        };
+        if matches!(ch, '_' | '^' | '}' | '&') {
+            return Ok(None);
+        }
+        if ch == '{' {
+            self.next();
+            let rewritten =
+                self.with_nested(|rewriter| rewriter.rewrite_until(StopCondition::CloseBrace))?;
+            return Ok(Some(format!("{{{rewritten}}}")));
+        }
+        if ch == '\\' {
+            let start = self.pos;
+            let cmd = self.read_command_name();
+            let raw = &self.src[start..self.pos];
+            return match cmd {
+                "text" | "operatorname" => {
+                    let ws_start = self.pos;
+                    self.skip_ws();
+                    let ws = &self.src[ws_start..self.pos];
+                    if self.peek_char() == Some('{') {
+                        let inner = self.read_braced()?;
+                        Ok(Some(format!("{raw}{ws}{{{inner}}}")))
+                    } else {
+                        Ok(Some(format!("{raw}{ws}")))
+                    }
+                }
+                "left" => {
+                    let delim1 = self.read_delim()?;
+                    Ok(Some(self.read_left_right(delim1)?))
+                }
+                "right" => {
+                    let delim = self.read_delim()?;
+                    Ok(Some(format!("{raw}{delim}")))
+                }
+                "begin" => {
+                    let ws_start = self.pos;
+                    self.skip_ws();
+                    let ws = &self.src[ws_start..self.pos];
+                    if self.peek_char() == Some('{') {
+                        let env = self.read_braced()?;
+                        let body = self.read_begin_end(env)?;
+                        Ok(Some(format!("{raw}{ws}{{{env}}}{body}\\end{{{env}}}")))
+                    } else {
+                        Ok(Some(format!("{raw}{ws}")))
+                    }
+                }
+                "sqrt" => {
+                    let mut out = String::from(raw);
+                    let ws_pos = self.pos;
+                    self.skip_ws();
+                    if self.peek_char() == Some('[') {
+                        out.push_str(&self.src[ws_pos..self.pos]);
+                        self.next();
+                        let rewritten_deg = self.with_nested(|rewriter| {
+                            rewriter.rewrite_until(StopCondition::CloseBracket)
+                        })?;
+                        out.push('[');
+                        out.push_str(&rewritten_deg);
+                        out.push(']');
+                    } else {
+                        self.pos = ws_pos;
+                    }
+                    out.push_str(&self.read_tex_arg()?);
+                    Ok(Some(out))
+                }
+                "frac" | "binom" | "dbinom" | "tbinom" | "overset" | "underset" => {
+                    let first = self.read_tex_arg()?;
+                    let second = self.read_tex_arg()?;
+                    Ok(Some(format!("{raw}{first}{second}")))
+                }
+                "mathrm" | "mathit" | "mathbf" | "mathbb" | "mathfrak" | "mathscr" | "mathsf"
+                | "texttt" | "textit" | "textbf" | "bm" | "symbf" | "boldsymbol" | "underline"
+                | "overline" | "slashed" => {
+                    let arg = self.read_tex_arg()?;
+                    Ok(Some(format!("{raw}{arg}")))
+                }
+                "bigl" | "bigr" | "Bigl" | "Bigr" | "biggl" | "biggr" | "Biggl" | "Biggr" => {
+                    let delim = self.read_delim()?;
+                    Ok(Some(format!("{raw}{delim}")))
+                }
+                _ => Ok(Some(raw.to_string())),
+            };
+        }
+        if ch.is_ascii_digit() {
+            let start = self.pos;
+            let mut has_period = false;
+            while let Some(next_ch) = self.peek_char() {
+                if next_ch.is_ascii_digit() {
+                    self.next();
+                } else if next_ch == '.' && !has_period {
+                    has_period = true;
+                    self.next();
+                } else {
+                    break;
+                }
+            }
+            return Ok(Some(self.src[start..self.pos].to_string()));
+        }
+        if self.src[self.pos..].starts_with(":=") {
+            self.pos += 2;
+            return Ok(Some(":=".to_string()));
+        }
+        self.next();
+        Ok(Some(ch.to_string()))
+    }
+
+    fn rewrite_until(&mut self, stop: StopCondition<'_>) -> Result<String> {
+        let mut out = String::new();
+        let mut trailing_script_chain = 0usize;
+        let mut pending_script_op = false;
+        loop {
+            let ws_start = self.pos;
+            self.skip_ws();
+            out.push_str(&self.src[ws_start..self.pos]);
+            if self.pos >= self.src.len() {
+                return match stop {
+                    StopCondition::Eof => Ok(out),
+                    StopCondition::CloseBrace => Err(error("unclosed group")),
+                    StopCondition::RightDelim => Err(error("unclosed \\left delimiter")),
+                    StopCondition::EndEnv(env) => Err(error(format!("unclosed {env} environment"))),
+                    StopCondition::CloseBracket => Err(error("unclosed root degree")),
+                };
+            }
+            match stop {
+                StopCondition::CloseBrace if self.peek_char() == Some('}') => {
+                    self.next();
+                    return Ok(out);
+                }
+                StopCondition::CloseBracket if self.peek_char() == Some(']') => {
+                    self.next();
+                    return Ok(out);
+                }
+                StopCondition::RightDelim if self.peek_command() == Some("right") => {
+                    self.read_command_name();
+                    return Ok(out);
+                }
+                StopCondition::EndEnv(expected_env) if self.peek_command() == Some("end") => {
+                    let save = self.pos;
+                    self.read_command_name();
+                    self.skip_ws();
+                    if self.peek_char() == Some('{') {
+                        let name = self.read_braced()?;
+                        if name == expected_env {
+                            return Ok(out);
+                        }
+                    }
+                    self.pos = save;
+                }
+                _ => {}
+            }
+            let script_carry = if pending_script_op {
+                trailing_script_chain.saturating_sub(1)
+            } else {
+                0
+            };
+            let Some(mut atom) = self.read_atom_with_extra_depth(script_carry)? else {
+                let Some(ch) = self.next() else {
+                    break;
+                };
+                if matches!(ch, '^' | '_') {
+                    trailing_script_chain += 1;
+                    if self.depth + trailing_script_chain > MAX_DEPTH {
+                        return Err(error("expression nesting exceeds 64 levels"));
+                    }
+                    pending_script_op = true;
+                } else {
+                    trailing_script_chain = 0;
+                    pending_script_op = false;
+                }
+                out.push(ch);
+                continue;
+            };
+            if pending_script_op {
+                pending_script_op = false;
+            } else {
+                trailing_script_chain = 0;
+            }
+            if atom != "'" {
+                let save_prime = self.pos;
+                self.skip_ws();
+                let mut primes = 0usize;
+                while self.peek_char() == Some('\'') {
+                    self.next();
+                    primes += 1;
+                }
+                if primes > 0 {
+                    let after_prime = self.pos;
+                    self.skip_ws();
+                    if matches!(self.peek_char(), Some('_') | Some('^')) {
+                        for _ in 0..primes {
+                            atom.push('\'');
+                        }
+                        self.pos = after_prime;
+                    } else {
+                        self.pos = save_prime;
+                    }
+                } else {
+                    self.pos = save_prime;
+                }
+            }
+            loop {
+                let save = self.pos;
+                self.skip_ws();
+                if let Some(op1) = self.peek_char().filter(|&ch| ch == '_' || ch == '^') {
+                    self.next();
+                    self.skip_ws();
+                    let Some(arg1) = self.read_atom_with_extra_depth(trailing_script_chain)? else {
+                        self.pos = save;
+                        break;
+                    };
+                    trailing_script_chain += 1;
+                    if self.depth + trailing_script_chain > MAX_DEPTH {
+                        return Err(error("expression nesting exceeds 64 levels"));
+                    }
+                    let after_arg1 = self.pos;
+                    self.skip_ws();
+                    if self
+                        .peek_char()
+                        .is_some_and(|ch| (op1 == '_' && ch == '^') || (op1 == '^' && ch == '_'))
+                    {
+                        self.next();
+                        self.skip_ws();
+                        if let Some(arg2) =
+                            self.read_atom_with_extra_depth(trailing_script_chain - 1)?
+                        {
+                            let (sub_src, sup_src) = if op1 == '_' {
+                                (arg1, arg2)
+                            } else {
+                                (arg2, arg1)
+                            };
+                            let base_node = parse_fragment(&atom, self.marker, self.nodes)?;
+                            let sub_node = parse_fragment(&sub_src, self.marker, self.nodes)?;
+                            let sup_node = parse_fragment(&sup_src, self.marker, self.nodes)?;
+                            let msubsup = MathNode::with_children(
+                                "msubsup",
+                                vec![base_node, sub_node, sup_node],
+                            );
+                            let idx = self.nodes.len();
+                            self.nodes.push(msubsup);
+                            atom = format!("\\text{{{}{}}}", self.marker, encode_marker_index(idx));
+                            continue;
+                        }
+                    }
+                    self.pos = after_arg1;
+                    atom = format!("{atom}{op1}{arg1}");
+                    break;
+                } else {
+                    self.pos = save;
+                    break;
+                }
+            }
+            out.push_str(&atom);
+        }
+        Ok(out)
     }
 }
 

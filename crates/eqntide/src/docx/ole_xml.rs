@@ -7,6 +7,7 @@ use crate::xml::{self, Element, Node};
 
 use super::consts::*;
 
+const MAX_DEPTH: usize = 256;
 const SHAPETYPE_XML: &str = r#"<v:shapetype xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" id="_x0000_t75" coordsize="21600,21600" o:spt="75" o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f"><v:stroke joinstyle="miter"/><v:formulas><v:f eqn="if lineDrawn pixelLineWidth 0"/><v:f eqn="sum @0 1 0"/><v:f eqn="sum 0 0 @1"/><v:f eqn="prod @2 1 2"/><v:f eqn="prod @3 21600 pixelWidth"/><v:f eqn="prod @3 21600 pixelHeight"/><v:f eqn="sum @0 0 1"/><v:f eqn="prod @6 1 2"/><v:f eqn="prod @7 21600 pixelWidth"/><v:f eqn="sum @8 21600 0"/><v:f eqn="prod @7 21600 pixelHeight"/><v:f eqn="sum @10 21600 0"/></v:formulas><v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/><o:lock v:ext="edit" aspectratio="t"/></v:shapetype>"#;
 
 /// Generate an Office OLE object identifier within the signed 32-bit range.
@@ -185,9 +186,9 @@ pub fn make_reset_run() -> Element {
     pos.set_attr(Some(NS_W), Some("w"), "val", "0");
     rpr.push(pos);
     reset_run.push(rpr);
-    let mut t = Element::new(Some(NS_W), Some("w"), "t");
-    t.children.push(Node::Text("\u{200c}".to_string()));
-    reset_run.push(t);
+    let mut text_elem = Element::new(Some(NS_W), Some("w"), "t");
+    text_elem.children.push(Node::Text("\u{200c}".to_string()));
+    reset_run.push(text_elem);
     reset_run
 }
 
@@ -199,44 +200,53 @@ pub fn make_reset_run() -> Element {
 /// 3. Cleans up any stray zero-width non-joiner (`\u{200c}`) reset characters from text runs.
 /// 4. Removes empty runs that only contained `\u{200c}` so no ghost runs remain.
 pub fn sanitize_document_baselines(el: &mut Element) {
+    sanitize_document_baselines_at(el, 0);
+}
+
+fn sanitize_document_baselines_at(el: &mut Element, depth: usize) {
+    if depth > MAX_DEPTH {
+        return;
+    }
     if el.is(NS_W, "pPr") || el.local == "pPr" {
         for child in &mut el.children {
             if let Node::Element(rpr) = child {
                 if rpr.is(NS_W, "rPr") || rpr.local == "rPr" {
-                    rpr.children.retain(|n| {
-                        !matches!(n, Node::Element(e) if e.is(NS_W, "position") || e.local == "position")
+                    rpr.children.retain(|node| {
+                        !matches!(
+                            node,
+                            Node::Element(elem) if elem.is(NS_W, "position") || elem.local == "position"
+                        )
                     });
                 }
             }
         }
     }
     if el.is(NS_W, "r") || el.local == "r" {
-        let has_text = el
-            .children
-            .iter()
-            .any(|n| matches!(n, Node::Element(e) if e.is(NS_W, "t") || e.local == "t"));
-        let has_math_or_shape = el.children.iter().any(|n| {
+        let has_text = el.children.iter().any(
+            |node| matches!(node, Node::Element(elem) if elem.is(NS_W, "t") || elem.local == "t"),
+        );
+        let has_math_or_shape = el.children.iter().any(|node| {
             matches!(
-                n,
-                Node::Element(e)
-                    if e.local == "object"
-                        || e.local == "drawing"
-                        || e.local == "oMath"
-                        || e.local == "shape"
-                        || e.local == "pict"
-                        || e.local == "AlternateContent"
+                node,
+                Node::Element(elem)
+                    if elem.local == "object"
+                        || elem.local == "drawing"
+                        || elem.local == "oMath"
+                        || elem.local == "shape"
+                        || elem.local == "pict"
+                        || elem.local == "AlternateContent"
             )
         });
 
         // 1. Clean up stray U+200C (ZWNJ) from text runs
         if has_text {
             for child in &mut el.children {
-                if let Node::Element(t) = child {
-                    if t.is(NS_W, "t") || t.local == "t" {
-                        for t_child in &mut t.children {
-                            if let Node::Text(s) = t_child {
-                                if s.contains('\u{200c}') {
-                                    *s = s.replace('\u{200c}', "");
+                if let Node::Element(text_elem) = child {
+                    if text_elem.is(NS_W, "t") || text_elem.local == "t" {
+                        for text_child in &mut text_elem.children {
+                            if let Node::Text(text) = text_child {
+                                if text.contains('\u{200c}') {
+                                    *text = text.replace('\u{200c}', "");
                                 }
                             }
                         }
@@ -250,11 +260,12 @@ pub fn sanitize_document_baselines(el: &mut Element) {
             for child in &mut el.children {
                 if let Node::Element(rpr) = child {
                     if rpr.is(NS_W, "rPr") || rpr.local == "rPr" {
-                        rpr.children.retain(|n| {
-                            if let Node::Element(e) = n {
-                                if e.is(NS_W, "position") || e.local == "position" {
-                                    if let Some(val) =
-                                        e.attr(Some(NS_W), "val").or_else(|| e.attr(None, "val"))
+                        rpr.children.retain(|node| {
+                            if let Node::Element(elem) = node {
+                                if elem.is(NS_W, "position") || elem.local == "position" {
+                                    if let Some(val) = elem
+                                        .attr(Some(NS_W), "val")
+                                        .or_else(|| elem.attr(None, "val"))
                                     {
                                         if let Ok(num) = val.parse::<i32>() {
                                             if num < 0 {
@@ -272,34 +283,34 @@ pub fn sanitize_document_baselines(el: &mut Element) {
         }
     }
 
-    // Recurse into children
+    // Recurse into children up to MAX_DEPTH.
     for child in &mut el.children {
-        if let Node::Element(c) = child {
-            sanitize_document_baselines(c);
+        if let Node::Element(child_el) = child {
+            sanitize_document_baselines_at(child_el, depth + 1);
         }
     }
 
     // Clean up any empty runs that only contained U+200C
     if el.is(NS_W, "p") || el.local == "p" {
         el.children.retain(|child| {
-            if let Node::Element(r) = child {
-                if r.is(NS_W, "r") || r.local == "r" {
-                    let has_other_content = r.children.iter().any(|c| match c {
-                        Node::Element(e) => e.local != "rPr" && e.local != "t",
+            if let Node::Element(run) = child {
+                if run.is(NS_W, "r") || run.local == "r" {
+                    let has_other_content = run.children.iter().any(|item| match item {
+                        Node::Element(elem) => elem.local != "rPr" && elem.local != "t",
                         _ => true,
                     });
                     if has_other_content {
                         return true;
                     }
-                    let total_text_len: usize = r
+                    let total_text_len: usize = run
                         .children
                         .iter()
-                        .filter_map(|c| match c {
-                            Node::Element(e) if e.local == "t" => Some(
-                                e.children
+                        .filter_map(|item| match item {
+                            Node::Element(elem) if elem.local == "t" => Some(
+                                elem.children
                                     .iter()
-                                    .map(|n| match n {
-                                        Node::Text(s) => s.len(),
+                                    .map(|node| match node {
+                                        Node::Text(text) => text.len(),
                                         _ => 0,
                                     })
                                     .sum::<usize>(),
@@ -307,10 +318,10 @@ pub fn sanitize_document_baselines(el: &mut Element) {
                             _ => None,
                         })
                         .sum();
-                    let has_t_element = r
+                    let has_t_element = run
                         .children
                         .iter()
-                        .any(|c| matches!(c, Node::Element(e) if e.local == "t"));
+                        .any(|item| matches!(item, Node::Element(elem) if elem.local == "t"));
                     if has_t_element && total_text_len == 0 {
                         return false;
                     }

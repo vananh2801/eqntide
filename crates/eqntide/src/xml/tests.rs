@@ -78,6 +78,33 @@ fn preserves_comments_and_processing_instructions_in_elements() {
 }
 
 #[test]
+fn neutralizes_comment_and_processing_instruction_terminators_during_serialization() {
+    let mut root = Element::new(None, None, "root");
+    root.children
+        .push(Node::Comment("break--><injected/>--".into()));
+    root.children.push(Node::Comment("trailing-".into()));
+    root.children.push(Node::Pi("target ?><injected/>".into()));
+
+    let serialized = to_string(&root);
+    let reparsed = parse(serialized.as_bytes()).expect("sanitized XML must remain well-formed");
+    assert_eq!(reparsed.elements().count(), 0);
+    assert_eq!(reparsed.children.len(), 3);
+    assert!(matches!(reparsed.children[0], Node::Comment(_)));
+    assert!(matches!(reparsed.children[1], Node::Comment(_)));
+    assert!(matches!(reparsed.children[2], Node::Pi(_)));
+    if let Node::Comment(first) = &reparsed.children[0] {
+        assert!(!first.contains("--"));
+        assert!(!first.ends_with('-'));
+    }
+    if let Node::Comment(second) = &reparsed.children[1] {
+        assert!(!second.ends_with('-'));
+    }
+    if let Node::Pi(pi) = &reparsed.children[2] {
+        assert!(!pi.contains("?>"));
+    }
+}
+
+#[test]
 fn interns_standard_ooxml_namespaces_and_prefixes_without_heap_alloc() {
     let doc = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
         xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"
@@ -88,9 +115,9 @@ fn interns_standard_ooxml_namespaces_and_prefixes_without_heap_alloc() {
         <mc:AlternateContent><w:r><m:oMath><m:r><m:t w:space="preserve">x</m:t></m:r></m:oMath><v:shape o:ole=""><v:imagedata r:id="rId1"/></v:shape></w:r></mc:AlternateContent>
     </w:document>"#;
     let root = parse(doc).expect("valid OOXML");
-    for (p, u) in &root.nsdecls {
-        assert!(matches!(p.as_ref(), Some(Cow::Borrowed(_))));
-        assert!(matches!(u, Cow::Borrowed(_)));
+    for (prefix, uri) in &root.nsdecls {
+        assert!(matches!(prefix.as_ref(), Some(Cow::Borrowed(_))));
+        assert!(matches!(uri, Cow::Borrowed(_)));
     }
     for el in root.iter() {
         assert!(matches!(el.prefix.as_ref(), Some(Cow::Borrowed(_))));
@@ -101,5 +128,25 @@ fn interns_standard_ooxml_namespaces_and_prefixes_without_heap_alloc() {
                 assert!(matches!(attr.ns.as_ref(), Some(Cow::Borrowed(_))));
             }
         }
+    }
+}
+
+#[test]
+fn serializer_bounds_constructed_trees_and_keeps_shallow_siblings() {
+    let mut branch = Element::new(None, None, "beyond");
+    for _ in 1..MAX_DEPTH {
+        let mut parent = Element::new(None, None, "level");
+        parent.push(branch);
+        branch = parent;
+    }
+    let mut root = Element::new(None, None, "root");
+    root.push(branch);
+    root.push(Element::new(None, None, "sibling"));
+    for bytes in [to_string(&root).into_bytes(), to_bytes(&root)] {
+        parse(&bytes).expect("bounded XML round trips");
+        let output = String::from_utf8(bytes).unwrap();
+        assert_eq!(output.matches("<level").count(), MAX_DEPTH - 1);
+        assert!(!output.contains("beyond"));
+        assert!(output.ends_with("<sibling/></root>"));
     }
 }

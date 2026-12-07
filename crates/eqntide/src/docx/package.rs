@@ -14,6 +14,7 @@ use crate::xml::{self, Element, Node};
 
 use super::consts::*;
 
+const MAX_DOCX_ENTRIES: usize = 16_384;
 const MAX_DOCX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_DOCX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const STREAM_COMPRESS_BATCH: usize = 64;
@@ -167,6 +168,15 @@ pub(super) struct Package {
 impl Package {
     pub(super) fn read(input: &[u8]) -> Result<Self> {
         let mut archive = zip::ZipArchive::new(Cursor::new(input))?;
+        if archive.len() > MAX_DOCX_ENTRIES {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "DOCX archive contains {} entries, exceeding maximum limit of {MAX_DOCX_ENTRIES}",
+                    archive.len()
+                ),
+            )));
+        }
         let mut pkg = Package {
             entries: Vec::with_capacity(archive.len()),
             index: HashMap::new(),
@@ -221,6 +231,15 @@ impl Package {
     pub(super) fn open(path: &Path) -> Result<Self> {
         let file = File::open(path)?;
         let mut archive = zip::ZipArchive::new(BufReader::new(file))?;
+        if archive.len() > MAX_DOCX_ENTRIES {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "DOCX archive contains {} entries, exceeding maximum limit of {MAX_DOCX_ENTRIES}",
+                    archive.len()
+                ),
+            )));
+        }
         let mut pkg = Package {
             entries: Vec::with_capacity(archive.len()),
             index: HashMap::new(),
@@ -812,5 +831,31 @@ mod tests {
         assert_eq!(updated.get("word/media/img.bin").unwrap(), b"keep");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oversized_entry_count_archive_is_rejected_before_allocation() {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for idx in 0..=MAX_DOCX_ENTRIES {
+            writer.start_file(format!("e/{idx}"), opts).unwrap();
+        }
+        let zip_bytes = writer.finish().unwrap().into_inner();
+
+        let read_err = match Package::read(&zip_bytes) {
+            Ok(_) => panic!("archive exceeding MAX_DOCX_ENTRIES must be rejected by read"),
+            Err(err) => err,
+        };
+        assert!(read_err.to_string().contains("exceeding maximum limit"));
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let file_path = temp_dir.path().join("entry_bomb.docx");
+        std::fs::write(&file_path, &zip_bytes).unwrap();
+        let open_err = match Package::open(&file_path) {
+            Ok(_) => panic!("archive exceeding MAX_DOCX_ENTRIES must be rejected by open"),
+            Err(err) => err,
+        };
+        assert!(open_err.to_string().contains("exceeding maximum limit"));
     }
 }

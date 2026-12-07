@@ -788,3 +788,63 @@ fn analyze_latex_rejects_unknown_mode_with_400() {
     .unwrap_err();
     assert_eq!(err.kind, crate::service::ServiceErrorKind::InvalidInput);
 }
+
+#[test]
+fn latex_extensions_enforce_max_depth_and_linear_rewriting() {
+    let deep_braces = format!("{}x{}", "{".repeat(65), "}".repeat(65));
+    assert!(parse_latex_to_mathml(&deep_braces).is_err());
+
+    let deep_left = format!("{}x{}", r"\left(".repeat(65), r"\right)".repeat(65));
+    assert!(parse_latex_to_mathml(&deep_left).is_err());
+
+    let extreme_left = format!("{}x{}", r"\left(".repeat(500), r"\right)".repeat(500));
+    assert!(parse_latex_to_mathml(&extreme_left).is_err());
+
+    let deep_pmatrix = format!(
+        "{}x{}",
+        r"\begin{pmatrix}".repeat(65),
+        r"\end{pmatrix}".repeat(65)
+    );
+    assert!(parse_latex_to_mathml(&deep_pmatrix).is_err());
+
+    let extreme_pmatrix = format!(
+        "{}x{}",
+        r"\begin{pmatrix}".repeat(500),
+        r"\end{pmatrix}".repeat(500)
+    );
+    assert!(parse_latex_to_mathml(&extreme_pmatrix).is_err());
+
+    let deep_cases = format!(
+        "{}x{}",
+        r"\begin{cases}".repeat(65),
+        r"\end{cases}".repeat(65)
+    );
+    assert!(parse_latex_to_mathml(&deep_cases).is_err());
+
+    let deep_script_pairs = format!("x{}", "_1^2".repeat(65));
+    assert!(parse_latex_to_mathml(&deep_script_pairs).is_err());
+
+    let deep_chained_sup = format!("x{}", "^2".repeat(65));
+    assert!(parse_latex_to_mathml(&deep_chained_sup).is_err());
+
+    let deep_unbraced_sqrt = format!("{}x", r"\sqrt ".repeat(65));
+    assert!(parse_latex_to_mathml(&deep_unbraced_sqrt).is_err());
+
+    let mixed_script_braces = format!(
+        "{}x{}",
+        format!("x{}", "_1^2".repeat(20) + "_{").repeat(4),
+        "}".repeat(4)
+    );
+    assert!(parse_latex_to_mathml(&mixed_script_braces).is_err());
+
+    // Wide flat expressions with many terms remain valid.
+    let wide_terms = (0..120)
+        .map(|idx| format!("x_{idx}^2"))
+        .collect::<Vec<_>>()
+        .join("+");
+    assert!(parse_latex_to_mathml(&wide_terms).is_ok());
+
+    // Moderate nesting well within the 64-level cap continues to parse.
+    let nested_left = format!("{}x{}", r"\left(".repeat(12), r"\right)".repeat(12));
+    assert!(parse_latex_to_mathml(&nested_left).is_ok());
+}

@@ -352,6 +352,7 @@ struct CfbHeader {
 }
 
 const MAX_CFB_MINI_CUTOFF: usize = 65_536;
+const MAX_MTEF_BYTES: usize = 4 * 1024 * 1024;
 
 impl CfbHeader {
     fn parse(data: &[u8]) -> Option<Self> {
@@ -785,6 +786,9 @@ pub fn extract_mtef_from_emf(data: &[u8]) -> Option<Vec<u8>> {
                         } else {
                             body
                         };
+                        if payload.len().saturating_add(take.len()) > MAX_MTEF_BYTES {
+                            return None;
+                        }
                         payload.extend_from_slice(take);
                     }
                 }
@@ -851,6 +855,9 @@ pub fn extract_mtef_from_wmf(data: &[u8]) -> Option<Vec<u8>> {
                 } else {
                     body
                 };
+                if payload.len().saturating_add(take.len()) > MAX_MTEF_BYTES {
+                    return None;
+                }
                 payload.extend_from_slice(take);
             }
         }
@@ -954,5 +961,69 @@ mod tests {
 
         let truncated = &make_ole(&native).unwrap()[..SECTOR];
         assert_eq!(read_ole_stream(truncated, MTEF_STREAM_NAMES), None);
+    }
+
+    #[test]
+    fn oversized_multi_chunk_emf_and_wmf_mtef_streams_are_rejected() {
+        let build_emf = |chunk_count: usize, chunk_len: usize| {
+            let mut emf = vec![0u8; 88];
+            put_u32(&mut emf, 0, 1); // EMR_HEADER
+            put_u32(&mut emf, 4, 88);
+            put_u32(&mut emf, 40, 0x464D_4520); // " EMF"
+            let total_bytes = (chunk_count * chunk_len) as u32;
+            for idx in 0..chunk_count {
+                let mut comment = Vec::with_capacity(18 + chunk_len);
+                comment.extend_from_slice(b"AppsMFCC");
+                comment.extend_from_slice(&[0u8; 2]);
+                comment.extend_from_slice(&total_bytes.to_le_bytes());
+                comment.extend_from_slice(&(chunk_len as u32).to_le_bytes());
+                let fill = if idx == 0 { 5u8 } else { 0u8 };
+                comment.resize(18 + chunk_len, fill);
+                let padded_len = (comment.len() + 3) & !3;
+                let record_size = 12 + padded_len;
+                emf.extend_from_slice(&0x0000_0046u32.to_le_bytes()); // EMR_COMMENT
+                emf.extend_from_slice(&(record_size as u32).to_le_bytes());
+                emf.extend_from_slice(&(comment.len() as u32).to_le_bytes());
+                emf.extend_from_slice(&comment);
+                emf.resize(emf.len() + (padded_len - comment.len()), 0);
+            }
+            emf
+        };
+
+        let valid_emf = build_emf(2, 64);
+        assert_eq!(extract_mtef_from_emf(&valid_emf).unwrap().len(), 128);
+        let oversized_emf = build_emf(5, 1024 * 1024);
+        assert!(extract_mtef_from_emf(&oversized_emf).is_none());
+
+        let build_wmf = |chunk_count: usize, chunk_len: usize| {
+            let mut wmf = vec![0u8; 18]; // standard METAHEADER
+            let total_bytes = (chunk_count * chunk_len) as u32;
+            for idx in 0..chunk_count {
+                let mut chunk = Vec::with_capacity(18 + chunk_len);
+                chunk.extend_from_slice(b"AppsMFCC");
+                chunk.extend_from_slice(&[0u8; 2]);
+                chunk.extend_from_slice(&total_bytes.to_le_bytes());
+                chunk.extend_from_slice(&(chunk_len as u32).to_le_bytes());
+                let fill = if idx == 0 { 5u8 } else { 0u8 };
+                chunk.resize(18 + chunk_len, fill);
+                let byte_len = chunk.len();
+                let padded_len = (byte_len + 1) & !1;
+                let record_words = (10 + padded_len) / 2;
+                wmf.extend_from_slice(&(record_words as u32).to_le_bytes());
+                wmf.extend_from_slice(&0x0626u16.to_le_bytes()); // META_ESCAPE
+                wmf.extend_from_slice(&15u16.to_le_bytes()); // MFCOMMENT
+                wmf.extend_from_slice(&(byte_len as u16).to_le_bytes());
+                wmf.extend_from_slice(&chunk);
+                if padded_len > byte_len {
+                    wmf.push(0);
+                }
+            }
+            wmf
+        };
+
+        let valid_wmf = build_wmf(2, 64);
+        assert_eq!(extract_mtef_from_wmf(&valid_wmf).unwrap().len(), 128);
+        let oversized_wmf = build_wmf(75, 60_000);
+        assert!(extract_mtef_from_wmf(&oversized_wmf).is_none());
     }
 }

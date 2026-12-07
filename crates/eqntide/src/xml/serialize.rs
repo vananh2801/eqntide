@@ -3,35 +3,24 @@
 use super::parse::lookup_in_scope;
 use super::*;
 
-// ── Serialisation ─────────────────────────────────────────────────────────────
-
-/// Internal conversion stage helper.
-fn escape_text(source: &str, out: &mut String) {
-    for c in source.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\r' => out.push_str("&#13;"),
-            c => out.push(c),
-        }
-    }
+/// Serialise `root` without an XML declaration.
+pub fn to_string(root: &Element) -> String {
+    let mut serializer = XmlSerializer::new();
+    serializer.write_element(root, 1);
+    serializer.into_string()
 }
 
-/// Internal conversion stage helper.
-fn escape_attr(source: &str, out: &mut String) {
-    for c in source.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            '\t' => out.push_str("&#9;"),
-            c => out.push(c),
-        }
-    }
+/// Serialise `root` as a standalone UTF-8 document, with an XML declaration
+/// (`<?xml version='1.0' encoding='UTF-8' standalone='yes'?>`), exactly like
+/// `lxml.etree.tostring(root, xml_declaration=True, encoding="UTF-8",
+/// standalone=True)`.
+pub fn to_bytes(root: &Element) -> Vec<u8> {
+    let mut serializer = XmlSerializer::new();
+    serializer
+        .out
+        .push_str("<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n");
+    serializer.write_element(root, 1);
+    serializer.into_string().into_bytes()
 }
 
 /// Find (or create, by pushing a declaration) the prefix to use for `uri`.
@@ -110,10 +99,10 @@ impl XmlSerializer {
         prefix
     }
 
-    fn qualified_name(&mut self, e: &Element, decls: &mut Vec<NsDecl>) -> String {
+    fn qualified_name(&mut self, elem: &Element, decls: &mut Vec<NsDecl>) -> String {
         // Element name.
-        let eprefix = match e.ns.as_deref() {
-            Some(uri) => self.pick_prefix(decls, e.prefix.as_deref(), uri, false),
+        let eprefix = match elem.ns.as_deref() {
+            Some(uri) => self.pick_prefix(decls, elem.prefix.as_deref(), uri, false),
             None => {
                 // No namespace: make sure no default namespace leaks in.
                 if lookup_in_scope(&self.scope, None).is_some() {
@@ -126,22 +115,22 @@ impl XmlSerializer {
         };
 
         match eprefix {
-            Some(prefix) => format!("{prefix}:{}", e.local),
-            None => e.local.clone(),
+            Some(prefix) => format!("{prefix}:{}", elem.local),
+            None => elem.local.clone(),
         }
     }
 
-    fn attribute_names(&mut self, e: &Element, decls: &mut Vec<NsDecl>) -> Vec<String> {
-        let mut attr_names: Vec<String> = Vec::with_capacity(e.attrs.len());
-        for a in &e.attrs {
-            let name = match a.ns.as_deref() {
+    fn attribute_names(&mut self, elem: &Element, decls: &mut Vec<NsDecl>) -> Vec<String> {
+        let mut attr_names: Vec<String> = Vec::with_capacity(elem.attrs.len());
+        for attr in &elem.attrs {
+            let name = match attr.ns.as_deref() {
                 Some(uri) => {
-                    match self.pick_prefix(decls, a.prefix.as_deref(), uri, true) {
-                        Some(prefix) => format!("{prefix}:{}", a.local),
-                        None => a.local.clone(), // unreachable for attributes, kept defensive
+                    match self.pick_prefix(decls, attr.prefix.as_deref(), uri, true) {
+                        Some(prefix) => format!("{prefix}:{}", attr.local),
+                        None => attr.local.clone(), // unreachable for attributes, kept defensive
                     }
                 }
-                None => a.local.clone(),
+                None => attr.local.clone(),
             };
             attr_names.push(name);
         }
@@ -150,60 +139,63 @@ impl XmlSerializer {
     }
 
     fn write_declarations(&mut self, decls: &[NsDecl]) {
-        for (prefix, u) in decls {
+        for (prefix, uri) in decls {
             match prefix {
                 Some(prefix) => write!(self.out, " xmlns:{prefix}=\"").unwrap(),
                 None => self.out.push_str(" xmlns=\""),
             }
-            escape_attr(u, &mut self.out);
+            escape_attr(uri, &mut self.out);
             self.out.push('"');
         }
     }
 
     fn write_attributes(&mut self, attrs: &[Attr], names: &[String]) {
-        for (a, name) in attrs.iter().zip(names) {
+        for (attr, name) in attrs.iter().zip(names) {
             write!(self.out, " {name}=\"").unwrap();
-            escape_attr(&a.value, &mut self.out);
+            escape_attr(&attr.value, &mut self.out);
             self.out.push('"');
         }
     }
 
-    fn write_children(&mut self, children: &[Node]) {
+    fn write_children(&mut self, children: &[Node], depth: usize) {
         for node in children {
             match node {
-                Node::Element(child) => self.write_element(child),
+                Node::Element(child) => self.write_element(child, depth + 1),
                 Node::Text(text) => escape_text(text, &mut self.out),
                 Node::Comment(comment) => {
                     self.out.push_str("<!--");
-                    self.out.push_str(comment);
+                    write_sanitized_comment(comment, &mut self.out);
                     self.out.push_str("-->");
                 }
                 Node::Pi(pi) => {
                     self.out.push_str("<?");
-                    self.out.push_str(pi);
+                    write_sanitized_pi(pi, &mut self.out);
                     self.out.push_str("?>");
                 }
             }
         }
     }
 
-    fn write_element(&mut self, e: &Element) {
+    fn write_element(&mut self, elem: &Element, depth: usize) {
+        if depth > MAX_DEPTH {
+            return;
+        }
         let mark = self.scope.len();
-        let mut decls = e.nsdecls.clone();
-        self.scope.extend(e.nsdecls.iter().cloned());
-        let qname = self.qualified_name(e, &mut decls);
-        let attr_names = self.attribute_names(e, &mut decls);
+        let mut decls = elem.nsdecls.clone();
+        self.scope.extend(elem.nsdecls.iter().cloned());
+        let qname = self.qualified_name(elem, &mut decls);
+        let attr_names = self.attribute_names(elem, &mut decls);
 
         self.out.push('<');
         self.out.push_str(&qname);
         self.write_declarations(&decls);
-        self.write_attributes(&e.attrs, &attr_names);
+        self.write_attributes(&elem.attrs, &attr_names);
 
-        if e.children.is_empty() {
+        if elem.children.is_empty() {
             self.out.push_str("/>");
         } else {
             self.out.push('>');
-            self.write_children(&e.children);
+            self.write_children(&elem.children, depth);
             self.out.push_str("</");
             self.out.push_str(&qname);
             self.out.push('>');
@@ -212,22 +204,54 @@ impl XmlSerializer {
     }
 }
 
-/// Serialise `root` without an XML declaration.
-pub fn to_string(root: &Element) -> String {
-    let mut serializer = XmlSerializer::new();
-    serializer.write_element(root);
-    serializer.into_string()
+fn escape_text(source: &str, out: &mut String) {
+    for ch in source.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\r' => out.push_str("&#13;"),
+            ch => out.push(ch),
+        }
+    }
 }
 
-/// Serialise `root` as a standalone UTF-8 document, with an XML declaration
-/// (`<?xml version='1.0' encoding='UTF-8' standalone='yes'?>`), exactly like
-/// `lxml.etree.tostring(root, xml_declaration=True, encoding="UTF-8",
-/// standalone=True)`.
-pub fn to_bytes(root: &Element) -> Vec<u8> {
-    let mut serializer = XmlSerializer::new();
-    serializer
-        .out
-        .push_str("<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n");
-    serializer.write_element(root);
-    serializer.into_string().into_bytes()
+fn escape_attr(source: &str, out: &mut String) {
+    for ch in source.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            '\t' => out.push_str("&#9;"),
+            ch => out.push(ch),
+        }
+    }
+}
+
+fn write_sanitized_comment(comment: &str, out: &mut String) {
+    let mut prev_dash = false;
+    for ch in comment.chars() {
+        if ch == '-' && prev_dash {
+            out.push(' ');
+        }
+        out.push(ch);
+        prev_dash = ch == '-';
+    }
+    if prev_dash {
+        out.push(' ');
+    }
+}
+
+fn write_sanitized_pi(pi: &str, out: &mut String) {
+    let mut prev_question = false;
+    for ch in pi.chars() {
+        if ch == '>' && prev_question {
+            out.push(' ');
+        }
+        out.push(ch);
+        prev_question = ch == '?';
+    }
 }

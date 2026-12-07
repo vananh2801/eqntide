@@ -72,3 +72,45 @@ fn fallback_objects_also_define_their_picture_type() {
         definition.attr(None, "id")
     );
 }
+
+#[test]
+fn sanitize_document_baselines_respects_max_depth_without_stack_overflow() {
+    let make_leaked_run = || {
+        let mut run = Element::new(Some(NS_W), Some("w"), "r");
+        let mut rpr = Element::new(Some(NS_W), Some("w"), "rPr");
+        let mut pos = Element::new(Some(NS_W), Some("w"), "position");
+        pos.set_attr(Some(NS_W), Some("w"), "val", "-8");
+        rpr.push(pos);
+        run.push(rpr);
+        let mut text = Element::new(Some(NS_W), Some("w"), "t");
+        text.children.push(Node::Text("hello".into()));
+        run.push(text);
+        run
+    };
+
+    // Build a 320-level nested tree with leaked runs at depth 1 (inside limit) and depth 320 (beyond MAX_DEPTH).
+    let mut deepest = make_leaked_run();
+    for _ in 0..319 {
+        let mut wrapper = Element::new(Some(NS_W), Some("w"), "box");
+        wrapper.push(deepest);
+        deepest = wrapper;
+    }
+    let mut root = Element::new(Some(NS_W), Some("w"), "document");
+    root.push(make_leaked_run());
+    root.push(deepest);
+
+    sanitize_document_baselines(&mut root);
+
+    // Shallow run at depth 1 had its leaked negative w:position removed.
+    let shallow_run = root.elements().next().unwrap();
+    let shallow_rpr = shallow_run.find(NS_W, "rPr").unwrap();
+    assert!(shallow_rpr.find(NS_W, "position").is_none());
+
+    // Deep run beyond MAX_DEPTH was cleanly skipped without overflowing the stack.
+    let mut cursor = root.elements().nth(1).unwrap();
+    for _ in 0..319 {
+        cursor = cursor.elements().next().unwrap();
+    }
+    let deep_rpr = cursor.find(NS_W, "rPr").unwrap();
+    assert!(deep_rpr.find(NS_W, "position").is_some());
+}

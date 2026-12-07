@@ -29,3 +29,6 @@ latex2mathml = "0.2.3"
 directories = { workspace = true }
 rayon = { workspace = true }
 tempfile = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }

@@ -1232,6 +1232,7 @@ dependencies = [
  "quick-xml",
  "rayon",
  "read-fonts 0.47.0",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "skrifa 0.50.0",
