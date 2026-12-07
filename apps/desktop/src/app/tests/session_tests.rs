@@ -1147,3 +1147,62 @@ fn desktop_editor_errors_group_by_session_id_and_surface_report_status_without_p
         .status
         .contains("eqntide-error_20260615_120000_convert-omml"));
 }
+
+#[test]
+fn desktop_error_reports_redact_ipc_secret() {
+    let ctx = egui::Context::default();
+    let state_dir = tempfile::tempdir().unwrap();
+    let report_root = tempfile::tempdir().unwrap();
+    let (raw_tx, rx) = std::sync::mpsc::channel();
+    let tx = crate::EventSender::new(raw_tx);
+
+    let instance = crate::instance::acquire_in(state_dir.path(), &[], tx.clone())
+        .unwrap()
+        .expect("acquire primary instance");
+    let ipc_secret = instance.ipc_secret().to_owned();
+    assert!(ipc_secret.len() >= 32);
+
+    let mut app = App::from_parts(Some(instance), tx, rx, Vec::new());
+    app.persisted.error_report_dir = Some(report_root.path().to_string_lossy().into_owned());
+    app.sync_error_report_dir();
+
+    // 1. Standalone desktop recorder scrubs ipc.secret from Markdown and inline payloads.
+    let standalone_bundle = app
+        .record_editor_error(
+            "uri_launch",
+            &format!("IPC launch failed for token {ipc_secret}"),
+            Some("sess-ipc-standalone"),
+            Some("edit"),
+            Some("desktop"),
+            Some("latex"),
+            Some(&format!("secret={ipc_secret}")),
+        )
+        .expect("standalone error report written");
+    let standalone_name = standalone_bundle.file_name().unwrap().to_string_lossy();
+    let standalone_md =
+        std::fs::read_to_string(standalone_bundle.join(format!("{standalone_name}.md"))).unwrap();
+    assert!(!standalone_md.contains(&ipc_secret), "{standalone_md}");
+    assert!(standalone_md.contains("<REDACTED>"), "{standalone_md}");
+
+    // 2. Hosted bridge recorder also scrubs ipc.secret once attached via Event::Bridge.
+    let server = eqntide_bridge::start_bridge_server("127.0.0.1:0").expect("start test bridge");
+    app.tx.send(Event::Bridge(Ok(Some(server)))).unwrap();
+    app.process_events(&ctx);
+
+    let bridge_bundle = app
+        .record_editor_error(
+            "session_update",
+            &format!("bridge update leaked {ipc_secret}"),
+            Some("sess-ipc-bridge"),
+            Some("edit"),
+            Some("word"),
+            Some("mathml"),
+            Some(&format!("<math><mi>{ipc_secret}</mi></math>")),
+        )
+        .expect("bridge error report written");
+    let bridge_name = bridge_bundle.file_name().unwrap().to_string_lossy();
+    let bridge_md =
+        std::fs::read_to_string(bridge_bundle.join(format!("{bridge_name}.md"))).unwrap();
+    assert!(!bridge_md.contains(&ipc_secret), "{bridge_md}");
+    assert!(bridge_md.contains("<REDACTED>"), "{bridge_md}");
+}

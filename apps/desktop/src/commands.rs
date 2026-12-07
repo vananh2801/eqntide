@@ -4,6 +4,7 @@
 use crate::palette;
 
 const COMMANDS: &[(&str, &str, &str)] = eqntide::catalog::COMMANDS;
+const MAX_DEPTH: usize = 64;
 
 /// Autocomplete entry shown in the canvas backslash popup.
 #[derive(Clone, Copy)]
@@ -188,160 +189,10 @@ pub fn bare_command_error(name: &str) -> String {
 }
 
 /// Validates desktop LaTeX input (both Equation Canvas command buffers and `LaTeX source`)
-/// for argument completeness, balanced `\left`/`\right` fences, and specialized font-alphabet constraints.
+/// for argument completeness, balanced `\left`/`\right` fences, nesting depth, and specialized
+/// font-alphabet constraints.
 pub fn validate_desktop_latex(source: &str) -> Result<(), String> {
-    let mut scanner = Scanner {
-        src: source,
-        pos: 0,
-    };
-    let mut left_depth = 0usize;
-    while let Some(ch) = scanner.peek_char() {
-        if ch == '{' {
-            let saved = scanner.pos;
-            if let Some(inner) = scanner.read_braced() {
-                if let Some((cmd, body)) = match_style_group_prefix(inner) {
-                    if body.trim().is_empty() {
-                        return Err(bare_command_error(cmd));
-                    }
-                    validate_desktop_latex(body)?;
-                } else {
-                    validate_desktop_latex(inner)?;
-                }
-            } else {
-                if let Some((cmd, _)) = match_style_group_prefix(&scanner.src[saved + 1..]) {
-                    return Err(bare_command_error(cmd));
-                }
-                scanner.pos = saved + 1;
-            }
-            continue;
-        }
-        if ch == '\\' {
-            scanner.pos += 1;
-            let Some(next) = scanner.peek_char() else {
-                break;
-            };
-            if !next.is_ascii_alphabetic() {
-                scanner.pos += next.len_utf8();
-                continue;
-            }
-            let cmd_start = scanner.pos;
-            while scanner
-                .peek_char()
-                .is_some_and(|next_ch| next_ch.is_ascii_alphabetic())
-            {
-                scanner.pos += 1;
-            }
-            let cmd = &scanner.src[cmd_start..scanner.pos];
-            match cmd {
-                "left" => {
-                    scanner.skip_ws();
-                    if !scanner.read_delimiter_token() {
-                        return Err(
-                            r"Invalid LaTeX command. Use \left...\right with matching delimiters."
-                                .into(),
-                        );
-                    }
-                    left_depth += 1;
-                }
-                "right" => {
-                    if left_depth == 0 {
-                        return Err(
-                            r"Invalid LaTeX command. Unmatched \right delimiter without a preceding \left."
-                                .into(),
-                        );
-                    }
-                    left_depth -= 1;
-                    scanner.skip_ws();
-                    if !scanner.read_delimiter_token() {
-                        return Err(
-                            r"Invalid LaTeX command. Use \left...\right with a closing delimiter."
-                                .into(),
-                        );
-                    }
-                }
-                "middle" => {
-                    if left_depth == 0 {
-                        return Err(
-                            r"Invalid LaTeX command. \middle must appear between \left and \right."
-                                .into(),
-                        );
-                    }
-                    scanner.skip_ws();
-                    if !scanner.read_delimiter_token() {
-                        return Err(
-                            r"Invalid LaTeX command. \middle requires a delimiter token.".into(),
-                        );
-                    }
-                }
-                "text" => {
-                    scanner.skip_ws();
-                    let Some(inner) = scanner.read_braced() else {
-                        return Err(bare_command_error("text"));
-                    };
-                    if inner.is_empty() {
-                        return Err(bare_command_error("text"));
-                    }
-                }
-                "mathbb" | "mathcal" | "mathscr" | "mathfrak" => {
-                    scanner.skip_ws();
-                    let Some(inner) = scanner.read_braced() else {
-                        return Err(bare_command_error(cmd));
-                    };
-                    let trimmed = inner.trim();
-                    if trimmed.is_empty() {
-                        return Err(bare_command_error(cmd));
-                    }
-                    validate_specialized_alphabet(cmd, trimmed)?;
-                }
-                "mathrm" | "mathbf" | "mathit" | "boldsymbol" | "operatorname" | "textstyle"
-                | "displaystyle" => {
-                    scanner.skip_ws();
-                    let Some(inner) = scanner.read_braced() else {
-                        return Err(bare_command_error(cmd));
-                    };
-                    if inner.trim().is_empty() {
-                        return Err(bare_command_error(cmd));
-                    }
-                    validate_desktop_latex(inner)?;
-                }
-                "hspace" => {
-                    scanner.skip_ws();
-                    let Some(inner) = scanner.read_braced() else {
-                        return Err(bare_command_error("hspace"));
-                    };
-                    if inner.trim().is_empty() {
-                        return Err(bare_command_error("hspace"));
-                    }
-                }
-                "enclose" => {
-                    scanner.skip_ws();
-                    let Some(notation) = scanner.read_braced() else {
-                        return Err(bare_command_error("enclose"));
-                    };
-                    if notation.trim().is_empty() {
-                        return Err(bare_command_error("enclose"));
-                    }
-                    scanner.skip_ws();
-                    let Some(body) = scanner.read_braced() else {
-                        return Err(bare_command_error("enclose"));
-                    };
-                    if body.trim().is_empty() {
-                        return Err(bare_command_error("enclose"));
-                    }
-                    validate_desktop_latex(body)?;
-                }
-                _ => {}
-            }
-            continue;
-        }
-        scanner.pos += ch.len_utf8();
-    }
-    if left_depth > 0 {
-        return Err(
-            r"Invalid LaTeX command. Unclosed \left delimiter must end with \right.".into(),
-        );
-    }
-    Ok(())
+    validate_desktop_latex_depth(source, 0)
 }
 
 /// Returns deduplicated autocomplete suggestions matching `prefix` (prioritizing `\left` fence forms when prefixed with `left`).
@@ -448,23 +299,31 @@ impl<'a> Scanner<'a> {
         false
     }
 
-    fn read_braced(&mut self) -> Option<&'a str> {
+    fn read_braced(&mut self, base_depth: usize) -> Result<Option<&'a str>, String> {
         if !self.rest().starts_with('{') {
-            return None;
+            return Ok(None);
         }
         let start = self.pos + 1;
-        let mut depth = 1usize;
+        let mut brace_depth = 1usize;
+        if base_depth + brace_depth > MAX_DEPTH {
+            return Err(nesting_depth_error());
+        }
         let mut escaped = false;
         for (offset, ch) in self.src[start..].char_indices() {
             if !escaped {
                 match ch {
-                    '{' => depth += 1,
+                    '{' => {
+                        brace_depth += 1;
+                        if base_depth + brace_depth > MAX_DEPTH {
+                            return Err(nesting_depth_error());
+                        }
+                    }
                     '}' => {
-                        depth -= 1;
-                        if depth == 0 {
+                        brace_depth -= 1;
+                        if brace_depth == 0 {
                             let end = start + offset;
                             self.pos = end + 1;
-                            return Some(&self.src[start..end]);
+                            return Ok(Some(&self.src[start..end]));
                         }
                     }
                     _ => {}
@@ -472,8 +331,295 @@ impl<'a> Scanner<'a> {
             }
             escaped = !escaped && ch == '\\';
         }
-        None
+        Ok(None)
     }
+
+    fn read_bracketed(&mut self, base_depth: usize) -> Result<Option<&'a str>, String> {
+        if !self.rest().starts_with('[') {
+            return Ok(None);
+        }
+        let start = self.pos + 1;
+        let mut bracket_depth = 1usize;
+        if base_depth + bracket_depth > MAX_DEPTH {
+            return Err(nesting_depth_error());
+        }
+        let mut escaped = false;
+        for (offset, ch) in self.src[start..].char_indices() {
+            if !escaped {
+                match ch {
+                    '[' => {
+                        bracket_depth += 1;
+                        if base_depth + bracket_depth > MAX_DEPTH {
+                            return Err(nesting_depth_error());
+                        }
+                    }
+                    ']' => {
+                        bracket_depth -= 1;
+                        if bracket_depth == 0 {
+                            let end = start + offset;
+                            self.pos = end + 1;
+                            return Ok(Some(&self.src[start..end]));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            escaped = !escaped && ch == '\\';
+        }
+        Ok(None)
+    }
+}
+
+fn validate_desktop_latex_depth(source: &str, depth: usize) -> Result<(), String> {
+    if depth > MAX_DEPTH {
+        return Err(nesting_depth_error());
+    }
+    let mut scanner = Scanner {
+        src: source,
+        pos: 0,
+    };
+    let mut left_depth = 0usize;
+    let mut env_depth = 0usize;
+    let mut script_depth = 0usize;
+    let mut expecting_script_atom = false;
+    while let Some(ch) = scanner.peek_char() {
+        let current_depth = depth + left_depth + env_depth;
+        let mut was_script_atom = false;
+        if matches!(ch, '^' | '_') {
+            script_depth += 1;
+            if current_depth + script_depth > MAX_DEPTH {
+                return Err(nesting_depth_error());
+            }
+            expecting_script_atom = true;
+        } else if !ch.is_whitespace() {
+            was_script_atom = expecting_script_atom;
+            if !expecting_script_atom {
+                script_depth = 0;
+            }
+            expecting_script_atom = false;
+        }
+        let atom_base_depth = if was_script_atom {
+            current_depth + script_depth - 1
+        } else {
+            current_depth
+        };
+        if ch == '{' {
+            let saved = scanner.pos;
+            if let Some(inner) = scanner.read_braced(atom_base_depth)? {
+                if let Some((cmd, body)) = match_style_group_prefix(inner) {
+                    if body.trim().is_empty() {
+                        return Err(bare_command_error(cmd));
+                    }
+                    validate_desktop_latex_depth(body, atom_base_depth + 1)?;
+                } else {
+                    validate_desktop_latex_depth(inner, atom_base_depth + 1)?;
+                }
+            } else {
+                if let Some((cmd, _)) = match_style_group_prefix(&scanner.src[saved + 1..]) {
+                    return Err(bare_command_error(cmd));
+                }
+                scanner.pos = saved + 1;
+            }
+            continue;
+        }
+        if ch == '\\' {
+            scanner.pos += 1;
+            let Some(next) = scanner.peek_char() else {
+                break;
+            };
+            if !next.is_ascii_alphabetic() {
+                scanner.pos += next.len_utf8();
+                continue;
+            }
+            let cmd_start = scanner.pos;
+            while scanner
+                .peek_char()
+                .is_some_and(|next_ch| next_ch.is_ascii_alphabetic())
+            {
+                scanner.pos += 1;
+            }
+            let cmd = &scanner.src[cmd_start..scanner.pos];
+            match cmd {
+                "left" => {
+                    scanner.skip_ws();
+                    if !scanner.read_delimiter_token() {
+                        return Err(
+                            r"Invalid LaTeX command. Use \left...\right with matching delimiters."
+                                .into(),
+                        );
+                    }
+                    left_depth += 1;
+                    if depth + left_depth + env_depth > MAX_DEPTH {
+                        return Err(nesting_depth_error());
+                    }
+                }
+                "right" => {
+                    if left_depth == 0 {
+                        return Err(
+                            r"Invalid LaTeX command. Unmatched \right delimiter without a preceding \left."
+                                .into(),
+                        );
+                    }
+                    left_depth -= 1;
+                    scanner.skip_ws();
+                    if !scanner.read_delimiter_token() {
+                        return Err(
+                            r"Invalid LaTeX command. Use \left...\right with a closing delimiter."
+                                .into(),
+                        );
+                    }
+                }
+                "middle" => {
+                    if left_depth == 0 {
+                        return Err(
+                            r"Invalid LaTeX command. \middle must appear between \left and \right."
+                                .into(),
+                        );
+                    }
+                    scanner.skip_ws();
+                    if !scanner.read_delimiter_token() {
+                        return Err(
+                            r"Invalid LaTeX command. \middle requires a delimiter token.".into(),
+                        );
+                    }
+                }
+                "begin" => {
+                    env_depth += 1;
+                    if depth + left_depth + env_depth > MAX_DEPTH {
+                        return Err(nesting_depth_error());
+                    }
+                }
+                "end" => {
+                    env_depth = env_depth.saturating_sub(1);
+                }
+                "text" => {
+                    scanner.skip_ws();
+                    let Some(inner) = scanner.read_braced(atom_base_depth)? else {
+                        return Err(bare_command_error("text"));
+                    };
+                    if inner.is_empty() {
+                        return Err(bare_command_error("text"));
+                    }
+                }
+                "mathbb" | "mathcal" | "mathscr" | "mathfrak" => {
+                    scanner.skip_ws();
+                    let Some(inner) = scanner.read_braced(atom_base_depth)? else {
+                        return Err(bare_command_error(cmd));
+                    };
+                    let trimmed = inner.trim();
+                    if trimmed.is_empty() {
+                        return Err(bare_command_error(cmd));
+                    }
+                    validate_specialized_alphabet(cmd, trimmed)?;
+                }
+                "mathrm" | "mathbf" | "mathit" | "boldsymbol" | "operatorname" | "textstyle"
+                | "displaystyle" => {
+                    scanner.skip_ws();
+                    let Some(inner) = scanner.read_braced(atom_base_depth)? else {
+                        return Err(bare_command_error(cmd));
+                    };
+                    if inner.trim().is_empty() {
+                        return Err(bare_command_error(cmd));
+                    }
+                    validate_desktop_latex_depth(inner, atom_base_depth + 1)?;
+                }
+                "hspace" => {
+                    scanner.skip_ws();
+                    let Some(inner) = scanner.read_braced(atom_base_depth)? else {
+                        return Err(bare_command_error("hspace"));
+                    };
+                    if inner.trim().is_empty() {
+                        return Err(bare_command_error("hspace"));
+                    }
+                }
+                "enclose" => {
+                    scanner.skip_ws();
+                    let Some(notation) = scanner.read_braced(atom_base_depth)? else {
+                        return Err(bare_command_error("enclose"));
+                    };
+                    if notation.trim().is_empty() {
+                        return Err(bare_command_error("enclose"));
+                    }
+                    scanner.skip_ws();
+                    let Some(body) = scanner.read_braced(atom_base_depth)? else {
+                        return Err(bare_command_error("enclose"));
+                    };
+                    if body.trim().is_empty() {
+                        return Err(bare_command_error("enclose"));
+                    }
+                    validate_desktop_latex_depth(body, atom_base_depth + 1)?;
+                }
+                "sqrt" => {
+                    let saved = scanner.pos;
+                    scanner.skip_ws();
+                    if let Some(degree) = scanner.read_bracketed(atom_base_depth)? {
+                        validate_desktop_latex_depth(degree, atom_base_depth + 1)?;
+                    } else if scanner.rest().starts_with('[') {
+                        scanner.pos = saved;
+                        continue;
+                    }
+                    let arg_saved = scanner.pos;
+                    scanner.skip_ws();
+                    if let Some(radicand) = scanner.read_braced(atom_base_depth)? {
+                        validate_desktop_latex_depth(radicand, atom_base_depth + 1)?;
+                    } else {
+                        scanner.pos = arg_saved;
+                    }
+                }
+                "frac" | "dfrac" | "tfrac" | "binom" | "dbinom" | "tbinom" | "overset"
+                | "underset" => {
+                    let first_saved = scanner.pos;
+                    scanner.skip_ws();
+                    if let Some(first) = scanner.read_braced(atom_base_depth)? {
+                        validate_desktop_latex_depth(first, atom_base_depth + 1)?;
+                        let second_saved = scanner.pos;
+                        scanner.skip_ws();
+                        if let Some(second) = scanner.read_braced(atom_base_depth)? {
+                            validate_desktop_latex_depth(second, atom_base_depth + 1)?;
+                        } else {
+                            scanner.pos = second_saved;
+                        }
+                    } else {
+                        scanner.pos = first_saved;
+                    }
+                }
+                "underline" | "overline" | "slashed" | "bm" | "symbf" | "mathsf" | "texttt"
+                | "textit" | "textbf" => {
+                    let arg_saved = scanner.pos;
+                    scanner.skip_ws();
+                    if let Some(inner) = scanner.read_braced(atom_base_depth)? {
+                        validate_desktop_latex_depth(inner, atom_base_depth + 1)?;
+                    } else {
+                        scanner.pos = arg_saved;
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        scanner.pos += ch.len_utf8();
+        if ch.is_ascii_digit() {
+            let mut has_point = false;
+            while let Some(next) = scanner.peek_char() {
+                if next == '.' && !has_point {
+                    has_point = true;
+                } else if !next.is_ascii_digit() {
+                    break;
+                }
+                scanner.pos += 1;
+            }
+        }
+    }
+    if left_depth > 0 {
+        return Err(
+            r"Invalid LaTeX command. Unclosed \left delimiter must end with \right.".into(),
+        );
+    }
+    Ok(())
+}
+
+fn nesting_depth_error() -> String {
+    format!("Invalid LaTeX command: nesting depth exceeds maximum allowed ({MAX_DEPTH}).")
 }
 
 fn validate_specialized_alphabet(cmd: &str, trimmed: &str) -> Result<(), String> {
@@ -515,302 +661,4 @@ fn match_style_group_prefix(inner: &str) -> Option<(&'static str, &str)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_completion_is_an_insertable_template() {
-        for &(name, _, source) in COMMANDS {
-            assert!(palette::template(source).is_ok(), "{name}");
-        }
-        for prefix in [
-            "lim",
-            "infty",
-            "rightarrow",
-            "alpha",
-            "frac",
-            "dfrac",
-            "mathscr",
-            "mathrm",
-            "mathbf",
-            "mathit",
-            "boldsymbol",
-            "operatorname",
-            "textstyle",
-            "displaystyle",
-        ] {
-            assert_eq!(suggestions(prefix)[0].name, prefix);
-            assert!(exact(prefix).is_some());
-        }
-        assert_eq!(suggestions("math")[0].name, "mathbb");
-        assert!(suggestions("nosuchcommand").is_empty());
-
-        let left_suggestions = suggestions("left");
-        assert_eq!(left_suggestions[0].name, r"left( \right)");
-        for expected in [
-            r"left( \right)",
-            r"left[ \right]",
-            r"left\{ \right\}",
-            r"left| \right|",
-            r"left\Vert \right\Vert",
-            r"left\langle \right\rangle",
-            r"left\lfloor \right\rfloor",
-            r"left\lceil \right\rceil",
-            r"left\llbracket \right\rrbracket",
-            "leftarrow",
-        ] {
-            assert!(
-                left_suggestions.iter().any(|cmd| cmd.name == expected),
-                "missing `{expected}` from \\left suggestions"
-            );
-        }
-        assert_eq!(suggestions("left(")[0].name, r"left( \right)");
-    }
-
-    #[test]
-    fn text_completion_inserts_an_editable_text_token() {
-        let command = suggestions("text")[0];
-        assert_eq!(command.name, "text");
-        assert_eq!(command.source, r"\text{#?}");
-
-        let template = palette::template(command.source).unwrap();
-        let mut editor = eqntide_editor::Editor::default();
-        editor.insert_template(&template);
-        editor.insert_text("5 cm");
-        assert_eq!(editor.root().to_math_node().to_latex(), r"\text{5 cm}");
-    }
-
-    #[test]
-    fn input_cursor_edits_and_navigates_utf8_safely() {
-        let mut input = Input::opened();
-        assert!(input.needs_focus);
-        assert!(input.needs_scroll);
-        assert!(!input.backspace());
-
-        for ch in "text{à}".chars() {
-            input.insert_char(ch);
-        }
-        assert_eq!(input.name, "text{à}");
-        assert_eq!(input.cursor, 7);
-
-        input.move_left();
-        input.insert_char('b');
-        assert_eq!(input.name, "text{àb}");
-        assert_eq!(input.cursor, 7);
-
-        input.move_left();
-        assert!(input.backspace());
-        assert_eq!(input.name, "text{b}");
-        assert_eq!(input.cursor, 5);
-
-        input.move_home();
-        assert_eq!(input.cursor, 0);
-        assert!(input.backspace());
-        assert_eq!(input.name, "text{b}");
-
-        input.move_right();
-        assert_eq!(input.cursor, 1);
-        input.move_home();
-        input.delete();
-        assert_eq!(input.name, "ext{b}");
-        input.move_end();
-        assert_eq!(input.cursor, 6);
-        input.delete();
-        assert_eq!(input.name, "ext{b}");
-
-        input.set_name_end("mathbb");
-        assert_eq!(input.name, "mathbb");
-        assert_eq!(input.cursor, 6);
-        assert!(input.sync_cursor);
-        assert!(input.needs_scroll);
-    }
-
-    #[test]
-    fn input_scroll_flag_tracks_open_and_edits_but_not_cursor_moves() {
-        let mut input = Input::opened();
-        assert!(input.needs_scroll);
-        input.needs_scroll = false;
-
-        input.insert_char('a');
-        assert!(input.needs_scroll);
-        input.needs_scroll = false;
-
-        input.insert_char('b');
-        assert!(input.needs_scroll);
-        input.needs_scroll = false;
-
-        input.move_left();
-        assert!(!input.needs_scroll);
-        input.move_right();
-        assert!(!input.needs_scroll);
-        input.move_home();
-        assert!(!input.needs_scroll);
-        input.move_end();
-        assert!(!input.needs_scroll);
-
-        // No-op backspace at cursor 0 or delete at end leaves needs_scroll false.
-        input.move_home();
-        assert!(input.backspace());
-        assert!(!input.needs_scroll);
-        input.move_end();
-        input.delete();
-        assert!(!input.needs_scroll);
-
-        // Removing a character sets needs_scroll.
-        assert!(input.backspace());
-        assert!(input.needs_scroll);
-        input.needs_scroll = false;
-
-        input.move_home();
-        input.delete();
-        assert!(input.needs_scroll);
-        input.needs_scroll = false;
-
-        input.set_name_end("left");
-        assert!(input.needs_scroll);
-    }
-
-    #[test]
-    fn desktop_validation_rejects_bare_incomplete_and_empty_argument_commands() {
-        for invalid in [
-            r"\text",
-            r"\text ",
-            r"\text{",
-            r"\text{}",
-            r"\text+",
-            r"\mathbb",
-            r"\mathbb{}",
-            r"\mathbb{ }",
-            r"\mathbb{R",
-            r"\mathfrak",
-            r"\mathfrak{}",
-            r"\mathfrak{ }",
-            r"\mathcal",
-            r"\mathcal{}",
-            r"\mathcal{ }",
-            r"\mathscr",
-            r"\mathscr{}",
-            r"\mathscr{ }",
-            r"\mathrm",
-            r"\mathrm{}",
-            r"\mathrm{ }",
-            r"\mathbf",
-            r"\mathbf{}",
-            r"\mathbf{ }",
-            r"\mathit",
-            r"\mathit{}",
-            r"\mathit{ }",
-            r"\boldsymbol",
-            r"\boldsymbol{}",
-            r"\boldsymbol{ }",
-            r"\operatorname",
-            r"\operatorname{}",
-            r"\operatorname{ }",
-            r"\hspace",
-            r"\hspace{}",
-            r"\hspace{ }",
-            r"\textstyle",
-            r"\textstyle{}",
-            r"\textstyle{ }",
-            r"{\textstyle}",
-            r"{\textstyle }",
-            r"{\textstyle",
-            r"\textstyle x",
-            r"\displaystyle",
-            r"\displaystyle{}",
-            r"\displaystyle{ }",
-            r"{\displaystyle}",
-            r"{\displaystyle }",
-            r"\enclose",
-            r"\enclose{}",
-            r"\enclose{box}",
-            r"\enclose{box}{",
-            r"\enclose{box}{}",
-            r"\enclose{box}{ }",
-            r"\enclose{}{x}",
-            r"\frac{\mathbb{}}{2}",
-            r"\left",
-            r"\left(",
-            r"\left( x",
-            r"\left( \frac{1}{2}",
-            r"\left( x \right",
-            r"x \right)",
-            r"{\left( x}",
-        ] {
-            let err = validate_desktop_latex(invalid)
-                .expect_err(&format!("expected error for `{invalid}`"));
-            assert!(
-                err.contains("Invalid LaTeX command"),
-                "unexpected error for `{invalid}`: {err}"
-            );
-        }
-    }
-
-    #[test]
-    fn desktop_validation_allows_space_only_text_style_groups_and_complete_arguments() {
-        for valid in [
-            r"\text{ }",
-            r"\text{5 cm }",
-            r"\text{\alpha \{x\} }",
-            r"\mathbb{R}",
-            r"\mathbb{Z}",
-            r"\mathbb{k}",
-            r"\mathbb{R}^2",
-            r"\mathcal{A}",
-            r"\mathcal{L}",
-            r"\mathcal{l}",
-            r"\mathscr{A}",
-            r"\mathscr{a}",
-            r"\mathfrak{Ag}",
-            r"\mathrm{H_2O}",
-            r"\mathrm{m/s^2}",
-            r"\mathbf{x^2}",
-            r"\mathit{AB}",
-            r"\boldsymbol{\alpha}",
-            r"\operatorname{sgn}",
-            r"\hspace{1em}",
-            r"\textstyle{x}",
-            r"{\textstyle \frac{1}{2}}",
-            r"{\displaystyle \sum_{i=1}^n i}",
-            r"\enclose{box}{x+y}",
-            r"\frac{1}{\sqrt{2}}",
-        ] {
-            assert!(
-                validate_desktop_latex(valid).is_ok(),
-                "expected `{valid}` to be valid, got {:?}",
-                validate_desktop_latex(valid)
-            );
-        }
-    }
-
-    #[test]
-    fn desktop_validation_checks_specialized_math_font_alphabets() {
-        for invalid in [
-            r"\mathbb{1^2}",
-            r"\mathbb{1}",
-            r"\mathbb{a}",
-            r"\mathbb{R^2}",
-            r"\mathbb{R_0}",
-            r"\mathbb{R Z}",
-            r"\mathbb{R+1}",
-            r"\mathbb{\alpha}",
-            r"\mathcal{1}",
-            r"\mathcal{a}",
-            r"\mathcal{A^2}",
-            r"\mathscr{1}",
-            r"\mathscr{A^2}",
-            r"\mathfrak{1+2}",
-            r"\mathfrak{1}",
-            r"\mathfrak{g_1}",
-            r"\frac{\mathbb{1^2}}{2}",
-            r"\mathbf{\mathbb{1^2}}",
-        ] {
-            let err = validate_desktop_latex(invalid)
-                .expect_err(&format!("expected alphabet error for `{invalid}`"));
-            assert!(
-                err.contains("Invalid LaTeX command"),
-                "unexpected message for `{invalid}`: {err}"
-            );
-        }
-    }
-}
+mod tests;

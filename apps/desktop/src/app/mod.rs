@@ -421,6 +421,10 @@ impl App {
         let math = editor.math();
         let xml = math.to_xml();
         let saved_empty = math.children.is_empty();
+        let error_recorder = eqntide::diagnostics::ErrorReportRecorder::new();
+        if let Some(inst) = instance.as_ref() {
+            error_recorder.register_secret(inst.ipc_secret());
+        }
         Self {
             _instance: instance,
             tx,
@@ -485,7 +489,7 @@ impl App {
             batch_fixed_font_pt: settings::DEFAULT_FONT_PT,
             batch_overwrite: false,
             batch_run: batch_state::BatchRun::default(),
-            error_recorder: eqntide::diagnostics::ErrorReportRecorder::new(),
+            error_recorder,
             warning_cache: None,
             keyboard_handled: false,
             settings_path: None,

@@ -254,7 +254,16 @@ impl App {
             .and_then(settings::sanitize_error_report_dir)
             .map(PathBuf::from);
         self.error_recorder.set_export_root(custom_dir.clone());
+        if let Some(ref inst) = self._instance {
+            self.error_recorder.register_secret(inst.ipc_secret());
+        }
         if let Some(ref server) = self.bridge {
+            if let Some(ref inst) = self._instance {
+                server
+                    .session_manager()
+                    .error_report_recorder()
+                    .register_secret(inst.ipc_secret());
+            }
             server.session_manager().set_error_report_dir(custom_dir);
         }
     }
