@@ -377,10 +377,14 @@ impl RunningState {
                 || self.last_shapes.as_ref() != Some(&shapes);
 
             if needs_paint {
-                if !self.shown {
-                    self.shown = true;
-                    self.window.set_visible(true);
-                }
+                show_first_frame(
+                    &mut self.shown,
+                    || self.window.set_visible(true),
+                    || {
+                        #[cfg(windows)]
+                        self.window.focus_window();
+                    },
+                );
                 let clipped_primitives = self.egui_ctx.tessellate(shapes.clone(), pixels_per_point);
                 self.painter.set_background(
                     self.app
@@ -747,5 +751,34 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
             running.egui_ctx.on_exit();
             running.painter.destroy();
         }
+    }
+}
+
+fn show_first_frame(shown: &mut bool, show: impl FnOnce(), activate: impl FnOnce()) {
+    if !*shown {
+        show();
+        // Windows ignores activation while the native window is hidden.
+        activate();
+        *shown = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::show_first_frame;
+
+    #[test]
+    fn first_show_runs_once_across_repaints() {
+        let mut shown = false;
+        let events = std::cell::RefCell::new(Vec::new());
+        for _ in 0..3 {
+            show_first_frame(
+                &mut shown,
+                || events.borrow_mut().push("show"),
+                || events.borrow_mut().push("activate"),
+            );
+        }
+        assert!(shown);
+        assert_eq!(events.into_inner(), ["show", "activate"]);
     }
 }
