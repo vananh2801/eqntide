@@ -32,7 +32,7 @@ jobs:
     name: GitHub Actions workflow validation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Validate workflows with actionlint
         shell: bash
         run: |
@@ -41,8 +41,7 @@ jobs:
           base="https://github.com/rhysd/actionlint/releases/download/v1.7.7"
           archive="actionlint_1.7.7_linux_amd64.tar.gz"
           curl -fsSLO "$base/$archive"
-          curl -fsSLO "$base/actionlint_1.7.7_checksums.txt"
-          sha256sum --check --ignore-missing actionlint_1.7.7_checksums.txt
+          echo "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  $archive" | sha256sum --check
           tar -xzf "$archive" actionlint
           cd "$GITHUB_WORKSPACE"
           "$tool_dir/actionlint"
@@ -51,11 +50,11 @@ jobs:
     name: Headless libraries and workspace architecture
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - run: cargo check -p eqntide -p eqntide-editor --locked
       - run: python scripts/checks/check_workspace.py
       - run: python scripts/packaging/check_release.py
@@ -75,16 +74,16 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: tests/wps/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
           targets: ${{ matrix.target }}
@@ -123,8 +122,8 @@ jobs:
     name: Workspace dependency policy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           arguments: --all-features --workspace --locked
           command-arguments: advisories licenses bans sources
