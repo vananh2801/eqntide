@@ -7,12 +7,40 @@ use eqntide::service::{ArtifactKind, ConvertSnippetResponse, ServiceError, Servi
 
 use super::protocol;
 
+/// Resolve the per-user directory for temporary `.emf`, `.png`, and `.pptx` preview files.
+#[cfg(test)]
+pub(crate) fn preview_dir_path() -> PathBuf {
+    preview_dir_path_with(eqntide::config::data_local_dir(), &std::env::temp_dir())
+}
+
+/// Ensure the per-user preview directory exists with private (`0700` on Unix) permissions.
+pub(crate) fn ensure_preview_dir() -> io::Result<PathBuf> {
+    #[cfg(unix)]
+    {
+        ensure_preview_dir_with(
+            eqntide::config::data_local_dir(),
+            &std::env::temp_dir(),
+            eqntide::config::effective_uid(),
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        let dir = preview_dir_path_with(eqntide::config::data_local_dir(), &std::env::temp_dir());
+        eqntide::config::ensure_private_dir(&dir)?;
+        Ok(dir)
+    }
+}
+
 /// Publish encoded snippet artifacts and keep completed paths alive for the host.
 pub(super) fn publish_snippet(
     output: ConvertSnippetResponse,
 ) -> Result<protocol::ConvertSnippetResponse, ServiceError> {
+    let directory = ensure_preview_dir().map_err(|error| ServiceError {
+        kind: ServiceErrorKind::Execution,
+        message: format!("failed to prepare preview directory: {error}"),
+    })?;
     let stem = format!("eqntide_snippet_{}", uuid::Uuid::new_v4());
-    publish_snippet_in(&std::env::temp_dir(), &stem, output)
+    publish_snippet_in(&directory, &stem, output)
 }
 
 /// Replace a session artifact atomically without exposing incomplete bytes.
@@ -27,6 +55,45 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     staged.flush()?;
     staged.persist(path).map_err(|error| error.error)?;
     Ok(())
+}
+
+fn preview_dir_path_with(data_local: Option<PathBuf>, temp_root: &Path) -> PathBuf {
+    if let Some(dir) = data_local {
+        return dir.join("previews");
+    }
+    #[cfg(unix)]
+    {
+        temp_root.join(format!(
+            "eqntide-previews-{}",
+            eqntide::config::effective_uid()
+        ))
+    }
+    #[cfg(not(unix))]
+    {
+        let user_tag = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .ok()
+            .map(|raw| {
+                raw.chars()
+                    .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-')
+                    .take(32)
+                    .collect::<String>()
+            })
+            .filter(|sanitized| !sanitized.is_empty())
+            .unwrap_or_else(|| format!("pid-{}", std::process::id()));
+        temp_root.join(format!("eqntide-previews-{user_tag}"))
+    }
+}
+
+#[cfg(unix)]
+fn ensure_preview_dir_with(
+    data_local: Option<PathBuf>,
+    temp_root: &Path,
+    expected_uid: u32,
+) -> io::Result<PathBuf> {
+    let dir = preview_dir_path_with(data_local, temp_root);
+    eqntide::config::ensure_private_dir_with_owner(&dir, expected_uid)?;
+    Ok(dir)
 }
 
 fn publish_snippet_in(
@@ -183,5 +250,98 @@ mod tests {
         assert_eq!(response.result, "flat-opc");
         assert!(response.emf_path.is_none());
         assert!(response.width_pt.is_none());
+    }
+
+    #[test]
+    fn preview_dir_is_private_and_not_root_temp_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let data_dir = root.path().join("eqntide-data");
+        let resolved = preview_dir_path_with(Some(data_dir), root.path());
+        assert_ne!(resolved, std::env::temp_dir());
+        eqntide::config::ensure_private_dir(&resolved).expect("create preview dir");
+        assert!(resolved.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&resolved).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "expected 0700 preview dir, got {mode:o}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_preview_fallback_verifies_ownership_type_and_permissions_before_publish_or_sweep() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let uid = eqntide::config::effective_uid();
+        let other_uid = if uid == 0 { 1 } else { 0 };
+
+        // 1. Owned fallback directory is created / tightened to 0700 before publish and sweep.
+        let owned_temp = tempfile::tempdir().unwrap();
+        let fallback_owned = preview_dir_path_with(None, owned_temp.path());
+        std::fs::create_dir_all(&fallback_owned).unwrap();
+        std::fs::set_permissions(&fallback_owned, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let verified = ensure_preview_dir_with(None, owned_temp.path(), uid).unwrap();
+        assert_eq!(verified, fallback_owned);
+        assert_eq!(
+            std::fs::metadata(&verified).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let published = publish_snippet_in(&verified, "eqntide_snippet_owned", picture()).unwrap();
+        assert!(Path::new(published.emf_path.as_ref().unwrap()).is_file());
+        super::super::session::sweep_stale_snippet_files_in(&verified, std::time::Duration::ZERO);
+        assert!(!Path::new(published.emf_path.as_ref().unwrap()).exists());
+
+        // 2. Symlink at fallback path aborts before publish or sweep without modifying target.
+        let symlink_temp = tempfile::tempdir().unwrap();
+        let target_dir = symlink_temp.path().join("target");
+        std::fs::create_dir(&target_dir).unwrap();
+        std::fs::set_permissions(&target_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let victim_file = target_dir.join("eqntide_snippet_victim.emf");
+        std::fs::write(&victim_file, b"keep").unwrap();
+        let fallback_link = preview_dir_path_with(None, symlink_temp.path());
+        symlink(&target_dir, &fallback_link).unwrap();
+        assert!(ensure_preview_dir_with(None, symlink_temp.path(), uid).is_err());
+        assert_eq!(
+            std::fs::metadata(&target_dir).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert_eq!(std::fs::read(&victim_file).unwrap(), b"keep");
+
+        // 3. Regular file at fallback path is rejected.
+        let file_temp = tempfile::tempdir().unwrap();
+        let fallback_file = preview_dir_path_with(None, file_temp.path());
+        std::fs::write(&fallback_file, b"not-a-dir").unwrap();
+        assert!(ensure_preview_dir_with(None, file_temp.path(), uid).is_err());
+
+        // 4. Foreign ownership is rejected with PermissionDenied without altering permissions.
+        let foreign_temp = tempfile::tempdir().unwrap();
+        let fallback_foreign = preview_dir_path_with(None, foreign_temp.path());
+        std::fs::create_dir(&fallback_foreign).unwrap();
+        std::fs::set_permissions(&fallback_foreign, std::fs::Permissions::from_mode(0o750))
+            .unwrap();
+        let foreign_err = ensure_preview_dir_with(None, foreign_temp.path(), other_uid)
+            .expect_err("foreign owner must fail");
+        assert_eq!(foreign_err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            std::fs::metadata(&fallback_foreign)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o750
+        );
+
+        // 5. Permission failure creating fallback directory propagates cleanly.
+        if uid != 0 {
+            let readonly_temp = tempfile::tempdir().unwrap();
+            let unwritable_root = readonly_temp.path().join("readonly");
+            std::fs::create_dir(&unwritable_root).unwrap();
+            std::fs::set_permissions(&unwritable_root, std::fs::Permissions::from_mode(0o500))
+                .unwrap();
+            assert!(ensure_preview_dir_with(None, &unwritable_root, uid).is_err());
+            std::fs::set_permissions(&unwritable_root, std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+        }
     }
 }

@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::io::Write;
+use std::net::ToSocketAddrs;
 use std::path::PathBuf;
 
 use clap::Parser;
@@ -32,7 +33,7 @@ pub(super) struct Args {
     #[arg(long, short = 's')]
     server: bool,
 
-    /// Host IP address to bind the bridge server to (default: 127.0.0.1)
+    /// Loopback host address to bind the bridge server to (127.0.0.1, ::1, or localhost; default: 127.0.0.1)
     #[arg(long, default_value = "127.0.0.1")]
     host: String,
 
@@ -150,7 +151,11 @@ where
 
     // ── Server Mode ───────────────────────────────────────────────────────────
     if args.server {
-        let addr = format!("{}:{}", args.host, args.port);
+        let addr = format_bind_addr(&args.host, args.port);
+        if let Err(bind_err) = validate_loopback_host(&addr) {
+            let _ = writeln!(err, "Error: {bind_err}");
+            return 1;
+        }
         let _ = writeln!(out, "Starting local bridge server on http://{addr} ...");
         match eqntide_bridge::start_bridge_server(&addr) {
             Ok(handle) => {
@@ -198,6 +203,34 @@ impl log::Log for StderrLogger {
         }
     }
     fn flush(&self) {}
+}
+
+fn format_bind_addr(host: &str, port: u16) -> String {
+    let trimmed = host.trim();
+    if trimmed.contains(':') && !trimmed.starts_with('[') && !trimmed.ends_with(']') {
+        format!("[{trimmed}]:{port}")
+    } else {
+        format!("{trimmed}:{port}")
+    }
+}
+
+fn validate_loopback_host(addr: &str) -> Result<(), String> {
+    let resolved: Vec<_> = addr
+        .to_socket_addrs()
+        .map_err(|err| format!("invalid bridge bind address '{addr}': {err}"))?
+        .collect();
+    if resolved.is_empty() {
+        return Err(format!(
+            "bridge bind address '{addr}' did not resolve to any loopback address"
+        ));
+    }
+    if let Some(non_loopback) = resolved.iter().find(|sock| !sock.ip().is_loopback()) {
+        return Err(format!(
+            "refusing to bind plaintext HTTP bridge to non-loopback address {} (from '{addr}'); only loopback addresses (127.0.0.1, ::1, localhost) are allowed",
+            non_loopback.ip()
+        ));
+    }
+    Ok(())
 }
 
 fn parse_jobs(raw: &str) -> Result<usize, String> {

@@ -789,3 +789,34 @@ fn omml_cli_auto_matches_adjacent_text_and_fixed_size_overrides_context() {
         }
     }
 }
+
+#[test]
+fn server_mode_rejects_non_loopback_hosts_and_accepts_loopback_formats() {
+    for bad_host in ["0.0.0.0", "192.168.1.10", "::"] {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = run_with_io(
+            ["eqntide-cli", "--server", "--host", bad_host, "--port", "0"],
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(code, 1, "expected failure for host={bad_host}");
+        let err_text = String::from_utf8(stderr).unwrap();
+        assert!(
+            err_text.contains("loopback"),
+            "expected loopback error for host={bad_host}, got: {err_text}"
+        );
+        assert!(
+            stdout.is_empty(),
+            "should fail before printing startup banner"
+        );
+    }
+
+    for good_host in ["127.0.0.1", "::1", "[::1]", "localhost"] {
+        let formatted = format_bind_addr(good_host, 0);
+        assert!(
+            validate_loopback_host(&formatted).is_ok(),
+            "expected loopback host {good_host} -> {formatted} to be accepted"
+        );
+    }
+}

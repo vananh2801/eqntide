@@ -21,7 +21,7 @@ mod convert_routes;
 mod http;
 mod session_routes;
 
-use std::net::SocketAddr;
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -66,6 +66,7 @@ const MAX_CONCURRENT_REQUESTS: usize = 128;
 
 /// Maximum session retention age before stale cleanup evicts entries and temp EMF files.
 pub(super) const SESSION_MAX_AGE: Duration = Duration::from_secs(3600);
+const MAX_LOG_MESSAGE_CHARS: usize = 4_096;
 
 /// Legacy callback invoked when a session opens or window activation is requested.
 ///
@@ -201,7 +202,8 @@ pub fn start_bridge_server_with_token(
             "invalid bridge authentication token format",
         )));
     }
-    let server = Server::http(addr).map_err(|err| {
+    let resolved_addrs = validate_loopback_bind_addr(addr)?;
+    let server = Server::http(resolved_addrs.as_slice()).map_err(|err| {
         eqntide::error::Error::Io(std::io::Error::other(format!(
             "failed to bind HTTP server to {addr}: {err}"
         )))
@@ -376,9 +378,9 @@ fn handle_http_request(
                     return;
                 }
             };
-            let trimmed = body.trim();
-            eprintln!("[WPS Addin] {trimmed}");
-            log::info!("[WPS Addin] {trimmed}");
+            let sanitized = sanitize_log_message(&body);
+            eprintln!("[WPS Addin] {sanitized}");
+            log::info!("[WPS Addin] {sanitized}");
             let resp = json_response(200, &serde_json::json!({ "status": "ok" }), origin);
             let _ = req.respond(resp);
         }
@@ -421,27 +423,16 @@ pub(super) fn spawn_desktop_action(session_id: &str, tab: Option<&str>) {
     if cfg!(test) {
         return;
     }
-    let mut candidates = Vec::new();
-    if let Ok(env_path) = std::env::var("EQNTIDE_DESKTOP_BIN") {
-        candidates.push(std::path::PathBuf::from(env_path));
-    }
-    if let Ok(current_exe) = std::env::current_exe() {
-        if let Some(dir) = current_exe.parent() {
-            candidates.push(dir.join("eqntide-desktop"));
-            candidates.push(dir.join("eqntide-desktop.exe"));
-            candidates.push(dir.join("EqnTide.app/Contents/MacOS/eqntide-desktop"));
-        }
-    }
-    #[cfg(target_os = "windows")]
-    candidates.push(std::path::PathBuf::from("eqntide-desktop.exe"));
-    #[cfg(not(target_os = "windows"))]
-    candidates.push(std::path::PathBuf::from("/usr/bin/eqntide-desktop"));
-    candidates.push(std::path::PathBuf::from("eqntide-desktop"));
+    let env_bin = std::env::var_os("EQNTIDE_DESKTOP_BIN");
+    let current_exe = std::env::current_exe().ok();
+    let local_app_data = std::env::var_os("LOCALAPPDATA");
+    let candidates = verified_desktop_binary_candidates(
+        env_bin.as_deref(),
+        current_exe.as_deref(),
+        local_app_data.as_deref(),
+    );
 
     for path in &candidates {
-        if path.is_absolute() && !path.exists() {
-            continue;
-        }
         let mut cmd = std::process::Command::new(path);
         let action = super::uri::CustomUriAction {
             command: "open".into(),
@@ -482,6 +473,136 @@ pub(super) fn reap_desktop_child(mut child: std::process::Child) -> JoinHandle<(
             log::warn!("Failed to reap desktop process {}: {error}", child.id());
         }
     })
+}
+
+fn validate_loopback_bind_addr(addr: &str) -> eqntide::error::Result<Vec<SocketAddr>> {
+    let resolved: Vec<SocketAddr> = addr
+        .to_socket_addrs()
+        .map_err(|err| {
+            eqntide::error::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("invalid bridge bind address '{addr}': {err}"),
+            ))
+        })?
+        .collect();
+    if resolved.is_empty() {
+        return Err(eqntide::error::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("bridge bind address '{addr}' did not resolve to any loopback address"),
+        )));
+    }
+    if let Some(non_loopback) = resolved.iter().find(|sock| !sock.ip().is_loopback()) {
+        return Err(eqntide::error::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "refusing to bind plaintext HTTP bridge to non-loopback address {} (from '{addr}'); only loopback addresses (127.0.0.1, ::1, localhost) are allowed",
+                non_loopback.ip()
+            ),
+        )));
+    }
+    Ok(resolved)
+}
+
+fn sanitize_log_message(raw: &str) -> String {
+    let mut sanitized = String::new();
+    let mut char_count = 0usize;
+    let mut chars = raw.trim().chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if char_count >= MAX_LOG_MESSAGE_CHARS {
+            break;
+        }
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    for seq_ch in chars.by_ref() {
+                        if ('@'..='~').contains(&seq_ch) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(seq_ch) = chars.next() {
+                        if seq_ch == '\x07' {
+                            break;
+                        }
+                        if seq_ch == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(next_ch) if ('@'..='_').contains(&next_ch) => {
+                    chars.next();
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if ch.is_control() {
+            if matches!(ch, '\r' | '\n' | '\t') {
+                sanitized.push(' ');
+                char_count += 1;
+            }
+            continue;
+        }
+        sanitized.push(ch);
+        char_count += 1;
+    }
+
+    sanitized
+}
+
+fn desktop_binary_candidates(
+    env_bin: Option<&std::ffi::OsStr>,
+    current_exe: Option<&std::path::Path>,
+    local_app_data: Option<&std::ffi::OsStr>,
+) -> Vec<std::path::PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(raw_path) = env_bin {
+        let candidate = std::path::PathBuf::from(raw_path);
+        if candidate.is_absolute() {
+            candidates.push(candidate);
+        }
+    }
+    if let Some(exe_path) = current_exe {
+        if let Some(dir) = exe_path.parent() {
+            if dir.is_absolute() {
+                candidates.push(dir.join("eqntide-desktop"));
+                candidates.push(dir.join("eqntide-desktop.exe"));
+                candidates.push(dir.join("EqnTide.app/Contents/MacOS/eqntide-desktop"));
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(local_app_data) = local_app_data {
+        let install_path = std::path::PathBuf::from(local_app_data)
+            .join("Programs")
+            .join("EqnTide")
+            .join("eqntide-desktop.exe");
+        if install_path.is_absolute() {
+            candidates.push(install_path);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = local_app_data;
+        candidates.push(std::path::PathBuf::from("/usr/bin/eqntide-desktop"));
+    }
+    candidates
+}
+
+fn verified_desktop_binary_candidates(
+    env_bin: Option<&std::ffi::OsStr>,
+    current_exe: Option<&std::path::Path>,
+    local_app_data: Option<&std::ffi::OsStr>,
+) -> Vec<std::path::PathBuf> {
+    desktop_binary_candidates(env_bin, current_exe, local_app_data)
+        .into_iter()
+        .filter(|path| path.is_absolute() && path.is_file())
+        .collect()
 }
 
 #[cfg(test)]

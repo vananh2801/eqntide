@@ -81,6 +81,11 @@ pub(super) fn empty_cors_response(status_code: u16, origin: Option<&str>) -> Htt
 }
 
 pub(super) fn read_body(req: &mut Request) -> Result<String, BodyReadError> {
+    String::from_utf8(read_body_bytes(req)?).map_err(|_| BodyReadError::Io)
+}
+
+/// Read the size-limited body before payload decoding.
+pub(super) fn read_body_bytes(req: &mut Request) -> Result<Vec<u8>, BodyReadError> {
     use std::io::Read;
     let mut raw = Vec::new();
     let mut limited = req.as_reader().take((MAX_BODY_BYTES + 1) as u64);
@@ -90,7 +95,7 @@ pub(super) fn read_body(req: &mut Request) -> Result<String, BodyReadError> {
     if raw.len() > MAX_BODY_BYTES {
         return Err(BodyReadError::TooLarge);
     }
-    String::from_utf8(raw).map_err(|_| BodyReadError::Io)
+    Ok(raw)
 }
 
 pub(super) fn body_error_response(err: BodyReadError, origin: Option<&str>) -> HttpResponse {

@@ -290,3 +290,132 @@ fn protocol_dtos_stay_backward_compatible_with_legacy_json() {
     assert_eq!(item.to, "omml");
     assert!((item.font_pt - 12.0).abs() < f32::EPSILON);
 }
+
+#[test]
+fn session_capacity_evicts_expired_and_completed_before_rejecting_waiting() {
+    let mgr = SessionManager::new();
+    let mut ids = Vec::with_capacity(MAX_SESSIONS);
+    for _ in 0..MAX_SESSIONS {
+        ids.push(mgr.create_session("<math/>".into(), None, None));
+    }
+    assert_eq!(mgr.session_count(), MAX_SESSIONS);
+
+    // When all MAX_SESSIONS entries are active Waiting sessions, try_create rejects.
+    let overflow = mgr.try_create_session_with_context_and_id(
+        SessionManager::next_session_id(),
+        "<math/>".into(),
+        None,
+        None,
+        "omml",
+        None,
+        None,
+        "insert".into(),
+        Duration::from_secs(3600),
+    );
+    assert!(overflow.is_err());
+    assert_eq!(mgr.session_count(), MAX_SESSIONS);
+
+    // Completing the oldest session with an artifact lets a new session evict it and clean its file.
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let emf_path = temp_dir.path().join("evicted.emf");
+    std::fs::write(&emf_path, b"emf").expect("write emf");
+    mgr.update_session(
+        &ids[0],
+        "<math/>".into(),
+        "opc".into(),
+        "<omml/>".into(),
+        Some(emf_path.to_string_lossy().into_owned()),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("mark first session ready");
+
+    let replacement = mgr
+        .try_create_session_with_context_and_id(
+            SessionManager::next_session_id(),
+            "<math/>".into(),
+            None,
+            None,
+            "omml",
+            None,
+            None,
+            "insert".into(),
+            Duration::from_secs(3600),
+        )
+        .expect("evict oldest completed session");
+    assert!(mgr.get_session(&ids[0]).is_none());
+    assert!(mgr.get_session(&replacement).is_some());
+    assert!(!emf_path.exists());
+    assert_eq!(mgr.session_count(), MAX_SESSIONS);
+
+    // Cancelling a session also makes room for a new session.
+    mgr.cancel_session(&ids[1]).expect("cancel second session");
+    let after_cancel = mgr
+        .try_create_session_with_context_and_id(
+            SessionManager::next_session_id(),
+            "<math/>".into(),
+            None,
+            None,
+            "omml",
+            None,
+            None,
+            "insert".into(),
+            Duration::from_secs(3600),
+        )
+        .expect("evict cancelled session");
+    assert!(mgr.get_session(&ids[1]).is_none());
+    assert!(mgr.get_session(&after_cancel).is_some());
+    assert_eq!(mgr.session_count(), MAX_SESSIONS);
+
+    // Expired Waiting sessions are evicted when max_age is exceeded.
+    std::thread::sleep(Duration::from_millis(2));
+    let after_expiry = mgr
+        .try_create_session_with_context_and_id(
+            SessionManager::next_session_id(),
+            "<math/>".into(),
+            None,
+            None,
+            "omml",
+            None,
+            None,
+            "insert".into(),
+            Duration::ZERO,
+        )
+        .expect("evict expired sessions");
+    assert!(mgr.get_session(&after_expiry).is_some());
+    assert_eq!(mgr.session_count(), 1);
+}
+
+#[test]
+fn concurrent_admission_rechecks_final_slot() {
+    let manager = SessionManager::new();
+    for _ in 1..MAX_SESSIONS {
+        manager.create_session(String::new(), None, None);
+    }
+    let barrier = std::sync::Barrier::new(2);
+    let open = || {
+        assert!(manager.has_open_capacity());
+        barrier.wait();
+        manager
+            .try_create_session_with_context_and_id(
+                SessionManager::next_session_id(),
+                String::new(),
+                None,
+                None,
+                "omml",
+                None,
+                None,
+                "insert".into(),
+                Duration::from_secs(3600),
+            )
+            .is_ok()
+    };
+    std::thread::scope(|scope| {
+        let first = scope.spawn(open);
+        let second = open();
+        assert_ne!(first.join().unwrap(), second);
+    });
+    assert_eq!(manager.session_count(), MAX_SESSIONS);
+}

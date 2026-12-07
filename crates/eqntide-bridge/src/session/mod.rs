@@ -1,12 +1,19 @@
 //! Thread-safe session manager with condvar-based long-polling and target mode sync.
 
+mod capacity;
+
+use capacity::evict_expired_locked;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// Maximum number of concurrent sessions retained in memory.
+pub(crate) const MAX_SESSIONS: usize = 128;
+
 const DEFAULT_TARGET_MODE: &str = "omml";
+const DEFAULT_SESSION_MAX_AGE: Duration = Duration::from_secs(3600);
 const SNIPPET_TEMP_PREFIX: &str = "eqntide_snippet_";
 const SNIPPET_SWEEP_INTERVAL_SECS: u64 = 60;
 const MAX_DIAGNOSTIC_PREVIEW_CHARS: usize = 2048;
@@ -332,29 +339,51 @@ impl SessionManager {
         action_id: Option<String>,
         operation: String,
     ) -> String {
-        let entry = Arc::new(SessionEntry {
-            data: Mutex::new(SessionData {
-                id: id.clone(),
-                initial_mathml,
-                initial_latex,
-                initial_font_pt,
-                target_mode: if matches!(source_app.as_deref(), Some("wps_slides" | "powerpoint")) {
-                    "mathtype".to_owned()
-                } else {
-                    target_mode.to_owned()
-                },
-                source_app,
-                action_id,
-                operation,
-                created_at: Instant::now(),
-                state: SessionState::Waiting,
-            }),
-            cond: Condvar::new(),
-        });
+        let entry = build_session_entry(
+            &id,
+            initial_mathml,
+            initial_latex,
+            initial_font_pt,
+            target_mode,
+            source_app,
+            action_id,
+            operation,
+        );
+        self.insert_session_bounded(id, entry, DEFAULT_SESSION_MAX_AGE, true)
+            .expect("evict_waiting_when_full guarantees insertion succeeds")
+    }
 
-        let mut lock = lock_unpoisoned(&self.sessions);
-        lock.insert(id.clone(), entry);
-        id
+    /// Open a session under `id`, returning an error when [`MAX_SESSIONS`] active waiting sessions are full.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn try_create_session_with_context_and_id(
+        &self,
+        id: String,
+        initial_mathml: String,
+        initial_latex: Option<String>,
+        initial_font_pt: Option<f32>,
+        target_mode: &str,
+        source_app: Option<String>,
+        action_id: Option<String>,
+        operation: String,
+        max_age: Duration,
+    ) -> Result<String, &'static str> {
+        let entry = build_session_entry(
+            &id,
+            initial_mathml,
+            initial_latex,
+            initial_font_pt,
+            target_mode,
+            source_app,
+            action_id,
+            operation,
+        );
+        self.insert_session_bounded(id, entry, max_age, false)
+    }
+
+    /// Return the current number of stored sessions.
+    #[cfg(test)]
+    pub(crate) fn session_count(&self) -> usize {
+        lock_unpoisoned(&self.sessions).len()
     }
 
     /// Retrieve the initial MathML of an active session.
@@ -605,19 +634,13 @@ impl SessionManager {
         let mut stale_paths = Vec::new();
         {
             let mut lock = lock_unpoisoned(&self.sessions);
-            lock.retain(|_, entry| {
-                let data = lock_unpoisoned(&entry.data);
-                if data.created_at.elapsed() < max_age {
-                    true
-                } else {
-                    stale_paths.extend(take_ready_artifacts(&data.state));
-                    false
-                }
-            });
+            evict_expired_locked(&mut lock, max_age, &mut stale_paths);
         }
         remove_artifact_paths(stale_paths);
         if max_age >= Duration::from_secs(SNIPPET_SWEEP_INTERVAL_SECS) {
-            sweep_stale_snippet_files_in(&std::env::temp_dir(), max_age);
+            if let Ok(dir) = crate::artifacts::ensure_preview_dir() {
+                sweep_stale_snippet_files_in(&dir, max_age);
+            }
         }
     }
 }
@@ -690,7 +713,7 @@ pub fn sweep_stale_snippet_files_in(dir: &Path, max_age: Duration) {
     }
 }
 
-/// Periodically sweep expired `eqntide_snippet_*.{emf,png,pptx}` files in `std::env::temp_dir()`.
+/// Periodically sweep expired `eqntide_snippet_*.{emf,png,pptx}` files in the preview directory.
 pub(crate) fn maybe_sweep_stale_snippets(max_age: Duration) {
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -704,8 +727,42 @@ pub(crate) fn maybe_sweep_stale_snippets(max_age: Duration) {
         .compare_exchange(last_secs, now_secs, Ordering::SeqCst, Ordering::Relaxed)
         .is_ok()
     {
-        sweep_stale_snippet_files_in(&std::env::temp_dir(), max_age);
+        if let Ok(dir) = crate::artifacts::ensure_preview_dir() {
+            sweep_stale_snippet_files_in(&dir, max_age);
+        }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_session_entry(
+    id: &str,
+    initial_mathml: String,
+    initial_latex: Option<String>,
+    initial_font_pt: Option<f32>,
+    target_mode: &str,
+    source_app: Option<String>,
+    action_id: Option<String>,
+    operation: String,
+) -> Arc<SessionEntry> {
+    Arc::new(SessionEntry {
+        data: Mutex::new(SessionData {
+            id: id.to_owned(),
+            initial_mathml,
+            initial_latex,
+            initial_font_pt,
+            target_mode: if matches!(source_app.as_deref(), Some("wps_slides" | "powerpoint")) {
+                "mathtype".to_owned()
+            } else {
+                target_mode.to_owned()
+            },
+            source_app,
+            action_id,
+            operation,
+            created_at: Instant::now(),
+            state: SessionState::Waiting,
+        }),
+        cond: Condvar::new(),
+    })
 }
 
 fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

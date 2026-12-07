@@ -36,7 +36,7 @@ pub fn load_or_create_bridge_token() -> eqntide::error::Result<String> {
 
 /// Load or create the persistent per-user bridge token inside `dir`.
 pub fn load_or_create_bridge_token_in(dir: &Path) -> eqntide::error::Result<String> {
-    ensure_private_dir(dir)?;
+    eqntide::config::ensure_private_dir(dir)?;
     let path = dir.join("bridge.token");
     if let Ok(raw) = std::fs::read_to_string(&path) {
         let trimmed = raw.trim();
@@ -50,7 +50,7 @@ pub fn load_or_create_bridge_token_in(dir: &Path) -> eqntide::error::Result<Stri
         }
     }
     let token = generate_random_token();
-    write_private_file(&path, format!("{token}\n").as_bytes())?;
+    write_private_file_in(dir, &path, format!("{token}\n").as_bytes())?;
     Ok(token)
 }
 
@@ -94,9 +94,10 @@ pub fn is_allowed_origin(origin: &str) -> bool {
     } else {
         host_and_port.split(':').next().unwrap_or(host_and_port)
     };
+    let host = host.to_ascii_lowercase();
 
     // 1. Localhost origins (HTTP or HTTPS)
-    if matches!(host, "127.0.0.1" | "localhost" | "::1") {
+    if matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1") {
         return scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
     }
 
@@ -105,15 +106,12 @@ pub fn is_allowed_origin(origin: &str) -> bool {
         return false;
     }
 
-    // 2. Microsoft Office Add-in origins
-    if host.ends_with(".office.com")
+    // 2. Microsoft Office Add-in origins (avoid overly broad *.microsoft.com / *.live.com)
+    if host == "appsforoffice.microsoft.com"
+        || host.ends_with(".office.com")
         || host == "office.com"
         || host.ends_with(".office365.com")
         || host == "office365.com"
-        || host.ends_with(".microsoft.com")
-        || host == "microsoft.com"
-        || host.ends_with(".live.com")
-        || host == "live.com"
         || host.ends_with(".officeapps.live.com")
     {
         return true;
@@ -124,8 +122,6 @@ pub fn is_allowed_origin(origin: &str) -> bool {
         || host == "wps.cn"
         || host.ends_with(".wps.com")
         || host == "wps.com"
-        || host.ends_with(".kdocs.cn")
-        || host == "kdocs.cn"
     {
         return true;
     }
@@ -192,6 +188,10 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .filter(|parent_dir| !parent_dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     ensure_private_dir(parent)?;
+    write_private_file_in(parent, path, bytes)
+}
+
+fn write_private_file_in(parent: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
     staged.write_all(bytes)?;
     staged.as_file().sync_all()?;

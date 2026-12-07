@@ -97,15 +97,33 @@ fn origin_policy_after_legacy_desktop_removal() {
         "vscode-webview://123",
         "http://appsforoffice.microsoft.com",
         "http://wps.cn",
+        "https://onedrive.live.com",
+        "https://live.com",
+        "https://www.microsoft.com",
+        "https://microsoft.com",
+        "https://share.kdocs.cn",
+        "https://kdocs.cn",
     ] {
         assert!(!is_allowed_origin(origin), "should reject origin: {origin}");
     }
     for origin in [
-        "http://127.0.0.1:17890",
-        "http://localhost:3000",
-        "https://appsforoffice.microsoft.com",
-        "https://www.wps.cn",
+        "file://",
+        "file:///opt/wps/addin/index.html",
         "wps-addon://eqntide",
+        "http://127.0.0.1:17890",
+        "https://127.0.0.1:17890",
+        "http://localhost:3000",
+        "http://[::1]:17890",
+        "https://appsforoffice.microsoft.com",
+        "https://office.com",
+        "https://word.office.com",
+        "https://office365.com",
+        "https://portal.office365.com",
+        "https://excel.officeapps.live.com",
+        "https://wps.cn",
+        "https://www.wps.cn",
+        "https://wps.com",
+        "https://www.wps.com",
     ] {
         assert!(is_allowed_origin(origin), "should allow origin: {origin}");
     }
@@ -175,7 +193,14 @@ fn test_security_untrusted_and_null_origin_rejected() {
     let server_handle = start_bridge_server("127.0.0.1:0").expect("start test server");
     let addr = server_handle.addr();
 
-    for bad_origin in ["https://malicious-website.xyz", "null", "http://office.com"] {
+    for bad_origin in [
+        "https://malicious-website.xyz",
+        "null",
+        "http://office.com",
+        "https://onedrive.live.com",
+        "https://www.microsoft.com",
+        "https://share.kdocs.cn",
+    ] {
         let req = format!(
             "GET /health HTTP/1.1\r\nHost: {addr}\r\nOrigin: {bad_origin}\r\nConnection: close\r\n\r\n"
         );
@@ -736,7 +761,7 @@ fn invalid_session_update_writes_no_emf_and_oversized_body_returns_413() {
     let token = server.auth_token().to_owned();
 
     let bogus_id = "not-a-uuid-and-missing";
-    let expected_emf = std::env::temp_dir().join(format!("eqntide_{bogus_id}.emf"));
+    let expected_emf = crate::artifacts::preview_dir_path().join(format!("eqntide_{bogus_id}.emf"));
     let _ = std::fs::remove_file(&expected_emf);
     let upd_body = r#"{"mathml":"<math><mi>x</mi></math>","target_mode":"mathtype"}"#;
     let upd_req = format!(
@@ -1085,9 +1110,9 @@ fn convert_snippet_http_slide_routes_and_invalid_session_no_temp_writes() {
 
     // 1. Invalid session update writes neither .emf, .png, nor .pptx for both modes.
     let bogus_id = "missing-slide-session";
+    let preview_dir = crate::artifacts::preview_dir_path();
     for ext in ["emf", "png", "pptx"] {
-        let _ =
-            std::fs::remove_file(std::env::temp_dir().join(format!("eqntide_{bogus_id}.{ext}")));
+        let _ = std::fs::remove_file(preview_dir.join(format!("eqntide_{bogus_id}.{ext}")));
     }
     for mode in ["mathtype", "omml"] {
         let upd_body = serde_json::json!({
@@ -1104,10 +1129,10 @@ fn convert_snippet_http_slide_routes_and_invalid_session_no_temp_writes() {
     }
     for ext in ["emf", "png", "pptx"] {
         assert!(
-            !std::env::temp_dir()
+            !preview_dir
                 .join(format!("eqntide_{bogus_id}.{ext}"))
                 .exists(),
-            "unexpected temp file .{ext}"
+            "unexpected preview file .{ext}"
         );
     }
 
@@ -2354,4 +2379,229 @@ fn convert_snippet_and_snippets_disambiguate_mixed_flat_opc_with_explicit_from_h
         parsed_batch.results[2].result.as_deref(),
         Some(r"\frac{x}{y}")
     );
+}
+
+#[test]
+fn bridge_rejects_non_loopback_bind_addresses_and_accepts_loopback() {
+    for disallowed in ["0.0.0.0:0", "192.168.1.10:0", "[::]:0"] {
+        let err = start_bridge_server(disallowed)
+            .err()
+            .unwrap_or_else(|| panic!("expected bind refusal for {disallowed}"));
+        assert!(
+            err.to_string().contains("loopback"),
+            "unexpected error for {disallowed}: {err}"
+        );
+    }
+
+    assert!(validate_loopback_bind_addr("127.0.0.1:0").is_ok());
+    assert!(validate_loopback_bind_addr("[::1]:0").is_ok());
+    assert!(validate_loopback_bind_addr("localhost:0").is_ok());
+
+    let ipv4_handle = start_bridge_server("127.0.0.1:0").expect("bind 127.0.0.1");
+    assert!(ipv4_handle.addr().ip().is_loopback());
+    ipv4_handle.stop();
+
+    let localhost_handle = start_bridge_server("localhost:0").expect("bind localhost");
+    assert!(localhost_handle.addr().ip().is_loopback());
+    localhost_handle.stop();
+}
+
+#[test]
+fn session_open_returns_503_when_active_waiting_sessions_reach_capacity() {
+    let window_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls_ref = Arc::clone(&window_calls);
+    let callback: WindowRequestCallback = Arc::new(move |_| {
+        calls_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    let server = start_bridge_server_with_window_requests("127.0.0.1:0", Some(callback))
+        .expect("start test server");
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+
+    let mut existing = Vec::with_capacity(crate::session::MAX_SESSIONS);
+    for _ in 0..crate::session::MAX_SESSIONS {
+        existing.push(
+            server
+                .session_manager()
+                .create_session("<math/>".into(), None, None),
+        );
+    }
+
+    let reports = tempfile::tempdir().unwrap();
+    server
+        .session_manager()
+        .set_error_report_dir(Some(reports.path().to_owned()));
+    let invalid = r#"{"data":"invalid","format":"ole_base64","target_mode":"omml"}"#;
+    let post = |body: &str| {
+        send_raw_http(addr, &format!(
+        "POST /session/open HTTP/1.1\r\nHost: {addr}\r\nX-EqnTide-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    ))
+    };
+    let resp = post(invalid);
+    assert!(list_report_bundles(reports.path()).is_empty());
+    assert_eq!(resp.status, 503, "body={}", resp.body);
+    assert_eq!(
+        server.session_manager().session_count(),
+        crate::session::MAX_SESSIONS
+    );
+    assert_eq!(window_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // Cancelling one session allows the next POST /session/open to succeed.
+    server
+        .session_manager()
+        .cancel_session(&existing[0])
+        .expect("cancel existing session");
+    let resp_ok = post(invalid);
+    assert_eq!(list_report_bundles(reports.path()).len(), 1);
+    assert_eq!(resp_ok.status, 200, "body={}", resp_ok.body);
+    assert_eq!(
+        server.session_manager().session_count(),
+        crate::session::MAX_SESSIONS
+    );
+    assert_eq!(window_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn preview_artifacts_are_written_to_private_per_user_previews_dir() {
+    let server = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+    let expected_dir = crate::artifacts::preview_dir_path();
+    assert_ne!(expected_dir, std::env::temp_dir());
+
+    // 1. Snippet picture preview artifacts land in the per-user preview directory.
+    let pic_body = r#"{"data":"x^2+1","from":"latex","to":"picture","font_pt":14.0}"#;
+    let pic_req = format!(
+        "POST /convert/snippet HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{pic_body}",
+        pic_body.len()
+    );
+    let pic_resp = send_raw_http(addr, &pic_req);
+    assert_eq!(pic_resp.status, 200, "{}", pic_resp.body);
+    let parsed: ConvertSnippetResponse = serde_json::from_str(&pic_resp.body).unwrap();
+    let snippet_emf = std::path::PathBuf::from(parsed.emf_path.expect("snippet emf path"));
+    let snippet_png = std::path::PathBuf::from(parsed.png_path.expect("snippet png path"));
+    assert_eq!(snippet_emf.parent(), Some(expected_dir.as_path()));
+    assert_eq!(snippet_png.parent(), Some(expected_dir.as_path()));
+    assert!(snippet_emf.is_file());
+    assert!(snippet_png.is_file());
+    let _ = std::fs::remove_file(&snippet_emf);
+    let _ = std::fs::remove_file(&snippet_png);
+
+    // 2. Session MathType preview artifacts land in the same private preview directory.
+    let session_id = server.session_manager().create_session_with_source(
+        "<math/>".into(),
+        None,
+        Some(12.0),
+        "mathtype",
+        Some("powerpoint".into()),
+    );
+    let upd_body =
+        r#"{"mathml":"<math><mi>x</mi></math>","target_mode":"mathtype","font_pt":12.0}"#;
+    let upd_req = format!(
+        "POST /session/{session_id}/update HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{upd_body}",
+        upd_body.len()
+    );
+    let upd_resp = send_raw_http(addr, &upd_req);
+    assert_eq!(upd_resp.status, 200, "{}", upd_resp.body);
+    match server
+        .session_manager()
+        .wait_session(&session_id, Duration::from_secs(1))
+        .unwrap()
+    {
+        SessionState::Ready {
+            emf_path, png_path, ..
+        } => {
+            let emf = std::path::PathBuf::from(emf_path.expect("session emf"));
+            let png = std::path::PathBuf::from(png_path.expect("session png"));
+            assert_eq!(emf.parent(), Some(expected_dir.as_path()));
+            assert_eq!(png.parent(), Some(expected_dir.as_path()));
+            assert!(emf.is_file());
+            assert!(png.is_file());
+        }
+        other => panic!("unexpected state: {other:?}"),
+    }
+    server.session_manager().remove_session(&session_id);
+}
+
+#[test]
+fn log_endpoint_sanitizes_control_and_ansi_sequences_and_truncates() {
+    let raw = "\x1b[31mred\x1b[0m\r\nline2\x07\x1b]0;title\x07\u{009b}ok";
+    let clean = sanitize_log_message(raw);
+    assert_eq!(clean, "red  line2ok");
+    assert!(!clean.contains('\x1b'));
+    assert!(!clean.chars().any(char::is_control));
+
+    let oversized = format!("\x1b[1m{}\x1b[0m", "á".repeat(MAX_LOG_MESSAGE_CHARS + 500));
+    let truncated = sanitize_log_message(&oversized);
+    assert_eq!(truncated.chars().count(), MAX_LOG_MESSAGE_CHARS);
+    assert!(!truncated.contains('\x1b'));
+
+    let server = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let addr = server.addr();
+    let token = server.auth_token();
+    let req = format!(
+        "POST /log HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{raw}",
+        raw.len()
+    );
+    let resp = send_raw_http(addr, &req);
+    assert_eq!(resp.status, 200, "body={}", resp.body);
+}
+
+#[test]
+fn desktop_launcher_ignores_cwd_binary_and_relative_env_paths() {
+    let cwd_dir = tempfile::tempdir().expect("temp cwd");
+    let rogue_unix = cwd_dir.path().join("eqntide-desktop");
+    let rogue_win = cwd_dir.path().join("eqntide-desktop.exe");
+    std::fs::write(&rogue_unix, b"#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::write(&rogue_win, b"MZ").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&rogue_unix, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let exe_dir = tempfile::tempdir().expect("temp exe dir");
+    let fake_cli = exe_dir.path().join("eqntide-cli");
+
+    // Raw candidates must never contain bare relative names.
+    let raw_candidates = desktop_binary_candidates(
+        Some(std::ffi::OsStr::new("eqntide-desktop")),
+        Some(&fake_cli),
+        None,
+    );
+    assert!(
+        raw_candidates.iter().all(|path| path.is_absolute()),
+        "all launcher candidates must be absolute: {raw_candidates:?}"
+    );
+    assert!(
+        raw_candidates
+            .iter()
+            .all(|path| !path.starts_with(cwd_dir.path())),
+        "CWD binaries must never be candidates: {raw_candidates:?}"
+    );
+
+    // Verified candidates reject relative env overrides and ignore CWD binaries.
+    let verified = verified_desktop_binary_candidates(
+        Some(std::ffi::OsStr::new("./eqntide-desktop")),
+        Some(&fake_cli),
+        None,
+    );
+    assert!(verified
+        .iter()
+        .all(|path| path.is_absolute() && !path.starts_with(cwd_dir.path())));
+
+    // An explicit existing sibling binary is accepted.
+    let sibling = exe_dir.path().join("eqntide-desktop");
+    std::fs::write(&sibling, b"binary").unwrap();
+    let verified_with_sibling = verified_desktop_binary_candidates(None, Some(&fake_cli), None);
+    assert_eq!(verified_with_sibling.first(), Some(&sibling));
+
+    // An explicit existing absolute EQNTIDE_DESKTOP_BIN takes priority.
+    let override_dir = tempfile::tempdir().expect("temp override dir");
+    let override_bin = override_dir.path().join("custom-eqntide-desktop");
+    std::fs::write(&override_bin, b"binary").unwrap();
+    let verified_with_override =
+        verified_desktop_binary_candidates(Some(override_bin.as_os_str()), Some(&fake_cli), None);
+    assert_eq!(verified_with_override.first(), Some(&override_bin));
 }
