@@ -67,6 +67,8 @@ third-party open-source projects and standards:
    Description:
      Embedded regular font (`assets/fonts/Nunito/Nunito-Regular.ttf`) used for
      the native desktop interface.
+     The palette icon generator converts `assets/fonts/Nunito/Nunito-Bold.ttf`
+     to outlines for mathematical function labels.
 
 7. JetBrains Mono
    Official Project: https://github.com/JetBrains/JetBrainsMono

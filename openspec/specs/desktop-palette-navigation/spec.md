@@ -81,22 +81,40 @@ Every catalog item button SHALL use uniform `46x32` tiles with `4px` spacing and
 
 #### Scenario: Catalog icon artwork preserves dimensions and typography
 - **WHEN** any catalog entry is rendered in the top three-row palette at minimum window size or after a DPI change
-- **THEN** Every catalog item button in the top 3-row palette SHALL share a uniform `46x32` tile size with `4px` spacing and render a Tabler-consistent, visually centered `40x26` icon from pre-rasterized SVG artwork covering all catalog entries—combining monoline geometric strokes for structural templates and mathematical symbols (matching canvas `STIXTwoMath` glyph shapes such as `∠`, `∡`, and `∢`), circular-arc parentheses, clear arrowheads across both single- and double-shaft arrows, thin muted solid-border `□` slot boxes, full hollow-square matrix grids across all dimensions including `3x3` and `4x4`, baseline-aligned `Nunito` `<path>` letterforms for `Functions`, and `STIXTwoText`/`STIXTwoMath` `<path>` letterforms for differentials, `Greek`, and calligraphic/fraktur/blackboard `Symbols`—without clipping at `1056x560` or across DPI changes.
+- **THEN** the icon uses Tabler-style geometric strokes, STIX Two Math forms for angle symbols, circular-arc parentheses, and clear arrowheads on single- and double-shaft arrows
+- **AND** font-derived artwork uses Nunito Bold outlines for `Functions` and STIX Two Text or STIX Two Math outlines for differentials, `Greek`, and calligraphic, fraktur, and blackboard `Symbols`
 
 #### Scenario: Palette tiles remain uniformly sized and unclipped at minimum width
 - **WHEN** any palette category is displayed at `1056x560`
-- **THEN** all catalog item buttons share identical `46x32` dimensions, render `40x26` Tabler-consistent SVG-derived icons tinted with the active theme's icon color matching their rendered canvas glyphs, fit within three rows, are centered inside each `40x26` frame (preserving typographic baseline alignment for `Functions` and baseline `ldots`), and remain unclipped with uniform stroke weight across simple symbols and multi-level templates
+- **THEN** all `46x32` catalog buttons fit within three rows and show centered, unclipped `40x26` icons tinted with the active theme's icon color
+- **AND** vertical placement preserves the typographic baselines for `Functions` and positions `\ldots` below the centerline
+
+#### Scenario: Geometric artwork uses consistent strokes and placeholders
+- **WHEN** the palette SVGs are generated for structural templates and mathematical symbols
+- **THEN** geometric strokes use the main, secondary, or detail width of `1.7`, `1.4`, or `1.15` in the `40x26` viewBox with round caps and joins
+- **AND** placeholder boxes use a solid `1.15` stroke, a corner radius of `1.0`, and an opacity of `0.68`
+- **AND** placeholders keep their centers when their dimensions snap to the nearest standard size within one viewBox unit on both axes
+
+#### Scenario: Function names follow baselines suited to their templates
+- **WHEN** the `Functions` palette displays plain names and the `\lim`, `\min`, and `\max` templates
+- **THEN** plain names share a baseline and the three limit and extremum labels share a higher baseline with their placeholders below
+
+#### Scenario: Multiple integral signs remain distinct
+- **WHEN** the `Integrals` palette displays double or triple integral signs in standalone or limit-bearing icons
+- **THEN** the spacing between signs accounts for their height so their stems remain distinct inside the icon frame
 
 #### Scenario: Matrix palette buttons render hollow square grids at all catalog dimensions
 - **WHEN** the user selects `MatricesAndBoxes`
-- **THEN** every matrix button (`1x2` through `4x4`, including `3x3` and `4x4`) displays hollow square slot boxes rather than collapsing cells into dots, while keeping clear cell and fence spacing inside `40x26`
+- **THEN** every matrix grid from `1x2` through `4x4` displays hollow slot boxes
+- **AND** matrix grids and the dotted-matrix template preserve their authored cell dimensions and spacing inside the `40x26` frame
 
 ### Requirement: Deterministic synchronization between palette catalog and generated SVG icons
-Every `ENTRIES` item defined in `src/catalog/mod.rs` SHALL have a corresponding generated `40x26` SVG asset and entry in the committed palette sprite atlas, verified by automated icon checks.
+Every `ENTRIES` item defined in `crates/eqntide/src/catalog/lookup.rs` SHALL have a corresponding generated `40x26` SVG asset and entry in the committed palette sprite atlas, verified by automated icon checks.
 
 #### Scenario: Icon verification detects missing or stale palette SVGs or atlas data
 - **WHEN** the icon verification test or script runs after catalog or SVG changes
 - **THEN** it verifies a 1-to-1 match between all catalog `ENTRIES` IDs/sources, committed `assets/icons/sources/palette/*.svg` files, and the pre-rasterized sprite atlas and UV manifest under `assets/icons/generated/palette-atlas/`
+- **AND** the asset check verifies SVG frame dimensions, allowed stroke widths, path-based lettering, and the recorded SVG and atlas checksums
 
 ### Requirement: Three-row palette layout in column order
 The palette SHALL keep a constant three-row height, fill structured subgroups in column order with fresh-column boundaries and wider inter-subgroup spacing, fill `Recent` continuously, and place the matrix tools after the last matrix subgroup.

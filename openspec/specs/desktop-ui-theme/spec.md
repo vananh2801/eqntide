@@ -85,11 +85,11 @@ The desktop application SHALL define explicit UI text styles and standardize int
 - **THEN** they render at the `24px` compact button height with balanced vertical padding and the same UI text family scale
 
 ### Requirement: Consistent typographic scale for math button icons
-Mathematically rendered icons inside palette buttons SHALL render at a capped base em size rather than upscaling short symbols to fill the bounding box, only scaling down proportionally when an expression exceeds its tile bounds, while sidebar category tiles render uniform Tabler UI icons.
+Font-derived artwork inside palette buttons SHALL use a capped base em size appropriate to its glyph family and template. The artwork SHALL scale down proportionally when it exceeds its available bounds. Sidebar category tiles SHALL use uniform Tabler UI icons.
 
-#### Scenario: Short symbols and standard templates share the same base glyph size
-- **WHEN** palette icons such as `αΩ`, `∀ ∈`, `□^□`, `max_□`, and `min_□` are rendered
-- **THEN** symbols that fit within the `40x26` palette icon budget at the base em size are rasterized at that exact shared em size instead of being stretched to different heights
+#### Scenario: Font outlines retain their assigned scale when they fit
+- **WHEN** font outlines for palette icons such as Greek letters and named functions are placed in the `40x26` frame
+- **THEN** each outline retains its assigned base em size when it fits its available bounds
 
 ### Requirement: Bounded vertically scrollable LaTeX source box
 The desktop application SHALL render the LaTeX source editor inside a fixed-height container (`88px` panel / `80px` input height below the `8px` top gap) with internal vertical scrolling so multi-line LaTeX input never overflows into the Equation Canvas or clips beneath the footer, and SHALL display a muted `Type LaTeX here…` placeholder hint rendered in the monospace editor font (`JetBrains Mono NL`) at the synchronized `latex_font_pt` size when the LaTeX buffer is empty.
