@@ -1,10 +1,8 @@
-"""Parametric Tabler-style SVG geometry builders for all 547 EqnTide palette entries.
+"""Parametric Tabler-style SVG geometry builders for the EqnTide palette.
 
-ViewBox is 40x26 DIP. Structural geometry uses uniform monoline strokes matching
-Tabler Icons, round linecap/linejoin. Every stroke is snapped to one of three
-tiers (STROKE_MAIN / STROKE_MID / STROKE_FINE) by snap_sw(), so call sites may
-pass any legacy value. Empty slots (#?) share one stroke, radius and opacity,
-and their sizes are snapped to SLOT_TIERS (pass snap=False to keep exact size).
+The viewBox is 40x26 DIP. Geometric artwork uses round caps and joins and
+three stroke widths. Empty slots (#?) share one stroke, radius, and opacity.
+Their dimensions can snap to standard sizes while keeping their centers.
 Font-derived letterforms (Functions, Greek, blackboard/script/fraktur Symbols,
 and composite labels like `lim` or `d`) are injected as normalized `<path>` nodes.
 """
@@ -20,7 +18,7 @@ H = 26.0
 CX = 20.0
 CY = 13.0
 
-# Three stroke tiers only. Anything passed as `sw=` is snapped to the nearest tier.
+# The stroke thresholds in snap_sw preserve the intended weight of existing shapes.
 STROKE_MAIN = 1.7   # structure: bars, fences, radicals, operator bodies
 STROKE_MID = 1.4    # secondary strokes inside a symbol (cross in otimes, norm bars)
 STROKE_FINE = 1.15  # detail: arrow heads on small icons, slots, hints
@@ -49,7 +47,7 @@ SLOT_TIERS: tuple[tuple[float, float], ...] = (
 
 
 def snap_sw(sw: float) -> float:
-    """Snap any stroke width to one of the three tiers."""
+    """Map a requested stroke width to the main, secondary, or detail width."""
     if sw >= 1.52:
         return STROKE_MAIN
     if sw >= 1.3:

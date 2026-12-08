@@ -86,6 +86,23 @@ Coverage includes:
 - Editor (`crates/eqntide-editor/`): caret movement, selection, template wrapping, matrix resizing, undo/redo, and command completion.
 - Desktop UI (`apps/desktop/`): three-row palette layouts at 1056×560 / 1100×650 / 1440×900, DPI scaling, live LaTeX debouncing, and session dirty-state/save guards.
 
+#### Desktop palette assets
+
+After editing the palette catalog or its SVG builders, regenerate the SVGs and
+the sprite atlas together, then run the same asset check as CI.
+
+```bash
+python3 scripts/assets/generate_palette_icons.py
+python3 scripts/assets/generate_palette_icons.py --check
+```
+
+Generation uses Inkscape with Fontconfig and the fonts in `assets/fonts/` to
+convert labels, including Nunito Bold function names, to paths. It uses Pillow
+for centering. The generator selects an available SVG renderer and can use
+Inkscape for rasterization. The check uses only Python's standard library and
+verifies catalog mappings, SVG dimensions and stroke widths, and the checksums
+for the SVGs and atlas PNG.
+
 ---
 
 ### Tier 2 — Cross-Format Conversion Matrix (MathML / OMML / MathType / OLE / EMF / LaTeX / DOCX)

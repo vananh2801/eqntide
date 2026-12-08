@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Tabler-style 40x26 SVGs and a packed 2x RGBA sprite atlas for all 547 palette items.
+"""Generate Tabler-style 40x26 SVGs and a packed 2x RGBA sprite atlas for the palette.
 
 Usage:
   python3 scripts/assets/generate_palette_icons.py          # Generate SVGs + atlas.png + atlas.json
@@ -313,14 +313,14 @@ def path_bbox(d: str) -> tuple[float, float, float, float]:
 
 
 # ---------------------------------------------------------------------------
-# Font-to-Path Extraction (Scoped to assets/fonts/stixfonts-2.13b171)
+# Font-to-Path Extraction (Scoped to assets/fonts)
 # ---------------------------------------------------------------------------
 
 def extract_font_paths(specs: dict[str, builders.TextSpec]) -> dict[str, tuple[str, tuple[float, float, float, float]]]:
     if not specs:
         return {}
     if not shutil.which("inkscape"):
-        raise RuntimeError("inkscape is required to convert STIX font glyphs to SVG paths")
+        raise RuntimeError("inkscape is required to convert bundled font glyphs to SVG paths")
 
     with tempfile.TemporaryDirectory(prefix="eqntide-fontpath-") as tmp:
         t = Path(tmp)
@@ -653,6 +653,36 @@ def generate_all() -> None:
     print(f"Generated {len(entries)} palette SVGs and {sheet_w_px}x{sheet_h_px} atlas using {renderer}.")
 
 
+def check_svg_artwork(svg_path: Path) -> list[str]:
+    try:
+        root = ET.parse(svg_path).getroot()
+    except ET.ParseError as error:
+        return [f"{svg_path}: invalid SVG ({error})"]
+
+    errors: list[str] = []
+    svg_namespace = "{http://www.w3.org/2000/svg}"
+    if (
+        root.tag != f"{svg_namespace}svg"
+        or root.get("viewBox") != f"0 0 {ICON_W} {ICON_H}"
+        or root.get("width") != str(ICON_W)
+        or root.get("height") != str(ICON_H)
+    ):
+        errors.append(f"{svg_path}: expected a {ICON_W}x{ICON_H} SVG frame")
+    if root.find(f".//{svg_namespace}text") is not None:
+        errors.append(f"{svg_path}: convert text elements to paths")
+
+    stroke_widths = {
+        builders.fmt(builders.STROKE_MAIN),
+        builders.fmt(builders.STROKE_MID),
+        builders.fmt(builders.STROKE_FINE),
+    }
+    for element in root.iter():
+        stroke_width = element.get("stroke-width")
+        if stroke_width is not None and stroke_width not in stroke_widths:
+            errors.append(f"{svg_path}: unsupported stroke width {stroke_width!r}")
+    return errors
+
+
 def check_all() -> int:
     errors: list[str] = []
     entries = parse_catalog()
@@ -681,17 +711,16 @@ def check_all() -> int:
         extra = sorted(actual_svgs - expected_stems)
         errors.append(f"Palette SVG set mismatch (missing={missing[:5]}, extra={extra[:5]})")
 
-    atlas_by_id = {item["id"]: item for item in meta.get("entries", [])}
-    if set(atlas_by_id.keys()) != set(expected_by_id.keys()):
+    atlas_entries = meta.get("entries", [])
+    atlas_by_id = {item["id"]: item for item in atlas_entries}
+    if len(atlas_entries) != len(atlas_by_id) or atlas_by_id.keys() != expected_by_id.keys():
         errors.append("Atlas entry IDs do not match crates/eqntide/src/catalog/lookup.rs")
 
     for eid, entry in expected_by_id.items():
         svg_path = SVG_OUT_DIR / f"{svg_stems[eid]}.svg"
         if not svg_path.is_file():
             continue
-        svg_text = svg_path.read_text(encoding="utf-8")
-        if "<text" in svg_text:
-            errors.append(f"{svg_path}: contains <text> element (must be path-only)")
+        errors.extend(check_svg_artwork(svg_path))
         item = atlas_by_id.get(eid)
         if not item:
             continue
