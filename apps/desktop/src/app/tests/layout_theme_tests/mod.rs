@@ -7,5 +7,6 @@ use eqntide::MathNode;
 
 mod background_cases;
 mod canvas_cases;
+mod navigation_cases;
 mod palette_cases;
 mod shell_cases;

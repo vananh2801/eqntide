@@ -5,10 +5,10 @@ use crate::{
     palette, runtime, settings, theme,
     ui::{self, icons::UI_ICON_SIZE},
 };
-use eframe::egui::{self, Stroke, Vec2};
+use eframe::egui::{self, AtomExt, Stroke, Vec2};
 
 /// Minimum logical window size (width, height in DIP) enforced on native and Wayland viewports.
-pub(crate) const MIN_WINDOW_SIZE: [f32; 2] = [1056.0, 560.0];
+pub(crate) const MIN_WINDOW_SIZE: [f32; 2] = [1058.0, 570.0];
 /// Shared vertical content margin (in DIP) applied across shell panels.
 pub(super) const CONTENT_PADDING: i8 = theme::SPACE_MD as i8;
 /// Logical dimensions of a single palette template button tile.
@@ -18,7 +18,11 @@ pub(super) const PALETTE_GAP: f32 = theme::SPACE_XS;
 /// Fixed number of template rows displayed inside the top palette ribbon.
 pub(super) const PALETTE_ROWS: usize = 3;
 /// Logical DIP width of the left navigation sidebar panel.
-pub(super) const SIDEBAR_WIDTH: f32 = 146.0;
+pub(super) const SIDEBAR_WIDTH: f32 = 210.0;
+/// Logical DIP width of the sidebar when category labels are hidden.
+pub(super) const SIDEBAR_COLLAPSED_WIDTH: f32 = 68.0;
+/// Logical DIP height of the status bar including its navigation controls.
+pub(super) const STATUS_BAR_HEIGHT: f32 = 40.0;
 /// Logical DIP height of each category tile button in the left sidebar.
 pub(super) const SIDEBAR_BUTTON_HEIGHT: f32 = 34.0;
 /// Logical DIP size for category button icons in the left sidebar.
@@ -30,6 +34,8 @@ pub(super) const PALETTE_HEIGHT: f32 = PALETTE_ROWS as f32 * PALETTE_BUTTON_SIZE
 const FONT_SIZE_CONTROL_WIDTH: f32 = 96.0;
 const ZOOM_CONTROL_WIDTH: f32 = 96.0;
 const FOOTER_CONTROL_HEIGHT: f32 = theme::BUTTON_HEIGHT;
+const STATUS_NAV_BUTTON_SIZE: f32 = 28.0;
+const STATUS_SEPARATOR_HEIGHT: f32 = 20.0;
 
 impl App {
     /// Renders the window chrome (status bar, sidebar, palette ribbon, footer) and active tab content.
@@ -60,7 +66,7 @@ impl App {
         let tokens = self.theme_tokens(ui);
         let status_rect =
             egui::Panel::bottom("app-status")
-                .exact_size(32.0)
+                .exact_size(STATUS_BAR_HEIGHT)
                 .frame(egui::Frame::NONE.fill(tokens.panel_bg).inner_margin(
                     egui::Margin::symmetric(theme::SPACE_LG as i8, theme::SPACE_XS as i8),
                 ))
@@ -71,7 +77,11 @@ impl App {
         let sidebar_rect = if self.tab == 0 {
             Some(
                 egui::Panel::left("app-sidebar")
-                    .exact_size(SIDEBAR_WIDTH)
+                    .exact_size(if self.persisted.sidebar_collapsed {
+                        SIDEBAR_COLLAPSED_WIDTH
+                    } else {
+                        SIDEBAR_WIDTH
+                    })
                     .resizable(false)
                     .frame(egui::Frame::NONE.fill(tokens.panel_bg).inner_margin(
                         egui::Margin::symmetric(theme::SPACE_LG as i8, CONTENT_PADDING),
@@ -174,108 +184,57 @@ impl App {
         }
     }
 
-    /// Renders the left navigation sidebar with palette categories and secondary view tabs.
-    pub(super) fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
-        const SIDEBAR_GAP: f32 = theme::SPACE_SM;
-        const SIDEBAR_BATCH_HEIGHT: f32 =
-            3.0 * theme::SIDEBAR_TAB_HEIGHT + 2.0 * SIDEBAR_GAP + theme::SPACE_SM;
+    /// Renders category buttons with optional labels in the left sidebar.
+    fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
         let enabled = ui.is_enabled();
-        egui::Panel::bottom("sidebar-batch")
-            .exact_size(SIDEBAR_BATCH_HEIGHT)
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin {
-                left: 0,
-                right: 0,
-                top: theme::SPACE_SM as i8,
-                bottom: 0,
-            }))
-            .show_separator_line(false)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = theme::SPACE_SM;
-                for (tab, icon, label) in [
-                    (1, "file-type-docx", "Batch DOCX"),
-                    (2, "settings", "Settings"),
-                    (3, "info-circle", "About"),
-                ] {
-                    let selected = self.tab == tab;
-                    let icon_tint = tokens.icon_tint(selected, enabled);
-                    let icon_img = self.ui_icons.image(ui.ctx(), icon, UI_ICON_SIZE, icon_tint);
-                    if ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
-                        ui.add_sized(
-                            [ui.available_width(), theme::SIDEBAR_TAB_HEIGHT],
-                            egui::Button::image_and_text(icon_img, label),
-                        )
-                    })
-                    .clicked()
-                    {
-                        self.tab = tab;
-                    }
-                }
-            });
-        let button_width = ((ui.available_width() - SIDEBAR_GAP) / 2.0)
-            .floor()
-            .max(48.0);
-        let button_size = Vec2::new(button_width, SIDEBAR_BUTTON_HEIGHT);
-        let mut clicked_group = None;
+        let button_size = Vec2::new(ui.available_width(), SIDEBAR_BUTTON_HEIGHT);
         egui::Grid::new("sidebar-categories")
-            .num_columns(2)
-            .spacing(Vec2::splat(SIDEBAR_GAP))
+            .num_columns(1)
+            .spacing(Vec2::splat(theme::SPACE_SM))
             .show(ui, |ui| {
-                ui.spacing_mut().button_padding = Vec2::splat(theme::SPACE_XS);
-                for (index, group) in palette::UI_GROUPS.iter().enumerate() {
+                ui.spacing_mut().button_padding = Vec2::new(theme::SPACE_LG, theme::SPACE_XS);
+                for group in palette::UI_GROUPS {
                     let selected = self.category == group.id;
                     let icon_color = tokens.icon_tint(selected, enabled);
-                    let button = match group.icons {
-                        [first, second] => {
-                            let left = self.ui_icons.image(
-                                ui.ctx(),
-                                first,
-                                SIDEBAR_CATEGORY_ICON_SIZE,
-                                icon_color,
-                            );
-                            let right = self.ui_icons.image(
-                                ui.ctx(),
-                                second,
-                                SIDEBAR_CATEGORY_ICON_SIZE,
-                                icon_color,
-                            );
-                            egui::Button::new((left, right)).gap(0.0)
-                        }
-                        [single] => {
-                            let image = self.ui_icons.image(
-                                ui.ctx(),
-                                single,
-                                SIDEBAR_CATEGORY_ICON_SIZE,
-                                icon_color,
-                            );
-                            egui::Button::new(image)
-                        }
-                        _ => unreachable!("sidebar category must have 1 or 2 icons"),
+                    let image = self.ui_icons.image(
+                        ui.ctx(),
+                        group.icons[0],
+                        SIDEBAR_CATEGORY_ICON_SIZE,
+                        icon_color,
+                    );
+                    let button = if self.persisted.sidebar_collapsed {
+                        egui::Button::new(image.alt_text(group.label))
+                    } else {
+                        egui::Button::new((
+                            image,
+                            egui::Atom::default().atom_size(Vec2::new(theme::SPACE_LG, 0.0)),
+                            group.label,
+                            egui::Atom::grow(),
+                        ))
                     };
                     let response = ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
-                        ui.add_sized(button_size, button)
-                    });
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, enabled, group.label)
+                        ui.add(
+                            button
+                                .frame_when_inactive(selected)
+                                .gap(0.0)
+                                .wrap_mode(egui::TextWrapMode::Extend)
+                                .min_size(button_size),
+                        )
                     });
                     if response.on_hover_text(group.label).clicked() {
-                        clicked_group = Some(group.id);
+                        self.category = group.id.into();
+                        self.persisted.category = self.category.clone();
+                        self.settings_dirty = true;
+                        self.pending_focus_restore = Some(self.active_editor_focus);
                     }
-                    if (index + 1) % 2 == 0 {
-                        ui.end_row();
-                    }
+                    ui.end_row();
                 }
             });
-        if let Some(group_id) = clicked_group {
-            self.category = group_id.into();
-            self.persisted.category = self.category.clone();
-            self.settings_dirty = true;
-            self.pending_focus_restore = Some(self.active_editor_focus);
-        }
     }
 
-    /// Renders the bottom action bar with target format buttons, font size, zoom, undo/redo, and save.
-    pub(super) fn draw_footer(&mut self, ui: &mut egui::Ui) {
+    /// Renders the footer with output controls, history, and save.
+    fn draw_footer(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
         ui.add_enabled_ui(
             !self.busy
@@ -391,21 +350,11 @@ impl App {
                     }
                     ui::widgets::section_separator(ui, tokens);
                     ui.add_enabled_ui(!self.draft_dirty, |ui| {
-                        let history_tint = self.theme_tokens(ui).icon_tint(false, ui.is_enabled());
-                        let undo_img = self.ui_icons.image(
-                            ui.ctx(),
-                            "arrow-back-up",
-                            UI_ICON_SIZE,
-                            history_tint,
-                        );
-                        let undo_resp = ui.add(
-                            egui::Button::new(undo_img)
-                                .min_size(Vec2::new(32.0, FOOTER_CONTROL_HEIGHT)),
-                        );
-                        undo_resp.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Undo")
-                        });
-                        if undo_resp.on_hover_text("Undo (Ctrl+Z)").clicked() {
+                        if self
+                            .footer_icon_button(ui, "arrow-back-up", "Undo")
+                            .on_hover_text("Undo (Ctrl+Z)")
+                            .clicked()
+                        {
                             self.command_input = None;
                             self.latex_groups.clear();
                             self.expects_latex_group = false;
@@ -413,20 +362,11 @@ impl App {
                             self.mark_canvas_changed();
                             self.pending_focus_restore = Some(self.active_editor_focus);
                         }
-                        let redo_img = self.ui_icons.image(
-                            ui.ctx(),
-                            "arrow-forward-up",
-                            UI_ICON_SIZE,
-                            history_tint,
-                        );
-                        let redo_resp = ui.add(
-                            egui::Button::new(redo_img)
-                                .min_size(Vec2::new(32.0, FOOTER_CONTROL_HEIGHT)),
-                        );
-                        redo_resp.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Redo")
-                        });
-                        if redo_resp.on_hover_text("Redo (Ctrl+Y)").clicked() {
+                        if self
+                            .footer_icon_button(ui, "arrow-forward-up", "Redo")
+                            .on_hover_text("Redo (Ctrl+Y)")
+                            .clicked()
+                        {
                             self.command_input = None;
                             self.latex_groups.clear();
                             self.expects_latex_group = false;
@@ -443,9 +383,106 @@ impl App {
         );
     }
 
-    /// Renders the bottom status strip showing bridge state, queued sessions, errors, and warnings.
+    fn footer_icon_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        icon: &'static str,
+        label: &str,
+    ) -> egui::Response {
+        let tint = self.theme_tokens(ui).icon_tint(false, ui.is_enabled());
+        let image = self
+            .ui_icons
+            .image(ui.ctx(), icon, UI_ICON_SIZE, tint)
+            .alt_text(label);
+        ui.add(egui::Button::new(image).min_size(Vec2::new(32.0, FOOTER_CONTROL_HEIGHT)))
+    }
+
+    /// Renders sidebar and secondary-view navigation at the start of the status row.
+    fn draw_status_navigation(&mut self, ui: &mut egui::Ui) {
+        ui.add_enabled_ui(
+            !self.busy
+                && self.pending.is_none()
+                && self.matrix_dialog.is_none()
+                && self.shortcut_conflict.is_none(),
+            |ui| {
+                let (icon, label) = if self.tab != 0 {
+                    ("pencil", "Back to editor")
+                } else if self.persisted.sidebar_collapsed {
+                    ("layout-sidebar-left-expand", "Show sidebar labels")
+                } else {
+                    ("layout-sidebar-left-collapse", "Hide sidebar labels")
+                };
+                if self.status_icon_button(ui, icon, label, false).clicked() {
+                    if self.tab != 0 {
+                        self.return_to_editor();
+                    } else {
+                        self.persisted.sidebar_collapsed = !self.persisted.sidebar_collapsed;
+                        self.settings_dirty = true;
+                        self.pending_focus_restore = Some(self.active_editor_focus);
+                    }
+                }
+                self.draw_status_separator(ui);
+                for (tab, icon, label) in [
+                    (1, "file-type-docx", "Batch DOCX"),
+                    (2, "settings", "Settings"),
+                    (3, "info-circle", "About"),
+                ] {
+                    if self
+                        .status_icon_button(ui, icon, label, self.tab == tab)
+                        .clicked()
+                    {
+                        self.tab = tab;
+                    }
+                }
+            },
+        );
+    }
+
+    fn status_icon_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        icon: &'static str,
+        label: &str,
+        selected: bool,
+    ) -> egui::Response {
+        let tokens = self.theme_tokens(ui);
+        let tint = tokens.icon_tint(selected, ui.is_enabled());
+        let image = self
+            .ui_icons
+            .image(ui.ctx(), icon, UI_ICON_SIZE, tint)
+            .alt_text(label);
+        ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
+            ui.spacing_mut().button_padding = Vec2::splat(theme::SPACE_SM);
+            ui.add(
+                egui::Button::new(image)
+                    .selected(selected)
+                    .frame_when_inactive(selected)
+                    .min_size(Vec2::splat(STATUS_NAV_BUTTON_SIZE))
+                    .corner_radius(theme::CONTROL_CORNER_RADIUS),
+            )
+        })
+        .on_hover_text(label)
+    }
+
+    fn draw_status_separator(&self, ui: &mut egui::Ui) {
+        let (rect, _) = ui.allocate_exact_size(
+            Vec2::new(1.0, STATUS_SEPARATOR_HEIGHT),
+            egui::Sense::hover(),
+        );
+        ui.painter().vline(
+            rect.center().x,
+            rect.y_range(),
+            Stroke::new(1.0, self.theme_tokens(ui).border),
+        );
+    }
+
+    /// Renders bottom navigation, bridge state, queued sessions, errors, and warnings.
     pub(super) fn draw_status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::SPACE_XS;
+            self.draw_status_navigation(ui);
+            self.draw_status_separator(ui);
+            ui.add_space(theme::SPACE_XS);
             let dot_color = self.theme_tokens(ui).accent;
             let (dot_rect, dot_response) =
                 ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());

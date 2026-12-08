@@ -159,7 +159,7 @@ fn run_wheel_and_settle(
 
 #[test]
 fn default_and_customized_shortcuts_dispatch_on_canvas_and_respect_latex_focus() {
-    // 1. All 15 default palette shortcuts insert their canonical template and update Recent.
+    // 1. All 15 default palette shortcuts insert their canonical template.
     for &(source, chord) in DEFAULT_PALETTE_SHORTCUTS {
         let mut app = super::helpers::app();
         let ctx = egui::Context::default();
@@ -169,7 +169,10 @@ fn default_and_customized_shortcuts_dispatch_on_canvas_and_respect_latex_focus()
             !app.editor.math().children.is_empty(),
             "default chord {chord} for {source} should insert template"
         );
-        assert_eq!(app.recent_palette.first().copied(), Some(source));
+        assert_eq!(
+            app.editor.math().to_latex(),
+            palette::template(source).unwrap().to_latex()
+        );
     }
 
     // 2. Rebinding Fraction to Ctrl+Shift+F and clearing Ctrl+R persist cleanly and control dispatch.
@@ -201,21 +204,16 @@ fn default_and_customized_shortcuts_dispatch_on_canvas_and_respect_latex_focus()
     );
     assert!(reloaded.editor.math().children.is_empty());
 
-    // Rebound Ctrl+Shift+F inserts fraction and records Recent.
+    // Rebound Ctrl+Shift+F inserts a fraction.
     let _ = run_ui_pass_frame(
         &ctx,
         &mut reloaded,
         vec![chord_key_event(ShortcutChord::cmd_shift(ShortcutKey::F))],
     );
     assert_eq!(reloaded.editor.math().children[0].tag, "mfrac");
-    assert_eq!(
-        reloaded.recent_palette.first().copied(),
-        Some(r"\frac{#?}{#?}")
-    );
 
     // 3. Pressing a custom palette shortcut while LaTeX source has focus does not mutate canvas state.
     let before_math = reloaded.editor.math();
-    let before_recent = reloaded.recent_palette.clone();
     let latex_id = App::editor_focus_id(StartupFocus::Latex);
     ctx.memory_mut(|mem| mem.request_focus(latex_id));
     let _ = run_ui_pass_frame(&ctx, &mut reloaded, vec![]);
@@ -226,7 +224,6 @@ fn default_and_customized_shortcuts_dispatch_on_canvas_and_respect_latex_focus()
         vec![chord_key_event(ShortcutChord::cmd(ShortcutKey::H))],
     );
     assert_eq!(reloaded.editor.math(), before_math);
-    assert_eq!(reloaded.recent_palette, before_recent);
 }
 
 #[test]
@@ -964,7 +961,11 @@ fn global_egui_zoom_and_quit_shortcuts_are_disabled_and_rebindable() {
             .viewport_output
             .values()
             .all(|viewport| !viewport.commands.contains(&egui::ViewportCommand::Close)));
-        assert_eq!(app.recent_palette.first().copied(), Some(expected_source));
+        assert!(app
+            .editor
+            .math()
+            .to_latex()
+            .contains(&palette::template(expected_source).unwrap().to_latex()));
     }
 
     // Ctrl+Minus, Ctrl+Equals, and Ctrl+Q can still be recorded in Settings.
@@ -1141,7 +1142,6 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![ctrl_letter(egui::Key::H)]);
         assert_eq!(app.editor.math().children[0].tag, "msup");
-        assert_eq!(app.recent_palette.first().copied(), Some(r"^{#?}"));
 
         for (key, expected_source) in [
             (egui::Key::K, r"\alpha"),
@@ -1149,7 +1149,11 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
             (egui::Key::W, r"\gamma"),
         ] {
             let _ = run_ui_pass_frame(&ctx, &mut app, vec![ctrl_letter(key)]);
-            assert_eq!(app.recent_palette.first().copied(), Some(expected_source));
+            assert!(app
+                .editor
+                .math()
+                .to_latex()
+                .contains(&palette::template(expected_source).unwrap().to_latex()));
         }
     }
 

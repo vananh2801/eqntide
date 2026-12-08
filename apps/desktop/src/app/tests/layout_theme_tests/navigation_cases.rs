@@ -1,0 +1,215 @@
+use super::*;
+
+#[test]
+fn sidebar_labels_toggle_with_balanced_icon_padding_and_persist_across_restarts() {
+    for dark_mode in [false, true] {
+        for dpi in [1.0, 1.5, 2.0] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            let ctx = egui::Context::default();
+            gpu::register_fonts(&ctx);
+            ctx.enable_accesskit();
+            let mut app =
+                crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
+            ctx.set_theme(if dark_mode {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            });
+            app.editor.insert_text("x");
+            app.mark_canvas_changed();
+            let equation = app.editor.math();
+            let source = app.latex.clone();
+            let run_frame = |app: &mut App, events| {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
+                    events,
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(dpi);
+                let mut output = ctx.run_ui(input, |ui| app.draw_ui(ui));
+                output.textures_delta.clear();
+                output
+            };
+            let expanded = run_frame(&mut app, vec![]);
+            assert!(!app.persisted.sidebar_collapsed);
+            let toggle = accessible_button_rect(&expanded, "Hide sidebar labels");
+            let collapsed = run_frame(&mut app, click_events(toggle.center()));
+            assert!(app.persisted.sidebar_collapsed);
+            assert!(Settings::load_from_path(&path).sidebar_collapsed);
+            let restored = crate::app::tests::helpers::app().with_settings_path(path.clone(), None);
+            assert!(restored.persisted.sidebar_collapsed);
+            for group in palette::UI_GROUPS {
+                assert!(!collapsed.shapes.iter().any(|clipped| matches!(
+                    &clipped.shape, egui::Shape::Text(text) if text.galley.text() == group.label
+                )));
+                let button = accessible_button_rect(&collapsed, group.label);
+                assert!(
+                    (button.width() - (SIDEBAR_COLLAPSED_WIDTH - 2.0 * theme::SPACE_LG)).abs()
+                        <= 0.5
+                );
+                assert!((button.height() - SIDEBAR_BUTTON_HEIGHT).abs() <= 0.5);
+                let icon = find_icon_shape(&collapsed, &app, group.icons[0]);
+                let rect = icon.shape.visual_bounding_rect();
+                assert!(icon.clip_rect.contains_rect(rect));
+                assert!((rect.left() - button.left() - theme::SPACE_LG).abs() <= 0.5);
+                assert!((button.right() - rect.right() - theme::SPACE_LG).abs() <= 0.5);
+            }
+            let scripts = accessible_button_rect(&collapsed, "Scripts");
+            let selected = run_frame(&mut app, click_events(scripts.center()));
+            assert_eq!(app.category, "Scripts");
+            assert!(
+                ctx.memory(|memory| memory.has_focus(App::editor_focus_id(StartupFocus::Canvas)))
+            );
+            let toggle = accessible_button_rect(&selected, "Show sidebar labels");
+            let expanded = run_frame(&mut app, click_events(toggle.center()));
+            assert!(!app.persisted.sidebar_collapsed);
+            assert!(!Settings::load_from_path(&path).sidebar_collapsed);
+            for group in palette::UI_GROUPS {
+                let _ = find_text_center(&expanded, |text| text == group.label);
+            }
+            assert_eq!(app.category, "Scripts");
+            assert_eq!(app.editor.math(), equation);
+            assert_eq!(app.latex, source);
+        }
+    }
+}
+
+#[test]
+fn status_navigation_orders_controls_and_highlights_the_active_tab() {
+    for office in [false, true] {
+        for mode in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            ThemeTokens::apply_style(&ctx);
+            ctx.set_theme(mode);
+            let tokens = ThemeTokens::for_mode(mode == egui::Theme::Dark);
+            let mut app = crate::app::tests::helpers::app();
+            app.bridge_ready = true;
+            app.status = "status-marker".into();
+            if office {
+                app.session = Some("office".into());
+            }
+            let mut output = run_ui_pass_frame(&ctx, &mut app, vec![]);
+            for tab in [0, 1, 2, 3] {
+                if tab != 0 {
+                    let label = ["", "Batch DOCX", "Settings", "About"][tab];
+                    let button = accessible_button_rect(&output, label);
+                    let _ = run_ui_pass_frame(&ctx, &mut app, click_events(button.center()));
+                }
+                assert_eq!(app.tab, tab);
+                output =
+                    run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
+                let status = Rect::from_min_max(
+                    Pos2::new(0.0, MIN_WINDOW_SIZE[1] - STATUS_BAR_HEIGHT),
+                    Pos2::new(MIN_WINDOW_SIZE[0], MIN_WINDOW_SIZE[1]),
+                );
+                let mut previous_right = theme::SPACE_LG - theme::SPACE_XS;
+                for (button_tab, label, icon) in [
+                    (
+                        0,
+                        if tab == 0 {
+                            "Hide sidebar labels"
+                        } else {
+                            "Back to editor"
+                        },
+                        if tab == 0 {
+                            "layout-sidebar-left-collapse"
+                        } else {
+                            "pencil"
+                        },
+                    ),
+                    (1, "Batch DOCX", "file-type-docx"),
+                    (2, "Settings", "settings"),
+                    (3, "About", "info-circle"),
+                ] {
+                    let button = accessible_button_rect(&output, label);
+                    assert!(status.contains_rect(button));
+                    if button_tab == 1 {
+                        assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape,
+                            egui::Shape::LineSegment { points, stroke }
+                                if points[0].x == points[1].x && stroke.color == tokens.border
+                                    && points[0].x > previous_right && points[0].x < button.left()
+                                    && status.contains(points[0]) && status.contains(points[1])
+                                    && ((points[1].y - points[0].y).abs() - 20.0).abs() <= 0.5
+                                    && ((points[0].y + points[1].y) * 0.5 - status.center().y).abs() <= 0.5
+                        )));
+                    } else {
+                        assert!((button.left() - previous_right - theme::SPACE_XS).abs() <= 0.5);
+                    }
+                    assert!((button.center().y - status.center().y).abs() <= 0.5);
+                    assert!((button.height() - 28.0).abs() <= 0.5);
+                    assert!((button.width() - 28.0).abs() <= 0.5);
+                    let selected = button_tab != 0 && button_tab == tab;
+                    let filled = output
+                        .shapes
+                        .iter()
+                        .find_map(|clipped| match &clipped.shape {
+                            egui::Shape::Rect(shape)
+                                if shape.brush.is_none() && shape.rect == button =>
+                            {
+                                Some(shape.fill)
+                            }
+                            _ => None,
+                        });
+                    if selected {
+                        assert_eq!(filled, Some(tokens.selected_bg));
+                    } else {
+                        assert!(filled.is_none_or(|fill| fill == Color32::TRANSPARENT));
+                    }
+                    let shape = find_icon_shape(&output, &app, icon);
+                    let egui::Shape::Rect(icon_shape) = &shape.shape else {
+                        unreachable!()
+                    };
+                    assert_eq!(icon_shape.fill, tokens.icon_tint(selected, true));
+                    let hovered = run_ui_pass_frame(
+                        &ctx,
+                        &mut app,
+                        vec![egui::Event::PointerMoved(button.center())],
+                    );
+                    let hover_fill = if selected {
+                        tokens.selected_bg
+                    } else {
+                        tokens.control_hover_bg
+                    };
+                    assert!(
+                        hovered.shapes.iter().any(|clipped| matches!(&clipped.shape,
+                            egui::Shape::Rect(shape)
+                                if shape.brush.is_none() && shape.rect == button
+                                    && shape.fill == hover_fill
+                                    && shape.corner_radius == theme::CONTROL_CORNER_RADIUS
+                        )),
+                        "{mode:?} tab {tab}: {label} must have a compact rounded-square hover background"
+                    );
+                    previous_right = button.right();
+                }
+                let circle = output
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::Shape::Circle(circle) if status.contains(circle.center) => {
+                            Some(circle)
+                        }
+                        _ => None,
+                    })
+                    .expect("bridge readiness circle");
+                assert!(circle.center.x > previous_right);
+                assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape,
+                    egui::Shape::LineSegment { points, stroke }
+                        if points[0].x == points[1].x && stroke.color == tokens.border
+                            && points[0].x > previous_right && points[0].x < circle.center.x
+                            && status.contains(points[0]) && status.contains(points[1])
+                                    && ((points[1].y - points[0].y).abs() - 20.0).abs() <= 0.5
+                                    && ((points[0].y + points[1].y) * 0.5 - status.center().y).abs() <= 0.5
+                )));
+                let message = find_text_center(&output, |text| text == "status-marker");
+                assert!(message.x > circle.center.x);
+                assert!((message.y - status.center().y).abs() <= 1.0);
+            }
+        }
+    }
+}

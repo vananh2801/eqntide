@@ -21,7 +21,6 @@ impl App {
         self.target = settings.target.clone();
         self.saved_mode = settings.target.clone();
         self.category = settings.category.clone();
-        self.recent_palette = settings.resolved_recent_palette();
         self.batch_target = settings.batch_target;
         self.batch_font_pt = settings.batch_font_pt;
         self.batch_fixed_font_pt = settings.batch_font_pt.unwrap_or(settings::DEFAULT_FONT_PT);

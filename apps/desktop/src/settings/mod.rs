@@ -36,8 +36,6 @@ pub(crate) const DEFAULT_FONT_PT: f32 = 12.0;
 pub(crate) const DEFAULT_LATEX_FONT_PT: f32 = theme::UI_FONT_SIZE;
 /// Default clipboard/document conversion target identifier.
 pub(crate) const DEFAULT_TARGET: &str = "omml";
-/// Maximum number of recent palette symbols persisted in settings.
-pub(crate) const MAX_RECENT_PALETTE: usize = 24;
 /// Default opacity for the translucent overlay over a custom background image.
 pub(crate) const DEFAULT_BACKGROUND_OPACITY: f32 = 0.81;
 /// Allowed range for the background overlay opacity.
@@ -168,7 +166,8 @@ pub(crate) struct Settings {
     pub(crate) latex_font_pt: f32,
     pub(crate) target: String,
     pub(crate) category: String,
-    pub(crate) recent_palette: Vec<String>,
+    /// Whether category labels are hidden in the compact sidebar.
+    pub(crate) sidebar_collapsed: bool,
     /// Sparse overrides for customizable palette keyboard shortcuts (`source -> Some(chord) | None`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) palette_shortcuts: BTreeMap<String, Option<String>>,
@@ -196,7 +195,7 @@ impl Default for Settings {
             latex_font_pt: DEFAULT_LATEX_FONT_PT,
             target: DEFAULT_TARGET.into(),
             category: palette::DEFAULT_GROUP.into(),
-            recent_palette: Vec::new(),
+            sidebar_collapsed: false,
             palette_shortcuts: BTreeMap::new(),
             batch_target: 0,
             batch_overwrite: false,
@@ -225,7 +224,7 @@ impl<'de> Deserialize<'de> for Settings {
             latex_font_pt: f32,
             target: String,
             category: String,
-            recent_palette: Vec<String>,
+            sidebar_collapsed: bool,
             #[serde(deserialize_with = "deserialize_palette_shortcuts")]
             palette_shortcuts: BTreeMap<String, Option<String>>,
             batch_target: usize,
@@ -251,7 +250,7 @@ impl<'de> Deserialize<'de> for Settings {
                     latex_font_pt: defaults.latex_font_pt,
                     target: defaults.target,
                     category: defaults.category,
-                    recent_palette: defaults.recent_palette,
+                    sidebar_collapsed: defaults.sidebar_collapsed,
                     palette_shortcuts: defaults.palette_shortcuts,
                     batch_target: defaults.batch_target,
                     batch_overwrite: defaults.batch_overwrite,
@@ -295,7 +294,7 @@ impl<'de> Deserialize<'de> for Settings {
             latex_font_pt: raw.latex_font_pt,
             target: raw.target,
             category: raw.category,
-            recent_palette: raw.recent_palette,
+            sidebar_collapsed: raw.sidebar_collapsed,
             palette_shortcuts: raw.palette_shortcuts,
             batch_target: raw.batch_target,
             batch_overwrite: raw.batch_overwrite,
@@ -368,24 +367,9 @@ impl Settings {
             self.target = DEFAULT_TARGET.into();
         }
 
-        let mut deduped: Vec<&'static str> = Vec::with_capacity(MAX_RECENT_PALETTE);
-        for source in &self.recent_palette {
-            if let Some(canonical) = palette::canonical_source(source) {
-                if !deduped.contains(&canonical) {
-                    deduped.push(canonical);
-                    if deduped.len() == MAX_RECENT_PALETTE {
-                        break;
-                    }
-                }
-            }
-        }
-        self.recent_palette = deduped.into_iter().map(str::to_owned).collect();
-
         self.palette_shortcuts = shortcuts::sanitize_overrides(&self.palette_shortcuts);
 
-        let valid_category = palette::ui_group(&self.category).is_some()
-            && (self.category != palette::RECENT_GROUP || !self.recent_palette.is_empty());
-        if !valid_category {
+        if palette::ui_group(&self.category).is_none() {
             self.category = palette::DEFAULT_GROUP.into();
         }
 
@@ -423,22 +407,6 @@ impl Settings {
             .error_report_dir
             .as_deref()
             .and_then(sanitize_error_report_dir);
-    }
-
-    /// Return the deduplicated list of canonical palette snippets from `recent_palette`.
-    pub(crate) fn resolved_recent_palette(&self) -> Vec<&'static str> {
-        let mut resolved = Vec::with_capacity(MAX_RECENT_PALETTE);
-        for source in &self.recent_palette {
-            if let Some(canonical) = palette::canonical_source(source) {
-                if !resolved.contains(&canonical) {
-                    resolved.push(canonical);
-                    if resolved.len() == MAX_RECENT_PALETTE {
-                        break;
-                    }
-                }
-            }
-        }
-        resolved
     }
 
     /// Load and sanitize settings from `path`, falling back to defaults when missing or invalid.

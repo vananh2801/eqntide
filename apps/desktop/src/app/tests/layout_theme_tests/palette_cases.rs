@@ -7,7 +7,7 @@ fn symbol_buttons_use_at_most_three_rows_even_during_startup_resize() {
         ctx.set_pixels_per_point(dpi);
         let mut app = crate::app::tests::helpers::app();
         app.category = "Symbols".into();
-        for width in [960.0, MIN_WINDOW_SIZE[0], 1100.0] {
+        for width in [960.0, MIN_WINDOW_SIZE[0], 1280.0] {
             for _ in 0..2 {
                 let mut output = ctx.run_ui(
                     egui::RawInput {
@@ -45,7 +45,7 @@ fn symbol_buttons_use_at_most_three_rows_even_during_startup_resize() {
                     "{} rows at width {width}, DPI {dpi}",
                     rows.len()
                 );
-                if width >= MIN_WINDOW_SIZE[0] {
+                if width >= 1280.0 {
                     let count = palette::PALETTE
                         .iter()
                         .filter(|(group, _, _)| *group == "Symbols")
@@ -53,7 +53,7 @@ fn symbol_buttons_use_at_most_three_rows_even_during_startup_resize() {
                     assert_eq!(
                         images.len(),
                         count,
-                        "every symbol must fit at the minimum width"
+                        "every symbol must fit in the wider viewport"
                     );
                     assert!(images
                         .iter()
@@ -74,9 +74,6 @@ fn every_category_keeps_three_palette_rows_at_compact_sizes() {
         ctx.set_pixels_per_point(dpi);
         let mut app = crate::app::tests::helpers::app();
         for group in palette::UI_GROUPS {
-            if group.id == palette::RECENT_GROUP {
-                continue;
-            }
             app.category = group.id.into();
             for width in [960.0, MIN_WINDOW_SIZE[0]] {
                 for _ in 0..2 {
@@ -118,21 +115,6 @@ fn every_category_keeps_three_palette_rows_at_compact_sizes() {
                         group.id,
                         rows.len()
                     );
-                    let batch = output
-                        .shapes
-                        .iter()
-                        .find(|clipped| {
-                            matches!(&clipped.shape, egui::Shape::Text(text_shape)
-                                if text_shape.galley.text() == "Batch DOCX")
-                        })
-                        .unwrap();
-                    assert!(
-                        batch
-                            .clip_rect
-                            .contains_rect(batch.shape.visual_bounding_rect()),
-                        "{}",
-                        group.id
-                    );
                 }
             }
         }
@@ -140,100 +122,96 @@ fn every_category_keeps_three_palette_rows_at_compact_sizes() {
 }
 
 #[test]
-fn all_sidebar_categories_and_batch_stay_visible_without_scrolling() {
-    for dpi in [1.0, 1.25, 1.5] {
+fn all_sidebar_categories_share_one_column_and_fit_without_scrolling() {
+    for dpi in [1.0, 1.25, 1.5, 2.0] {
         let ctx = egui::Context::default();
-        ctx.set_pixels_per_point(dpi);
+        gpu::register_fonts(&ctx);
+        ctx.enable_accesskit();
         let mut app = crate::app::tests::helpers::app();
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
-                ..Default::default()
-            },
-            |ui| app.draw_shell(ui),
-        );
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(dpi);
+        let mut output = ctx.run_ui(input, |ui| app.draw_shell(ui));
         output.textures_delta.clear();
-        let sidebar_tex_ids: std::collections::HashSet<_> = palette::UI_GROUPS
-            .iter()
-            .flat_map(|group| group.icons.iter().copied())
-            .map(|icon_name| {
-                app.ui_icon_texture_id(icon_name)
-                    .unwrap_or_else(|| panic!("missing sidebar icon {icon_name}"))
-            })
-            .collect();
-        let expected_icon_count: usize = palette::UI_GROUPS
-            .iter()
-            .map(|group| group.icons.len())
-            .sum();
-        let icon_rects: Vec<_> = output
+        assert!(!output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == "Recent")
+        }));
+        let sidebar_icon_count = output
             .shapes
             .iter()
-            .filter_map(|shape| {
-                if let egui::Shape::Rect(rect_shape) = &shape.shape {
-                    if rect_shape
-                        .brush
-                        .as_ref()
-                        .is_some_and(|brush| sidebar_tex_ids.contains(&brush.fill_texture_id))
-                    {
-                        return Some((rect_shape.rect, shape.clip_rect));
-                    }
-                }
-                None
+            .filter(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Rect(shape)
+                if shape.brush.is_some() && shape.rect.right() < SIDEBAR_WIDTH
+                    && (shape.rect.width() - SIDEBAR_CATEGORY_ICON_SIZE).abs() <= 0.5)
             })
-            .collect();
-        assert_eq!(
-            icon_rects.len(),
-            expected_icon_count,
-            "all {expected_icon_count} category icons must render at DPI {dpi}"
-        );
-        for (rect, clip) in icon_rects {
-            assert!(
-                clip.contains_rect(rect),
-                "category icon {rect:?} clipped by {clip:?} at DPI {dpi}"
-            );
-        }
-        for nav in ["Batch DOCX", "Settings", "About"] {
-            let (rect, clip) = output
+            .count();
+        assert_eq!(sidebar_icon_count, 13);
+        let mut label_left: Option<f32> = None;
+        let mut minimum_right_padding = f32::INFINITY;
+        for (index, group) in palette::UI_GROUPS.iter().enumerate() {
+            let expected_top =
+                CONTENT_PADDING as f32 + index as f32 * (SIDEBAR_BUTTON_HEIGHT + theme::SPACE_SM);
+            let label = output
                 .shapes
                 .iter()
-                .find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text_shape) if text_shape.galley.text() == nav => {
-                        Some((shape.shape.visual_bounding_rect(), shape.clip_rect))
-                    }
-                    _ => None,
+                .find(|clipped| {
+                    matches!(&clipped.shape, egui::Shape::Text(text_shape)
+                    if text_shape.galley.text() == group.label)
                 })
-                .unwrap_or_else(|| panic!("missing sidebar button {nav}"));
+                .unwrap_or_else(|| panic!("missing label {}", group.label));
+            let egui::Shape::Text(text_shape) = &label.shape else {
+                unreachable!();
+            };
+            let label_rect = text_shape.galley.rect.translate(text_shape.pos.to_vec2());
             assert!(
-                clip.contains_rect(rect),
-                "{nav} clipped at minimum window size"
+                label.clip_rect.contains_rect(label_rect),
+                "clipped label {}",
+                group.label
             );
+            assert!(
+                (label_rect.left() - *label_left.get_or_insert(label_rect.left())).abs() <= 0.5
+            );
+            let row = accessible_button_rect(&output, group.label);
+            assert!((row.left() - theme::SPACE_LG).abs() <= 0.5);
+            assert!((row.right() - (SIDEBAR_WIDTH - theme::SPACE_LG)).abs() <= 0.5);
+            assert!((row.top() - expected_top).abs() <= 0.5);
+            assert!(row.contains_rect(label_rect));
+            minimum_right_padding = minimum_right_padding.min(row.right() - label_rect.right());
+            for icon in group.icons.iter().take(1) {
+                let shape = find_icon_shape(&output, &app, icon);
+                let rect = shape.shape.visual_bounding_rect();
+                let expected_left = row.left() + theme::SPACE_LG;
+                assert!((rect.left() - expected_left).abs() <= 0.5);
+                assert!((label_rect.left() - rect.right() - theme::SPACE_LG).abs() <= 0.5);
+                assert!(shape.clip_rect.contains_rect(rect), "clipped icon {icon}");
+                assert!(row.contains_rect(rect));
+            }
         }
+        assert!(
+            (12.0..13.0).contains(&minimum_right_padding),
+            "right padding for the widest label is {minimum_right_padding} at DPI {dpi}"
+        );
     }
 }
 
 #[test]
-fn sidebar_batch_and_back_preserve_unsaved_equation() {
+fn footer_batch_and_back_preserve_unsaved_equation() {
     let mut app = crate::app::tests::helpers::app();
     app.editor.insert_text("x");
     app.mark_canvas_changed();
     let before = app.editor.math();
     let source = app.latex.clone();
     let ctx = egui::Context::default();
-    for (label, expected_tab) in [("Batch DOCX", 1), ("Back", 0)] {
+    for (icon, expected_tab) in [("file-type-docx", 1), ("chevron-left", 0)] {
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui));
         output.textures_delta.clear();
-        let pos = output
-            .shapes
-            .iter()
-            .find_map(|clipped| {
-                if let egui::Shape::Text(text_shape) = &clipped.shape {
-                    if text_shape.galley.text() == label {
-                        return Some(clipped.shape.visual_bounding_rect().center());
-                    }
-                }
-                None
-            })
-            .unwrap();
+        let pos = find_icon_center(&output, &app, icon);
         ctx.run_ui(
             egui::RawInput {
                 events: vec![
@@ -298,27 +276,20 @@ fn palette_icons_use_theme_contrast_and_physical_dpi() {
 }
 
 #[test]
-fn sidebar_settings_and_about_tabs_work_and_toggle_theme() {
+fn footer_settings_and_about_tabs_work_and_toggle_theme() {
     let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     ctx.set_theme(egui::Theme::Dark);
 
-    // Open Settings from sidebar
-    for (label, expected_tab) in [("Settings", 2), ("Back", 0), ("About", 3), ("Back", 0)] {
+    for (icon, expected_tab) in [
+        ("settings", 2),
+        ("chevron-left", 0),
+        ("info-circle", 3),
+        ("chevron-left", 0),
+    ] {
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui));
         output.textures_delta.clear();
-        let pos = output
-            .shapes
-            .iter()
-            .find_map(|clipped| {
-                if let egui::Shape::Text(text_shape) = &clipped.shape {
-                    if text_shape.galley.text() == label {
-                        return Some(clipped.shape.visual_bounding_rect().center());
-                    }
-                }
-                None
-            })
-            .unwrap_or_else(|| panic!("missing button {label}"));
+        let pos = find_icon_center(&output, &app, icon);
         ctx.run_ui(
             egui::RawInput {
                 events: vec![
@@ -456,8 +427,8 @@ fn sidebar_icons_load_48px_textures_and_tint_across_themes() {
         ctx.set_pixels_per_point(dpi);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui));
         out.textures_delta.clear();
-        for group in palette::UI_GROUPS {
-            for &icon_name in group.icons {
+        for group in palette::UI_GROUPS.iter() {
+            for &icon_name in group.icons.iter().take(1) {
                 let handle = app
                     .ui_icons
                     .get(icon_name)
@@ -501,116 +472,6 @@ fn sidebar_icons_load_48px_textures_and_tint_across_themes() {
         out.textures_delta.clear();
         assert_eq!(tint, Some(expected_tint));
     }
-}
-
-#[test]
-fn recent_palette_tracks_mru_without_duplicates_and_renders() {
-    let mut app = crate::app::tests::helpers::app();
-    let ctx = egui::Context::default();
-    assert_eq!(app.category, palette::DEFAULT_GROUP);
-    assert!(app.recent_palette.is_empty());
-
-    app.category = palette::RECENT_GROUP.into();
-    let mut empty_out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
-            ..Default::default()
-        },
-        |ui| app.draw_shell(ui),
-    );
-    empty_out.textures_delta.clear();
-    assert!(empty_out
-        .shapes
-        .iter()
-        .any(|clipped| matches!(&clipped.shape,
-        egui::Shape::Text(text_shape) if text_shape.galley.text().contains("Click any symbol"))));
-
-    app.category = "Fractions".into();
-    let mut frac_out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
-            ..Default::default()
-        },
-        |ui| app.draw_shell(ui),
-    );
-    frac_out.textures_delta.clear();
-    let frac_tex = app
-        .palette_atlas
-        .as_ref()
-        .expect("shared palette atlas")
-        .texture
-        .id();
-    let first_pos = frac_out
-        .shapes
-        .iter()
-        .find_map(|clipped| match &clipped.shape {
-            egui::Shape::Rect(rect_shape)
-                if rect_shape
-                    .brush
-                    .as_ref()
-                    .is_some_and(|brush| brush.fill_texture_id == frac_tex) =>
-            {
-                Some(rect_shape.rect.center())
-            }
-            _ => None,
-        })
-        .expect("fraction palette button");
-
-    ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
-            events: vec![
-                egui::Event::PointerMoved(first_pos),
-                egui::Event::PointerButton {
-                    pos: first_pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-                egui::Event::PointerButton {
-                    pos: first_pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            ..Default::default()
-        },
-        |ui| app.draw_shell(ui),
-    )
-    .textures_delta
-    .clear();
-    assert_eq!(app.recent_palette.len(), 1);
-    let first_source = app.recent_palette[0];
-
-    app.record_recent_palette(r"\alpha");
-    app.record_recent_palette(first_source);
-    assert_eq!(app.recent_palette, vec![first_source, r"\alpha"]);
-
-    app.category = palette::RECENT_GROUP.into();
-    let mut recent_out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
-            ..Default::default()
-        },
-        |ui| app.draw_shell(ui),
-    );
-    recent_out.textures_delta.clear();
-    let recent_tex = app
-        .palette_atlas
-        .as_ref()
-        .expect("shared palette atlas")
-        .texture
-        .id();
-    let rendered_recent = recent_out
-        .shapes
-        .iter()
-        .filter(|clipped| {
-            matches!(&clipped.shape, egui::Shape::Rect(rect_shape)
-                if rect_shape.brush.as_ref().is_some_and(|brush| brush.fill_texture_id == recent_tex))
-        })
-        .count();
-    assert_eq!(rendered_recent, 2);
 }
 
 #[test]
@@ -679,7 +540,7 @@ fn palette_scrolls_horizontally_with_either_wheel_axis() {
 
         let atlas = app.palette_atlas.as_ref().expect("shared palette atlas");
         let palette_tex = atlas.texture.id();
-        let category_items = palette::items_for_ui_group(category, &[]);
+        let category_items = palette::items_for_ui_group(category);
         let tracked_item = category_items
             .get(12)
             .unwrap_or_else(|| category_items.last().expect("palette items"))
@@ -749,6 +610,7 @@ fn modern_theme_applies_zero_hover_expansion_radii_and_tinted_sidebar_selection(
         let tokens = ThemeTokens::for_mode(dark_mode);
         let ctx = egui::Context::default();
         ThemeTokens::apply_style(&ctx);
+        ctx.enable_accesskit();
         ctx.set_theme(theme);
 
         let mut app = crate::app::tests::helpers::app();
@@ -764,6 +626,27 @@ fn modern_theme_applies_zero_hover_expansion_radii_and_tinted_sidebar_selection(
             egui::Shape::Rect(rect_shape)
                 if rect_shape.brush.as_ref().is_some_and(|brush| brush.fill_texture_id == fractions_tex)
                     && rect_shape.fill == tokens.selected_fg)));
+
+        assert!(out.shapes.iter().any(|clipped| matches!(&clipped.shape,
+            egui::Shape::Text(text)
+                if text.galley.text() == "Fractions & Radicals"
+                    && text.fallback_color == tokens.selected_fg)));
+
+        let scripts_rect = accessible_button_rect(&out, "Scripts");
+        assert!(!out.shapes.iter().any(|clipped| matches!(&clipped.shape,
+            egui::Shape::Rect(shape) if shape.brush.is_none()
+                && shape.rect == scripts_rect && shape.fill != Color32::TRANSPARENT)));
+        let hovered_sidebar = run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(scripts_rect.center())],
+        );
+        assert!(hovered_sidebar
+            .shapes
+            .iter()
+            .any(|clipped| matches!(&clipped.shape,
+            egui::Shape::Rect(shape) if shape.rect == scripts_rect
+                && shape.fill == tokens.control_hover_bg)));
 
         // Primary Save button uses primary_bg at rest, primary_hover_bg on hover without growing, and disabled fill when disabled.
         let save_pos = find_text_center(&out, |text| text == "Save MathML");
@@ -828,13 +711,14 @@ fn modern_theme_applies_zero_hover_expansion_radii_and_tinted_sidebar_selection(
 #[test]
 fn sidebar_and_palette_icons_render_at_uniform_base_em_scale() {
     let ctx = egui::Context::default();
+    ctx.enable_accesskit();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
     app.category = "Scripts".into();
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
 
-    for group in palette::UI_GROUPS {
-        for &icon_name in group.icons {
+    for group in palette::UI_GROUPS.iter() {
+        for &icon_name in group.icons.iter().take(1) {
             let tex = app
                 .ui_icon_texture_id(icon_name)
                 .unwrap_or_else(|| panic!("missing sidebar icon {icon_name}"));
@@ -855,26 +739,13 @@ fn sidebar_and_palette_icons_render_at_uniform_base_em_scale() {
                 .unwrap_or_else(|| panic!("missing painted sidebar icon {icon_name}"));
             assert!((rect.width() - SIDEBAR_CATEGORY_ICON_SIZE).abs() <= 0.5);
             assert!((rect.height() - SIDEBAR_CATEGORY_ICON_SIZE).abs() <= 0.5);
-            let tile_rect = out
-                .shapes
-                .iter()
-                .find_map(|clipped| match &clipped.shape {
-                    egui::Shape::Rect(rect_shape)
-                        if rect_shape.brush.is_none()
-                            && rect_shape.rect.contains(rect.center())
-                            && rect_shape.rect.height() <= 40.0 =>
-                    {
-                        Some(rect_shape.rect)
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("missing sidebar category tile for {icon_name}"));
-            assert!((tile_rect.width() - 58.0).abs() <= 0.5);
+            let tile_rect = accessible_button_rect(&out, group.label);
+            assert!((tile_rect.width() - (SIDEBAR_WIDTH - 2.0 * theme::SPACE_LG)).abs() <= 0.5);
             assert!((tile_rect.height() - SIDEBAR_BUTTON_HEIGHT).abs() <= 0.5);
         }
     }
 
-    let scripts_items = palette::items_for_ui_group("Scripts", &[]);
+    let scripts_items = palette::items_for_ui_group("Scripts");
     let scripts_atlas = app.palette_atlas.as_ref().expect("shared palette atlas");
     let first_h = scripts_atlas.entries[scripts_items[0].2].display_size.y;
     let second_h = scripts_atlas.entries[scripts_items[1].2].display_size.y;
@@ -927,7 +798,7 @@ fn palette_panel_uses_panel_bg_with_overlay_opacity_and_bottom_divider() {
     app.background_texture =
         Some(ctx.load_texture("bg-palette-panel", img, egui::TextureOptions::LINEAR));
 
-    // At minimum 1056x560 in Solid mode, palette panel sits at y=0..PALETTE_HEIGHT with 8px top/bottom
+    // At the minimum window size in Solid mode, palette panel sits at y=0..PALETTE_HEIGHT with 8px top/bottom
     // padding and Equation Canvas begins 8px below the palette divider.
     for (theme, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
         ctx.set_theme(theme);

@@ -116,19 +116,16 @@ fn directional_integral_tiles_insert_the_operator_and_limit_their_icon_depicts()
                 (operator.tag.as_str(), operator.text.as_str()),
                 ("mo", glyph)
             );
-            assert_eq!(app.recent_palette, [source.as_str()]);
         }
     }
 }
 
 #[test]
-fn palette_fills_columns_in_catalog_and_recent_order() {
+fn palette_fills_columns_in_catalog_order() {
     let ctx = egui::Context::default();
     let mut app = super::helpers::app();
     app.category = "MatricesAndBoxes".into();
-    let items = palette::items_for_ui_group(&app.category, &[]);
-    let recent = [r"\alpha", r"\beta", r"\gamma", r"\delta"];
-    app.recent_palette = recent.to_vec();
+    let items = palette::items_for_ui_group(&app.category);
 
     let check_first_four = |out: &egui::FullOutput, app: &App, sources: [&str; 4]| {
         let [first, second, third, fourth] =
@@ -181,10 +178,6 @@ fn palette_fills_columns_in_catalog_and_recent_order() {
     assert_eq!(minus_col.top(), plus_col.top());
     assert_eq!(minus_col.height(), PALETTE_BUTTON_SIZE.y);
     assert_eq!(minus_col.right(), custom_matrix.right());
-
-    app.category = palette::RECENT_GROUP.into();
-    let out = frame(&ctx, &mut app, MIN_WINDOW_SIZE[0], vec![]);
-    check_first_four(&out, &app, recent);
 }
 
 #[test]
@@ -402,7 +395,7 @@ fn overflowing_palette_has_the_same_height_as_a_fitting_category() {
 
         app.category = "LogicSetsSymbols".into();
         let overflow = super::helpers::run_ui_pass_frame(&ctx, &mut app, vec![]);
-        let items = palette::items_for_ui_group(&app.category, &[]);
+        let items = palette::items_for_ui_group(&app.category);
         let (_, first_clip) = tile(&overflow, &app, items[0].2);
         let (third, _) = tile(&overflow, &app, items[2].2);
         assert!(first_clip.contains_rect(third));
@@ -419,7 +412,7 @@ fn palette_uses_the_full_width_and_resets_scroll_when_resized_to_fit() {
     let ctx = egui::Context::default();
     let mut app = super::helpers::app();
     app.category = "MatricesAndBoxes".into();
-    let items = palette::items_for_ui_group(&app.category, &[]);
+    let items = palette::items_for_ui_group(&app.category);
     let width = 240.0;
     let initial = frame(&ctx, &mut app, width, vec![]);
     let (first, clip) = tile(&initial, &app, items[0].2);
@@ -441,7 +434,7 @@ fn palette_drag_from_a_tile_cancels_its_click_and_shares_the_scroll_offset() {
     let ctx = egui::Context::default();
     let mut app = super::helpers::app();
     app.category = "MatricesAndBoxes".into();
-    let items = palette::items_for_ui_group(&app.category, &[]);
+    let items = palette::items_for_ui_group(&app.category);
     let width = 240.0;
     let initial = frame(&ctx, &mut app, width, vec![]);
     let source = items[6].2;
@@ -461,7 +454,7 @@ fn palette_drag_from_a_tile_cancels_its_click_and_shares_the_scroll_offset() {
     );
     assert_eq!(tile(&dragged, &app, source).0.center().x, moved.x);
     let _ = frame(&ctx, &mut app, width, vec![press(moved, false)]);
-    assert!(app.recent_palette.is_empty());
+    assert!(app.editor.math().children.is_empty());
 
     let wheel = egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
@@ -496,7 +489,7 @@ fn palette_drag_from_a_tile_cancels_its_click_and_shares_the_scroll_offset() {
         width,
         vec![egui::Event::PointerMoved(click), press(click, false)],
     );
-    assert_eq!(app.recent_palette, [source]);
+    assert!(!app.editor.math().children.is_empty());
 }
 
 #[test]
@@ -538,7 +531,7 @@ fn palette_drag_from_a_gap_finishes_on_release_and_disabled_palette_stays_still(
     let ctx = egui::Context::default();
     let mut app = super::helpers::app();
     app.category = "MatricesAndBoxes".into();
-    let items = palette::items_for_ui_group(&app.category, &[]);
+    let items = palette::items_for_ui_group(&app.category);
     let width = 240.0;
     let initial = frame(&ctx, &mut app, width, vec![]);
     let source = items[6].2;
@@ -560,7 +553,7 @@ fn palette_drag_from_a_gap_finishes_on_release_and_disabled_palette_stays_still(
     );
     let scrolled_tile = tile(&released, &app, source).0.center();
     assert_eq!(scrolled_tile.x, start.x - 22.0);
-    assert!(app.recent_palette.is_empty());
+    assert!(app.editor.math().children.is_empty());
 
     app.draft_dirty = true;
     let _ = frame(&ctx, &mut app, width, vec![]);
@@ -845,7 +838,7 @@ fn palette_overflow_fades_appear_only_on_clipped_edges() {
     assert!(start_chevrons[0].2.a() < 255);
 
     // Mid-scroll renders both left and right solid strips, fades, and directional chevrons inside viewport.
-    let items = palette::items_for_ui_group(&app.category, &[]);
+    let items = palette::items_for_ui_group(&app.category);
     let start_pos = tile(&at_start, &app, items[6].2).0.center();
     let moved_pos = start_pos - Vec2::new(28.0, 0.0);
     let _ = frame(
@@ -974,7 +967,7 @@ fn palette_solid_overflow_strips_block_hover_tooltips_and_clicks_underneath() {
 
     // Scroll mid-way so both the left and right 12px solid strips sit directly over underlying tiles.
     let at_start = frame(&ctx, &mut app, width, vec![]);
-    let items = palette::items_for_ui_group(&app.category, &[]);
+    let items = palette::items_for_ui_group(&app.category);
     let probe_pos = tile(&at_start, &app, items[6].2).0.center();
     let _ = frame(
         &ctx,

@@ -89,9 +89,18 @@ pub(crate) fn tabler_icon_bytes(name: &str) -> &'static [u8] {
         "folder-open" => {
             include_bytes!("../../../../assets/icons/generated/desktop/folder-open.png")
         }
-        "history" => include_bytes!("../../../../assets/icons/generated/desktop/history.png"),
         "info-circle" => {
             include_bytes!("../../../../assets/icons/generated/desktop/info-circle.png")
+        }
+        "layout-sidebar-left-expand" => {
+            include_bytes!(
+                "../../../../assets/icons/generated/desktop/layout-sidebar-left-expand.png"
+            )
+        }
+        "layout-sidebar-left-collapse" => {
+            include_bytes!(
+                "../../../../assets/icons/generated/desktop/layout-sidebar-left-collapse.png"
+            )
         }
         "license" => include_bytes!("../../../../assets/icons/generated/desktop/license.png"),
         "math-avg" => include_bytes!("../../../../assets/icons/generated/desktop/math-avg.png"),
@@ -107,6 +116,7 @@ pub(crate) fn tabler_icon_bytes(name: &str) -> &'static [u8] {
         }
         "matrix" => include_bytes!("../../../../assets/icons/generated/desktop/matrix.png"),
         "omega" => include_bytes!("../../../../assets/icons/generated/desktop/omega.png"),
+        "pencil" => include_bytes!("../../../../assets/icons/generated/desktop/pencil.png"),
         "overline" => include_bytes!("../../../../assets/icons/generated/desktop/overline.png"),
         "parentheses" => {
             include_bytes!("../../../../assets/icons/generated/desktop/parentheses.png")

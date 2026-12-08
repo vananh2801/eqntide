@@ -47,7 +47,8 @@ pub(crate) use shell::MIN_WINDOW_SIZE;
 pub(in crate::app) use shell::{CONTENT_PADDING, PALETTE_BUTTON_SIZE, PALETTE_GAP, PALETTE_ROWS};
 #[cfg(test)]
 pub(in crate::app) use shell::{
-    PALETTE_HEIGHT, SIDEBAR_BUTTON_HEIGHT, SIDEBAR_CATEGORY_ICON_SIZE, SIDEBAR_WIDTH,
+    PALETTE_HEIGHT, SIDEBAR_BUTTON_HEIGHT, SIDEBAR_CATEGORY_ICON_SIZE, SIDEBAR_COLLAPSED_WIDTH,
+    SIDEBAR_WIDTH, STATUS_BAR_HEIGHT,
 };
 
 use crate::EventSender as Sender;
@@ -241,8 +242,6 @@ pub struct App {
     pub(super) palette_atlas: Option<PaletteAtlas>,
     /// Loaded Tabler SVG/PNG icon textures keyed by icon name.
     pub(super) ui_icons: IconCache,
-    /// Most-recently-used palette template sources.
-    pub(super) recent_palette: Vec<&'static str>,
     /// Cached application logo texture for the About view.
     pub(super) logo_texture: Option<egui::TextureHandle>,
     /// Current state of the manual About-tab GitHub Release update check.
@@ -465,7 +464,6 @@ impl App {
             matrix_dialog: None,
             palette_atlas: None,
             ui_icons: IconCache::default(),
-            recent_palette: Vec::new(),
             gpu_profile: GpuProfile::Native,
             last_enforced_viewport: None,
             logo_texture: None,

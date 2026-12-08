@@ -1,7 +1,7 @@
-//! Palette sprite atlas, template insertion, and recent-item tracking.
+//! Palette sprite atlas and template insertion.
 
 use super::{App, PaletteAtlas, PaletteAtlasEntry};
-use crate::{palette, settings::MAX_RECENT_PALETTE};
+use crate::palette;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use std::collections::HashMap;
 
@@ -22,19 +22,6 @@ impl App {
             }
             Err(err) => self.status = err,
         }
-    }
-
-    /// Moves `source` to the front of the MRU palette list and marks settings dirty.
-    pub(super) fn record_recent_palette(&mut self, source: &'static str) {
-        self.recent_palette.retain(|&existing| existing != source);
-        self.recent_palette.insert(0, source);
-        self.recent_palette.truncate(MAX_RECENT_PALETTE);
-        self.persisted.recent_palette = self
-            .recent_palette
-            .iter()
-            .map(|&item_src| item_src.to_owned())
-            .collect();
-        self.settings_dirty = true;
     }
 
     /// Lazily decodes the bundled pre-rasterized palette sprite atlas and uploads it once.

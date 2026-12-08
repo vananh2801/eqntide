@@ -137,7 +137,6 @@ impl App {
                         self.command_input = None;
                         self.latex_groups.clear();
                         self.expects_latex_group = false;
-                        self.record_recent_palette(source);
                         self.insert_template(source);
                     } else if !modifiers.command && self.ime.is_empty() {
                         match key {

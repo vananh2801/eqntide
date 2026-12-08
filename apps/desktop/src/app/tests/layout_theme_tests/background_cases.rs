@@ -347,7 +347,7 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
             let _ = run_frame(&mut app, vec![]);
 
             // 3. Hovered non-selected control stays borderless with control_hover_bg while Batch tree lines stay neutral border_hover.
-            let batch_pos = find_text_center(&editor_out, |text| text == "Batch DOCX");
+            let batch_pos = find_icon_center(&editor_out, &app, "file-type-docx");
             let hover_out = run_frame(&mut app, vec![egui::Event::PointerMoved(batch_pos)]);
             assert!(
                 hover_out.shapes.iter().any(|clipped| match &clipped.shape {

@@ -356,24 +356,9 @@ fn editor_controls_preserve_active_focus_for_canvas_and_latex() {
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
 
-    // Click a sidebar category tile ("Symbols") -> Equation Canvas retains focus.
-    let symbols_pos = out
-        .shapes
-        .iter()
-        .find_map(|clipped| {
-            let rect = clipped.shape.visual_bounding_rect();
-            if rect.min.x < SIDEBAR_WIDTH
-                && rect.min.y > 40.0
-                && rect.min.y < 360.0
-                && (rect.height() - SIDEBAR_BUTTON_HEIGHT).abs() <= 1.0
-            {
-                Some(rect.center())
-            } else {
-                None
-            }
-        })
-        .expect("sidebar category rect");
-    let out = run_ui_pass_frame(&ctx, &mut app, click_events(symbols_pos));
+    // Click the Fractions category button and keep Equation Canvas focus.
+    let fractions_pos = find_text_center(&out, |text| text == "Fractions & Radicals");
+    let out = run_ui_pass_frame(&ctx, &mut app, click_events(fractions_pos));
     assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
 
     // Click Undo and MathType radio -> Equation Canvas retains focus.

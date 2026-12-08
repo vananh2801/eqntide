@@ -3,10 +3,13 @@ use super::*;
 #[test]
 fn fixed_layout_keeps_save_and_source_visible_across_sizes_and_themes() {
     for office in [false, true] {
-        for size in [
-            Vec2::from(MIN_WINDOW_SIZE),
-            Vec2::new(1100.0, 650.0),
-            Vec2::new(1440.0, 900.0),
+        let minimum = Vec2::from(MIN_WINDOW_SIZE);
+        for (size, dpi) in [
+            (minimum, 1.0),
+            (minimum, 1.25),
+            (minimum, 1.5),
+            (minimum, 2.0),
+            (Vec2::new(1440.0, 900.0), 1.0),
         ] {
             for theme in [egui::Theme::Light, egui::Theme::Dark] {
                 let mut app = crate::app::tests::helpers::app();
@@ -16,18 +19,22 @@ fn fixed_layout_keeps_save_and_source_visible_across_sizes_and_themes() {
                     app.session = Some("office".into());
                 }
                 let ctx = egui::Context::default();
+                gpu::register_fonts(&ctx);
                 ThemeTokens::apply_style(&ctx);
                 ctx.set_theme(theme);
                 let screen = Rect::from_min_size(Pos2::ZERO, size);
                 // Run twice to cover initial panel sizing and the settled layout.
                 for _ in 0..2 {
-                    let mut output = ctx.run_ui(
-                        egui::RawInput {
-                            screen_rect: Some(screen),
-                            ..Default::default()
-                        },
-                        |ui| app.draw_shell(ui),
-                    );
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    };
+                    input
+                        .viewports
+                        .get_mut(&egui::ViewportId::ROOT)
+                        .unwrap()
+                        .native_pixels_per_point = Some(dpi);
+                    let mut output = ctx.run_ui(input, |ui| app.draw_shell(ui));
                     output.textures_delta.clear();
                     let label = if office {
                         "Save & Return to Document"
@@ -118,31 +125,57 @@ fn fixed_layout_keeps_save_and_source_visible_across_sizes_and_themes() {
                             shape.clip_rect
                         );
                     }
-                    let save_center_y = find_text_center(&output, |text| text == label).y;
-                    for icon_name in ["arrow-back-up", "arrow-forward-up"] {
-                        let tex_id = app
-                            .ui_icon_texture_id(icon_name)
-                            .unwrap_or_else(|| panic!("missing footer icon {icon_name}"));
-                        let icon_rect = output
+                    let save_center = find_text_center(&output, |text| text == label);
+                    let save_rect = output
+                        .shapes
+                        .iter()
+                        .find_map(|clipped| match &clipped.shape {
+                            egui::Shape::Rect(shape)
+                                if shape.brush.is_none()
+                                    && shape.rect.contains(save_center)
+                                    && (shape.rect.height() - theme::BUTTON_HEIGHT).abs()
+                                        <= 0.5 =>
+                            {
+                                Some(shape.rect)
+                            }
+                            _ => None,
+                        })
+                        .expect("Save button");
+                    let mut previous_right = 0.0;
+                    for icon in ["arrow-back-up", "arrow-forward-up"] {
+                        let shape = find_icon_shape(&output, &app, icon);
+                        let icon_rect = shape.shape.visual_bounding_rect();
+                        assert!(
+                            shape.clip_rect.contains_rect(icon_rect),
+                            "clipped footer icon {icon}"
+                        );
+                        let button = output
                             .shapes
                             .iter()
                             .find_map(|clipped| match &clipped.shape {
-                                egui::Shape::Rect(rect_shape)
-                                    if rect_shape
-                                        .brush
-                                        .as_ref()
-                                        .is_some_and(|brush| brush.fill_texture_id == tex_id) =>
+                                egui::Shape::Rect(shape)
+                                    if shape.brush.is_none()
+                                        && shape.rect.contains_rect(icon_rect)
+                                        && (shape.rect.height() - theme::BUTTON_HEIGHT).abs()
+                                            <= 0.5 =>
                                 {
-                                    Some(rect_shape.rect)
+                                    Some(shape.rect)
                                 }
                                 _ => None,
                             })
-                            .unwrap_or_else(|| panic!("missing painted footer icon {icon_name}"));
+                            .unwrap_or_else(|| panic!("missing footer button {icon}"));
+                        assert!((button.center().y - save_rect.center().y).abs() <= 1.0);
                         assert!(
-                            (icon_rect.center().y - save_center_y).abs() <= 3.0,
-                            "footer icon {icon_name} must share the save row"
+                            button.left() > previous_right,
+                            "out-of-order footer button {icon}"
                         );
+                        previous_right = button.right();
                     }
+                    assert!(
+                        previous_right + theme::SPACE_MD <= save_rect.left(),
+                        "navigation right edge {previous_right} overlaps {label} at {save_rect:?}, size {size:?}, DPI {dpi}"
+                    );
+                    assert!((save_rect.right() - (screen.right() - theme::SPACE_LG)).abs() <= 1.0);
                 }
             }
         }
@@ -160,7 +193,7 @@ fn startup_resize_corrects_undersized_native_and_wayland_viewports() {
                 Some(Vec2::from(MIN_WINDOW_SIZE)),
             ),
             (
-                Vec2::new(1100.0, 650.0),
+                Vec2::from(MIN_WINDOW_SIZE) + Vec2::new(40.0, 40.0),
                 false,
                 Vec2::new(1600.0, 900.0),
                 None,
@@ -232,24 +265,7 @@ fn button_height_tiers_align_footer_tabs_and_compact_controls() {
     };
 
     let icon_button_rect = |frame: &egui::FullOutput, app: &App, icon_name: &str| -> Rect {
-        let tex = app
-            .ui_icon_texture_id(icon_name)
-            .unwrap_or_else(|| panic!("missing icon texture {icon_name}"));
-        let pos = frame
-            .shapes
-            .iter()
-            .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect_shape)
-                    if rect_shape
-                        .brush
-                        .as_ref()
-                        .is_some_and(|brush| brush.fill_texture_id == tex) =>
-                {
-                    Some(rect_shape.rect.center())
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("missing painted icon {icon_name}"));
+        let pos = find_icon_center(frame, app, icon_name);
         frame
             .shapes
             .iter()
@@ -280,13 +296,6 @@ fn button_height_tiers_align_footer_tabs_and_compact_controls() {
     assert!((save_rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5);
     assert!((undo_rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5);
     assert!((redo_rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5);
-
-    // Sidebar navigation tabs share SIDEBAR_TAB_HEIGHT == BUTTON_HEIGHT (30px).
-    assert_eq!(theme::SIDEBAR_TAB_HEIGHT, theme::BUTTON_HEIGHT);
-    for tab_label in ["Batch DOCX", "Settings", "About"] {
-        let tab_rect = button_rect_in(&out, tab_label);
-        assert!((tab_rect.height() - theme::SIDEBAR_TAB_HEIGHT).abs() <= 0.5);
-    }
 
     // Scroll the overflowing MatricesAndBoxes palette to expose the trailing matrix tool block.
     let _ = run_ui_pass_frame(
@@ -330,6 +339,95 @@ fn button_height_tiers_align_footer_tabs_and_compact_controls() {
     assert!(app.matrix_dialog.is_none());
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(custom_rect.center()));
     assert!(app.matrix_dialog.is_some());
+}
+
+#[test]
+fn status_navigation_exposes_tooltips_and_accessible_buttons() {
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    ctx.enable_accesskit();
+    let mut app = crate::app::tests::helpers::app();
+    let run_frame = |app: &mut App, time, events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw_shell(ui),
+        );
+        output.textures_delta.clear();
+        output
+    };
+
+    let output = run_frame(&mut app, 0.0, vec![]);
+    let nodes = output.platform_output.accesskit_update.as_ref().unwrap();
+    for label in ["Batch DOCX", "Settings", "About"] {
+        assert!(nodes.nodes.iter().any(|(_, node)| {
+            node.role() == egui::accesskit::Role::Button && node.label() == Some(label)
+        }));
+        assert!(!output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == label)
+        }));
+    }
+    let about = find_icon_center(&output, &app, "info-circle");
+    let _ = run_frame(&mut app, 0.1, vec![egui::Event::PointerMoved(about)]);
+    let _ = run_frame(&mut app, 0.4, vec![]);
+    let hovered = run_frame(&mut app, 0.5, vec![]);
+    let _ = find_text_center(&hovered, |text| text == "About");
+}
+
+#[test]
+fn status_navigation_handles_drafts_blocking_states_and_secondary_views() {
+    for session in [None, Some("office".into())] {
+        let ctx = egui::Context::default();
+        ThemeTokens::apply_style(&ctx);
+        let mut app = crate::app::tests::helpers::app();
+        app.persisted.sidebar_collapsed = session.is_some();
+        let sidebar_collapsed = app.persisted.sidebar_collapsed;
+        app.startup_focus = StartupFocus::Latex;
+        app.session = session;
+        app.editor.insert_text("x");
+        app.mark_canvas_changed();
+        app.latex = r"rac{".into();
+        app.draft_dirty = true;
+        let equation = app.editor.math();
+        for (tab, icon) in [(1, "file-type-docx"), (2, "settings"), (3, "info-circle")] {
+            let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
+            let pos = find_icon_center(&output, &app, icon);
+            app.busy = true;
+            let _ = run_ui_pass_frame(&ctx, &mut app, click_events(pos));
+            assert_eq!(app.tab, 0);
+            app.busy = false;
+            app.matrix_dialog = Some(MatrixDialog::default());
+            let _ = run_ui_pass_frame(&ctx, &mut app, click_events(pos));
+            assert_eq!(app.tab, 0);
+            app.matrix_dialog = None;
+            let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
+
+            let secondary = run_ui_pass_frame(&ctx, &mut app, click_events(pos));
+            assert_eq!(app.tab, tab);
+            for nav_icon in ["file-type-docx", "settings", "info-circle"] {
+                let shape = find_icon_shape(&secondary, &app, nav_icon);
+                assert!(shape
+                    .clip_rect
+                    .contains_rect(shape.shape.visual_bounding_rect()));
+            }
+            let secondary = run_ui_pass_frame(&ctx, &mut app, vec![]);
+            let back = find_icon_center(&secondary, &app, "pencil");
+            let _ = run_ui_pass_frame(&ctx, &mut app, click_events(back));
+            assert_eq!(app.tab, 0);
+            let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
+            assert!(
+                ctx.memory(|memory| memory.has_focus(App::editor_focus_id(StartupFocus::Latex)))
+            );
+            assert_eq!(app.persisted.sidebar_collapsed, sidebar_collapsed);
+            assert_eq!(app.editor.math(), equation);
+            assert_eq!(app.latex, r"rac{");
+            assert!(app.draft_dirty);
+        }
+    }
 }
 
 #[test]
@@ -443,7 +541,7 @@ fn desktop_ui_views_render_assigned_tabler_icons() {
         ctx.set_theme(theme);
         let mut app = crate::app::tests::helpers::app();
 
-        // Editor view: sidebar tabs + Undo/Redo.
+        // Editor footer navigation and history icons.
         let editor_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
         for icon in [
             "file-type-docx",
@@ -542,7 +640,7 @@ fn panel_dividers_draw_over_opaque_fills_and_clear_color_matches_theme() {
             }
             egui::Shape::Rect(rect_shape)
                 if rect_shape.fill == light_tokens.panel_bg
-                    && (rect_shape.rect.height() - 32.0).abs() < 0.01
+                    && (rect_shape.rect.height() - STATUS_BAR_HEIGHT).abs() < 0.01
                     && rect_shape.rect.width() > 800.0 =>
             {
                 status_min_y = Some(rect_shape.rect.min.y);
@@ -646,7 +744,7 @@ fn status_bar_is_quiet_when_idle_or_busy_and_clears_stale_messages_on_edit() {
     assert!(disconnected_circles[0].stroke.width > 0.0);
     app.bridge_ready = true;
 
-    // Vector readiness dot and status text are vertically centered inside the 32px status bar.
+    // Vector readiness dot and status text are vertically centered inside the status bar.
     app.status = "Saved.".into();
     let shell_out = run_ui_pass_sized(&ctx, &mut app, Vec2::new(1100.0, 650.0));
     let status_bar_rect = shell_out
@@ -654,14 +752,14 @@ fn status_bar_is_quiet_when_idle_or_busy_and_clears_stale_messages_on_edit() {
         .iter()
         .find_map(|clipped| match &clipped.shape {
             egui::Shape::Rect(rect_shape)
-                if (rect_shape.rect.height() - 32.0).abs() < 0.1
+                if (rect_shape.rect.height() - STATUS_BAR_HEIGHT).abs() < 0.1
                     && rect_shape.rect.max.y > 640.0 =>
             {
                 Some(rect_shape.rect)
             }
             _ => None,
         })
-        .expect("32px bottom status bar rect");
+        .expect("bottom status bar rect");
     let status_mid_y = status_bar_rect.center().y;
     let dot_circle = shell_out
         .shapes

@@ -28,7 +28,7 @@ fn missing_or_corrupt_json_falls_back_to_defaults() {
 }
 
 #[test]
-fn sanitize_clamps_values_deduplicates_recent_and_falls_back_safely() {
+fn sanitize_clamps_values_and_falls_back_safely() {
     let mut palette_shortcuts = BTreeMap::new();
     palette_shortcuts.insert(r"\frac{#?}{#?}".into(), Some("Ctrl+Shift+F".into()));
     palette_shortcuts.insert(r"\overrightarrow{#?}".into(), Some("Ctrl+Alt+V".into()));
@@ -53,12 +53,7 @@ fn sanitize_clamps_values_deduplicates_recent_and_falls_back_safely() {
         latex_font_pt: 60.0,
         target: "latex".into(),
         category: "DoesNotExist".into(),
-        recent_palette: vec![
-            r"\alpha".into(),
-            r"\unknown_symbol".into(),
-            r"\alpha".into(),
-            r"\frac{#?}{#?}".into(),
-        ],
+        sidebar_collapsed: false,
         palette_shortcuts,
         batch_target: 99,
         batch_overwrite: true,
@@ -78,10 +73,6 @@ fn sanitize_clamps_values_deduplicates_recent_and_falls_back_safely() {
     assert_eq!(raw.latex_font_pt, *LATEX_FONT_PT_RANGE.end());
     assert_eq!(raw.target, "omml");
     assert_eq!(raw.category, palette::DEFAULT_GROUP);
-    assert_eq!(
-        raw.recent_palette,
-        vec![r"\alpha".to_string(), r"\frac{#?}{#?}".to_string()]
-    );
     assert_eq!(
         raw.palette_shortcuts,
         BTreeMap::from([
@@ -152,20 +143,25 @@ fn sanitize_clamps_values_deduplicates_recent_and_falls_back_safely() {
 }
 
 #[test]
-fn empty_or_invalid_recent_category_falls_back_to_default_group() {
+fn legacy_recent_settings_fall_back_and_drop_history_on_save() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.json");
     std::fs::write(
         &path,
         r#"{
             "category": "Recent",
-            "recent_palette": ["\\not_in_palette"]
+            "recent_palette": ["\\alpha", "\\frac{#?}{#?}"],
+            "zoom": 3.0
         }"#,
     )
     .unwrap();
 
     let loaded = Settings::load_from_path(&path);
-    assert!(loaded.recent_palette.is_empty());
+    assert_eq!(loaded.zoom, 3.0);
+    loaded.save_to_path(&path).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(saved.get("recent_palette").is_none());
     assert_eq!(loaded.category, palette::DEFAULT_GROUP);
 }
 
@@ -243,8 +239,8 @@ fn atomic_round_trip_saves_and_reloads_all_fields() {
         batch_font_pt: Some(14.0),
         latex_font_pt: 19.5,
         target: "mathtype".into(),
-        category: palette::RECENT_GROUP.into(),
-        recent_palette: vec![r"\frac{#?}{#?}".into(), r"\alpha".into()],
+        category: "Scripts".into(),
+        sidebar_collapsed: true,
         palette_shortcuts: BTreeMap::from([
             (r"\frac{#?}{#?}".into(), None),
             (r"\overrightarrow{#?}".into(), Some("Ctrl+Alt+V".into())),

@@ -150,10 +150,7 @@ impl App {
                 };
                 render_option(ShortcutCategoryFilter::All, "All categories");
                 render_option(ShortcutCategoryFilter::AssignedOnly, "Assigned only");
-                for group in palette::UI_GROUPS
-                    .iter()
-                    .filter(|group| group.id != palette::RECENT_GROUP)
-                {
+                for group in palette::UI_GROUPS {
                     render_option(ShortcutCategoryFilter::Group(group.id), group.label);
                 }
             });
@@ -436,16 +433,13 @@ impl App {
     fn filtered_palette_rows(&self) -> Vec<PaletteShortcutRow> {
         let query = self.shortcut_search.trim().to_ascii_lowercase();
         let mut rows = Vec::new();
-        for group in palette::UI_GROUPS
-            .iter()
-            .filter(|group| group.id != palette::RECENT_GROUP)
-        {
+        for group in palette::UI_GROUPS {
             if let ShortcutCategoryFilter::Group(selected_group) = self.shortcut_filter {
                 if group.id != selected_group {
                     continue;
                 }
             }
-            for &(_, label, source) in palette::items_for_ui_group(group.id, &[]) {
+            for &(_, label, source) in palette::items_for_ui_group(group.id) {
                 let binding = self.shortcuts.binding_for(source);
                 if self.shortcut_filter == ShortcutCategoryFilter::AssignedOnly && binding.is_none()
                 {

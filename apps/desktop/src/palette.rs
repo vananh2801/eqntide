@@ -7,8 +7,6 @@ pub use eqntide::catalog::{
 };
 use serde::Deserialize;
 
-/// Category identifier for the most-recently-used palette items.
-pub const RECENT_GROUP: &str = "Recent";
 /// Default sidebar category selected on first launch.
 pub const DEFAULT_GROUP: &str = "Fractions";
 /// Tuple of `(catalog_group, tooltip_label, latex_template_source)`.
@@ -99,12 +97,6 @@ impl PaletteSubgroup {
 
 /// Ordered sidebar categories displayed in the desktop editor.
 pub const UI_GROUPS: &[UiGroup] = &[
-    UiGroup {
-        id: RECENT_GROUP,
-        label: "Recent",
-        icons: &["history"],
-        catalog_groups: &[],
-    },
     UiGroup {
         id: "Fractions",
         label: "Fractions & Radicals",
@@ -205,24 +197,7 @@ pub fn group_contains(ui_group_id: &str, catalog_group: &str) -> bool {
 }
 
 /// Collects the palette items belonging to `ui_group_id` grouped into visual subgroups.
-///
-/// `Recent` returns a single continuous subgroup so MRU items pack without column breaks.
-pub fn subgroups_for_ui_group(ui_group_id: &str, recent: &[&'static str]) -> Vec<PaletteSubgroup> {
-    if ui_group_id == RECENT_GROUP {
-        let items: Vec<_> = recent
-            .iter()
-            .filter_map(|&source| {
-                PALETTE
-                    .iter()
-                    .find(|(_, _, item_source)| *item_source == source)
-            })
-            .collect();
-        return if items.is_empty() {
-            Vec::new()
-        } else {
-            vec![PaletteSubgroup::single(items)]
-        };
-    }
+pub fn subgroups_for_ui_group(ui_group_id: &str) -> Vec<PaletteSubgroup> {
     let mut subgroups = Vec::new();
     if let Some(group) = ui_group(ui_group_id) {
         for &catalog_group in group.catalog_groups {
@@ -234,9 +209,9 @@ pub fn subgroups_for_ui_group(ui_group_id: &str, recent: &[&'static str]) -> Vec
     subgroups
 }
 
-/// Collects the flattened palette items belonging to `ui_group_id` (or MRU items for `Recent`).
-pub fn items_for_ui_group(ui_group_id: &str, recent: &[&'static str]) -> Vec<&'static PaletteItem> {
-    subgroups_for_ui_group(ui_group_id, recent)
+/// Collects the flattened palette items belonging to `ui_group_id`.
+pub fn items_for_ui_group(ui_group_id: &str) -> Vec<&'static PaletteItem> {
+    subgroups_for_ui_group(ui_group_id)
         .iter()
         .flat_map(PaletteSubgroup::iter)
         .collect()
@@ -518,23 +493,23 @@ mod tests {
 
     #[test]
     fn structured_subgroups_keep_families_and_pairs_intact() {
-        let fractions = subgroups_for_ui_group("Fractions", &[]);
+        let fractions = subgroups_for_ui_group("Fractions");
         let fraction_sizes: Vec<_> = fractions.iter().map(PaletteSubgroup::len).collect();
         assert_eq!(fraction_sizes, vec![6, 2, 2]);
 
-        let scripts = subgroups_for_ui_group("Scripts", &[]);
+        let scripts = subgroups_for_ui_group("Scripts");
         let script_sizes: Vec<_> = scripts.iter().map(PaletteSubgroup::len).collect();
         assert_eq!(script_sizes, vec![6, 9, 3]);
 
-        let sums_and_big_ops = subgroups_for_ui_group("SumsAndBigOps", &[]);
+        let sums_and_big_ops = subgroups_for_ui_group("SumsAndBigOps");
         assert_eq!(sums_and_big_ops.len(), 10);
         assert!(sums_and_big_ops.iter().all(|group| group.len() == 5));
 
-        let integrals = subgroups_for_ui_group("Integrals", &[]);
+        let integrals = subgroups_for_ui_group("Integrals");
         let integral_sizes: Vec<_> = integrals.iter().map(PaletteSubgroup::len).collect();
         assert_eq!(integral_sizes, vec![5, 5, 5, 9, 6]);
 
-        let matrices = subgroups_for_ui_group("MatricesAndBoxes", &[]);
+        let matrices = subgroups_for_ui_group("MatricesAndBoxes");
         let matrix_sizes: Vec<_> = matrices.iter().map(PaletteSubgroup::len).collect();
         assert_eq!(matrix_sizes, vec![9, 2, 2, 2, 2, 3, 2, 4, 4]);
         let box_runs: Vec<Vec<usize>> = matrices[6..]
@@ -543,7 +518,7 @@ mod tests {
             .collect();
         assert_eq!(box_runs, vec![vec![2], vec![2, 2], vec![2, 2]]);
 
-        let bars = subgroups_for_ui_group("AccentsAndBars", &[]);
+        let bars = subgroups_for_ui_group("AccentsAndBars");
         let bar_sizes: Vec<_> = bars.iter().map(PaletteSubgroup::len).collect();
         assert_eq!(
             bar_sizes,
@@ -552,27 +527,14 @@ mod tests {
         let harpoon_runs: Vec<usize> = bars[2].runs.iter().map(Vec::len).collect();
         assert_eq!(harpoon_runs, vec![2, 2]);
 
-        let functions = subgroups_for_ui_group("Functions", &[]);
+        let functions = subgroups_for_ui_group("Functions");
         let function_sizes: Vec<_> = functions.iter().map(PaletteSubgroup::len).collect();
         assert_eq!(function_sizes, vec![6, 6, 6, 3, 7, 11]);
     }
 
     #[test]
-    fn recent_subgroups_preserve_single_continuous_mru_group() {
-        assert!(subgroups_for_ui_group(RECENT_GROUP, &[]).is_empty());
-        let recent = [r"\frac{#?}{#?}", r"\alpha", r"\sum", r"\prod"];
-        let subgroups = subgroups_for_ui_group(RECENT_GROUP, &recent);
-        assert_eq!(subgroups.len(), 1);
-        assert_eq!(
-            subgroups[0].iter().map(|item| item.2).collect::<Vec<_>>(),
-            recent
-        );
-        assert_eq!(items_for_ui_group(RECENT_GROUP, &recent).len(), 4);
-    }
-
-    #[test]
     fn scripts_group_aligns_matching_positions_across_columns() {
-        let scripts = items_for_ui_group("Scripts", &[]);
+        let scripts = items_for_ui_group("Scripts");
         let labels: Vec<_> = scripts.iter().map(|item| item.1).collect();
         assert_eq!(
             labels,
@@ -661,9 +623,9 @@ mod tests {
 
     #[test]
     fn ui_groups_cover_every_catalog_group_and_render_visible_icons() {
-        assert_eq!(UI_GROUPS.len(), 14);
+        assert_eq!(UI_GROUPS.len(), 13);
         assert!(ui_group(DEFAULT_GROUP).is_some());
-        assert!(!items_for_ui_group(DEFAULT_GROUP, &[]).is_empty());
+        assert!(!items_for_ui_group(DEFAULT_GROUP).is_empty());
 
         let mut mapped = Vec::new();
         let icon_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -706,26 +668,25 @@ mod tests {
         }
         assert!(group_contains("MatricesAndBoxes", "Matrices"));
         assert!(!group_contains("Fractions", "Matrices"));
-        let fn_items = items_for_ui_group("Functions", &[]);
+        let fn_items = items_for_ui_group("Functions");
         assert!(fn_items.iter().any(|(_, _, src)| *src == r"\sin"));
         assert!(fn_items
             .iter()
             .any(|(_, _, src)| *src == r"\lim_{#? \to #?}"));
         assert!(fn_items.iter().any(|(_, _, src)| *src == r"\min_{#?}"));
         assert!(fn_items.iter().any(|(_, _, src)| *src == r"\max_{#?}"));
-        let script_items = items_for_ui_group("Scripts", &[]);
+        let script_items = items_for_ui_group("Scripts");
         assert!(!script_items
             .iter()
             .any(|(_, _, src)| matches!(*src, r"\lim_{#? \to #?}" | r"\min_{#?}" | r"\max_{#?}")));
-        let arrow_items = items_for_ui_group("Arrows", &[]);
+        let arrow_items = items_for_ui_group("Arrows");
         assert!(!arrow_items.is_empty());
         assert!(arrow_items.iter().all(|(_, _, src)| !src.contains("#?")));
-        let labeled_arrow_items = items_for_ui_group("LabeledArrows", &[]);
+        let labeled_arrow_items = items_for_ui_group("LabeledArrows");
         assert!(!labeled_arrow_items.is_empty());
         assert!(labeled_arrow_items
             .iter()
             .all(|(_, _, src)| src.contains("#?")));
-        assert!(items_for_ui_group(RECENT_GROUP, &[r"\frac{#?}{#?}", r"\alpha"]).len() == 2);
     }
 
     #[test]

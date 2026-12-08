@@ -21,7 +21,7 @@ const MATRIX_ACTIONS: [(&str, bool, bool); 4] = [
 impl App {
     /// Renders the fixed-height, three-row palette ribbon inside the top chrome panel.
     pub(super) fn draw_palette(&mut self, ui: &mut egui::Ui) {
-        let subgroups = palette::subgroups_for_ui_group(&self.category, &self.recent_palette);
+        let subgroups = palette::subgroups_for_ui_group(&self.category);
         let has_matrix_tools = palette::group_contains(&self.category, "Matrices");
         ui.add_enabled_ui(!self.draft_dirty, |ui| {
             self.draw_palette_grid(ui, &subgroups, has_matrix_tools);
@@ -35,16 +35,6 @@ impl App {
         has_matrix_tools: bool,
     ) {
         let (_, viewport) = ui.allocate_space(ui.available_size());
-        if self.category == palette::RECENT_GROUP && subgroups.is_empty() {
-            let mut message_ui = ui.new_child(egui::UiBuilder::new().max_rect(viewport).layout(
-                egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-            ));
-            message_ui.weak(
-                "Click any symbol or template in the palette to pin it here for quick reuse.",
-            );
-            return;
-        }
-
         let layout = build_palette_layout(subgroups, has_matrix_tools);
         let mut grid_ui = ui.new_child(egui::UiBuilder::new().id_salt("tiles").max_rect(viewport));
         grid_ui.shrink_clip_rect(viewport);
@@ -87,7 +77,6 @@ impl App {
                         self.command_input = None;
                         self.latex_groups.clear();
                         self.expects_latex_group = false;
-                        self.record_recent_palette(source);
                         self.insert_template(source);
                         self.pending_focus_restore = Some(self.active_editor_focus);
                     }

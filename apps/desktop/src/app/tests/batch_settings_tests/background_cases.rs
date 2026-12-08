@@ -405,7 +405,7 @@ fn async_background_import_events_apply_and_discard_stale_results() {
     assert!(app.background_importing);
     let importing_pos = find_text_center(&out, |text| text == "Importing background image…");
     assert!(
-        importing_pos.y >= MIN_WINDOW_SIZE[1] - 32.0,
+        importing_pos.y >= MIN_WINDOW_SIZE[1] - STATUS_BAR_HEIGHT,
         "Importing indicator y={} should render in the bottom status bar",
         importing_pos.y
     );

@@ -494,7 +494,7 @@ fn about_tab_hides_scrollbar_on_first_frame_after_visiting_settings_and_back() {
     };
 
     let editor_out = run_frame(&mut app, vec![]);
-    let settings_btn = find_text_center(&editor_out, |text| text == "Settings");
+    let settings_btn = find_icon_center(&editor_out, &app, "settings");
     let _ = run_frame(&mut app, click_events(settings_btn));
     assert_eq!(app.tab, 2);
 
@@ -517,7 +517,7 @@ fn about_tab_hides_scrollbar_on_first_frame_after_visiting_settings_and_back() {
     assert_eq!(app.tab, 0);
     let editor_back_out = run_frame(&mut app, vec![]);
 
-    let about_btn = find_text_center(&editor_back_out, |text| text == "About");
+    let about_btn = find_icon_center(&editor_back_out, &app, "info-circle");
     let about_first_frame = run_frame(&mut app, click_events(about_btn));
     assert_eq!(app.tab, 3);
     let expected_title = format!("EqnTide {}", crate::version::app_version());

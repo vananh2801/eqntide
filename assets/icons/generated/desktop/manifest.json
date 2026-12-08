@@ -91,19 +91,26 @@
       "size": 48,
       "svg_sha256": "4b143b6ee7838920358060408d83036046277fcac46c61a273a1f8d4b4b37143"
     },
-    "history": {
-      "color": "#FFFFFF",
-      "path": "assets/icons/generated/desktop/history.png",
-      "png_sha256": "0f9d18ddf3a3aa1485c36057f2ec2bd3af92afe8d2cefd71b78d19861eea5a2e",
-      "size": 48,
-      "svg_sha256": "9e0825db1f37a42ac45aa5add6cba4614b4b107af7c33398ee51ff2295ef30a3"
-    },
     "info-circle": {
       "color": "#FFFFFF",
       "path": "assets/icons/generated/desktop/info-circle.png",
       "png_sha256": "98ac2f1936036d1e18d8b39c98ad9165320f23ba7e7dd61d3952b1f2b5ea9cc0",
       "size": 48,
       "svg_sha256": "2e7c31bdd43953291099a3d7fecce25ca57167ed418fd96e814c33d576296210"
+    },
+    "layout-sidebar-left-collapse": {
+      "color": "#FFFFFF",
+      "path": "assets/icons/generated/desktop/layout-sidebar-left-collapse.png",
+      "png_sha256": "d8cf0c18e0d87c1aa9aa314a7d18ce0a3d4c885bcfb06a5502fd207af416a6d0",
+      "size": 48,
+      "svg_sha256": "9847c110cdce0697e648c2e74d30fe594486de3d620382440dce7618649f62fc"
+    },
+    "layout-sidebar-left-expand": {
+      "color": "#FFFFFF",
+      "path": "assets/icons/generated/desktop/layout-sidebar-left-expand.png",
+      "png_sha256": "7246e4b0c395debe5e97903635796bd6fb7dd911309cf49215205274877417a7",
+      "size": 48,
+      "svg_sha256": "17de38213b8d55a4a92adb4dfac94fd10af132e25a73b7e95494189b798a5a94"
     },
     "license": {
       "color": "#FFFFFF",
@@ -174,6 +181,13 @@
       "png_sha256": "3b75607d23cad0de985a440d98e74c00a2fc5c78673ac9a13e4083adf6dd8f29",
       "size": 48,
       "svg_sha256": "893455ee8acbd13da782fa49bdb2118727e9bd5d48fb7b7bd6bbeb0663946653"
+    },
+    "pencil": {
+      "color": "#FFFFFF",
+      "path": "assets/icons/generated/desktop/pencil.png",
+      "png_sha256": "8dc9ec96e4d011a8530f18c89ec2af754c9d8fb6a0504f4d248719079755b26f",
+      "size": 48,
+      "svg_sha256": "034914a0dcf72f8ff232992504f6ecf098a6e4d735b6fca3e04d4a76c74c5950"
     },
     "settings": {
       "color": "#FFFFFF",

@@ -37,7 +37,6 @@ RIBBON_SIZE = 32
 RIBBON_COLOR = "#1D78B8"
 
 SIDEBAR_CATEGORY_ICONS = (
-    "history",
     "math-x-divide-y",
     "square-root-2",
     "x-power-y",
@@ -60,7 +59,10 @@ DESKTOP_ICONS = (
     *SIDEBAR_CATEGORY_ICONS,
     # Palette custom matrix button
     "dots",
-    # Sidebar tabs
+    # Status bar navigation
+    "pencil",
+    "layout-sidebar-left-expand",
+    "layout-sidebar-left-collapse",
     "file-type-docx",
     "settings",
     "info-circle",

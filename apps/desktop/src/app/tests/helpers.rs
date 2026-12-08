@@ -143,6 +143,54 @@ pub(super) fn find_text_center(
         .expect("expected matching text shape")
 }
 
+#[track_caller]
+pub(super) fn accessible_button_rect(output: &egui::FullOutput, label: &str) -> Rect {
+    let bounds = output
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .expect("accessibility update")
+        .nodes
+        .iter()
+        .find_map(|(_, node)| {
+            (node.role() == egui::Role::Button && node.label() == Some(label))
+                .then(|| node.bounds())
+                .flatten()
+        })
+        .unwrap_or_else(|| panic!("missing accessible button {label}"));
+    Rect::from_min_max(
+        Pos2::new(bounds.x0 as f32, bounds.y0 as f32),
+        Pos2::new(bounds.x1 as f32, bounds.y1 as f32),
+    )
+}
+
+#[track_caller]
+pub(super) fn find_icon_shape<'a>(
+    output: &'a egui::FullOutput,
+    app: &App,
+    icon: &str,
+) -> &'a egui::epaint::ClippedShape {
+    let texture = app
+        .ui_icon_texture_id(icon)
+        .unwrap_or_else(|| panic!("missing icon texture {icon}"));
+    output
+        .shapes
+        .iter()
+        .find(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Rect(shape)
+                if shape.brush.as_ref().is_some_and(|brush| brush.fill_texture_id == texture))
+        })
+        .unwrap_or_else(|| panic!("missing painted icon {icon}"))
+}
+
+#[track_caller]
+pub(super) fn find_icon_center(output: &egui::FullOutput, app: &App, icon: &str) -> Pos2 {
+    find_icon_shape(output, app, icon)
+        .shape
+        .visual_bounding_rect()
+        .center()
+}
+
 pub(super) fn run_ui_pass_sized(
     ctx: &egui::Context,
     app: &mut App,

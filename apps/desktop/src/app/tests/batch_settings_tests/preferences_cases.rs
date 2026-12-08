@@ -12,8 +12,7 @@ fn with_settings_path_restores_all_persisted_preferences() {
         font_pt: 18.5,
         latex_font_pt: 21.5,
         target: "mathtype".into(),
-        category: palette::RECENT_GROUP.into(),
-        recent_palette: vec![r"\alpha".into(), r"\frac{#?}{#?}".into()],
+        category: "Scripts".into(),
         batch_target: 1,
         batch_overwrite: true,
         ..Settings::default()
@@ -37,8 +36,7 @@ fn with_settings_path_restores_all_persisted_preferences() {
     assert_eq!(restored.latex_font_pt, 21.5);
     assert_eq!(restored.target, "mathtype");
     assert_eq!(restored.saved_mode, "mathtype");
-    assert_eq!(restored.category, palette::RECENT_GROUP);
-    assert_eq!(restored.recent_palette, vec![r"\alpha", r"\frac{#?}{#?}"]);
+    assert_eq!(restored.category, "Scripts");
     assert_eq!(restored.batch_target, 1);
     assert!(restored.batch_overwrite);
     assert!(!restored.is_dirty());
@@ -185,13 +183,10 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
             _ => None,
         })
         .expect("Scripts palette button");
+    let preferences_before_insert = std::fs::read(&path).unwrap();
     let out = run_ui_pass_frame(&ctx, &mut app, click_events(item_pos));
-    assert_eq!(app.recent_palette.len(), 1);
-    let clicked_source = app.recent_palette[0];
-    assert_eq!(
-        Settings::load_from_path(&path).recent_palette,
-        vec![clicked_source.to_string()]
-    );
+    assert!(!app.editor.math().children.is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), preferences_before_insert);
 
     // 3. Click footer "MathType" radio button.
     let mathtype_pos = find_text_center(&out, |text| text == "MathType");
@@ -276,7 +271,7 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
     assert_eq!(Settings::load_from_path(&path).zoom, dragged_zoom);
 
     // Open Settings tab and toggle theme (Dark -> Light).
-    let settings_pos = find_text_center(&out, |text| text == "Settings");
+    let settings_pos = find_icon_center(&out, &app, "settings");
     run_ui_pass_frame(&ctx, &mut app, click_events(settings_pos));
     assert_eq!(app.tab, 2);
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -289,7 +284,7 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
     let back_pos = find_text_center(&out, |text| text == "Back");
     run_ui_pass_frame(&ctx, &mut app, click_events(back_pos));
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    let batch_pos = find_text_center(&out, |text| text == "Batch DOCX");
+    let batch_pos = find_icon_center(&out, &app, "file-type-docx");
     run_ui_pass_frame(&ctx, &mut app, click_events(batch_pos));
     assert_eq!(app.tab, 1);
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -312,7 +307,6 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
     let mut reloaded =
         crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&fresh_ctx));
     assert_eq!(reloaded.category, "Scripts");
-    assert_eq!(reloaded.recent_palette, vec![clicked_source]);
     assert_eq!(reloaded.target, "mathtype");
     assert_eq!(reloaded.font_pt, dragged_font);
     assert_eq!(reloaded.zoom, dragged_zoom);
@@ -402,7 +396,7 @@ fn startup_focus_applies_on_launch_and_return_to_editor() {
 
     // Open Settings and click "Back" -> focuses LaTeX source again.
     let out = run_ui_pass_frame(&latex_ctx, &mut latex_app, vec![]);
-    let settings_btn = find_text_center(&out, |text| text == "Settings");
+    let settings_btn = find_icon_center(&out, &latex_app, "settings");
     run_ui_pass_frame(&latex_ctx, &mut latex_app, click_events(settings_btn));
     assert_eq!(latex_app.tab, 2);
     let out = run_ui_pass_frame(&latex_ctx, &mut latex_app, vec![]);
