@@ -1,8 +1,10 @@
 """Parametric Tabler-style SVG geometry builders for all 547 EqnTide palette entries.
 
 ViewBox is 40x26 DIP. Structural geometry uses uniform monoline strokes matching
-Tabler Icons (stroke-width=1.7, round linecap/linejoin). Empty slots (#?) use
-thin, muted solid rounded rectangles (stroke-width=1.15, opacity=0.68).
+Tabler Icons, round linecap/linejoin. Every stroke is snapped to one of three
+tiers (STROKE_MAIN / STROKE_MID / STROKE_FINE) by snap_sw(), so call sites may
+pass any legacy value. Empty slots (#?) share one stroke, radius and opacity,
+and their sizes are snapped to SLOT_TIERS (pass snap=False to keep exact size).
 Font-derived letterforms (Functions, Greek, blackboard/script/fraktur Symbols,
 and composite labels like `lim` or `d`) are injected as normalized `<path>` nodes.
 """
@@ -18,12 +20,41 @@ H = 26.0
 CX = 20.0
 CY = 13.0
 
-STROKE_MAIN = 1.7
-STROKE_MED = 1.45
-STROKE_THIN = 1.25
-SLOT_STROKE = 1.15
+# Three stroke tiers only. Anything passed as `sw=` is snapped to the nearest tier.
+STROKE_MAIN = 1.7   # structure: bars, fences, radicals, operator bodies
+STROKE_MID = 1.4    # secondary strokes inside a symbol (cross in otimes, norm bars)
+STROKE_FINE = 1.15  # detail: arrow heads on small icons, slots, hints
+SLOT_STROKE = STROKE_FINE
 SLOT_OPACITY = 0.68
-SLOT_RX = 1.1
+SLOT_RX = 1.0
+SLOT_SNAP_MAX = 1.0  # do not move a slot dimension by more than this when snapping
+
+# (w, h) of empty-slot rectangles. A requested size snaps to the nearest tier when
+# no dimension moves by more than SLOT_SNAP_MAX; otherwise it is kept as given.
+SLOT_TIERS: tuple[tuple[float, float], ...] = (
+    (4.0, 3.5),    # matrix 4-row cell
+    (4.2, 4.5),    # matrix 3x3 cell
+    (6.0, 5.0),    # script / limit
+    (6.5, 6.5),    # matrix dots, square small
+    (6.5, 8.5),    # tall small
+    (8.5, 4.2),    # flat wide
+    (8.5, 6.5),    # medium
+    (9.5, 5.0),    # numerator (thin)
+    (10.0, 6.5),   # numerator
+    (12.0, 8.0),   # numerator (display)
+    (9.0, 9.5),    # operand, narrow
+    (11.5, 10.5),  # operand, large
+    (15.0, 5.5),   # wide label
+)
+
+
+def snap_sw(sw: float) -> float:
+    """Snap any stroke width to one of the three tiers."""
+    if sw >= 1.52:
+        return STROKE_MAIN
+    if sw >= 1.3:
+        return STROKE_MID
+    return STROKE_FINE
 
 
 @dataclass(frozen=True)
@@ -85,6 +116,7 @@ def fmt(v: float) -> str:
 
 
 def svg_path(d: str, sw: float = STROKE_MAIN, opacity: float | None = None) -> str:
+    sw = snap_sw(sw)
     op = f' opacity="{fmt(opacity)}"' if opacity is not None else ""
     sw_attr = "" if abs(sw - STROKE_MAIN) < 1e-3 else f' stroke-width="{fmt(sw)}"'
     return f'<path d="{d}"{sw_attr}{op} />'
@@ -100,28 +132,34 @@ def svg_dot(x: float, y: float, r: float = 0.95) -> str:
 
 
 def svg_circle(cx: float, cy: float, r: float, sw: float = STROKE_MAIN) -> str:
+    sw = snap_sw(sw)
     sw_attr = "" if abs(sw - STROKE_MAIN) < 1e-3 else f' stroke-width="{fmt(sw)}"'
     return f'<circle cx="{fmt(cx)}" cy="{fmt(cy)}" r="{fmt(r)}"{sw_attr} />'
 
 
-def slot(
-    x: float,
-    y: float,
-    w: float,
-    h: float,
-    *,
-    sw: float = SLOT_STROKE,
-    rx: float = SLOT_RX,
-    opacity: float = SLOT_OPACITY,
-) -> str:
+def snap_slot_size(w: float, h: float) -> tuple[float, float]:
+    best = min(SLOT_TIERS, key=lambda t: (t[0] - w) ** 2 + (t[1] - h) ** 2)
+    if abs(best[0] - w) <= SLOT_SNAP_MAX and abs(best[1] - h) <= SLOT_SNAP_MAX:
+        return best
+    return w, h
+
+
+def slot(x: float, y: float, w: float, h: float, *, snap: bool = True) -> str:
+    """Empty-slot rectangle. Stroke, radius and opacity are fixed; (x, y) is the top-left
+    corner, so a snapped size is re-centred on the requested rectangle."""
+    if snap:
+        nw, nh = snap_slot_size(w, h)
+        x += (w - nw) / 2.0
+        y += (h - nh) / 2.0
+        w, h = nw, nh
     return (
         f'<rect x="{fmt(x)}" y="{fmt(y)}" width="{fmt(w)}" height="{fmt(h)}" '
-        f'rx="{fmt(rx)}" stroke-width="{fmt(sw)}" opacity="{fmt(opacity)}" />'
+        f'rx="{fmt(SLOT_RX)}" stroke-width="{fmt(SLOT_STROKE)}" opacity="{fmt(SLOT_OPACITY)}" />'
     )
 
 
-def slot_c(cx: float, cy: float, w: float, h: float, **kw: float) -> str:
-    return slot(cx - w / 2.0, cy - h / 2.0, w, h, **kw)
+def slot_c(cx: float, cy: float, w: float, h: float, *, snap: bool = True) -> str:
+    return slot(cx - w / 2.0, cy - h / 2.0, w, h, snap=snap)
 
 
 def wrap_svg(elements: list[str]) -> str:
@@ -237,7 +275,7 @@ def draw_integral(cx: float, cy: float, h: float, sw: float = STROKE_MAIN, count
     half = h / 2.0
     slant = h * 0.12
     curve = h * 0.14
-    spacing = 3.8 if count <= 2 else 3.2
+    spacing = max(3.8 if count <= 2 else 3.6, h * (0.22 if count <= 2 else 0.21))
     xs = [cx + (i - (count - 1) / 2.0) * spacing for i in range(count)]
     out: list[str] = []
     for x in xs:
@@ -255,7 +293,7 @@ def draw_integral(cx: float, cy: float, h: float, sw: float = STROKE_MAIN, count
         rx = (count - 1) * spacing * 0.5 + 2.6
         ry = 2.4 if count == 1 else 2.2
         out.append(
-            f'<ellipse cx="{fmt(cx)}" cy="{fmt(cy)}" rx="{fmt(rx)}" ry="{fmt(ry)}" stroke-width="{fmt(min(sw, 1.35))}" />'
+            f'<ellipse cx="{fmt(cx)}" cy="{fmt(cy)}" rx="{fmt(rx)}" ry="{fmt(ry)}" stroke-width="{fmt(snap_sw(min(sw, STROKE_MID)))}" />'
         )
         if loop in ("cw", "ccw"):
             # Clockwise travel points down at the right edge of the loop.
@@ -586,7 +624,7 @@ def build_fences(tid: str) -> tuple[list[str], list[TextPlacement]]:
     if tid == "cases-three":
         els = fence_glyph("brace", 8.5, 2.5, 23.5, "left")
         for r, ry in enumerate((5.8, 13.0, 20.2)):
-            els += [slot_c(17.5, ry, 7.2, 4.5, sw=1.1), slot_c(28.0, ry, 7.2, 4.5, sw=1.1)]
+            els += [slot_c(17.5, ry, 7.2, 4.5), slot_c(28.0, ry, 7.2, 4.5)]
         return els, []
     if tid in ("system-brace-two", "system-bracket-two"):
         fk = "brace" if "brace" in tid else "bracket"
@@ -597,7 +635,7 @@ def build_fences(tid: str) -> tuple[list[str], list[TextPlacement]]:
         fk = "brace" if "brace" in tid else "bracket"
         els = fence_glyph(fk, 10.0, 2.5, 23.5, "left")
         for ry in (5.8, 13.0, 20.2):
-            els.append(slot_c(22.5, ry, 15.0, 4.5, sw=1.1))
+            els.append(slot_c(22.5, ry, 15.0, 4.5))
         return els, []
     raise ValueError(tid)
 
@@ -637,9 +675,9 @@ def build_integrals_and_big_ops(group: str, tid: str) -> tuple[list[str], list[T
                 else draw_big_op(op_name, op_x, CY, op_h, sw=op_sw)
             )
             lim_x = 19.8 if not (is_int and int_map[op_name][0] >= 2) else 21.2
-            els.append(slot_c(lim_x, 18.8, 5.6, 5.0, sw=1.05))
+            els.append(slot_c(lim_x, 18.8, 5.6, 5.0))
             if bounds == "both":
-                els.append(slot_c(lim_x, 7.2, 5.6, 5.0, sw=1.05))
+                els.append(slot_c(lim_x, 7.2, 5.6, 5.0))
             els.append(slot_c(30.2, CY, 8.6, 9.5))
             return els, []
         else:  # stack
@@ -652,9 +690,9 @@ def build_integrals_and_big_ops(group: str, tid: str) -> tuple[list[str], list[T
                 if is_int
                 else draw_big_op(op_name, op_x, op_cy, op_h, sw=op_sw)
             )
-            els.append(slot_c(op_x, 21.8 if bounds == "both" else 20.5, 6.2, 4.4, sw=1.05))
+            els.append(slot_c(op_x, 21.8 if bounds == "both" else 20.5, 6.2, 4.4))
             if bounds == "both":
-                els.append(slot_c(op_x, 4.2, 6.2, 4.4, sw=1.05))
+                els.append(slot_c(op_x, 4.2, 6.2, 4.4))
             els.append(slot_c(28.5, CY, 10.0, 10.5))
             return els, []
     raise ValueError((group, tid))
@@ -670,8 +708,6 @@ def build_matrices(tid: str) -> tuple[list[str], list[TextPlacement]]:
         gap_x = {1: 0.0, 2: 4.5, 3: 3.5, 4: 3.2}[cols]
         if fence and cols == 3:
             cell_w, gap_x = 4.2, 2.8
-        sw = {1: 1.2, 2: 1.2, 3: 1.1, 4: 1.0}[max(rows, cols)]
-        rx = 1.1 if max(rows, cols) <= 2 else 0.75
         total_w = cols * cell_w + (cols - 1) * gap_x
         total_h = rows * cell_h + (rows - 1) * gap_y
         x0 = CX - total_w / 2.0
@@ -684,8 +720,7 @@ def build_matrices(tid: str) -> tuple[list[str], list[TextPlacement]]:
                         y0 + r * (cell_h + gap_y),
                         cell_w,
                         cell_h,
-                        sw=sw,
-                        rx=rx,
+                        snap=False,
                     )
                 )
         if fence:
@@ -740,10 +775,10 @@ def build_matrices(tid: str) -> tuple[list[str], list[TextPlacement]]:
         ], []
     if tid == "dots-matrix":
         els = [
-            slot_c(10.0, 5.5, 5.0, 4.8, sw=1.1, rx=0.8),
-            slot_c(30.0, 5.5, 5.0, 4.8, sw=1.1, rx=0.8),
-            slot_c(10.0, 20.5, 5.0, 4.8, sw=1.1, rx=0.8),
-            slot_c(30.0, 20.5, 5.0, 4.8, sw=1.1, rx=0.8),
+            slot_c(10.0, 5.5, 5.0, 4.8, snap=False),
+            slot_c(30.0, 5.5, 5.0, 4.8, snap=False),
+            slot_c(10.0, 20.5, 5.0, 4.8, snap=False),
+            slot_c(30.0, 20.5, 5.0, 4.8, snap=False),
         ]
         for x in (17.5, 20.0, 22.5):
             els += [svg_dot(x, 5.5, 0.75), svg_dot(x, 20.5, 0.75)]
@@ -881,7 +916,7 @@ def build_bars(tid: str) -> tuple[list[str], list[TextPlacement]]:
             slot_c(CX, 17.5 if labeled else 15.8, 12.5, 8.8 if labeled else 10.0),
         ]
         if labeled:
-            els.append(slot_c(CX, 4.2, 8.5, 4.4, sw=1.05))
+            els.append(slot_c(CX, 4.2, 8.5, 4.4))
         return els, []
     if tid in ("underbrace", "underbrace-label"):
         labeled = tid.endswith("-label")
@@ -895,7 +930,7 @@ def build_bars(tid: str) -> tuple[list[str], list[TextPlacement]]:
             ),
         ]
         if labeled:
-            els.append(slot_c(CX, 21.8, 8.5, 4.4, sw=1.05))
+            els.append(slot_c(CX, 21.8, 8.5, 4.4))
         return els, []
     if tid in ("overbracket", "overbracket-label"):
         labeled = tid.endswith("-label")
@@ -905,7 +940,7 @@ def build_bars(tid: str) -> tuple[list[str], list[TextPlacement]]:
             slot_c(CX, 17.5 if labeled else 15.5, 12.5, 9.0 if labeled else 10.2),
         ]
         if labeled:
-            els.append(slot_c(CX, 4.5, 8.5, 4.4, sw=1.05))
+            els.append(slot_c(CX, 4.5, 8.5, 4.4))
         return els, []
     if tid in ("underbracket", "underbracket-label"):
         labeled = tid.endswith("-label")
@@ -915,15 +950,15 @@ def build_bars(tid: str) -> tuple[list[str], list[TextPlacement]]:
             svg_path(f"M11 {fmt(by - 2.5)} V{fmt(by)} H29 V{fmt(by - 2.5)}", sw=1.55),
         ]
         if labeled:
-            els.append(slot_c(CX, 21.5, 8.5, 4.4, sw=1.05))
+            els.append(slot_c(CX, 21.5, 8.5, 4.4))
         return els, []
     if tid == "overline-label":
-        return [slot_c(CX, 5.0, 9.0, 4.8, sw=1.05), svg_path("M11 10.2 H29", sw=1.55), slot_c(CX, 17.5, 12.0, 9.0)], []
+        return [slot_c(CX, 5.0, 9.0, 4.8), svg_path("M11 10.2 H29", sw=1.55), slot_c(CX, 17.5, 12.0, 9.0)], []
     if tid == "underline-label":
-        return [slot_c(CX, 8.5, 12.0, 9.0), svg_path("M11 15.8 H29", sw=1.55), slot_c(CX, 21.0, 9.0, 4.8, sw=1.05)], []
+        return [slot_c(CX, 8.5, 12.0, 9.0), svg_path("M11 15.8 H29", sw=1.55), slot_c(CX, 21.0, 9.0, 4.8)], []
     if tid == "doubleoverline-label":
         return [
-            slot_c(CX, 4.2, 8.5, 4.2, sw=1.05),
+            slot_c(CX, 4.2, 8.5, 4.2),
             svg_path("M11 8.6 H29 M11 11.4 H29", sw=1.35),
             slot_c(CX, 18.2, 12.0, 8.2),
         ], []
@@ -931,7 +966,7 @@ def build_bars(tid: str) -> tuple[list[str], list[TextPlacement]]:
         return [
             slot_c(CX, 7.8, 12.0, 8.2),
             svg_path("M11 14.6 H29 M11 17.4 H29", sw=1.35),
-            slot_c(CX, 21.8, 8.5, 4.2, sw=1.05),
+            slot_c(CX, 21.8, 8.5, 4.2),
         ], []
     raise ValueError(tid)
 
@@ -1005,9 +1040,9 @@ def build_labeled_arrows(tid: str) -> tuple[list[str], list[TextPlacement]]:
         return draw_arrow_shape(base, CX, 8.5, 24.0, sw=1.55) + [slot_c(CX, 19.2, 10.0, 6.2)], []
     if pos == "both":
         return (
-            [slot_c(CX, 4.6, 9.5, 4.8, sw=1.05)]
+            [slot_c(CX, 4.6, 9.5, 4.8)]
             + draw_arrow_shape(base, CX, CY, 24.0, sw=1.45)
-            + [slot_c(CX, 21.4, 9.5, 4.8, sw=1.05)]
+            + [slot_c(CX, 21.4, 9.5, 4.8)]
         ), []
     raise ValueError(tid)
 
@@ -1181,7 +1216,7 @@ def build_logic(tid: str) -> tuple[list[str], list[TextPlacement]]:
 
 def build_spaces(tid: str) -> tuple[list[str], list[TextPlacement]]:
     if tid == "ldots":
-        return [svg_dot(14.5, 17.5, 1.15), svg_dot(CX, 17.5, 1.15), svg_dot(25.5, 17.5, 1.15)], []
+        return [svg_dot(14.5, 16.0, 1.15), svg_dot(CX, 16.0, 1.15), svg_dot(25.5, 16.0, 1.15)], []
     if tid == "cdots":
         return [svg_dot(14.5, CY, 1.15), svg_dot(CX, CY, 1.15), svg_dot(25.5, CY, 1.15)], []
     if tid == "vdots":
@@ -1208,8 +1243,8 @@ def build_spaces(tid: str) -> tuple[list[str], list[TextPlacement]]:
             els.append(
                 svg_path(
                     f"M{fmt(CX - half + 2.2)} 19.5 H{fmt(CX + half - 2.2)}",
-                    sw=1.1,
-                    opacity=0.55,
+                    sw=STROKE_FINE,
+                    opacity=SLOT_OPACITY,
                 )
             )
         return els, []
@@ -1218,14 +1253,14 @@ def build_spaces(tid: str) -> tuple[list[str], list[TextPlacement]]:
 
 def build_functions(tid: str) -> tuple[list[str], list[TextPlacement]]:
     if tid == "lim":
-        key = reg_text("fn-lim", "lim", family="Nunito", base_size=11.0)
-        els = [slot_c(12.2, 19.8, 5.8, 4.8, sw=1.05)] + draw_arrow_shape("rightarrow", 20.0, 19.8, 5.4, sw=1.2) + [slot_c(27.8, 19.8, 5.8, 4.8, sw=1.05)]
-        return els, [TextPlacement(key, CX, 8.2, 24.0, 10.5, align="baseline", baseline_y=12.4)]
+        key = reg_text("fn-lim", "lim", family="Nunito", bold=True, base_size=11.0)
+        els = [slot_c(12.2, 18.4, 5.8, 4.8)] + draw_arrow_shape("rightarrow", 20.0, 18.4, 5.4, sw=STROKE_FINE) + [slot_c(27.8, 18.4, 5.8, 4.8)]
+        return els, [TextPlacement(key, CX, 6.8, 24.0, 10.5, align="baseline", baseline_y=11.0)]
     if tid in ("min", "max"):
-        key = reg_text(f"fn-{tid}", tid, family="Nunito", base_size=11.0)
-        return [slot_c(CX, 19.8, 7.0, 4.8, sw=1.05)], [TextPlacement(key, CX, 8.2, 26.0, 10.5, align="baseline", baseline_y=12.4)]
-    key = reg_text(f"fn-{tid}", tid, family="Nunito", base_size=11.5)
-    return [], [TextPlacement(key, CX, CY, 34.5, 14.0, align="baseline", baseline_y=16.0)]
+        key = reg_text(f"fn-{tid}", tid, family="Nunito", bold=True, base_size=11.0)
+        return [slot_c(CX, 18.4, 7.0, 4.8)], [TextPlacement(key, CX, 6.8, 26.0, 10.5, align="baseline", baseline_y=11.0)]
+    key = reg_text(f"fn-{tid}", tid, family="Nunito", bold=True, base_size=12.5)
+    return [], [TextPlacement(key, CX, CY, 34.5, 16.5, align="baseline", baseline_y=16.5)]
 
 
 def build_greek(group: str, tid: str, glyph: str) -> tuple[list[str], list[TextPlacement]]:
