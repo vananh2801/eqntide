@@ -30,37 +30,26 @@ The desktop application SHALL use layered Zed Editor–inspired Ayu neutral surf
 - **THEN** checked/indeterminate checkboxes tint their box indicators with the active accent when enabled and opaque `control_disabled_bg` + `disabled_accent()` when disabled while keeping labels neutral; selected footer target buttons (`MathType` / `OMML`) use `selected_bg` and `selected_fg`; hovered buttons transition to `control_hover_bg` without a border stroke; focused `DragValue` edits indicate active focus without adding idle borders; and Batch folder tree connector lines (`border_hover`) remain neutral
 
 ### Requirement: Technical corner radii and harmonized spacing
-The desktop application SHALL use two consistent corner-radius tiers (`6px` for interactive controls and inputs, `8px` for canvas, cards, modals, and popups) and a `4px`-based spacing and margin scale while keeping all sidebar controls visible and the palette within three rows at `1056x560`.
+The desktop application SHALL use two consistent corner-radius tiers (`6px` for interactive controls and inputs, `8px` for canvas, cards, modals, and popups) and a `4px`-based spacing and margin scale while keeping all sidebar controls visible and the palette within three rows at the supported minimum window size.
 
 #### Scenario: Controls and surfaces follow the two-tier radius scale
 - **WHEN** buttons, sliders, text inputs, palette tiles, sidebar items, cards, and the equation canvas are displayed
 - **THEN** controls share the `6px` corner radius and surface containers share the `8px` corner radius without ad-hoc radius overrides
 
 #### Scenario: Minimum window layout preserves full sidebar and three-row palette visibility
-- **WHEN** the application is rendered at the minimum window size of `1056x560`
+- **WHEN** the application is rendered at the supported minimum window size
 - **THEN** harmonized panel padding and control spacing keep all sidebar buttons unclipped without vertical scrolling and keep the palette within three rows
 
 ### Requirement: Unified hover, active, and disabled interaction feedback
-All interactive controls—including primary and secondary buttons, sidebar category tiles, sidebar navigation tabs, palette items, footer target option buttons, checkboxes, level-fill controls, and combo boxes—SHALL use unified borderless hover and press fill feedback without expanding widget bounds on hover and SHALL display a pointing-hand cursor on hover when enabled.
+All interactive controls, including primary and secondary buttons, sidebar category buttons, palette items, status bar navigation and footer target option buttons, checkboxes, level-fill controls, and combo boxes, SHALL use unified borderless hover and press fill feedback without expanding widget bounds on hover and SHALL display a pointing-hand cursor on hover when enabled.
 
 #### Scenario: Hovering enabled controls applies consistent surface and cursor feedback
-- **WHEN** the user moves the pointer over any enabled button, sidebar item, palette button, footer target button, checkbox, level-fill box, or combo box
+- **WHEN** the user moves the pointer over any enabled button, sidebar item, palette button, status bar navigation or footer target option button, checkbox, level-fill box, or combo box
 - **THEN** the control transitions smoothly in background fill tone without painting a border stroke or growing in size and shows a pointing-hand cursor
 
 #### Scenario: Disabled controls suppress interactive hover styling
 - **WHEN** a control is disabled during busy states or unparsed LaTeX source drafts
 - **THEN** it renders in a muted non-interactive state and does not show active hover emphasis
-
-### Requirement: Tinted-accent selection state with contrasting icons
-Selected navigation tabs and sidebar category buttons SHALL highlight using a borderless tinted accent background paired with contrasting accent foreground text and Tabler icons in both Light and Dark modes.
-
-#### Scenario: Selected sidebar category keeps icon contrast in Light and Dark modes
-- **WHEN** a sidebar category button is selected in either Light mode or Dark mode
-- **THEN** the button displays a borderless tinted accent background while its Tabler icon is tinted in the matching high-contrast foreground accent color
-
-#### Scenario: Selected sidebar navigation tab keeps icon contrast
-- **WHEN** the `Batch DOCX`, `Settings`, or `About` navigation tab is selected
-- **THEN** both its label text and Tabler icon tint in the contrasting selected foreground color on a borderless tinted accent background
 
 ### Requirement: Fixed Ayu Light and Ayu Dark Equation Canvas surfaces
 The desktop application SHALL render the Equation Canvas and synchronized LaTeX source box as borderless surfaces using the fixed `Ayu light` surface (`#fcfcfc` background with dark ink) in Light mode and the fixed `Ayu dark` surface (`#0d1016` background with light ink over a distinct darker-charcoal `app_bg`) in Dark mode—without multi-preset canvas pickers in Settings—adapting placeholder styling, caret, selection highlight, and scrollbars to maintain contrast and reflect the active accent.
@@ -74,11 +63,11 @@ The desktop application SHALL render the Equation Canvas and synchronized LaTeX 
 - **THEN** the Equation Canvas and LaTeX source box render borderless on the `Ayu dark` (`#0d1016`) surface contrasted against a distinct `app_bg` central backdrop with light ink and high-contrast caret, selection highlight, and scrollbars
 
 ### Requirement: Uniform button typography and height tiers
-The desktop application SHALL define explicit UI text styles and standardize interactive text buttons into consistent height tiers (`30px` standard buttons including footer `MathType`/`OMML`, `Save`, `Undo`/`Redo`, `Font size`, `Zoom`, Settings opacity controls, and `Batch DOCX`/`Settings`/`About` sidebar navigation tabs; and `24px` compact inline action buttons with non-zero vertical padding) so adjacent controls share matching font size and balanced visual proportions.
+The desktop application SHALL use a consistent `30px` standard height for footer controls and Settings opacity controls and a `24px` compact height with non-zero vertical padding for inline actions. Labeled controls SHALL use consistent UI typography.
 
 #### Scenario: Footer controls and Save button align at standard button height
 - **WHEN** the editor footer is rendered in either standalone or Office mode
-- **THEN** the `MathType`, `OMML`, `Save`, `Undo`, `Redo`, `Font size`, and `Zoom` controls share the `30px` standard control height and consistent button font sizing
+- **THEN** the **MathType**, **OMML**, **Save**, **Undo**, **Redo**, **Font size**, and **Zoom** controls share the `30px` standard control height, and text controls use consistent button font sizing
 
 #### Scenario: Compact inline controls avoid collapsed zero-padding text buttons
 - **WHEN** contextual matrix controls (`+ row`, `− row`, `+ col`, `− col`) or status bar action buttons (`Retry`, `Next session`) are displayed
@@ -106,22 +95,15 @@ The desktop application SHALL render the LaTeX source editor inside a fixed-heig
 - **WHEN** the user enters multi-line content in the LaTeX source box under any Light or Dark mode canvas preset
 - **THEN** the LaTeX source container and its vertical scrollbar use the active canvas preset colors for legible contrast
 
-### Requirement: Compact default window and Equation Canvas sizing
-The desktop application SHALL launch with a default window inner size of `1056x560`, matching the minimum window size so the Equation Canvas opens at a compact, balanced height—absorbing the vertical padding added for the top palette panel and maintaining uniform `8px` vertical spacing between the palette divider, Equation Canvas, LaTeX source box, and footer divider—while preserving full sidebar, padded three-row palette, and fixed-height LaTeX source visibility.
-
-#### Scenario: Default launch opens at 1040x560 with balanced canvas height
-- **WHEN** the desktop application opens with its default viewport configuration
-- **THEN** the window inner size is `1056x560`, the top palette panel reserves `8px` top and bottom padding around its three-row tile grid, the LaTeX source panel reserves its fixed `88px` height (`80px` input below an `8px` top gap), and the Equation Canvas decreases proportionally to fill the remaining central area with uniform `8px` vertical spacing below the palette divider, above the LaTeX source box, and matching the `8px` gap below the LaTeX source box
-
 ### Requirement: Full-width secondary tab layouts
 The desktop application SHALL render the **Batch DOCX**, **Settings**, and **About** views at the full available central-panel width, framing their primary sections in full-width card surfaces without horizontal auto-shrinking or left-clustering.
 
 #### Scenario: Settings cards and scrollbars span the full window width
-- **WHEN** the user opens the **Settings** tab at `1040x560` or a wider window size
-- **THEN** all setting section cards (`Appearance`, `App background`, `Startup focus`, and palette shortcuts) and the vertical scroll area expand to match the full available central-panel width instead of capping at `540px` on the left
+- **WHEN** the user opens the **Settings** tab at the supported minimum window size or wider
+- **THEN** all setting section cards (`Appearance`, `App background`, `Startup focus`, and palette shortcuts) and the vertical scroll area expand to match the full available central-panel width
 
 #### Scenario: About metadata renders inside a full-width card
-- **WHEN** the user opens the **About** tab at `1040x560` or a wider window size
+- **WHEN** the user opens the **About** tab at the supported minimum window size or wider
 - **THEN** the application summary, divider, and metadata grid render inside a full-width card surface aligned with the central-panel width
 
 #### Scenario: Batch DOCX controls and empty state fill the central panel width
@@ -134,17 +116,6 @@ The **Settings** view SHALL present **Light** and **Dark** theme choices as a se
 #### Scenario: Switching theme via Light and Dark option buttons
 - **WHEN** the user opens **Settings** while Dark mode is active and clicks the **Light** button
 - **THEN** the application switches to Light mode, persists the `Light` theme preference, highlights **Light** as selected, and renders **Dark** unselected using the shared selectable button styling
-
-### Requirement: Consistent Tabler UI iconography across desktop views
-The desktop application SHALL render Tabler UI icons across primary navigation, editor history controls, batch document conversion controls, and About metadata using theme-aware tinting while preserving existing button height tiers (`30px`, `24px`) and full-width secondary card layouts.
-
-#### Scenario: Footer Undo and Redo controls display themed Tabler icons
-- **WHEN** the editor footer renders in Light or Dark mode
-- **THEN** the `Undo` and `Redo` buttons display `arrow-back-up` and `arrow-forward-up` icons tinted to match enabled or disabled theme foreground contrast at the `30px` standard button height
-
-#### Scenario: Sidebar tabs, Back buttons, Batch DOCX actions, and About metadata show assigned icons
-- **WHEN** the user navigates between the editor, `Batch DOCX`, `Settings`, and `About` views
-- **THEN** `Batch DOCX` (`file-type-docx`), `Settings` (`settings`), and `About` (`info-circle`) sidebar tabs, `Back` buttons (`chevron-left`), `Batch DOCX` actions (`Add DOCX files…` with `file`, `Add folder…` with `folder`, `Convert` with `arrows-left-right`, `Open output folder` with `folder-open`, empty drop-zone with `file-upload`), and `About` metadata rows (`Author` with `user`, `License` with `license`, `GitHub` with `brand-github`) render their assigned Tabler icons legibly in both themes
 
 ### Requirement: Custom full-window application background image
 In **Image** mode with a valid image, the desktop application SHALL cover the full viewport behind every view, preserve the image aspect ratio, apply theme-aware dimming and **Overlay opacity**, and apply **Canvas opacity** independently to the Equation Canvas and LaTeX source surfaces.
@@ -249,7 +220,7 @@ The desktop application SHALL omit card, canvas, LaTeX box, modal, popup, thumbn
 - **THEN** the outer list card renders without a border while the internal horizontal row dividers and vertical/horizontal folder hierarchy connector lines continue to render normally
 
 #### Scenario: Hovering and selecting controls transitions fill colors without borders
-- **WHEN** the user hovers over enabled controls or selects sidebar categories, sidebar tabs, footer target buttons, Settings toggles, or `ComboBox` rows
+- **WHEN** the user hovers over enabled controls or selects sidebar categories, status bar view buttons, footer target buttons, Settings toggles, or `ComboBox` rows
 - **THEN** background and foreground tones update cleanly without painting hover or selection border strokes
 
 #### Scenario: Checkbox, radio, slider, placeholder, and bridge indicators stay visible
@@ -261,19 +232,22 @@ The editor footer SHALL place labeled **Zoom** and **Font size** level-fill boxe
 
 #### Scenario: Footer numeric controls preserve sizing, ranges, steps, and disabled gating
 - **WHEN** the editor footer renders or handles input while idle, busy, displaying a modal, or accepting dirty LaTeX input
-- **THEN** The editor footer SHALL render **Zoom** (`150%..=400%` in `10%` steps, without a Reset button) beside **Font size** (`6.0..=72.0 pt` in `1 pt` steps) with external labels, `30px` height, `6px` corner radius, and modal/`busy` disabled gating while remaining enabled during `draft_dirty` LaTeX typing (leaving `Undo`, `Redo`, and `Save` gated during `draft_dirty`). Both boxes SHALL omit right-side spinner arrows, paint a proportional soft-accent left fill behind centered text, and support horizontal drag, direct numeric entry, and hover mouse-wheel stepping.
+- **THEN** the editor footer renders **Zoom** (`150%..=400%` in `10%` steps, without a Reset button) beside **Font size** (`6.0..=72.0 pt` in `1 pt` steps) with external labels, `30px` height, and `6px` corner radius
+- **AND** both controls are disabled during modal or busy states and remain enabled during dirty LaTeX typing, while **Undo**, **Redo**, and **Save** are disabled during dirty LaTeX typing
+- **AND** both boxes omit right-side spinner arrows, paint a proportional soft-accent left fill behind centered text, and support horizontal drag, direct numeric entry, and hover mouse-wheel stepping
 
 #### Scenario: Footer renders Zoom beside Font size without Reset or Settings Canvas zoom card
-- **WHEN** the desktop application renders in Light or Dark mode at `1056x560` or larger
+- **WHEN** the desktop application renders in Light or Dark mode at the supported minimum window size or larger
 - **THEN** **Zoom** (`200%` by default) sits beside **Font size** on the single footer row with external `Font size` and `Zoom` labels, no Reset button, and no `Canvas zoom` card in **Settings**
 
 #### Scenario: Font size and Zoom boxes paint a proportional soft-accent left fill without spinner arrows
 - **WHEN** **Font size** (`6.0..=72.0 pt`) and **Zoom** (`150%..=400%`) render in idle, hovered, or disabled states
-- **THEN** each `30px`-tall `6px`-rounded box paints its neutral track fill (`control_bg`, `control_hover_bg` on hover, or `control_disabled_bg` when disabled), fills the left `(value - min) / (max - min)` fraction with a soft blended accent tint (muted when disabled) behind centered `text_primary` / `text_disabled` text, omits right-side up/down spinner arrows, and keeps a `1px` `tokens.accent` border when focused for text entry
+- **THEN** each `30px`-tall `6px`-rounded box paints its neutral track fill (`control_bg`, `control_hover_bg` on hover, or `control_disabled_bg` when disabled), fills the left `(value - min) / (max - min)` fraction with a soft blended accent tint (muted when disabled) behind centered `text_primary` / `text_disabled` text, omits right-side up/down spinner arrows, and keeps a `1px` accent border when focused for text entry
 
 #### Scenario: Dragging, typing, and hovering with mouse wheel adjust Font size and Zoom consistently
-- **WHEN** the user drags horizontally, clicks to type a value, or scrolls the mouse wheel while hovering over an enabled **Font size** or **Zoom** box (outside active text-edit mode, including while `draft_dirty` is true)
-- **THEN** horizontal dragging adjusts **Font size** in `1 pt` steps (`4.0 / width` speed) and **Zoom** in `10%` (`0.1`) steps (`1.0 / width` speed), mouse wheel scrolling steps **Font size** by `±1 pt` and **Zoom** by `±10%` clamped to valid bounds, `Undo`, `Redo`, and `Save` stay disabled during `draft_dirty`, and opening a modal disables the entire footer
+- **WHEN** the user drags horizontally, clicks to type a value, or scrolls the mouse wheel while hovering over an enabled **Font size** or **Zoom** box (outside active text-edit mode, including during dirty LaTeX typing)
+- **THEN** horizontal dragging adjusts **Font size** in `1 pt` steps (`4.0 / width` speed) and **Zoom** in `10%` (`0.1`) steps (`1.0 / width` speed), and mouse wheel scrolling steps **Font size** by `±1 pt` and **Zoom** by `±10%` clamped to valid bounds
+- **AND** **Undo**, **Redo**, and **Save** stay disabled during dirty LaTeX typing, and opening a modal disables the entire footer
 
 ### Requirement: Fixed desktop scrollbars for overflowing content
 Except for the editor palette, desktop scroll areas SHALL use the unified Equation Canvas scrollbar style, reserve space outside overflowing viewports, and isolate persisted scroll state per area. Fitting axes SHALL immediately hide their scrollbar and reclaim its space; the palette SHALL remain scrollbar-free at a constant three-row height.
@@ -344,8 +318,45 @@ The editor footer SHALL render the **MathType** and **OMML** output target selec
 - **THEN** the clicked button adopts the active selected styling, the other target reverts to neutral control styling, the output target updates and persists immediately, and keyboard focus restores to the active editor surface
 
 ### Requirement: Prompt hover tooltips for icon-only controls
-The desktop application SHALL configure `egui`'s tooltip delay to `0.2s` so hover labels on icon-only sidebar category tiles and palette items appear promptly during visual scanning without cluttering buttons with text labels.
+The desktop application SHALL show hover tooltips for icon-only controls after a `0.2s` delay.
 
 #### Scenario: Hovering over an icon-only control reveals its tooltip quickly
-- **WHEN** `ThemeTokens::apply_style_with_accent` configures the `egui::Context` style
-- **THEN** `style.interaction.tooltip_delay` is set to `0.2` seconds
+- **WHEN** the user hovers over an icon-only palette item or footer button with a tooltip
+- **THEN** its tooltip appears after a `0.2s` delay
+
+### Requirement: Sidebar category selection with contrasting text and icons
+The selected sidebar category button SHALL highlight using a borderless tinted accent background paired with contrasting accent foreground text and Tabler icons in both Light and Dark modes.
+
+#### Scenario: Selected sidebar category keeps icon and label contrast in Light and Dark modes
+- **WHEN** a sidebar category button is selected in either Light mode or Dark mode
+- **THEN** the button displays a borderless tinted accent background and its label and Tabler icons use the matching high-contrast foreground accent color
+
+#### Scenario: Idle unselected sidebar buttons blend into the panel
+- **WHEN** a category button is unselected and the pointer is outside it
+- **THEN** its background is transparent
+- **AND** hovering the enabled button displays the standard hover fill without changing its size or padding
+
+### Requirement: Minimum window and Equation Canvas layout
+The desktop application SHALL launch at its supported minimum inner size. That size SHALL fit the full sidebar, padded three-row palette, fixed-height LaTeX source, and complete single-row editor footer in standalone and Office mode. The Equation Canvas SHALL use the remaining space with uniform `8px` vertical gaps to the palette and LaTeX source, and the LaTeX source SHALL have a matching gap to the footer.
+
+#### Scenario: Default launch opens with balanced canvas height
+- **WHEN** the desktop application opens with its default viewport configuration
+- **THEN** its inner size matches the supported minimum of `1058 x 570` logical pixels, the top palette panel reserves `8px` top and bottom padding around its three-row tile grid, and the LaTeX source panel reserves its fixed `88px` height (`80px` input below an `8px` top gap)
+- **AND** the Equation Canvas fills the remaining central area with uniform `8px` vertical spacing below the palette divider, above the LaTeX source box, and below the LaTeX source box to the footer divider
+
+#### Scenario: The complete editor footer fits at the minimum size
+- **WHEN** the editor is displayed at the supported minimum window size in a standalone or Office session
+- **THEN** the target options, numeric controls, history buttons and right-aligned **Save MathML** or **Save & Return to Document** button fit on one row without clipping or overlapping
+
+### Requirement: Consistent Tabler icon assignments across desktop views
+The desktop application SHALL render Tabler UI icons across primary navigation, editor history controls, batch document conversion controls, and About metadata using theme-aware tinting while preserving existing button height tiers (`30px`, `24px`) and full-width secondary card layouts.
+
+#### Scenario: Footer Undo and Redo controls display themed Tabler icons
+- **WHEN** the editor footer renders in Light or Dark mode
+- **THEN** the **Undo** and **Redo** buttons display `arrow-back-up` and `arrow-forward-up` icons tinted to match enabled or disabled theme foreground contrast at the `30px` standard button height
+
+#### Scenario: Status bar navigation, Back buttons, Batch DOCX actions, and About metadata show assigned icons
+- **WHEN** the user navigates between the editor, **Batch DOCX**, **Settings**, and **About** views
+- **THEN** the status bar navigation buttons display `file-type-docx`, `settings`, and `info-circle`, and the **Back** buttons display `chevron-left` in both themes
+- **AND** the **Batch DOCX** actions display `file` for **Add DOCX files…**, `folder` for **Add folder…**, `arrows-left-right` for **Convert**, `folder-open` for **Open output folder**, and `file-upload` for the empty drop zone
+- **AND** the **About** metadata rows display `user` for **Author**, `license` for **License**, and `brand-github` for **GitHub**

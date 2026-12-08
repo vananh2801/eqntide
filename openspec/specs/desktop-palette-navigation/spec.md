@@ -6,20 +6,32 @@ Provides fast, low-friction category and symbol navigation in the desktop equati
 
 ## Requirements
 
-### Requirement: Compact math-icon category grid in sidebar
-The desktop sidebar SHALL display consolidated symbol and template categories in a 2-column grid of uniformly sized tiles with Tabler category icons so all categories remain visible without vertical scrolling at the minimum supported window size (`1056x560`).
+### Requirement: Single-column category navigation in sidebar
+The desktop editor sidebar SHALL display 13 palette categories in their existing order in one column of full-width buttons. Each button SHALL show its first assigned Tabler icon and, when labels are enabled, its full category name on a single line. All visible categories SHALL fit without vertical scrolling at the supported minimum window size.
 
 #### Scenario: All categories and navigation buttons fit without vertical scrolling
-- **WHEN** the editor view is displayed at the minimum window size of `1056x560`
-- **THEN** every category icon button and the bottom `Batch DOCX`, `Settings`, and `About` buttons are visible inside the sidebar without requiring vertical scroll
+- **WHEN** the editor is displayed at the supported minimum window size
+- **THEN** all 13 category buttons are visible from **Fractions & Radicals** through **Greek Letters**, there is no Recent category, and every label fits without clipping, wrapping, or vertical scrolling
+- **AND** the three secondary view buttons are visible in the status bar
+- **AND** the category buttons are `34` logical pixels tall with `6` logical pixels between rows with `12` logical pixels of horizontal button padding and `4` logical pixels of vertical button padding
+- **AND** the panel uses `12` logical pixels of horizontal margin and `8` logical pixels of vertical margin
+- **AND** the `210` logical-pixel sidebar width fits the widest label with approximately `12` logical pixels to the button's right edge
 
 #### Scenario: Selecting a consolidated category displays its mapped items
-- **WHEN** the user clicks a category icon button in the sidebar
-- **THEN** that category button becomes selected and the top 3-row palette displays all symbols and templates belonging to the underlying catalog groups mapped to that category
+- **WHEN** the user clicks a category button in the sidebar
+- **THEN** that category button becomes selected and the top three-row palette displays the symbols and templates belonging to the catalog groups mapped to that category
 
 #### Scenario: Sidebar category icons share a uniform base typographic scale
-- **WHEN** the sidebar category grid renders across any supported DPI
-- **THEN** all 14 category tiles (`Recent` using `history`, `Fractions` using `math-x-divide-y` + `square-root-2`, `Scripts` using `x-power-y`, `Fences` using `parentheses`, `Integrals` using `math-integral`, `SumsAndBigOps` using `sum`, `MatricesAndBoxes` using `matrix`, `AccentsAndBars` using `overline` + `underline`, `Functions` using `math-sin`, `OperatorsAndRelations` using `math-equal-lower`, `Arrows` using `arrows-left-right`, `LabeledArrows` using `arrow-autofit-right`, `LogicSetsSymbols` using `math-avg`, and `Greek` using `alpha` + `omega`) render crisp Tabler icons at a uniform `20x20` size centered inside each `58x34` tile within the `146px` sidebar without clipping or distortion
+- **WHEN** the sidebar renders at any supported DPI
+- **THEN** each assigned Tabler icon renders at a uniform `20x20` logical pixels without clipping or distortion
+- **AND** every row shows only its first assigned icon, including **Fractions & Radicals** (`math-x-divide-y`), **Accents & Bars** (`overline`), and **Greek Letters** (`alpha`)
+- **AND** the icons are left-aligned and all labels share a common left edge, with `12` logical pixels between each icon and its label, matching the icon's left padding
+
+#### Scenario: Compact sidebar balances padding around a single icon
+- **WHEN** the user hides sidebar labels
+- **THEN** the sidebar is `68` logical pixels wide with `12`-pixel panel margins on each side
+- **AND** each category button is `44 x 34` logical pixels with a `20 x 20` icon and `12` logical pixels of padding on each side of the icon
+- **AND** the selected category, equation, and active editor focus survive the mode change
 
 ### Requirement: Dedicated Functions category and split Arrow categories
 The desktop palette SHALL organize mathematical functions into a dedicated `Functions` category (including `\lim`, `\min`, and `\max` templates moved out of `Scripts`) and separate single-glyph arrow symbols (`Arrows`) from placeholder-bearing arrow templates (`LabeledArrows`).
@@ -37,26 +49,11 @@ The desktop palette SHALL organize mathematical functions into a dedicated `Func
 - **THEN** `Arrows` displays only standalone arrow symbol buttons without placeholder boxes, and `LabeledArrows` displays only arrow templates that include top and/or bottom placeholder boxes
 
 ### Requirement: Category icon tooltips and accessibility labels
-Each category icon button in the sidebar SHALL render its assigned Tabler category icon graphic and expose a descriptive category name via hover tooltip and accessibility label.
+Each category button in the sidebar SHALL render its first assigned Tabler category icon and expose the category name via hover tooltip and accessible name.
 
 #### Scenario: Hovering over a category icon reveals its category name
-- **WHEN** the user hovers the pointer over any category icon button in the sidebar
-- **THEN** a tooltip displays the category's human-readable name
-
-### Requirement: Recent category tracking
-The desktop sidebar SHALL include a Recent category that records palette items inserted by the user in most-recently-used order without duplicates and persists those valid items across application restarts.
-
-#### Scenario: Inserting a palette item adds it to the front of Recent
-- **WHEN** the user clicks a symbol or template button in the palette
-- **THEN** that item is placed at the front of the Recent category list without creating duplicate entries
-
-#### Scenario: App launches on a populated default category
-- **WHEN** the desktop application starts a new session with no recent history
-- **THEN** the initially active category is a populated structural category rather than an empty Recent list
-
-#### Scenario: Recent palette items persist across restarts
-- **WHEN** the user inserts palette items and restarts the desktop application
-- **THEN** the Recent category restores the previously recorded valid palette items in most-recently-used order
+- **WHEN** the user hovers the pointer over any category button in the sidebar
+- **THEN** a tooltip displays the same human-readable name as the button label
 
 ### Requirement: Matrix controls in consolidated matrix category
 Selecting the consolidated category that contains matrix templates SHALL expose both the custom matrix dialog button (rendered as a plain `"Custom"` text button without a `dots` icon, with `"Custom matrix"` tooltip/accessibility label) and the contextual matrix row and column adjustment controls inside a trailing tool block at the end of the `MatricesAndBoxes` palette.
@@ -77,7 +74,7 @@ The top 3-row palette SHALL translate vertical mouse-wheel input into horizontal
 - **THEN** the palette remains at horizontal offset zero and does not scroll vertically
 
 ### Requirement: Uniform palette tile dimensions and icon scale
-Every catalog item button SHALL use uniform `46x32` tiles with `4px` spacing and centered `40x26` Tabler-consistent SVG-derived icons, preserving the specified glyph styles and remaining unclipped at `1056x560` and across DPI changes.
+Every catalog item button SHALL use uniform `46x32` tiles with `4px` spacing and centered `40x26` Tabler-consistent SVG-derived icons, preserving the specified glyph styles and remaining unclipped at `1058x570` and across DPI changes.
 
 #### Scenario: Catalog icon artwork preserves dimensions and typography
 - **WHEN** any catalog entry is rendered in the top three-row palette at minimum window size or after a DPI change
@@ -85,7 +82,7 @@ Every catalog item button SHALL use uniform `46x32` tiles with `4px` spacing and
 - **AND** font-derived artwork uses Nunito Bold outlines for `Functions` and STIX Two Text or STIX Two Math outlines for differentials, `Greek`, and calligraphic, fraktur, and blackboard `Symbols`
 
 #### Scenario: Palette tiles remain uniformly sized and unclipped at minimum width
-- **WHEN** any palette category is displayed at `1056x560`
+- **WHEN** any palette category is displayed at `1058x570`
 - **THEN** all `46x32` catalog buttons fit within three rows and show centered, unclipped `40x26` icons tinted with the active theme's icon color
 - **AND** vertical placement preserves the typographic baselines for `Functions` and positions `\ldots` below the centerline
 
@@ -115,29 +112,6 @@ Every `ENTRIES` item defined in `crates/eqntide/src/catalog/lookup.rs` SHALL hav
 - **WHEN** the icon verification test or script runs after catalog or SVG changes
 - **THEN** it verifies a 1-to-1 match between all catalog `ENTRIES` IDs/sources, committed `assets/icons/sources/palette/*.svg` files, and the pre-rasterized sprite atlas and UV manifest under `assets/icons/generated/palette-atlas/`
 - **AND** the asset check verifies SVG frame dimensions, allowed stroke widths, path-based lettering, and the recorded SVG and atlas checksums
-
-### Requirement: Three-row palette layout in column order
-The palette SHALL keep a constant three-row height, fill structured subgroups in column order with fresh-column boundaries and wider inter-subgroup spacing, fill `Recent` continuously, and place the matrix tools after the last matrix subgroup.
-
-#### Scenario: Category layout preserves subgroup boundaries and matrix tools
-- **WHEN** the palette lays out a structured category, `Recent`, or `MatricesAndBoxes`, regardless of item count or horizontal overflow
-- **THEN** The palette SHALL reserve the same height for three rows regardless of item count, category, or horizontal overflow. In structured categories, it SHALL organize items into semantic subgroups, fill each subgroup's columns from top to bottom before starting the next column to its right, begin each new subgroup (and any explicit intra-subgroup column run) at the top row of a fresh column leaving unused bottom slots empty, and separate adjacent subgroups with wider horizontal spacing than intra-subgroup columns without vertical divider lines. In `Recent`, items SHALL fill columns continuously without subgroup breaks, and `MatricesAndBoxes` SHALL place a trailing matrix tool block following the last catalog subgroup with the `Custom` button on top and the `2×2` `+ row` / `− row` / `+ col` / `− col` controls below it at equal row heights inside the three-row height.
-
-#### Scenario: Items keep their row and column when the window resizes
-- **WHEN** the window is resized while the active category's ordered item list stays the same
-- **THEN** each item remains in its assigned subgroup column and row, and resizing changes only the visible portion of the palette without rearranging items
-
-#### Scenario: Subgroups with counts not divisible by three start the next subgroup at row zero
-- **WHEN** the user selects a structured category containing subgroups whose item counts are not divisible by three (such as 5-variant operator families in `SumsAndBigOps`, 2-item pairs in `MatricesAndBoxes` and `AccentsAndBars`, or paired 2-row box columns in `MatricesAndBoxes`)
-- **THEN** a 2-item subgroup occupies the top two rows with the third row empty, paired 2-row columns inside one subgroup sit in adjacent columns with intra-subgroup spacing (`4px`) and empty third rows, a 5-item subgroup occupies three rows in its first column and the top two rows in its second column, and the following subgroup begins at the top row of the next column separated by a wider horizontal gap (`12px`) without a divider line
-
-#### Scenario: Matrix tool block starts a new column after the last catalog subgroup
-- **WHEN** the user selects `MatricesAndBoxes`
-- **THEN** the trailing matrix tool block sits after the last `Boxes` subgroup separated by the inter-subgroup gap, with `Custom` (`Custom matrix`) on row 0 (`32px` tall) above a `2×2` grid of `+ row`, `− row` on row 1 (`32px` tall) and `+ col`, `− col` on row 2 (`32px` tall), matching the `32px` height and vertical row positions of all other palette tiles
-
-#### Scenario: Recent starts with the most recently inserted item
-- **WHEN** the user opens a populated `Recent` category
-- **THEN** the most recently inserted item occupies the top-left slot and older items follow continuously in three-row column order without subgroup breaks
 
 ### Requirement: Horizontal palette navigation without a scrollbar
 The palette SHALL use the full viewport width without scrollbars or navigation buttons. Horizontal overflow SHALL support clamped primary-button dragging and vertical mouse-wheel scrolling, with an inset chevron-and-gradient indicator at each clipped edge that blocks underlying tile interaction while preserving scrolling.
@@ -193,3 +167,22 @@ Hovering over any desktop palette tile SHALL display the canonical LaTeX snippet
 #### Scenario: Contradiction tile retains `\bot` tooltip
 - **WHEN** the user hovers over the `Contradiction (bottom)` tile in `Logic`
 - **THEN** its tooltip displays `\bot`
+
+### Requirement: Three-row structured palette layout in column order
+The palette SHALL keep a constant three-row height, fill structured subgroups in column order with fresh-column boundaries and wider inter-subgroup spacing, and place the matrix tools after the last matrix subgroup.
+
+#### Scenario: Category layout preserves subgroup boundaries and matrix tools
+- **WHEN** the palette lays out a structured category or `MatricesAndBoxes`, regardless of item count or horizontal overflow
+- **THEN** The palette SHALL reserve the same height for three rows regardless of item count, category, or horizontal overflow. In structured categories, it SHALL organize items into semantic subgroups, fill each subgroup's columns from top to bottom before starting the next column to its right, begin each new subgroup (and any explicit intra-subgroup column run) at the top row of a fresh column leaving unused bottom slots empty, and separate adjacent subgroups with wider horizontal spacing than intra-subgroup columns without vertical divider lines. In `MatricesAndBoxes`, the palette SHALL place a trailing matrix tool block following the last catalog subgroup with the `Custom` button on top and the `2×2` `+ row` / `− row` / `+ col` / `− col` controls below it at equal row heights inside the three-row height.
+
+#### Scenario: Items keep their row and column when the window resizes
+- **WHEN** the window is resized while the active category's ordered item list stays the same
+- **THEN** each item remains in its assigned subgroup column and row, and resizing changes only the visible portion of the palette without rearranging items
+
+#### Scenario: Subgroups with counts not divisible by three start the next subgroup at row zero
+- **WHEN** the user selects a structured category containing subgroups whose item counts are not divisible by three (such as 5-variant operator families in `SumsAndBigOps`, 2-item pairs in `MatricesAndBoxes` and `AccentsAndBars`, or paired 2-row box columns in `MatricesAndBoxes`)
+- **THEN** a 2-item subgroup occupies the top two rows with the third row empty, paired 2-row columns inside one subgroup sit in adjacent columns with intra-subgroup spacing (`4px`) and empty third rows, a 5-item subgroup occupies three rows in its first column and the top two rows in its second column, and the following subgroup begins at the top row of the next column separated by a wider horizontal gap (`12px`) without a divider line
+
+#### Scenario: Matrix tool block starts a new column after the last catalog subgroup
+- **WHEN** the user selects `MatricesAndBoxes`
+- **THEN** the trailing matrix tool block sits after the last `Boxes` subgroup separated by the inter-subgroup gap, with `Custom` (`Custom matrix`) on row 0 (`32px` tall) above a `2×2` grid of `+ row`, `− row` on row 1 (`32px` tall) and `+ col`, `− col` on row 2 (`32px` tall), matching the `32px` height and vertical row positions of all other palette tiles

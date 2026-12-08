@@ -14,14 +14,14 @@ The desktop application SHALL store user preferences in a per-user JSON file ins
 - **THEN** the saved preferences file is loaded from the platform configuration directory and the previous values are restored
 
 ### Requirement: Persisted user settings scope and validation
-The desktop application SHALL persist and restore editor, appearance, background, palette, shortcut, and batch preferences, safely clamp or default invalid stored values, and ignore legacy canvas preset keys.
+The desktop application SHALL persist and restore editor, appearance, background, palette, shortcut, and batch preferences, safely clamp or default invalid stored values, and ignore legacy canvas preset and palette history keys.
 
 #### Scenario: Persisted preferences retain their complete scope and numeric constraints
 - **WHEN** the desktop application saves or restores user preferences, including legacy, missing, invalid, or non-finite values
-- **THEN** The desktop application SHALL persist and restore canvas zoom (clamped to `1.5..=4.0` and snapped to `0.01` / `1%` increments), LaTeX source font size (`latex_font_pt`, clamped to `8.0..=32.0`, snapped to `0.5 pt` increments, and defaulting to `13.0` when omitted or non-finite), appearance theme, custom app background settings (`background_mode`, `background_image`, `background_opacity`, `canvas_opacity`, `background_accent_enabled`, `background_accent`), startup focus target, font size, equation output target, active palette category, recent palette items, customized palette shortcut overrides (`palette_shortcuts`), batch conversion target, and batch overwrite option, clamping or defaulting invalid stored values safely while ignoring legacy canvas preset keys (`canvas_light`, `canvas_dark`) in existing JSON files.
+- **THEN** The desktop application SHALL persist and restore canvas zoom (clamped to `1.5..=4.0` and snapped to `0.01` / `1%` increments), LaTeX source font size (`latex_font_pt`, clamped to `8.0..=32.0`, snapped to `0.5 pt` increments, and defaulting to `13.0` when omitted or non-finite), appearance theme, custom app background settings (`background_mode`, `background_image`, `background_opacity`, `canvas_opacity`, `background_accent_enabled`, `background_accent`), startup focus target, font size, equation output target, active palette category, sidebar label visibility (`sidebar_collapsed`, default `false`), customized palette shortcut overrides (`palette_shortcuts`), batch conversion target, and batch overwrite option, clamping or defaulting invalid stored values safely while ignoring legacy palette history (`recent_palette`) and canvas preset keys (`canvas_light`, `canvas_dark`) in existing JSON files.
 
 #### Scenario: Valid persisted settings restore on launch
-- **WHEN** the preferences file contains valid values for zoom, LaTeX source font size, theme, custom app background settings, startup focus target, font size, output target, category, recent items, palette shortcut overrides, batch target, and batch overwrite
+- **WHEN** the preferences file contains valid values for zoom, LaTeX source font size, theme, custom app background settings, startup focus target, font size, output target, category, sidebar label visibility, palette shortcut overrides, batch target, and batch overwrite
 - **THEN** the desktop application launches with those values applied
 
 #### Scenario: Corrupt or out-of-range preferences fall back without failing
@@ -29,8 +29,8 @@ The desktop application SHALL persist and restore editor, appearance, background
 - **THEN** the application starts normally with safe clamped/snapped or default values (`zoom` snapped to `1%` increments, `font_pt` snapped to `0.5 pt` increments, and `latex_font_pt` clamped to `8.0..=32.0` snapped to `0.5 pt` increments or defaulting to `13.0` when non-finite/omitted) without reporting a startup crash
 
 #### Scenario: Empty Recent category does not trap startup
-- **WHEN** the saved category is `Recent` but the saved recent list is empty or contains no valid palette items
-- **THEN** the application starts on the default populated structural category instead of an empty `Recent` strip
+- **WHEN** the saved category is the removed `Recent` identifier, with any stored history
+- **THEN** the application starts on the default populated Fractions category and preserves other valid preferences
 
 #### Scenario: Per-mode canvas color presets persist and sanitize
 - **WHEN** an older preferences file contains legacy `canvas_light` or `canvas_dark` keys
@@ -60,12 +60,25 @@ The desktop application SHALL persist and restore editor, appearance, background
 - **WHEN** `settings.json` omits `palette_shortcuts`, clears a default shortcut explicitly (for example setting `\frac{#?}{#?}` to `null`), or contains unknown palette sources, invalid chords, system-reserved chords, or duplicate shortcut chords
 - **THEN** missing `palette_shortcuts` falls back to the default shortcut set, explicit `null` overrides keep cleared default shortcuts unassigned across restarts, and invalid, system-reserved, or duplicate entries are sanitized safely without crashing
 
+#### Scenario: Saving preferences omits legacy palette history
+- **WHEN** the application saves preferences after loading legacy `recent_palette` data
+- **THEN** the saved JSON omits `recent_palette` and retains the user's other valid settings
+
 ### Requirement: Immediate save on user changes
-The desktop application SHALL persist updated preferences atomically whenever the user changes a persisted setting (including zooming via `Ctrl+Wheel` on the Equation Canvas or `LaTeX source` box, selecting, adjusting, or clearing the app background, or modifying, clearing, swapping, or resetting palette shortcuts) or inserts a palette item in the UI.
+The desktop application SHALL persist updated preferences atomically whenever the user changes a persisted setting (including zooming via `Ctrl+Wheel` on the Equation Canvas or `LaTeX source` box, selecting, adjusting, or clearing the app background, or modifying, clearing, swapping, or resetting palette shortcuts).
 
 #### Scenario: User setting edits write safely to disk
-- **WHEN** the user adjusts footer zoom or font size (via drag, direct text entry, or mouse wheel), zooms the Equation Canvas or `LaTeX source` box via `Ctrl+Wheel`, toggles theme, changes startup focus, modifies app background settings, modifies or resets palette shortcuts, changes output target, switches palette category, changes batch options, or inserts a palette item
+- **WHEN** the user adjusts footer zoom or font size (via drag, direct text entry, or mouse wheel), zooms the Equation Canvas or `LaTeX source` box via `Ctrl+Wheel`, toggles theme, changes startup focus, modifies app background settings, modifies or resets palette shortcuts, changes output target, switches palette category, toggles sidebar labels, or changes batch options
 - **THEN** the updated preferences are written atomically to the preferences file without corrupting existing content on failure (with drag edits flushing on pointer release and discrete wheel or text-commit edits flushing cleanly)
+
+#### Scenario: Palette insertion changes the equation without writing preferences
+- **WHEN** the user inserts a palette item by clicking or using its keyboard shortcut with no pending preference edits
+- **THEN** the equation updates and the preferences file is unchanged
+
+#### Scenario: Sidebar label visibility persists across restarts
+- **WHEN** the user toggles sidebar labels and restarts the desktop application
+- **THEN** the selected expanded or compact sidebar mode is restored from the saved preference
+- **AND** settings files that omit `sidebar_collapsed` default to expanded labels
 
 ### Requirement: Configurable startup focus target in Settings
 The Settings view SHALL provide a clear control allowing the user to choose whether opening the window focuses `Equation canvas` (default) or `LaTeX source`.
