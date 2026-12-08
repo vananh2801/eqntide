@@ -49,13 +49,6 @@
       "size": 48,
       "svg_sha256": "7470626a2491f3644ec83e7168e150ea4b0bad2452f9da461d697f8a677489b8"
     },
-    "dots": {
-      "color": "#FFFFFF",
-      "path": "assets/icons/generated/desktop/dots.png",
-      "png_sha256": "2ec01c2bc804fd273b40a5be0f21026011d957f39edadbd7a1ed3e4485ed46e2",
-      "size": 48,
-      "svg_sha256": "72531fe6d0ee7e679ae928199231178f4228e7f27c8e04e64653993603f02da5"
-    },
     "file": {
       "color": "#FFFFFF",
       "path": "assets/icons/generated/desktop/file.png",
@@ -69,13 +62,6 @@
       "png_sha256": "a0769407f77f1e5c69e0df43cccab0d92c844d117cf1346f463ab3b254e0cf9f",
       "size": 48,
       "svg_sha256": "e71ac1af697713f3a3c228d9a2a61d80652b33ea0baf8d031871d00c23b2dedf"
-    },
-    "file-upload": {
-      "color": "#FFFFFF",
-      "path": "assets/icons/generated/desktop/file-upload.png",
-      "png_sha256": "0b196e8c04032015947820c0bf0e67554e6e1b3f279f84d6307565afd01f64c9",
-      "size": 48,
-      "svg_sha256": "1b640be9a1167d627d7442ae718fb3fb9c64af10c976c8b5007a8daa2852a02e"
     },
     "folder": {
       "color": "#FFFFFF",
@@ -161,13 +147,6 @@
       "size": 48,
       "svg_sha256": "894c6d75704fd671271e73a482ff1beb7eedb3ee69342c1d95388ee906741d11"
     },
-    "omega": {
-      "color": "#FFFFFF",
-      "path": "assets/icons/generated/desktop/omega.png",
-      "png_sha256": "7b4a11574f709fecff0f115ef35700aa77a5944db4dbef5a42e22e5b7a802a2f",
-      "size": 48,
-      "svg_sha256": "6e030348c746300343a0ca2bf13d31112f4973b7694b5328cd367ead18999dda"
-    },
     "overline": {
       "color": "#FFFFFF",
       "path": "assets/icons/generated/desktop/overline.png",
@@ -196,26 +175,12 @@
       "size": 48,
       "svg_sha256": "73a44284108f39eeb86928af714c8f38bbe1dd751d962f4da0ebde52b7c66840"
     },
-    "square-root-2": {
-      "color": "#FFFFFF",
-      "path": "assets/icons/generated/desktop/square-root-2.png",
-      "png_sha256": "8b7677fd1efe70e18153ce1e06a250096d1e525b2ce5fe4d238c3491ae4f9dec",
-      "size": 48,
-      "svg_sha256": "00361a53e3cc85404d22f1f2c7901a5cedff4a1f1bc7be446f3d11eddbad773c"
-    },
     "sum": {
       "color": "#FFFFFF",
       "path": "assets/icons/generated/desktop/sum.png",
       "png_sha256": "d843eecc5160ce87bfd8ad23d1eb9a7f511ea88bd6e830a74c49fdf2f0fde9b2",
       "size": 48,
       "svg_sha256": "63dd40b029bb7b26d5469e6bddd27e37d6318c0f533cb784db60efa9381ff3dd"
-    },
-    "underline": {
-      "color": "#FFFFFF",
-      "path": "assets/icons/generated/desktop/underline.png",
-      "png_sha256": "668f3f5820ba131c4f40c660b59241a4f35bff4a36c898e4f50b1756bd7f44a7",
-      "size": 48,
-      "svg_sha256": "c5748a4422197fad7a1f48e9924de7de6d81c28487fb30837c39c7edb5895cd1"
     },
     "user": {
       "color": "#FFFFFF",

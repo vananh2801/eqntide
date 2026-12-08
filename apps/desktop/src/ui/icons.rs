@@ -77,13 +77,9 @@ pub(crate) fn tabler_icon_bytes(name: &str) -> &'static [u8] {
         "chevron-left" => {
             include_bytes!("../../../../assets/icons/generated/desktop/chevron-left.png")
         }
-        "dots" => include_bytes!("../../../../assets/icons/generated/desktop/dots.png"),
         "file" => include_bytes!("../../../../assets/icons/generated/desktop/file.png"),
         "file-type-docx" => {
             include_bytes!("../../../../assets/icons/generated/desktop/file-type-docx.png")
-        }
-        "file-upload" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/file-upload.png")
         }
         "folder" => include_bytes!("../../../../assets/icons/generated/desktop/folder.png"),
         "folder-open" => {
@@ -115,18 +111,13 @@ pub(crate) fn tabler_icon_bytes(name: &str) -> &'static [u8] {
             include_bytes!("../../../../assets/icons/generated/desktop/math-x-divide-y.png")
         }
         "matrix" => include_bytes!("../../../../assets/icons/generated/desktop/matrix.png"),
-        "omega" => include_bytes!("../../../../assets/icons/generated/desktop/omega.png"),
         "pencil" => include_bytes!("../../../../assets/icons/generated/desktop/pencil.png"),
         "overline" => include_bytes!("../../../../assets/icons/generated/desktop/overline.png"),
         "parentheses" => {
             include_bytes!("../../../../assets/icons/generated/desktop/parentheses.png")
         }
         "settings" => include_bytes!("../../../../assets/icons/generated/desktop/settings.png"),
-        "square-root-2" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/square-root-2.png")
-        }
         "sum" => include_bytes!("../../../../assets/icons/generated/desktop/sum.png"),
-        "underline" => include_bytes!("../../../../assets/icons/generated/desktop/underline.png"),
         "user" => include_bytes!("../../../../assets/icons/generated/desktop/user.png"),
         "x-power-y" => include_bytes!("../../../../assets/icons/generated/desktop/x-power-y.png"),
         other => panic!("unknown tabler icon: {other}"),

@@ -358,5 +358,10 @@ The desktop application SHALL render Tabler UI icons across primary navigation, 
 #### Scenario: Status bar navigation, Back buttons, Batch DOCX actions, and About metadata show assigned icons
 - **WHEN** the user navigates between the editor, **Batch DOCX**, **Settings**, and **About** views
 - **THEN** the status bar navigation buttons display `file-type-docx`, `settings`, and `info-circle`, and the **Back** buttons display `chevron-left` in both themes
-- **AND** the **Batch DOCX** actions display `file` for **Add DOCX files…**, `folder` for **Add folder…**, `arrows-left-right` for **Convert**, `folder-open` for **Open output folder**, and `file-upload` for the empty drop zone
+- **AND** the **Batch DOCX** actions display `file` for **Add DOCX files…**, `folder` for **Add folder…**, `arrows-left-right` for **Convert**, `folder-open` for **Open output folder**
 - **AND** the **About** metadata rows display `user` for **Author**, `license` for **License**, and `brand-github` for **GitHub**
+
+#### Scenario: Batch DOCX empty queue shows controls without a drop zone
+- **WHEN** the user opens **Batch DOCX** with no files queued
+- **THEN** the view displays its Input and Options & Actions controls without an empty drop-zone frame or a `file-upload` icon
+- **AND** dropping supported files continues to queue them for conversion

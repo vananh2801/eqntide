@@ -38,27 +38,22 @@ RIBBON_COLOR = "#1D78B8"
 
 SIDEBAR_CATEGORY_ICONS = (
     "math-x-divide-y",
-    "square-root-2",
     "x-power-y",
     "parentheses",
     "math-integral",
     "sum",
     "matrix",
     "overline",
-    "underline",
     "math-sin",
     "math-equal-lower",
     "arrows-left-right",
     "arrow-autofit-right",
     "math-avg",
     "alpha",
-    "omega",
 )
 
 DESKTOP_ICONS = (
     *SIDEBAR_CATEGORY_ICONS,
-    # Palette custom matrix button
-    "dots",
     # Status bar navigation
     "pencil",
     "layout-sidebar-left-expand",
@@ -74,7 +69,6 @@ DESKTOP_ICONS = (
     "file",
     "folder",
     "folder-open",
-    "file-upload",
     # About metadata
     "user",
     "license",

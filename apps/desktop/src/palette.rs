@@ -100,7 +100,7 @@ pub const UI_GROUPS: &[UiGroup] = &[
     UiGroup {
         id: "Fractions",
         label: "Fractions & Radicals",
-        icons: &["math-x-divide-y", "square-root-2"],
+        icons: &["math-x-divide-y"],
         catalog_groups: &["Fractions"],
     },
     UiGroup {
@@ -136,7 +136,7 @@ pub const UI_GROUPS: &[UiGroup] = &[
     UiGroup {
         id: "AccentsAndBars",
         label: "Accents & Bars",
-        icons: &["overline", "underline"],
+        icons: &["overline"],
         catalog_groups: &["Embellishments", "Bars"],
     },
     UiGroup {
@@ -172,7 +172,7 @@ pub const UI_GROUPS: &[UiGroup] = &[
     UiGroup {
         id: "Greek",
         label: "Greek Letters",
-        icons: &["alpha", "omega"],
+        icons: &["alpha"],
         catalog_groups: &["GreekLower", "GreekUpper"],
     },
 ];
@@ -631,11 +631,11 @@ mod tests {
         let icon_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../assets/icons/generated/desktop");
         for group in UI_GROUPS {
-            assert!(
-                matches!(group.icons.len(), 1 | 2),
-                "{}: expected 1 or 2 sidebar icons, got {}",
-                group.id,
-                group.icons.len()
+            assert_eq!(
+                group.icons.len(),
+                1,
+                "{}: expected exactly one sidebar icon",
+                group.id
             );
             for &icon_name in group.icons {
                 let icon_path = icon_dir.join(format!("{icon_name}.png"));

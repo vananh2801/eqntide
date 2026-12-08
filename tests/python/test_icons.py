@@ -25,11 +25,19 @@ class RenderedIconsTests(unittest.TestCase):
         self.assertEqual(render_icons.check_all(), 0)
 
     def test_expected_icon_counts_and_dimensions(self):
-        self.assertEqual(len(render_icons.DESKTOP_ICONS), 33)
+        self.assertEqual(len(render_icons.DESKTOP_ICONS), 28)
         self.assertEqual(len(render_icons.RIBBON_ICONS), 4)
         expected_svgs = set(render_icons.DESKTOP_ICONS) | set(render_icons.RIBBON_ICONS)
         actual_svgs = {p.stem for p in render_icons.SVG_DIR.glob("*.svg")}
         self.assertEqual(actual_svgs, expected_svgs)
+        expected_desktop = set(render_icons.DESKTOP_ICONS)
+        actual_desktop = {
+            path.stem for path in render_icons.DESKTOP_OUT_DIR.glob("*.png")
+        }
+        self.assertEqual(actual_desktop, expected_desktop)
+        manifest = json.loads(render_icons.MANIFEST_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(set(manifest["desktop"]), expected_desktop)
+        self.assertEqual(set(manifest["ribbon"]), set(render_icons.RIBBON_ICONS))
         for group, name, path, size, _color in render_icons.expected_specs():
             with self.subTest(group=group, name=name):
                 self.assertTrue(path.is_file(), f"Missing {path}")
