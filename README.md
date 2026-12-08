@@ -166,10 +166,10 @@ eqntide-cli --server
 
 ### Rust Library (`eqntide`)
 
-Use the `v1.6.4` Git tag in your `Cargo.toml` dependencies:
+Use the `v1.7.0` Git tag in your `Cargo.toml` dependencies:
 
 ```toml
-eqntide = { git = "https://github.com/vananh2801/eqntide.git", tag = "v1.6.4" }
+eqntide = { git = "https://github.com/vananh2801/eqntide.git", tag = "v1.7.0" }
 ```
 
 Both smart targets accept mixed documents. `Options::font_pt: None` / `ToOmmlOptions::font_pt: None` selects contextual Auto sizing; `Some(14.0)` forces 14 pt. `Options::retypeset_modern` defaults to `true`; set it to `false` with `convert_bytes_with` to preserve existing modern MathType equations.
