@@ -31,7 +31,8 @@ impl SvgImage {
         }
     }
 
-    fn paint(&self, ui: &egui::Ui, slot: Rect) {
+    /// Paints the image centered and pixel-aligned in an existing logical slot.
+    pub(crate) fn paint_at(&self, ui: &egui::Ui, slot: Rect) {
         let scale = ui.pixels_per_point();
         let size = Vec2::new(self.pixel_size[0] as f32, self.pixel_size[1] as f32) / scale;
         let origin = (slot.center() - size * 0.5).round_to_pixels(scale);
@@ -44,7 +45,7 @@ impl egui::Widget for SvgImage {
         let (slot, response) = ui.allocate_exact_size(self.logical_size, egui::Sense::hover());
         response.widget_info(|| egui::WidgetInfo::new(egui::Role::Image));
         if ui.is_rect_visible(slot) {
-            self.paint(ui, slot);
+            self.paint_at(ui, slot);
         }
         response
     }
@@ -53,7 +54,7 @@ impl egui::Widget for SvgImage {
 impl From<SvgImage> for egui::Atom<'static> {
     fn from(image: SvgImage) -> Self {
         Self::paint(image.logical_size, move |ui, args| {
-            image.paint(ui, args.rect)
+            image.paint_at(ui, args.rect)
         })
     }
 }

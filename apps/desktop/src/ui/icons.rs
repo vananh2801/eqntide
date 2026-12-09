@@ -112,8 +112,14 @@ pub(crate) fn tabler_icon_source(name: &str) -> &'static str {
         "brand-github" => {
             include_str!("../../../../assets/icons/sources/tabler/brand-github.svg")
         }
+        "chevron-down" => {
+            include_str!("../../../../assets/icons/sources/tabler/chevron-down.svg")
+        }
         "chevron-left" => {
             include_str!("../../../../assets/icons/sources/tabler/chevron-left.svg")
+        }
+        "chevron-right" => {
+            include_str!("../../../../assets/icons/sources/tabler/chevron-right.svg")
         }
         "file" => include_str!("../../../../assets/icons/sources/tabler/file.svg"),
         "file-type-docx" => {
@@ -151,6 +157,9 @@ pub(crate) fn tabler_icon_source(name: &str) -> &'static str {
             include_str!("../../../../assets/icons/sources/tabler/parentheses.svg")
         }
         "settings" => include_str!("../../../../assets/icons/sources/tabler/settings.svg"),
+        "square" => include_str!("../../../../assets/icons/sources/tabler/square.svg"),
+        "square-check" => include_str!("../../../../assets/icons/sources/tabler/square-check.svg"),
+        "square-minus" => include_str!("../../../../assets/icons/sources/tabler/square-minus.svg"),
         "sum" => include_str!("../../../../assets/icons/sources/tabler/sum.svg"),
         "user" => include_str!("../../../../assets/icons/sources/tabler/user.svg"),
         "x-power-y" => include_str!("../../../../assets/icons/sources/tabler/x-power-y.svg"),

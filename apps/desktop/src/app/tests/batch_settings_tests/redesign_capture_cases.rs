@@ -18,6 +18,10 @@ fn batch_workspace_renders_with_software_in_both_themes_and_background_modes() {
                 } else {
                     egui::Theme::Light
                 });
+                let scale = if width == 1400 { 1.25 } else { 1.0 };
+                ctx.set_pixels_per_point(scale);
+                let pixel_width = (width as f32 * scale).round() as usize;
+                let pixel_height = (570.0 * scale).round() as usize;
                 let mut app = crate::app::tests::helpers::app();
                 app.tab = 1;
                 app.batch_target = 1;
@@ -28,23 +32,51 @@ fn batch_workspace_renders_with_software_in_both_themes_and_background_modes() {
                     app.background_accent_enabled = true;
                 }
                 let mut renderer = EguiSoftwareRender::new(ColorFieldOrder::Rgba);
-                let mut pixels = vec![[0_u8; 4]; width * 570];
-                for phase in ["empty", "ready", "running", "stopping", "completed"] {
+                let mut pixels = vec![[0_u8; 4]; pixel_width * pixel_height];
+                for phase in [
+                    "empty",
+                    "ready",
+                    "disclosure-hovered",
+                    "checkbox-hovered",
+                    "folder-hovered",
+                    "hovered",
+                    "running",
+                    "stopping",
+                    "completed",
+                    "scrolled",
+                ] {
                     if phase == "ready" {
-                        for name in ["chapter-01.docx", "chapter-02.docx", "appendix.docx"] {
+                        for name in [
+                            "latex/TikZ/data/chapter-01.docx",
+                            "chapter-02-with-a-long-document-name-for-batch-conversion.docx",
+                            "appendix.docx",
+                            "archive/previous.docx",
+                        ] {
                             app.push_batch_item(batch::BatchItem::from_folder(
                                 PathBuf::from("Documents").join(name),
                                 PathBuf::from("Documents"),
                             ));
                         }
                         app.batch_entries[2].state.selected = false;
+                        app.batch_collapsed_dirs
+                            .insert("root:Documents/archive".into());
+                        app.push_batch_item(batch::BatchItem::file(PathBuf::from(
+                            "standalone.docx",
+                        )));
+                        app.batch_entries[4].state.selected = false;
+                        for index in 0..8 {
+                            app.push_batch_item(batch::BatchItem::file(PathBuf::from(format!(
+                                "additional-{index}.docx",
+                            ))));
+                            app.batch_entries.last_mut().unwrap().state.selected = false;
+                        }
                     }
                     app.batch_run.running = matches!(phase, "running" | "stopping");
                     app.batch_run
                         .stop
                         .store(phase == "stopping", std::sync::atomic::Ordering::Relaxed);
                     if phase == "running" {
-                        app.batch_run.total = 2;
+                        app.batch_run.total = 3;
                         for entry in app
                             .batch_entries
                             .iter_mut()
@@ -68,19 +100,51 @@ fn batch_workspace_renders_with_software_in_both_themes_and_background_modes() {
                         app.batch_entries[1].outcome =
                             batch::BatchOutcome::Failed("Document cannot be read".into());
                     }
-                    for _ in 0..3 {
+                    let mut hover_position = Pos2::new(500.0, 290.0);
+                    for frame in 0..3 {
+                        let events = match phase {
+                            "hovered" | "disclosure-hovered" | "checkbox-hovered"
+                            | "folder-hovered" => {
+                                vec![egui::Event::PointerMoved(hover_position)]
+                            }
+                            "scrolled" => vec![
+                                egui::Event::PointerMoved(Pos2::new(500.0, 300.0)),
+                                egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    phase: egui::TouchPhase::Move,
+                                    source: egui::MouseWheelSource::Unknown,
+                                    delta: Vec2::new(0.0, if frame == 0 { -110.0 } else { 0.0 }),
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ],
+                            _ => vec![egui::Event::PointerGone],
+                        };
                         let mut output = ctx.run_ui(
                             egui::RawInput {
                                 screen_rect: Some(Rect::from_min_size(
                                     Pos2::ZERO,
                                     Vec2::new(width as f32, 570.0),
                                 )),
+                                events,
                                 ..Default::default()
                             },
                             |ui| app.draw_ui(ui),
                         );
+                        if phase == "hovered" {
+                            hover_position =
+                                find_text_center(&output, |text| text == "chapter-01.docx");
+                        }
+                        let hover_icon = match phase {
+                            "disclosure-hovered" => Some("chevron-down"),
+                            "checkbox-hovered" => Some("square-minus"),
+                            "folder-hovered" => Some("folder-open"),
+                            _ => None,
+                        };
+                        if let Some(icon) = hover_icon {
+                            hover_position = find_icon_center(&output, &app, icon);
+                        }
                         let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
-                        let mut buffer = BufferMutRef::new(&mut pixels, width, 570);
+                        let mut buffer = BufferMutRef::new(&mut pixels, pixel_width, pixel_height);
                         renderer.render(
                             &mut buffer,
                             &primitives,
@@ -96,8 +160,8 @@ fn batch_workspace_renders_with_software_in_both_themes_and_background_modes() {
                                 .path()
                                 .join(format!("batch-{dark}-{background}-{width}-{phase}.png")),
                             bytemuck::cast_slice(&pixels),
-                            width as u32,
-                            570,
+                            pixel_width as u32,
+                            pixel_height as u32,
                             image::ColorType::Rgba8,
                         )
                         .unwrap();

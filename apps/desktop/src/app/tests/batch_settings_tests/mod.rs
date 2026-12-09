@@ -13,3 +13,28 @@ mod redesign_capture_cases;
 mod redesign_layout_cases;
 mod redesign_state_cases;
 mod redesign_status_cases;
+mod tree_hover_cases;
+mod tree_selection_cases;
+mod tree_visual_cases;
+
+#[track_caller]
+fn batch_checkbox_rect(output: &egui::FullOutput, label: &str) -> Rect {
+    let name = format!("Select {label}");
+    let bounds = output
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find_map(|(_, node)| {
+            (node.role() == egui::Role::CheckBox && node.label() == Some(name.as_str()))
+                .then(|| node.bounds())
+                .flatten()
+        })
+        .unwrap_or_else(|| panic!("missing checkbox {name}"));
+    Rect::from_min_max(
+        Pos2::new(bounds.x0 as f32, bounds.y0 as f32),
+        Pos2::new(bounds.x1 as f32, bounds.y1 as f32),
+    )
+}

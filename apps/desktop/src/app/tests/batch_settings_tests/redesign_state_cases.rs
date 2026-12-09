@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 #[test]
 fn batch_tree_preserves_selection_and_completed_run_on_imports() {
     let ctx = egui::Context::default();
+    ctx.enable_accesskit();
     let directory = tempfile::tempdir().unwrap();
     let folder = directory.path().join("documents");
     std::fs::create_dir(&folder).unwrap();
@@ -35,22 +36,8 @@ fn batch_tree_preserves_selection_and_completed_run_on_imports() {
     app.batch_collapsed_dirs
         .insert(format!("root:{}", folder.display()));
     let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    let group = find_text_center(&output, |text| text == "documents");
-    let checkbox = output
-        .shapes
-        .iter()
-        .find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect)
-                if (12.0..=20.0).contains(&rect.rect.width())
-                    && (rect.rect.center().y - group.y).abs() < 3.0
-                    && rect.rect.right() < group.x =>
-            {
-                Some(rect.rect.center())
-            }
-            _ => None,
-        })
-        .unwrap();
-    run_ui_pass_frame(&ctx, &mut app, click_events(checkbox));
+    let checkbox = batch_checkbox_rect(&output, "documents");
+    run_ui_pass_frame(&ctx, &mut app, click_events(checkbox.center()));
     assert_eq!(app.selected_batch_count(), 2);
     app.select_batch(false);
     assert_eq!(app.selected_batch_count(), 0);

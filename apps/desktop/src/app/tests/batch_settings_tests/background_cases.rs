@@ -865,21 +865,27 @@ fn batch_status_combobox_and_checkboxes_use_active_accent() {
                 _ => false,
             }));
 
-            // Indeterminate folder group checkbox uses accent fill, border, and horizontal dash.
+            // Partial batch selections use the square-minus SVG with the active accent.
             let group_y = find_text_center(&zero_out, |text| text == "course").y;
-            let group_x = find_text_center(&zero_out, |text| text == "course").x;
-            let (indet_box, indet_fill, indet_stroke) =
-                checkbox_box_near_y(&zero_out, group_y, group_x);
-            assert_eq!(indet_fill, expected.selected_bg);
-            assert_eq!(indet_stroke.color, expected.selected_border);
-            assert!(zero_out.shapes.iter().any(|clipped| match &clipped.shape {
-                egui::Shape::LineSegment { points, stroke } => {
-                    stroke.color == expected.selected_fg
-                        && indet_box.contains(points[0])
-                        && indet_box.contains(points[1])
-                }
-                _ => false,
-            }));
+            let partial_texture = app.ui_icons.texture_id("square-minus").unwrap();
+            let partial_icon = zero_out
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect)
+                        if rect
+                            .brush
+                            .as_ref()
+                            .is_some_and(|brush| brush.fill_texture_id == partial_texture)
+                            && (rect.rect.center().y - group_y).abs() <= 4.0 =>
+                    {
+                        assert_eq!(rect.fill, expected.selected_fg);
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .expect("partial-selection square-minus SVG");
+            assert_eq!(partial_icon.size(), Vec2::splat(16.0));
 
             // 2. Status summary remains visible as the run advances without a progress bar.
             app.batch_run.total = 2;

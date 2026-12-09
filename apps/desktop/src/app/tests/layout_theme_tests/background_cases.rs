@@ -346,7 +346,7 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
             app.draft_dirty = false;
             let _ = run_frame(&mut app, vec![]);
 
-            // 3. Hovered non-selected control stays borderless with control_hover_bg while Batch tree lines stay neutral border_hover.
+            // 3. Hovered non-selected control stays borderless with control_hover_bg while Batch tree guides stay faint and neutral.
             let batch_pos = find_icon_center(&editor_out, &app, "file-type-docx");
             let hover_out = run_frame(&mut app, vec![egui::Event::PointerMoved(batch_pos)]);
             assert!(
@@ -372,16 +372,18 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
                 .iter()
                 .filter_map(|clipped| match &clipped.shape {
                     egui::Shape::LineSegment { stroke, .. }
-                        if (stroke.width - 1.25).abs() <= 0.05 =>
+                        if stroke.color == expected.border_hover.gamma_multiply(0.5) =>
                     {
-                        Some(stroke.color)
+                        Some(*stroke)
                     }
                     _ => None,
                 })
                 .collect();
             assert!(!tree_lines.is_empty());
-            assert!(tree_lines.iter().all(|col| *col == expected.border_hover));
-            assert!(batch_out.shapes.iter().any(|clipped| matches!(
+            assert!(tree_lines
+                .iter()
+                .all(|stroke| (stroke.width - 1.0).abs() <= 0.05));
+            assert!(!batch_out.shapes.iter().any(|clipped| matches!(
                 &clipped.shape,
                 egui::Shape::LineSegment { stroke, .. }
                     if (stroke.width - 1.0).abs() <= 0.05 && stroke.color == expected_row_divider

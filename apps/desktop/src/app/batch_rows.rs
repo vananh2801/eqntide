@@ -9,8 +9,10 @@ use crate::{
 use eframe::egui::{self, Rect, Stroke, Vec2};
 use std::path::Path;
 
+const TREE_LEFT_INSET: f32 = theme::SPACE_MD;
+
 impl App {
-    /// Paint divider lines and folder-tree guide connectors behind a batch queue row.
+    /// Paint subtle folder-tree guides without row dividers.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn paint_batch_row_chrome(
         ui: &egui::Ui,
@@ -19,31 +21,27 @@ impl App {
         depth: usize,
         indent_step: f32,
         guide: Option<&batch::TreeGuide>,
-        branch_end_offset: f32,
-        is_group: bool,
         has_expanded_children: bool,
     ) {
         let painter = ui.painter();
-        let tree_stroke = Stroke::new(1.25, tokens.border_hover);
-        let divider_stroke = Stroke::new(1.0, tokens.border.gamma_multiply(0.85));
-
-        let divider_left = if guide.is_some() {
-            let content_depth = if is_group { depth + 1 } else { depth };
-            rect.left() + content_depth as f32 * indent_step + theme::COMPACT_BUTTON_HEIGHT
-        } else {
-            rect.left()
-        };
-        painter.hline(divider_left..=rect.right(), rect.bottom(), divider_stroke);
+        let tree_stroke = Stroke::new(1.0, tokens.border_hover.gamma_multiply(0.5));
+        let disclosure_center = theme::COMPACT_BUTTON_HEIGHT * 0.5;
 
         if let Some(guide) = guide {
             for (ancestor_depth, &continues) in guide.ancestor_continues.iter().enumerate() {
                 if continues {
-                    let x = rect.left() + ancestor_depth as f32 * indent_step + 10.0;
+                    let x = rect.left()
+                        + TREE_LEFT_INSET
+                        + ancestor_depth as f32 * indent_step
+                        + disclosure_center;
                     painter.vline(x, rect.y_range(), tree_stroke);
                 }
             }
             if depth > 0 {
-                let parent_x = rect.left() + (depth - 1) as f32 * indent_step + 10.0;
+                let parent_x = rect.left()
+                    + TREE_LEFT_INSET
+                    + (depth - 1) as f32 * indent_step
+                    + disclosure_center;
                 let mid_y = rect.center().y;
                 let v_end = if guide.is_last_sibling {
                     mid_y
@@ -52,7 +50,9 @@ impl App {
                 };
                 painter.vline(parent_x, rect.top()..=v_end, tree_stroke);
                 painter.hline(
-                    parent_x..=(parent_x + branch_end_offset),
+                    parent_x
+                        ..=(rect.left() + TREE_LEFT_INSET + depth as f32 * indent_step
+                            - theme::SPACE_SM),
                     mid_y,
                     tree_stroke,
                 );
@@ -60,7 +60,8 @@ impl App {
         }
 
         if has_expanded_children {
-            let trunk_x = rect.left() + depth as f32 * indent_step + 10.0;
+            let trunk_x =
+                rect.left() + TREE_LEFT_INSET + depth as f32 * indent_step + disclosure_center;
             let trunk_start =
                 (rect.center().y + theme::COMPACT_BUTTON_HEIGHT * 0.5).min(rect.bottom());
             painter.vline(trunk_x, trunk_start..=rect.bottom(), tree_stroke);
@@ -90,20 +91,28 @@ impl App {
             .count();
         let mut all_checked = total_desc > 0 && selected_desc == total_desc;
         let partial = selected_desc > 0 && selected_desc < total_desc;
-        let folder_icon = self
-            .ui_icons
-            .image(ui.ctx(), "folder", UI_ICON_SIZE, tokens.text_muted);
+        let folder_icon = self.ui_icons.image(
+            ui.ctx(),
+            if collapsed { "folder" } else { "folder-open" },
+            UI_ICON_SIZE,
+            tokens.text_muted,
+        );
 
+        let hover_background = ui.painter().add(egui::Shape::Noop);
         let resp = ui.allocate_ui_with_layout(
             Vec2::new(ui.available_width(), row_height),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                let indent = depth as f32 * indent_step;
+                let item_spacing = ui.spacing().item_spacing.x;
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let indent = TREE_LEFT_INSET + depth as f32 * indent_step;
                 if indent > 0.0 {
                     ui.add_space(indent);
                 }
-                let toggle_label = if collapsed { "+" } else { "-" };
-                if ui::widgets::compact_button(ui, toggle_label).clicked() {
+                if self
+                    .draw_batch_disclosure(ui, tokens, key, label, collapsed)
+                    .clicked()
+                {
                     if collapsed {
                         self.batch_collapsed_dirs.remove(key);
                     } else {
@@ -111,7 +120,8 @@ impl App {
                     }
                 }
                 ui.add_enabled_ui(!self.batch_run.running, |ui| {
-                    if ui::widgets::accent_checkbox(ui, tokens, &mut all_checked, partial, "")
+                    if self
+                        .draw_batch_checkbox(ui, tokens, &mut all_checked, partial, label)
                         .changed()
                     {
                         let target = all_checked;
@@ -120,7 +130,14 @@ impl App {
                         }
                     }
                 });
-                ui.add(folder_icon);
+                let (icon_slot, icon_response) = ui.allocate_exact_size(
+                    Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
+                    egui::Sense::hover(),
+                );
+                paint_batch_control_feedback(ui, tokens, &icon_response);
+                folder_icon.paint_at(ui, icon_slot);
+                ui.add_space(theme::SPACE_SM);
+                ui.spacing_mut().item_spacing.x = item_spacing;
                 let group_output_dir = hover_path.and_then(|source_dir| {
                     descendant_indices.iter().find_map(|&idx| {
                         let out = self.batch_entries[idx].state.last_output.as_ref()?;
@@ -150,6 +167,7 @@ impl App {
                 });
             },
         );
+        paint_batch_row_hover(ui, tokens, hover_background, resp.response.rect);
         Self::paint_batch_row_chrome(
             ui,
             tokens,
@@ -157,8 +175,6 @@ impl App {
             depth,
             indent_step,
             guide,
-            11.0,
-            true,
             !collapsed && !descendant_indices.is_empty(),
         );
     }
@@ -181,29 +197,40 @@ impl App {
         let mut checked = self.batch_entries[idx].state.selected;
         let output_meta = self.batch_entries[idx].state.last_output.clone();
 
+        let hover_background = ui.painter().add(egui::Shape::Noop);
         let resp = ui.allocate_ui_with_layout(
             Vec2::new(ui.available_width(), row_height),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                let indent = depth as f32 * indent_step;
+                let item_spacing = ui.spacing().item_spacing.x;
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let indent = TREE_LEFT_INSET + depth as f32 * indent_step;
                 if indent > 0.0 {
                     ui.add_space(indent);
                 }
-                if depth > 0 {
-                    // Align file checkboxes and labels past the parent folder's collapse toggle.
-                    ui.add_space(theme::COMPACT_BUTTON_HEIGHT);
-                }
+                ui.allocate_exact_size(
+                    Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
+                    egui::Sense::hover(),
+                );
                 ui.add_enabled_ui(!self.batch_run.running, |ui| {
-                    if ui::widgets::accent_checkbox(ui, tokens, &mut checked, false, "").changed() {
+                    if self
+                        .draw_batch_checkbox(ui, tokens, &mut checked, false, display_str)
+                        .changed()
+                    {
                         self.batch_entries[idx].state.selected = checked;
                     }
                 });
-                if depth > 0 {
-                    let file_icon =
-                        self.ui_icons
-                            .image(ui.ctx(), "file", UI_ICON_SIZE, tokens.text_muted);
-                    ui.add(file_icon);
-                }
+                let file_icon =
+                    self.ui_icons
+                        .image(ui.ctx(), "file", UI_ICON_SIZE, tokens.text_muted);
+                let (icon_slot, icon_response) = ui.allocate_exact_size(
+                    Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
+                    egui::Sense::hover(),
+                );
+                paint_batch_control_feedback(ui, tokens, &icon_response);
+                file_icon.paint_at(ui, icon_slot);
+                ui.add_space(theme::SPACE_SM);
+                ui.spacing_mut().item_spacing.x = item_spacing;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(out) = output_meta.as_ref() {
                         if out.root_output_dir.is_none() {
@@ -245,6 +272,7 @@ impl App {
                 });
             },
         );
+        paint_batch_row_hover(ui, tokens, hover_background, resp.response.rect);
         Self::paint_batch_row_chrome(
             ui,
             tokens,
@@ -252,10 +280,109 @@ impl App {
             depth,
             indent_step,
             guide,
-            30.0,
-            false,
             false,
         );
+    }
+
+    fn draw_batch_checkbox(
+        &mut self,
+        ui: &mut egui::Ui,
+        tokens: ThemeTokens,
+        checked: &mut bool,
+        partial: bool,
+        label: &str,
+    ) -> egui::Response {
+        let enabled = ui.is_enabled();
+        ui::widgets::without_double_dimming(ui, enabled, |_| {});
+        let (rect, mut response) = ui.allocate_exact_size(
+            Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
+            egui::Sense::click(),
+        );
+        if response.clicked() {
+            *checked = !*checked;
+            response.mark_changed();
+        }
+        if response.clicked_by(egui::PointerButton::Primary) {
+            response.surrender_focus();
+        }
+        let accessible_name = format!("Select {label}");
+        response.widget_info(|| {
+            if partial {
+                egui::WidgetInfo::labeled(egui::Role::CheckBox, enabled, &accessible_name)
+            } else {
+                egui::WidgetInfo::selected(
+                    egui::Role::CheckBox,
+                    enabled,
+                    *checked,
+                    &accessible_name,
+                )
+            }
+        });
+        paint_batch_control_feedback(ui, tokens, &response);
+        let marked = *checked || partial;
+        let tint = if !enabled {
+            if marked {
+                tokens.disabled_accent()
+            } else {
+                tokens.text_disabled
+            }
+        } else if marked {
+            tokens.selected_fg
+        } else {
+            tokens.text_muted
+        };
+        let icon = if partial {
+            "square-minus"
+        } else if *checked {
+            "square-check"
+        } else {
+            "square"
+        };
+        self.ui_icons
+            .image(ui.ctx(), icon, UI_ICON_SIZE, tint)
+            .paint_at(ui, rect);
+        response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(accessible_name)
+    }
+
+    fn draw_batch_disclosure(
+        &mut self,
+        ui: &mut egui::Ui,
+        tokens: ThemeTokens,
+        key: &str,
+        label: &str,
+        collapsed: bool,
+    ) -> egui::Response {
+        let (rect, _) = ui.allocate_exact_size(
+            Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
+            egui::Sense::hover(),
+        );
+        let response = ui
+            .interact(
+                rect,
+                egui::Id::unique(("batch-disclosure", key)),
+                egui::Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.clicked_by(egui::PointerButton::Primary) {
+            response.surrender_focus();
+        }
+        let action = if collapsed { "Expand" } else { "Collapse" };
+        let accessible_name = format!("{action} {label}");
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &accessible_name)
+        });
+        paint_batch_control_feedback(ui, tokens, &response);
+        let icon = if collapsed {
+            "chevron-right"
+        } else {
+            "chevron-down"
+        };
+        self.ui_icons
+            .image(ui.ctx(), icon, UI_ICON_SIZE, tokens.text_muted)
+            .paint_at(ui, rect);
+        response.on_hover_text(accessible_name)
     }
 
     /// Draw the compact output action with its shared theme-aware folder icon.
@@ -286,5 +413,41 @@ impl App {
                 self.status = error;
             }
         }
+    }
+}
+
+fn paint_batch_row_hover(
+    ui: &egui::Ui,
+    tokens: ThemeTokens,
+    background: egui::layers::ShapeIdx,
+    rect: Rect,
+) {
+    if ui.rect_contains_pointer(rect.intersect(ui.clip_rect())) {
+        ui.painter().set(
+            background,
+            egui::Shape::rect_filled(
+                rect,
+                theme::CONTROL_CORNER_RADIUS,
+                tokens.control_hover_bg.gamma_multiply(0.35),
+            ),
+        );
+    }
+}
+
+fn paint_batch_control_feedback(ui: &egui::Ui, tokens: ThemeTokens, response: &egui::Response) {
+    if response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(
+            response.rect,
+            theme::CONTROL_CORNER_RADIUS,
+            tokens.control_hover_bg,
+        );
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect,
+            theme::CONTROL_CORNER_RADIUS,
+            Stroke::new(1.0, tokens.accent),
+            egui::StrokeKind::Inside,
+        );
     }
 }
