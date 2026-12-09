@@ -89,7 +89,7 @@ Coverage includes:
 #### Desktop palette assets
 
 After editing the palette catalog or its SVG builders, regenerate the SVGs and
-the sprite atlas together, then run the same asset check as CI.
+the embedded SVG source mappings together, then run the same asset check as CI.
 
 ```bash
 python3 scripts/assets/generate_palette_icons.py
@@ -101,7 +101,16 @@ convert labels, including Nunito Bold function names, to paths. It uses Pillow
 for centering. The generator selects an available SVG renderer and can use
 Inkscape for rasterization. The check uses only Python's standard library and
 verifies catalog mappings, SVG dimensions and stroke widths, and the checksums
-for the SVGs and atlas PNG.
+for the SVGs and deterministic source mappings. Desktop icons are rasterized at the current display scale; palette atlases retain at most two category or visible shortcut batches. Office Ribbon and native window icon exports remain PNG/ICO.
+
+For an opt-in release benchmark and full-size software screenshots, use a temporary
+output directory. Native capture uses the real wgpu or glow backend and records
+compositor-clamped sizes in `captures.json`; it requires a running desktop session.
+
+```bash
+EQNTIDE_ICON_BENCH_DIR=/tmp/eqntide-icon-benchmark cargo test -p eqntide-desktop --release --locked icon_rendering_benchmark -- --ignored --nocapture
+WINIT_X11_SCALE_FACTOR=1 EQNTIDE_ICON_CAPTURE_BACKEND=wgpu EQNTIDE_ICON_CAPTURE_DIR=/tmp/eqntide-icon-wgpu cargo test -p eqntide-desktop --locked native_icon_capture -- --ignored --nocapture --test-threads=1
+```
 
 ---
 

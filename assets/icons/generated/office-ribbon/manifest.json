@@ -1,0 +1,40 @@
+{
+  "ribbon": {
+    "edit": {
+      "color": "#1D78B8",
+      "mirror_path": "addins/wps-docs/assets/icons/edit-32.png",
+      "path": "assets/icons/generated/office-ribbon/edit-32.png",
+      "png_sha256": "ee5f119751c86b9a21b615d711f2d6848a5efe9cde6d2c1a73f0b685ce634807",
+      "size": 32,
+      "slides_mirror_path": "addins/wps-slides/assets/icons/edit-32.png",
+      "svg_sha256": "d5a5a8c6cd6dcdb7cd7c50bf5864ebc8c1a501435f28f3713695753f8765ffbc"
+    },
+    "file-type-docx": {
+      "color": "#1D78B8",
+      "mirror_path": "addins/wps-docs/assets/icons/file-type-docx-32.png",
+      "path": "assets/icons/generated/office-ribbon/file-type-docx-32.png",
+      "png_sha256": "4644175cc53846232ba1d7f8fd874923ebf6b89842a7b89c5fd37a757be0b2f3",
+      "size": 32,
+      "slides_mirror_path": "addins/wps-slides/assets/icons/file-type-docx-32.png",
+      "svg_sha256": "e71ac1af697713f3a3c228d9a2a61d80652b33ea0baf8d031871d00c23b2dedf"
+    },
+    "pencil-plus": {
+      "color": "#1D78B8",
+      "mirror_path": "addins/wps-docs/assets/icons/pencil-plus-32.png",
+      "path": "assets/icons/generated/office-ribbon/pencil-plus-32.png",
+      "png_sha256": "8337658e26fff1469caf4c1837840fd0b7d08404bdc22035dfffd7f8ce1420ae",
+      "size": 32,
+      "slides_mirror_path": "addins/wps-slides/assets/icons/pencil-plus-32.png",
+      "svg_sha256": "bb6138b4bc8ad507d8ebf3b89c85b7d5917196b59be295c9e3db1660d4b98ac3"
+    },
+    "tex": {
+      "color": "#1D78B8",
+      "mirror_path": "addins/wps-docs/assets/icons/tex-32.png",
+      "path": "assets/icons/generated/office-ribbon/tex-32.png",
+      "png_sha256": "409756004b36280fb8f1f321d1965221823865cd4a32a9b52b7d330419935f24",
+      "size": 32,
+      "slides_mirror_path": "addins/wps-slides/assets/icons/tex-32.png",
+      "svg_sha256": "e1395a66f92f9cc498bbe826cec56abb9f5a2625a5e8cf43a73cb9914acc248f"
+    }
+  }
+}

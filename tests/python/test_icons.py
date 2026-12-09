@@ -1,12 +1,15 @@
-"""Validate committed pre-rasterized Tabler icon PNGs, brand icons, palette SVGs, and atlas sync."""
+"""Validate native/Ribbon PNGs, desktop SVG sources, and catalog source mappings."""
 
 import json
+import contextlib
+import io
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 import zipfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/assets"))
@@ -21,7 +24,7 @@ class RenderedIconsTests(unittest.TestCase):
     def test_brand_pngs_and_ico_are_valid(self):
         self.assertEqual(export_brand_icons.check_all(), 0)
 
-    def test_all_desktop_and_ribbon_pngs_exist_and_match_manifest(self):
+    def test_desktop_svgs_and_ribbon_pngs_match_manifest(self):
         self.assertEqual(render_icons.check_all(), 0)
 
     def test_expected_icon_counts_and_dimensions(self):
@@ -30,13 +33,8 @@ class RenderedIconsTests(unittest.TestCase):
         expected_svgs = set(render_icons.DESKTOP_ICONS) | set(render_icons.RIBBON_ICONS)
         actual_svgs = {p.stem for p in render_icons.SVG_DIR.glob("*.svg")}
         self.assertEqual(actual_svgs, expected_svgs)
-        expected_desktop = set(render_icons.DESKTOP_ICONS)
-        actual_desktop = {
-            path.stem for path in render_icons.DESKTOP_OUT_DIR.glob("*.png")
-        }
-        self.assertEqual(actual_desktop, expected_desktop)
         manifest = json.loads(render_icons.MANIFEST_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(set(manifest["desktop"]), expected_desktop)
+        self.assertEqual(set(manifest), {"ribbon"})
         self.assertEqual(set(manifest["ribbon"]), set(render_icons.RIBBON_ICONS))
         for group, name, path, size, _color in render_icons.expected_specs():
             with self.subTest(group=group, name=name):
@@ -44,7 +42,7 @@ class RenderedIconsTests(unittest.TestCase):
                 w, h, color_type = render_icons.png_dimensions_rgba(path)
                 self.assertEqual((w, h, color_type), (size, size, 6))
 
-    def test_palette_svgs_and_atlas_match_catalog(self):
+    def test_palette_svgs_and_source_mapping_match_catalog(self):
         self.assertEqual(generate_palette_icons.check_all(), 0)
         entries = generate_palette_icons.parse_catalog()
         self.assertEqual(len(entries), 524)
@@ -52,23 +50,56 @@ class RenderedIconsTests(unittest.TestCase):
         self.assertEqual(len(svg_files), len(entries))
         self.assertEqual(len({p.name.lower() for p in svg_files}), len(entries))
 
-        meta = json.loads(generate_palette_icons.ATLAS_JSON_PATH.read_text(encoding="utf-8"))
+        meta = json.loads(generate_palette_icons.SOURCE_MANIFEST_PATH.read_text(encoding="utf-8"))
         self.assertEqual(meta["icon_width"], 40)
         self.assertEqual(meta["icon_height"], 26)
-        self.assertEqual(meta["scale"], 2)
         self.assertEqual(len(meta["entries"]), len(entries))
-
-        w, h, color_type = generate_palette_icons.png_dimensions_rgba(
-            generate_palette_icons.ATLAS_PNG_PATH
-        )
-        self.assertEqual((w, h, color_type), (meta["atlas_width"], meta["atlas_height"], 6))
         for item in meta["entries"]:
-            self.assertEqual(item["w"], 80)
-            self.assertEqual(item["h"], 52)
-            self.assertGreaterEqual(item["x"], 0)
-            self.assertGreaterEqual(item["y"], 0)
-            self.assertLessEqual(item["x"] + item["w"], w)
-            self.assertLessEqual(item["y"] + item["h"], h)
+            self.assertTrue((generate_palette_icons.SVG_OUT_DIR / item["svg"]).is_file())
+            self.assertTrue(item["svg_sha256"])
+
+    def test_stale_source_mapping_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            manifest_path = Path(temporary) / "manifest.json"
+            metadata = json.loads(generate_palette_icons.SOURCE_MANIFEST_PATH.read_text())
+            metadata["entries"][0]["source"] = "stale-source"
+            manifest_path.write_text(json.dumps(metadata))
+            with patch.object(generate_palette_icons, "SOURCE_MANIFEST_PATH", manifest_path):
+                self.assertEqual(generate_palette_icons.check_all(), 1)
+
+    def test_missing_palette_svg_reports_error_without_traceback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            entry = generate_palette_icons.parse_catalog()[0]
+            errors = io.StringIO()
+            with patch.object(generate_palette_icons, "SVG_OUT_DIR", Path(temporary)), \
+                 patch.object(generate_palette_icons, "parse_catalog", return_value=[entry]), \
+                 contextlib.redirect_stderr(errors):
+                self.assertEqual(generate_palette_icons.check_all(), 1)
+            self.assertIn("Missing palette SVG:", errors.getvalue())
+
+    def test_desktop_svg_checker_rejects_malformed_xml(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / "bad.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg">')
+            errors = io.StringIO()
+            with patch.object(render_icons, "SVG_DIR", directory), \
+                 patch.object(render_icons, "DESKTOP_ICONS", ["bad"]), \
+                 patch.object(render_icons, "expected_specs", return_value=[]), \
+                 contextlib.redirect_stderr(errors):
+                self.assertEqual(render_icons.check_all(), 1)
+            self.assertIn("Missing or invalid desktop SVG:", errors.getvalue())
+
+    def test_source_generation_removes_obsolete_rust_chunks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            obsolete = directory / "part_99.rs"
+            obsolete.write_text("obsolete generated code")
+            entry = generate_palette_icons.parse_catalog()[0]
+            with patch.object(generate_palette_icons, "RUST_SOURCE_DIR", directory), \
+                 patch.object(generate_palette_icons, "SOURCE_MANIFEST_PATH", directory / "manifest.json"):
+                generate_palette_icons.write_source_mapping([entry])
+            self.assertFalse(obsolete.exists())
+            self.assertTrue((directory / "part_0.rs").is_file())
 
     def test_word_dotm_embeds_distinct_ribbon_icons(self):
         expected = {

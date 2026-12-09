@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pre-rasterize selected Tabler SVG icons into committed PNG assets.
+"""Export Office Ribbon PNGs and verify desktop Tabler SVG sources.
 
 Usage:
   python3 scripts/assets/render_icons.py          # Regenerate PNGs + manifest.json
@@ -20,19 +20,15 @@ import struct
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 SVG_DIR = ROOT / "assets/icons/sources/tabler"
-DESKTOP_OUT_DIR = ROOT / "assets/icons/generated/desktop"
 RIBBON_OUT_DIR = ROOT / "assets/icons/generated/office-ribbon"
 WPS_RIBBON_OUT_DIR = ROOT / "addins/wps-docs/assets/icons"
 WPS_SLIDES_RIBBON_OUT_DIR = ROOT / "addins/wps-slides/assets/icons"
-MANIFEST_PATH = DESKTOP_OUT_DIR / "manifest.json"
+MANIFEST_PATH = RIBBON_OUT_DIR / "manifest.json"
 
-DESKTOP_SIZE = 48
-DESKTOP_COLOR = "#FFFFFF"
-SIDEBAR_CATEGORY_STROKE_WIDTH = "2.45"
-SIDEBAR_CATEGORY_VIEWBOX = "0.5 0.5 23 23"
 RIBBON_SIZE = 32
 RIBBON_COLOR = "#1D78B8"
 
@@ -128,14 +124,8 @@ def detect_renderer() -> str:
     )
 
 
-def prepare_svg_text(svg_path: Path, color: str, bold_category: bool) -> str:
-    svg_text = svg_path.read_text(encoding="utf-8").replace("currentColor", color)
-    if bold_category:
-        if 'stroke-width="2"' not in svg_text or 'viewBox="0 0 24 24"' not in svg_text:
-            raise ValueError(f"{svg_path} missing expected Tabler stroke-width/viewBox attributes")
-        svg_text = svg_text.replace('stroke-width="2"', f'stroke-width="{SIDEBAR_CATEGORY_STROKE_WIDTH}"', 1)
-        svg_text = svg_text.replace('viewBox="0 0 24 24"', f'viewBox="{SIDEBAR_CATEGORY_VIEWBOX}"', 1)
-    return svg_text
+def prepare_svg_text(svg_path: Path, color: str) -> str:
+    return svg_path.read_text(encoding="utf-8").replace("currentColor", color)
 
 
 def render_svg_to_png(
@@ -145,9 +135,8 @@ def render_svg_to_png(
     size: int,
     color: str,
     tmp_dir: Path,
-    bold_category: bool = False,
 ) -> None:
-    svg_text = prepare_svg_text(svg_path, color, bold_category)
+    svg_text = prepare_svg_text(svg_path, color)
     colored_svg = tmp_dir / f"{svg_path.stem}-{size}.svg"
     colored_svg.write_text(svg_text, encoding="utf-8")
     png_path.parent.mkdir(parents=True, exist_ok=True)
@@ -198,8 +187,6 @@ def render_svg_to_png(
 
 def expected_specs() -> list[tuple[str, str, Path, int, str]]:
     specs: list[tuple[str, str, Path, int, str]] = []
-    for name in DESKTOP_ICONS:
-        specs.append(("desktop", name, DESKTOP_OUT_DIR / f"{name}.png", DESKTOP_SIZE, DESKTOP_COLOR))
     for name in RIBBON_ICONS:
         specs.append(("ribbon", name, RIBBON_OUT_DIR / f"{name}-32.png", RIBBON_SIZE, RIBBON_COLOR))
     return specs
@@ -207,18 +194,16 @@ def expected_specs() -> list[tuple[str, str, Path, int, str]]:
 
 def generate_all() -> None:
     renderer = detect_renderer()
-    manifest: dict[str, dict[str, dict[str, object]]] = {"desktop": {}, "ribbon": {}}
+    manifest: dict[str, dict[str, dict[str, object]]] = {"ribbon": {}}
     WPS_RIBBON_OUT_DIR.mkdir(parents=True, exist_ok=True)
     WPS_SLIDES_RIBBON_OUT_DIR.mkdir(parents=True, exist_ok=True)
-    sidebar_category_set = set(SIDEBAR_CATEGORY_ICONS)
     with tempfile.TemporaryDirectory(prefix="eqntide-icons-") as tmp:
         tmp_dir = Path(tmp)
         for group, name, out_path, size, color in expected_specs():
             svg_path = SVG_DIR / f"{name}.svg"
             if not svg_path.is_file():
                 raise FileNotFoundError(f"Missing source SVG: {svg_path}")
-            bold_category = group == "desktop" and name in sidebar_category_set
-            render_svg_to_png(renderer, svg_path, out_path, size, color, tmp_dir, bold_category=bold_category)
+            render_svg_to_png(renderer, svg_path, out_path, size, color, tmp_dir)
             entry: dict[str, object] = {
                 "path": out_path.relative_to(ROOT).as_posix(),
                 "size": size,
@@ -236,8 +221,15 @@ def generate_all() -> None:
                     entry["slides_mirror_path"] = slides_path.relative_to(ROOT).as_posix()
             manifest[group][name] = entry
     MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
-    MANIFEST_PATH.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"Rendered {len(DESKTOP_ICONS)} desktop icons and {len(RIBBON_ICONS)} ribbon icons using {renderer}.")
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=MANIFEST_PATH.parent, delete=False) as temporary:
+        temporary_path = Path(temporary.name)
+        try:
+            temporary.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+            temporary.close()
+            temporary_path.replace(MANIFEST_PATH)
+        finally:
+            temporary_path.unlink(missing_ok=True)
+    print(f"Verified desktop SVG sources and rendered {len(RIBBON_ICONS)} ribbon icons using {renderer}.")
 
 
 def check_all() -> int:
@@ -246,6 +238,14 @@ def check_all() -> int:
         print(f"ERROR: Missing manifest {MANIFEST_PATH}", file=sys.stderr)
         return 1
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    for name in DESKTOP_ICONS:
+        source = SVG_DIR / f"{name}.svg"
+        try:
+            root = ET.parse(source).getroot()
+            if root.tag != "{http://www.w3.org/2000/svg}svg":
+                errors.append(f"Invalid desktop SVG root: {source}")
+        except (OSError, ET.ParseError) as error:
+            errors.append(f"Missing or invalid desktop SVG: {source} ({error})")
 
     for group, name, out_path, size, color in expected_specs():
         svg_path = SVG_DIR / f"{name}.svg"
@@ -304,7 +304,7 @@ def check_all() -> int:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
-    print(f"Verified {len(DESKTOP_ICONS)} desktop icons and {len(RIBBON_ICONS)} ribbon icons.")
+    print(f"Verified {len(DESKTOP_ICONS)} desktop SVGs and {len(RIBBON_ICONS)} ribbon icons.")
     return 0
 
 

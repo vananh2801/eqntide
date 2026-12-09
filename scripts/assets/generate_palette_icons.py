@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generate Tabler-style 40x26 SVGs and a packed 2x RGBA sprite atlas for the palette.
+"""Generate Tabler-style 40x26 SVGs and deterministic desktop source mappings.
 
 Usage:
-  python3 scripts/assets/generate_palette_icons.py          # Generate SVGs + atlas.png + atlas.json
-  python3 scripts/assets/generate_palette_icons.py --check  # Verify catalog sync, SVGs, atlas PNG, and hashes
+  python3 scripts/assets/generate_palette_icons.py          # Generate SVGs + source mappings
+  python3 scripts/assets/generate_palette_icons.py --check  # Verify catalog sync, SVGs, source mappings, and hashes
 """
 
 from __future__ import annotations
@@ -32,9 +32,8 @@ ROOT = SCRIPT_DIR.parent.parent
 CATALOG_PATH = ROOT / "crates/eqntide/src/catalog/lookup.rs"
 FONT_DIR = ROOT / "assets/fonts"
 SVG_OUT_DIR = ROOT / "assets/icons/sources/palette"
-ATLAS_OUT_DIR = ROOT / "assets/icons/generated/palette-atlas"
-ATLAS_PNG_PATH = ATLAS_OUT_DIR / "atlas.png"
-ATLAS_JSON_PATH = ATLAS_OUT_DIR / "atlas.json"
+SOURCE_MANIFEST_PATH = SVG_OUT_DIR / "manifest.json"
+RUST_SOURCE_DIR = ROOT / "apps/desktop/src/palette/svg_sources"
 
 ICON_W = 40
 ICON_H = 26
@@ -610,47 +609,65 @@ def generate_all() -> None:
         sheet_h_px,
     )
 
-    atlas_entries: list[dict[str, object]] = []
-    for idx, (entry, full_els) in enumerate(zip(entries, centered_elements)):
-        svg_text = builders.wrap_svg(full_els)
+    for entry, full_els in zip(entries, centered_elements):
         svg_path = SVG_OUT_DIR / f"{svg_stems[entry.id]}.svg"
-        svg_path.write_text(svg_text, encoding="utf-8")
+        atomic_write(svg_path, builders.wrap_svg(full_els))
+    write_source_mapping(entries)
+    print(f"Generated {len(entries)} palette SVGs and embedded source mappings using {renderer}.")
 
-        col = idx % GRID_COLS
-        row = idx // GRID_COLS
-        cell_x_dip = col * slot_w + PAD
-        cell_y_dip = row * slot_h + PAD
-        atlas_entries.append(
-            {
-                "id": entry.id,
-                "source": entry.source,
-                "x": cell_x_dip * SCALE,
-                "y": cell_y_dip * SCALE,
-                "w": ICON_W * SCALE,
-                "h": ICON_H * SCALE,
-                "svg_sha256": sha256_svg(svg_path),
-            }
-        )
 
-    with tempfile.TemporaryDirectory(prefix="eqntide-palette-atlas-") as tmp:
-        sheet_svg = Path(tmp) / "sheet.svg"
-        sheet_svg.write_text(
-            build_sheet_svg(entries, centered_elements, sheet_w_dip, sheet_h_dip),
-            encoding="utf-8",
-        )
-        render_sheet_png(renderer, sheet_svg, ATLAS_PNG_PATH, sheet_w_px, sheet_h_px)
+def atomic_write(path: Path, content: str) -> None:
+    """Replace generated text using a temporary file in the destination directory."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temporary:
+        temporary_path = Path(temporary.name)
+        try:
+            temporary.write(content)
+            temporary.close()
+            temporary_path.replace(path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
 
-    atlas_meta = {
-        "atlas_width": sheet_w_px,
-        "atlas_height": sheet_h_px,
-        "icon_width": ICON_W,
-        "icon_height": ICON_H,
-        "scale": SCALE,
-        "atlas_sha256": sha256_file(ATLAS_PNG_PATH),
-        "entries": atlas_entries,
-    }
-    ATLAS_JSON_PATH.write_text(json.dumps(atlas_meta, indent=2) + "\n", encoding="utf-8")
-    print(f"Generated {len(entries)} palette SVGs and {sheet_w_px}x{sheet_h_px} atlas using {renderer}.")
+
+def source_mapping(entries: list[CatalogEntry]) -> tuple[dict[str, object], dict[str, str]]:
+    stems = svg_stems_for_entries(entries)
+    manifest = {"icon_width": ICON_W, "icon_height": ICON_H, "entries": [
+        {"id": entry.id, "source": entry.source, "svg": f"{stems[entry.id]}.svg",
+         "svg_sha256": sha256_svg(SVG_OUT_DIR / f"{stems[entry.id]}.svg")}
+        for entry in entries
+    ]}
+    files = {}
+    chunks = [entries[offset:offset + 70] for offset in range(0, len(entries), 70)]
+    modules = [f"mod part_{index};" for index in range(len(chunks))]
+    body = "\n".join(modules)
+    body += "\n\n/// Finds the bundled SVG for a canonical catalog source.\n"
+    body += "pub(crate) fn source_svg(source: &str) -> Option<&'static [u8]> {\n"
+    body += "    [\n" + "".join(f"        part_{index}::SOURCES,\n" for index in range(len(chunks))) + "    ]\n"
+    body += "    .into_iter()\n    .flatten()\n    .find_map(|(candidate, bytes)| (*candidate == source).then_some(*bytes))\n}\n"
+    files["mod.rs"] = "//! Generated palette SVG source lookup; regenerate with scripts/assets/generate_palette_icons.py.\n\n" + body
+    for index, chunk in enumerate(chunks):
+        body = "//! Generated bundled palette artwork; do not edit manually.\n\n"
+        body += "/// Canonical sources paired with their SVG bytes.\n"
+        body += "pub(super) const SOURCES: &[(&str, &[u8])] = &[\n"
+        for entry in chunk:
+            source_literal = json.dumps(entry.source, ensure_ascii=False)
+            asset_path = f"../../../../../assets/icons/sources/palette/{stems[entry.id]}.svg"
+            include_line = f'        include_bytes!("{asset_path}"),'
+            if len(include_line) > 100:
+                include_line = f'        include_bytes!(\n            "{asset_path}"\n        ),'
+            body += f'    (\n        {source_literal},\n{include_line}\n    ),\n'
+        files[f"part_{index}.rs"] = body + "];\n"
+    return manifest, files
+
+
+def write_source_mapping(entries: list[CatalogEntry]) -> None:
+    manifest, files = source_mapping(entries)
+    atomic_write(SOURCE_MANIFEST_PATH, json.dumps(manifest, indent=2) + "\n")
+    for name, content in files.items():
+        atomic_write(RUST_SOURCE_DIR / name, content)
+    for old_module in RUST_SOURCE_DIR.glob("part_*.rs"):
+        if old_module.name not in files:
+            old_module.unlink()
 
 
 def check_svg_artwork(svg_path: Path) -> list[str]:
@@ -687,21 +704,23 @@ def check_all() -> int:
     errors: list[str] = []
     entries = parse_catalog()
     svg_stems = svg_stems_for_entries(entries)
-    if not ATLAS_PNG_PATH.is_file():
-        errors.append(f"Missing atlas PNG: {ATLAS_PNG_PATH}")
-    if not ATLAS_JSON_PATH.is_file():
-        errors.append(f"Missing atlas JSON: {ATLAS_JSON_PATH}")
-    if errors:
-        for err in errors:
-            print(f"ERROR: {err}", file=sys.stderr)
+    if not SOURCE_MANIFEST_PATH.is_file():
+        print(f"ERROR: Missing SVG manifest {SOURCE_MANIFEST_PATH}", file=sys.stderr)
         return 1
-
-    meta = json.loads(ATLAS_JSON_PATH.read_text(encoding="utf-8"))
-    w, h, color_type = png_dimensions_rgba(ATLAS_PNG_PATH)
-    if (w, h, color_type) != (meta["atlas_width"], meta["atlas_height"], 6):
-        errors.append(f"Atlas PNG dimension/type mismatch: got {(w, h, color_type)}")
-    if meta.get("atlas_sha256") != sha256_file(ATLAS_PNG_PATH):
-        errors.append("Atlas PNG checksum mismatch; re-run scripts/assets/generate_palette_icons.py")
+    missing_svgs = [SVG_OUT_DIR / f"{stem}.svg" for stem in svg_stems.values()
+                    if not (SVG_OUT_DIR / f"{stem}.svg").is_file()]
+    if missing_svgs:
+        for path in missing_svgs:
+            print(f"ERROR: Missing palette SVG: {path}", file=sys.stderr)
+        return 1
+    meta = json.loads(SOURCE_MANIFEST_PATH.read_text(encoding="utf-8"))
+    expected_manifest, rust_files = source_mapping(entries)
+    if meta != expected_manifest:
+        errors.append("SVG manifest is stale; regenerate palette sources")
+    for name, content in rust_files.items():
+        path = RUST_SOURCE_DIR / name
+        if not path.is_file() or path.read_text(encoding="utf-8") != content:
+            errors.append(f"{path}: stale embedded SVG mapping")
 
     expected_by_id = {e.id: e for e in entries}
     expected_stems = set(svg_stems.values())
@@ -711,35 +730,35 @@ def check_all() -> int:
         extra = sorted(actual_svgs - expected_stems)
         errors.append(f"Palette SVG set mismatch (missing={missing[:5]}, extra={extra[:5]})")
 
-    atlas_entries = meta.get("entries", [])
-    atlas_by_id = {item["id"]: item for item in atlas_entries}
-    if len(atlas_entries) != len(atlas_by_id) or atlas_by_id.keys() != expected_by_id.keys():
-        errors.append("Atlas entry IDs do not match crates/eqntide/src/catalog/lookup.rs")
+    mapped_entries = meta.get("entries", [])
+    mapped_by_id = {item["id"]: item for item in mapped_entries}
+    if len(mapped_entries) != len(mapped_by_id) or mapped_by_id.keys() != expected_by_id.keys():
+        errors.append("SVG mapping entry IDs do not match crates/eqntide/src/catalog/lookup.rs")
 
     for eid, entry in expected_by_id.items():
         svg_path = SVG_OUT_DIR / f"{svg_stems[eid]}.svg"
         if not svg_path.is_file():
             continue
         errors.extend(check_svg_artwork(svg_path))
-        item = atlas_by_id.get(eid)
+        item = mapped_by_id.get(eid)
         if not item:
             continue
         if item.get("source") != entry.source:
-            errors.append(f"{eid}: source mismatch in atlas.json ({item.get('source')!r} != {entry.source!r})")
+            errors.append(f"{eid}: source mismatch in SVG manifest ({item.get('source')!r} != {entry.source!r})")
         if item.get("svg_sha256") != sha256_svg(svg_path):
-            errors.append(f"{eid}: SVG changed since last atlas build; re-run scripts/assets/generate_palette_icons.py")
+            errors.append(f"{eid}: SVG changed since last source generation; re-run scripts/assets/generate_palette_icons.py")
 
     if errors:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
-    print(f"Verified {len(entries)} palette SVGs and {w}x{h} sprite atlas.")
+    print(f"Verified {len(entries)} palette SVGs and embedded source mappings.")
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Verify generated SVGs and atlas match catalog")
+    parser.add_argument("--check", action="store_true", help="Verify generated SVGs and source mappings match catalog")
     args = parser.parse_args()
     if args.check:
         return check_all()

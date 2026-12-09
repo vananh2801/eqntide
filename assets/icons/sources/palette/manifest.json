@@ -1,4725 +1,3149 @@
 {
-  "atlas_width": 2016,
-  "atlas_height": 1232,
   "icon_width": 40,
   "icon_height": 26,
-  "scale": 2,
-  "atlas_sha256": "1468dda89112fcf0a4e27a28d3eccf95e54fe6e7d12d6885106032841a948be1",
   "entries": [
     {
       "id": "symbol-leq",
       "source": "\\leq",
-      "x": 2,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-leq.svg",
       "svg_sha256": "9a120e562aa950bc2486ad445681f64d036068846be4b88d647b77b74f4066c5"
     },
     {
       "id": "symbol-geq",
       "source": "\\geq",
-      "x": 86,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-geq.svg",
       "svg_sha256": "581d2f9411157edd00b65b8db889124b059f58ba9e8f4c041024223cbcb86b94"
     },
     {
       "id": "symbol-ll",
       "source": "\\ll",
-      "x": 170,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-ll.svg",
       "svg_sha256": "f497273696fd3c289466b9ffe88788fcad001042fecd538104756ededf98a9f6"
     },
     {
       "id": "symbol-gg",
       "source": "\\gg",
-      "x": 254,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-gg.svg",
       "svg_sha256": "7388190fae1768e51c77c56cda199adf57d7a09e3a6a8807b8d79af4e38dd9c8"
     },
     {
       "id": "symbol-prec",
       "source": "\\prec",
-      "x": 338,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-prec.svg",
       "svg_sha256": "d375a0e05d29a30b12aab7c33eb6f2b1e54f52fa55619aaa9fab56d213d5d3a7"
     },
     {
       "id": "symbol-succ",
       "source": "\\succ",
-      "x": 422,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-succ.svg",
       "svg_sha256": "2d9435ab6047e823fbb3ed7a0a47f7fad00008b817799cc5921c3fc36ece0e13"
     },
     {
       "id": "symbol-triangleleft",
       "source": "\\triangleleft",
-      "x": 506,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-triangleleft.svg",
       "svg_sha256": "117736bb224148ecf0e53b1d21cdb6e48cd975e95868f084070fb0bb67f311fd"
     },
     {
       "id": "symbol-triangleright",
       "source": "\\triangleright",
-      "x": 590,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-triangleright.svg",
       "svg_sha256": "3b4f452ea93f958dd9951d9aabd948b32fa5eb0c2907069706362452bea644bc"
     },
     {
       "id": "symbol-sim",
       "source": "\\sim",
-      "x": 674,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-sim.svg",
       "svg_sha256": "525f5105e79349338e3752f2dd186c1a70ff12aaf99a5410dc60f6abacb8592e"
     },
     {
       "id": "symbol-approx",
       "source": "\\approx",
-      "x": 758,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-approx.svg",
       "svg_sha256": "7b546e6533a0a6afc0cde7b4aa48643bc687a7c9a1fbf948275104b9a690f35e"
     },
     {
       "id": "symbol-simeq",
       "source": "\\simeq",
-      "x": 842,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-simeq.svg",
       "svg_sha256": "272c47f366dbdd15f6fb129c6063f1fff3492a54886dbce9dfdb74533b950132"
     },
     {
       "id": "symbol-cong",
       "source": "\\cong",
-      "x": 926,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-cong.svg",
       "svg_sha256": "2040c9cc913ec48067997f183734bb2caa658a92741f46a9817711f9a9a9d7b9"
     },
     {
       "id": "symbol-neq",
       "source": "\\neq",
-      "x": 1010,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-neq.svg",
       "svg_sha256": "3c2370fcfe22dd76374122c666ca070580b22d022b6e8b6e4a056c5329a9a7e4"
     },
     {
       "id": "symbol-equiv",
       "source": "\\equiv",
-      "x": 1094,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-equiv.svg",
       "svg_sha256": "2a24331a3f95bc870ed317289319e61fa2ec91b5cfb6bcd47ad4f12d7865166e"
     },
     {
       "id": "symbol-doteq",
       "source": "\\doteq",
-      "x": 1178,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-doteq.svg",
       "svg_sha256": "3081e656c0ac401b9ff458dcb6ba4c004901125f838946b92eace33277a2ab26"
     },
     {
       "id": "symbol-triangleq",
       "source": "\\triangleq",
-      "x": 1262,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-triangleq.svg",
       "svg_sha256": "6338ddc97ce683c1512b7195bb11dcafb8cd9090ec67f3ea2fc2efb768613635"
     },
     {
       "id": "symbol-estimates",
       "source": "\\estimates",
-      "x": 1346,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-estimates.svg",
       "svg_sha256": "323086310ed53be3a4007188f0538f4ce6b14795ed4565bf5afcaf1d0ff20eee"
     },
     {
       "id": "symbol-fallingdotseq",
       "source": "\\fallingdotseq",
-      "x": 1430,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-fallingdotseq.svg",
       "svg_sha256": "c531d78078b2d2a2bff6a810539fa38f0619e5378bd42979a48cd77b0da5c6b8"
     },
     {
       "id": "symbol-risingdotseq",
       "source": "\\risingdotseq",
-      "x": 1514,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-risingdotseq.svg",
       "svg_sha256": "ace21ac8e82d8d653c2966acde53f09ee0f67b0d132fb1a78b3c75c57a62346c"
     },
     {
       "id": "symbol-asymp",
       "source": "\\asymp",
-      "x": 1598,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-asymp.svg",
       "svg_sha256": "bc8e44fe47ecf82069bd25031fd39862d1bb2b8e8b2a649e52062174e2468e90"
     },
     {
       "id": "symbol-propto",
       "source": "\\propto",
-      "x": 1682,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-propto.svg",
       "svg_sha256": "fb4a1b031b48c185ff2ee05cb2d796fb85995e92eeebe788ff79463dec97bf15"
     },
     {
       "id": "symbol-nleq",
       "source": "\\nleq",
-      "x": 1766,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-nleq.svg",
       "svg_sha256": "a4c11b7689c418afff7a4e5aa0ecbd7effcb11f88b8148dcfbbf4ff4fd512c6c"
     },
     {
       "id": "symbol-ngeq",
       "source": "\\ngeq",
-      "x": 1850,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-ngeq.svg",
       "svg_sha256": "ce9fd1bdbe9e73989bcd336549542cf9cc5258251eb914f89e338e25672e92f9"
     },
     {
       "id": "symbol-preceq",
       "source": "\\preceq",
-      "x": 1934,
-      "y": 2,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-preceq.svg",
       "svg_sha256": "26985207e75e3b6958a377da7e526fda317adc1993b3eb7953e2620e4ccfa743"
     },
     {
       "id": "symbol-succeq",
       "source": "\\succeq",
-      "x": 2,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-succeq.svg",
       "svg_sha256": "606fe2d99bc180d5339a89783ca092d8260008ed0a7d0ee1baa934ab916cdb62"
     },
     {
       "id": "symbol-parallel",
       "source": "\\parallel",
-      "x": 86,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-parallel.svg",
       "svg_sha256": "643127735f4c878efa17f4586432a9803a321ab16888918a114d51d6292b64dd"
     },
     {
       "id": "symbol-perp",
       "source": "\\perp",
-      "x": 170,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-perp.svg",
       "svg_sha256": "6d75c66a63bc0a80f035e03a4912dd60d1acc9b5fbf616be8987b7ca50583ef9"
     },
     {
       "id": "symbol-pm",
       "source": "\\pm",
-      "x": 254,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-pm.svg",
       "svg_sha256": "aef57d6d8aafa5b0081dcc225b2fe964bb7931edc943869eeed74159aa841ab9"
     },
     {
       "id": "symbol-mp",
       "source": "\\mp",
-      "x": 338,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-mp.svg",
       "svg_sha256": "2ab10da02865e988949a49c9ad2cd1346448270a55e62e1962c9d33f11c286ab"
     },
     {
       "id": "symbol-times",
       "source": "\\times",
-      "x": 422,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-times.svg",
       "svg_sha256": "aca8a4dbb1dd8cf970896c55dd54d2ae6cbe165b5465726d0b27c0065d7b8ec9"
     },
     {
       "id": "symbol-ast",
       "source": "\\ast",
-      "x": 506,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-ast.svg",
       "svg_sha256": "ee91f9dc418e6e555af278d0e90c8f3c5ccf73c94fdd69984458cd11b19d6650"
     },
     {
       "id": "symbol-div",
       "source": "\\div",
-      "x": 590,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-div.svg",
       "svg_sha256": "e0dcd3b223757015ab0035f0c9664dfa510c89036630e9ce4eddfdc7e2a0ebfa"
     },
     {
       "id": "symbol-oplus",
       "source": "\\oplus",
-      "x": 674,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-oplus.svg",
       "svg_sha256": "08d9036be7973051eb5dc447ff1f8050e20bea31be12c7e7dd47a8d5d1a1573b"
     },
     {
       "id": "symbol-otimes",
       "source": "\\otimes",
-      "x": 758,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-otimes.svg",
       "svg_sha256": "31f2fd2899afb1dfd0feef7088195907cd504fcfcabad542b099dd42197fa36f"
     },
     {
       "id": "symbol-odot",
       "source": "\\odot",
-      "x": 842,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-odot.svg",
       "svg_sha256": "270b720e254c2d60b22e8a14573349ab70fb827b263c9ee3eb5c1e06398ae51d"
     },
     {
       "id": "symbol-cdot",
       "source": "\\cdot",
-      "x": 926,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-cdot.svg",
       "svg_sha256": "dd43994619d6dc2cffba1da4000cf4f06301788c04a0fa31d7b0d9866e5412c7"
     },
     {
       "id": "symbol-bullet",
       "source": "\\bullet",
-      "x": 1010,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-bullet.svg",
       "svg_sha256": "8f4504b16f361e33c7bc335092a8262ddcf82a8a7e6b23759586e5536b6826cd"
     },
     {
       "id": "symbol-circ",
       "source": "\\circ",
-      "x": 1094,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-circ.svg",
       "svg_sha256": "e881f80946ed7f16b51abd74fb130fb066eb5254a1ba7788a7d5222b259bb0cb"
     },
     {
       "id": "symbol-diamond",
       "source": "\\diamond",
-      "x": 1178,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-diamond.svg",
       "svg_sha256": "6c03e3a7728519a5fada122b9ce705522712158ffe1322c916dda6291bf2c0eb"
     },
     {
       "id": "symbol-dagger",
       "source": "\\dagger",
-      "x": 1262,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-dagger.svg",
       "svg_sha256": "15957180cdf4675621b171438032b04f8bce7b2ce1d83b600aa3a540dcadb0a4"
     },
     {
       "id": "symbol-ddagger",
       "source": "\\ddagger",
-      "x": 1346,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-ddagger.svg",
       "svg_sha256": "cfcaa3250844a975c0b3e219433ec9b72be0643592fd8eb34566a0aaf26044b5"
     },
     {
       "id": "symbol-amalg",
       "source": "\\amalg",
-      "x": 1430,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-amalg.svg",
       "svg_sha256": "737d834cdaf4404c6461ee9c4697d154226b439923007c4e4dbb1086614574bb"
     },
     {
       "id": "symbol-leftrightarrow",
       "source": "\\leftrightarrow",
-      "x": 1514,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-leftrightarrow.svg",
       "svg_sha256": "5e03f466807d938cf053bfbc9b61a28ea939c440a65837d78587bb16ad748aaf"
     },
     {
       "id": "symbol-rightarrow",
       "source": "\\rightarrow",
-      "x": 1598,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-rightarrow.svg",
       "svg_sha256": "1a68b11d0c1fe5cde28b5543056167f6971bd68bc60b04c1c6573277d032dad5"
     },
     {
       "id": "symbol-leftarrow",
       "source": "\\leftarrow",
-      "x": 1682,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-leftarrow.svg",
       "svg_sha256": "3014ec63583e125051640f550d39c8d40a0740e691b74fd368b81d6fa8d6b17e"
     },
     {
       "id": "symbol-updownarrow",
       "source": "\\updownarrow",
-      "x": 1766,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-updownarrow.svg",
       "svg_sha256": "afebf34e3cc1e1015bcda247f8a19e67feb5102871b1517b3c9de7022e413763"
     },
     {
       "id": "symbol-uparrow",
       "source": "\\uparrow",
-      "x": 1850,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-uparrow.svg",
       "svg_sha256": "335cc775e9f6684cb74be80d5480cb8b012e6528e0cb2c4d11ff5d49649a6d44"
     },
     {
       "id": "symbol-downarrow",
       "source": "\\downarrow",
-      "x": 1934,
-      "y": 58,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-downarrow.svg",
       "svg_sha256": "e9a8af4a95b3dd1988cb25b739284673b0765af4e0bccbb337f9e1fe6fd2879e"
     },
     {
       "id": "symbol-Leftrightarrow",
       "source": "\\Leftrightarrow",
-      "x": 2,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Leftrightarrow--cap.svg",
       "svg_sha256": "4e6a94b4cee035f7a3f23349b22bfceb448ff71bda69c9c0a018def4f246e167"
     },
     {
       "id": "symbol-Rightarrow",
       "source": "\\Rightarrow",
-      "x": 86,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Rightarrow--cap.svg",
       "svg_sha256": "a51968ac1e3f8b52214f17517ea70e72d30554a2ee79c62631a55dd68d65cf89"
     },
     {
       "id": "symbol-Leftarrow",
       "source": "\\Leftarrow",
-      "x": 170,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Leftarrow--cap.svg",
       "svg_sha256": "32e235258e5334872a2dc16bd121091d082e33df32760f7aa57c2085bbb4e6a8"
     },
     {
       "id": "symbol-Updownarrow",
       "source": "\\Updownarrow",
-      "x": 254,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Updownarrow--cap.svg",
       "svg_sha256": "88f36e6aad43b057b1b5f29b273828e341d87cb08538b519b88cbf0611d55e04"
     },
     {
       "id": "symbol-Uparrow",
       "source": "\\Uparrow",
-      "x": 338,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Uparrow--cap.svg",
       "svg_sha256": "83c4e19faee466c5c300ca278ceddfd7318db97df84dd900298c9329df38b475"
     },
     {
       "id": "symbol-Downarrow",
       "source": "\\Downarrow",
-      "x": 422,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Downarrow--cap.svg",
       "svg_sha256": "e23dcbe95cef6f294431cd40a7dfffc1db3afb21d9341c548bcfe2af93275564"
     },
     {
       "id": "symbol-nearrow",
       "source": "\\nearrow",
-      "x": 506,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-nearrow.svg",
       "svg_sha256": "5157033b7f899b1abe62ac49f4bde7a0093a6e0c0898f115362ac319dcc59c9d"
     },
     {
       "id": "symbol-searrow",
       "source": "\\searrow",
-      "x": 590,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-searrow.svg",
       "svg_sha256": "f6f8c09cfc715903ae79407e99335b3a4438f0bf6a3345e66f01ea320ad4ffbb"
     },
     {
       "id": "symbol-swarrow",
       "source": "\\swarrow",
-      "x": 674,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-swarrow.svg",
       "svg_sha256": "c7d8ff39dc8179bafdcac12a914c0294187be6cabcd5eb3a1ea8e7f3cf5e4dcd"
     },
     {
       "id": "symbol-nwarrow",
       "source": "\\nwarrow",
-      "x": 758,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-nwarrow.svg",
       "svg_sha256": "3112379e56cb92289b9d703f0023eaa975c821674e4f34f33ff3caa247c3039b"
     },
     {
       "id": "symbol-neswarrow",
       "source": "\\neswarrow",
-      "x": 842,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-neswarrow.svg",
       "svg_sha256": "5eca9f65c722b0688baa78e10a8dc47a37df723396927e250324692aa150e96b"
     },
     {
       "id": "symbol-nwsearrow",
       "source": "\\nwsearrow",
-      "x": 926,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-nwsearrow.svg",
       "svg_sha256": "dba54fa7787369d3d86d6b81f4801fecbc26120ce6db63300c3f1925726993d7"
     },
     {
       "id": "symbol-leftrightarrows",
       "source": "\\leftrightarrows",
-      "x": 1010,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-leftrightarrows.svg",
       "svg_sha256": "38c071fe2540f16ea1b8920fec2dd9905936a554d51f00d41584c97329187a30"
     },
     {
       "id": "symbol-rightleftarrows",
       "source": "\\rightleftarrows",
-      "x": 1094,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-rightleftarrows.svg",
       "svg_sha256": "11e6f0afade1125814f8be7aeb0b88c7455a5998f5fc971c758984def02b0782"
     },
     {
       "id": "symbol-rightleftharpoons",
       "source": "\\rightleftharpoons",
-      "x": 1178,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-rightleftharpoons.svg",
       "svg_sha256": "ee2cbc707a83b7914b6a9da922ecbf317bc1efd5e1fb19b6058b8137f8d95225"
     },
     {
       "id": "symbol-leftrightharpoons",
       "source": "\\leftrightharpoons",
-      "x": 1262,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-leftrightharpoons.svg",
       "svg_sha256": "efbcb528c8010de3f981b62ce1b1efd507f5fcff366e517cbde82b60cca0326c"
     },
     {
       "id": "symbol-rightharpoonup",
       "source": "\\rightharpoonup",
-      "x": 1346,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-rightharpoonup.svg",
       "svg_sha256": "933f0d180e934704f6e210e21dfd05d1e8f5a502385b9b6cc7be55d76493e0eb"
     },
     {
       "id": "symbol-rightharpoondown",
       "source": "\\rightharpoondown",
-      "x": 1430,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-rightharpoondown.svg",
       "svg_sha256": "438462df6bf4cda673620075d9faf0dd6bb2b3fee242f733fe6b3786745da574"
     },
     {
       "id": "symbol-leftharpoonup",
       "source": "\\leftharpoonup",
-      "x": 1514,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-leftharpoonup.svg",
       "svg_sha256": "819e5e56005e74605bc66503d9990e5e6674b40cdadc69a1137ae6f97e5f6301"
     },
     {
       "id": "symbol-leftharpoondown",
       "source": "\\leftharpoondown",
-      "x": 1598,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-leftharpoondown.svg",
       "svg_sha256": "afca3cb5268ea723a16a8be659a6d484454c6e6a21c454027d475f2b2b54a791"
     },
     {
       "id": "symbol-mapsto",
       "source": "\\mapsto",
-      "x": 1682,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-mapsto.svg",
       "svg_sha256": "e240a96097491beb7cd52716f38ea4723a2b16795389dbf691e1260bfbc44bae"
     },
     {
       "id": "symbol-hookleftarrow",
       "source": "\\hookleftarrow",
-      "x": 1766,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-hookleftarrow.svg",
       "svg_sha256": "a67da26a441c135a78c4d8ded38b1a14a29ebcb68405089e16ef2179da6a01e5"
     },
     {
       "id": "symbol-hookrightarrow",
       "source": "\\hookrightarrow",
-      "x": 1850,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-hookrightarrow.svg",
       "svg_sha256": "66fc0204b466697ad204878475414894cf7a9b27d1ba1e7e30c82cc6926fd440"
     },
     {
       "id": "symbol-longrightarrow",
       "source": "\\longrightarrow",
-      "x": 1934,
-      "y": 114,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-longrightarrow.svg",
       "svg_sha256": "d6e7b389fc504874856ac39d8fdcb2960083aa43126effed7b96b7847614f2f4"
     },
     {
       "id": "symbol-longleftarrow",
       "source": "\\longleftarrow",
-      "x": 2,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-longleftarrow.svg",
       "svg_sha256": "fb5896a9411c62f8021a978808515047ba680ccb1d3da2e4e9f8f93eb0c3cfb2"
     },
     {
       "id": "symbol-longleftrightarrow",
       "source": "\\longleftrightarrow",
-      "x": 86,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-longleftrightarrow.svg",
       "svg_sha256": "c98d3d07a67f67756e417d1db6def982c5228753615d545ee74894d05cfb60a4"
     },
     {
       "id": "symbol-Longrightarrow",
       "source": "\\Longrightarrow",
-      "x": 170,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Longrightarrow--cap.svg",
       "svg_sha256": "860ff2d64d96c4c802b474fcf52325d29bc81691cada3a58dfef2a5365f1210d"
     },
     {
       "id": "symbol-Longleftarrow",
       "source": "\\Longleftarrow",
-      "x": 254,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Longleftarrow--cap.svg",
       "svg_sha256": "49f75e6356b9fc7a56bc1af56555d9f55a9b6f5bba486d3dc33e2feaf309eb63"
     },
     {
       "id": "symbol-Longleftrightarrow",
       "source": "\\Longleftrightarrow",
-      "x": 338,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Longleftrightarrow--cap.svg",
       "svg_sha256": "9f361242c8ba798573b3de174156ad20f82949cef528d56f62bee974fa4f5f14"
     },
     {
       "id": "symbol-curvearrowleft",
       "source": "\\curvearrowleft",
-      "x": 422,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-curvearrowleft.svg",
       "svg_sha256": "b04edd9fef5553eb0cfdc2e9ce020392593c92f36610f793aef7ba01218536bf"
     },
     {
       "id": "symbol-curvearrowright",
       "source": "\\curvearrowright",
-      "x": 506,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-curvearrowright.svg",
       "svg_sha256": "39a2fed7bd1ba8a1e258613af1102028c81f05e9d4c13b73eb613f7697963f90"
     },
     {
       "id": "symbol-therefore",
       "source": "\\therefore",
-      "x": 590,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-therefore.svg",
       "svg_sha256": "46d01741ae4a7f2cf35a6c5740c4c5f123e53bd78555af386e354de0276a94a0"
     },
     {
       "id": "symbol-because",
       "source": "\\because",
-      "x": 674,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-because.svg",
       "svg_sha256": "35ac7020a36e177f3b03b448d60b4987f1d409181edb60a901444c4d79d666d5"
     },
     {
       "id": "symbol-exists",
       "source": "\\exists",
-      "x": 758,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-exists.svg",
       "svg_sha256": "96632f5b68cc39430e0e7802f2c19e89dd5a85afb2d00e1311256db8c17821cc"
     },
     {
       "id": "symbol-backepsilon",
       "source": "\\backepsilon",
-      "x": 842,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-backepsilon.svg",
       "svg_sha256": "cbaa6065f7751a3be0d2ea3d5346a52ed38c3dfc5e1c980f05285bf9566adef4"
     },
     {
       "id": "symbol-nexists",
       "source": "\\nexists",
-      "x": 926,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-nexists.svg",
       "svg_sha256": "4e5c1754cb54ff458a8d44ec867b730b1bd977bf702f6ec3a0077217b8641a9e"
     },
     {
       "id": "symbol-forall",
       "source": "\\forall",
-      "x": 1010,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-forall.svg",
       "svg_sha256": "53a252a9ed882d712d08b44dc63d54d035b4233373b1a94c37db790e192ae9d8"
     },
     {
       "id": "symbol-neg",
       "source": "\\neg",
-      "x": 1094,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-neg.svg",
       "svg_sha256": "e4bf1bd6aaf4d977ed7075f6d6b88f05daf2b55e5b0de2acad10f8b48079213c"
     },
     {
       "id": "symbol-land",
       "source": "\\land",
-      "x": 1178,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-land.svg",
       "svg_sha256": "f162d7eef6152abec3bca3aac7a97466f92798be3ad263e091d256f32d3ce3fd"
     },
     {
       "id": "symbol-lor",
       "source": "\\lor",
-      "x": 1262,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-lor.svg",
       "svg_sha256": "49ddff27343668e0b6e65858b625a009daa4ab757061df32d247248e8a6e3e7a"
     },
     {
       "id": "symbol-top",
       "source": "\\top",
-      "x": 1346,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-top.svg",
       "svg_sha256": "a115aa09a756ed1a50886f90befa61a94db0c55cffa05e404a0e52d1ca68a8be"
     },
     {
       "id": "symbol-bot",
       "source": "\\bot",
-      "x": 1430,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-bot.svg",
       "svg_sha256": "6d75c66a63bc0a80f035e03a4912dd60d1acc9b5fbf616be8987b7ca50583ef9"
     },
     {
       "id": "symbol-vdash",
       "source": "\\vdash",
-      "x": 1514,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-vdash.svg",
       "svg_sha256": "21cd8221727a74f408098c91d60eaee3ae3d640b38132f4864e50de72088b94f"
     },
     {
       "id": "symbol-dashv",
       "source": "\\dashv",
-      "x": 1598,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-dashv.svg",
       "svg_sha256": "fc7a3c5a3055f4652168d132e82a0929724d15220e564211f2d3d52e961c21ee"
     },
     {
       "id": "symbol-models",
       "source": "\\models",
-      "x": 1682,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-models.svg",
       "svg_sha256": "df28ab5a5a8cc98b58d360c3f3f81a731de7d8b57fa7b271872f7ecaf76ddbf6"
     },
     {
       "id": "symbol-in",
       "source": "\\in",
-      "x": 1766,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-in.svg",
       "svg_sha256": "6b1a98b3accb034239074041c8305fff8435fc24169eff0e4f5e65581b296111"
     },
     {
       "id": "symbol-notin",
       "source": "\\notin",
-      "x": 1850,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-notin.svg",
       "svg_sha256": "ce2300ab69ffc3f41d1b76440eb84ab9f3fcaae5f6e7d9f1e7f69f53105e7630"
     },
     {
       "id": "symbol-ni",
       "source": "\\ni",
-      "x": 1934,
-      "y": 170,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-ni.svg",
       "svg_sha256": "fab605e898986232bc5411657dc4499dbe2bb1daddde722d74e5d8b5b7bd2e0b"
     },
     {
       "id": "symbol-notni",
       "source": "\\notni",
-      "x": 2,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-notni.svg",
       "svg_sha256": "13a97b605889dd4db458549a01113933da1b1b7ea167e96836bd9d1a7a32db31"
     },
     {
       "id": "symbol-cup",
       "source": "\\cup",
-      "x": 86,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-cup.svg",
       "svg_sha256": "8a3ffe785b8bbff25c3688a543e7a862a8c2a6ed20acf7b4d4d4cde7d592b4a1"
     },
     {
       "id": "symbol-cap",
       "source": "\\cap",
-      "x": 170,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-cap.svg",
       "svg_sha256": "c1e8fab66184405e08ce7c5a8f362c020f554ff4b06539200e74492e44dd5cb8"
     },
     {
       "id": "symbol-subset",
       "source": "\\subset",
-      "x": 254,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-subset.svg",
       "svg_sha256": "c71c2270df2baeea6f6a42946dea49847c3a9f678692580ca7518ab20f0385de"
     },
     {
       "id": "symbol-supset",
       "source": "\\supset",
-      "x": 338,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-supset.svg",
       "svg_sha256": "7f8fc9f183a1807d9102dcf98cf023d3c6490fada28061d0b015d4eb2efe6e59"
     },
     {
       "id": "symbol-nsubset",
       "source": "\\nsubset",
-      "x": 422,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-nsubset.svg",
       "svg_sha256": "6c8844d8e3da05786f9d1d0cd8b5b74a7023c9bf5d266d24438f2097d889da62"
     },
     {
       "id": "symbol-subseteq",
       "source": "\\subseteq",
-      "x": 506,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-subseteq.svg",
       "svg_sha256": "47d36381deda182dc264660fe5c88cae7e602874c2c24b7eb3726f045d05d027"
     },
     {
       "id": "symbol-supseteq",
       "source": "\\supseteq",
-      "x": 590,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-supseteq.svg",
       "svg_sha256": "d87ab6616211913a197c2b32317915ae54469580751b7ea5b7bf8942e6d4766f"
     },
     {
       "id": "symbol-nsubseteq",
       "source": "\\nsubseteq",
-      "x": 674,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-nsubseteq.svg",
       "svg_sha256": "9e28569f1c0054a3cd4557e6b0ab7aba13bb6e9caa361d3b06290e4149bb81b6"
     },
     {
       "id": "symbol-nsupseteq",
       "source": "\\nsupseteq",
-      "x": 758,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-nsupseteq.svg",
       "svg_sha256": "71292506fc16dd001d06352f2c1e32bde5eb4abf75f37297daac5f8a1bae8ad7"
     },
     {
       "id": "symbol-emptyset",
       "source": "\\emptyset",
-      "x": 842,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-emptyset.svg",
       "svg_sha256": "955a92aa6681ed3da322228c4cba0e3e84883955e7e01f33a5b3b1067ede052a"
     },
     {
       "id": "symbol-setminus",
       "source": "\\setminus",
-      "x": 926,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-setminus.svg",
       "svg_sha256": "f9731e6a7d3b6a1b5cbfa9c939a315cc5afa77627505a92b3a7dffd94d5b07a4"
     },
     {
       "id": "symbol-subsetneq",
       "source": "\\subsetneq",
-      "x": 1010,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-subsetneq.svg",
       "svg_sha256": "d0a7de491a65082ff6d98a663bf32debd6a53a74ea3d1421ec8a28318654de7d"
     },
     {
       "id": "symbol-supsetneq",
       "source": "\\supsetneq",
-      "x": 1094,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-supsetneq.svg",
       "svg_sha256": "3dd252e2dce51b4c0ce05a54216c50a48580e75c2920c703e76b0f680add32e8"
     },
     {
       "id": "symbol-partial",
       "source": "\\partial",
-      "x": 1178,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-partial.svg",
       "svg_sha256": "5e8a40eaaec57cb493109c96c268bbcf722bb76d4129f54d599837a2b95fe082"
     },
     {
       "id": "symbol-ell",
       "source": "\\ell",
-      "x": 1262,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-ell.svg",
       "svg_sha256": "17921d386aa29913ab08d3ba5d405b2e6bf67b408e5dcebd621746d59023e838"
     },
     {
       "id": "symbol-wp",
       "source": "\\wp",
-      "x": 1346,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-wp.svg",
       "svg_sha256": "34322c5f935849b28444f2e5b348bfba719db3a7da3f533d8c3f132dbd7a67f6"
     },
     {
       "id": "symbol-Re",
       "source": "\\Re",
-      "x": 1430,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Re.svg",
       "svg_sha256": "bee8bffb495b98972653d6ef1be5ca59777b94eab5c13383b90d1a458107792c"
     },
     {
       "id": "symbol-Im",
       "source": "\\Im",
-      "x": 1514,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Im.svg",
       "svg_sha256": "c0544bd21829e1f7ae82e0d45d0cf05c50945f75886a398911bfefd530ba08d0"
     },
     {
       "id": "symbol-aleph",
       "source": "\\aleph",
-      "x": 1598,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-aleph.svg",
       "svg_sha256": "c28c587226aeb0c7b8acfe5e59d785abd81889de7301aa8fa1846f8a3693e986"
     },
     {
       "id": "symbol-infty",
       "source": "\\infty",
-      "x": 1682,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-infty.svg",
       "svg_sha256": "62037c285e1b5d6714041a61be49571ba57d671c910267a664775a73a3401938"
     },
     {
       "id": "symbol-hbar",
       "source": "\\hbar",
-      "x": 1766,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-hbar.svg",
       "svg_sha256": "843a24be75733db8aa708c988b3ff80977554d1f764c2d7abf038432727f68a7"
     },
     {
       "id": "symbol-lambdabar",
       "source": "\\lambdabar",
-      "x": 1850,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-lambdabar.svg",
       "svg_sha256": "c6dd3978c38930ec851ed781e044d6e1e217648049cf636c1fd1c9afc4194771"
     },
     {
       "id": "symbol-imath",
       "source": "\\imath",
-      "x": 1934,
-      "y": 226,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-imath.svg",
       "svg_sha256": "c6d74e17a37992f51083a2188825e7a47ed18e644aceb7e95c000ad0935956c3"
     },
     {
       "id": "symbol-jmath",
       "source": "\\jmath",
-      "x": 2,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-jmath.svg",
       "svg_sha256": "16418b9f41abec92cbee74990ae35e1d19cb9b2429509f2b43549f27856fd7a8"
     },
     {
       "id": "symbol-nabla",
       "source": "\\nabla",
-      "x": 86,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-nabla.svg",
       "svg_sha256": "98213a6ad87f50173e8901ba1e8ccd0ebf4e4b83ac7152d810235e6493d72777"
     },
     {
       "id": "symbol-triangle",
       "source": "\\triangle",
-      "x": 170,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-triangle.svg",
       "svg_sha256": "cab6e1750f57084a8604eef7d326ef58204e4ccae5afebf04046d4abfcb3d996"
     },
     {
       "id": "symbol-mho",
       "source": "\\mho",
-      "x": 254,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-mho.svg",
       "svg_sha256": "6bc329a4977241b7658f3243aa569f048c48568ef663d19ffdccb58b146fa38a"
     },
     {
       "id": "symbol-angle",
       "source": "\\angle",
-      "x": 338,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-angle.svg",
       "svg_sha256": "595cee6c227cfd7010fb8b80f4a90c2140ba5c76435ff8399f5e50822f4f44e8"
     },
     {
       "id": "symbol-measuredangle",
       "source": "\\measuredangle",
-      "x": 422,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-measuredangle.svg",
       "svg_sha256": "b416771b3bcdd2c8c021897864b0db0ccaf446ad2897a5cc1f1fb897f50ae8d0"
     },
     {
       "id": "symbol-sphericalangle",
       "source": "\\sphericalangle",
-      "x": 506,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-sphericalangle.svg",
       "svg_sha256": "ebb5fc239b4859ccebac4b31aff0b6ec0519dde44ac576e6d9b93664d3057aa0"
     },
     {
       "id": "symbol-square",
       "source": "\\square",
-      "x": 590,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-square.svg",
       "svg_sha256": "7486561bd6393a082328c5dd42f5d55ab84cc0883370d459547b0865de52b0d1"
     },
     {
       "id": "symbol-rectangle",
       "source": "\\rectangle",
-      "x": 674,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-rectangle.svg",
       "svg_sha256": "0b7701ed208225c981e6e2b4445ab52b1bd2b1d1a99c9d67cab207e3ab792be6"
     },
     {
       "id": "symbol-parallelogram",
       "source": "\\parallelogram",
-      "x": 758,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-parallelogram.svg",
       "svg_sha256": "c4945714012ba73feb8280295ddee4e260227dacd28f1116781dda865caa8124"
     },
     {
       "id": "symbol-bigcirc",
       "source": "\\bigcirc",
-      "x": 842,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-bigcirc.svg",
       "svg_sha256": "6fa34d233a0765e5a4176d8a0e6b20fb08ce45956c345aa4433a138ea8a17f74"
     },
     {
       "id": "symbol-lozenge",
       "source": "\\lozenge",
-      "x": 926,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-lozenge.svg",
       "svg_sha256": "158b0c88c408df03120259fa75700a0bab2763f888a74682af8aeaac54cd0326"
     },
     {
       "id": "symbol-degree",
       "source": "\\degree",
-      "x": 1010,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-degree.svg",
       "svg_sha256": "e881f80946ed7f16b51abd74fb130fb066eb5254a1ba7788a7d5222b259bb0cb"
     },
     {
       "id": "symbol-prime",
       "source": "\\prime",
-      "x": 1094,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-prime.svg",
       "svg_sha256": "4a2c89511032714d88c44c66b744c70f6c174f8ef5a72c0af1cda4a7398d068e"
     },
     {
       "id": "symbol-dprime",
       "source": "\\dprime",
-      "x": 1178,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-dprime.svg",
       "svg_sha256": "6aa9c42896bc27375af8709ee501113d559333f14ff8347c468e383cd1403dde"
     },
     {
       "id": "symbol-trprime",
       "source": "\\trprime",
-      "x": 1262,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-trprime.svg",
       "svg_sha256": "a8cf92d077e6dbdb932a12c0d2d341f08ae1ec9ac4a5ac965f1d05e66df01238"
     },
     {
       "id": "symbol-backprime",
       "source": "\\backprime",
-      "x": 1346,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-backprime.svg",
       "svg_sha256": "fe62611b67ad95df192ac2793ae4730861c4cbf3658530b5bcb7074961c56d74"
     },
     {
       "id": "symbol-alpha",
       "source": "\\alpha",
-      "x": 1430,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-alpha.svg",
       "svg_sha256": "9f4289583559bfde5f36eebd21a41418b974a8b318ce2b70ede277219f1851df"
     },
     {
       "id": "symbol-beta",
       "source": "\\beta",
-      "x": 1514,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-beta.svg",
       "svg_sha256": "280481e07d920c9dbac18df5c925359300a8dbfe19b59714c41261cec6b94b29"
     },
     {
       "id": "symbol-gamma",
       "source": "\\gamma",
-      "x": 1598,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-gamma.svg",
       "svg_sha256": "d4bec839e9ce471e5c552277de2ed05e64d5324bffa71a277c8304cfd2981a9c"
     },
     {
       "id": "symbol-delta",
       "source": "\\delta",
-      "x": 1682,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-delta.svg",
       "svg_sha256": "bb73235b7dfa00d57aca848b0b9b4e0fc05d2ecba08ab648aae5480160c646ca"
     },
     {
       "id": "symbol-epsilon",
       "source": "\\epsilon",
-      "x": 1766,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-epsilon.svg",
       "svg_sha256": "c8028f08c353fe56c4b201ccbedd7143154a7527ffb0d8308a7083cbf3b9fa00"
     },
     {
       "id": "symbol-phi",
       "source": "\\phi",
-      "x": 1850,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-phi.svg",
       "svg_sha256": "5f886ae1d8e51b4406448355d7dd858c0c9ad91926433396f825c1741315633d"
     },
     {
       "id": "symbol-varphi",
       "source": "\\varphi",
-      "x": 1934,
-      "y": 282,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-varphi.svg",
       "svg_sha256": "c18106cfac31b03f0ba4097026cc5c9f72ce37293d44508aceddc72606d73d92"
     },
     {
       "id": "symbol-vartheta",
       "source": "\\vartheta",
-      "x": 2,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-vartheta.svg",
       "svg_sha256": "4cb82376aab6269fddfaad379beb1eeb034409bdf38a9d5dd2427b787917546a"
     },
     {
       "id": "symbol-eta",
       "source": "\\eta",
-      "x": 86,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-eta.svg",
       "svg_sha256": "05d428a09389f99cdfecfc3a536c0fe46f944d488f5a5847f5c93d0d332dab37"
     },
     {
       "id": "symbol-iota",
       "source": "\\iota",
-      "x": 170,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-iota.svg",
       "svg_sha256": "bf4e084c22f696eef380029b4048f895f4d943d2fc39938feca8efa00df7aeb3"
     },
     {
       "id": "symbol-kappa",
       "source": "\\kappa",
-      "x": 254,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-kappa.svg",
       "svg_sha256": "83aa5aecfe5a7af8142ffd9fe6dc8fdc920f82b03beefe833f097b8ad62938eb"
     },
     {
       "id": "symbol-lambda",
       "source": "\\lambda",
-      "x": 338,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-lambda.svg",
       "svg_sha256": "1b3b85060009954f5bdab4046c7e3bc53dbf5e75fe4ca6a3b858dd8d5979e208"
     },
     {
       "id": "symbol-mu",
       "source": "\\mu",
-      "x": 422,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-mu.svg",
       "svg_sha256": "b3df999d67a5ba9f5218183953adc4163f5ae49eb25e2352af1de2823a70b1a5"
     },
     {
       "id": "symbol-nu",
       "source": "\\nu",
-      "x": 506,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-nu.svg",
       "svg_sha256": "c6690e0f89cf47dbfb06871775b0627a7edf4d19686c321ba23463e95f5f3e91"
     },
     {
       "id": "symbol-omicron",
       "source": "\\omicron",
-      "x": 590,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-omicron.svg",
       "svg_sha256": "7e1c88268e1ac1758b1d2d86710fe4e1f3429de6e5f43296f2f2378a34a627e9"
     },
     {
       "id": "symbol-pi",
       "source": "\\pi",
-      "x": 674,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-pi.svg",
       "svg_sha256": "cb47118dddabf9cba8b6aedd343036ebaf2a3ea9fb3d719cabf8fa41f3fe6b79"
     },
     {
       "id": "symbol-varpi",
       "source": "\\varpi",
-      "x": 758,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-varpi.svg",
       "svg_sha256": "d8073aad54c0f63dc624185a326850108c2aa849f4bd72b21278fb32b22f0adf"
     },
     {
       "id": "symbol-theta",
       "source": "\\theta",
-      "x": 842,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-theta.svg",
       "svg_sha256": "c408004522ff5ae215053cd72b2975471bbce7926534264f36b3e4a583dbaa86"
     },
     {
       "id": "symbol-rho",
       "source": "\\rho",
-      "x": 926,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-rho.svg",
       "svg_sha256": "7e0f07aa44daca464fa19859522d6a85a938618f9de307bc91f7c19abd5508a1"
     },
     {
       "id": "symbol-varrho",
       "source": "\\varrho",
-      "x": 1010,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-varrho.svg",
       "svg_sha256": "1d13fe4235feed662c5b22ed4927e4d9a6db6ded0a51f05947763dea5a04210a"
     },
     {
       "id": "symbol-sigma",
       "source": "\\sigma",
-      "x": 1094,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-sigma.svg",
       "svg_sha256": "465f8e7ab6f10f84af1a5a2537f27fb5f72ab440d1075fb28d786fed5eb542ee"
     },
     {
       "id": "symbol-varsigma",
       "source": "\\varsigma",
-      "x": 1178,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-varsigma.svg",
       "svg_sha256": "d75763822b6967ae2455dbde6ab05468b6b7a2e0d65b6179dee887ca38501136"
     },
     {
       "id": "symbol-tau",
       "source": "\\tau",
-      "x": 1262,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-tau.svg",
       "svg_sha256": "525c79cd2865b38ab4977d08bf86b1ebcd93162b734dad4bf2eae03e6e40f070"
     },
     {
       "id": "symbol-upsilon",
       "source": "\\upsilon",
-      "x": 1346,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-upsilon.svg",
       "svg_sha256": "9e0541a661fc23351affd5514ccd6be2b8bd3bb1bc91b44fba51a3976d00f68e"
     },
     {
       "id": "symbol-omega",
       "source": "\\omega",
-      "x": 1430,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-omega.svg",
       "svg_sha256": "0e58c8bca2416464e97d2333e1603932a9c1b08bf15b4ed38b2cb7e9db5a50d9"
     },
     {
       "id": "symbol-xi",
       "source": "\\xi",
-      "x": 1514,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-xi.svg",
       "svg_sha256": "0d68c51e7f267528ae641745aae316ac29fad5e5dbd4977b0de923eaae4bb322"
     },
     {
       "id": "symbol-psi",
       "source": "\\psi",
-      "x": 1598,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-psi.svg",
       "svg_sha256": "58f6b34d39083eb79c3845115cc2af9df7d2c60e1d6dd5cb18827d63f61da6ed"
     },
     {
       "id": "symbol-zeta",
       "source": "\\zeta",
-      "x": 1682,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-zeta.svg",
       "svg_sha256": "19fd82048cbb32bd536ae703ec11b2d7b2791831cdb8b80581a533793f0729fe"
     },
     {
       "id": "symbol-chi",
       "source": "\\chi",
-      "x": 1766,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-chi.svg",
       "svg_sha256": "7212cc64ba53ba8d784fc8d5c79e7509df02f16176fa7d3b0344cc1f40814942"
     },
     {
       "id": "symbol-varepsilon",
       "source": "\\varepsilon",
-      "x": 1850,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-varepsilon.svg",
       "svg_sha256": "1f0f92d16bac136be9e24aaaa4b7804ca2c9079b0931faf4aafd279812e96f27"
     },
     {
       "id": "symbol-varkappa",
       "source": "\\varkappa",
-      "x": 1934,
-      "y": 338,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-varkappa.svg",
       "svg_sha256": "d9de909ecc6bcc8803d155d7878385c06b0e407a541c51a8c30dc8678c032a52"
     },
     {
       "id": "symbol-Alpha",
       "source": "\\Alpha",
-      "x": 2,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Alpha--cap.svg",
       "svg_sha256": "93d9ece9e75f6098672a854ec30f1592b6f136b197c5b2a90df571abeddec091"
     },
     {
       "id": "symbol-Beta",
       "source": "\\Beta",
-      "x": 86,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Beta--cap.svg",
       "svg_sha256": "4a599c2e86614edfc8c5106bc6b7fa7369df1cc6f1c8e2f97b97ba9773616d43"
     },
     {
       "id": "symbol-Chi",
       "source": "\\Chi",
-      "x": 170,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Chi--cap.svg",
       "svg_sha256": "f2e0a654917e363b97e3167b37704901ab74cf58e141d1a93a9b74a59d91ce4f"
     },
     {
       "id": "symbol-Delta",
       "source": "\\Delta",
-      "x": 254,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Delta--cap.svg",
       "svg_sha256": "beffea87dc9ed55354a69d9035a6aed31ef91cce570d2c50788d86b75bf2ccf6"
     },
     {
       "id": "symbol-Epsilon",
       "source": "\\Epsilon",
-      "x": 338,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Epsilon--cap.svg",
       "svg_sha256": "c47ef1f1372193f8b5c3d25d5f6322a77d56a849c15fd312baef08405b0085c5"
     },
     {
       "id": "symbol-Phi",
       "source": "\\Phi",
-      "x": 422,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Phi--cap.svg",
       "svg_sha256": "8e4dbf57b71eb65beb88b1ea85a2269708b461ed0a77ea850c0f8ce8cefbb0c0"
     },
     {
       "id": "symbol-Gamma",
       "source": "\\Gamma",
-      "x": 506,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Gamma--cap.svg",
       "svg_sha256": "585e25570afaeca06b3afcd68a0ae5ef6c821e674b35ec55c048ff7195adf35e"
     },
     {
       "id": "symbol-Eta",
       "source": "\\Eta",
-      "x": 590,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Eta--cap.svg",
       "svg_sha256": "005db2b1813cb4b10f5d098fa9a67510c42cfe31e79984d8d8448df1b255dc51"
     },
     {
       "id": "symbol-Iota",
       "source": "\\Iota",
-      "x": 674,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Iota--cap.svg",
       "svg_sha256": "b4ba54aaeb6071fc5ffc93d1f8872b8e4558856c4a9576640829b22857c98263"
     },
     {
       "id": "symbol-Kappa",
       "source": "\\Kappa",
-      "x": 758,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Kappa--cap.svg",
       "svg_sha256": "034f8132d01a49a8b80e5d6070dbbe4e1ed561a99f387b4eece0b8bd77ef7e7e"
     },
     {
       "id": "symbol-Lambda",
       "source": "\\Lambda",
-      "x": 842,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Lambda--cap.svg",
       "svg_sha256": "9a00bfd9011cb6f680af167885c0f535f9ca5bed6c500385eef6c29bf8d8e610"
     },
     {
       "id": "symbol-Mu",
       "source": "\\Mu",
-      "x": 926,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Mu--cap.svg",
       "svg_sha256": "6a405c85a8ffd3312a80a6ba72a4c7331569e628b065a2786e4b48b8634b77fb"
     },
     {
       "id": "symbol-Nu",
       "source": "\\Nu",
-      "x": 1010,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Nu--cap.svg",
       "svg_sha256": "8f17f28993633e82362a35cf0feef581a9981e9cf1a5ff64147126459319b134"
     },
     {
       "id": "symbol-Omicron",
       "source": "\\Omicron",
-      "x": 1094,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Omicron--cap.svg",
       "svg_sha256": "2bbeafd02274944cc1a650fc311a7d894f92c9e43cc5762486245d0e0907f7ab"
     },
     {
       "id": "symbol-Pi",
       "source": "\\Pi",
-      "x": 1178,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Pi--cap.svg",
       "svg_sha256": "c9ecd1f162261e1a55f49d16f23da7189e99935bcbd1271ba0702c02809e0303"
     },
     {
       "id": "symbol-Theta",
       "source": "\\Theta",
-      "x": 1262,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Theta--cap.svg",
       "svg_sha256": "b8ad7628064bfbc33e30bfdc7ca320157ee60657dc912777f105f23399dba775"
     },
     {
       "id": "symbol-Rho",
       "source": "\\Rho",
-      "x": 1346,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Rho--cap.svg",
       "svg_sha256": "a26937b8ba4c598eded7460f8e60beeab388788f629a2976dfc9f6ddc330ac88"
     },
     {
       "id": "symbol-Sigma",
       "source": "\\Sigma",
-      "x": 1430,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Sigma--cap.svg",
       "svg_sha256": "546b8b2fd3736a029233279b69f1e9fb773bed73df5e5ed0d422b781794b8d60"
     },
     {
       "id": "symbol-Tau",
       "source": "\\Tau",
-      "x": 1514,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Tau--cap.svg",
       "svg_sha256": "4c7799da79dc26ea71ada27d425f3b9a47de2c507f5db63f3a71ccfef7c1e44b"
     },
     {
       "id": "symbol-Upsilon",
       "source": "\\Upsilon",
-      "x": 1598,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Upsilon--cap.svg",
       "svg_sha256": "a61ea1962f4465cbfd3006755cf5df4f2b920ba4142bc01ff0f730917c73403c"
     },
     {
       "id": "symbol-Omega",
       "source": "\\Omega",
-      "x": 1682,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Omega--cap.svg",
       "svg_sha256": "c02a3d198ca823ec063ac0c34f0a19e42093b2bb67856f30b159e5aa9634a8e6"
     },
     {
       "id": "symbol-Xi",
       "source": "\\Xi",
-      "x": 1766,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Xi--cap.svg",
       "svg_sha256": "57d24012f58f9b59d8fa6fa5689eed7ddcf3ac9ce16f62b7561783d3449c1d53"
     },
     {
       "id": "symbol-Psi",
       "source": "\\Psi",
-      "x": 1850,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Psi--cap.svg",
       "svg_sha256": "a5c4fb60c8bda2d2f84e736da21ee8588464fa727746a183395dd20a90c53787"
     },
     {
       "id": "symbol-Zeta",
       "source": "\\Zeta",
-      "x": 1934,
-      "y": 394,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-Zeta--cap.svg",
       "svg_sha256": "efd793167383ac4f7ab7cdd9c0fe23b9113c67cbd0a0de151cc15130810b0568"
     },
     {
       "id": "symbol-varTheta",
       "source": "\\varTheta",
-      "x": 2,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-varTheta--cap.svg",
       "svg_sha256": "5150e167b5aa1beb069b9afac502ac4543f142b2f758b9888371f214a56aa076"
     },
     {
       "id": "symbol-varUpsilon",
       "source": "\\varUpsilon",
-      "x": 86,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-varUpsilon.svg",
       "svg_sha256": "532e6fc7db91dde36f38f1a2c194188d47351fe380b51f04940e789046fb8f9d"
     },
     {
       "id": "symbol-sum",
       "source": "\\sum",
-      "x": 170,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-sum.svg",
       "svg_sha256": "264f3a30e5c675eac3f516bd146e0a4de92eee9e8f3d48cbd222dad5a528dbe6"
     },
     {
       "id": "symbol-int",
       "source": "\\int",
-      "x": 254,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-int.svg",
       "svg_sha256": "c2de805c8563a9d68306d0802410764bd268c2b92a76e0621a6111fabc1a9b4c"
     },
     {
       "id": "symbol-iint",
       "source": "\\iint",
-      "x": 338,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-iint.svg",
       "svg_sha256": "cbcadca0f4eb5900876f3bf903f8e774f764f70166cd81641736fdfc11f346c2"
     },
     {
       "id": "symbol-iiint",
       "source": "\\iiint",
-      "x": 422,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-iiint.svg",
       "svg_sha256": "00bfb06ae412ae525258867f43d4f3d8afec9809a906ba5ad43a207c6a980ab3"
     },
     {
       "id": "symbol-oint",
       "source": "\\oint",
-      "x": 506,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-oint.svg",
       "svg_sha256": "7e1e6fbf321a296d1a4cf7eb1b5f52ae39a46146717ac1af7312adad77f91afb"
     },
     {
       "id": "symbol-oiint",
       "source": "\\oiint",
-      "x": 590,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-oiint.svg",
       "svg_sha256": "cafd55e654e2d958686cf26242dd77d687712edd8abe46973fd86679da5dfe04"
     },
     {
       "id": "symbol-oiiint",
       "source": "\\oiiint",
-      "x": 674,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-oiiint.svg",
       "svg_sha256": "c7fb7aab664782178d954ff7e85b093ce49debc93ca2071e2d97a3ea1243be6a"
     },
     {
       "id": "symbol-varointclockwise",
       "source": "\\varointclockwise",
-      "x": 758,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-varointclockwise.svg",
       "svg_sha256": "84c72d61127d02fef9da9447b3ebc866dd84b77a210384d5b5c13f96426e7d13"
     },
     {
       "id": "symbol-ointctrclockwise",
       "source": "\\ointctrclockwise",
-      "x": 842,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-ointctrclockwise.svg",
       "svg_sha256": "d2b942630aff714ff15b2f9a34c1e3b7a728bcbeb6f1107e10bf1a5bbf1d0bae"
     },
     {
       "id": "symbol-prod",
       "source": "\\prod",
-      "x": 926,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-prod.svg",
       "svg_sha256": "8313c099c0178a02afc632af11cada3fd33afa711dd91d1e9d63f4cf94d339ec"
     },
     {
       "id": "symbol-coprod",
       "source": "\\coprod",
-      "x": 1010,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-coprod.svg",
       "svg_sha256": "39d801a6f7924eea06e07ced48416f1bde66ac46fe72162448204b99a1ea03d1"
     },
     {
       "id": "symbol-bigcap",
       "source": "\\bigcap",
-      "x": 1094,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-bigcap.svg",
       "svg_sha256": "c55c2f2a7f65587b12681c0b7ae129b9a5958b4c89ad514f7db581057d924362"
     },
     {
       "id": "symbol-bigcup",
       "source": "\\bigcup",
-      "x": 1178,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-bigcup.svg",
       "svg_sha256": "ba57cc1d1892a840ca82d1a03a906b6778abaa92f3530038d32d900186585d46"
     },
     {
       "id": "symbol-bigwedge",
       "source": "\\bigwedge",
-      "x": 1262,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-bigwedge.svg",
       "svg_sha256": "d6ec0ac890e1301cd9da206d391ad3939afa3ae2a0e2d42ed9398e1383282d00"
     },
     {
       "id": "symbol-bigvee",
       "source": "\\bigvee",
-      "x": 1346,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-bigvee.svg",
       "svg_sha256": "3201c1386433e550ad550c1dc4cf65f7fe7c89fcfb41197a3aa8a11ee0010eef"
     },
     {
       "id": "symbol-bigotimes",
       "source": "\\bigotimes",
-      "x": 1430,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-bigotimes.svg",
       "svg_sha256": "9c7cea6c4aaf68304b16daa6779f53783bc71d3608651fbee3b278442565f1ff"
     },
     {
       "id": "symbol-bigoplus",
       "source": "\\bigoplus",
-      "x": 1514,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-bigoplus.svg",
       "svg_sha256": "af90806e1d398bcae437a1d8f9764105e2b15e2e2719a57703958662ad218680"
     },
     {
       "id": "symbol-bigodot",
       "source": "\\bigodot",
-      "x": 1598,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-bigodot.svg",
       "svg_sha256": "a0ce2a3f7e7554ccd115709fb8ba2257b5d10fd77e1f86937a463a399f025a5e"
     },
     {
       "id": "symbol-ldots",
       "source": "\\ldots",
-      "x": 1682,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-ldots.svg",
       "svg_sha256": "c0a9aba8d43c39e32164a68fb9c61ab517ee2690ddd44fd3340954b96646f595"
     },
     {
       "id": "symbol-cdots",
       "source": "\\cdots",
-      "x": 1766,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-cdots.svg",
       "svg_sha256": "fe2937d4649a6aea3b50fa2b56e142d778aedce91376182f0be7e2f51fb9c5e3"
     },
     {
       "id": "symbol-vdots",
       "source": "\\vdots",
-      "x": 1850,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-vdots.svg",
       "svg_sha256": "4756f300a7d2f852087b7c7f13a41c7f756abda295a40b32d4b98329dcdabc44"
     },
     {
       "id": "symbol-ddots",
       "source": "\\ddots",
-      "x": 1934,
-      "y": 450,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-ddots.svg",
       "svg_sha256": "7cfb3869b3bdbc7be1cf50f08723cca5241968408ba49ad17be30c4acc5fb2df"
     },
     {
       "id": "symbol-iddots",
       "source": "\\iddots",
-      "x": 2,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "symbol-iddots.svg",
       "svg_sha256": "14a8537545b2ed8d802afd1e44566bd40f4daa4953ff6abaca5fc2a3cabc03aa"
     },
     {
       "id": "Symbols-number-set-R",
       "source": "\\mathbb{R}",
-      "x": 86,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-number-set-R.svg",
       "svg_sha256": "a898abd5e99b9d592686a80f4680aeaba28d23ee954cd9348f5bf93e0bbaa5d6"
     },
     {
       "id": "Symbols-number-set-Z",
       "source": "\\mathbb{Z}",
-      "x": 170,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-number-set-Z.svg",
       "svg_sha256": "804c89fc7fc9fae5dfa26ce497bf0ece67e950ad70f6fbb4c2de71e15ce21efa"
     },
     {
       "id": "Symbols-number-set-C",
       "source": "\\mathbb{C}",
-      "x": 254,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-number-set-C.svg",
       "svg_sha256": "39df2cf88831b8f2eafc6009cfd6793f16d8101481a5b31690b08424e33f0451"
     },
     {
       "id": "Symbols-number-set-Q",
       "source": "\\mathbb{Q}",
-      "x": 338,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-number-set-Q.svg",
       "svg_sha256": "f7165b327334165ab24e48362600aa8c7993290cc510802505827bb5806985bf"
     },
     {
       "id": "Symbols-number-set-N",
       "source": "\\mathbb{N}",
-      "x": 422,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-number-set-N.svg",
       "svg_sha256": "76d424ab99d4a38d2fb3bf4d8bc1f397cba39ec6d2b7544fe235b6ea2e96f01e"
     },
     {
       "id": "Symbols-script-A",
       "source": "\\mathcal{A}",
-      "x": 506,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-script-A.svg",
       "svg_sha256": "834275fe9ba1b116b3558b52338f9b5e098af8e0ef820ad11898781c36b990ac"
     },
     {
       "id": "Symbols-script-B",
       "source": "\\mathcal{B}",
-      "x": 590,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-script-B.svg",
       "svg_sha256": "9d30c039ffb9dbe878478abe93618c9b2167199a1be43c4e11928db5a7f52a86"
     },
     {
       "id": "Symbols-script-S",
       "source": "\\mathcal{S}",
-      "x": 674,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-script-S.svg",
       "svg_sha256": "c4ae72d0dbe69378159519059903ddbddfb170d560a1be53c8b12da2b8a8b32d"
     },
     {
       "id": "Symbols-script-R",
       "source": "\\mathcal{R}",
-      "x": 758,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-script-R.svg",
       "svg_sha256": "6f0f2948a2e25b63e6cf268a28822eb5441796badb7cde6046933347c775ff98"
     },
     {
       "id": "Symbols-script-N",
       "source": "\\mathcal{N}",
-      "x": 842,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-script-N.svg",
       "svg_sha256": "b73c9b61cb0283748d4fc6caff29e465e80eb29550471c4c148aa626c9e20907"
     },
     {
       "id": "Symbols-fraktur-A",
       "source": "\\mathfrak{A}",
-      "x": 926,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-fraktur-A.svg",
       "svg_sha256": "1392f74c30c4df6326ed90d2051400438c122786e2c1a87d16d6778a2bcaac78"
     },
     {
       "id": "Symbols-fraktur-B",
       "source": "\\mathfrak{B}",
-      "x": 1010,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-fraktur-B.svg",
       "svg_sha256": "ef328f1230d6d26ab93212febfacc4520c5c4782073a9beb091af7cee87e0acb"
     },
     {
       "id": "Symbols-fraktur-S",
       "source": "\\mathfrak{S}",
-      "x": 1094,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-fraktur-S.svg",
       "svg_sha256": "ba93f0e27327d6c7f34ffa3191bf09009e6c43c4aa4e23c16208b004c6a685e3"
     },
     {
       "id": "Symbols-fraktur-R",
       "source": "\\mathfrak{R}",
-      "x": 1178,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-fraktur-R.svg",
       "svg_sha256": "c795728986ccb87f453f46da1d30d54976e506ed7d7267129d62ef069243aa8f"
     },
     {
       "id": "Symbols-fraktur-N",
       "source": "\\mathfrak{N}",
-      "x": 1262,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Symbols-fraktur-N.svg",
       "svg_sha256": "2f8e01b88f35ff1b545bafd59e19108c5b1fa4ec1b0583ac7fdde0caa18ac0f9"
     },
     {
       "id": "Fences-paren-both",
       "source": "\\left( #? \\right)",
-      "x": 1346,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-paren-both.svg",
       "svg_sha256": "5a33bf72863f94b942e4060352e74f64a152a6b75914395975eed958a01b2641"
     },
     {
       "id": "Fences-paren-left",
       "source": "\\left( #? \\right.",
-      "x": 1430,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-paren-left.svg",
       "svg_sha256": "23e7e5e812fddf94fe48ea7a1c7c5aa04c31cc245990b4b03b4d131284ed1c7b"
     },
     {
       "id": "Fences-paren-right",
       "source": "\\left. #? \\right)",
-      "x": 1514,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-paren-right.svg",
       "svg_sha256": "e323bdcccd270646c46ae7e3a0c2e04df2febac2600c7e7f94060fceb3fd0569"
     },
     {
       "id": "Fences-bracket-both",
       "source": "\\left[ #? \\right]",
-      "x": 1598,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-bracket-both.svg",
       "svg_sha256": "a954f0f8509da32b3f1974ae52ff11599ae6558149a14658e737a7df08c24487"
     },
     {
       "id": "Fences-bracket-left",
       "source": "\\left[ #? \\right.",
-      "x": 1682,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-bracket-left.svg",
       "svg_sha256": "f632049dd8e12d96b443cb6a40ff0a0f87ecb9dbd2f74066388e3538bf020429"
     },
     {
       "id": "Fences-bracket-right",
       "source": "\\left. #? \\right]",
-      "x": 1766,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-bracket-right.svg",
       "svg_sha256": "3378128f6af8099f92dbc7fb46240961092d49faa19096223b2a374f691d6a7f"
     },
     {
       "id": "Fences-brace-both",
       "source": "\\left\\{ #? \\right\\}",
-      "x": 1850,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-brace-both.svg",
       "svg_sha256": "18a082a11d37844540f47d8f644a1cb1cd5937480aa4f82f4ed947c81ce449cb"
     },
     {
       "id": "Fences-brace-left",
       "source": "\\left\\{ #? \\right.",
-      "x": 1934,
-      "y": 506,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-brace-left.svg",
       "svg_sha256": "7685692004dca62f28ec57164c1cecc09862d277aed330ad98b8b21d5fd77092"
     },
     {
       "id": "Fences-brace-right",
       "source": "\\left. #? \\right\\}",
-      "x": 2,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-brace-right.svg",
       "svg_sha256": "4f95b00a743deb49df18d0515c0313b9aede87765cb3f57ec158112deb9ecdef"
     },
     {
       "id": "Fences-angle-both",
       "source": "\\left\\langle #? \\right\\rangle",
-      "x": 86,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-angle-both.svg",
       "svg_sha256": "388b75365fb76078def54109651ee12ca70fe91965a4b788f1c2b0effbd242f0"
     },
     {
       "id": "Fences-angle-left",
       "source": "\\left\\langle #? \\right.",
-      "x": 170,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-angle-left.svg",
       "svg_sha256": "1329051d844cb63e73f1c4f188c3f366f05aac8d2bf23d3013bb3a47329eefbc"
     },
     {
       "id": "Fences-angle-right",
       "source": "\\left. #? \\right\\rangle",
-      "x": 254,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-angle-right.svg",
       "svg_sha256": "29e9b1955312a250b70e7aafa3bd2908d1c6babe09b53ea3d4dcc771e7aa7dd3"
     },
     {
       "id": "Fences-bar-both",
       "source": "\\left| #? \\right|",
-      "x": 338,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-bar-both.svg",
       "svg_sha256": "a46aec497d132b0bca609d6b3f9a4c37cc98a3ebafae586e594432708af9bb6a"
     },
     {
       "id": "Fences-bar-left",
       "source": "\\left| #? \\right.",
-      "x": 422,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-bar-left.svg",
       "svg_sha256": "a543ebc93deaf768817d26059163d36dff459843a0955d8926aacad7b3788f57"
     },
     {
       "id": "Fences-bar-right",
       "source": "\\left. #? \\right|",
-      "x": 506,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-bar-right.svg",
       "svg_sha256": "e6bb4463b984d88e4dc272aaa2fbdefacbda66f2db1a520c24b57ce2ac301618"
     },
     {
       "id": "Fences-norm-both",
       "source": "\\left\\Vert #? \\right\\Vert",
-      "x": 590,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-norm-both.svg",
       "svg_sha256": "497c6300aaf2e122f747a4eaac985554369fb43ad7101d50ebed5c438e415153"
     },
     {
       "id": "Fences-norm-left",
       "source": "\\left\\Vert #? \\right.",
-      "x": 674,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-norm-left.svg",
       "svg_sha256": "ec136c225f280484da34962d8863768d4443bbc230c5206c907f076772529267"
     },
     {
       "id": "Fences-norm-right",
       "source": "\\left. #? \\right\\Vert",
-      "x": 758,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-norm-right.svg",
       "svg_sha256": "38cc9175e19a5f3c0ab169903e8d56a5422c5aac0d55d807919ec157e662aea4"
     },
     {
       "id": "Fences-floor-both",
       "source": "\\left\\lfloor #? \\right\\rfloor",
-      "x": 842,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-floor-both.svg",
       "svg_sha256": "8154e24ed5cc2ff1747b2df83c7cd960bf20b1ed260ac1a1c209b4a055a8896f"
     },
     {
       "id": "Fences-floor-left",
       "source": "\\left\\lfloor #? \\right.",
-      "x": 926,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-floor-left.svg",
       "svg_sha256": "61f3ee667fb472df7adbd84591a5dc6a2affa39921b23e87e566582073bf149d"
     },
     {
       "id": "Fences-floor-right",
       "source": "\\left. #? \\right\\rfloor",
-      "x": 1010,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-floor-right.svg",
       "svg_sha256": "8dccdadb51ebb599d1e641be45a8257bb9b42533e46ad1d7ed8d930c94649b94"
     },
     {
       "id": "Fences-ceiling-both",
       "source": "\\left\\lceil #? \\right\\rceil",
-      "x": 1094,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-ceiling-both.svg",
       "svg_sha256": "3dd35b02604d31234de5db0de36b533a3be22f155ea916ad48dbc7a083f35ebb"
     },
     {
       "id": "Fences-ceiling-left",
       "source": "\\left\\lceil #? \\right.",
-      "x": 1178,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-ceiling-left.svg",
       "svg_sha256": "6951be9271a9281aedff26447b7241802ec036ae0fafdea54eb6be20dabcfd46"
     },
     {
       "id": "Fences-ceiling-right",
       "source": "\\left. #? \\right\\rceil",
-      "x": 1262,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-ceiling-right.svg",
       "svg_sha256": "43ca00c1b098f77abbb06591afe21d6db567022747fa0ba1b9579b90f4680ab5"
     },
     {
       "id": "Fences-bracket-paren",
       "source": "\\left[ #? \\right)",
-      "x": 1346,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-bracket-paren.svg",
       "svg_sha256": "dcc0647cd804467cf9a59c7d0b876105215717292447c5082976031f6d403dc5"
     },
     {
       "id": "Fences-paren-bracket",
       "source": "\\left( #? \\right]",
-      "x": 1430,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-paren-bracket.svg",
       "svg_sha256": "9ef451fd6f8f19a3af1be57e7c089f40dad218a1a55633d8821ac5968c5a5639"
     },
     {
       "id": "Fences-ket",
       "source": "\\left| #? \\right\\rangle",
-      "x": 1514,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-ket.svg",
       "svg_sha256": "3d8e34098a4ed8f05c0e611d852b8af934343b0a418fa3811f52a60e6d3bb031"
     },
     {
       "id": "Fences-bra",
       "source": "\\left\\langle #? \\right|",
-      "x": 1598,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-bra.svg",
       "svg_sha256": "f2b46dce3fd1048da23f068f18a01c2561b901046d7ed681bdf74ce2de9bf5a5"
     },
     {
       "id": "Fences-bracket-left-left",
       "source": "\\left[ #? \\right[",
-      "x": 1682,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-bracket-left-left.svg",
       "svg_sha256": "6f7ea8da8c74516fc3a2c0e445fbbc2792df29338534dd39b512cac06535b180"
     },
     {
       "id": "Fences-bracket-right-right",
       "source": "\\left] #? \\right]",
-      "x": 1766,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-bracket-right-right.svg",
       "svg_sha256": "061f8844b060d718e5bf36129ee5d165bb3e1d3dfaacd25053205a3a92aaac0b"
     },
     {
       "id": "Fences-bracket-open-open",
       "source": "\\left] #? \\right[",
-      "x": 1850,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-bracket-open-open.svg",
       "svg_sha256": "0559aa6a82ec164ce9a46667f6bd4eaa8e814b865cfff6d9c74175423c665f50"
     },
     {
       "id": "Fences-double-bracket-both",
       "source": "\\left\\llbracket #? \\right\\rrbracket",
-      "x": 1934,
-      "y": 562,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-double-bracket-both.svg",
       "svg_sha256": "82c775125a8fc32e72862ee220be9365c21f4f14d2a9e2f0738d05685671818e"
     },
     {
       "id": "Fences-double-bracket-left",
       "source": "\\left\\llbracket #? \\right.",
-      "x": 2,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-double-bracket-left.svg",
       "svg_sha256": "174f4f0e5a04046c5a735a634198620368f2334347627000f7b093410e6ad588"
     },
     {
       "id": "Fences-double-bracket-right",
       "source": "\\left. #? \\right\\rrbracket",
-      "x": 86,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-double-bracket-right.svg",
       "svg_sha256": "0210407be357c35928bf16a5ec22380c7f3068e4c46c0f42e7984a2f7f88b823"
     },
     {
       "id": "Fences-cases-two",
       "source": "\\begin{cases} #? & #? \\\\ #? & #? \\end{cases}",
-      "x": 170,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-cases-two.svg",
       "svg_sha256": "d5bb81a9228631b637c67d3ab950f50976f99dc2e85e2b21670d1c4191aa9d4a"
     },
     {
       "id": "Fences-cases-three",
       "source": "\\begin{cases} #? & #? \\\\ #? & #? \\\\ #? & #? \\end{cases}",
-      "x": 254,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-cases-three.svg",
       "svg_sha256": "82e1fb313277603cfc1c36a10ab09baba13f8ef5f4f396b2c05c896679eff375"
     },
     {
       "id": "Fences-system-brace-two",
       "source": "\\left\\{ \\begin{array}{l} #? \\\\ #? \\end{array} \\right.",
-      "x": 338,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-system-brace-two.svg",
       "svg_sha256": "38be2334645cbdcd79be90b8c621d771a81f9820c7b380f9acfc553894bc055c"
     },
     {
       "id": "Fences-system-brace-three",
       "source": "\\left\\{ \\begin{array}{l} #? \\\\ #? \\\\ #? \\end{array} \\right.",
-      "x": 422,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-system-brace-three.svg",
       "svg_sha256": "a43fc5c86f22cdede400d4869bcede326ab73068bd059531946825125ea38bd3"
     },
     {
       "id": "Fences-system-bracket-two",
       "source": "\\left[ \\begin{array}{l} #? \\\\ #? \\end{array} \\right.",
-      "x": 506,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-system-bracket-two.svg",
       "svg_sha256": "8e55f01e810219d93839250fb149a44491a062831cb568ae9ba162533310fc4c"
     },
     {
       "id": "Fences-system-bracket-three",
       "source": "\\left[ \\begin{array}{l} #? \\\\ #? \\\\ #? \\end{array} \\right.",
-      "x": 590,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-system-bracket-three.svg",
       "svg_sha256": "cb90eb5b9f33c817ceddd8ff98bab59d2fdadb8af2f7ea3ed38fb653019d6674"
     },
     {
       "id": "Fences-evaluation",
       "source": "\\left. #? \\right|_{#?}^{#?}",
-      "x": 674,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-evaluation.svg",
       "svg_sha256": "c46654a460fc3d24544c73deab76882e55abf4779ee13a230a026fa07ea02c31"
     },
     {
       "id": "Fences-bra-ket",
       "source": "\\left\\langle #? \\middle| #? \\right\\rangle",
-      "x": 758,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fences-bra-ket.svg",
       "svg_sha256": "72f13e53f71d8c209dc00606c33cb8e4559448021f9ccf70c28c7b7d273968c9"
     },
     {
       "id": "Fractions-frac",
       "source": "\\frac{#?}{#?}",
-      "x": 842,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fractions-frac.svg",
       "svg_sha256": "8ac4082cebb2ae0bf439964732fd53a1d214bc680cc867dcef1837734c16c198"
     },
     {
       "id": "Fractions-tfrac",
       "source": "\\tfrac{#?}{#?}",
-      "x": 926,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fractions-tfrac.svg",
       "svg_sha256": "c5cff769ee77cd48730ba3646a4bd5fc0378c726808a96386d5cdf7f601e7aa6"
     },
     {
       "id": "Fractions-dfrac",
       "source": "\\dfrac{#?}{#?}",
-      "x": 1010,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fractions-dfrac.svg",
       "svg_sha256": "f35e4f4d2a16581a4e2993e6d92f4c70c35ee7d9c229722265fb645807d51203"
     },
     {
       "id": "Fractions-sfrac",
       "source": "\\sfrac{#?}{#?}",
-      "x": 1094,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fractions-sfrac.svg",
       "svg_sha256": "6c61f7d968f408f47d33a32934232f32e2e5cf4e20a6914efe6942689c631f94"
     },
     {
       "id": "Fractions-binom",
       "source": "\\binom{#?}{#?}",
-      "x": 1178,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fractions-binom.svg",
       "svg_sha256": "0c9971203e0071b707d3d76ea82d5005df511111b4cba4e83c91f8120289bfe9"
     },
     {
       "id": "Fractions-linear",
       "source": "{#?}/{#?}",
-      "x": 1262,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fractions-linear.svg",
       "svg_sha256": "f03853575ee9486285dd4d1423b14a1d14ab504f53b1e592c418d5d841e15735"
     },
     {
       "id": "Fractions-small-linear",
       "source": "\\tsfrac{#?}{#?}",
-      "x": 1346,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fractions-small-linear.svg",
       "svg_sha256": "6d4f79206a2b49c614aa1c8c67390e653ea5316f3a267c3678d1870f3504e2b4"
     },
     {
       "id": "Fractions-sqrt",
       "source": "\\sqrt{#?}",
-      "x": 1430,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fractions-sqrt.svg",
       "svg_sha256": "1b623ff990e37feb6d3f9fc5c34f9dd1fe505951dfd6b0bcaebef76d46edb7e7"
     },
     {
       "id": "Fractions-root",
       "source": "\\sqrt[#?]{#?}",
-      "x": 1514,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fractions-root.svg",
       "svg_sha256": "8903be29549b2c8aeea3838384bc10d8173774a250c987a952e8797b7dd28f7b"
     },
     {
       "id": "Fractions-long-division",
       "source": "\\enclose{longdiv}{#?}",
-      "x": 1598,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Fractions-long-division.svg",
       "svg_sha256": "267d984dcf7bfe5c56dfe080660cf068d2481a2ebd644c5f9a3a0586628ff7ef"
     },
     {
       "id": "Scripts-sup",
       "source": "^{#?}",
-      "x": 1682,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-sup.svg",
       "svg_sha256": "b548ce256c8ad457d3717674e6ebf55020c9bd7484b1ad4ccac180776c6ae5ae"
     },
     {
       "id": "Scripts-sub",
       "source": "_{#?}",
-      "x": 1766,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-sub.svg",
       "svg_sha256": "68cd03480550e118d516781c59ceb9d26a0b5f97ce0e428ce48954791db0fa8e"
     },
     {
       "id": "Scripts-subsup",
       "source": "_{#?}^{#?}",
-      "x": 1850,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-subsup.svg",
       "svg_sha256": "c54bf62e8fcbb53ae23256d553b255f30ff2f40ca773dfd032215c07387ff46d"
     },
     {
       "id": "Scripts-pre-sup-post-none",
       "source": "\\prescript{#?}{}{#?}",
-      "x": 1934,
-      "y": 618,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-pre-sup-post-none.svg",
       "svg_sha256": "8f64f32c1b40edc0e00efded9afce2e2791b97153e73a95b4bfd004a717df6b1"
     },
     {
       "id": "Scripts-pre-sup-post-sup",
       "source": "\\prescript{#?}{}{#?}^{#?}",
-      "x": 2,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-pre-sup-post-sup.svg",
       "svg_sha256": "0195690fbb520e46a3d565428d84f439bc121b73df39b281ab731d8437787930"
     },
     {
       "id": "Scripts-pre-sup-post-sub",
       "source": "\\prescript{#?}{}{#?}_{#?}",
-      "x": 86,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-pre-sup-post-sub.svg",
       "svg_sha256": "883093dd9a7554da515fb62f255906a4e89cf23076f21d513145869f87bd727b"
     },
     {
       "id": "Scripts-pre-sup-post-both",
       "source": "\\prescript{#?}{}{#?}_{#?}^{#?}",
-      "x": 170,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-pre-sup-post-both.svg",
       "svg_sha256": "f0a460e0b0c9ff43cd80021c6cb3d949ef3c32a6f30fdecfd0476e042c0b9ee1"
     },
     {
       "id": "Scripts-pre-sub-post-none",
       "source": "\\prescript{}{#?}{#?}",
-      "x": 254,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-pre-sub-post-none.svg",
       "svg_sha256": "4a4f58d2aa6deecaed1b516f1d0e6f568aa63bd4a11360bf1d4b87973a0b0278"
     },
     {
       "id": "Scripts-pre-sub-post-sup",
       "source": "\\prescript{}{#?}{#?}^{#?}",
-      "x": 338,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-pre-sub-post-sup.svg",
       "svg_sha256": "403118d324a760c2b383ab0a8dc9928d87a74b582e297355d5a734e7fad9c832"
     },
     {
       "id": "Scripts-pre-sub-post-sub",
       "source": "\\prescript{}{#?}{#?}_{#?}",
-      "x": 422,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-pre-sub-post-sub.svg",
       "svg_sha256": "4fcced6b8875b3a5169a2743584b37afa032e9bac139b51c10691b0799b164fb"
     },
     {
       "id": "Scripts-pre-sub-post-both",
       "source": "\\prescript{}{#?}{#?}_{#?}^{#?}",
-      "x": 506,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-pre-sub-post-both.svg",
       "svg_sha256": "e67c98e08420fd040bcad5975b5dd41be8ba8111502fb78985b7c39ee5e35b64"
     },
     {
       "id": "Scripts-pre-both-post-none",
       "source": "\\prescript{#?}{#?}{#?}",
-      "x": 590,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-pre-both-post-none.svg",
       "svg_sha256": "b2b99276d613f4cc72f8a15570b30b8c74ea906abb6b8b2c39575f69fa655183"
     },
     {
       "id": "Scripts-pre-both-post-sup",
       "source": "\\prescript{#?}{#?}{#?}^{#?}",
-      "x": 674,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-pre-both-post-sup.svg",
       "svg_sha256": "7c085c99f3b18f7a0e18677a89bc2cf6fa6b8db4fce9b6aff0706caa1ee7a843"
     },
     {
       "id": "Scripts-pre-both-post-sub",
       "source": "\\prescript{#?}{#?}{#?}_{#?}",
-      "x": 758,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-pre-both-post-sub.svg",
       "svg_sha256": "8fa4584b14d8c18fd67b3e509673d5ee9eb14a2ad514fcc6a20a617c9b3c3662"
     },
     {
       "id": "Scripts-pre-both-post-both",
       "source": "\\prescript{#?}{#?}{#?}_{#?}^{#?}",
-      "x": 842,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-pre-both-post-both.svg",
       "svg_sha256": "97e83d8901ae4730a0c1b0bb840b39fc0fe0c1df27b6a20d21e8e492be628f30"
     },
     {
       "id": "Scripts-overset",
       "source": "\\overset{#?}{#?}",
-      "x": 926,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-overset.svg",
       "svg_sha256": "c2e2f30e180fd1f0378ab340c10f3405d249fbcdeb9189682f680502c45f7b27"
     },
     {
       "id": "Scripts-underset",
       "source": "\\underset{#?}{#?}",
-      "x": 1010,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-underset.svg",
       "svg_sha256": "dead6ee8bd99eda293b08b449112f6f30731072759e3e907eee3d08781f8c98c"
     },
     {
       "id": "Scripts-overunderset",
       "source": "\\overset{#?}{\\underset{#?}{#?}}",
-      "x": 1094,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Scripts-overunderset.svg",
       "svg_sha256": "a127fa1a18d134f6072ef4e688ff9ff8b3ea53e5285ab0c2fd778d0392bc40fa"
     },
     {
       "id": "Functions-lim",
       "source": "\\lim_{#? \\to #?}",
-      "x": 1178,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-lim.svg",
       "svg_sha256": "a1dc833c9694e85e5a7af156f4c71ffd0e87ebc4e5fb01c0707ff825bebe2b44"
     },
     {
       "id": "Functions-min",
       "source": "\\min_{#?}",
-      "x": 1262,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-min.svg",
       "svg_sha256": "bda005d201584568a4629f0e00be90283d016ec51c55fae7e7fca45c6a473a9b"
     },
     {
       "id": "Functions-max",
       "source": "\\max_{#?}",
-      "x": 1346,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-max.svg",
       "svg_sha256": "a61487418951f7c0a1f545b02a68bf1c880b8aa38bb9e56ca98652073a3a860c"
     },
     {
       "id": "Functions-limsup",
       "source": "\\limsup",
-      "x": 1430,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-limsup.svg",
       "svg_sha256": "1c05406d512c3197f80acc75b7dd4dd7c40425c3d149b96f92c44c012b22f836"
     },
     {
       "id": "Functions-liminf",
       "source": "\\liminf",
-      "x": 1514,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-liminf.svg",
       "svg_sha256": "a50283ce4370cd3b996e624fdd3a5c82c534907f87dd9596e27b6d315c4bf0cc"
     },
     {
       "id": "Functions-sup",
       "source": "\\sup",
-      "x": 1598,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-sup.svg",
       "svg_sha256": "aecd0c71710de84ae7530f616c5a1a170666de99a68750977920c7d632c62609"
     },
     {
       "id": "Functions-inf",
       "source": "\\inf",
-      "x": 1682,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-inf.svg",
       "svg_sha256": "99086a2843967a7f1764efa53a735b1bbf6b458a1e987a8449d87b8d06748952"
     },
     {
       "id": "Functions-sin",
       "source": "\\sin",
-      "x": 1766,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-sin.svg",
       "svg_sha256": "3cbc533fdc106888beb02b4a1474520abedcbd3f4e05f11dd0376ec4e3f913a3"
     },
     {
       "id": "Functions-cos",
       "source": "\\cos",
-      "x": 1850,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-cos.svg",
       "svg_sha256": "a6ce98ce7f7f455b18dd7bd4a0d0aa2e5ecb907f606e105a3a4a2ae6181836ee"
     },
     {
       "id": "Functions-tan",
       "source": "\\tan",
-      "x": 1934,
-      "y": 674,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-tan.svg",
       "svg_sha256": "9ec5e3f2803d4869455afe43ef0aee74ee4c379a079bfeb92fa6951d84f85581"
     },
     {
       "id": "Functions-cot",
       "source": "\\cot",
-      "x": 2,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-cot.svg",
       "svg_sha256": "b5a8522fe7d1c6879d8979ebc12db83d52982be9e5162da833f079f3048ffb63"
     },
     {
       "id": "Functions-sec",
       "source": "\\sec",
-      "x": 86,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-sec.svg",
       "svg_sha256": "761d3800bd24ef6a2d9726d11648ef2ebc4ae4bc46afb0c0d97e5eb305f46d45"
     },
     {
       "id": "Functions-csc",
       "source": "\\csc",
-      "x": 170,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-csc.svg",
       "svg_sha256": "4c1c74df0db0d113bdf9bdad3a7c94347c7c5b10f2da1ef405cca0bc093593bf"
     },
     {
       "id": "Functions-arcsin",
       "source": "\\arcsin",
-      "x": 254,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-arcsin.svg",
       "svg_sha256": "3aa3970c5d1ab0defaf71b8e021850e8c072390ed817a3acaec74b4cc10f2858"
     },
     {
       "id": "Functions-arccos",
       "source": "\\arccos",
-      "x": 338,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-arccos.svg",
       "svg_sha256": "6894faba37a887a6e4f4072b91d1be20ce33d17f461f26308b90bf8a3d24d8e0"
     },
     {
       "id": "Functions-arctan",
       "source": "\\arctan",
-      "x": 422,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-arctan.svg",
       "svg_sha256": "efe6dd01b00985c335cd5a769f57c61dd557f47658b67d809eff5e345e0f2c42"
     },
     {
       "id": "Functions-arccot",
       "source": "\\operatorname{arccot}",
-      "x": 506,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-arccot.svg",
       "svg_sha256": "abf9f4990822aa3afd2ce3fad3a66af05789a89200c2ae1492802f52d35a78b1"
     },
     {
       "id": "Functions-arcsec",
       "source": "\\operatorname{arcsec}",
-      "x": 590,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-arcsec.svg",
       "svg_sha256": "7a45348361422a496cad204ab26598c2d9988f950f671fb24139c6f8e893a69d"
     },
     {
       "id": "Functions-arccsc",
       "source": "\\operatorname{arccsc}",
-      "x": 674,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-arccsc.svg",
       "svg_sha256": "d63c3ffc99ceb64a636c72ee722977ee95417e9ebfdb5f14470ec293b8ce2698"
     },
     {
       "id": "Functions-sinh",
       "source": "\\sinh",
-      "x": 758,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-sinh.svg",
       "svg_sha256": "76ec676206e426f8489acdcaf8c305aa71565dc45f5c5511d8c58ad69b431c8a"
     },
     {
       "id": "Functions-cosh",
       "source": "\\cosh",
-      "x": 842,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-cosh.svg",
       "svg_sha256": "e78eaac49aa9632381ae484afa0e914c3118f417fb8ac6e44fe3886240d1b174"
     },
     {
       "id": "Functions-tanh",
       "source": "\\tanh",
-      "x": 926,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-tanh.svg",
       "svg_sha256": "170b43958ce9cc96075ed506be631e53a9803e5e6d0c4408329c1bdd807ff707"
     },
     {
       "id": "Functions-coth",
       "source": "\\coth",
-      "x": 1010,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-coth.svg",
       "svg_sha256": "414c289680cb07e363b566a46a7bb633d09998c43be6bfec5d3ba5d4df0a640a"
     },
     {
       "id": "Functions-sech",
       "source": "\\operatorname{sech}",
-      "x": 1094,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-sech.svg",
       "svg_sha256": "e4600d695f01e2ff1ca9f0dd58d67ef8d5fc890910bc151130f5a11a2f4e8267"
     },
     {
       "id": "Functions-csch",
       "source": "\\operatorname{csch}",
-      "x": 1178,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-csch.svg",
       "svg_sha256": "6ef18279bc88a362b621efc038b8b7cccfc34eb78bf3129c5b430e6981ccc573"
     },
     {
       "id": "Functions-log",
       "source": "\\log",
-      "x": 1262,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-log.svg",
       "svg_sha256": "0c909d1b9d8b7e304ac6a77ab73856a788d570b96240af3d0ee61f31b1cd89d2"
     },
     {
       "id": "Functions-ln",
       "source": "\\ln",
-      "x": 1346,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-ln.svg",
       "svg_sha256": "7f5016e1122cfe432b810fdd285e75112d37da9549cd3e4a42487d82c26de8d7"
     },
     {
       "id": "Functions-exp",
       "source": "\\exp",
-      "x": 1430,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-exp.svg",
       "svg_sha256": "e84283df1779cbeea31b63879c822ee1b16cfce378aed05c541e9dcbaa2a5d44"
     },
     {
       "id": "Functions-det",
       "source": "\\det",
-      "x": 1514,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-det.svg",
       "svg_sha256": "8bf15aab2ed5d443cc6a959e662f06306bfa31ff7848886e79513e13149e0d80"
     },
     {
       "id": "Functions-dim",
       "source": "\\dim",
-      "x": 1598,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-dim.svg",
       "svg_sha256": "2f9a8da27435c58d5f85d6077b6cd09a793b7c79d7b072a8e0291be3307a21e1"
     },
     {
       "id": "Functions-ker",
       "source": "\\ker",
-      "x": 1682,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-ker.svg",
       "svg_sha256": "9a3acdc2b4c20ea29c20598d4c639453e548ecca49ace8b716f861332f88aa7e"
     },
     {
       "id": "Functions-hom",
       "source": "\\hom",
-      "x": 1766,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-hom.svg",
       "svg_sha256": "e834e94c3e09929fd9c353b180d6b44c0dd59b4f204ff0c221ce09803eeb3cee"
     },
     {
       "id": "Functions-deg",
       "source": "\\deg",
-      "x": 1850,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-deg.svg",
       "svg_sha256": "fa1368193b3465a783be063d1b0f48ae82e3d48a4817573b91371ae2a7371e2c"
     },
     {
       "id": "Functions-arg",
       "source": "\\arg",
-      "x": 1934,
-      "y": 730,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-arg.svg",
       "svg_sha256": "f773c045f24c9e1c53b5e5e59a4c1e7b912b7e6d93b7eb8ec1cd8c01530abe35"
     },
     {
       "id": "Functions-gcd",
       "source": "\\gcd",
-      "x": 2,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-gcd.svg",
       "svg_sha256": "e6ab6597f636c1513e687bdaf556dbc299d53275e904525a2156234e0320553c"
     },
     {
       "id": "Functions-lcm",
       "source": "\\operatorname{lcm}",
-      "x": 86,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-lcm.svg",
       "svg_sha256": "8d895840696e22ebf445cfe4912730c2e293032db561e47e07e1c484c3cda0a5"
     },
     {
       "id": "Functions-sgn",
       "source": "\\operatorname{sgn}",
-      "x": 170,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-sgn.svg",
       "svg_sha256": "79000755296061bf3b3ba812a618ad60c8e91cca2e12c6ef52b0ec26b8aa74a8"
     },
     {
       "id": "Functions-mod",
       "source": "\\operatorname{mod}",
-      "x": 254,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-mod.svg",
       "svg_sha256": "63ed9b544c7aa0b418967765cb11faf2ae9a8c164d93b470d23b3a437db3725d"
     },
     {
       "id": "Functions-Pr",
       "source": "\\Pr",
-      "x": 338,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Functions-Pr.svg",
       "svg_sha256": "639c1a7be509198c93d7763d2488a9aef9e3dba50b6126c65b25a25cb1583778"
     },
     {
       "id": "Sums-sum-side-lower",
       "source": "\\sum\\nolimits_{#?} #?",
-      "x": 422,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Sums-sum-side-lower.svg",
       "svg_sha256": "340e3f53926052ba10f7b08978bd57c8a264e2823eb85038ecbd184d835d7df9"
     },
     {
       "id": "Sums-sum-side-both",
       "source": "\\sum\\nolimits_{#?}^{#?} #?",
-      "x": 506,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Sums-sum-side-both.svg",
       "svg_sha256": "15fb966e82b6f69b47ce653941ee5ea20c9c7acafcb3e40855aa7c092b08028d"
     },
     {
       "id": "Sums-sum-stack-lower",
       "source": "\\sum\\limits_{#?} #?",
-      "x": 590,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Sums-sum-stack-lower.svg",
       "svg_sha256": "26b936f042ef591b04ba8f6fd2eeae8e96b7bf67b211e2e4486c909009b5ac30"
     },
     {
       "id": "Sums-sum-stack-both",
       "source": "\\sum\\limits_{#?}^{#?} #?",
-      "x": 674,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Sums-sum-stack-both.svg",
       "svg_sha256": "a761403c18831c233a22307db85cad08812c3e803306bfec7b3d7eac1da6cde5"
     },
     {
       "id": "Integrals-int-side-lower",
       "source": "\\int\\nolimits_{#?} #?",
-      "x": 758,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-int-side-lower.svg",
       "svg_sha256": "3a69d7cd7f8384e892258e359f9494d62fd0e6a03f101a4a40a736c5750856ec"
     },
     {
       "id": "Integrals-int-side-both",
       "source": "\\int\\nolimits_{#?}^{#?} #?",
-      "x": 842,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-int-side-both.svg",
       "svg_sha256": "4b82c57177c499e34d2c7e6ffda3a4db1be90c45caabb3c4c9a5b35dbbd908fa"
     },
     {
       "id": "Integrals-int-stack-lower",
       "source": "\\int\\limits_{#?} #?",
-      "x": 926,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-int-stack-lower.svg",
       "svg_sha256": "e1fac9a24231dda23222aa535582c84ab7ae252a39147a092697cc929bc0d4fc"
     },
     {
       "id": "Integrals-int-stack-both",
       "source": "\\int\\limits_{#?}^{#?} #?",
-      "x": 1010,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-int-stack-both.svg",
       "svg_sha256": "cdb2a0a9d7e00e876a68a59f978b4c4cfca9e13e77a9747dd624fe08d7faa53c"
     },
     {
       "id": "Integrals-iint-side-lower",
       "source": "\\iint\\nolimits_{#?} #?",
-      "x": 1094,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-iint-side-lower.svg",
       "svg_sha256": "25a44e4ba2ba347f04e8e9fb94078939f11453a2f98aa215e483f0f0748269dc"
     },
     {
       "id": "Integrals-iint-side-both",
       "source": "\\iint\\nolimits_{#?}^{#?} #?",
-      "x": 1178,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-iint-side-both.svg",
       "svg_sha256": "2cee8ae310f045cd91dc45532b497d0ab800c9dbb463d45febd58ec34be82d07"
     },
     {
       "id": "Integrals-iint-stack-lower",
       "source": "\\iint\\limits_{#?} #?",
-      "x": 1262,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-iint-stack-lower.svg",
       "svg_sha256": "76cc8ebc59b212f463478165e9097fc0adc4fc584341b00a22138d1bd49ba0e6"
     },
     {
       "id": "Integrals-iint-stack-both",
       "source": "\\iint\\limits_{#?}^{#?} #?",
-      "x": 1346,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-iint-stack-both.svg",
       "svg_sha256": "53fea81f77ff470d8a4113602c30aa9d12604be2eaa35bcada849e63629e4119"
     },
     {
       "id": "Integrals-iiint-side-lower",
       "source": "\\iiint\\nolimits_{#?} #?",
-      "x": 1430,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-iiint-side-lower.svg",
       "svg_sha256": "af9ddb2f9364269f8f0ecc46afe88a7cef266289afec50c2300595469cbf903a"
     },
     {
       "id": "Integrals-iiint-side-both",
       "source": "\\iiint\\nolimits_{#?}^{#?} #?",
-      "x": 1514,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-iiint-side-both.svg",
       "svg_sha256": "c893bf25a659a40d911a6323d2f941865400c3054ec75f6f87119b8ba3013622"
     },
     {
       "id": "Integrals-iiint-stack-lower",
       "source": "\\iiint\\limits_{#?} #?",
-      "x": 1598,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-iiint-stack-lower.svg",
       "svg_sha256": "6c01ed2171e515371fb93472e125a1ed1bd18ffc250d99c592cade3d57dcf07e"
     },
     {
       "id": "Integrals-iiint-stack-both",
       "source": "\\iiint\\limits_{#?}^{#?} #?",
-      "x": 1682,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-iiint-stack-both.svg",
       "svg_sha256": "49e65d01238ef36b2bf00f0cb2e3c327f423871899e79ab0205d94170e0cd995"
     },
     {
       "id": "Integrals-oint-side-lower",
       "source": "\\oint\\nolimits_{#?} #?",
-      "x": 1766,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-oint-side-lower.svg",
       "svg_sha256": "15f97cec4d08f8fbc8fcd4052e5b18df481dcc702a9a201b1e4572d4300e57d2"
     },
     {
       "id": "Integrals-oint-stack-lower",
       "source": "\\oint\\limits_{#?} #?",
-      "x": 1850,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-oint-stack-lower.svg",
       "svg_sha256": "b76a9dbf8ea0f4fbea4e5e1f9f28fef08703390f9aba0395ee12396059513b06"
     },
     {
       "id": "Integrals-oiint-side-lower",
       "source": "\\oiint\\nolimits_{#?} #?",
-      "x": 1934,
-      "y": 786,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-oiint-side-lower.svg",
       "svg_sha256": "9d708961a5c9a6c415006ffbd63574991f24ac8924d9d8e978c23fd9e139ac1f"
     },
     {
       "id": "Integrals-oiint-stack-lower",
       "source": "\\oiint\\limits_{#?} #?",
-      "x": 2,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-oiint-stack-lower.svg",
       "svg_sha256": "a203c24f05107d4f05cdccfa9b79b3a1a44eff76925edf77adb1ac59fbb8aea8"
     },
     {
       "id": "Integrals-oiiint-side-lower",
       "source": "\\oiiint\\nolimits_{#?} #?",
-      "x": 86,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-oiiint-side-lower.svg",
       "svg_sha256": "86455a720819e0b9b2835e7c9b607a0a08ed86d5fef7bd0ee9eb75389f85f5c4"
     },
     {
       "id": "Integrals-oiiint-stack-lower",
       "source": "\\oiiint\\limits_{#?} #?",
-      "x": 170,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-oiiint-stack-lower.svg",
       "svg_sha256": "3c5b4bbb5bd4dc4e880a90af2411cea55536f5938835df5a010ad5524aacf9e5"
     },
     {
       "id": "Integrals-varointclockwise-side-lower",
       "source": "\\varointclockwise\\nolimits_{#?} #?",
-      "x": 254,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-varointclockwise-side-lower.svg",
       "svg_sha256": "243ab85e60ef583f0c18056c457f530223e1b656a5ad7641b663cfb255094cf2"
     },
     {
       "id": "Integrals-varointclockwise-stack-lower",
       "source": "\\varointclockwise\\limits_{#?} #?",
-      "x": 338,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-varointclockwise-stack-lower.svg",
       "svg_sha256": "0870bf6adf373d134a360f0365c607a75f4eaab588a554df59bbc435464290a4"
     },
     {
       "id": "Integrals-ointctrclockwise-side-lower",
       "source": "\\ointctrclockwise\\nolimits_{#?} #?",
-      "x": 422,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-ointctrclockwise-side-lower.svg",
       "svg_sha256": "c88cb90095e2e7e36f70907a2d15030d37f96e4954717a6d1b6357be26d6cd26"
     },
     {
       "id": "Integrals-ointctrclockwise-stack-lower",
       "source": "\\ointctrclockwise\\limits_{#?} #?",
-      "x": 506,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "Integrals-ointctrclockwise-stack-lower.svg",
       "svg_sha256": "faf9d0b9cb9c074de48917899c105de8366ba04cec7e36a501209b97a37ba84a"
     },
     {
       "id": "BigOperators-prod-side-lower",
       "source": "\\prod\\nolimits_{#?} #?",
-      "x": 590,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-prod-side-lower.svg",
       "svg_sha256": "04902a68c7cba7464c97aab70dffafa520321140c903d205a8e5fef05523b2c1"
     },
     {
       "id": "BigOperators-prod-side-both",
       "source": "\\prod\\nolimits_{#?}^{#?} #?",
-      "x": 674,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-prod-side-both.svg",
       "svg_sha256": "1dbf37aecefb8977d1da109f48cb04d2e4d1ab1601b82a1e4e5a7dee077d8419"
     },
     {
       "id": "BigOperators-prod-stack-lower",
       "source": "\\prod\\limits_{#?} #?",
-      "x": 758,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-prod-stack-lower.svg",
       "svg_sha256": "f14548e22bc44ef3ad4942b7cf8f1f807be12ca6b0c009d4272472149d41d4a0"
     },
     {
       "id": "BigOperators-prod-stack-both",
       "source": "\\prod\\limits_{#?}^{#?} #?",
-      "x": 842,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-prod-stack-both.svg",
       "svg_sha256": "2c2bfe966342fe2fe56f006712d55ab04c0d536274867accefac3f9783360738"
     },
     {
       "id": "BigOperators-coprod-side-lower",
       "source": "\\coprod\\nolimits_{#?} #?",
-      "x": 926,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-coprod-side-lower.svg",
       "svg_sha256": "36dcdb3d0b22094a8e6faf3418b397753ad8444ef7f4ab772695930f10261ce5"
     },
     {
       "id": "BigOperators-coprod-side-both",
       "source": "\\coprod\\nolimits_{#?}^{#?} #?",
-      "x": 1010,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-coprod-side-both.svg",
       "svg_sha256": "0d005e71aab0049b4db55d7ff0d587f2e2090aacb4d8f7bf4180f646a159c772"
     },
     {
       "id": "BigOperators-coprod-stack-lower",
       "source": "\\coprod\\limits_{#?} #?",
-      "x": 1094,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-coprod-stack-lower.svg",
       "svg_sha256": "418b7b0a42788a1c00ac472ae51c4873fc38e533a02e665753072cf1d26b961a"
     },
     {
       "id": "BigOperators-coprod-stack-both",
       "source": "\\coprod\\limits_{#?}^{#?} #?",
-      "x": 1178,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-coprod-stack-both.svg",
       "svg_sha256": "69c86b5e350c8ceccab0350d0686cf45b006c51bb8b2d345869e585ad8eab4d8"
     },
     {
       "id": "BigOperators-bigcap-side-lower",
       "source": "\\bigcap\\nolimits_{#?} #?",
-      "x": 1262,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigcap-side-lower.svg",
       "svg_sha256": "926432d4f738f59d02165f67f6c9ad75acb14e055647c057badef3fa62c4e293"
     },
     {
       "id": "BigOperators-bigcap-side-both",
       "source": "\\bigcap\\nolimits_{#?}^{#?} #?",
-      "x": 1346,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigcap-side-both.svg",
       "svg_sha256": "f60520769a7f5990c83779ef85799c0ad68d40d0b3ee1cb9ca40f2cda84895fd"
     },
     {
       "id": "BigOperators-bigcap-stack-lower",
       "source": "\\bigcap\\limits_{#?} #?",
-      "x": 1430,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigcap-stack-lower.svg",
       "svg_sha256": "946a28de8443f82e49eb3c0706a745013a520421ae02c1850dcf2cc7a74cbf3d"
     },
     {
       "id": "BigOperators-bigcap-stack-both",
       "source": "\\bigcap\\limits_{#?}^{#?} #?",
-      "x": 1514,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigcap-stack-both.svg",
       "svg_sha256": "29b59efcc9fff2375464071698eb22824315ee01769c73fea5cf9fd69792042c"
     },
     {
       "id": "BigOperators-bigcup-side-lower",
       "source": "\\bigcup\\nolimits_{#?} #?",
-      "x": 1598,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigcup-side-lower.svg",
       "svg_sha256": "173dbc7b24d6dc2b03f7bfff9883fc5e707730f5ae4ed14cfe2f55da0d0385c3"
     },
     {
       "id": "BigOperators-bigcup-side-both",
       "source": "\\bigcup\\nolimits_{#?}^{#?} #?",
-      "x": 1682,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigcup-side-both.svg",
       "svg_sha256": "fa8aa7635c8b68d8960df52a1115ea702228508c506e242e8b2189703bf18657"
     },
     {
       "id": "BigOperators-bigcup-stack-lower",
       "source": "\\bigcup\\limits_{#?} #?",
-      "x": 1766,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigcup-stack-lower.svg",
       "svg_sha256": "a1cc665cfb9ac1dcac8bff9c0898ee48b1a98a8f74a2cd2a9143498dd2bc2766"
     },
     {
       "id": "BigOperators-bigcup-stack-both",
       "source": "\\bigcup\\limits_{#?}^{#?} #?",
-      "x": 1850,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigcup-stack-both.svg",
       "svg_sha256": "7db40719685a2ee025be2e571d40cc477b222e6fed66833a6cf622304f7ae734"
     },
     {
       "id": "BigOperators-bigwedge-side-lower",
       "source": "\\bigwedge\\nolimits_{#?} #?",
-      "x": 1934,
-      "y": 842,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigwedge-side-lower.svg",
       "svg_sha256": "f1a2529fe69d0c8a634c6d7a670c5a19b7e5999a33ca5cd1ac26e34d09705849"
     },
     {
       "id": "BigOperators-bigwedge-side-both",
       "source": "\\bigwedge\\nolimits_{#?}^{#?} #?",
-      "x": 2,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigwedge-side-both.svg",
       "svg_sha256": "b5278dc969348ec6871556dcf82ab3c45b730c49d7bb8440174ca793cb2cd345"
     },
     {
       "id": "BigOperators-bigwedge-stack-lower",
       "source": "\\bigwedge\\limits_{#?} #?",
-      "x": 86,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigwedge-stack-lower.svg",
       "svg_sha256": "a5020988762dac61bb7cbae62a42f617e88b8de81bdee9d81351c2088b277af9"
     },
     {
       "id": "BigOperators-bigwedge-stack-both",
       "source": "\\bigwedge\\limits_{#?}^{#?} #?",
-      "x": 170,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigwedge-stack-both.svg",
       "svg_sha256": "e6651b4cdeef7414fdde6ad60067328098e1f9c9548f49a509d38f0fa9df27e4"
     },
     {
       "id": "BigOperators-bigvee-side-lower",
       "source": "\\bigvee\\nolimits_{#?} #?",
-      "x": 254,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigvee-side-lower.svg",
       "svg_sha256": "60f0b76c3f05d6c17716fd5651d98aaf6461ec4b512ebe378bbc8c3e714f6718"
     },
     {
       "id": "BigOperators-bigvee-side-both",
       "source": "\\bigvee\\nolimits_{#?}^{#?} #?",
-      "x": 338,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigvee-side-both.svg",
       "svg_sha256": "8e4081705d50d7660edb3239a91b80beeafb2511d192a230cb8a7076cebf56e6"
     },
     {
       "id": "BigOperators-bigvee-stack-lower",
       "source": "\\bigvee\\limits_{#?} #?",
-      "x": 422,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigvee-stack-lower.svg",
       "svg_sha256": "6b73de54bebd13438d08f702b9603236877df27fa548165dd77ddccfb2f4bf4e"
     },
     {
       "id": "BigOperators-bigvee-stack-both",
       "source": "\\bigvee\\limits_{#?}^{#?} #?",
-      "x": 506,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigvee-stack-both.svg",
       "svg_sha256": "3c61295d4c43666d2ce82d821658c89c0f1e9ad36937333dc4fe8e2d879476e2"
     },
     {
       "id": "BigOperators-bigotimes-side-lower",
       "source": "\\bigotimes\\nolimits_{#?} #?",
-      "x": 590,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigotimes-side-lower.svg",
       "svg_sha256": "2eb42001b5bf05d1152a15b93082d9c9f54f98a086f42fdfd5feb547ea095f46"
     },
     {
       "id": "BigOperators-bigotimes-side-both",
       "source": "\\bigotimes\\nolimits_{#?}^{#?} #?",
-      "x": 674,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigotimes-side-both.svg",
       "svg_sha256": "24c2ba95e14ab29ae55078b6863b74399eeefdf1996d41a43211447be28160c1"
     },
     {
       "id": "BigOperators-bigotimes-stack-lower",
       "source": "\\bigotimes\\limits_{#?} #?",
-      "x": 758,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigotimes-stack-lower.svg",
       "svg_sha256": "1f2088430b6e1effcedcc8ac8a466a6783db87c4d6755c2da83571210eaf1788"
     },
     {
       "id": "BigOperators-bigotimes-stack-both",
       "source": "\\bigotimes\\limits_{#?}^{#?} #?",
-      "x": 842,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigotimes-stack-both.svg",
       "svg_sha256": "39295c303fbfa12b1b38ee8dc44cce4fa16c32a86ec99b98b56eb9abe50d7168"
     },
     {
       "id": "BigOperators-bigoplus-side-lower",
       "source": "\\bigoplus\\nolimits_{#?} #?",
-      "x": 926,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigoplus-side-lower.svg",
       "svg_sha256": "7681dab159579cccefa7d90fd150d263a568442cd7820219ea833e318cbb23b2"
     },
     {
       "id": "BigOperators-bigoplus-side-both",
       "source": "\\bigoplus\\nolimits_{#?}^{#?} #?",
-      "x": 1010,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigoplus-side-both.svg",
       "svg_sha256": "745802a2acd92a708b0c3e08c1e637489e94598e6c70847800ed6b89271aef5d"
     },
     {
       "id": "BigOperators-bigoplus-stack-lower",
       "source": "\\bigoplus\\limits_{#?} #?",
-      "x": 1094,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigoplus-stack-lower.svg",
       "svg_sha256": "76ff1767684f9376e963b9ba1ba3885c8f40a86d3db45ef9af3433b3f4780d01"
     },
     {
       "id": "BigOperators-bigoplus-stack-both",
       "source": "\\bigoplus\\limits_{#?}^{#?} #?",
-      "x": 1178,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigoplus-stack-both.svg",
       "svg_sha256": "74bab415893d57146954332f4ac6748ac997adb314788f9c30361ec670530ec7"
     },
     {
       "id": "BigOperators-bigodot-side-lower",
       "source": "\\bigodot\\nolimits_{#?} #?",
-      "x": 1262,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigodot-side-lower.svg",
       "svg_sha256": "1225c95cc77ea00b8a8fa28666cba8d0b2cd6ba487ecfb56d742ddf27a1cd9d1"
     },
     {
       "id": "BigOperators-bigodot-side-both",
       "source": "\\bigodot\\nolimits_{#?}^{#?} #?",
-      "x": 1346,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigodot-side-both.svg",
       "svg_sha256": "73c0868c114559206e7c84fb64a8f53b744afe0eb4c160221bbd1a15f26f7f42"
     },
     {
       "id": "BigOperators-bigodot-stack-lower",
       "source": "\\bigodot\\limits_{#?} #?",
-      "x": 1430,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigodot-stack-lower.svg",
       "svg_sha256": "574c2138f0b643a01df8f4e67fc955a3f968c1ca264b387eac35f6f03f45190f"
     },
     {
       "id": "BigOperators-bigodot-stack-both",
       "source": "\\bigodot\\limits_{#?}^{#?} #?",
-      "x": 1514,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "BigOperators-bigodot-stack-both.svg",
       "svg_sha256": "b56377317a70f4dd6ed14ebb9011af6f58b1d7f231f854260fa4bd724acf420b"
     },
     {
       "id": "Embellishments-dot",
       "source": "\\dot{#?}",
-      "x": 1598,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-dot.svg",
       "svg_sha256": "e48cdf7590e4f6a81deca53d0812f4b1224db05565be3d50d67d58e183c790f4"
     },
     {
       "id": "Embellishments-ddot",
       "source": "\\ddot{#?}",
-      "x": 1682,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-ddot.svg",
       "svg_sha256": "435b4c70f86a400e31303816758f5e56898a4d5929adcec4d0eaed197e1c0ec1"
     },
     {
       "id": "Embellishments-dddot",
       "source": "\\dddot{#?}",
-      "x": 1766,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-dddot.svg",
       "svg_sha256": "67635d5ec16b015775f9bfa16ca9b723159e83534e1183c8493910986db7c10b"
     },
     {
       "id": "Embellishments-ddddot",
       "source": "\\ddddot{#?}",
-      "x": 1850,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-ddddot.svg",
       "svg_sha256": "0d756997ff6a0f839ae889ecc32958cd53c480a289db09977320ad3d9c2fa440"
     },
     {
       "id": "Embellishments-check",
       "source": "\\check{#?}",
-      "x": 1934,
-      "y": 898,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-check.svg",
       "svg_sha256": "c9af86382061b162b43dacd68f5da94b1267be9caca4d1ea4deb82544dd47f58"
     },
     {
       "id": "Embellishments-breve",
       "source": "\\breve{#?}",
-      "x": 2,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-breve.svg",
       "svg_sha256": "0991dfe157c3e51e56c64d812de984e1f1c9a25643c0136c9451828b2b2b541b"
     },
     {
       "id": "Embellishments-mathring",
       "source": "\\mathring{#?}",
-      "x": 86,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-mathring.svg",
       "svg_sha256": "e85107360beba67394090b0ae0fd16d5b0ee5278d4f5ad5f2535d26c5335b2a2"
     },
     {
       "id": "Embellishments-underdot",
       "source": "\\underdot{#?}",
-      "x": 170,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-underdot.svg",
       "svg_sha256": "ac81c98c798f1c026a98115bda1153563d13808d6b91fd21ff725d44cd53da10"
     },
     {
       "id": "Embellishments-underddot",
       "source": "\\underddot{#?}",
-      "x": 254,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-underddot.svg",
       "svg_sha256": "8b2159212f22bb9ff5ece549bb206ff305951d837e30b08bccd4b302ed82bc44"
     },
     {
       "id": "Embellishments-undertilde",
       "source": "\\undertilde{#?}",
-      "x": 338,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-undertilde.svg",
       "svg_sha256": "26687b91d713db0a640c27f1a6a41c13aeca196fc72f4afcf4a7c12273209036"
     },
     {
       "id": "Embellishments-overleftharpoon",
       "source": "\\overleftharpoon{#?}",
-      "x": 422,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-overleftharpoon.svg",
       "svg_sha256": "8df814cea2dda65793f1f49ab88b1b03c391188cb397ae34d7f563ffe585fd09"
     },
     {
       "id": "Embellishments-overrightharpoon",
       "source": "\\overrightharpoon{#?}",
-      "x": 506,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-overrightharpoon.svg",
       "svg_sha256": "e86d22297aa8f0869e59f68601a985de4f6841da8e988721007f0ffc4e59b21d"
     },
     {
       "id": "Embellishments-underleftharpoon",
       "source": "\\underleftharpoon{#?}",
-      "x": 590,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-underleftharpoon.svg",
       "svg_sha256": "abbeac85a380a9db025a8562e6045ba365d589e614081304c2a1bd424f1f10b2"
     },
     {
       "id": "Embellishments-underrightharpoon",
       "source": "\\underrightharpoon{#?}",
-      "x": 674,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-underrightharpoon.svg",
       "svg_sha256": "3ac45bd051a991bad11a2c8a33b625be98131b29a49cbc0af1f789f80483525a"
     },
     {
       "id": "Embellishments-cancel",
       "source": "\\cancel{#?}",
-      "x": 758,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-cancel.svg",
       "svg_sha256": "cfc742aac251f3a42fa4484bddf98a6eba68cf0f7d48f6ca1d33433de088ee76"
     },
     {
       "id": "Embellishments-bcancel",
       "source": "\\bcancel{#?}",
-      "x": 842,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-bcancel.svg",
       "svg_sha256": "2f31a06b0299100de1f9239243a27e74364375920347e4548886ed155b55ef30"
     },
     {
       "id": "Embellishments-xcancel",
       "source": "\\xcancel{#?}",
-      "x": 926,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-xcancel.svg",
       "svg_sha256": "73f604681d785378a7351949c8e8cd87ee088eb3166e16b4ba83612f3cc72d83"
     },
     {
       "id": "Embellishments-strike-horizontal",
       "source": "\\enclose{horizontalstrike}{#?}",
-      "x": 1010,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-strike-horizontal.svg",
       "svg_sha256": "d152eb6b8bf968ffad5d4e935cacb091d310796b5a0578be7e22313658c6fc15"
     },
     {
       "id": "Embellishments-prime",
       "source": "{#?}'",
-      "x": 1094,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-prime.svg",
       "svg_sha256": "b6a9f453fdd0783b8c90225d41f3d73d184418fdbb1b8b1583fa0c496988e681"
     },
     {
       "id": "Embellishments-double-prime",
       "source": "{#?}''",
-      "x": 1178,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-double-prime.svg",
       "svg_sha256": "fe78680d7cb61cd9d807e81ef11f7d8d4725cb35e3ff9dab0074f2e7bc7c56d7"
     },
     {
       "id": "Embellishments-triple-prime",
       "source": "{#?}'''",
-      "x": 1262,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-triple-prime.svg",
       "svg_sha256": "98526c15c780805479e20a2307aae4a75935aa5859c79bd414d67eba6ef3bc92"
     },
     {
       "id": "Embellishments-left-prime",
       "source": "\\prescript{\\prime}{}{#?}",
-      "x": 1346,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-left-prime.svg",
       "svg_sha256": "3b0ab3c9120d534ab548eae1e56a50880979c37c8ee63f054f85c5bfddfc4511"
     },
     {
       "id": "Embellishments-back-prime",
       "source": "{#?}^{\\backprime}",
-      "x": 1430,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Embellishments-back-prime.svg",
       "svg_sha256": "affcb966af0bbcc14e72b96b7be7e2375794d430fe215684460ced42533533ff"
     },
     {
       "id": "Bars-overline",
       "source": "\\overline{#?}",
-      "x": 1514,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-overline.svg",
       "svg_sha256": "fd9871d1ea13a26c57b4209a3f29e8070122d7ac00b11bf3c43aa1cc062df24d"
     },
     {
       "id": "Bars-underline",
       "source": "\\underline{#?}",
-      "x": 1598,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-underline.svg",
       "svg_sha256": "7db65261e0d5160922a222a1b5388f5c7eabfbfe4a8967b43456f5e4bd4da481"
     },
     {
       "id": "Bars-doubleoverline",
       "source": "\\overline{\\overline{#?}}",
-      "x": 1682,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-doubleoverline.svg",
       "svg_sha256": "1247e5442bcca0545452212f5bb41f5eebe4cc624f91a26915c3e0b1b2f5f842"
     },
     {
       "id": "Bars-doubleunderline",
       "source": "\\underline{\\underline{#?}}",
-      "x": 1766,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-doubleunderline.svg",
       "svg_sha256": "4df6fc52fd7cef50d2a31b10b61999ffdbc3a5f25357fedf0cdffad915087e44"
     },
     {
       "id": "Bars-widehat",
       "source": "\\widehat{#?}",
-      "x": 1850,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-widehat.svg",
       "svg_sha256": "f5ba92242a8711ab913bca0ff8458d74c0445ca91a588c41f0ee37cc0d3ca5d2"
     },
     {
       "id": "Bars-widetilde",
       "source": "\\widetilde{#?}",
-      "x": 1934,
-      "y": 954,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-widetilde.svg",
       "svg_sha256": "952602f6100acbd2a9b19ccefd56c89c998102ff3348e804d7297d2759d40d43"
     },
     {
       "id": "Bars-wideparen",
       "source": "\\wideparen{#?}",
-      "x": 2,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-wideparen.svg",
       "svg_sha256": "a63d000b7b4adb942e656961da48748fc6277c08bcddb08250c1a05be3eaef96"
     },
     {
       "id": "Bars-underparen",
       "source": "\\underparen{#?}",
-      "x": 86,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-underparen.svg",
       "svg_sha256": "0a55a0021d8c205d09479a17b063f70dd2efaf235b607f9e9dcf61c1565fe449"
     },
     {
       "id": "Bars-overleftarrow",
       "source": "\\overleftarrow{#?}",
-      "x": 170,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-overleftarrow.svg",
       "svg_sha256": "20bd3221751c1856a24a5f5c8f3008ae1f9bbaee250cba073df9745da55f3d2f"
     },
     {
       "id": "Bars-overrightarrow",
       "source": "\\overrightarrow{#?}",
-      "x": 254,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-overrightarrow.svg",
       "svg_sha256": "9358e3f382a60b91909c9799bb244cd195a8e73fabc217527f99b54233f03b38"
     },
     {
       "id": "Bars-overleftrightarrow",
       "source": "\\overleftrightarrow{#?}",
-      "x": 338,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-overleftrightarrow.svg",
       "svg_sha256": "647f37e5cac1f4a44782699b8cb79f0114a292038156e5190f9c601ae74db46f"
     },
     {
       "id": "Bars-underleftarrow",
       "source": "\\underleftarrow{#?}",
-      "x": 422,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-underleftarrow.svg",
       "svg_sha256": "41d1a9d29068245f805f4548203b0bbbc2875cde7a0b9f56e1982802cb3c6ba2"
     },
     {
       "id": "Bars-underrightarrow",
       "source": "\\underrightarrow{#?}",
-      "x": 506,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-underrightarrow.svg",
       "svg_sha256": "2bff8598e3470434e99edaf38392b9753cf7b6011e91e4662689b66ad0ef094c"
     },
     {
       "id": "Bars-underleftrightarrow",
       "source": "\\underleftrightarrow{#?}",
-      "x": 590,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-underleftrightarrow.svg",
       "svg_sha256": "9a4e749fc84ff0a3c03c4577de637cf78ef07342df64d22dbd40d10a7bfa3078"
     },
     {
       "id": "Bars-overbrace",
       "source": "\\overbrace{#?}",
-      "x": 674,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-overbrace.svg",
       "svg_sha256": "cda173ba0c06d44f4491dbfeba01eec28efa16aae5e147f71ea5d4abbf4bbcb4"
     },
     {
       "id": "Bars-overbrace-label",
       "source": "\\overbrace{#?}^{#?}",
-      "x": 758,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-overbrace-label.svg",
       "svg_sha256": "a126d669fbc14c9946432aac3df1d636bc00815623d3b42094e7adc499aaa6a7"
     },
     {
       "id": "Bars-underbrace",
       "source": "\\underbrace{#?}",
-      "x": 842,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-underbrace.svg",
       "svg_sha256": "0f7cf93fb6d5648efe777da3adf20f56efce29dfe85a079ce1586fde99a9bd59"
     },
     {
       "id": "Bars-underbrace-label",
       "source": "\\underbrace{#?}_{#?}",
-      "x": 926,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-underbrace-label.svg",
       "svg_sha256": "3c8013c4d729d08d7e132442eee90af865fc4c9c8bad73129004f3c174874621"
     },
     {
       "id": "Bars-overbracket",
       "source": "\\overbracket{#?}",
-      "x": 1010,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-overbracket.svg",
       "svg_sha256": "a3bb8ca838c8cc8ce9b8db9a1341c1a9c48f41c6eab2b4d245e20838f4238f3f"
     },
     {
       "id": "Bars-overbracket-label",
       "source": "\\overbracket{#?}^{#?}",
-      "x": 1094,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-overbracket-label.svg",
       "svg_sha256": "84894c08a729b51a457ac93f1a9abb38b52d2e3555fe1327d8083dc9b74b0f6e"
     },
     {
       "id": "Bars-underbracket",
       "source": "\\underbracket{#?}",
-      "x": 1178,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-underbracket.svg",
       "svg_sha256": "b4dbb555b528386dc561563005cb4b83b3c296dcf8595294a8b4183a736f9bed"
     },
     {
       "id": "Bars-underbracket-label",
       "source": "\\underbracket{#?}_{#?}",
-      "x": 1262,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-underbracket-label.svg",
       "svg_sha256": "0004fb6ba7c7e5425878bbc9299334ec0e2737bc69b9cf306f4087a9a0c0a188"
     },
     {
       "id": "Bars-overline-label",
       "source": "\\overset{#?}{\\overline{#?}}",
-      "x": 1346,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-overline-label.svg",
       "svg_sha256": "d5c1540fd88073b3c3962e9052f51eb8b45099194fe5b02e08e39eb010943683"
     },
     {
       "id": "Bars-underline-label",
       "source": "\\underset{#?}{\\underline{#?}}",
-      "x": 1430,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-underline-label.svg",
       "svg_sha256": "275df44021e411e25c6f62b5924c1dcff41332a9e0b7c46f69a02b0a0ed87b16"
     },
     {
       "id": "Bars-doubleoverline-label",
       "source": "\\overset{#?}{\\overline{\\overline{#?}}}",
-      "x": 1514,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-doubleoverline-label.svg",
       "svg_sha256": "2bc1c52e01c24f18f377f37ee7f7a26f226c8492c9133bdcdd84812bde86ae01"
     },
     {
       "id": "Bars-doubleunderline-label",
       "source": "\\underset{#?}{\\underline{\\underline{#?}}}",
-      "x": 1598,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "Bars-doubleunderline-label.svg",
       "svg_sha256": "32036f410e5ab38ff1e3922027d317b6d399ec0d1f71d35dd11b89679f0c2d1f"
     },
     {
       "id": "LabeledArrows-rightarrow-top",
       "source": "\\overset{#?}{\\rightarrow}",
-      "x": 1682,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-rightarrow-top.svg",
       "svg_sha256": "4cda13c83b3b10672afe9654c0501ae9b26af0192cc39dafe9454409df9854c8"
     },
     {
       "id": "LabeledArrows-rightarrow-bottom",
       "source": "\\underset{#?}{\\rightarrow}",
-      "x": 1766,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-rightarrow-bottom.svg",
       "svg_sha256": "08817251040d3005184009c2dc0f2fbe9b93e34fc14cd065fed04c90d4ea77ec"
     },
     {
       "id": "LabeledArrows-rightarrow-both",
       "source": "\\overset{#?}{\\underset{#?}{\\rightarrow}}",
-      "x": 1850,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-rightarrow-both.svg",
       "svg_sha256": "1df57d6612d286071acbbc015bad51212fdbdb92a8f3067b1f6fa50e3be6cdb3"
     },
     {
       "id": "LabeledArrows-leftarrow-top",
       "source": "\\overset{#?}{\\leftarrow}",
-      "x": 1934,
-      "y": 1010,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-leftarrow-top.svg",
       "svg_sha256": "d35188723bccf0a94c40d451abc96ae6915e792a1a1278b04ec7872e3ab997cd"
     },
     {
       "id": "LabeledArrows-leftarrow-bottom",
       "source": "\\underset{#?}{\\leftarrow}",
-      "x": 2,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-leftarrow-bottom.svg",
       "svg_sha256": "12d7c296560045daac81683ffb3c3feba59669392cd12447f56ec2520e3b9f14"
     },
     {
       "id": "LabeledArrows-leftarrow-both",
       "source": "\\overset{#?}{\\underset{#?}{\\leftarrow}}",
-      "x": 86,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-leftarrow-both.svg",
       "svg_sha256": "957f9546e3bf72c9ecbdb51fcce6c010961777906c954bae6ad31612b50e58f2"
     },
     {
       "id": "LabeledArrows-leftrightarrow-top",
       "source": "\\overset{#?}{\\leftrightarrow}",
-      "x": 170,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-leftrightarrow-top.svg",
       "svg_sha256": "05d1fd1b1046d798acda363572c9be9e03f62b85af26feec3201c07567bb9b13"
     },
     {
       "id": "LabeledArrows-leftrightarrow-bottom",
       "source": "\\underset{#?}{\\leftrightarrow}",
-      "x": 254,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-leftrightarrow-bottom.svg",
       "svg_sha256": "dfcd32235adceeeb26e74f118d17f438425cc90e45a4745f4b8202fd8ccb2ef1"
     },
     {
       "id": "LabeledArrows-leftrightarrow-both",
       "source": "\\overset{#?}{\\underset{#?}{\\leftrightarrow}}",
-      "x": 338,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-leftrightarrow-both.svg",
       "svg_sha256": "bc6646f67ac3dac9f52bcf57136a284dd7dacc9309d7d8f6d74fb9ca0824ca1c"
     },
     {
       "id": "LabeledArrows-Rightarrow-top",
       "source": "\\overset{#?}{\\Rightarrow}",
-      "x": 422,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-Rightarrow-top--cap.svg",
       "svg_sha256": "245d2b7139e7a0fdfae4a6ffcf306326b24125a21b7f0c0d7127bd218cdce5c9"
     },
     {
       "id": "LabeledArrows-Rightarrow-bottom",
       "source": "\\underset{#?}{\\Rightarrow}",
-      "x": 506,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-Rightarrow-bottom--cap.svg",
       "svg_sha256": "c9c7e744de77d33dbe7c217daf3fc239765098c33510ac1e128e8924f3c9f829"
     },
     {
       "id": "LabeledArrows-Rightarrow-both",
       "source": "\\overset{#?}{\\underset{#?}{\\Rightarrow}}",
-      "x": 590,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-Rightarrow-both--cap.svg",
       "svg_sha256": "04213a0e2b0d0bcc42293a9fe06b00f339ae829608d2804a7f41674dfb3dbbaa"
     },
     {
       "id": "LabeledArrows-Leftarrow-top",
       "source": "\\overset{#?}{\\Leftarrow}",
-      "x": 674,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-Leftarrow-top--cap.svg",
       "svg_sha256": "fc4a9d452e1e86fd80c917a21f61ab5a00045759c07d0dd9288698b4f72fcdf5"
     },
     {
       "id": "LabeledArrows-Leftarrow-bottom",
       "source": "\\underset{#?}{\\Leftarrow}",
-      "x": 758,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-Leftarrow-bottom--cap.svg",
       "svg_sha256": "39930b9cfd8e3a26eaecced7b8fcd6add637a2f5f3a36af70fd1b4a769535502"
     },
     {
       "id": "LabeledArrows-Leftarrow-both",
       "source": "\\overset{#?}{\\underset{#?}{\\Leftarrow}}",
-      "x": 842,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-Leftarrow-both--cap.svg",
       "svg_sha256": "9fe2ba002b091455cdf7b890ac94e8d44104a4f7b4c8324ace7706473b10b56d"
     },
     {
       "id": "LabeledArrows-Leftrightarrow-top",
       "source": "\\overset{#?}{\\Leftrightarrow}",
-      "x": 926,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-Leftrightarrow-top--cap.svg",
       "svg_sha256": "cd06e2d1eb0b53954463413cef64a47e8c15ba22fc21653ccd788d88d495b5b3"
     },
     {
       "id": "LabeledArrows-Leftrightarrow-bottom",
       "source": "\\underset{#?}{\\Leftrightarrow}",
-      "x": 1010,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-Leftrightarrow-bottom--cap.svg",
       "svg_sha256": "4497f0d7be5950771f4999aa4b34f999bb3239e84d090307f5e5d67d25c58e79"
     },
     {
       "id": "LabeledArrows-Leftrightarrow-both",
       "source": "\\overset{#?}{\\underset{#?}{\\Leftrightarrow}}",
-      "x": 1094,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-Leftrightarrow-both--cap.svg",
       "svg_sha256": "202df554188ef2dd2144b50f964007a8d46c63299f081a913b9f1c07e4ef47d5"
     },
     {
       "id": "LabeledArrows-rightharpoonup-top",
       "source": "\\overset{#?}{\\rightharpoonup}",
-      "x": 1178,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-rightharpoonup-top.svg",
       "svg_sha256": "ff3e201df37777507682d595a4ca8c5f61c148782853b45344d1495e9d529d65"
     },
     {
       "id": "LabeledArrows-rightharpoonup-bottom",
       "source": "\\underset{#?}{\\rightharpoonup}",
-      "x": 1262,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-rightharpoonup-bottom.svg",
       "svg_sha256": "fb97b84a342922d317722edf9ffc8e961594d34eb1f96313940bda70dea84cdf"
     },
     {
       "id": "LabeledArrows-rightharpoonup-both",
       "source": "\\overset{#?}{\\underset{#?}{\\rightharpoonup}}",
-      "x": 1346,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-rightharpoonup-both.svg",
       "svg_sha256": "f88053e0e82650516e9842f5c0ccca28695f067996c4f8266acebab3ea33e9a6"
     },
     {
       "id": "LabeledArrows-leftharpoonup-top",
       "source": "\\overset{#?}{\\leftharpoonup}",
-      "x": 1430,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-leftharpoonup-top.svg",
       "svg_sha256": "13c91e720a10e44ef5b90d7615354ffd696f0be8c4b64dfedfdd20c1f2bd83b6"
     },
     {
       "id": "LabeledArrows-leftharpoonup-bottom",
       "source": "\\underset{#?}{\\leftharpoonup}",
-      "x": 1514,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-leftharpoonup-bottom.svg",
       "svg_sha256": "82af714254b1c8b3d5f96c3fdbf34456fd3fdda11f346594e5eeb1ca2aa9a31a"
     },
     {
       "id": "LabeledArrows-leftharpoonup-both",
       "source": "\\overset{#?}{\\underset{#?}{\\leftharpoonup}}",
-      "x": 1598,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-leftharpoonup-both.svg",
       "svg_sha256": "1b0ecb72ed3cf1d56debe9c2acc40a1bf1d953912d611a87074e3af32e5734d2"
     },
     {
       "id": "LabeledArrows-rightleftharpoons-top",
       "source": "\\overset{#?}{\\rightleftharpoons}",
-      "x": 1682,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-rightleftharpoons-top.svg",
       "svg_sha256": "632534aaf8baa8b3eff918e509ea76cfb3a0541e621d253916132ef8afb09541"
     },
     {
       "id": "LabeledArrows-rightleftharpoons-bottom",
       "source": "\\underset{#?}{\\rightleftharpoons}",
-      "x": 1766,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-rightleftharpoons-bottom.svg",
       "svg_sha256": "39f64495fd77b3027333048ed5a8f8d4f5c76deb32ccf86c8228f1478f080633"
     },
     {
       "id": "LabeledArrows-rightleftharpoons-both",
       "source": "\\overset{#?}{\\underset{#?}{\\rightleftharpoons}}",
-      "x": 1850,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-rightleftharpoons-both.svg",
       "svg_sha256": "7c4538c466ca0b7b2f21e11f2f11f8a486dcd5002eed5359162826610154f052"
     },
     {
       "id": "LabeledArrows-leftrightharpoons-top",
       "source": "\\overset{#?}{\\leftrightharpoons}",
-      "x": 1934,
-      "y": 1066,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-leftrightharpoons-top.svg",
       "svg_sha256": "92141580a04273e64dd017cfa71c292cbcd75b8965ca76809f394efd48ad27db"
     },
     {
       "id": "LabeledArrows-leftrightharpoons-bottom",
       "source": "\\underset{#?}{\\leftrightharpoons}",
-      "x": 2,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-leftrightharpoons-bottom.svg",
       "svg_sha256": "c22783d8dc040f23e4e44bac0a80446cb56a0bdf32bc2c82e8cca278d68b10bd"
     },
     {
       "id": "LabeledArrows-leftrightharpoons-both",
       "source": "\\overset{#?}{\\underset{#?}{\\leftrightharpoons}}",
-      "x": 86,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-leftrightharpoons-both.svg",
       "svg_sha256": "0a4e655f9a70e8a87db248047c3cb0b1083dfaf95f3a053cf3149316045c4693"
     },
     {
       "id": "LabeledArrows-mapsto-top",
       "source": "\\overset{#?}{\\mapsto}",
-      "x": 170,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-mapsto-top.svg",
       "svg_sha256": "12e5f6c608810743c6804b6dc837ba6ab998329d0295ea8c5a7ccd16a261091b"
     },
     {
       "id": "LabeledArrows-mapsto-bottom",
       "source": "\\underset{#?}{\\mapsto}",
-      "x": 254,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-mapsto-bottom.svg",
       "svg_sha256": "40b600ef51c7dde9f0cfccacb1763d2378e2b4620d78a11cc3b4cdd89f771eba"
     },
     {
       "id": "LabeledArrows-mapsto-both",
       "source": "\\overset{#?}{\\underset{#?}{\\mapsto}}",
-      "x": 338,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-mapsto-both.svg",
       "svg_sha256": "0b7c02ffd911ca02b476da7c8d838f822a8c15e75c0c0ca4b0347e1e01e6480c"
     },
     {
       "id": "LabeledArrows-rightleftarrows-top",
       "source": "\\overset{#?}{\\rightleftarrows}",
-      "x": 422,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-rightleftarrows-top.svg",
       "svg_sha256": "d8f1c5e8666b21e2218b686f38c27093ec189dbe060f99b51f81150fc4a603d2"
     },
     {
       "id": "LabeledArrows-rightleftarrows-bottom",
       "source": "\\underset{#?}{\\rightleftarrows}",
-      "x": 506,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-rightleftarrows-bottom.svg",
       "svg_sha256": "0114fe31f7a07d86fbac103c4e135645d2d65b3d715cd7f68b2ecaae999a9e00"
     },
     {
       "id": "LabeledArrows-rightleftarrows-both",
       "source": "\\overset{#?}{\\underset{#?}{\\rightleftarrows}}",
-      "x": 590,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "LabeledArrows-rightleftarrows-both.svg",
       "svg_sha256": "b277ba78d1cef3b7c42f8839e3ad66b7abea237d7caf99f4ac00b45235ca0a0a"
     },
     {
       "id": "Matrices-plain-1x2",
       "source": "\\begin{matrix} #? & #? \\end{matrix}",
-      "x": 674,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-plain-1x2.svg",
       "svg_sha256": "df60d3f8ef3a5965759cf87c9ea7401667072d80378032c8f3f8a98966f8d4cf"
     },
     {
       "id": "Matrices-plain-2x1",
       "source": "\\begin{matrix} #? \\\\ #? \\end{matrix}",
-      "x": 758,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-plain-2x1.svg",
       "svg_sha256": "647818ba9b1d0c72574ef7499c914b85dee58ce9d8919c4ba2cd30bac0d6cf9c"
     },
     {
       "id": "Matrices-plain-1x3",
       "source": "\\begin{matrix} #? & #? & #? \\end{matrix}",
-      "x": 842,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-plain-1x3.svg",
       "svg_sha256": "798ce590cdd3b0fd440c797fd24065671bcdb856a1611a9c34119c0c7bb426a5"
     },
     {
       "id": "Matrices-plain-3x1",
       "source": "\\begin{matrix} #? \\\\ #? \\\\ #? \\end{matrix}",
-      "x": 926,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-plain-3x1.svg",
       "svg_sha256": "c9e36b3bfc3c9d76c4a10738938a02c5e11cfab4200758d39f46b8c2fedf56f8"
     },
     {
       "id": "Matrices-plain-2x2",
       "source": "\\begin{matrix} #? & #? \\\\ #? & #? \\end{matrix}",
-      "x": 1010,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-plain-2x2.svg",
       "svg_sha256": "7be62b5af3535ed712c4893b06bb521a041913d7501ded85545d5cd54ab8ac07"
     },
     {
       "id": "Matrices-plain-3x3",
       "source": "\\begin{matrix} #? & #? & #? \\\\ #? & #? & #? \\\\ #? & #? & #? \\end{matrix}",
-      "x": 1094,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-plain-3x3.svg",
       "svg_sha256": "b27d424d21c6ff1908b535b4aa0f3746ad4898b995e606ff6f4e081b45c462de"
     },
     {
       "id": "Matrices-plain-1x4",
       "source": "\\begin{matrix} #? & #? & #? & #? \\end{matrix}",
-      "x": 1178,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-plain-1x4.svg",
       "svg_sha256": "8006cb1e5f710816aee176481e3ee7f6c012f665bc49217bd47fdc0bec6ec476"
     },
     {
       "id": "Matrices-plain-4x1",
       "source": "\\begin{matrix} #? \\\\ #? \\\\ #? \\\\ #? \\end{matrix}",
-      "x": 1262,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-plain-4x1.svg",
       "svg_sha256": "aac05483fec0a99af9810ffb1b6d41b68d19f567d8fa09c8fc1c91f4753086bd"
     },
     {
       "id": "Matrices-plain-4x4",
       "source": "\\begin{matrix} #? & #? & #? & #? \\\\ #? & #? & #? & #? \\\\ #? & #? & #? & #? \\\\ #? & #? & #? & #? \\end{matrix}",
-      "x": 1346,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-plain-4x4.svg",
       "svg_sha256": "6a3704e370f57c6866a51fbbda14cd50d452e8dbca8dd6cc9b6ce50a4180b488"
     },
     {
       "id": "Matrices-pmatrix2",
       "source": "\\begin{pmatrix} #? & #? \\\\ #? & #? \\end{pmatrix}",
-      "x": 1430,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-pmatrix2.svg",
       "svg_sha256": "b18bac3f42551164ad98f818835b623ebc3511207ff4b9a8d6c61453360b2db2"
     },
     {
       "id": "Matrices-pmatrix3",
       "source": "\\begin{pmatrix} #? & #? & #? \\\\ #? & #? & #? \\\\ #? & #? & #? \\end{pmatrix}",
-      "x": 1514,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-pmatrix3.svg",
       "svg_sha256": "60582de62c74aa09102d41a89e67335291d45aa5f7ed00c667245fe5f8c163b2"
     },
     {
       "id": "Matrices-bmatrix2",
       "source": "\\begin{bmatrix} #? & #? \\\\ #? & #? \\end{bmatrix}",
-      "x": 1598,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-bmatrix2.svg",
       "svg_sha256": "bf423ec9e67363f2d0b3847a9deb858aed5a47fbbe7d8a352771b782eff55afd"
     },
     {
       "id": "Matrices-bmatrix3",
       "source": "\\begin{bmatrix} #? & #? & #? \\\\ #? & #? & #? \\\\ #? & #? & #? \\end{bmatrix}",
-      "x": 1682,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-bmatrix3.svg",
       "svg_sha256": "f0a9e5b722539e41c48f6d3f32742ba8648b614072d757ff28bda009ba69ab50"
     },
     {
       "id": "Matrices-vmatrix2",
       "source": "\\begin{vmatrix} #? & #? \\\\ #? & #? \\end{vmatrix}",
-      "x": 1766,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-vmatrix2.svg",
       "svg_sha256": "d16226dae0a8d9ee24a0fcb23d8b86f10be2f64a6f13bec7944a36759eb9f80f"
     },
     {
       "id": "Matrices-vmatrix3",
       "source": "\\begin{vmatrix} #? & #? & #? \\\\ #? & #? & #? \\\\ #? & #? & #? \\end{vmatrix}",
-      "x": 1850,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-vmatrix3.svg",
       "svg_sha256": "265c2dfcafc7bea11cde21ea107b69cbf6c33ee5def7bbe31d92336cde1228fe"
     },
     {
       "id": "Matrices-Vmatrix2",
       "source": "\\begin{Vmatrix} #? & #? \\\\ #? & #? \\end{Vmatrix}",
-      "x": 1934,
-      "y": 1122,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-Vmatrix2--cap.svg",
       "svg_sha256": "00c766edefa8410dfccdf4272ee88c6bb1717e2cae9a50e7c16e9bcbb3d98374"
     },
     {
       "id": "Matrices-Vmatrix3",
       "source": "\\begin{Vmatrix} #? & #? & #? \\\\ #? & #? & #? \\\\ #? & #? & #? \\end{Vmatrix}",
-      "x": 2,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-Vmatrix3--cap.svg",
       "svg_sha256": "199d633c052d370e6da1fb470cb85cd069c3bc53219720f41aef2e326e2f5f71"
     },
     {
       "id": "Matrices-dots-row",
       "source": "\\begin{matrix} #? & \\cdots & #? \\end{matrix}",
-      "x": 86,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-dots-row.svg",
       "svg_sha256": "1ada3645038e9be6ac9ba7ec52be051596e6c4d27d91aac2260266fce6cfb7d6"
     },
     {
       "id": "Matrices-dots-column",
       "source": "\\begin{matrix} #? \\\\ \\vdots \\\\ #? \\end{matrix}",
-      "x": 170,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-dots-column.svg",
       "svg_sha256": "008deb2ca089eb3b678ef43e1190c7843fb2644c5a6caa3786968aa508747a3f"
     },
     {
       "id": "Matrices-dots-matrix",
       "source": "\\begin{matrix} #? & \\cdots & #? \\\\ \\vdots & \\ddots & \\vdots \\\\ #? & \\cdots & #? \\end{matrix}",
-      "x": 254,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Matrices-dots-matrix.svg",
       "svg_sha256": "ee346b80d4af7db3e0af216aa3aff08451cc39233d59e0d6a44e34e4d9d5cde4"
     },
     {
       "id": "Boxes-top-left",
       "source": "\\enclose{top left}{#?}",
-      "x": 338,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Boxes-top-left.svg",
       "svg_sha256": "a362f71a2ca521fba08d8b23231d78b3bb028fcdfe4e06a416b21fbad32a9756"
     },
     {
       "id": "Boxes-top-right",
       "source": "\\enclose{top right}{#?}",
-      "x": 422,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Boxes-top-right.svg",
       "svg_sha256": "c4d100350a5724d5d1cfc291e707bd5592d9a1fb904a43cc69de3625721735bd"
     },
     {
       "id": "Boxes-bottom-left",
       "source": "\\enclose{bottom left}{#?}",
-      "x": 506,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Boxes-bottom-left.svg",
       "svg_sha256": "9e1937190269ff2ad91eb9e314b8ee79e86e5030b4f3eb5c4c6824450ceece28"
     },
     {
       "id": "Boxes-bottom-right",
       "source": "\\enclose{bottom right}{#?}",
-      "x": 590,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Boxes-bottom-right.svg",
       "svg_sha256": "1fb75c3751a66bf09714d230ce63a7c6b1b87de564bc11c1ff727581fd351337"
     },
     {
       "id": "Boxes-box",
       "source": "\\enclose{box}{#?}",
-      "x": 674,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Boxes-box.svg",
       "svg_sha256": "a8a5cc5ce5487aa1149ff7854d08fec4ffe27860cb13ff32c92a8a31b3251e77"
     },
     {
       "id": "Boxes-roundedbox",
       "source": "\\enclose{roundedbox}{#?}",
-      "x": 758,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Boxes-roundedbox.svg",
       "svg_sha256": "24b4111ab694baac64d854ffdbc99f8f5b338166afad51a75d2fd2187ac65a98"
     },
     {
       "id": "Boxes-top-bottom-left",
       "source": "\\enclose{top bottom left}{#?}",
-      "x": 842,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Boxes-top-bottom-left.svg",
       "svg_sha256": "5b3060fe224f0084bf9309e14d49f9d8f32800452a7d4a463ed7f3de2813eb07"
     },
     {
       "id": "Boxes-top-bottom-right",
       "source": "\\enclose{top bottom right}{#?}",
-      "x": 926,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Boxes-top-bottom-right.svg",
       "svg_sha256": "a1d76012db1594ca6ae25fe49d6eb4acdd57c1d9a7f01765a8a062130f1ef46c"
     },
     {
       "id": "Boxes-top-left-right",
       "source": "\\enclose{top left right}{#?}",
-      "x": 1010,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Boxes-top-left-right.svg",
       "svg_sha256": "20a9e8594ebb70000e68f9558916e0241e636eb9fd33bed18f328a8a42548210"
     },
     {
       "id": "Boxes-bottom-left-right",
       "source": "\\enclose{bottom left right}{#?}",
-      "x": 1094,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Boxes-bottom-left-right.svg",
       "svg_sha256": "55968f635e2bb3b82ff32705d2a49916ce3b3acc5196e0b47e1cd91d139d16b3"
     },
     {
       "id": "Spaces-space-0.083333",
       "source": "\\hspace{0.083333em}",
-      "x": 1178,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Spaces-space-0.083333.svg",
       "svg_sha256": "69a0ed0e282682f520d3fc218e5839574bc92f620364e72a193e70c5ceecf4a0"
     },
     {
       "id": "Spaces-space-0.166667",
       "source": "\\,",
-      "x": 1262,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Spaces-space-0.166667.svg",
       "svg_sha256": "17105e1721e0129e904094791f3df6e3e9e639fb4678060f3faf34496c20ac2b"
     },
     {
       "id": "Spaces-space-0.222222",
       "source": "\\:",
-      "x": 1346,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Spaces-space-0.222222.svg",
       "svg_sha256": "5eb6669c33d0478b3ae3dbe5012bfd6953dc0f19162e8c3034db237c0c573144"
     },
     {
       "id": "Spaces-space-0.277778",
       "source": "\\;",
-      "x": 1430,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Spaces-space-0.277778.svg",
       "svg_sha256": "6644cd501662a56548bec406c397b48653eceb24780f0a1cc5133b381ca9d471"
     },
     {
       "id": "Spaces-space-1",
       "source": "\\quad",
-      "x": 1514,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Spaces-space-1.svg",
       "svg_sha256": "9092d713847570810f99ab98cf94ea6301b1a667e76e2b2ea5f75cd165319eb4"
     },
     {
       "id": "Spaces-space-2",
       "source": "\\qquad",
-      "x": 1598,
-      "y": 1178,
-      "w": 80,
-      "h": 52,
+      "svg": "Spaces-space-2.svg",
       "svg_sha256": "b7f52d6b50642aaabb9afba354bbfeee094ab6e5a4e25ca8804c61e58f2ce5e1"
     }
   ]
