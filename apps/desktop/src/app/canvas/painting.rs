@@ -273,6 +273,7 @@ impl App {
                     } else {
                         self.caret_blink = None;
                     }
+                    self.draw_mode_popup(ui, origin, scale);
                     self.keyboard_handled = false;
                     if self.command_input.is_some() && ui.is_enabled() {
                         let cursor = self

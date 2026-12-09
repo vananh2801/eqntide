@@ -194,6 +194,7 @@ impl App {
                 match Editor::try_new(&math) {
                     Ok(editor) => {
                         self.editor = editor;
+                        self.mode_popup.reset();
                         self.matrix_dialog = None;
                         self.command_input = None;
                         self.latex_groups.clear();

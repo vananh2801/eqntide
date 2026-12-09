@@ -251,6 +251,8 @@ pub struct App {
     pub(super) keyboard_handled: bool,
     /// Blink timer state `(caret, revision, cmd_len, phase_start)`.
     pub(super) caret_blink: Option<(Caret, u64, usize, f64)>,
+    /// Transient Text/Math feedback and mode observation baseline.
+    mode_popup: canvas::ModePopupState,
 
     // ── Navigation, Palette & Icons ──────────────────────────────────────────
     /// Active main view tab (`0` Editor, `1` Batch DOCX, `2` Settings, `3` About).
@@ -536,6 +538,7 @@ impl App {
             active_editor_focus: StartupFocus::Canvas,
             pending_focus_restore: Some(StartupFocus::Canvas),
             caret_blink: None,
+            mode_popup: canvas::ModePopupState::default(),
             shortcuts: ShortcutMap::default_map(),
             shortcut_capture: None,
             shortcut_capture_error: None,

@@ -43,6 +43,7 @@ impl App {
         self.sync_icon_scale(ui.ctx());
         self.save_clicked = false;
         self.keyboard_handled = false;
+        self.reset_mode_popup_if_inactive(ui);
         if self.tab == 0
             && !self.draft_dirty
             && !self.busy
@@ -165,6 +166,7 @@ impl App {
                     },
                 );
             });
+        self.reset_mode_popup_if_inactive(ui);
         let divider_stroke = Stroke::new(1.0, tokens.border);
         ui.painter().hline(
             status_rect.x_range(),

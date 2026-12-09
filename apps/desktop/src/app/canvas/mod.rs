@@ -17,10 +17,13 @@ mod boundaries;
 mod focus;
 mod geometry;
 mod hit_test;
+mod mode_popup;
 mod navigation;
 mod painting;
 mod selection;
 mod structural;
+
+pub(in crate::app) use mode_popup::ModePopupState;
 
 struct ActiveEmbellishment<'a> {
     over: Option<&'a eqntide_editor::Node>,
