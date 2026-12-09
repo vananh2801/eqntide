@@ -279,6 +279,10 @@ fn palette_icons_use_theme_contrast_and_physical_dpi() {
 fn footer_settings_and_about_tabs_work_and_toggle_theme() {
     let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        ctx.style_mut_of(theme, |style| style.animation_time = 0.0);
+    }
     ctx.set_theme(egui::Theme::Dark);
 
     for (icon, expected_tab) in [
@@ -338,13 +342,14 @@ fn footer_settings_and_about_tabs_work_and_toggle_theme() {
         .iter()
         .any(|text| text.starts_with("Bidirectional math equation")));
     assert!(texts.iter().any(|text| text == env!("CARGO_PKG_AUTHORS")));
-    assert!(texts
-        .iter()
-        .any(|text| text == env!("CARGO_PKG_REPOSITORY")));
+    assert!(texts.iter().any(|text| text == "GitHub"));
     assert!(app.logo_texture.is_some());
 
     // Verify Settings switches theme from Dark -> Light via selectable Light/Dark buttons
     app.tab = 2;
+    ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui))
+        .textures_delta
+        .clear();
     let mut settings_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui));
     settings_out.textures_delta.clear();
     let dark_tokens = ThemeTokens::for_mode(true);

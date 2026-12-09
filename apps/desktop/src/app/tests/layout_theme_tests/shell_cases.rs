@@ -383,7 +383,7 @@ fn status_navigation_handles_drafts_blocking_states_and_secondary_views() {
 }
 
 #[test]
-fn about_card_spans_full_central_panel_width() {
+fn about_cards_span_full_central_panel_width() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     ctx.set_theme(egui::Theme::Dark);
@@ -397,7 +397,35 @@ fn about_card_spans_full_central_panel_width() {
         let out = run_ui_pass_sized(&ctx, &mut app, size);
         let expected_width = width - 2.0 * theme::SPACE_LG;
         let expected_title = format!("EqnTide {}", crate::version::app_version());
-        let cards = card_rects_for_section_titles(&out, tokens, &[expected_title.as_str()]);
+        let cards = card_rects_for_section_titles(
+            &out,
+            tokens,
+            &[
+                expected_title.as_str(),
+                "Updates",
+                "Support & error reports",
+            ],
+        );
+        for card in &cards {
+            assert!((card.width() - cards[0].width()).abs() <= 0.5);
+            assert!((card.left() - theme::SPACE_LG).abs() <= 1.0);
+        }
+        for pair in cards.windows(2) {
+            assert!(pair[1].top() > pair[0].bottom());
+        }
+        for (card_index, caption) in [
+            (1, "Check for updates"),
+            (2, "Report an Issue on GitHub"),
+            (2, "Open folder"),
+            (2, "Choose folder…"),
+            (2, "Reset default"),
+        ] {
+            let position = find_text_center(&out, |text| text == caption);
+            assert!(
+                cards[card_index].contains(position),
+                "{caption} outside its card"
+            );
+        }
         let rect = cards[0];
         assert!(
             rect.width() >= expected_width - 24.0 && rect.width() <= expected_width + 0.5,
@@ -410,10 +438,10 @@ fn about_card_spans_full_central_panel_width() {
             "About card left {} misaligned at width {width}",
             rect.left()
         );
-        let github_pos = find_text_center(&out, |text| text == env!("CARGO_PKG_REPOSITORY"));
+        let github_pos = find_text_center(&out, |text| text == "GitHub");
         assert!(
             rect.contains(github_pos),
-            "About metadata grid should sit inside full-width card {rect:?}"
+            "About metadata should sit inside full-width card {rect:?}"
         );
         let logo_tex = app.logo_texture.as_ref().expect("about logo texture").id();
         let logo_rect = out
@@ -456,7 +484,25 @@ fn about_card_spans_full_central_panel_width() {
                 _ => None,
             })
             .expect("about desc rect");
-        let text_mid_y = (title_rect.top() + desc_rect.bottom()) * 0.5;
+        let metadata_rect = out
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text_shape) if text_shape.galley.text() == "GitHub" => {
+                    Some(clipped.shape.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .expect("about metadata rect");
+        assert!(metadata_rect.top() > desc_rect.bottom());
+        assert!(metadata_rect.left() > logo_rect.right());
+        assert!(metadata_rect.bottom() <= logo_rect.bottom() + 1.0);
+        let author_pos = find_text_center(&out, |text| text == env!("CARGO_PKG_AUTHORS"));
+        let license_pos = find_text_center(&out, |text| text == "MIT License");
+        assert!(author_pos.x > logo_rect.right());
+        assert!((author_pos.y - github_pos.y).abs() <= 1.0);
+        assert!((license_pos.y - github_pos.y).abs() <= 1.0);
+        let text_mid_y = (title_rect.top() + metadata_rect.bottom()) * 0.5;
         assert!(
             (text_mid_y - logo_rect.center().y).abs() <= 2.5,
             "about header text ({text_mid_y}) should align vertically with logo ({})",

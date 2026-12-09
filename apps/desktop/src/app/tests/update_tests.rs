@@ -27,7 +27,7 @@ fn about_tab_starts_idle_without_starting_update_check() {
     ThemeTokens::apply_style(&ctx);
     ctx.set_theme(egui::Theme::Dark);
     let tokens = ThemeTokens::for_mode(true);
-    let mut app = super::helpers::app();
+    let mut app = crate::app::tests::helpers::app();
 
     for tab in [0, 1, 2, 3] {
         app.tab = tab;
@@ -37,15 +37,14 @@ fn about_tab_starts_idle_without_starting_update_check() {
 
     assert_eq!(app.update_state, UpdateState::Idle);
     assert_eq!(app.update_check_seq, 0);
-    let expected_title = format!("EqnTide {}", crate::version::app_version());
-    let cards = card_rects_for_section_titles(&about_out, tokens, &[expected_title.as_str()]);
+    let cards = card_rects_for_section_titles(&about_out, tokens, &["Updates"]);
     let button_pos = find_text_center(&about_out, |text| text == "Check for updates");
     assert!(cards[0].contains(button_pos));
 }
 
 #[test]
 fn update_check_events_ignore_stale_sequences_and_deduplicate_in_flight() {
-    let mut app = super::helpers::app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
 
     app.update_check_seq = 2;
@@ -96,7 +95,7 @@ fn about_update_states_render_expected_controls_and_open_validated_url() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     ctx.set_theme(egui::Theme::Light);
-    let mut app = super::helpers::app();
+    let mut app = crate::app::tests::helpers::app();
     app.tab = 3;
 
     app.update_state = UpdateState::Checking;
@@ -180,13 +179,13 @@ fn about_repository_hyperlink_and_browser_links_feature_are_wired() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     ctx.set_theme(egui::Theme::Dark);
-    let mut app = super::helpers::app();
+    let mut app = crate::app::tests::helpers::app();
     app.tab = 3;
 
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let about_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let repo_url = env!("CARGO_PKG_REPOSITORY");
-    let repo_pos = find_text_center(&about_out, |text| text == repo_url);
+    let repo_pos = find_text_center(&about_out, |text| text == "GitHub");
     let clicked_out = run_ui_pass_frame(&ctx, &mut app, click_events(repo_pos));
     assert!(has_open_url(&clicked_out, repo_url));
 
@@ -230,7 +229,7 @@ fn about_error_reports_and_support_controls_persist_reset_and_open_issue_url() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     ctx.set_theme(egui::Theme::Dark);
-    let mut app = super::helpers::app();
+    let mut app = crate::app::tests::helpers::app();
     app.settings_path = Some(settings_path.clone());
     app.tab = 3;
 

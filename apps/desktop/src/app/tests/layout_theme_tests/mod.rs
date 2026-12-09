@@ -5,6 +5,7 @@ use crate::theme;
 use eframe::egui::{Color32, Stroke};
 use eqntide::MathNode;
 
+mod about_cases;
 mod background_cases;
 mod canvas_cases;
 mod navigation_cases;
