@@ -6,10 +6,10 @@ use super::{
 };
 use crate::theme::{self, ThemeTokens};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
+use std::{ops::RangeInclusive, sync::Arc};
 
 const HORIZONTAL_OVERFLOW_STRIP_WIDTH: f32 = 12.0;
 const HORIZONTAL_OVERFLOW_FADE_WIDTH: f32 = 14.0;
-use std::{ops::RangeInclusive, sync::Arc};
 
 /// Styles and enables a primary action widget using the supplied [`ThemeTokens`].
 pub(crate) fn primary_button_with<R>(
@@ -83,10 +83,7 @@ pub(crate) fn icon_primary_button(
     };
     let image = icons.image(ui.ctx(), icon, UI_ICON_SIZE, tint);
     primary_button_with(ui, tokens, enabled, |ui| {
-        ui.add(
-            egui::Button::image_and_text(image, label)
-                .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
-        )
+        ui.add(egui::Button::new((image, label)).min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)))
     })
 }
 
@@ -105,9 +102,7 @@ pub(crate) fn icon_standard_button(
 ) -> egui::Response {
     let tint = tokens.icon_tint(false, ui.is_enabled());
     let image = icons.image(ui.ctx(), icon, UI_ICON_SIZE, tint);
-    ui.add(
-        egui::Button::image_and_text(image, label).min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
-    )
+    ui.add(egui::Button::new((image, label)).min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)))
 }
 
 /// Renders a compact-height (`24px`) secondary button for dense toolbars and tree rows.

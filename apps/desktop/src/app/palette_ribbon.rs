@@ -171,11 +171,13 @@ impl App {
             .map_or_else(
                 || egui::Button::new(label).wrap_mode(egui::TextWrapMode::Truncate),
                 |(atlas, entry)| {
-                    egui::Button::new(
-                        egui::Image::new((atlas.texture.id(), entry.display_size))
+                    egui::Button::new(ui::svg::SvgImage::new(
+                        egui::Image::new((atlas.texture_id(entry), entry.display_size))
                             .uv(entry.uv)
                             .tint(icon_color),
-                    )
+                        entry.display_size,
+                        atlas.pixel_size,
+                    ))
                 },
             );
         labeled_palette_button(ui, rect, button, label)

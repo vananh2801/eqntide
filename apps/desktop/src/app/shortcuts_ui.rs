@@ -275,7 +275,6 @@ impl App {
             return;
         }
 
-        self.ensure_palette_atlas(ui.ctx());
         let icon_tint = tokens.icon_tint(false, ui.is_enabled());
         let mut clicked_record: Option<(&'static str, bool)> = None;
         let mut clicked_clear: Option<&'static str> = None;
@@ -298,7 +297,10 @@ impl App {
                     rows.len(),
                     |ui, row_range| {
                         ui.spacing_mut().item_spacing.y = theme::SPACE_XS;
-                        for row in &rows[row_range] {
+                        let visible_rows = &rows[row_range];
+                        let sources = visible_rows.iter().map(|row| row.source).collect();
+                        self.ensure_palette_sources(ui.ctx(), sources, SHORTCUT_ICON_SIZE);
+                        for row in visible_rows {
                             let is_recording = self.shortcut_capture == Some(row.source);
                             let binding = self.shortcuts.binding_for(row.source);
                             let atlas_uv = self.palette_atlas.as_ref().and_then(|atlas| {
@@ -311,13 +313,17 @@ impl App {
                                 |ui| {
                                     if let Some((atlas, entry)) = atlas_uv {
                                         let image = egui::Image::new((
-                                            atlas.texture.id(),
+                                            atlas.texture_id(entry),
                                             SHORTCUT_ICON_SIZE,
                                         ))
                                         .uv(entry.uv)
                                         .tint(icon_tint);
-                                        ui.add_sized(SHORTCUT_ICON_SIZE, image)
-                                            .on_hover_text(row.label);
+                                        ui.add(ui::svg::SvgImage::new(
+                                            image,
+                                            SHORTCUT_ICON_SIZE,
+                                            atlas.pixel_size,
+                                        ))
+                                        .on_hover_text(row.label);
                                     } else {
                                         ui.allocate_space(SHORTCUT_ICON_SIZE);
                                     }

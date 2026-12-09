@@ -1,125 +1,159 @@
-//! Bundled Tabler UI icon lookup and lazy GPU texture caching.
+//! Bundled Tabler SVG lookup and bounded, DPI-aware monochrome texture caching.
 
+use super::svg;
 use eframe::egui::{self, Color32, Vec2};
 use std::collections::HashMap;
 
 /// Default logical size (in DIP) for standard toolbar and button icons.
 pub(crate) const UI_ICON_SIZE: f32 = 16.0;
 
-/// Lazy texture cache for bundled Tabler UI icons keyed by canonical icon name.
+/// Current-scale textures shared across theme and interaction color states.
 #[derive(Default)]
 pub(crate) struct IconCache {
-    textures: HashMap<&'static str, egui::TextureHandle>,
+    textures: HashMap<(&'static str, [usize; 2]), egui::TextureHandle>,
+    scale_key: [usize; 7],
 }
 
 impl IconCache {
-    /// Returns a cached texture handle for `name`, if already uploaded.
+    /// Releases obsolete scale variants; returns whether the effective sizes changed.
+    pub(crate) fn sync_scale(&mut self, ctx: &egui::Context) -> bool {
+        let key = [16.0, 20.0, 40.0, 26.0, 44.0, 28.6, 80.0]
+            .map(|size| svg::physical_size(Vec2::splat(size), ctx.pixels_per_point())[0]);
+        if self.scale_key == key {
+            return false;
+        }
+        self.scale_key = key;
+        self.textures.clear();
+        true
+    }
+
+    /// Returns the largest current-scale texture for a name in tests.
     #[cfg(test)]
     pub(crate) fn get(&self, name: &str) -> Option<&egui::TextureHandle> {
-        self.textures.get(name)
+        self.textures
+            .iter()
+            .filter(|((key, _), _)| *key == name)
+            .max_by_key(|((_, size), _)| size[0])
+            .map(|(_, texture)| texture)
     }
 
-    /// Returns the uploaded GPU texture ID for `name`, if already cached.
+    /// Returns the uploaded texture ID for a name in tests.
     #[cfg(test)]
     pub(crate) fn texture_id(&self, name: &str) -> Option<egui::TextureId> {
-        self.textures.get(name).map(egui::TextureHandle::id)
+        self.textures
+            .iter()
+            .filter(|((key, _), _)| *key == name)
+            .min_by_key(|((_, size), _)| size[0])
+            .map(|(_, texture)| texture.id())
     }
 
-    /// Loads (if needed) and returns a tinted `egui::Image` for the named Tabler icon.
+    /// Returns a tinted image, rasterizing only on artwork or physical-size cache misses.
     pub(crate) fn image(
         &mut self,
         ctx: &egui::Context,
         name: &'static str,
         size: f32,
         tint: Color32,
-    ) -> egui::Image<'static> {
-        let texture_id = self
-            .textures
-            .entry(name)
-            .or_insert_with(|| {
-                let pixels = image::load_from_memory(tabler_icon_bytes(name))
-                    .expect("bundled tabler icon is valid")
-                    .to_rgba8();
-                let image = egui::ColorImage::from_rgba_unmultiplied(
-                    [pixels.width() as usize, pixels.height() as usize],
-                    pixels.as_raw(),
-                );
-                ctx.load_texture(
-                    format!("tabler-icon-{name}"),
-                    image,
-                    egui::TextureOptions::LINEAR,
-                )
-            })
-            .id();
-        egui::Image::new((texture_id, Vec2::splat(size))).tint(tint)
+    ) -> svg::SvgImage {
+        self.sync_scale(ctx);
+        let dimensions = svg::physical_size(Vec2::splat(size), ctx.pixels_per_point());
+        let texture = self.textures.entry((name, dimensions)).or_insert_with(|| {
+            let mut source = tabler_icon_source(name).replace("currentColor", "#FFFFFF");
+            if matches!(
+                name,
+                "math-x-divide-y"
+                    | "x-power-y"
+                    | "parentheses"
+                    | "math-integral"
+                    | "sum"
+                    | "matrix"
+                    | "overline"
+                    | "math-sin"
+                    | "math-equal-lower"
+                    | "arrows-left-right"
+                    | "arrow-autofit-right"
+                    | "math-avg"
+                    | "alpha"
+            ) {
+                source = source
+                    .replacen("stroke-width=\"2\"", "stroke-width=\"2.45\"", 1)
+                    .replacen("viewBox=\"0 0 24 24\"", "viewBox=\"0.5 0.5 23 23\"", 1);
+            }
+            ctx.load_texture(
+                format!("tabler-icon-{name}"),
+                svg::rasterize(source.as_bytes(), dimensions),
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        svg::SvgImage::new(
+            egui::Image::new((texture.id(), Vec2::splat(size))).tint(tint),
+            Vec2::splat(size),
+            dimensions,
+        )
     }
 }
 
-/// Returns embedded PNG bytes for the named bundled Tabler UI icon.
-pub(crate) fn tabler_icon_bytes(name: &str) -> &'static [u8] {
+/// Returns embedded SVG markup for the named bundled Tabler UI icon.
+pub(crate) fn tabler_icon_source(name: &str) -> &'static str {
     match name {
-        "alpha" => include_bytes!("../../../../assets/icons/generated/desktop/alpha.png"),
+        "alpha" => include_str!("../../../../assets/icons/sources/tabler/alpha.svg"),
         "arrow-autofit-right" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/arrow-autofit-right.png")
+            include_str!("../../../../assets/icons/sources/tabler/arrow-autofit-right.svg")
         }
         "arrow-back-up" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/arrow-back-up.png")
+            include_str!("../../../../assets/icons/sources/tabler/arrow-back-up.svg")
         }
         "arrow-forward-up" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/arrow-forward-up.png")
+            include_str!("../../../../assets/icons/sources/tabler/arrow-forward-up.svg")
         }
         "arrows-left-right" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/arrows-left-right.png")
+            include_str!("../../../../assets/icons/sources/tabler/arrows-left-right.svg")
         }
         "brand-github" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/brand-github.png")
+            include_str!("../../../../assets/icons/sources/tabler/brand-github.svg")
         }
         "chevron-left" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/chevron-left.png")
+            include_str!("../../../../assets/icons/sources/tabler/chevron-left.svg")
         }
-        "file" => include_bytes!("../../../../assets/icons/generated/desktop/file.png"),
+        "file" => include_str!("../../../../assets/icons/sources/tabler/file.svg"),
         "file-type-docx" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/file-type-docx.png")
+            include_str!("../../../../assets/icons/sources/tabler/file-type-docx.svg")
         }
-        "folder" => include_bytes!("../../../../assets/icons/generated/desktop/folder.png"),
+        "folder" => include_str!("../../../../assets/icons/sources/tabler/folder.svg"),
         "folder-open" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/folder-open.png")
+            include_str!("../../../../assets/icons/sources/tabler/folder-open.svg")
         }
         "info-circle" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/info-circle.png")
+            include_str!("../../../../assets/icons/sources/tabler/info-circle.svg")
         }
         "layout-sidebar-left-expand" => {
-            include_bytes!(
-                "../../../../assets/icons/generated/desktop/layout-sidebar-left-expand.png"
-            )
+            include_str!("../../../../assets/icons/sources/tabler/layout-sidebar-left-expand.svg")
         }
         "layout-sidebar-left-collapse" => {
-            include_bytes!(
-                "../../../../assets/icons/generated/desktop/layout-sidebar-left-collapse.png"
-            )
+            include_str!("../../../../assets/icons/sources/tabler/layout-sidebar-left-collapse.svg")
         }
-        "license" => include_bytes!("../../../../assets/icons/generated/desktop/license.png"),
-        "math-avg" => include_bytes!("../../../../assets/icons/generated/desktop/math-avg.png"),
+        "license" => include_str!("../../../../assets/icons/sources/tabler/license.svg"),
+        "math-avg" => include_str!("../../../../assets/icons/sources/tabler/math-avg.svg"),
         "math-equal-lower" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/math-equal-lower.png")
+            include_str!("../../../../assets/icons/sources/tabler/math-equal-lower.svg")
         }
         "math-integral" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/math-integral.png")
+            include_str!("../../../../assets/icons/sources/tabler/math-integral.svg")
         }
-        "math-sin" => include_bytes!("../../../../assets/icons/generated/desktop/math-sin.png"),
+        "math-sin" => include_str!("../../../../assets/icons/sources/tabler/math-sin.svg"),
         "math-x-divide-y" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/math-x-divide-y.png")
+            include_str!("../../../../assets/icons/sources/tabler/math-x-divide-y.svg")
         }
-        "matrix" => include_bytes!("../../../../assets/icons/generated/desktop/matrix.png"),
-        "pencil" => include_bytes!("../../../../assets/icons/generated/desktop/pencil.png"),
-        "overline" => include_bytes!("../../../../assets/icons/generated/desktop/overline.png"),
+        "matrix" => include_str!("../../../../assets/icons/sources/tabler/matrix.svg"),
+        "pencil" => include_str!("../../../../assets/icons/sources/tabler/pencil.svg"),
+        "overline" => include_str!("../../../../assets/icons/sources/tabler/overline.svg"),
         "parentheses" => {
-            include_bytes!("../../../../assets/icons/generated/desktop/parentheses.png")
+            include_str!("../../../../assets/icons/sources/tabler/parentheses.svg")
         }
-        "settings" => include_bytes!("../../../../assets/icons/generated/desktop/settings.png"),
-        "sum" => include_bytes!("../../../../assets/icons/generated/desktop/sum.png"),
-        "user" => include_bytes!("../../../../assets/icons/generated/desktop/user.png"),
-        "x-power-y" => include_bytes!("../../../../assets/icons/generated/desktop/x-power-y.png"),
+        "settings" => include_str!("../../../../assets/icons/sources/tabler/settings.svg"),
+        "sum" => include_str!("../../../../assets/icons/sources/tabler/sum.svg"),
+        "user" => include_str!("../../../../assets/icons/sources/tabler/user.svg"),
+        "x-power-y" => include_str!("../../../../assets/icons/sources/tabler/x-power-y.svg"),
         other => panic!("unknown tabler icon: {other}"),
     }
 }

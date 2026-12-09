@@ -261,7 +261,11 @@ fn palette_icons_use_theme_contrast_and_physical_dpi() {
         let texture_ids = app.palette_texture_ids();
         assert_eq!(texture_ids.len(), 1);
         let atlas = app.palette_atlas.as_ref().expect("shared palette atlas");
-        assert_eq!(atlas.texture.size(), [2016, 1232]);
+        assert_eq!(atlas.pixel_size, [60, 39]);
+        assert_eq!(
+            atlas.entries.len(),
+            palette::items_for_ui_group(&app.category).len()
+        );
         let tinted_match = output.shapes.iter().any(|clipped| match &clipped.shape {
             egui::Shape::Rect(rect_shape) => rect_shape.brush.as_ref().is_some_and(|brush| {
                 texture_ids.contains(&brush.fill_texture_id) && rect_shape.fill == expected_tint
@@ -425,7 +429,7 @@ fn footer_settings_and_about_tabs_work_and_toggle_theme() {
 }
 
 #[test]
-fn sidebar_icons_load_48px_textures_and_tint_across_themes() {
+fn sidebar_icons_rasterize_at_physical_size_and_tint_across_themes() {
     let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     for dpi in [1.0, 2.0] {
@@ -438,7 +442,7 @@ fn sidebar_icons_load_48px_textures_and_tint_across_themes() {
                     .ui_icons
                     .get(icon_name)
                     .unwrap_or_else(|| panic!("missing texture for {icon_name}"));
-                assert_eq!(handle.size(), [48, 48]);
+                assert_eq!(handle.size(), [(20.0 * dpi) as usize; 2]);
                 let tex_id = handle.id();
                 let icon_rect = out
                     .shapes

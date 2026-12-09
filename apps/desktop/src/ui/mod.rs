@@ -3,4 +3,5 @@
 pub(crate) mod icons;
 pub(crate) mod modal;
 pub(crate) mod scroll;
+pub(crate) mod svg;
 pub(crate) mod widgets;

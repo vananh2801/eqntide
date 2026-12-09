@@ -40,6 +40,7 @@ const STATUS_SEPARATOR_HEIGHT: f32 = 20.0;
 impl App {
     /// Renders the window chrome (status bar, sidebar, palette ribbon, footer) and active tab content.
     pub(super) fn draw_shell(&mut self, ui: &mut egui::Ui) {
+        self.sync_icon_scale(ui.ctx());
         self.save_clicked = false;
         self.keyboard_handled = false;
         if self.tab == 0
@@ -204,7 +205,7 @@ impl App {
                         icon_color,
                     );
                     let button = if self.persisted.sidebar_collapsed {
-                        egui::Button::new(image.alt_text(group.label))
+                        egui::Button::new(image)
                     } else {
                         egui::Button::new((
                             image,
@@ -220,6 +221,14 @@ impl App {
                                 .gap(0.0)
                                 .wrap_mode(egui::TextWrapMode::Extend)
                                 .min_size(button_size),
+                        )
+                    });
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::Role::Button,
+                            enabled,
+                            selected,
+                            group.label,
                         )
                     });
                     let response = if self.persisted.sidebar_collapsed {
@@ -411,11 +420,8 @@ impl App {
     ) -> egui::Response {
         let tokens = self.theme_tokens(ui);
         let tint = tokens.icon_tint(selected, ui.is_enabled());
-        let image = self
-            .ui_icons
-            .image(ui.ctx(), icon, UI_ICON_SIZE, tint)
-            .alt_text(label);
-        ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
+        let image = self.ui_icons.image(ui.ctx(), icon, UI_ICON_SIZE, tint);
+        let response = ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
             ui.spacing_mut().button_padding = Vec2::splat(theme::SPACE_SM);
             ui.add(
                 egui::Button::new(image)
@@ -424,8 +430,11 @@ impl App {
                     .min_size(Vec2::splat(STATUS_NAV_BUTTON_SIZE))
                     .corner_radius(theme::CONTROL_CORNER_RADIUS),
             )
-        })
-        .on_hover_text(label)
+        });
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
+        });
+        response.on_hover_text(label)
     }
 
     fn draw_status_separator(&self, ui: &mut egui::Ui) {

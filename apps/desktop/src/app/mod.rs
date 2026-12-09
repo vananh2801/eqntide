@@ -129,16 +129,37 @@ pub(super) enum Intent {
 pub(super) struct PaletteAtlasEntry {
     /// Normalized texture UV rectangle inside the sprite sheet.
     pub(super) uv: Rect,
-    /// Logical display size in DIP (`40x26`).
+    /// Texture page containing this icon.
+    pub(super) texture_id: egui::TextureId,
+    /// Logical display size in DIP (normally `40x26`).
     pub(super) display_size: Vec2,
 }
 
-/// Shared pre-rasterized sprite atlas and lookup map for all palette entries.
+/// Current-scale SVG-derived atlas pages for one category or visible shortcut batch.
 pub(super) struct PaletteAtlas {
-    /// Uploaded GPU texture handle backing all palette icons.
+    /// Primary texture handle retained for this atlas working set.
     pub(super) texture: egui::TextureHandle,
     /// Lookup table keyed by canonical `PALETTE` LaTeX template source.
     pub(super) entries: HashMap<&'static str, PaletteAtlasEntry>,
+    /// Additional pages retained when the backend texture limit requires splitting.
+    pub(super) extra_pages: Vec<egui::TextureHandle>,
+    /// Ordered source set and physical icon dimensions used as the cache identity.
+    pub(super) sources: Vec<&'static str>,
+    /// Rasterized cell dimensions at the effective display scale.
+    pub(super) pixel_size: [usize; 2],
+    /// Backend texture limit used when packing pages.
+    pub(super) max_texture_side: usize,
+}
+
+impl PaletteAtlas {
+    /// Resolves the common single-page path without per-icon texture switches.
+    pub(super) fn texture_id(&self, entry: &PaletteAtlasEntry) -> egui::TextureId {
+        if self.extra_pages.is_empty() {
+            self.texture.id()
+        } else {
+            entry.texture_id
+        }
+    }
 }
 
 /// Top-level native desktop application state shared across editor, batch, and settings views.
@@ -238,9 +259,11 @@ pub struct App {
     pub(super) category: String,
     /// State for the modal custom matrix dimensions/fence dialog.
     pub(super) matrix_dialog: Option<MatrixDialog>,
-    /// Shared pre-rasterized sprite atlas covering all palette symbols and templates.
+    /// Active SVG-derived category or visible shortcut atlas at the current display scale.
     pub(super) palette_atlas: Option<PaletteAtlas>,
-    /// Loaded Tabler SVG/PNG icon textures keyed by icon name.
+    /// Previous SVG atlas working set; at most two sets are retained.
+    pub(super) previous_palette_atlas: Option<PaletteAtlas>,
+    /// Current-scale Tabler SVG textures shared across foreground colors.
     pub(super) ui_icons: IconCache,
     /// Cached application logo texture for the About view.
     pub(super) logo_texture: Option<egui::TextureHandle>,
@@ -463,6 +486,7 @@ impl App {
             category: palette::DEFAULT_GROUP.into(),
             matrix_dialog: None,
             palette_atlas: None,
+            previous_palette_atlas: None,
             ui_icons: IconCache::default(),
             gpu_profile: GpuProfile::Native,
             last_enforced_viewport: None,

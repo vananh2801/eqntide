@@ -18,20 +18,27 @@ impl App {
     pub(super) fn draw_about_tab(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
         self.draw_back_to_editor_button(ui);
+        let logo_size =
+            ui::svg::physical_size(Vec2::splat(ABOUT_LOGO_SIZE), ui.ctx().pixels_per_point());
+        if self
+            .logo_texture
+            .as_ref()
+            .is_none_or(|texture| texture.size() != logo_size)
+        {
+            let image = ui::svg::rasterize(
+                include_bytes!("../../../../assets/brand/logo.svg"),
+                logo_size,
+            );
+            self.logo_texture = Some(ui.ctx().load_texture(
+                "eqntide-logo",
+                image,
+                egui::TextureOptions::LINEAR,
+            ));
+        }
         let logo_id = self
             .logo_texture
-            .get_or_insert_with(|| {
-                let bytes = include_bytes!("../../../../assets/brand/icon.png");
-                let pixels = image::load_from_memory(bytes)
-                    .expect("bundled icon is valid")
-                    .to_rgba8();
-                let image = egui::ColorImage::from_rgba_unmultiplied(
-                    [pixels.width() as usize, pixels.height() as usize],
-                    pixels.as_raw(),
-                );
-                ui.ctx()
-                    .load_texture("eqntide-logo", image, egui::TextureOptions::LINEAR)
-            })
+            .as_ref()
+            .expect("logo texture is initialized")
             .id();
         ui::scroll::show_styled_scroll_area(
             ui,
@@ -42,10 +49,12 @@ impl App {
             |ui| {
                 ui::widgets::full_width_card(ui, tokens, |ui| {
                     ui.horizontal(|ui| {
-                        ui.add(
+                        ui.add(ui::svg::SvgImage::new(
                             egui::Image::new((logo_id, Vec2::splat(ABOUT_LOGO_SIZE)))
                                 .corner_radius(theme::SURFACE_CORNER_RADIUS),
-                        );
+                            Vec2::splat(ABOUT_LOGO_SIZE),
+                            logo_size,
+                        ));
                         ui.add_space(theme::SPACE_LG);
                         let title = format!("EqnTide {}", app_version());
                         let desc = env!("CARGO_PKG_DESCRIPTION");
