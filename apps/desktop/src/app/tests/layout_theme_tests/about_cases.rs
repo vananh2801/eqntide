@@ -30,7 +30,9 @@ fn about_metadata_wraps_as_groups_in_a_narrow_view() {
 
 #[test]
 fn about_long_paths_and_update_feedback_stay_inside_their_cards() {
-    let report_path = format!("/{}", "long-directory-name".repeat(35));
+    let temp = tempfile::tempdir().unwrap();
+    let report_dir = temp.path().join("long-directory-name".repeat(35));
+    let report_path = report_dir.display().to_string();
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         for state in [
             UpdateState::Idle,
@@ -50,6 +52,10 @@ fn about_long_paths_and_update_feedback_stay_inside_their_cards() {
             let mut app = crate::app::tests::helpers::app();
             app.tab = 3;
             app.persisted.error_report_dir = Some(report_path.clone());
+            assert_eq!(
+                app.persisted.resolved_error_report_dir(),
+                Some(report_dir.clone())
+            );
             app.update_state = state;
             let size = Vec2::new(MIN_WINDOW_SIZE[0], 1600.0);
             run_ui_pass_sized(&ctx, &mut app, size);
