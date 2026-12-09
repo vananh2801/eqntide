@@ -720,7 +720,7 @@ fn settings_background_mode_toggle_is_non_destructive_and_gates_accent_checkbox(
 }
 
 #[test]
-fn batch_progress_bar_combobox_and_checkboxes_use_active_accent() {
+fn batch_status_combobox_and_checkboxes_use_active_accent() {
     use eframe::egui::Color32;
 
     fn extract_text_color(text_shape: &egui::epaint::TextShape) -> Color32 {
@@ -801,9 +801,7 @@ fn batch_progress_bar_combobox_and_checkboxes_use_active_accent() {
     .map(batch::BatchEntry::new)
     .collect();
 
-    app.batch_entries[1]
-        .state
-        .set_selected(batch::BatchSelectionMode::FolderTree, false);
+    app.batch_entries[1].state.selected = false;
     app.batch_overwrite = true;
 
     let size = Vec2::new(1056.0, 900.0);
@@ -839,34 +837,20 @@ fn batch_progress_bar_combobox_and_checkboxes_use_active_accent() {
                 if use_adaptive { Some(seed) } else { None },
             );
 
-            // 1. Batch tab: 0% progress bar shows no partial stub; checked and indeterminate boxes use accent.
+            // 1. Batch status uses neutral text; checked and indeterminate boxes use accent.
             app.tab = 1;
-            app.batch_run.total = 0;
+            app.batch_run.total = 1;
             app.batch_run.completed = 0;
             let _ = run_frame(&mut app, vec![]);
             let zero_out = run_frame(&mut app, vec![]);
 
-            let zero_labels = text_colors_for(&zero_out, "0/1 files");
+            let zero_summary = app.batch_run.summary().unwrap();
+            let zero_labels = text_colors_for(&zero_out, &zero_summary);
             assert_eq!(zero_labels.len(), 1);
             assert_eq!(zero_labels[0].0, expected.text_primary);
-            let zero_center = zero_labels[0].1;
-            assert!(zero_out.shapes.iter().any(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect_shape) => {
-                    rect_shape.rect.contains(zero_center)
-                        && rect_shape.fill == expected.extreme_bg
-                        && rect_shape.stroke == Stroke::NONE
-                }
-                _ => false,
-            }));
-            assert!(!zero_out.shapes.iter().any(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect_shape) => {
-                    rect_shape.rect.contains(zero_center) && rect_shape.fill == expected.primary_bg
-                }
-                _ => false,
-            }));
 
             // Checked overwrite checkbox keeps neutral label and accent box.
-            let overwrite_label = "Overwrite original documents (replace each selected input)";
+            let overwrite_label = "Overwrite originals";
             let overwrite_colors = text_colors_for(&zero_out, overwrite_label);
             assert_eq!(overwrite_colors[0].0, expected.text_primary);
             let (overwrite_box, overwrite_fill, overwrite_stroke) =
@@ -897,26 +881,14 @@ fn batch_progress_bar_combobox_and_checkboxes_use_active_accent() {
                 _ => false,
             }));
 
-            // 2. Active 1/2 progress bar uses primary_bg fill and split primary_fg / text_primary label.
+            // 2. Status summary remains visible as the run advances without a progress bar.
             app.batch_run.total = 2;
             app.batch_run.completed = 1;
             let half_out = run_frame(&mut app, vec![]);
-            let half_labels = text_colors_for(&half_out, "1/2 files");
-            assert!(half_labels
-                .iter()
-                .any(|(col, _)| *col == expected.primary_fg));
-            assert!(half_labels
-                .iter()
-                .any(|(col, _)| *col == expected.text_primary));
-            let track_y = half_labels[0].1.y;
-            assert!(half_out.shapes.iter().any(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect_shape) => {
-                    rect_shape.fill == expected.primary_bg
-                        && (rect_shape.rect.center().y - track_y).abs() <= 4.0
-                        && rect_shape.rect.width() > 40.0
-                }
-                _ => false,
-            }));
+            assert!(has_rendered_text(
+                &half_out,
+                &app.batch_run.summary().unwrap()
+            ));
 
             // 3. Batch target ComboBox popup highlights the selected row using selected_* tokens.
             let combo_pos = find_text_center(&half_out, |text| text == batch::TARGETS[0].1);

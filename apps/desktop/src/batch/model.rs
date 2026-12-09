@@ -2,16 +2,6 @@
 
 use super::*;
 
-/// Presentation mode used to list and select queued batch documents.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum BatchSelectionMode {
-    /// Flat list of all queued files.
-    FlatList,
-    /// Hierarchical tree grouped by source folder root.
-    #[default]
-    FolderTree,
-}
-
 /// A queued batch document along with its optional source folder root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct BatchItem {
@@ -89,13 +79,11 @@ impl BatchRowOutput {
     }
 }
 
-/// Per-item selection and latest conversion output state across both UI views.
+/// Per-item selection and latest conversion output state for the folder tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BatchRowState {
-    /// Selection checkbox state in flat-list mode.
-    pub(crate) flat_selected: bool,
-    /// Selection checkbox state in folder-tree mode.
-    pub(crate) tree_selected: bool,
+    /// Shared selection checkbox state for this document.
+    pub(crate) selected: bool,
     /// Directory metadata populated once the item converts successfully.
     pub(crate) last_output: Option<BatchRowOutput>,
 }
@@ -103,27 +91,8 @@ pub(crate) struct BatchRowState {
 impl Default for BatchRowState {
     fn default() -> Self {
         Self {
-            flat_selected: true,
-            tree_selected: true,
+            selected: true,
             last_output: None,
-        }
-    }
-}
-
-impl BatchRowState {
-    /// Return whether this row is selected in the active presentation `mode`.
-    pub(crate) fn is_selected(&self, mode: BatchSelectionMode) -> bool {
-        match mode {
-            BatchSelectionMode::FlatList => self.flat_selected,
-            BatchSelectionMode::FolderTree => self.tree_selected,
-        }
-    }
-
-    /// Update the selection state for the given presentation `mode`.
-    pub(crate) fn set_selected(&mut self, mode: BatchSelectionMode, selected: bool) {
-        match mode {
-            BatchSelectionMode::FlatList => self.flat_selected = selected,
-            BatchSelectionMode::FolderTree => self.tree_selected = selected,
         }
     }
 }
@@ -166,24 +135,70 @@ pub(crate) struct TreeGuide {
     pub(crate) is_last_sibling: bool,
 }
 
-/// A queue row owns its source, independent selections, outcome, and output metadata.
+/// A queue row owns its source, shared selection, outcome, and output metadata.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BatchEntry {
     /// Source file and optional selected folder root.
     pub(crate) item: BatchItem,
     /// Selection and last completed output metadata.
     pub(crate) state: BatchRowState,
-    /// Current or last conversion status shown in the queue.
-    pub(crate) log: String,
+    /// Structured current or last conversion outcome.
+    pub(crate) outcome: BatchOutcome,
 }
 
 impl BatchEntry {
-    /// Queue a source with both views selected and no previous output.
+    /// Queue a selected source with no previous output.
     pub(crate) fn new(item: BatchItem) -> Self {
         Self {
             item,
             state: BatchRowState::default(),
-            log: "Ready".into(),
+            outcome: BatchOutcome::Ready,
         }
+    }
+}
+
+/// Structured row feedback, independent of presentation and output actions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BatchOutcome {
+    /// Selected input has not yet been scheduled.
+    #[default]
+    Ready,
+    /// Input is scheduled with no completed worker result yet.
+    Waiting,
+    /// Output was produced, possibly with equation errors.
+    Completed {
+        /// Equation counts ordered as found, converted, skipped, and errors.
+        counts: [usize; 4],
+        /// Written document path.
+        output_path: PathBuf,
+    },
+    /// Whole-document conversion failed.
+    Failed(String),
+    /// Scheduled conversion did not complete before cancellation.
+    Stopped,
+}
+
+impl BatchOutcome {
+    /// Return the concise user-facing status.
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::Ready => "Ready",
+            Self::Waiting => "Waiting",
+            Self::Completed { counts, .. } if counts[3] > 0 => "Completed with errors",
+            Self::Completed { .. } => "Completed",
+            Self::Failed(_) => "Failed",
+            Self::Stopped => "Stopped",
+        }
+    }
+
+    /// Return whether the outcome needs error emphasis.
+    pub(crate) fn has_errors(&self) -> bool {
+        matches!(self, Self::Failed(_))
+            || matches!(self, Self::Completed { counts, .. } if counts[3] > 0)
+    }
+
+    /// Return whether a terminal outcome can be inspected.
+    pub(crate) fn has_details(&self) -> bool {
+        !matches!(self, Self::Ready | Self::Waiting)
     }
 }

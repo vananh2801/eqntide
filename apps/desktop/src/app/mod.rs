@@ -28,6 +28,10 @@
 
 mod about_ui;
 mod background;
+mod batch_actions;
+mod batch_details;
+mod batch_footer;
+mod batch_rows;
 mod batch_state;
 mod batch_ui;
 mod canvas;
@@ -35,6 +39,7 @@ mod dialogs;
 mod events;
 mod gpu;
 mod keyboard;
+mod navigation;
 mod palette_ribbon;
 mod palette_ui;
 mod session;
@@ -297,9 +302,7 @@ pub struct App {
     // ── Batch DOCX Conversion ────────────────────────────────────────────────
     /// Queued `.docx` files and folder items in the Batch tab.
     pub(super) batch_entries: Vec<batch::BatchEntry>,
-    /// Current Batch list presentation (`FlatList` or `FolderTree`).
-    pub(super) batch_selection_mode: batch::BatchSelectionMode,
-    /// Set of collapsed directory keys in `FolderTree` mode.
+    /// Set of collapsed directory keys in the batch tree.
     pub(super) batch_collapsed_dirs: HashSet<String>,
     /// Index into `batch::TARGETS` selected in the Batch tab.
     pub(super) batch_target: usize,
@@ -309,6 +312,8 @@ pub struct App {
     pub(super) batch_fixed_font_pt: f32,
     /// Whether Batch conversion overwrites source `.docx` files in place.
     pub(super) batch_overwrite: bool,
+    /// Open row details and return-focus target.
+    pub(super) batch_details: Option<(usize, egui::Id)>,
     /// Captured options and live progress of the current batch run.
     pub(in crate::app) batch_run: batch_state::BatchRun,
     /// Correlated error report recorder for standalone and external-bridge editor failures.
@@ -506,13 +511,13 @@ impl App {
             latex_groups: vec![],
             expects_latex_group: false,
             batch_entries: vec![],
-            batch_selection_mode: batch::BatchSelectionMode::default(),
             batch_collapsed_dirs: HashSet::new(),
             batch_target: 0,
             batch_font_pt: None,
             batch_fixed_font_pt: settings::DEFAULT_FONT_PT,
             batch_overwrite: false,
             batch_run: batch_state::BatchRun::default(),
+            batch_details: None,
             error_recorder,
             warning_cache: None,
             keyboard_handled: false,
@@ -584,6 +589,7 @@ impl App {
         if (save_requested || self.save_clicked) && self.can_save() {
             self.finish_session(true);
         }
+        self.draw_batch_details(&ctx);
         self.draw_matrix_dialog(&ctx);
         self.draw_shortcut_conflict_dialog(&ctx);
         self.sync_render(&ctx);

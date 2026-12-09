@@ -498,6 +498,7 @@ impl App {
             && !self.allow_close
             && self.matrix_dialog.is_none()
             && self.shortcut_conflict.is_none()
+            && self.batch_details.is_none()
     }
 
     /// Extracts `Ctrl/Cmd+S` before child widgets see it so saving runs after frame edits settle.

@@ -50,6 +50,7 @@ impl App {
             && self.pending.is_none()
             && self.matrix_dialog.is_none()
             && self.shortcut_conflict.is_none()
+            && self.batch_details.is_none()
             && ui.is_enabled()
             && ui.memory(|mem| mem.has_focus(egui::Id::unique("equation-canvas")))
             && !ui.input(|input| {
@@ -94,7 +95,8 @@ impl App {
                             !self.busy
                                 && self.pending.is_none()
                                 && self.matrix_dialog.is_none()
-                                && self.shortcut_conflict.is_none(),
+                                && self.shortcut_conflict.is_none()
+                                && self.batch_details.is_none(),
                             |ui| self.draw_sidebar(ui),
                         );
                     })
@@ -104,7 +106,7 @@ impl App {
         } else {
             None
         };
-        let footer_rect = if self.tab == 0 || self.session.is_some() {
+        let footer_rect = if self.tab == 1 || self.tab == 0 || self.session.is_some() {
             Some(
                 egui::Panel::bottom("app-footer")
                     .exact_size(56.0)
@@ -112,7 +114,13 @@ impl App {
                         egui::Margin::symmetric(theme::SPACE_LG as i8, CONTENT_PADDING),
                     ))
                     .show_separator_line(false)
-                    .show(ui, |ui| self.draw_footer(ui))
+                    .show(ui, |ui| {
+                        if self.tab == 1 {
+                            self.draw_batch_footer(ui);
+                        } else {
+                            self.draw_footer(ui);
+                        }
+                    })
                     .response
                     .rect,
             )
@@ -132,7 +140,8 @@ impl App {
                             !self.busy
                                 && self.pending.is_none()
                                 && self.matrix_dialog.is_none()
-                                && self.shortcut_conflict.is_none(),
+                                && self.shortcut_conflict.is_none()
+                                && self.batch_details.is_none(),
                             |ui| self.draw_palette(ui),
                         );
                     })
@@ -156,7 +165,8 @@ impl App {
                     !self.busy
                         && self.pending.is_none()
                         && self.matrix_dialog.is_none()
-                        && self.shortcut_conflict.is_none(),
+                        && self.shortcut_conflict.is_none()
+                        && self.batch_details.is_none(),
                     |ui| match self.tab {
                         0 => self.draw_editor(ui),
                         1 => self.draw_batch_tab(ui),
@@ -256,7 +266,8 @@ impl App {
             !self.busy
                 && self.pending.is_none()
                 && self.matrix_dialog.is_none()
-                && self.shortcut_conflict.is_none(),
+                && self.shortcut_conflict.is_none()
+                && self.batch_details.is_none(),
             |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = theme::SPACE_MD;
@@ -378,7 +389,8 @@ impl App {
             !self.busy
                 && self.pending.is_none()
                 && self.matrix_dialog.is_none()
-                && self.shortcut_conflict.is_none(),
+                && self.shortcut_conflict.is_none()
+                && self.batch_details.is_none(),
             |ui| {
                 let (icon, label) = if self.tab != 0 {
                     ("pencil", "Back to editor")
@@ -556,6 +568,8 @@ impl App {
                     .truncate(),
                 )
                 .on_hover_text(warning);
+            } else if let Some(summary) = (self.tab == 1).then(|| self.batch_run.summary()).flatten() {
+                ui.add(egui::Label::new(&summary).truncate()).on_hover_text(summary);
             } else if !self.status.is_empty() {
                 ui.add(egui::Label::new(&self.status).truncate())
                     .on_hover_text(&self.status);

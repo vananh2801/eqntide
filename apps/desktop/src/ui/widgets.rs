@@ -6,7 +6,7 @@ use super::{
 };
 use crate::theme::{self, ThemeTokens};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
-use std::{ops::RangeInclusive, sync::Arc};
+use std::ops::RangeInclusive;
 
 const HORIZONTAL_OVERFLOW_STRIP_WIDTH: f32 = 12.0;
 const HORIZONTAL_OVERFLOW_FADE_WIDTH: f32 = 14.0;
@@ -403,68 +403,6 @@ pub(crate) fn section_separator(ui: &mut egui::Ui, tokens: ThemeTokens) {
     ui.visuals_mut().widgets.noninteractive.bg_stroke = Stroke::new(1.0, tokens.border);
     ui.separator();
     ui.visuals_mut().widgets.noninteractive.bg_stroke = prev_stroke;
-}
-
-/// Renders a progress bar with `primary_bg` fill and split-contrast status text.
-pub(crate) fn progress_bar(
-    ui: &mut egui::Ui,
-    tokens: ThemeTokens,
-    width: f32,
-    height: f32,
-    fraction: f32,
-    label: &str,
-) {
-    let clamped = if fraction.is_finite() {
-        fraction.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
-    response.widget_info(|| {
-        let mut info =
-            egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, ui.is_enabled(), label);
-        info.value = Some((f64::from(clamped) * 100.0).floor());
-        info
-    });
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let painter = ui.painter();
-    painter.rect_filled(rect, theme::CONTROL_CORNER_RADIUS, tokens.extreme_bg);
-    let mut fill_rect = None;
-    if clamped > 0.0 {
-        let min_fill = (2.0 * f32::from(theme::RADIUS_CONTROL)).min(rect.width());
-        let fill_width = (rect.width() * clamped).max(min_fill).min(rect.width());
-        let bar_rect = Rect::from_min_size(rect.min, Vec2::new(fill_width, rect.height()));
-        painter.rect_filled(bar_rect, theme::CONTROL_CORNER_RADIUS, tokens.primary_bg);
-        fill_rect = Some(bar_rect);
-    }
-    let font_id = egui::TextStyle::Button.resolve(ui.style());
-    let galley = ui.fonts_mut(|fonts| {
-        fonts.layout_no_wrap(label.to_owned(), font_id, egui::Color32::PLACEHOLDER)
-    });
-    let text_pos = Pos2::new(
-        rect.left() + theme::SPACE_MD,
-        rect.center().y - galley.size().y * 0.5,
-    );
-    if let Some(bar_rect) = fill_rect {
-        painter.with_clip_rect(bar_rect.intersect(rect)).galley(
-            text_pos,
-            Arc::clone(&galley),
-            tokens.primary_fg,
-        );
-        if bar_rect.right() < rect.right() {
-            let remaining_rect =
-                Rect::from_min_max(Pos2::new(bar_rect.right(), rect.top()), rect.max);
-            painter
-                .with_clip_rect(remaining_rect.intersect(rect))
-                .galley(text_pos, galley, tokens.text_primary);
-        }
-    } else {
-        painter
-            .with_clip_rect(rect)
-            .galley(text_pos, galley, tokens.text_primary);
-    }
 }
 
 /// Paints solid chevron strips and adjacent fade gradients on clipped horizontal scroll edges,

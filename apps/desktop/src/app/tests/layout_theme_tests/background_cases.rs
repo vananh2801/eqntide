@@ -364,7 +364,6 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
             let _ = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
 
             app.tab = 1;
-            app.batch_selection_mode = batch::BatchSelectionMode::FolderTree;
             let _ = run_frame(&mut app, vec![]);
             let batch_out = run_frame(&mut app, vec![]);
             let expected_row_divider = expected.border.gamma_multiply(0.85);
@@ -394,15 +393,6 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
                         && rect_shape.corner_radius == theme::SURFACE_CORNER_RADIUS
                         && rect_shape.stroke == Stroke::NONE
             )));
-            app.batch_selection_mode = batch::BatchSelectionMode::FlatList;
-            let flat_out = run_frame(&mut app, vec![]);
-            assert!(flat_out.shapes.iter().any(|clipped| matches!(
-                &clipped.shape,
-                egui::Shape::LineSegment { stroke, .. }
-                    if (stroke.width - 1.0).abs() <= 0.05 && stroke.color == expected_row_divider
-            )));
-            app.batch_selection_mode = batch::BatchSelectionMode::FolderTree;
-
             // 4. Footer DragValue enters edit focus with active accent stroke and updates when mode changes.
             app.tab = 0;
             let _ = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);

@@ -126,23 +126,11 @@ fn folder_batch_preserves_nested_hierarchy_in_sibling_timestamped_dir() {
 }
 
 #[test]
-fn row_state_tracks_independent_selection_modes_defaulting_to_flat_all_selected() {
-    assert_eq!(
-        BatchSelectionMode::default(),
-        BatchSelectionMode::FolderTree
-    );
+fn row_state_defaults_to_selected() {
     let mut row = BatchRowState::default();
-    assert!(row.is_selected(BatchSelectionMode::FlatList));
-    assert!(row.is_selected(BatchSelectionMode::FolderTree));
-
-    row.set_selected(BatchSelectionMode::FlatList, false);
-    assert!(!row.is_selected(BatchSelectionMode::FlatList));
-    assert!(row.is_selected(BatchSelectionMode::FolderTree));
-
-    row.set_selected(BatchSelectionMode::FolderTree, false);
-    row.set_selected(BatchSelectionMode::FlatList, true);
-    assert!(row.is_selected(BatchSelectionMode::FlatList));
-    assert!(!row.is_selected(BatchSelectionMode::FolderTree));
+    assert!(row.selected);
+    row.selected = false;
+    assert!(!row.selected);
 }
 
 #[test]

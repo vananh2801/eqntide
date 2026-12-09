@@ -8,3 +8,8 @@ use std::time::Duration;
 mod background_cases;
 mod batch_cases;
 mod preferences_cases;
+
+mod redesign_capture_cases;
+mod redesign_layout_cases;
+mod redesign_state_cases;
+mod redesign_status_cases;

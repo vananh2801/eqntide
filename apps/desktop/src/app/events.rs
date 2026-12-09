@@ -12,7 +12,7 @@ use eframe::egui::{self, Color32, Vec2};
 use eqntide::MathNode;
 use eqntide_editor::Editor;
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
@@ -239,7 +239,7 @@ impl App {
                 }
                 Event::Batch(item_idx, result) => {
                     self.batch_run.completed += 1;
-                    let log = match result {
+                    let outcome = match result {
                         Ok(outcome) => {
                             for (total, value) in self.batch_run.totals.iter_mut().zip([
                                 outcome.found,
@@ -259,24 +259,26 @@ impl App {
                                         &self.batch_run.timestamp,
                                     ));
                             }
-                            format!(
-                                "{} converted, {} skipped, {} errors → {}",
-                                outcome.converted,
-                                outcome.skipped,
-                                outcome.errors,
-                                outcome.output_path
-                            )
+                            batch::BatchOutcome::Completed {
+                                counts: [
+                                    outcome.found,
+                                    outcome.converted,
+                                    outcome.skipped,
+                                    outcome.errors,
+                                ],
+                                output_path: PathBuf::from(outcome.output_path),
+                            }
                         }
                         Err(err) => {
-                            self.batch_run.totals[3] += 1;
+                            self.batch_run.document_failures += 1;
                             if let Some(entry) = self.batch_entries.get_mut(item_idx) {
                                 entry.state.last_output = None;
                             }
-                            format!("Error: {err}")
+                            batch::BatchOutcome::Failed(err)
                         }
                     };
                     if let Some(entry) = self.batch_entries.get_mut(item_idx) {
-                        entry.log = log;
+                        entry.outcome = outcome;
                     }
                 }
                 Event::BatchReportSaved(path) => {
@@ -285,8 +287,8 @@ impl App {
                 Event::BatchDone => {
                     self.batch_run.running = false;
                     for entry in &mut self.batch_entries {
-                        if entry.log == "Waiting" {
-                            entry.log = "Stopped".into();
+                        if entry.outcome == batch::BatchOutcome::Waiting {
+                            entry.outcome = batch::BatchOutcome::Stopped;
                         }
                     }
                     let base_status = if self.batch_run.stop.load(Ordering::Relaxed) {

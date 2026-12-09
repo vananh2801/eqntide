@@ -22,6 +22,13 @@ fn batch_cards_and_empty_state_span_full_central_panel_width() {
             egui::Shape::Text(text_shape) => text_shape.galley.text() == "No .docx files queued",
             _ => false,
         }));
+        for label in [
+            "Folders",
+            "Files",
+            "Add DOCX files or a folder, or drop them here.",
+        ] {
+            assert!(!has_rendered_text(&out, label));
+        }
         let cards = card_rects_for_section_titles(&out, tokens, &["Add DOCX files…"]);
         for rect in cards {
             assert!(
@@ -47,6 +54,8 @@ fn batch_cards_and_empty_state_span_full_central_panel_width() {
 
         let _ = run_ui_pass_sized(&ctx, &mut app, size);
         let out = run_ui_pass_sized(&ctx, &mut app, size);
+        assert!(!has_rendered_text(&out, "Folders"));
+        assert!(!has_rendered_text(&out, "Files"));
         let cards = card_rects_for_section_titles(
             &out,
             tokens,
@@ -99,13 +108,13 @@ fn batch_folder_collapse_releases_the_scrollbar_gutter() {
     let collapsed = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(scroll_tracks(&collapsed, track_color, theme::EDITOR_SCROLLBAR_WIDTH).is_empty());
 
-    app.batch_selection_mode = batch::BatchSelectionMode::FlatList;
+    app.batch_collapsed_dirs.clear();
     for _ in 0..10 {
         run_ui_pass_frame(&ctx, &mut app, vec![]);
     }
-    let flat = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let expanded_again = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert_eq!(
-        scroll_tracks(&flat, track_color, theme::EDITOR_SCROLLBAR_WIDTH).len(),
+        scroll_tracks(&expanded_again, track_color, theme::EDITOR_SCROLLBAR_WIDTH).len(),
         1
     );
 }
@@ -168,7 +177,7 @@ fn batch_tab_discovers_nested_folder_docx_files_and_targets_output_dir() {
     let add_folder_pos = find_text_center(&out, |text| text == "Add folder…");
     assert!(add_folder_pos.x > 0.0);
 
-    let convert_pos = find_text_center(&out, |text| text == "Convert");
+    let convert_pos = find_text_center(&out, |text| text.starts_with("Convert "));
     run_ui_pass_frame(&ctx, &mut app, click_events(convert_pos));
 
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -223,7 +232,7 @@ fn batch_tab_discovers_nested_folder_docx_files_and_targets_output_dir() {
         dir.path()
     );
 
-    // Default mode is Folder tree: root folder, subfolder, and standalone file show "Open folder";
+    // The folder tree groups outputs: root folder, subfolder, and standalone file show "Open folder";
     // folder-derived file rows (both under root and under subfolders) and Individual files header do not.
     let tree_out = run_ui_pass_sized(&ctx, &mut app, Vec2::new(1056.0, 900.0));
     let has_label_near_y = |frame: &egui::FullOutput, label: &str, y: f32| {
@@ -257,16 +266,6 @@ fn batch_tab_discovers_nested_folder_docx_files_and_targets_output_dir() {
         individual_group_y
     ));
     assert!(has_label_near_y(&tree_out, "Open folder", tree_solo_y));
-
-    // Switch to File tree: every converted file row shows one "Open folder" button.
-    app.batch_selection_mode = batch::BatchSelectionMode::FlatList;
-    let post_out = run_ui_pass_sized(&ctx, &mut app, Vec2::new(1056.0, 900.0));
-    let nested_y = find_text_center(&post_out, |text| text.ends_with("lesson1.docx")).y;
-    let root_file_y = find_text_center(&post_out, |text| text.ends_with("intro.docx")).y;
-    let solo_y = find_text_center(&post_out, |text| text.ends_with("standalone.docx")).y;
-    assert!(has_label_near_y(&post_out, "Open folder", nested_y));
-    assert!(has_label_near_y(&post_out, "Open folder", root_file_y));
-    assert!(has_label_near_y(&post_out, "Open folder", solo_y));
 }
 
 #[test]
@@ -312,14 +311,12 @@ fn batch_subset_execution_upgrades_source_root_and_tracks_multi_folder_outputs()
     app.add_files(vec![folder_b.clone()]);
     assert_eq!(app.batch_entries.len(), 3);
 
-    // Uncheck doc_a1 (index 0) in default FolderTree mode; run only doc_a2 (1) and doc_b1 (2).
-    app.batch_entries[0]
-        .state
-        .set_selected(batch::BatchSelectionMode::FolderTree, false);
+    // Uncheck doc_a1 (index 0) in the folder tree; run only doc_a2 (1) and doc_b1 (2).
+    app.batch_entries[0].state.selected = false;
     assert_eq!(app.selected_batch_count(), 2);
 
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    let convert_pos = find_text_center(&out, |text| text == "Convert");
+    let convert_pos = find_text_center(&out, |text| text.starts_with("Convert "));
     run_ui_pass_frame(&ctx, &mut app, click_events(convert_pos));
 
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -331,7 +328,7 @@ fn batch_subset_execution_upgrades_source_root_and_tracks_multi_folder_outputs()
     assert_eq!(app.batch_run.total, 2);
     assert_eq!(app.batch_run.completed, 2);
     assert_eq!(app.batch_entries[0].state.last_output, None);
-    assert_eq!(app.batch_entries[0].log, "Ready");
+    assert_eq!(app.batch_entries[0].outcome, batch::BatchOutcome::Ready);
 
     let out_a2 = app.batch_entries[1]
         .state
@@ -377,8 +374,12 @@ fn batch_toolbar_groups_and_disabled_states_are_consistent() {
     let empty_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
 
     // Toolbar sections exist; global "Open output folder" button is removed.
-    assert!(find_text_center(&empty_out, |text| text == "Input").x > 0.0);
-    assert!(find_text_center(&empty_out, |text| text == "Options & Actions").x > 0.0);
+    let select = find_text_center(&empty_out, |text| text == "Select all");
+    let deselect = find_text_center(&empty_out, |text| text == "Deselect all");
+    let clear = find_text_center(&empty_out, |text| text == "Clear all");
+    assert!(select.x < deselect.x && deselect.x < clear.x);
+    assert_eq!(select.y, deselect.y);
+    assert_eq!(deselect.y, clear.y);
     assert!(
         !empty_out.shapes.iter().any(|clipped| match &clipped.shape {
             egui::Shape::Text(text_shape) => text_shape.galley.text() == "Open output folder",
@@ -386,7 +387,7 @@ fn batch_toolbar_groups_and_disabled_states_are_consistent() {
         })
     );
 
-    // Disabled Convert, Stop, and Clear list share identical text color.
+    // Disabled Convert, Stop, and Clear all share identical text color.
     let text_color_for = |out: &egui::FullOutput, label: &str| {
         out.shapes
             .iter()
@@ -401,44 +402,44 @@ fn batch_toolbar_groups_and_disabled_states_are_consistent() {
             .unwrap_or_else(|| panic!("missing rendered text {label:?}"))
     };
     assert_eq!(
-        text_color_for(&empty_out, "Convert"),
+        text_color_for(&empty_out, "Convert 0 files"),
         expected_disabled_text
     );
-    assert_eq!(text_color_for(&empty_out, "Stop"), expected_disabled_text);
     assert_eq!(
-        text_color_for(&empty_out, "Clear list"),
+        text_color_for(&empty_out, "Clear all"),
         expected_disabled_text
     );
 
-    // Populated queue with all items unchecked: Clear list enabled, Convert disabled.
+    // Populated queue with all items unchecked: Clear all enabled, Convert disabled.
     app.batch_entries = vec![batch::BatchItem::file(PathBuf::from("/tmp/doc1.docx"))]
         .into_iter()
         .map(batch::BatchEntry::new)
         .collect();
 
-    app.batch_entries[0]
-        .state
-        .set_selected(batch::BatchSelectionMode::FolderTree, false);
+    app.batch_entries[0].state.selected = false;
     let unchecked_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert_eq!(
-        text_color_for(&unchecked_out, "Clear list"),
+        text_color_for(&unchecked_out, "Clear all"),
         tokens.text_primary
     );
     assert_eq!(
-        text_color_for(&unchecked_out, "Convert"),
+        text_color_for(&unchecked_out, "Convert 0 files"),
         expected_disabled_text
     );
 
-    // Clicking Clear list clears everything; re-selecting enables Convert.
-    app.batch_entries[0]
-        .state
-        .set_selected(batch::BatchSelectionMode::FolderTree, true);
+    // Clicking Clear all clears everything; re-selecting enables Convert.
+    app.batch_entries[0].state.selected = true;
     let ready_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert_eq!(text_color_for(&ready_out, "Convert"), tokens.primary_fg);
-    let clear_pos = find_text_center(&ready_out, |text| text == "Clear list");
+    assert_eq!(
+        text_color_for(&ready_out, "Convert 1 files"),
+        tokens.primary_fg
+    );
+    let clear_pos = find_text_center(&ready_out, |text| text == "Clear all");
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(clear_pos));
     assert!(app.batch_entries.is_empty());
-    assert!(app.batch_entries.is_empty());
+    let cleared = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    assert!(!has_rendered_text(&cleared, "Folders"));
+    assert!(!has_rendered_text(&cleared, "Files"));
 }
 
 #[test]
@@ -472,7 +473,7 @@ fn batch_font_size_is_independent_and_persists() {
         let ctx = egui::Context::default();
         app.tab = 1;
         let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
-        assert!(has_rendered_text(&output, "Size: Fixed"));
+        assert!(has_rendered_text(&output, "Fixed"));
         assert_eq!(app.batch_font_pt, Some(14.0));
         assert_eq!(app.font_pt, 72.0);
         app.batch_font_pt = None;

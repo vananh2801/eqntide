@@ -71,7 +71,7 @@ apps/desktop/src/                   # Native desktop application
 |   |-- {shell,events,session,background,gpu,batch_state}.rs
 |   |-- canvas/                    # Painting, geometry, hit testing, navigation, focus
 |   |-- keyboard/                  # Canvas keys/text and command completion
-|   |-- {palette_ui,palette_ribbon,batch_ui,settings_ui,shortcuts_ui,about_ui,dialogs}.rs
+|   |-- {palette_ui,palette_ribbon,batch_ui,batch_rows,batch_footer,batch_actions,batch_details,navigation,settings_ui,shortcuts_ui,about_ui,dialogs}.rs
 |   +-- tests/                     # Focused UI and session regressions
 |-- ui/                            # App-independent icons, modal, scroll, and widgets
 |-- batch/                         # Queue model, tree/output, conversion and worker stages
@@ -211,7 +211,7 @@ is absent from default product builds; a separate test-helper crate is unnecessa
 
 ### Desktop queue and asynchronous state
 
-Each `BatchEntry` owns its source item, selection state, last output metadata, and status text. The UI never resizes parallel row arrays. Duplicate source paths can acquire folder context without losing their independent selection flags. `App::batch_run` groups counters, captured target/overwrite/timestamp, stop token, and report path; persisted batch defaults remain in `Settings`. Worker request/event serialization stays in `batch/protocol.rs`, with separate subprocess client and stdio loop.
+Each `BatchEntry` owns its source item, shared selection state, last output metadata, and structured outcome. The UI never resizes parallel row arrays. Duplicate source paths can acquire folder context without losing their shared selection. `App::batch_run` groups counters, captured target/overwrite/timestamp, stop token, and report path; persisted batch defaults remain in `Settings`. Worker request/event serialization stays in `batch/protocol.rs`, with separate subprocess client and stdio loop.
 
 Render, LaTeX, background-import, and update generations still guard asynchronous results. Session dirty/save/close checks remain in the session/UI layer; UI-kit modules accept UI tokens and inputs without depending on `App`. Canvas and keyboard child modules share methods only within the application.
 
