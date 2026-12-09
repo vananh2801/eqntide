@@ -1,0 +1,139 @@
+{
+  "date": "2026-12-09",
+  "environment": "Linux-7.3.8-300.fc45.x86_64-x86_64-with-glibc2.44",
+  "runs_per_implementation": 3,
+  "records_per_implementation": 420,
+  "profile": {
+    "release": true,
+    "lto": false,
+    "codegen_units": 16
+  },
+  "baseline_revision": "b59e4ad9ab4d860158c7ad0ff15d30dca38b3578",
+  "executables": {
+    "baseline": {
+      "sha256": "c7cd53494a8481bed40dbc8c7646b7448205585cccdfd09f0fbf8c746521bbf2"
+    },
+    "reviewed": {
+      "sha256": "18afb5b79f8b5352cd286ba321dd86aa53725384d847e7d0eb499f5466825504"
+    }
+  },
+  "scales": [
+    {
+      "scale": 1,
+      "baseline": {
+        "cold_ui_p95_ms": 20.583,
+        "warm_ui_p50_ms": 0.236,
+        "warm_ui_p95_ms": 0.337,
+        "software_paint_p50_ms": 0.301,
+        "software_paint_p95_ms": 0.474,
+        "icon_texture_peak_bytes": 10091520,
+        "warm_texture_upload_bytes": 0
+      },
+      "reviewed": {
+        "cold_ui_p95_ms": 4.311,
+        "warm_ui_p50_ms": 0.229,
+        "warm_ui_p95_ms": 0.307,
+        "software_paint_p50_ms": 0.291,
+        "software_paint_p95_ms": 0.429,
+        "icon_texture_peak_bytes": 749312,
+        "warm_texture_upload_bytes": 0
+      }
+    },
+    {
+      "scale": 1.25,
+      "baseline": {
+        "cold_ui_p95_ms": 14.413,
+        "warm_ui_p50_ms": 0.244,
+        "warm_ui_p95_ms": 0.47,
+        "software_paint_p50_ms": 0.438,
+        "software_paint_p95_ms": 1.738,
+        "icon_texture_peak_bytes": 10091520,
+        "warm_texture_upload_bytes": 0
+      },
+      "reviewed": {
+        "cold_ui_p95_ms": 4.003,
+        "warm_ui_p50_ms": 0.241,
+        "warm_ui_p95_ms": 0.419,
+        "software_paint_p50_ms": 0.419,
+        "software_paint_p95_ms": 1.23,
+        "icon_texture_peak_bytes": 1269668,
+        "warm_texture_upload_bytes": 0
+      }
+    },
+    {
+      "scale": 1.5,
+      "baseline": {
+        "cold_ui_p95_ms": 15.831,
+        "warm_ui_p50_ms": 0.279,
+        "warm_ui_p95_ms": 0.608,
+        "software_paint_p50_ms": 0.9275,
+        "software_paint_p95_ms": 3.582,
+        "icon_texture_peak_bytes": 10091520,
+        "warm_texture_upload_bytes": 0
+      },
+      "reviewed": {
+        "cold_ui_p95_ms": 4.301,
+        "warm_ui_p50_ms": 0.258,
+        "warm_ui_p95_ms": 0.588,
+        "software_paint_p50_ms": 0.608,
+        "software_paint_p95_ms": 3.709,
+        "icon_texture_peak_bytes": 1751248,
+        "warm_texture_upload_bytes": 0
+      }
+    },
+    {
+      "scale": 2,
+      "baseline": {
+        "cold_ui_p95_ms": 20.886,
+        "warm_ui_p50_ms": 0.347,
+        "warm_ui_p95_ms": 0.607,
+        "software_paint_p50_ms": 4.2145,
+        "software_paint_p95_ms": 6.605,
+        "icon_texture_peak_bytes": 10091520,
+        "warm_texture_upload_bytes": 0
+      },
+      "reviewed": {
+        "cold_ui_p95_ms": 4.903,
+        "warm_ui_p50_ms": 0.3205,
+        "warm_ui_p95_ms": 0.717,
+        "software_paint_p50_ms": 3.203,
+        "software_paint_p95_ms": 7.319,
+        "icon_texture_peak_bytes": 2997248,
+        "warm_texture_upload_bytes": 0
+      }
+    },
+    {
+      "scale": 3,
+      "baseline": {
+        "cold_ui_p95_ms": 16.915,
+        "warm_ui_p50_ms": 0.418,
+        "warm_ui_p95_ms": 0.82,
+        "software_paint_p50_ms": 10.418,
+        "software_paint_p95_ms": 16.814,
+        "icon_texture_peak_bytes": 10091520,
+        "warm_texture_upload_bytes": 0
+      },
+      "reviewed": {
+        "cold_ui_p95_ms": 5.803,
+        "warm_ui_p50_ms": 0.352,
+        "warm_ui_p95_ms": 0.745,
+        "software_paint_p50_ms": 8.5945,
+        "software_paint_p95_ms": 14.671,
+        "icon_texture_peak_bytes": 6743808,
+        "warm_texture_upload_bytes": 0
+      }
+    }
+  ],
+  "observed": {
+    "baseline": {
+      "cold_ui_max_ms": 33.911,
+      "max_primitive_count": 142,
+      "rss_peak_kib": 184808
+    },
+    "reviewed": {
+      "cold_ui_max_ms": 19.246,
+      "max_primitive_count": 142,
+      "rss_peak_kib": 191948
+    }
+  }
+}
