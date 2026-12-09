@@ -1239,7 +1239,7 @@ checksum = "cfc1cc505827f4c23eedc297975a0fd038268d41293f389dd8ff3b574aefab19"
 
 [[package]]
 name = "eqntide"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ab_glyph_rasterizer",
  "crc32fast",
@@ -1261,7 +1261,7 @@ dependencies = [
 
 [[package]]
 name = "eqntide-bridge"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "eqntide",
  "log",
@@ -1276,7 +1276,7 @@ dependencies = [
 
 [[package]]
 name = "eqntide-cli"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "clap",
  "eqntide",
@@ -1289,7 +1289,7 @@ dependencies = [
 
 [[package]]
 name = "eqntide-desktop"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "bytemuck",
  "directories",
@@ -1318,7 +1318,7 @@ dependencies = [
 
 [[package]]
 name = "eqntide-editor"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "eqntide",
  "unicode-segmentation",
