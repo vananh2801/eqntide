@@ -353,53 +353,12 @@ impl App {
                     if zoom_resp.drag_stopped() && !zoom_resp.has_focus() {
                         self.pending_focus_restore = Some(self.active_editor_focus);
                     }
-                    ui::widgets::section_separator(ui, tokens);
-                    ui.add_enabled_ui(!self.draft_dirty, |ui| {
-                        if self
-                            .footer_icon_button(ui, "arrow-back-up", "Undo")
-                            .on_hover_text("Undo (Ctrl+Z)")
-                            .clicked()
-                        {
-                            self.command_input = None;
-                            self.latex_groups.clear();
-                            self.expects_latex_group = false;
-                            self.editor.undo();
-                            self.mark_canvas_changed();
-                            self.pending_focus_restore = Some(self.active_editor_focus);
-                        }
-                        if self
-                            .footer_icon_button(ui, "arrow-forward-up", "Redo")
-                            .on_hover_text("Redo (Ctrl+Y)")
-                            .clicked()
-                        {
-                            self.command_input = None;
-                            self.latex_groups.clear();
-                            self.expects_latex_group = false;
-                            self.editor.redo();
-                            self.mark_canvas_changed();
-                            self.pending_focus_restore = Some(self.active_editor_focus);
-                        }
-                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.draw_save_button(ui);
                     });
                 });
             },
         );
-    }
-
-    fn footer_icon_button(
-        &mut self,
-        ui: &mut egui::Ui,
-        icon: &'static str,
-        label: &str,
-    ) -> egui::Response {
-        let tint = self.theme_tokens(ui).icon_tint(false, ui.is_enabled());
-        let image = self
-            .ui_icons
-            .image(ui.ctx(), icon, UI_ICON_SIZE, tint)
-            .alt_text(label);
-        ui.add(egui::Button::new(image).min_size(Vec2::new(32.0, FOOTER_CONTROL_HEIGHT)))
     }
 
     /// Renders sidebar and secondary-view navigation at the start of the status row.

@@ -141,40 +141,14 @@ fn fixed_layout_keeps_save_and_source_visible_across_sizes_and_themes() {
                             _ => None,
                         })
                         .expect("Save button");
-                    let mut previous_right = 0.0;
                     for icon in ["arrow-back-up", "arrow-forward-up"] {
-                        let shape = find_icon_shape(&output, &app, icon);
-                        let icon_rect = shape.shape.visual_bounding_rect();
                         assert!(
-                            shape.clip_rect.contains_rect(icon_rect),
-                            "clipped footer icon {icon}"
+                            app.ui_icons.get(icon).is_none(),
+                            "removed footer icon {icon}"
                         );
-                        let button = output
-                            .shapes
-                            .iter()
-                            .find_map(|clipped| match &clipped.shape {
-                                egui::Shape::Rect(shape)
-                                    if shape.brush.is_none()
-                                        && shape.rect.contains_rect(icon_rect)
-                                        && (shape.rect.height() - theme::BUTTON_HEIGHT).abs()
-                                            <= 0.5 =>
-                                {
-                                    Some(shape.rect)
-                                }
-                                _ => None,
-                            })
-                            .unwrap_or_else(|| panic!("missing footer button {icon}"));
-                        assert!((button.center().y - save_rect.center().y).abs() <= 1.0);
-                        assert!(
-                            button.left() > previous_right,
-                            "out-of-order footer button {icon}"
-                        );
-                        previous_right = button.right();
                     }
-                    assert!(
-                        previous_right + theme::SPACE_MD <= save_rect.left(),
-                        "navigation right edge {previous_right} overlaps {label} at {save_rect:?}, size {size:?}, DPI {dpi}"
-                    );
+                    let zoom_center = find_text_center(&output, |text| text.ends_with('%'));
+                    assert!(zoom_center.x + theme::SPACE_MD < save_rect.left());
                     assert!((save_rect.right() - (screen.right() - theme::SPACE_LG)).abs() <= 1.0);
                 }
             }
@@ -264,38 +238,16 @@ fn button_height_tiers_align_footer_tabs_and_compact_controls() {
             .unwrap_or_else(|| panic!("missing button rect for {label}"))
     };
 
-    let icon_button_rect = |frame: &egui::FullOutput, app: &App, icon_name: &str| -> Rect {
-        let pos = find_icon_center(frame, app, icon_name);
-        frame
-            .shapes
-            .iter()
-            .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect_shape)
-                    if rect_shape.brush.is_none()
-                        && rect_shape.rect.contains(pos)
-                        && rect_shape.rect.height() <= 40.0 =>
-                {
-                    Some(rect_shape.rect)
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("missing button rect for icon {icon_name}"))
-    };
-
     // Footer standard buttons and DragValue share BUTTON_HEIGHT (30px) and vertical centerline.
     let mt_rect = button_rect_in(&out, "MathType");
     let omml_rect = button_rect_in(&out, "OMML");
     let save_rect = button_rect_in(&out, "Save MathML");
-    let undo_rect = icon_button_rect(&out, &app, "arrow-back-up");
-    let redo_rect = icon_button_rect(&out, &app, "arrow-forward-up");
     assert!((mt_rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5);
     assert!((omml_rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5);
     assert!((omml_rect.left() - mt_rect.right() - theme::SPACE_MD).abs() <= 0.5);
     assert!((mt_rect.center().y - save_rect.center().y).abs() <= 0.5);
     assert!((omml_rect.center().y - save_rect.center().y).abs() <= 0.5);
     assert!((save_rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5);
-    assert!((undo_rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5);
-    assert!((redo_rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5);
 
     // Scroll the overflowing MatricesAndBoxes palette to expose the trailing matrix tool block.
     let _ = run_ui_pass_frame(
@@ -541,15 +493,9 @@ fn desktop_ui_views_render_assigned_tabler_icons() {
         ctx.set_theme(theme);
         let mut app = crate::app::tests::helpers::app();
 
-        // Editor footer navigation and history icons.
+        // Editor status navigation icons.
         let editor_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-        for icon in [
-            "file-type-docx",
-            "settings",
-            "info-circle",
-            "arrow-back-up",
-            "arrow-forward-up",
-        ] {
+        for icon in ["file-type-docx", "settings", "info-circle"] {
             assert_painted(&app, &editor_out, icon, tokens.text_primary);
         }
 

@@ -600,7 +600,7 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
         // Editor focus remains on Equation canvas after wheeling without clicking.
         assert!(ctx.memory(|mem| mem.has_focus(egui::Id::unique("equation-canvas"))));
 
-        // draft_dirty keeps Zoom wheel stepping active (while disabling Undo/Redo); modals disable Zoom.
+        // Dirty drafts keep Zoom wheel stepping active and disable Save; modals disable Zoom.
         app.editor.insert_text("x");
         app.mark_canvas_changed();
         app.draft_dirty = true;
@@ -619,23 +619,9 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
             ],
         );
         assert_eq!(app.zoom, 2.7);
-        let undo_tex_id = app.ui_icons.get("arrow-back-up").expect("undo icon").id();
-        let undo_icon_rect = dirty_zoom_out
-            .shapes
-            .iter()
-            .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect_shape)
-                    if rect_shape
-                        .brush
-                        .as_ref()
-                        .is_some_and(|brush| brush.fill_texture_id == undo_tex_id) =>
-                {
-                    Some(rect_shape.rect)
-                }
-                _ => None,
-            })
-            .expect("Undo icon rect");
-        let _ = run_ui_pass_frame(&ctx, &mut app, click_events(undo_icon_rect.center()));
+        let save_pos = find_text_center(&dirty_zoom_out, |text| text == "Save MathML");
+        let _ = run_ui_pass_frame(&ctx, &mut app, click_events(save_pos));
+        assert!(!app.save_clicked);
         assert_eq!(app.editor.math().to_latex(), "x");
         let _ = run_ui_pass_frame(
             &ctx,

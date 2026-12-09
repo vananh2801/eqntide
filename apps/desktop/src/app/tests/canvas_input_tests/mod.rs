@@ -10,6 +10,7 @@ mod background_cases;
 mod caret_cases;
 mod commands_cases;
 mod editing_cases;
+mod history_cases;
 mod matrix_cases;
 
 fn matrix_modal_key_event(key: egui::Key, shift: bool) -> egui::Event {

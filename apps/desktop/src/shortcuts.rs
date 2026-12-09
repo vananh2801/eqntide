@@ -885,10 +885,16 @@ mod tests {
             map.check_assignment(overarrow_src, ShortcutChord::cmd(ShortcutKey::S)),
             Err(ShortcutConflict::System("Save equation"))
         );
-        assert_eq!(
-            map.check_assignment(overarrow_src, ShortcutChord::cmd_shift(ShortcutKey::Z)),
-            Err(ShortcutConflict::System("Redo"))
-        );
+        for (chord, command) in [
+            (ShortcutChord::cmd(ShortcutKey::Z), "Undo"),
+            (ShortcutChord::cmd(ShortcutKey::Y), "Redo"),
+            (ShortcutChord::cmd_shift(ShortcutKey::Z), "Redo"),
+        ] {
+            assert_eq!(
+                map.check_assignment(overarrow_src, chord),
+                Err(ShortcutConflict::System(command))
+            );
+        }
         assert_eq!(
             map.check_assignment(overarrow_src, ShortcutChord::cmd(ShortcutKey::F)),
             Err(ShortcutConflict::Palette(frac))

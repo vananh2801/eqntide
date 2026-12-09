@@ -361,25 +361,7 @@ fn editor_controls_preserve_active_focus_for_canvas_and_latex() {
     let out = run_ui_pass_frame(&ctx, &mut app, click_events(fractions_pos));
     assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
 
-    // Click Undo and MathType radio -> Equation Canvas retains focus.
-    let undo_tex = app.ui_icon_texture_id("arrow-back-up").expect("undo icon");
-    let undo_pos = out
-        .shapes
-        .iter()
-        .find_map(|clipped| match &clipped.shape {
-            egui::Shape::Rect(rect_shape)
-                if rect_shape
-                    .brush
-                    .as_ref()
-                    .is_some_and(|brush| brush.fill_texture_id == undo_tex) =>
-            {
-                Some(rect_shape.rect.center())
-            }
-            _ => None,
-        })
-        .expect("undo icon rect");
-    let out = run_ui_pass_frame(&ctx, &mut app, click_events(undo_pos));
-    assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
+    // Click the output target and keep Equation Canvas focus.
     let mt_pos = find_text_center(&out, |text| text == "MathType");
     let _out = run_ui_pass_frame(&ctx, &mut app, click_events(mt_pos));
     assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
@@ -389,7 +371,7 @@ fn editor_controls_preserve_active_focus_for_canvas_and_latex() {
     let out = run_ui_pass_frame(&ctx, &mut app, click_events(latex_rect.center()));
     assert!(ctx.memory(|mem| mem.has_focus(latex_id)));
 
-    // Click palette button, Undo, Redo, and OMML radio -> focus stays on LaTeX source.
+    // Click palette and output target controls and keep LaTeX source focus.
     let palette_pos = out
         .shapes
         .iter()
@@ -407,24 +389,6 @@ fn editor_controls_preserve_active_focus_for_canvas_and_latex() {
         })
         .expect("palette button rect");
     let out = run_ui_pass_frame(&ctx, &mut app, click_events(palette_pos));
-    assert!(ctx.memory(|mem| mem.has_focus(latex_id)));
-
-    let undo_pos = out
-        .shapes
-        .iter()
-        .find_map(|clipped| match &clipped.shape {
-            egui::Shape::Rect(rect_shape)
-                if rect_shape
-                    .brush
-                    .as_ref()
-                    .is_some_and(|brush| brush.fill_texture_id == undo_tex) =>
-            {
-                Some(rect_shape.rect.center())
-            }
-            _ => None,
-        })
-        .expect("undo icon rect");
-    let out = run_ui_pass_frame(&ctx, &mut app, click_events(undo_pos));
     assert!(ctx.memory(|mem| mem.has_focus(latex_id)));
 
     let omml_pos = find_text_center(&out, |text| text == "OMML");
