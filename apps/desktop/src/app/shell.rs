@@ -222,7 +222,12 @@ impl App {
                                 .min_size(button_size),
                         )
                     });
-                    if response.on_hover_text(group.label).clicked() {
+                    let response = if self.persisted.sidebar_collapsed {
+                        response.on_hover_text(group.label)
+                    } else {
+                        response
+                    };
+                    if response.clicked() {
                         self.category = group.id.into();
                         self.persisted.category = self.category.clone();
                         self.settings_dirty = true;

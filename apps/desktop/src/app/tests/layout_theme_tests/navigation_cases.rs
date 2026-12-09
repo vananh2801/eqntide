@@ -1,6 +1,73 @@
 use super::*;
 
 #[test]
+fn sidebar_category_tooltips_follow_label_visibility_and_preserve_accessible_names() {
+    for mode in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        ThemeTokens::apply_style(&ctx);
+        ctx.set_theme(mode);
+        ctx.all_styles_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.interaction.show_tooltips_only_when_still = false;
+        });
+        let mut app = crate::app::tests::helpers::app();
+        let mut time = 0.0;
+        let mut run_frame = |app: &mut App, events| {
+            // Advance past egui's suppression of tooltips immediately after a click.
+            time += 0.25;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.draw_ui(ui),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let mut output = run_frame(&mut app, vec![]);
+        for collapsed in [false, true, false] {
+            if app.persisted.sidebar_collapsed != collapsed {
+                let toggle_label = if collapsed {
+                    "Hide sidebar labels"
+                } else {
+                    "Show sidebar labels"
+                };
+                let toggle = accessible_button_rect(&output, toggle_label);
+                output = run_frame(&mut app, click_events(toggle.center()));
+            }
+            assert_eq!(app.persisted.sidebar_collapsed, collapsed);
+            for group in palette::UI_GROUPS {
+                let button = accessible_button_rect(&output, group.label);
+                for pointer in [
+                    Pos2::new(button.left() + theme::SPACE_LG + 10.0, button.center().y),
+                    button.center(),
+                ] {
+                    for _ in 0..3 {
+                        output = run_frame(&mut app, vec![egui::Event::PointerMoved(pointer)]);
+                    }
+                    let has_tooltip = ctx.memory(|memory| {
+                        memory
+                            .areas()
+                            .visible_layer_ids()
+                            .iter()
+                            .any(|layer| layer.order == egui::Order::Tooltip)
+                    });
+                    assert_eq!(has_tooltip, collapsed, "{mode:?}: {}", group.label);
+                    if collapsed {
+                        let _ = find_text_center(&output, |text| text == group.label);
+                    }
+                    let _ = accessible_button_rect(&output, group.label);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn sidebar_labels_toggle_with_balanced_icon_padding_and_persist_across_restarts() {
     for dark_mode in [false, true] {
         for dpi in [1.0, 1.5, 2.0] {
