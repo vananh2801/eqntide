@@ -88,7 +88,7 @@ The status bar SHALL start with a sidebar label toggle followed by icon-only Bat
 
 #### Scenario: Dirty LaTeX drafts retain navigation access
 - **WHEN** the editor contains an unparsed LaTeX draft and is otherwise interactive
-- **THEN** the four status navigation controls remain enabled while Undo and Redo remain disabled
+- **THEN** the four status navigation controls remain enabled
 
 ### Requirement: Sidebar label visibility toggle
 In the editor, the first status bar button SHALL switch the sidebar between labeled and icon-only modes. In the editor it SHALL show `layout-sidebar-left-collapse` when labels are visible and `layout-sidebar-left-expand` when labels are hidden. In secondary views it SHALL show `pencil` and return to the editor using the Back action. Each mode SHALL expose an action tooltip.
