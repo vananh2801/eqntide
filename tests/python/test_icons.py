@@ -31,6 +31,9 @@ class RenderedIconsTests(unittest.TestCase):
         self.assertEqual(len(render_icons.DESKTOP_ICONS), 28)
         self.assertEqual(len(render_icons.RIBBON_ICONS), 4)
         expected_svgs = set(render_icons.DESKTOP_ICONS) | set(render_icons.RIBBON_ICONS)
+        # Batch controls consume these source SVGs without generated PNG variants.
+        expected_svgs.update({"square", "square-check", "square-minus", "file-upload",
+                              "chevron-right", "chevron-down"})
         actual_svgs = {p.stem for p in render_icons.SVG_DIR.glob("*.svg")}
         self.assertEqual(actual_svgs, expected_svgs)
         manifest = json.loads(render_icons.MANIFEST_PATH.read_text(encoding="utf-8"))
