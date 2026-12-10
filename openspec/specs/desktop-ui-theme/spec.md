@@ -110,7 +110,7 @@ The desktop application SHALL render the **Batch DOCX**, **Settings**, and **Abo
 #### Scenario: Batch DOCX controls and empty state fill the central panel width
 - **WHEN** the user opens the **Batch DOCX** tab with no files queued or with files queued
 - **THEN** the input toolbar and queue workspace span the available central-panel width, the queue consumes the remaining workspace height, and batch configuration and conversion actions remain visible in a fixed footer
-- **AND** an empty queue leaves the workspace below the input toolbar blank without presentation controls or guidance; a populated queue shows only the folder tree and scrolls internally without moving the toolbar or footer
+- **AND** an empty queue leaves the workspace below the input toolbar blank without presentation controls or permanent guidance; transient drag guidance covers the toolbar and the full queue workspace while leaving Back, footer, and status bar uncovered; a populated queue shows only the folder tree and scrolls internally without moving the toolbar or footer
 
 #### Scenario: About uses three cohesive cards matching Settings
 - **WHEN** the user views **About** in Light or Dark mode with a Solid or Image background
@@ -229,11 +229,11 @@ When a desktop modal dialog or blocking operation disables the workspace, the **
 - **THEN** it renders a clearly visible `1.0px` contrast focus stroke (`tokens.text_primary` in Dark mode / `tokens.primary_fg` in Light mode on primary buttons; `tokens.accent` on standard buttons) distinct from its background fill in both Light and Dark modes without increasing button height or border thickness relative to neighboring buttons
 
 ### Requirement: Borderless chrome with preserved region dividers, tree lines, and indicator strokes
-The desktop application SHALL omit card, canvas, LaTeX box, modal, popup, thumbnail, progress-bar, status-bar outer box, and idle/hovered/selected control borders, relying on layered Ayu neutral fills while preserving structural region dividers, Batch DOCX tree lines, Equation Canvas dashed placeholders, and functional widget indicators.
+The desktop application SHALL omit card, canvas, LaTeX box, modal, popup, thumbnail, progress-bar, status-bar outer box, and idle/hovered/selected control borders, relying on layered Ayu neutral fills while preserving structural region dividers, Batch DOCX tree lines, Equation Canvas dashed placeholders, functional widget indicators, and the temporary Batch DOCX drop-target outline.
 
 #### Scenario: Editor and secondary tabs render region divider lines without card, canvas, or button borders
 - **WHEN** the user views the **Editor**, **Batch DOCX**, **Settings**, or **About** tab in either Light mode or Dark mode (Solid or Image background)
-- **THEN** the sidebar vertical divider, top palette panel bottom horizontal divider, footer horizontal divider, status-bar top horizontal divider, and section separators render cleanly over panel fills while no status-bar outer box, card border, Equation Canvas / LaTeX box outer border, progress bar outer border, or idle/hovered/selected button/dropdown border is drawn, and distinct layered surface and control fills keep every region and control clearly legible
+- **THEN** the sidebar vertical divider, top palette panel bottom horizontal divider, footer horizontal divider, status-bar top horizontal divider, and section separators render cleanly over panel fills while no status-bar outer box, card border, Equation Canvas / LaTeX box outer border, progress bar outer border, or idle/hovered/selected button/dropdown border is drawn, except for the temporary Batch DOCX drop-target outline during an eligible external drag; distinct layered surface and control fills keep every region and control clearly legible
 
 #### Scenario: Batch DOCX folder tree preserves internal hierarchy and row lines
 - **WHEN** the user views queued items in **Batch DOCX** in its sole folder-tree presentation
@@ -382,13 +382,13 @@ The desktop application SHALL render Tabler UI icons across primary navigation, 
 #### Scenario: Status bar navigation, Back buttons, Batch DOCX actions, and About metadata show assigned icons
 - **WHEN** the user navigates between the editor, **Batch DOCX**, **Settings**, and **About** views
 - **THEN** the status bar navigation buttons display `file-type-docx`, `settings`, and `info-circle`, and the **Back** buttons display `chevron-left` in both themes
-- **AND** the **Batch DOCX** actions display `file` for **Add DOCX files…**, `folder` for **Add folder…**, `arrows-left-right` for **Convert N files**, `folder-open` for **Open folder**
+- **AND** the **Batch DOCX** actions display `file` for **Add files…**, `folder` for **Add folder…**, `arrows-left-right` for **Convert N files**, `folder-open` for **Open folder**
 - **AND** the **About** metadata rows display `user` for **Author**, `license` for **License**, and `brand-github` for **GitHub**
 
 #### Scenario: Batch DOCX empty queue shows controls without a drop zone
-- **WHEN** the user opens **Batch DOCX** with no files queued
+- **WHEN** the user opens **Batch DOCX** with no files queued and no external file/folder drag is active
 - **THEN** the view displays the input toolbar, disabled queue selection actions, and batch footer without an empty drop-zone frame or a `file-upload` icon
-- **AND** presentation switches are absent in both empty and populated states, and drag-and-drop guidance and native file-drop queueing are absent
+- **AND** presentation switches are absent in both empty and populated states, and the `file-upload` icon and drag instructions appear only in the transient toolbar-and-queue overlay during an eligible external drag
 
 ### Requirement: DPI-aware SVG artwork for internal desktop icons
 The desktop application SHALL derive internal UI icon and About logo pixels from bundled SVG artwork at the current physical display size, preserving logical dimensions, assigned artwork, theme tinting, sidebar stroke weight, accessibility labels, and interaction behavior across supported rendering backends.
@@ -429,7 +429,7 @@ The desktop application SHALL reuse rasterized icon resources for unchanged artw
 Batch DOCX SHALL use existing Ayu surface and accent roles, Tabler icons, 6px control and 8px surface radii, 4px spacing increments, and 30px standard / 24px compact controls. Its fixed footer SHALL show only batch configuration and conversion actions, including during Office sessions. The supported minimum viewport SHALL keep toolbar, queue actions, status text, and footer accessible.
 
 #### Scenario: Minimum window retains the batch workspace and controls
-- **WHEN** Batch DOCX renders at 1058 x 570 logical pixels with either target and Auto or Fixed font sizing
+- **WHEN** Batch DOCX renders at 1058 x 570 logical pixels with either target and Auto or Fixed font sizing without an active external drag
 - **THEN** input additions, selection actions, folder tree, status bar summary, and the entire footer remain visible without horizontal clipping or overlap
 - **AND** long paths and diagnostics remain bounded and only the queue content scrolls when rows exceed the available space
 
@@ -448,8 +448,8 @@ Batch DOCX SHALL use existing Ayu surface and accent roles, Tabler icons, 6px co
 - **AND** Clear all uses a secondary neutral style, consistent with the adjacent selection actions
 
 #### Scenario: Input actions share one aligned card
-- **WHEN** Batch DOCX renders at the supported minimum size or larger
-- **THEN** Add DOCX files and Add folder are left-aligned in the input card while Select all, Deselect all, and Clear all are right-aligned on the same row in that order
+- **WHEN** Batch DOCX renders at the supported minimum size or larger without an active external drag
+- **THEN** Add files and Add folder are left-aligned in the input card while Select all, Deselect all, and Clear all are right-aligned on the same row in that order
 - **AND** no selected-count caption or separate progress panel consumes workspace height
 
 ### Requirement: Subtle Batch tree connectors without row dividers
@@ -525,3 +525,47 @@ Batch tree rows SHALL reserve an 8px left inset before the icon grid, with tree 
 - **WHEN** the pointer moves between a row's chevron, checkbox, and folder/file icon
 - **THEN** each uses the same 24px square hover background without shifting artwork or names
 - **AND** decorative-icon activation does not change selection or expansion
+
+### Requirement: Compact two-state Batch workspace overlay
+During an eligible external file/folder drag, one temporary overlay SHALL cover the toolbar, inter-card gap, and full queue workspace. It SHALL use 8px rounding, a 1px inset outline, and a centered single-line instruction beside a 20px theme-tinted `file-upload` icon with an 8px gap. Covered controls and list content SHALL be concealed and noninteractive. Back, footer, and status bar SHALL remain uncovered.
+
+#### Scenario: Guidance directs a pointer outside the workspace
+- **WHEN** a drag enters the Batch DOCX window over Back, footer, status bar, or an outer margin
+- **THEN** the workspace shows `Drop DOCX files or folders here` beside the supplied file-upload artwork, centered across the combined toolbar-and-queue area
+- **AND** a subtle dashed accent outline and a theme-appropriate accent fill identify the destination without showing underlying buttons, rows, tree guides, or scrollbars
+
+#### Scenario: Pointer inside the workspace signals readiness
+- **WHEN** the current drag position is over the toolbar, list, list scrollbar, inter-card gap, or empty workspace below the toolbar
+- **THEN** the overlay text becomes `Release to add files`, its accent tint becomes stronger, and its outline becomes solid
+- **AND** moving to Back, footer, status bar, or an outer margin while staying in the window restores the guidance text, subdued fill, and dashed outline
+
+#### Scenario: Overlay covers the workspace without moving content
+- **WHEN** the overlay appears, changes state, or disappears with an empty or populated queue
+- **THEN** the workspace bounds, toolbar bounds, queue origin, and footer geometry remain unchanged
+- **AND** all covered toolbar and tree controls, including list scrollbars and output/detail actions, cannot be activated by pointer or keyboard until the overlay is hidden
+- **AND** queue selections, results, scroll position, and keyboard focus are retained for restoration
+- **AND** no extra layout panel, title, subtitle, or full-window overlay is introduced
+
+#### Scenario: Both themes and supported renderers retain readable guidance
+- **WHEN** the overlay renders in Light or Dark mode with Solid or Image background, default or adaptive accent, at the minimum viewport and integer or fractional display scale
+- **THEN** the icon, text, and outline remain legible and contained within the combined workspace
+- **AND** the outline follows the fill's outer rounded edge without an exposed fill rim or mismatched corner radius at integer or fractional scale
+- **AND** hardware and software renderers display the same artwork and state feedback while Back, footer, and status bar remain visible
+
+#### Scenario: Light overlay stays bright over translucent image surfaces
+- **WHEN** the workspace overlay renders in Light mode with Solid or Image background and default or adaptive accent
+- **THEN** its opaque background uses a pale accent tint on white, with a slightly stronger tint in the Ready state
+- **AND** reducing background surface opacity does not darken the overlay or reveal covered controls
+
+### Requirement: Balanced Batch workspace padding
+Batch DOCX SHALL use 12px left/right workspace margins, 12px separation below the Back row and above the footer, an 8px toolbar-to-list gap, and 12px inner padding in both cards. The overlay SHALL share the resulting workspace bounds and retain a 12px safe content inset. Empty and populated queues SHALL use the same workspace bounds at a given viewport size. Overlay transitions SHALL preserve these measurements.
+
+#### Scenario: Idle workspace aligns with navigation and footer
+- **WHEN** Batch DOCX renders at the supported minimum viewport or a larger size without an active external drag
+- **THEN** toolbar and list share left/right edges 12 logical pixels inside the content edges, and the workspace starts 12 logical pixels below Back and ends 12 logical pixels above the footer
+- **AND** the toolbar-to-list gap is 8 logical pixels and each card has 12 logical pixels of inner padding, with no doubled parent/child spacing
+
+#### Scenario: Empty and populated overlays share full-height geometry
+- **WHEN** a drag enters Batch DOCX with an empty or populated queue at the same viewport size
+- **THEN** the overlay fills the same complete workspace rectangle, including the blank area below an empty toolbar and the gap between populated cards
+- **AND** its instruction group is centered within a 12px safe content inset without moving Back or footer
