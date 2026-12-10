@@ -226,6 +226,8 @@ impl App {
                     }
                 }
                 Event::Paths(paths) => self.add_files(paths),
+                #[cfg(target_os = "linux")]
+                Event::FileDrag(event) => self.file_drag.handle_wayland(event, ctx.zoom_factor()),
                 #[cfg(test)]
                 Event::BackgroundImage(path) => self.set_background_image_from_path(&path, ctx),
                 Event::BackgroundImportStarted(seq) => {

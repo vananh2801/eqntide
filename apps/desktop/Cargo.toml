@@ -36,3 +36,11 @@ winresource = "0.1"
 [dev-dependencies]
 directories = { workspace = true }
 zip = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+smithay-clipboard = "0.7.3"
+x11rb = { version = "0.13", default-features = false }
+url = "2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+mouse_position = "0.1.4"

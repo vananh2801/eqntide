@@ -6,10 +6,8 @@ use eframe::egui::{self, Vec2};
 
 impl App {
     /// Draw input additions and a full-height queue, leaving actions in the shell footer.
-    pub(super) fn draw_batch_tab(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn draw_batch_contents(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
-        self.draw_back_to_editor_button(ui);
-        ui.add_space(theme::SPACE_MD);
         ui::widgets::full_width_card(ui, tokens, |ui| {
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!self.batch_run.running, |ui| {
@@ -18,7 +16,7 @@ impl App {
                         &mut self.ui_icons,
                         tokens,
                         "file",
-                        "Add DOCX files…",
+                        "Add files…",
                     )
                     .clicked()
                     {

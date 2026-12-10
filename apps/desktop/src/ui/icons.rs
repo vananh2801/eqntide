@@ -122,6 +122,7 @@ pub(crate) fn tabler_icon_source(name: &str) -> &'static str {
             include_str!("../../../../assets/icons/sources/tabler/chevron-right.svg")
         }
         "file" => include_str!("../../../../assets/icons/sources/tabler/file.svg"),
+        "file-upload" => include_str!("../../../../assets/icons/sources/tabler/file-upload.svg"),
         "file-type-docx" => {
             include_str!("../../../../assets/icons/sources/tabler/file-type-docx.svg")
         }

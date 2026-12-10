@@ -29,7 +29,7 @@ fn batch_cards_and_empty_state_span_full_central_panel_width() {
         ] {
             assert!(!has_rendered_text(&out, label));
         }
-        let cards = card_rects_for_section_titles(&out, tokens, &["Add DOCX files…"]);
+        let cards = card_rects_for_section_titles(&out, tokens, &["Add files…"]);
         for rect in cards {
             assert!(
                 rect.width() >= expected_width - 24.0 && rect.width() <= expected_width + 0.5,
@@ -59,7 +59,7 @@ fn batch_cards_and_empty_state_span_full_central_panel_width() {
         let cards = card_rects_for_section_titles(
             &out,
             tokens,
-            &["Add DOCX files…", "/tmp/sample_document.docx"],
+            &["Add files…", "/tmp/sample_document.docx"],
         );
         for rect in cards {
             assert!(

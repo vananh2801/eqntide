@@ -30,6 +30,7 @@ mod about_ui;
 mod background;
 mod batch_actions;
 mod batch_details;
+mod batch_drop;
 mod batch_footer;
 mod batch_rows;
 mod batch_state;
@@ -300,6 +301,8 @@ pub struct App {
     pub(super) render_busy: bool,
 
     // ── Batch DOCX Conversion ────────────────────────────────────────────────
+    /// Transient native file offers and pending accepted transfers.
+    pub(super) file_drag: crate::file_drop::FileDrag,
     /// Queued `.docx` files and folder items in the Batch tab.
     pub(super) batch_entries: Vec<batch::BatchEntry>,
     /// Set of collapsed directory keys in the batch tree.
@@ -510,6 +513,7 @@ impl App {
             command_input: None,
             latex_groups: vec![],
             expects_latex_group: false,
+            file_drag: Default::default(),
             batch_entries: vec![],
             batch_collapsed_dirs: HashSet::new(),
             batch_target: 0,
@@ -559,6 +563,7 @@ impl App {
         Self::configure_egui_options(&ctx);
         self.enforce_window_minimum_if_needed(&ctx);
         self.process_events(&ctx);
+        self.file_drag.sync_native(&ctx);
         if self.tab != 2 || self.pending.is_some() || self.busy {
             self.shortcut_capture = None;
             self.shortcut_capture_error = None;
@@ -586,6 +591,9 @@ impl App {
         }
         self.sync_render(&ctx);
         self.draw_shell(ui);
+        if self.tab != 1 {
+            self.file_drag.take_paths(None, false);
+        }
         if (save_requested || self.save_clicked) && self.can_save() {
             self.finish_session(true);
         }

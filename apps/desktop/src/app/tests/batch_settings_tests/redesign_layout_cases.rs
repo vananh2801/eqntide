@@ -42,7 +42,7 @@ fn batch_footer_and_queue_fit_minimum_window_in_all_run_states_and_office() {
                             _ => "Convert 1 files",
                         };
                         let back = find_text_center(&output, |text| text == "Back");
-                        let add = find_text_center(&output, |text| text == "Add DOCX files…");
+                        let add = find_text_center(&output, |text| text == "Add files…");
                         let clear = find_text_center(&output, |text| text == "Clear all");
                         let convert = find_text_center(&output, |text| text == action);
                         assert!(back.y < add.y && clear.y < convert.y);

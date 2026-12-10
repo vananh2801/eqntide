@@ -5,6 +5,7 @@
 mod app;
 mod batch;
 mod commands;
+mod file_drop;
 mod instance;
 mod palette;
 mod runtime;

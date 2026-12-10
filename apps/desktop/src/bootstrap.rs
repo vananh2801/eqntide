@@ -41,6 +41,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let Some(instance) = instance::acquire(&args, tx.clone())? else {
         return Ok(());
     };
+    #[cfg(target_os = "linux")]
+    {
+        let sender = tx.clone();
+        smithay_clipboard::file_drag::set_handler(move |event| {
+            let _ = sender.send(Event::FileDrag(event));
+        });
+    }
     let viewport = desktop_viewport();
 
     let renderer_env = std::env::var("EQNTIDE_RENDERER").unwrap_or_default();

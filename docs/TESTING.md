@@ -112,6 +112,27 @@ EQNTIDE_ICON_BENCH_DIR=/tmp/eqntide-icon-benchmark cargo test -p eqntide-desktop
 WINIT_X11_SCALE_FACTOR=1 EQNTIDE_ICON_CAPTURE_BACKEND=wgpu EQNTIDE_ICON_CAPTURE_DIR=/tmp/eqntide-icon-wgpu cargo test -p eqntide-desktop --locked native_icon_capture -- --ignored --nocapture --test-threads=1
 ```
 
+
+#### Batch DOCX file drops
+
+`cargo test -p eqntide-desktop --locked drop` exercises workspace-only acceptance,
+current pointer coordinates, asynchronous Wayland payloads, import filtering,
+duplicate handling, disabled/modal states, and layout stability. Set
+`EQNTIDE_DROP_CAPTURE=1` to retain temporary software-rendered Idle, Guiding, and
+Ready screenshots in both themes, Solid/Image backgrounds, and 100%/125% scale.
+The test prints the capture directory.
+
+For native verification, drag files and folders from a real file manager over
+Back or the footer first: the workspace overlay must appear immediately. Moving
+into the toolbar, list, scrollbar, inter-card gap, or empty workspace must change
+the instruction to `Release to add files`. Drops over Back, footer, status bar,
+or outside margins must leave the queue unchanged. Verify cancellation, repeated
+imports, and unchanged clipboard paste behavior on Windows, Linux X11, and native
+Wayland using `--software`, `--wgpu`, and `--glow` where available. Native Wayland
+uses the existing clipboard data device; the small dependency patch and its
+upstream provenance are documented in `vendor/smithay-clipboard/EQNTIDE-PATCH.md`.
+Automated egui frames and software captures do not replace this native matrix.
+
 ---
 
 ### Tier 2 — Cross-Format Conversion Matrix (MathML / OMML / MathType / OLE / EMF / LaTeX / DOCX)

@@ -157,7 +157,11 @@ impl App {
                     .fill(tokens.app_bg)
                     .inner_margin(egui::Margin::symmetric(
                         theme::SPACE_LG as i8,
-                        CONTENT_PADDING,
+                        if self.tab == 1 {
+                            theme::SPACE_LG as i8
+                        } else {
+                            CONTENT_PADDING
+                        },
                     )),
             )
             .show(ui, |ui| {

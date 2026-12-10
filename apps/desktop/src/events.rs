@@ -66,6 +66,8 @@ pub(crate) enum Event {
     Session(String, Result<serde_json::Value, String>),
     Finished(Result<(), String>),
     Paths(Vec<std::path::PathBuf>),
+    #[cfg(target_os = "linux")]
+    FileDrag(smithay_clipboard::file_drag::Event),
     #[cfg(test)]
     BackgroundImage(std::path::PathBuf),
     BackgroundImportStarted(u64),

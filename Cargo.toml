@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/eqntide", "crates/eqntide-editor", "crates/eqntide-bridge", "apps/cli", "apps/desktop"]
+exclude = ["vendor/smithay-clipboard"]
 default-members = ["apps/cli"]
 resolver = "2"
 
@@ -34,3 +35,6 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
+
+[patch.crates-io]
+smithay-clipboard = { path = "vendor/smithay-clipboard" }
