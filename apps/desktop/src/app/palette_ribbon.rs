@@ -62,6 +62,11 @@ impl App {
         } else {
             0.0
         };
+        let wheel_delta = if grid_ui.is_enabled() && grid_ui.rect_contains_pointer(viewport) {
+            ui.input(|input| input.smooth_scroll_delta().x + input.smooth_scroll_delta().y)
+        } else {
+            0.0
+        };
         let output = scroll_area
             .horizontal_scroll_offset(offset)
             .show(&mut grid_ui, |ui| {
@@ -85,6 +90,13 @@ impl App {
                     self.draw_matrix_tools(ui, origin, matrix_tools);
                 }
             });
+        self.record_palette_wheel(
+            &grid_ui,
+            viewport,
+            output.state.clamped_offset().x.clamp(0.0, max_offset),
+            max_offset,
+            wheel_delta,
+        );
         if max_offset > 0.0 {
             let tokens = self.theme_tokens(ui);
             let fade_color = tokens.panel_bg;

@@ -43,6 +43,7 @@ mod keyboard;
 mod navigation;
 mod palette_ribbon;
 mod palette_ui;
+mod palette_wheel;
 mod session;
 mod settings_ui;
 mod shell;
@@ -567,6 +568,7 @@ impl App {
         if crate::idle_diagnostics::enabled() {
             crate::idle_diagnostics::state(serde_json::json!({
                 "category": self.category,
+                "palette": self.palette_wheel_diagnostics(&ctx),
                 "pass_nr": ctx.cumulative_pass_nr(),
                 "source": self.latex,
                 "render_busy": self.render_busy,
@@ -629,6 +631,10 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.prepare_palette_input(ctx, raw_input);
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_background(ctx);
     }

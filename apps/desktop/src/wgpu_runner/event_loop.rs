@@ -96,6 +96,7 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
             WindowEvent::RedrawRequested => "native-redraw",
             WindowEvent::CursorMoved { .. } => "input-pointer",
             WindowEvent::MouseInput { .. } => "input-mouse",
+            WindowEvent::MouseWheel { .. } => "input-wheel",
             WindowEvent::KeyboardInput { .. } => "input-keyboard",
             WindowEvent::Ime(winit::event::Ime::Preedit(text, _)) if text.is_empty() => {
                 "ime-preedit-empty"
