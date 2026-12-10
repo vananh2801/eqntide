@@ -140,3 +140,101 @@ the summary command. Keep interrupted runs: completed intervals with full
 counter coverage remain usable when a later post-interval export fails. The
 driver snapshots its exact source files and hashes in every output directory.
 Use those snapshots when replaying an older run after collector changes.
+
+## Active palette wheel regression
+
+The `wheel:fit`, `wheel:left`, `wheel:right`, and `wheel:moving` cases inject real
+wheel input **during** resource measurement. The first case uses Fractions; the
+others use LogicSetsSymbols at the left edge, right edge, or inside the range.
+The moving control alternates directions to keep tiles moving without reaching
+an edge. Each active interval is followed by a separate five-second recovery
+interval with the pointer stationary.
+
+```bash
+python3 -u scripts/benchmarks/desktop_idle.py --binary target/palette-wheel/baseline-instrumented --output target/palette-wheel/baseline-wgpu --cases wheel:fit,wheel:left,wheel:right,wheel:moving --seconds 30 --settle 5 --repetitions 3
+```
+
+Repeat with the candidate binary, and with `--renderer software` for the software
+backend. `--wheel-hz 20` selects the additional high-rate diagnostic probe; the
+normal workload uses one notch at 10 Hz. Start with a short smoke run before the
+full matrix. Record diagnostic and plain binaries separately, with identical
+release settings. Native comparisons use the same harness files, geometry,
+scale, adapter/profile, and input cadence.
+
+Spectacle can disturb Wayland pointer delivery even while the editor remains
+active. After each pre-interval capture, the wheel workload moves the pointer one
+pixel away and back before starting measurement. A dedicated native wheel
+counter verifies delivery against requested cadence; missing events invalidate
+the interval rather than being reported as low CPU. Diagnostic palette bounds
+and offsets also verify fitting and boundary fixtures. Partial first/last
+one-second diagnostic buckets are excluded from rates.
+
+Use `summarize_idle.py --cases wheel:fit,wheel:left,wheel:right,wheel:moving` with
+the collected before/after directories. Invalid runs remain in the output and
+must be rerun. CPU uses one logical core as 100%; UI passes, paints, wheel counts,
+and recovery samples distinguish redundant UI polling from actual rendering.
+
+The complementary native interaction check covers both boundaries, the first
+inward notch after blocked scrolling, reaching an edge from inside the range,
+tile versus empty-space/indicator hover, a 20 Hz input probe, drag versus click,
+and a real keyboard edit in the disposable editor:
+
+```bash
+python3 scripts/benchmarks/palette_interaction.py --binary target/release/eqntide-desktop --output target/palette-wheel/interaction-wgpu
+```
+
+Use `--renderer software` or `--renderer glow` for other backends. Diagnostic
+checkpoints and screenshots are taken outside wheel bursts; this check is
+functional evidence rather than the full matched CPU benchmark.
+
+The palette repair cancels outward wheel smoothing through a public raw-input
+cancel event when the completed palette layout is clamped. An inward event in
+the same input batch remains valid, including later events reversing that inward
+motion. Geometry is used only for the immediately preceding UI pass, with
+category, scale, viewport, enabled/modal state, layer, pointer, and modifier
+checks. Wheel motion started outside the palette is left alone. Both the custom
+wgpu/software integration and eframe's Glow hook use the same preparation; no
+frame limiter or repaint-deadline change is involved.
+
+## Palette wheel measurements (2026-12-10/11)
+
+The matched Linux KDE Wayland runs use one wheel notch at 10 Hz for 30 seconds,
+five seconds of preparation and five seconds of separate recovery, with three
+valid repetitions per case. CPU is normalized to one logical core. Both
+renderers use 115% scale; wgpu uses the Native profile on AMD Radeon Graphics
+(RADV RENOIR, Vulkan, Mesa 26.2.8), and software uses the Software profile.
+
+| Renderer | Case | CPU before | CPU after | UI passes/s before | UI passes/s after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| wgpu | fit | 98.91% | 4.03% | 3037.66 | 52.00 |
+| wgpu | left | 98.78% | 6.52% | 1471.38 | 51.31 |
+| wgpu | right | 98.74% | 6.72% | 1452.90 | 52.00 |
+| wgpu | moving | 26.54% | 25.59% | 60.03 | 60.03 |
+| software | fit | 99.91% | 3.49% | 3121.23 | 49.97 |
+| software | left | 99.88% | 6.06% | 1504.48 | 49.93 |
+| software | right | 99.92% | 6.02% | 1478.90 | 50.00 |
+| software | moving | 48.85% | 45.29% | 57.66 | 60.03 |
+
+Blocked cases reduce CPU by 93–96% and UI pass rate by 96–98%. Useful
+scrolling retains approximately 60 UI passes/s. The reduced CPU therefore
+does not come from slowing useful interaction. Each valid measured interval records zero
+process disk-write bytes. One interrupted baseline software interval was
+retained as invalid because pointer/window geometry changed; it is excluded
+from medians and replacement runs provide three valid samples.
+
+The [compact results](benchmarks/palette-wheel-2026-12-11.json) retain binary
+and harness hashes, valid repetition counts, CPU/UI/paint rates, recovery
+results, and the excluded interval. Full local artifacts are under
+`target/palette-wheel/`, grouped by baseline, candidate, renderer, and comparison.
+The user confirmed the fix works on Windows. This is qualitative validation;
+Windows build/profile details and matched CPU measurements were not recorded.
+The numerical results above apply to the measured Linux host.
+
+
+The final native interaction check passes all 11 cases on each of wgpu, software,
+and Glow, including immediate reversal and canvas Ctrl+wheel after source editing.
+The harness waits for draft/render completion and modifier delivery before the
+canvas zoom check. The short 20 Hz fitting probe changes CPU from 98.70% to 6.94%.
+With diagnostics disabled, the short fitting/left/right checks change CPU from
+98.44/98.65/98.66% to 3.17/5.35/5.53%. These supplementary runs are smoke checks,
+not substitutes for the complete matrix. All retain the original preferences.

@@ -107,6 +107,23 @@ def annotate_diagnostics(resources, diagnostics):
         if counts.get('input-keyboard', 0) or counts.get('input-mouse', 0):
             if 'Unexpected keyboard/button input' not in run['invalid']:
                 run['invalid'].append('Unexpected keyboard/button input')
+        if run['case'].startswith('wheel:'):
+            expected_wheels = complete_seconds * run.get('wheel_hz', 10)
+            delivered_wheels = counts.get('input-wheel', 0)
+            if not complete_seconds or not .8 * expected_wheels <= delivered_wheels <= 1.2 * expected_wheels:
+                run['invalid'].append('Native wheel delivery does not match requested cadence')
+            palettes = [state.get('palette') for state in states]
+            mode = run['case'].split(':')[1]
+            if not palettes or any(not palette for palette in palettes):
+                run['invalid'].append('Missing palette geometry observations')
+            elif mode == 'fit' and any(palette['max_offset'] != 0 or palette['offset'] != 0 for palette in palettes):
+                run['invalid'].append('Fitting palette did not fit')
+            elif mode == 'left' and any(palette['max_offset'] <= 0 or palette['offset'] != 0 for palette in palettes):
+                run['invalid'].append('Left boundary fixture was not clamped')
+            elif mode == 'right' and any(palette['max_offset'] <= 0 or abs(palette['offset'] - palette['max_offset']) > .1 for palette in palettes):
+                run['invalid'].append('Right boundary fixture was not clamped')
+            elif mode == 'moving' and any(not 0 < palette['offset'] < palette['max_offset'] for palette in palettes):
+                run['invalid'].append('Moving fixture reached a boundary')
         if run['case'] == 'empty' and any(state['source'] for state in states):
             run['invalid'].append('Empty fixture contains text')
         if run['case'] == 'formula' and any(state['source'] != r'\frac{x+1}{2}' or state['draft_dirty'] for state in states):

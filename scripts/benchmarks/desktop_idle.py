@@ -210,6 +210,17 @@ def select_case(session, device, case):
         # IPC delivery, then restore through the compositor as a user would.
         session.checkpoint()
         session.activate()
+    elif case.startswith('wheel:'):
+        mode = case.split(':')[1]
+        if mode not in ('fit', 'left', 'right', 'moving'):
+            raise ValueError('Unknown wheel mode: ' + mode)
+        category = 'Fractions' if mode == 'fit' else 'LogicSetsSymbols'
+        device.click(*session.point(34, 25 + 40 * CATEGORIES.index(category)))
+        device.move(*session.point(400, 60))
+        device.scroll(-100 if mode == 'right' else 100)
+        if mode == 'moving':
+            device.scroll(-3)
+        time.sleep(.5)
     elif case == 'scroll':
         device.click(*session.point(34, 25 + 40 * CATEGORIES.index('LogicSetsSymbols')))
         device.move(*session.point(400, 60))
@@ -248,15 +259,30 @@ def select_case(session, device, case):
     return category
 
 
-def measure(session, seconds, case, expected_category):
+def measure(session, seconds, case, expected_category, device=None, wheel_hz=10):
     before = snapshot(session.process.pid)
     preferences = fingerprint(session.settings)
     pointer = kwin('pointer')['pointer']
     rows = []
     invalid = []
     deadline = time.monotonic() + seconds
+    wheel_times = []
+    next_wheel = time.monotonic()
+    next_sample = next_wheel + 1
     while time.monotonic() < deadline:
-        time.sleep(min(1, max(.01, deadline - time.monotonic())))
+        now = time.monotonic()
+        if case.startswith('wheel:') and now >= next_wheel:
+            mode = case.split(':')[1]
+            direction = 1 if mode == 'left' else -1
+            if mode == 'moving':
+                direction = 1 if len(wheel_times) % 4 < 2 else -1
+            device.event(1, 2, 8, direction)
+            wheel_times.append(now)
+            next_wheel += 1 / wheel_hz
+        if now < next_sample:
+            time.sleep(min(.01, max(0, deadline - now)))
+            continue
+        next_sample += 1
         after = snapshot(session.process.pid)
         row = difference(before, after)
         row['elapsed'] = after.elapsed
@@ -280,7 +306,14 @@ def measure(session, seconds, case, expected_category):
             invalid.append('Preferences changed during idle')
         if expected_category and json.loads(session.settings.read_text())['category'] != expected_category:
             invalid.append('Unexpected category')
-    return rows, sorted(set(invalid)), {'before': preferences, 'after': fingerprint(session.settings)}
+    if wheel_times and any(abs((later - earlier) - 1 / wheel_hz) > .05
+                           for earlier, later in zip(wheel_times, wheel_times[1:])):
+        invalid.append('Wheel cadence missed by more than 50 ms')
+    after = snapshot(session.process.pid)
+    if after.elapsed > before.elapsed:
+        rows.append(difference(before, after))
+    return rows, sorted(set(invalid)), {'before': preferences, 'after': fingerprint(session.settings),
+                                      'wheel_times': wheel_times}
 
 
 def run(arguments):
@@ -325,14 +358,29 @@ def run_exclusive(arguments):
                         if case not in ('focus-loss', 'minimized'):
                             session.screenshot(f'{repetition}-{index}-{case.replace(":", "-")}')
                             time.sleep(.2)
+                            if case.startswith('wheel:'):
+                                device.move(*session.point(401, 60))
+                                device.move(*session.point(400, 60))
+                                time.sleep(.2)
                         started = time.monotonic()
-                        rows, invalid, preferences = measure(session, arguments.seconds, case, category)
+                        rows, invalid, preferences = measure(session, arguments.seconds, case, category, device, arguments.wheel_hz)
                         run_result = {'case': case, 'repetition': repetition, 'start': started,
                                       'end': time.monotonic(), 'samples': rows, 'invalid': invalid,
-                                      'preferences': preferences,
+                                      'preferences': preferences, 'wheel_hz': arguments.wheel_hz,
                                       'cpu_core_mean': statistics.mean(row['cpu_core_percent'] for row in rows),
                                       'disk_write_bytes': sum(row['disk_write_bytes'] for row in rows)}
                         result['runs'].append(run_result)
+                        if case.startswith('wheel:'):
+                            recovery_start = time.monotonic()
+                            recovery_rows, recovery_invalid, recovery_preferences = measure(
+                                session, 5, 'wheel-recovery', category)
+                            result['runs'].append(dict(
+                                case='recovery:' + case, repetition=repetition,
+                                start=recovery_start, end=time.monotonic(),
+                                samples=recovery_rows, invalid=recovery_invalid,
+                                preferences=recovery_preferences,
+                                cpu_core_mean=statistics.mean(row['cpu_core_percent'] for row in recovery_rows),
+                                disk_write_bytes=sum(row['disk_write_bytes'] for row in recovery_rows)))
                         if case == 'focus-loss':
                             device.chord(125, 32)
                             time.sleep(.3)
@@ -366,6 +414,7 @@ if __name__ == '__main__':
     parser.add_argument('--settle', type=float, default=5)
     parser.add_argument('--repetitions', type=int, default=3)
     parser.add_argument('--cases', default='')
+    parser.add_argument('--wheel-hz', type=float, choices=[10, 20], default=10)
     parser.add_argument('--no-diagnostics', action='store_true')
     def stop_benchmark(signum, frame):
         raise KeyboardInterrupt('Benchmark interrupted')

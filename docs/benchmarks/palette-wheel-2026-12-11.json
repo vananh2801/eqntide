@@ -1,0 +1,396 @@
+{
+  "measurement_dates": "2026-12-10/11",
+  "platform": "Linux KDE Wayland",
+  "cpu_normalization": "100% = one logical CPU",
+  "method": {
+    "wheel_hz": 10,
+    "active_seconds": 30,
+    "settle_seconds": 5,
+    "recovery_seconds": 5,
+    "valid_repetitions_per_case": 3
+  },
+  "scope": "Matched Linux native-input performance comparison; the user confirmed the Windows fix works, without recorded Windows CPU measurements.",
+  "renderers": {
+    "wgpu": {
+      "baseline_binary_sha256": [
+        "80170ffe0f1b51aeb8ea67615d93491e9ee957ceb1bce6778854cdc7e2417e6a"
+      ],
+      "candidate_binary_sha256": [
+        "890e9f14d8cae0c9f1c4d83702385b45afd0a2bb7b739b85ce74c0623d572efe"
+      ],
+      "harness_sha256": {
+        "desktop_idle.py": "e191d6ee15b70db137ec885f3af915e0b860f24997a2beaf6e2f7a1ea6b7e3a8",
+        "idle_metrics.py": "57a0aa38846fb8316028dff9b586a4c69a1a3679fcff69ae09c35691ca3a20c1",
+        "native_input.py": "9afc97f0262c96f703c9659d72433c790847a3a42ac6cb4f06e7538199e3af31"
+      },
+      "build_options": "release; LTO=off; codegen-units=16",
+      "pixels_per_point": [
+        1.149999976158142
+      ],
+      "profile_log": "profile=Native backend=Vulkan device_type=IntegratedGpu name=\"AMD Radeon Graphics (RADV RENOIR)\" driver=\"radv\" driver_info=\"Mesa 26.2.8\" ppp=1.15",
+      "invalid_baseline_samples_retained": [],
+      "cases": {
+        "wheel:fit": {
+          "cpu_before": 98.9109218447792,
+          "cpu_after": 4.026355727678961,
+          "ui_passes_per_second_before": 3037.655172413793,
+          "ui_passes_per_second_after": 52.0,
+          "paints_per_second_before": 2.0,
+          "paints_per_second_after": 2.0,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "recovery:wheel:fit": {
+          "cpu_before": 1.7279581906589252,
+          "cpu_after": 0.39929550280477416,
+          "ui_passes_per_second_before": 2.0,
+          "ui_passes_per_second_after": 2.0,
+          "paints_per_second_before": 2.0,
+          "paints_per_second_after": 2.0,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "wheel:left": {
+          "cpu_before": 98.78396288557724,
+          "cpu_after": 6.523915402771099,
+          "ui_passes_per_second_before": 1471.3793103448277,
+          "ui_passes_per_second_after": 51.310344827586206,
+          "paints_per_second_before": 2.0,
+          "paints_per_second_after": 2.0,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "recovery:wheel:left": {
+          "cpu_before": 2.6894524784675933,
+          "cpu_after": 1.355870108232682,
+          "ui_passes_per_second_before": 2.0,
+          "ui_passes_per_second_after": 2.0,
+          "paints_per_second_before": 2.0,
+          "paints_per_second_after": 2.0,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "wheel:right": {
+          "cpu_before": 98.74313179542195,
+          "cpu_after": 6.722064330012767,
+          "ui_passes_per_second_before": 1452.896551724138,
+          "ui_passes_per_second_after": 52.0,
+          "paints_per_second_before": 2.0,
+          "paints_per_second_after": 2.0,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "recovery:wheel:right": {
+          "cpu_before": 2.680517959217334,
+          "cpu_after": 1.3529184202963283,
+          "ui_passes_per_second_before": 2.0,
+          "ui_passes_per_second_after": 2.0,
+          "paints_per_second_before": 2.0,
+          "paints_per_second_after": 2.0,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "wheel:moving": {
+          "cpu_before": 26.54185192296179,
+          "cpu_after": 25.590059363505652,
+          "ui_passes_per_second_before": 60.03448275862069,
+          "ui_passes_per_second_after": 60.03448275862069,
+          "paints_per_second_before": 60.0,
+          "paints_per_second_after": 60.06896551724138,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "recovery:wheel:moving": {
+          "cpu_before": 1.7357090673633542,
+          "cpu_after": 1.7408054870223757,
+          "ui_passes_per_second_before": 2.0,
+          "ui_passes_per_second_after": 2.0,
+          "paints_per_second_before": 2.0,
+          "paints_per_second_after": 2.0,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        }
+      },
+      "original_preferences_unchanged": true
+    },
+    "software": {
+      "baseline_binary_sha256": [
+        "80170ffe0f1b51aeb8ea67615d93491e9ee957ceb1bce6778854cdc7e2417e6a"
+      ],
+      "candidate_binary_sha256": [
+        "890e9f14d8cae0c9f1c4d83702385b45afd0a2bb7b739b85ce74c0623d572efe"
+      ],
+      "harness_sha256": {
+        "desktop_idle.py": "e191d6ee15b70db137ec885f3af915e0b860f24997a2beaf6e2f7a1ea6b7e3a8",
+        "idle_metrics.py": "57a0aa38846fb8316028dff9b586a4c69a1a3679fcff69ae09c35691ca3a20c1",
+        "native_input.py": "9afc97f0262c96f703c9659d72433c790847a3a42ac6cb4f06e7538199e3af31"
+      },
+      "build_options": "release; LTO=off; codegen-units=16",
+      "pixels_per_point": [
+        1.149999976158142
+      ],
+      "profile_log": "profile=Software backend=Software device_type=Cpu ppp=1.15",
+      "invalid_baseline_samples_retained": [
+        {
+          "directory": "target/palette-wheel/baseline-software",
+          "case": "wheel:fit",
+          "repetition": 1,
+          "reasons": [
+            "Unexpected pointer movement: {'x': 706, 'y': 234} -> {'x': 461, 'y': 340}",
+            "Unexpected pointer movement: {'x': 706, 'y': 234} -> {'x': 484, 'y': 283}",
+            "Unexpected pointer movement: {'x': 706, 'y': 234} -> {'x': 502, 'y': 281}",
+            "Unexpected pointer movement: {'x': 706, 'y': 234} -> {'x': 548, 'y': 173}",
+            "Unexpected pointer movement: {'x': 706, 'y': 234} -> {'x': 660, 'y': 154}",
+            "Unexpected window geometry: {'x': 305, 'y': 173.69565217391306, 'width': 1058.2608695652175, 'height': 570.4347826086957} -> {'x': 302.0362584275658, 'y': 197.47778125579538, 'width': 1058.2608695652175, 'height': 570.4347826086957}"
+          ]
+        }
+      ],
+      "cases": {
+        "wheel:fit": {
+          "cpu_before": 99.90580934051593,
+          "cpu_after": 3.4931906975662645,
+          "ui_passes_per_second_before": 3121.233333333333,
+          "ui_passes_per_second_after": 49.96551724137931,
+          "paints_per_second_before": 0.0,
+          "paints_per_second_after": 0.0,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "recovery:wheel:fit": {
+          "cpu_before": 1.5214252099754002,
+          "cpu_after": 0.0,
+          "ui_passes_per_second_before": 0.25,
+          "ui_passes_per_second_after": 0.25,
+          "paints_per_second_before": 0.0,
+          "paints_per_second_after": 0.0,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "wheel:left": {
+          "cpu_before": 99.87667958428332,
+          "cpu_after": 6.057151552746008,
+          "ui_passes_per_second_before": 1504.4827586206898,
+          "ui_passes_per_second_after": 49.93103448275862,
+          "paints_per_second_before": 0.0,
+          "paints_per_second_after": 0.0,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "recovery:wheel:left": {
+          "cpu_before": 1.5266250230908252,
+          "cpu_after": 0.1895447825782099,
+          "ui_passes_per_second_before": 0.75,
+          "ui_passes_per_second_after": 0.75,
+          "paints_per_second_before": 0.5,
+          "paints_per_second_after": 0.5,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "wheel:right": {
+          "cpu_before": 99.91799904169032,
+          "cpu_after": 6.0222466951175,
+          "ui_passes_per_second_before": 1478.896551724138,
+          "ui_passes_per_second_after": 50.0,
+          "paints_per_second_before": 0.0,
+          "paints_per_second_after": 0.0,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "recovery:wheel:right": {
+          "cpu_before": 1.5277796658853509,
+          "cpu_after": 0.189432667970108,
+          "ui_passes_per_second_before": 0.75,
+          "ui_passes_per_second_after": 0.75,
+          "paints_per_second_before": 0.5,
+          "paints_per_second_after": 0.5,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "wheel:moving": {
+          "cpu_before": 48.85077222106935,
+          "cpu_after": 45.29243819535158,
+          "ui_passes_per_second_before": 57.6551724137931,
+          "ui_passes_per_second_after": 60.03448275862069,
+          "paints_per_second_before": 57.6551724137931,
+          "paints_per_second_after": 60.03448275862069,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        },
+        "recovery:wheel:moving": {
+          "cpu_before": 1.3226830041244073,
+          "cpu_after": 0.9512990128337935,
+          "ui_passes_per_second_before": 0.0,
+          "ui_passes_per_second_after": 0.75,
+          "paints_per_second_before": 0.0,
+          "paints_per_second_after": 0.5,
+          "valid_repetitions_before": 3,
+          "valid_repetitions_after": 3,
+          "disk_write_bytes_before": 0,
+          "disk_write_bytes_after": 0
+        }
+      },
+      "original_preferences_unchanged": true
+    }
+  },
+  "logical_cpus": 16,
+  "cpu_model": "AMD Ryzen 7 7730U with Radeon Graphics",
+  "native_interactions": {
+    "wgpu": {
+      "passed_cases": 11,
+      "artifact_directory": "target/palette-wheel/interaction-verified-wgpu",
+      "checks": [
+        "both boundaries",
+        "immediate reversal",
+        "tile/empty/indicator hover",
+        "drag without insertion",
+        "tile click",
+        "source typing",
+        "canvas Ctrl+wheel"
+      ]
+    },
+    "software": {
+      "passed_cases": 11,
+      "artifact_directory": "target/palette-wheel/interaction-verified-software",
+      "checks": [
+        "both boundaries",
+        "immediate reversal",
+        "tile/empty/indicator hover",
+        "drag without insertion",
+        "tile click",
+        "source typing",
+        "canvas Ctrl+wheel"
+      ]
+    },
+    "glow": {
+      "passed_cases": 11,
+      "artifact_directory": "target/palette-wheel/interaction-verified-glow",
+      "checks": [
+        "both boundaries",
+        "immediate reversal",
+        "tile/empty/indicator hover",
+        "drag without insertion",
+        "tile click",
+        "source typing",
+        "canvas Ctrl+wheel"
+      ]
+    }
+  },
+  "supplemental_checks": {
+    "baseline-20hz": {
+      "artifact_directory": "target/palette-wheel/baseline-20hz",
+      "note": "Short supplementary check, not the full three-repetition matrix",
+      "original_preferences_unchanged": true,
+      "cases": [
+        {
+          "case": "wheel:fit",
+          "cpu_core_mean": 98.69637336858095,
+          "invalid": []
+        }
+      ]
+    },
+    "candidate-20hz": {
+      "artifact_directory": "target/palette-wheel/candidate-20hz",
+      "note": "Short supplementary check, not the full three-repetition matrix",
+      "original_preferences_unchanged": true,
+      "cases": [
+        {
+          "case": "wheel:fit",
+          "cpu_core_mean": 6.942340166942118,
+          "invalid": []
+        }
+      ]
+    },
+    "baseline-plain": {
+      "artifact_directory": "target/palette-wheel/baseline-plain",
+      "note": "Short supplementary check, not the full three-repetition matrix",
+      "original_preferences_unchanged": true,
+      "cases": [
+        {
+          "case": "wheel:fit",
+          "cpu_core_mean": 98.44082765580973,
+          "invalid": []
+        },
+        {
+          "case": "wheel:left",
+          "cpu_core_mean": 98.65186578789262,
+          "invalid": []
+        },
+        {
+          "case": "wheel:right",
+          "cpu_core_mean": 98.66287591877405,
+          "invalid": []
+        }
+      ]
+    },
+    "candidate-plain": {
+      "artifact_directory": "target/palette-wheel/candidate-plain",
+      "note": "Short supplementary check, not the full three-repetition matrix",
+      "original_preferences_unchanged": true,
+      "cases": [
+        {
+          "case": "wheel:fit",
+          "cpu_core_mean": 3.170688091237107,
+          "invalid": []
+        },
+        {
+          "case": "wheel:left",
+          "cpu_core_mean": 5.353973009667621,
+          "invalid": []
+        },
+        {
+          "case": "wheel:right",
+          "cpu_core_mean": 5.530093685400048,
+          "invalid": []
+        }
+      ]
+    }
+  },
+  "verification": {
+    "cargo_fmt": true,
+    "clippy_warnings_denied": true,
+    "workspace_tests": true,
+    "rustdoc_warnings_denied": true,
+    "python_tests": {
+      "run": 106,
+      "passed": 102,
+      "skipped": 4
+    },
+    "openspec_strict": true
+  },
+  "windows_validation": {
+    "evidence": "user confirmation in conversation",
+    "result": "fix works on Windows",
+    "quantitative_measurements": false,
+    "build_and_gpu_profile": "not recorded"
+  }
+}

@@ -95,3 +95,31 @@ class NativeInputLockTests(unittest.TestCase):
                             self.fail('Concurrent controller acquired input')
                 with exclusive_input():
                     pass
+
+class WheelDeliveryTests(unittest.TestCase):
+    def fixture(self, delivered, offset=0, maximum=0, mode='fit'):
+        resources = {'wall_to_monotonic': 100, 'runs': [
+            {'start': 10, 'end': 12, 'case': 'wheel:' + mode, 'wheel_hz': 10,
+             'invalid': []}]}
+        diagnostics = {'start_unix_seconds': 110, 'buckets': {
+            str(second): {'counts': {'input-wheel': delivered, 'ui-pass': 20},
+                          'state': {'palette': {'offset': offset, 'max_offset': maximum}}}
+            for second in range(2)}}
+        annotate_diagnostics(resources, diagnostics)
+        return resources['runs'][0]
+
+    def test_verified_wheel_delivery_accepts_fitting_and_both_boundaries(self):
+        self.assertEqual(self.fixture(10)['invalid'], [])
+        self.assertEqual(self.fixture(10, 0, 100, 'left')['invalid'], [])
+        self.assertEqual(self.fixture(10, 100, 100, 'right')['invalid'], [])
+
+    def test_missing_delivery_cannot_be_mistaken_for_low_cpu(self):
+        self.assertIn('Native wheel delivery does not match requested cadence',
+                      self.fixture(0)['invalid'])
+
+    def test_wrong_geometry_and_moving_control_at_edge_are_rejected(self):
+        self.assertIn('Fitting palette did not fit', self.fixture(10, 0, 100)['invalid'])
+        self.assertIn('Right boundary fixture was not clamped',
+                      self.fixture(10, 20, 100, 'right')['invalid'])
+        self.assertIn('Moving fixture reached a boundary',
+                      self.fixture(10, 0, 100, 'moving')['invalid'])
