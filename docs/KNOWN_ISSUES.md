@@ -62,12 +62,58 @@ when toggling from MathType to LaTeX.
   equation ever remains hidden on an untested WPS build, saving, closing, and
   reopening the document restores its display.
 
+## Windows validation pending for desktop idle-work fixes
+
+The desktop idle-work fixes change shared wgpu/software and eframe/glow code:
+IME platform-output deduplication, repaint scheduling, caret suspension/reset,
+background-event delivery, and unchanged-preference persistence. Windows builds
+from this source also receive these changes.
+
+The controlled before/after reproduction covers KDE Wayland with Fcitx5 on
+Linux. A user reports that idle CPU is also low on their Windows VM, comparable
+to Linux. This is qualitative VM coverage; the Windows build identity, GPU
+profile, and matched before/after measurements have not been recorded. The user
+also observed a non-blinking caret; its compatibility with the existing profile
+policy is described below.
+Agent-run Windows build and GUI acceptance remain pending.
+
+The steady-caret observation is consistent with the existing VM/software policy
+below; the active profile on the reported Windows VM is not confirmed. Windows
+native-GPU performance and IME/focus behavior still need verification.
+
+Required Windows follow-up:
+
+- Record the Windows build and GPU profile, then build and run the mandatory
+  workspace checks on Windows.
+- Verify Vietnamese input, available IME composition/commit and deletion, cursor
+  positioning after focus/DPI changes, and canvas/source editing with undo/redo.
+- Verify idle/hover/category transitions, caret reset, background completion,
+  IPC activation, and current-content display after minimize/restore on hardware
+  wgpu, software fallback, and glow where supported.
+- Compare matched release builds using five-second settling, thirty-second
+  measurement, and three repetitions per case. Record CPU per logical core,
+  actual file writes, preference replacements, UI passes, and paint work.
+
+The existing uinput/KWin benchmark is Linux-only; Windows needs a native input
+and resource-collection path. See [DESKTOP_IDLE_BENCHMARK.md](DESKTOP_IDLE_BENCHMARK.md)
+and the [Linux comparison evidence](../openspec/changes/archive/2026-12-10-reduce-desktop-idle-work/benchmark.md).
+
 ## Windows Virtual Machines (Software Rendering / Basic Render Driver)
 
 - **Automatic CPU 2D software renderer fallback on GPU-less VMs:**
   - **Environment:** Windows guest virtual machines (and headless/software Linux setups) without GPU passthrough or 3D acceleration, where `wgpu` resolves to a software/CPU adapter such as `Microsoft Basic Render Driver` (DirectX 12 WARP) or `llvmpipe`/`lavapipe`.
   - **Resolution:** EqnTide probes `wgpu` adapters at startup and automatically routes software/CPU adapters to a CPU 2D rasterizer (`egui_software_backend` + `softbuffer`) instead of DX12 WARP, eliminating shader/swapchain overhead during hovering and typing without artificial input throttling. You can override backend selection with `--software` / `EQNTIDE_RENDERER=software` or `--wgpu` / `EQNTIDE_RENDERER=wgpu` (and `--vsync` / `EQNTIDE_PRESENT_MODE=vsync` when running hardware `wgpu`).
   - **Remaining caveat:** Window dragging/compositing performance still depends on the guest OS compositor (DWM) and VM display driver bandwidth.
+
+- **Expected VM/software caret policy:** `VirtualGpu` and `Software` GPU
+  profiles disable caret blinking, UI animation time, and shadows to reduce
+  redraw work. A focused caret remains steadily visible. This policy predates
+  the idle-work repair and is separate from renderer selection: `--wgpu` alone
+  does not enable blinking. Check any `EQNTIDE_GPU_PROFILE` override first, or
+  inspect the fresh `desktop_gpu.log` for automatic detection; running in a VM
+  does not establish which profile was selected. See
+  [DESKTOP_IDLE_BENCHMARK.md](DESKTOP_IDLE_BENCHMARK.md#gpu-profiles-and-caret-behavior)
+  for profile-aware test expectations.
 
 ## XML behavior retained intentionally
 

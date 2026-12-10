@@ -1,0 +1,337 @@
+--- a/apps/desktop/src/app/events.rs
++++ b/apps/desktop/src/app/events.rs
+@@ -21,8 +21,13 @@
+     /// Drains all queued background and IPC [`Event`] messages for the current frame.
+     pub(super) fn process_events(&mut self, ctx: &egui::Context) {
+         while let Ok(event) = self.rx.try_recv() {
++            crate::idle_diagnostics::count("background-event");
+             match event {
+                 Event::Launch(args) => {
++                    if args == ["--idle-report"] && crate::idle_diagnostics::enabled() {
++                        crate::idle_diagnostics::finish();
++                        continue;
++                    }
+                     if self.bridge_ready {
+                         self.handle_launch_args(args, ctx);
+                     } else {
+--- a/apps/desktop/src/app/mod.rs
++++ b/apps/desktop/src/app/mod.rs
+@@ -560,6 +560,21 @@
+     /// Executes one full desktop frame: drains events, guards window close, paints the UI, and flushes state.
+     pub(crate) fn draw_ui(&mut self, ui: &mut egui::Ui) {
+         let ctx = ui.ctx().clone();
++        crate::idle_diagnostics::count("ui-pass");
++        if crate::idle_diagnostics::enabled() {
++            crate::idle_diagnostics::state(serde_json::json!({
++                "category": self.category,
++                "pass_nr": ctx.cumulative_pass_nr(),
++                "source": self.latex,
++                "render_busy": self.render_busy,
++                "render_key": self.render_key,
++                "requested_key": self.requested_key,
++                "draft_dirty": self.draft_dirty,
++                "focused": ctx.input(|input| input.focused),
++                "pixels_per_point": ctx.pixels_per_point(),
++                "viewport": ctx.input(|input| [input.viewport_rect().width(), input.viewport_rect().height()]),
++            }));
++        }
+         Self::configure_egui_options(&ctx);
+         self.enforce_window_minimum_if_needed(&ctx);
+         self.process_events(&ctx);
+--- a/apps/desktop/src/app/settings_ui.rs
++++ b/apps/desktop/src/app/settings_ui.rs
+@@ -60,6 +60,7 @@
+         let Some(path) = self.settings_path.as_deref() else {
+             return;
+         };
++        crate::idle_diagnostics::count("preference-flush");
+         let to_save = self.persisted.clone().sanitized();
+         if let Err(err) = to_save.save_to_path(path) {
+             eprintln!("Failed to save settings {}: {err}", path.display());
+--- /dev/null
++++ b/apps/desktop/src/idle_diagnostics.rs
+@@ -0,0 +1,150 @@
++//! Opt-in, bounded native idle measurements exported only after the event loop exits.
++
++use serde::Serialize;
++use std::{
++    collections::BTreeMap,
++    path::PathBuf,
++    sync::{Mutex, OnceLock},
++    time::Instant,
++};
++
++const MAX_SECONDS: u64 = 14_400;
++const MAX_LABELS: usize = 128;
++static RECORDER: OnceLock<Option<Mutex<Recorder>>> = OnceLock::new();
++
++/// Returns whether this process explicitly requested an idle diagnostic report.
++pub(crate) fn enabled() -> bool {
++    recorder().is_some()
++}
++
++/// Counts an event in a bounded, in-memory, monotonic one-second bucket.
++pub(crate) fn count(label: &str) {
++    if let Some(recorder) = recorder() {
++        let mut recorder = recorder.lock().unwrap_or_else(|error| error.into_inner());
++        recorder.count(label);
++    }
++}
++
++/// Samples repaint origins and deadlines without retaining an unbounded event trace.
++pub(crate) fn repaint(pass_nr: u64, delay: std::time::Duration) {
++    if let Some(recorder) = recorder() {
++        let mut recorder = recorder.lock().unwrap_or_else(|error| error.into_inner());
++        let second = recorder.started.elapsed().as_secs();
++        if second < MAX_SECONDS {
++            let samples = &mut recorder.buckets.entry(second).or_default().repaints;
++            if samples.len() < 64 {
++                samples.push(RepaintSample { pass_nr, delay_ms: delay.as_secs_f64() * 1000.0 });
++            }
++        }
++    }
++}
++
++/// Retains the latest developer-requested UI state for each active bucket.
++pub(crate) fn state(value: serde_json::Value) {
++    if let Some(recorder) = recorder() {
++        let mut recorder = recorder.lock().unwrap_or_else(|error| error.into_inner());
++        let second = recorder.started.elapsed().as_secs();
++        if second < MAX_SECONDS {
++            recorder.buckets.entry(second).or_default().state = Some(value);
++        }
++    }
++}
++
++/// Atomically exports the report after measurement and application shutdown.
++pub(crate) fn finish() {
++    let Some(recorder) = recorder() else {
++        return;
++    };
++    let recorder = recorder.lock().unwrap_or_else(|error| error.into_inner());
++    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
++        let parent = recorder.path.parent().ok_or("report needs a parent directory")?;
++        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
++        serde_json::to_writer_pretty(staged.as_file_mut(), &*recorder)?;
++        staged.persist(&recorder.path)?;
++        Ok(())
++    })();
++    if let Err(error) = result {
++        eprintln!("Failed to export idle diagnostics: {error}");
++    }
++}
++
++#[derive(Serialize)]
++struct Recorder {
++    #[serde(skip)]
++    started: Instant,
++    #[serde(skip)]
++    path: PathBuf,
++    start_unix_seconds: f64,
++    buckets: BTreeMap<u64, Bucket>,
++}
++
++#[derive(Default, Serialize)]
++struct Bucket {
++    counts: BTreeMap<String, u64>,
++    state: Option<serde_json::Value>,
++    repaints: Vec<RepaintSample>,
++}
++
++#[derive(Serialize)]
++struct RepaintSample {
++    pass_nr: u64,
++    delay_ms: f64,
++}
++
++impl Recorder {
++    fn count(&mut self, label: &str) {
++        let second = self.started.elapsed().as_secs();
++        if second >= MAX_SECONDS {
++            return;
++        }
++        let bucket = self.buckets.entry(second).or_default();
++        if bucket.counts.len() < MAX_LABELS || bucket.counts.contains_key(label) {
++            *bucket.counts.entry(label.to_owned()).or_default() += 1;
++        }
++    }
++}
++
++fn recorder() -> Option<&'static Mutex<Recorder>> {
++    RECORDER
++        .get_or_init(|| {
++            std::env::var_os("EQNTIDE_IDLE_REPORT").map(|path| {
++                Mutex::new(Recorder {
++                    started: Instant::now(),
++                    path: PathBuf::from(path),
++                    start_unix_seconds: std::time::SystemTime::now()
++                        .duration_since(std::time::UNIX_EPOCH)
++                        .unwrap_or_default()
++                        .as_secs_f64(),
++                    buckets: BTreeMap::new(),
++                })
++            })
++        })
++        .as_ref()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn recording_is_bounded_and_does_not_write_until_export() {
++        let directory = tempfile::tempdir().unwrap();
++        let path = directory.path().join("diagnostics.json");
++        let mut recorder = Recorder {
++            started: Instant::now(),
++            path: path.clone(),
++            start_unix_seconds: 0.0,
++            buckets: BTreeMap::new(),
++        };
++        for index in 0..MAX_LABELS + 20 {
++            recorder.count(&format!("event-{index}"));
++        }
++        recorder.count("event-0");
++        assert_eq!(recorder.buckets[&0].counts.len(), MAX_LABELS);
++        assert_eq!(recorder.buckets[&0].counts["event-0"], 2);
++        assert!(!path.exists());
++        recorder.started = Instant::now() - std::time::Duration::from_secs(MAX_SECONDS);
++        recorder.count("expired");
++        assert_eq!(recorder.buckets.len(), 1);
++    }
++}
+--- a/apps/desktop/src/main.rs
++++ b/apps/desktop/src/main.rs
+@@ -6,6 +6,7 @@
+ mod batch;
+ mod commands;
+ mod file_drop;
++mod idle_diagnostics;
+ mod instance;
+ mod palette;
+ mod runtime;
+@@ -27,4 +28,5 @@
+
+ fn main() {
+     bootstrap::run_main();
++    idle_diagnostics::finish();
+ }
+--- a/apps/desktop/src/wgpu_runner.rs
++++ b/apps/desktop/src/wgpu_runner.rs
+@@ -60,7 +60,7 @@
+
+ #[derive(Debug)]
+ enum RunnerUserEvent {
+-    RequestRepaint { when: Instant },
++    RequestRepaint { when: Instant, pass_nr: u64 },
+     AccessKit(egui_winit::accesskit_winit::Event),
+ }
+
+@@ -104,6 +104,7 @@
+         textures_delta: &mut egui::TexturesDelta,
+         window: &Arc<Window>,
+     ) {
++        crate::idle_diagnostics::count("paint-present");
+         match self {
+             Self::Wgpu(painter) => {
+                 painter.paint_and_update_textures(
+@@ -180,6 +181,7 @@
+     }
+
+     fn render_frame(&mut self, event_loop: &ActiveEventLoop) {
++        crate::idle_diagnostics::count("redraw");
+         let os_exposure = !std::mem::take(&mut self.app_requested_redraw);
+         self.next_repaint_time = None;
+
+@@ -268,6 +270,11 @@
+
+         let close_requested = raw_input.viewport().close_requested();
+         let full_output = self.egui_ctx.run_ui(raw_input, |ui| self.app.draw_ui(ui));
++        if crate::idle_diagnostics::enabled() {
++            for cause in self.egui_ctx.repaint_causes() {
++                crate::idle_diagnostics::count(&format!("cause:{cause}"));
++            }
++        }
+
+         self.viewport_info.events.clear();
+
+@@ -303,6 +310,11 @@
+             // Avoid Win32 IMM32 syscalls inside egui_winit when only the mouse pointer moved.
+             self.egui_ctx.input_mut(|input| input.events.clear());
+         }
++        crate::idle_diagnostics::count(if self.last_ime_state == ime_state {
++            "ime-output-unchanged"
++        } else {
++            "ime-output-changed"
++        });
+         self.last_ime_state = ime_state;
+
+         self.egui_winit.handle_platform_output_with_event_loop(
+@@ -385,6 +397,7 @@
+                         self.window.focus_window();
+                     },
+                 );
++                crate::idle_diagnostics::count("tessellate");
+                 let clipped_primitives = self.egui_ctx.tessellate(shapes.clone(), pixels_per_point);
+                 self.painter.set_background(
+                     self.app
+@@ -513,8 +526,14 @@
+
+         let proxy = self.proxy.clone();
+         egui_ctx.set_request_repaint_callback(move |info| {
++            crate::idle_diagnostics::repaint(info.current_cumulative_pass_nr, info.delay);
++            crate::idle_diagnostics::count(if info.delay.is_zero() {
++                "request-immediate"
++            } else {
++                "request-delayed"
++            });
+             let when = Instant::now() + info.delay;
+-            let _ = proxy.send_event(RunnerUserEvent::RequestRepaint { when });
++            let _ = proxy.send_event(RunnerUserEvent::RequestRepaint { when, pass_nr: info.current_cumulative_pass_nr });
+         });
+
+         let app = App::new_with_state(
+@@ -584,7 +603,12 @@
+             return;
+         };
+         match event {
+-            RunnerUserEvent::RequestRepaint { when } => {
++            RunnerUserEvent::RequestRepaint { when, pass_nr } => {
++                if crate::idle_diagnostics::enabled() {
++                    let gap = running.egui_ctx.cumulative_pass_nr().saturating_sub(pass_nr).min(3);
++                    crate::idle_diagnostics::count(&format!("repaint-pass-gap:{gap}"));
++                }
++                crate::idle_diagnostics::count("repaint-delivery");
+                 running.schedule_repaint_at(when);
+             }
+             RunnerUserEvent::AccessKit(ak_event) => match &ak_event.window_event {
+@@ -616,6 +640,20 @@
+             return;
+         };
+
++        crate::idle_diagnostics::count(match &event {
++            WindowEvent::RedrawRequested => "native-redraw",
++            WindowEvent::CursorMoved { .. } => "input-pointer",
++            WindowEvent::MouseInput { .. } => "input-mouse",
++            WindowEvent::KeyboardInput { .. } => "input-keyboard",
++            WindowEvent::Ime(winit::event::Ime::Preedit(text, _)) if text.is_empty() => "ime-preedit-empty",
++            WindowEvent::Ime(winit::event::Ime::Preedit(_, _)) => "ime-preedit-text",
++            WindowEvent::Ime(winit::event::Ime::Commit(_)) => "ime-commit",
++            WindowEvent::Ime(_) => "ime-enabled-disabled",
++            WindowEvent::Focused(_) => "native-focus",
++            WindowEvent::Occluded(_) => "native-occlusion",
++            WindowEvent::Resized(_) => "native-resize",
++            _ => "native-other",
++        });
+         if matches!(event, WindowEvent::RedrawRequested) {
+             running.render_frame(event_loop);
+             return;
+@@ -721,6 +759,7 @@
+
+         if let Some(when) = running.next_repaint_time {
+             if when <= now {
++                crate::idle_diagnostics::count("deadline-wakeup");
+                 running.app_requested_redraw = true;
+                 running.next_repaint_time = None;
+                 // On Windows, invisible or minimized windows never receive `RedrawRequested` from

@@ -1,0 +1,21 @@
+{
+  "binary_sha256": "e91553e5d32c720dab6a2c01f8d53f099c65a8474b8eca85d33fba50ee872753",
+  "rust_tests": {
+    "passed": 738,
+    "failed": 0,
+    "ignored": 7
+  },
+  "python_tests": {
+    "total": 103,
+    "skipped": 4
+  },
+  "checks": [
+    "cargo fmt --all --check",
+    "cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "cargo test --workspace --all-targets --locked",
+    "RUSTDOCFLAGS=-D warnings cargo doc --workspace --no-deps",
+    "python3 -m py_compile scripts/benchmarks/*.py tests/python/test_idle_benchmark.py tests/python/test_icons.py",
+    "python3 -m unittest discover -s tests/python -p test_*.py"
+  ],
+  "notes": "Final Rust source hashes unchanged since passing gates; the later Python startup-readiness correction passed compile and full Python checks."
+}

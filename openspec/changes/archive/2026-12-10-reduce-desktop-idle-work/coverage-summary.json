@@ -1,0 +1,276 @@
+{
+  "binary_sha256": "e91553e5d32c720dab6a2c01f8d53f099c65a8474b8eca85d33fba50ee872753",
+  "cpu_normalization": "100% = one logical CPU",
+  "coverage": {
+    "software": {
+      "raw_directories": [
+        "coverage-software"
+      ],
+      "excluded": [],
+      "cases": {
+        "empty": {
+          "valid_repetitions": 3,
+          "cpu_core_median": 1.050864363698188,
+          "cpu_core_min": 0.9527658570457789,
+          "cpu_core_max": 1.054002816784008,
+          "disk_write_bytes": 0,
+          "character_write_bytes": 0,
+          "write_calls": 0,
+          "preferences_checked": 3,
+          "preferences_changed": 0,
+          "preference_flushes": 0
+        },
+        "palette-hover": {
+          "valid_repetitions": 3,
+          "cpu_core_median": 1.0514384425365535,
+          "cpu_core_min": 1.0177213553292284,
+          "cpu_core_max": 1.083952635737281,
+          "disk_write_bytes": 0,
+          "character_write_bytes": 0,
+          "write_calls": 0,
+          "preferences_checked": 3,
+          "preferences_changed": 0,
+          "preference_flushes": 0
+        },
+        "formula": {
+          "valid_repetitions": 3,
+          "cpu_core_median": 1.084508157663029,
+          "cpu_core_min": 1.0833574563235147,
+          "cpu_core_max": 1.1180137317815424,
+          "disk_write_bytes": 0,
+          "character_write_bytes": 0,
+          "write_calls": 0,
+          "preferences_checked": 3,
+          "preferences_changed": 0,
+          "preference_flushes": 0
+        },
+        "restore": {
+          "valid_repetitions": 3,
+          "cpu_core_median": 1.0848108365179185,
+          "cpu_core_min": 1.084743524197861,
+          "cpu_core_max": 1.1174662550829806,
+          "disk_write_bytes": 0,
+          "character_write_bytes": 0,
+          "write_calls": 0,
+          "preferences_checked": 3,
+          "preferences_changed": 0,
+          "preference_flushes": 0
+        }
+      }
+    },
+    "glow": {
+      "raw_directories": [
+        "coverage-glow"
+      ],
+      "excluded": [],
+      "cases": {
+        "empty": {
+          "valid_repetitions": 3,
+          "cpu_core_median": 1.14863079971959,
+          "cpu_core_min": 1.116503356180194,
+          "cpu_core_max": 1.1487091337352502,
+          "disk_write_bytes": 0,
+          "character_write_bytes": 4856,
+          "write_calls": 607,
+          "preferences_checked": 3,
+          "preferences_changed": 0,
+          "preference_flushes": 0
+        },
+        "palette-hover": {
+          "valid_repetitions": 3,
+          "cpu_core_median": 1.2152902319629475,
+          "cpu_core_min": 1.14979279336673,
+          "cpu_core_max": 1.2156463782650997,
+          "disk_write_bytes": 0,
+          "character_write_bytes": 4856,
+          "write_calls": 607,
+          "preferences_checked": 3,
+          "preferences_changed": 0,
+          "preference_flushes": 0
+        },
+        "formula": {
+          "valid_repetitions": 3,
+          "cpu_core_median": 1.599378780854194,
+          "cpu_core_min": 1.5747778489840112,
+          "cpu_core_max": 1.6080896614025202,
+          "disk_write_bytes": 0,
+          "character_write_bytes": 4856,
+          "write_calls": 607,
+          "preferences_checked": 3,
+          "preferences_changed": 0,
+          "preference_flushes": 0
+        },
+        "restore": {
+          "valid_repetitions": 3,
+          "cpu_core_median": 1.6095410699355328,
+          "cpu_core_min": 1.6013161711956878,
+          "cpu_core_max": 1.633816132751096,
+          "disk_write_bytes": 0,
+          "character_write_bytes": 4840,
+          "write_calls": 605,
+          "preferences_checked": 3,
+          "preferences_changed": 0,
+          "preference_flushes": 0
+        }
+      }
+    },
+    "wgpu, diagnostics disabled": {
+      "raw_directories": [
+        "coverage-plain",
+        "coverage-plain-empty-rerun"
+      ],
+      "excluded": [
+        {
+          "directory": "target/idle-benchmark/coverage-plain",
+          "case": "empty",
+          "repetition": 2,
+          "reasons": [
+            "Unexpected pointer movement: {'x': 15, 'y': 15} -> {'x': 292, 'y': 0}"
+          ]
+        }
+      ],
+      "cases": {
+        "empty": {
+          "valid_repetitions": 3,
+          "cpu_core_median": 0.7224122378533441,
+          "cpu_core_min": 0.72195943089067,
+          "cpu_core_max": 0.7540628389543149,
+          "disk_write_bytes": 0,
+          "character_write_bytes": 2336,
+          "write_calls": 292,
+          "preferences_checked": 3,
+          "preferences_changed": 0,
+          "preference_flushes": 0
+        },
+        "palette-hover": {
+          "valid_repetitions": 3,
+          "cpu_core_median": 0.7870286931190378,
+          "cpu_core_min": 0.7546923145917712,
+          "cpu_core_max": 0.8206222741449044,
+          "disk_write_bytes": 0,
+          "character_write_bytes": 2336,
+          "write_calls": 292,
+          "preferences_checked": 3,
+          "preferences_changed": 0,
+          "preference_flushes": 0
+        },
+        "formula": {
+          "valid_repetitions": 3,
+          "cpu_core_median": 0.85255762242659,
+          "cpu_core_min": 0.8524083337656316,
+          "cpu_core_max": 0.85291502475898,
+          "disk_write_bytes": 0,
+          "character_write_bytes": 2320,
+          "write_calls": 290,
+          "preferences_checked": 3,
+          "preferences_changed": 0,
+          "preference_flushes": 0
+        },
+        "restore": {
+          "valid_repetitions": 3,
+          "cpu_core_median": 0.8855873980321037,
+          "cpu_core_min": 0.8527479569033526,
+          "cpu_core_max": 0.9196002830621511,
+          "disk_write_bytes": 0,
+          "character_write_bytes": 2352,
+          "write_calls": 294,
+          "preferences_checked": 3,
+          "preferences_changed": 0,
+          "preference_flushes": 0
+        }
+      }
+    }
+  },
+  "native_input": {
+    "wgpu": {
+      "raw_directory": "target/idle-benchmark/input-final-wgpu",
+      "states": {
+        "ime-word": {
+          "source": "tiếng",
+          "idle_ui_passes": 2
+        },
+        "ime-commit": {
+          "source": "tiếng ",
+          "idle_ui_passes": 2
+        },
+        "scroll": {
+          "source": "tiếng ",
+          "idle_ui_passes": 2
+        }
+      },
+      "visual_checks": "Vietnamese rendered on canvas; wheel shifted the overflowing LogicSetsSymbols palette"
+    },
+    "software": {
+      "raw_directory": "target/idle-benchmark/input-final-software",
+      "states": {
+        "ime-word": {
+          "source": "tiếng",
+          "idle_ui_passes": 0
+        },
+        "ime-commit": {
+          "source": "tiếng ",
+          "idle_ui_passes": 0
+        },
+        "scroll": {
+          "source": "tiếng ",
+          "idle_ui_passes": 0
+        }
+      },
+      "visual_checks": "Vietnamese rendered on canvas; wheel shifted the overflowing LogicSetsSymbols palette"
+    },
+    "glow": {
+      "raw_directory": "target/idle-benchmark/input-final-glow",
+      "states": {
+        "ime-word": {
+          "source": "tiếng",
+          "idle_ui_passes": 2
+        },
+        "ime-commit": {
+          "source": "tiếng ",
+          "idle_ui_passes": 2
+        },
+        "scroll": {
+          "source": "tiếng ",
+          "idle_ui_passes": 2
+        }
+      },
+      "visual_checks": "Vietnamese rendered on canvas; wheel shifted the overflowing LogicSetsSymbols palette"
+    }
+  },
+  "native_editing": {
+    "wgpu": {
+      "raw_directory": "target/idle-benchmark/edit-final-wgpu",
+      "sources": [
+        "\\frac{x+1}{2}",
+        "\\frac{x+1}{2}y",
+        "\\frac{x+1}{2}",
+        "\\frac{x+1}{2}y"
+      ]
+    },
+    "software": {
+      "raw_directory": "target/idle-benchmark/edit-final-software",
+      "sources": [
+        "\\frac{x+1}{2}",
+        "\\frac{x+1}{2}y",
+        "\\frac{x+1}{2}",
+        "\\frac{x+1}{2}y"
+      ]
+    },
+    "glow": {
+      "raw_directory": "target/idle-benchmark/edit-final-glow",
+      "sources": [
+        "\\frac{x+1}{2}",
+        "\\frac{x+1}{2}y",
+        "\\frac{x+1}{2}",
+        "\\frac{x+1}{2}y"
+      ]
+    }
+  },
+  "limits": [
+    "KDE Wayland only; no native Windows/X11 measurement",
+    "Lotus Smooth/VNI native composition uses Unicode commits; nonempty protocol preedit is unit-tested",
+    "Application-driven Wayland focus/unminimize unsupported by this winit backend; compositor restoration verified",
+    "Quantitative action-to-visible latency not measured",
+    "Glow native paint/present counters are not instrumented; plain release intentionally has no internal counters"
+  ]
+}

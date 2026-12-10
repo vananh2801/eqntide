@@ -113,6 +113,26 @@ WINIT_X11_SCALE_FACTOR=1 EQNTIDE_ICON_CAPTURE_BACKEND=wgpu EQNTIDE_ICON_CAPTURE_
 ```
 
 
+#### Native desktop idle and caret checks
+
+Use [DESKTOP_IDLE_BENCHMARK.md](DESKTOP_IDLE_BENCHMARK.md) for real-input
+production-runner checks, resource accounting, isolation, and matched
+before/after comparisons. The uinput/KWin driver is Linux-only; headless egui
+tests and native icon captures do not substitute for a Windows idle benchmark.
+
+Record renderer and GPU profile separately. `Native` retains the visuals'
+configured caret blink behavior. `VirtualGpu` and `Software` intentionally
+disable blinking, animation time, and shadows; a steadily visible focused
+caret is expected in those profiles. Check focus loss/restoration, input,
+debounce, IME, and undo/redo under the active policy without forcing all
+profiles to blink or introducing a frame cap.
+
+The controlled comparison currently covers Linux KDE Wayland. Low idle CPU on
+a Windows VM is user-reported qualitative coverage; Windows build/profile
+metadata and matched measurements remain unrecorded. Native-GPU Windows,
+IME/focus, and minimize/restore acceptance remain follow-ups in
+[KNOWN_ISSUES.md](KNOWN_ISSUES.md#windows-validation-pending-for-desktop-idle-work-fixes).
+
 #### Batch DOCX file drops
 
 `cargo test -p eqntide-desktop --locked drop` exercises workspace-only acceptance,
