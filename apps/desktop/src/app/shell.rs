@@ -253,9 +253,11 @@ impl App {
                         response
                     };
                     if response.clicked() {
-                        self.category = group.id.into();
-                        self.persisted.category = self.category.clone();
-                        self.settings_dirty = true;
+                        if !selected {
+                            self.category = group.id.into();
+                            self.persisted.category = self.category.clone();
+                            self.settings_dirty = true;
+                        }
                         self.pending_focus_restore = Some(self.active_editor_focus);
                     }
                     ui.end_row();

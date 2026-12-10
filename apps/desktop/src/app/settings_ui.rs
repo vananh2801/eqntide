@@ -60,6 +60,7 @@ impl App {
         let Some(path) = self.settings_path.as_deref() else {
             return;
         };
+        crate::idle_diagnostics::count("preference-flush");
         let to_save = self.persisted.clone().sanitized();
         if let Err(err) = to_save.save_to_path(path) {
             eprintln!("Failed to save settings {}: {err}", path.display());

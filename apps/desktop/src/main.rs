@@ -6,8 +6,10 @@ mod app;
 mod batch;
 mod commands;
 mod file_drop;
+mod idle_diagnostics;
 mod instance;
 mod palette;
+mod platform_input;
 mod runtime;
 mod settings;
 mod shortcuts;
@@ -27,4 +29,5 @@ use events::{Event, EventSender, Rendered};
 
 fn main() {
     bootstrap::run_main();
+    idle_diagnostics::finish();
 }

@@ -257,6 +257,8 @@ pub struct App {
     pub(super) keyboard_handled: bool,
     /// Blink timer state `(caret, revision, cmd_len, phase_start)`.
     pub(super) caret_blink: Option<(Caret, u64, usize, f64)>,
+    /// Last IME output consumed by the eframe integration.
+    native_ime_state: Option<crate::platform_input::ImeState>,
     /// Transient Text/Math feedback and mode observation baseline.
     mode_popup: canvas::ModePopupState,
 
@@ -547,6 +549,7 @@ impl App {
             active_editor_focus: StartupFocus::Canvas,
             pending_focus_restore: Some(StartupFocus::Canvas),
             caret_blink: None,
+            native_ime_state: None,
             mode_popup: canvas::ModePopupState::default(),
             shortcuts: ShortcutMap::default_map(),
             shortcut_capture: None,
@@ -560,6 +563,21 @@ impl App {
     /// Executes one full desktop frame: drains events, guards window close, paints the UI, and flushes state.
     pub(crate) fn draw_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        crate::idle_diagnostics::count("ui-pass");
+        if crate::idle_diagnostics::enabled() {
+            crate::idle_diagnostics::state(serde_json::json!({
+                "category": self.category,
+                "pass_nr": ctx.cumulative_pass_nr(),
+                "source": self.latex,
+                "render_busy": self.render_busy,
+                "render_key": self.render_key,
+                "requested_key": self.requested_key,
+                "draft_dirty": self.draft_dirty,
+                "focused": ctx.input(|input| input.focused),
+                "pixels_per_point": ctx.pixels_per_point(),
+                "viewport": ctx.input(|input| [input.viewport_rect().width(), input.viewport_rect().height()]),
+            }));
+        }
         Self::configure_egui_options(&ctx);
         self.enforce_window_minimum_if_needed(&ctx);
         self.process_events(&ctx);
@@ -611,6 +629,10 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.process_background(ctx);
+    }
+
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         ThemeTokens::for_mode(visuals.dark_mode)
             .app_bg
@@ -619,6 +641,13 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.draw_ui(ui);
+        let ctx = ui.ctx();
+        let pixels_per_point = ctx.pixels_per_point();
+        let state = ctx.output(|output| {
+            crate::platform_input::ime_state(output.ime.as_ref(), pixels_per_point)
+        });
+        crate::platform_input::prepare_platform_input(ctx, state == self.native_ime_state);
+        self.native_ime_state = state;
     }
 }
 

@@ -1,8 +1,15 @@
 //! Winit event loop runner supporting hardware wgpu rendering with automatic software fallback.
+//!
+//! Native input/work -> UI -> platform output -> changed paint -> wait/deadline.
+
+mod background;
+mod event_loop;
+mod repaint;
 
 use crate::{
     app::App,
     instance::Instance,
+    platform_input,
     software_painter::{SoftwareBackgroundLayer, SoftwarePainter},
     Event, EventSender,
 };
@@ -14,10 +21,8 @@ use std::{
     time::Instant,
 };
 use winit::{
-    application::ApplicationHandler,
-    event::{DeviceEvent, DeviceId, StartCause, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, DeviceEvents, EventLoop, EventLoopProxy},
-    window::{Window, WindowId},
+    event_loop::{ActiveEventLoop, DeviceEvents, EventLoop, EventLoopProxy},
+    window::Window,
 };
 
 /// Graphics backend selection passed into [`run`].
@@ -60,7 +65,8 @@ type RunnerInit = (Instance, EventSender<Event>, Receiver<Event>, Vec<String>);
 
 #[derive(Debug)]
 enum RunnerUserEvent {
-    RequestRepaint { when: Instant },
+    BackgroundWake,
+    RequestRepaint { when: Instant, pass_nr: u64 },
     AccessKit(egui_winit::accesskit_winit::Event),
 }
 
@@ -104,6 +110,7 @@ impl RunnerPainter {
         textures_delta: &mut egui::TexturesDelta,
         window: &Arc<Window>,
     ) {
+        crate::idle_diagnostics::count("paint-present");
         match self {
             Self::Wgpu(painter) => {
                 painter.paint_and_update_textures(
@@ -155,7 +162,7 @@ struct RunningState {
     last_surface_dims: Option<[u32; 2]>,
     last_ppp: Option<f32>,
     last_clear_color: Option<[f32; 4]>,
-    last_ime_state: Option<(egui::Rect, egui::IMEPurpose, bool, u32)>,
+    last_ime_state: Option<platform_input::ImeState>,
     force_paint: bool,
     shown: bool,
     should_close: bool,
@@ -180,6 +187,7 @@ impl RunningState {
     }
 
     fn render_frame(&mut self, event_loop: &ActiveEventLoop) {
+        crate::idle_diagnostics::count("redraw");
         let os_exposure = !std::mem::take(&mut self.app_requested_redraw);
         self.next_repaint_time = None;
 
@@ -255,19 +263,19 @@ impl RunningState {
 
         let mut raw_input = self.egui_winit.take_egui_input(&self.window);
         raw_input.time = Some(self.beginning.elapsed().as_secs_f64());
+        if is_minimized || is_occluded {
+            raw_input.focused = false;
+        }
         raw_input.viewports =
             std::iter::once((egui::ViewportId::ROOT, self.viewport_info.clone())).collect();
 
-        let pointer_only_events = !raw_input.events.is_empty()
-            && raw_input.events.iter().all(|event| {
-                matches!(
-                    event,
-                    egui::Event::PointerMoved(_) | egui::Event::PointerGone
-                )
-            });
-
         let close_requested = raw_input.viewport().close_requested();
         let full_output = self.egui_ctx.run_ui(raw_input, |ui| self.app.draw_ui(ui));
+        if crate::idle_diagnostics::enabled() {
+            for cause in self.egui_ctx.repaint_causes() {
+                crate::idle_diagnostics::count(&format!("cause:{cause}"));
+            }
+        }
 
         self.viewport_info.events.clear();
 
@@ -291,18 +299,13 @@ impl RunningState {
 
         self.pending_deltas.append(textures_delta);
 
-        let ime_state = platform_output.ime.as_ref().map(|ime| {
-            (
-                ime.cursor_rect,
-                ime.purpose,
-                ime.should_interrupt_composition,
-                pixels_per_point.to_bits(),
-            )
+        let ime_state = platform_input::ime_state(platform_output.ime.as_ref(), pixels_per_point);
+        platform_input::prepare_platform_input(&self.egui_ctx, ime_state == self.last_ime_state);
+        crate::idle_diagnostics::count(if self.last_ime_state == ime_state {
+            "ime-output-unchanged"
+        } else {
+            "ime-output-changed"
         });
-        if pointer_only_events && ime_state == self.last_ime_state {
-            // Avoid Win32 IMM32 syscalls inside egui_winit when only the mouse pointer moved.
-            self.egui_ctx.input_mut(|input| input.events.clear());
-        }
         self.last_ime_state = ime_state;
 
         self.egui_winit.handle_platform_output_with_event_loop(
@@ -385,6 +388,7 @@ impl RunningState {
                         self.window.focus_window();
                     },
                 );
+                crate::idle_diagnostics::count("tessellate");
                 let clipped_primitives = self.egui_ctx.tessellate(shapes.clone(), pixels_per_point);
                 self.painter.set_background(
                     self.app
@@ -513,8 +517,22 @@ impl DesktopRunner {
 
         let proxy = self.proxy.clone();
         egui_ctx.set_request_repaint_callback(move |info| {
+            crate::idle_diagnostics::repaint(info.current_cumulative_pass_nr, info.delay);
+            crate::idle_diagnostics::count(if info.delay.is_zero() {
+                "request-immediate"
+            } else {
+                "request-delayed"
+            });
             let when = Instant::now() + info.delay;
-            let _ = proxy.send_event(RunnerUserEvent::RequestRepaint { when });
+            let _ = proxy.send_event(RunnerUserEvent::RequestRepaint {
+                when,
+                pass_nr: info.current_cumulative_pass_nr,
+            });
+        });
+
+        let background_proxy = self.proxy.clone();
+        tx.attach_native(move || {
+            let _ = background_proxy.send_event(RunnerUserEvent::BackgroundWake);
         });
 
         let app = App::new_with_state(
@@ -554,203 +572,6 @@ impl DesktopRunner {
             should_close: false,
         }));
         Ok(())
-    }
-}
-
-impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        event_loop.listen_device_events(DeviceEvents::Never);
-        if self.running.is_none() && self.error.is_none() {
-            if let Err(err) = self.init_running(event_loop) {
-                self.error = Some(err);
-                event_loop.exit();
-            }
-        }
-    }
-
-    fn new_events(&mut self, _event_loop: &ActiveEventLoop, _cause: StartCause) {}
-
-    fn device_event(
-        &mut self,
-        _event_loop: &ActiveEventLoop,
-        _device_id: DeviceId,
-        event: DeviceEvent,
-    ) {
-        let _ = event;
-    }
-
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: RunnerUserEvent) {
-        let Some(running) = self.running.as_mut() else {
-            return;
-        };
-        match event {
-            RunnerUserEvent::RequestRepaint { when } => {
-                running.schedule_repaint_at(when);
-            }
-            RunnerUserEvent::AccessKit(ak_event) => match &ak_event.window_event {
-                egui_winit::accesskit_winit::WindowEvent::InitialTreeRequested => {
-                    running.egui_ctx.enable_accesskit();
-                    running.force_paint = true;
-                    running.schedule_repaint_now();
-                }
-                egui_winit::accesskit_winit::WindowEvent::ActionRequested(request) => {
-                    running
-                        .egui_winit
-                        .on_accesskit_action_request(request.clone());
-                    running.schedule_repaint_now();
-                }
-                egui_winit::accesskit_winit::WindowEvent::AccessibilityDeactivated => {
-                    running.egui_ctx.disable_accesskit();
-                }
-            },
-        }
-    }
-
-    fn window_event(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        _window_id: WindowId,
-        event: WindowEvent,
-    ) {
-        let Some(running) = self.running.as_mut() else {
-            return;
-        };
-
-        if matches!(event, WindowEvent::RedrawRequested) {
-            running.render_frame(event_loop);
-            return;
-        }
-
-        // Moving the window across the desktop does not change client area pixels on Windows/X11/Wayland.
-        #[cfg(not(target_os = "macos"))]
-        if matches!(event, WindowEvent::Moved(_)) {
-            return;
-        }
-
-        match &event {
-            WindowEvent::CursorEntered { .. } => {
-                running.cursor_in_window = true;
-            }
-            WindowEvent::CursorLeft { .. } => {
-                running.cursor_in_window = false;
-                running.last_cursor_phys = None;
-            }
-            WindowEvent::CursorMoved { position, .. } => {
-                // Drop winit's synthetic WM_MOUSEMOVE(0, 0) posted on WM_NCLBUTTONDOWN title-bar clicks.
-                let is_synthetic_origin = position.x == 0.0
-                    && position.y == 0.0
-                    && (!running.cursor_in_window
-                        || running
-                            .last_cursor_phys
-                            .is_none_or(|[px, py]| px * px + py * py > 256.0));
-                if is_synthetic_origin {
-                    return;
-                }
-                running.cursor_in_window = true;
-
-                if let Some([px, py]) = running.last_cursor_phys {
-                    let dx = position.x - px;
-                    let dy = position.y - py;
-                    if dx * dx + dy * dy < 0.25 {
-                        return;
-                    }
-                }
-                running.last_cursor_phys = Some([position.x, position.y]);
-            }
-            _ => {}
-        }
-
-        let mut force_repaint = false;
-        match &event {
-            WindowEvent::Resized(_) => {
-                running.viewport_dirty = true;
-                let size = running.window.inner_size();
-                if running.last_surface_dims != Some([size.width, size.height]) {
-                    if let (Some(width), Some(height)) =
-                        (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
-                    {
-                        running.painter.on_window_resized(width, height);
-                        running.force_paint = true;
-                        force_repaint = true;
-                    }
-                }
-            }
-            WindowEvent::Occluded(is_occluded) => {
-                running.viewport_dirty = true;
-                running.viewport_info.occluded = Some(*is_occluded);
-                if !*is_occluded {
-                    #[cfg(not(target_os = "windows"))]
-                    {
-                        running.force_paint = true;
-                    }
-                    force_repaint = true;
-                }
-            }
-            WindowEvent::Focused(focused) => {
-                running.viewport_dirty = true;
-                if *focused {
-                    force_repaint = true;
-                }
-            }
-            WindowEvent::ScaleFactorChanged { .. } => {
-                running.viewport_dirty = true;
-                running.force_paint = true;
-                force_repaint = true;
-            }
-            WindowEvent::CloseRequested => {
-                running
-                    .viewport_info
-                    .events
-                    .push(egui::ViewportEvent::Close);
-                force_repaint = true;
-            }
-            _ => {}
-        }
-
-        let response = running.egui_winit.on_window_event(&running.window, &event);
-        if response.repaint || force_repaint {
-            running.schedule_repaint_now();
-        }
-    }
-
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(running) = self.running.as_mut() else {
-            return;
-        };
-        let now = Instant::now();
-
-        if let Some(when) = running.next_repaint_time {
-            if when <= now {
-                running.app_requested_redraw = true;
-                running.next_repaint_time = None;
-                // On Windows, invisible or minimized windows never receive `RedrawRequested` from
-                // `window.request_redraw()`. Render directly so the initial frame calls `set_visible(true)`
-                // and background events can un-minimize the window.
-                let invisible_or_minimized = !running.shown
-                    || running.window.is_visible() == Some(false)
-                    || running.window.is_minimized() == Some(true);
-                if invisible_or_minimized {
-                    running.render_frame(event_loop);
-                    if event_loop.exiting() {
-                        return;
-                    }
-                } else {
-                    running.window.request_redraw();
-                }
-            }
-        }
-
-        event_loop.set_control_flow(match running.next_repaint_time {
-            Some(deadline) => ControlFlow::WaitUntil(deadline),
-            None => ControlFlow::Wait,
-        });
-    }
-
-    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(mut running) = self.running.take() {
-            running.egui_ctx.on_exit();
-            running.painter.destroy();
-        }
     }
 }
 

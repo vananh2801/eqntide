@@ -18,18 +18,39 @@ use std::{
 };
 
 impl App {
+    /// Services nonvisual work without depending on an OS redraw being delivered.
+    pub(crate) fn process_background(&mut self, ctx: &egui::Context) {
+        self.process_events(ctx);
+        if ctx.input(|input| {
+            !input.raw.focused
+                || input.viewport().minimized == Some(true)
+                || input.viewport().occluded == Some(true)
+        }) {
+            self.caret_blink = None;
+            self.request_latex_parse(ctx);
+        }
+        self.drain_before_close(ctx);
+    }
+
     /// Drains all queued background and IPC [`Event`] messages for the current frame.
     pub(super) fn process_events(&mut self, ctx: &egui::Context) {
+        self.tx.clear_native_wake();
         while let Ok(event) = self.rx.try_recv() {
+            crate::idle_diagnostics::count("background-event");
             match event {
                 Event::Launch(args) => {
-                    if self.bridge_ready {
+                    if args == ["--idle-report"] && crate::idle_diagnostics::enabled() {
+                        crate::idle_diagnostics::finish();
+                        continue;
+                    }
+                    if args.is_empty() || self.bridge_ready {
                         self.handle_launch_args(args, ctx);
                     } else {
                         self.startup.extend(args);
                     }
                 }
                 Event::Window(request) => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                     self.handle_window_request(request);
                 }

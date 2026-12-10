@@ -1,0 +1,161 @@
+//! Opt-in, bounded native idle measurements exported at explicit checkpoints and after shutdown.
+
+use serde::Serialize;
+use std::{
+    collections::BTreeMap,
+    io::{BufWriter, Write},
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+    time::Instant,
+};
+
+const MAX_SECONDS: u64 = 14_400;
+const MAX_LABELS: usize = 128;
+static RECORDER: OnceLock<Option<Mutex<Recorder>>> = OnceLock::new();
+
+/// Returns whether this process explicitly requested an idle diagnostic report.
+pub(crate) fn enabled() -> bool {
+    recorder().is_some()
+}
+
+/// Counts an event in a bounded, in-memory, monotonic one-second bucket.
+pub(crate) fn count(label: &str) {
+    if let Some(recorder) = recorder() {
+        let mut recorder = recorder.lock().unwrap_or_else(|error| error.into_inner());
+        recorder.count(label);
+    }
+}
+
+/// Samples repaint origins and deadlines without retaining an unbounded event trace.
+pub(crate) fn repaint(pass_nr: u64, delay: std::time::Duration) {
+    if let Some(recorder) = recorder() {
+        let mut recorder = recorder.lock().unwrap_or_else(|error| error.into_inner());
+        let second = recorder.started.elapsed().as_secs();
+        if second < MAX_SECONDS {
+            let samples = &mut recorder.buckets.entry(second).or_default().repaints;
+            if samples.len() < 64 {
+                samples.push(RepaintSample {
+                    pass_nr,
+                    delay_ms: delay.as_secs_f64() * 1000.0,
+                });
+            }
+        }
+    }
+}
+
+/// Retains the latest developer-requested UI state for each active bucket.
+pub(crate) fn state(value: serde_json::Value) {
+    if let Some(recorder) = recorder() {
+        let mut recorder = recorder.lock().unwrap_or_else(|error| error.into_inner());
+        let second = recorder.started.elapsed().as_secs();
+        if second < MAX_SECONDS {
+            recorder.buckets.entry(second).or_default().state = Some(value);
+        }
+    }
+}
+
+/// Atomically exports the report outside measurement, at a checkpoint or application shutdown.
+pub(crate) fn finish() {
+    let Some(recorder) = recorder() else {
+        return;
+    };
+    let recorder = recorder.lock().unwrap_or_else(|error| error.into_inner());
+    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let parent = recorder
+            .path
+            .parent()
+            .ok_or("report needs a parent directory")?;
+        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+        {
+            let mut writer = BufWriter::new(staged.as_file_mut());
+            serde_json::to_writer_pretty(&mut writer, &*recorder)?;
+            writer.flush()?;
+        }
+        staged.persist(&recorder.path)?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        eprintln!("Failed to export idle diagnostics: {error}");
+    }
+}
+
+#[derive(Serialize)]
+struct Recorder {
+    #[serde(skip)]
+    started: Instant,
+    #[serde(skip)]
+    path: PathBuf,
+    start_unix_seconds: f64,
+    buckets: BTreeMap<u64, Bucket>,
+}
+
+#[derive(Default, Serialize)]
+struct Bucket {
+    counts: BTreeMap<String, u64>,
+    state: Option<serde_json::Value>,
+    repaints: Vec<RepaintSample>,
+}
+
+#[derive(Serialize)]
+struct RepaintSample {
+    pass_nr: u64,
+    delay_ms: f64,
+}
+
+impl Recorder {
+    fn count(&mut self, label: &str) {
+        let second = self.started.elapsed().as_secs();
+        if second >= MAX_SECONDS {
+            return;
+        }
+        let bucket = self.buckets.entry(second).or_default();
+        if bucket.counts.len() < MAX_LABELS || bucket.counts.contains_key(label) {
+            *bucket.counts.entry(label.to_owned()).or_default() += 1;
+        }
+    }
+}
+
+fn recorder() -> Option<&'static Mutex<Recorder>> {
+    RECORDER
+        .get_or_init(|| {
+            std::env::var_os("EQNTIDE_IDLE_REPORT").map(|path| {
+                Mutex::new(Recorder {
+                    started: Instant::now(),
+                    path: PathBuf::from(path),
+                    start_unix_seconds: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs_f64(),
+                    buckets: BTreeMap::new(),
+                })
+            })
+        })
+        .as_ref()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_is_bounded_and_does_not_write_until_export() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("diagnostics.json");
+        let mut recorder = Recorder {
+            started: Instant::now(),
+            path: path.clone(),
+            start_unix_seconds: 0.0,
+            buckets: BTreeMap::new(),
+        };
+        for index in 0..MAX_LABELS + 20 {
+            recorder.count(&format!("event-{index}"));
+        }
+        recorder.count("event-0");
+        assert_eq!(recorder.buckets[&0].counts.len(), MAX_LABELS);
+        assert_eq!(recorder.buckets[&0].counts["event-0"], 2);
+        assert!(!path.exists());
+        recorder.started = Instant::now() - std::time::Duration::from_secs(MAX_SECONDS);
+        recorder.count("expired");
+        assert_eq!(recorder.buckets.len(), 1);
+    }
+}

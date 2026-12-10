@@ -10,6 +10,7 @@ mod batch_cases;
 mod drop_capture_cases;
 mod drop_import_cases;
 mod drop_ui_cases;
+mod idle_cases;
 mod preferences_cases;
 
 mod redesign_capture_cases;

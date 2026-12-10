@@ -5,6 +5,15 @@ use super::*;
 impl App {
     /// Returns whether the canvas caret should be painted on this frame and schedules blink wakes.
     pub(in crate::app) fn is_canvas_caret_visible(&mut self, ui: &egui::Ui) -> bool {
+        let active = ui.input(|input| {
+            input.focused
+                && input.viewport().minimized != Some(true)
+                && input.viewport().occluded != Some(true)
+        });
+        if !active {
+            self.caret_blink = None;
+            return false;
+        }
         let style = ui.visuals().text_cursor.clone();
         if !style.blink {
             self.caret_blink = None;
