@@ -662,8 +662,9 @@ fn caret_after_wrapped_dfrac_stays_on_main_baseline_across_omml_and_mtef_roundtr
         let num_baseline_screen = origin.y + num_region.baseline * scale;
         let den_baseline_screen = origin.y + den_region.baseline * scale;
         let caret_mid_y = caret_rect.center().y;
-        let expected_top = origin.y + (root_region.baseline - 0.85 * CANVAS_FONT_PT) * scale;
-        let expected_bottom = origin.y + (root_region.baseline + 0.20 * CANVAS_FONT_PT) * scale;
+        let (ascent, descent) = reference_placeholder_band(CANVAS_FONT_PT);
+        let expected_top = origin.y + (root_region.baseline - ascent) * scale;
+        let expected_bottom = origin.y + (root_region.baseline + descent) * scale;
 
         assert!(
             (caret_rect.top() - expected_top).abs() < 1.5
@@ -863,7 +864,7 @@ fn caret_font_pt_matches_math_context_scaling_and_selection_caret_x_exempts_nest
     assert!((app.caret_font_pt(multi.children[4].id) - script_pt).abs() < 0.05);
     assert!((app.caret_font_pt(multi.children[5].id) - script_pt).abs() < 0.05);
 
-    // 5. `<mstyle scriptlevel="...">` scales appropriately.
+    // 5. Explicit scriptlevel is ignored, matching the current renderer.
     assert!(app.load_math(
         r#"<math><mstyle scriptlevel="1"><mi>a</mi></mstyle><mstyle scriptlevel="2"><mi>b</mi></mstyle></math>"#,
         None,
@@ -871,8 +872,8 @@ fn caret_font_pt_matches_math_context_scaling_and_selection_caret_x_exempts_nest
     ));
     let level1_id = app.editor.root().children[0].children[0].id;
     let level2_id = app.editor.root().children[1].children[0].id;
-    assert!((app.caret_font_pt(level1_id) - script_pt).abs() < 0.05);
-    assert!((app.caret_font_pt(level2_id) - script_script_pt).abs() < 0.05);
+    assert!((app.caret_font_pt(level1_id) - CANVAS_FONT_PT).abs() < 0.05);
+    assert!((app.caret_font_pt(level2_id) - CANVAS_FONT_PT).abs() < 0.05);
 
     // 6. `selection_caret_x` exempts nested script and table slots so inner carets stay on their slot X.
     let origin = Pos2::new(40.0, 40.0);
@@ -1614,7 +1615,7 @@ fn cross_layer_caret_invariant_sweep_across_structures_and_roundtrips() {
             );
 
             // Every canonical stop must have a valid HitRegion, non-origin caret_rect,
-            // accurate baseline straddling, and valid click round-trip.
+            // placeholder-band alignment, and valid click round-trip.
             for (stop_idx, &stop) in stops.iter().enumerate() {
                 let stop_node = app
                     .editor
@@ -1625,9 +1626,7 @@ fn cross_layer_caret_invariant_sweep_across_structures_and_roundtrips() {
                     "{label} ({variant}): canonical stop {stop_idx} landed on FenceDelimiter"
                 );
                 let stop_tag = stop_node.tag.clone();
-                let is_placeholder = stop.node != app.editor.root().id
-                    && stop_node.text.is_empty()
-                    && stop_node.children.is_empty();
+                let is_placeholder = stop_node.text.is_empty() && stop_node.children.is_empty();
                 let region = app.hit_region(stop.node).unwrap_or_else(|| {
                     panic!(
                         "{label} ({variant}): stop {stop_idx} ({stop:?}, <{stop_tag}>) has no HitRegion"
@@ -1641,7 +1640,7 @@ fn cross_layer_caret_invariant_sweep_across_structures_and_roundtrips() {
                     rect.left().is_finite()
                         && rect.top().is_finite()
                         && rect.height().is_finite()
-                        && rect.height() >= 4.0,
+                        && rect.height() > 0.0,
                     "{label} ({variant}): stop {stop_idx} produced invalid caret_rect {rect:?}"
                 );
                 assert!(
@@ -1659,13 +1658,14 @@ fn cross_layer_caret_invariant_sweep_across_structures_and_roundtrips() {
                     origin.y,
                     origin.y + eq_h
                 );
-                if !is_placeholder {
-                    let baseline_screen = origin.y + region.baseline * scale;
+                if !is_placeholder && stop_tag != "mtext" {
+                    let (ascent, descent) =
+                        reference_placeholder_band(app.caret_font_pt(stop.node));
+                    let band_top = origin.y + (region.baseline - ascent) * scale;
+                    let band_bottom = origin.y + (region.baseline + descent) * scale;
                     assert!(
-                        rect.top() < baseline_screen && rect.bottom() > baseline_screen,
-                        "{label} ({variant}): stop {stop_idx} ({stop:?}) caret [{}, {}] does not straddle baseline {baseline_screen}",
-                        rect.top(),
-                        rect.bottom()
+                        rect.top() >= band_top - 0.01 && rect.bottom() <= band_bottom + 0.01,
+                        "{label} ({variant}): stop {stop_idx} ({stop:?}) caret {rect:?} exceeds placeholder band [{band_top}, {band_bottom}]"
                     );
                 }
                 if stop_idx > 0 && eq_w > 2.0 {
@@ -1802,8 +1802,7 @@ fn embellishment_base_caret_height_fits_base_under_accent() {
         );
     }
 
-    // 3. `\widehat{ABC}` (both standalone and token-adjacent `a\widehat{ABC}b`): outside carets
-    // expand vertically to cover the `\widehat` roof, while inside carets stay neatly under it.
+    // Exterior carets retain the placeholder band beside a wide accent.
     let widehat_math = eqntide::latex::parse_latex_to_mathml(r"\widehat{ABC}").unwrap();
     let mut widehat_app = crate::app::tests::helpers::app();
     assert!(widehat_app.load_math(&widehat_math.to_xml(), None, None));
@@ -1830,9 +1829,9 @@ fn embellishment_base_caret_height_fits_base_under_accent() {
         .expect("widehat inside");
 
     assert!(
-        widehat_before.top() <= widehat_roof_top + 0.5
-            && widehat_after.top() <= widehat_roof_top + 0.5,
-        "outside \\widehat{{ABC}} carets ({}, {}) must reach at least the mover roof ({widehat_roof_top})",
+        widehat_before.top() > widehat_roof_top + 0.5
+            && widehat_after.top() > widehat_roof_top + 0.5,
+        "outside \\widehat{{ABC}} carets ({}, {}) must stay below the mover roof ({widehat_roof_top})",
         widehat_before.top(),
         widehat_after.top()
     );
@@ -1882,13 +1881,13 @@ fn embellishment_base_caret_height_fits_base_under_accent() {
         .caret_rect(origin, adj_scale)
         .expect("caret before b after widehat");
     assert!(
-        adj_before.top() <= adj_roof_top + 0.5 && adj_after.top() <= adj_roof_top + 0.5,
-        "token-adjacent carets around \\widehat{{ABC}} ({}, {}) must expand to cover roof ({adj_roof_top})",
+        adj_before.top() > adj_roof_top + 0.5 && adj_after.top() > adj_roof_top + 0.5,
+        "token-adjacent carets around \\widehat{{ABC}} ({}, {}) must stay compact below roof ({adj_roof_top})",
         adj_before.top(),
         adj_after.top()
     );
 
-    // 4. Normal flat `ABC` uses balanced `0.85 / 0.20` caret ratios (top clearly above cap height).
+    // Flat math input uses the rendered placeholder band.
     let mut flat_app = crate::app::tests::helpers::app();
     assert!(flat_app.load_math("<math><mi>A</mi><mi>B</mi><mi>C</mi></math>", None, None));
     flat_app.sync_render(&ctx);
@@ -1897,26 +1896,14 @@ fn embellishment_base_caret_height_fits_base_under_accent() {
     let flat_c_id = flat_app.editor.root().children[2].id;
     let flat_c_region = flat_app.hit_region(flat_c_id).expect("C region");
     let flat_caret = flat_app.caret_rect(origin, flat_scale).expect("flat caret");
-    let flat_expected_top =
-        origin.y + (flat_c_region.baseline - 0.85 * CANVAS_FONT_PT) * flat_scale;
-    let flat_expected_bottom =
-        origin.y + (flat_c_region.baseline + 0.20 * CANVAS_FONT_PT) * flat_scale;
-    assert!(
-        (flat_caret.top() - flat_expected_top).abs() < 0.5
-            && (flat_caret.bottom() - flat_expected_bottom).abs() < 0.5,
-        "flat ABC caret [{}, {}] must match 0.85/0.20 ratios [{flat_expected_top}, {flat_expected_bottom}]",
-        flat_caret.top(),
-        flat_caret.bottom()
-    );
-    assert!(
-        flat_caret.top() < origin.y + flat_c_region.y * flat_scale - 0.5,
-        "flat ABC caret top ({}) must rise clearly above cap height ({})",
-        flat_caret.top(),
-        origin.y + flat_c_region.y * flat_scale
-    );
+    let (ascent, descent) = reference_placeholder_band(CANVAS_FONT_PT);
+    let expected_top = origin.y + (flat_c_region.baseline - ascent) * flat_scale;
+    let expected_bottom = origin.y + (flat_c_region.baseline + descent) * flat_scale;
+    assert!((flat_caret.top() - expected_top).abs() < 0.01);
+    assert!((flat_caret.bottom() - expected_bottom).abs() < 0.01);
 
     // 5. Labeled arrows (`\xrightarrow{a}`) are excluded from embellishment-base shrinking
-    // and retain standard script-scaled caret height inside their label.
+    // and retain the script-scaled placeholder band inside their label.
     let arrow_math = eqntide::latex::parse_latex_to_mathml(r"\xrightarrow{a}").unwrap();
     let mut arrow_app = crate::app::tests::helpers::app();
     assert!(arrow_app.load_math(&arrow_math.to_xml(), None, None));
@@ -1925,7 +1912,8 @@ fn embellishment_base_caret_height_fits_base_under_accent() {
     arrow_app.editor.move_caret(Move::Home, false);
     arrow_app.editor.move_caret(Move::Right, false);
     let label_node_id = arrow_app.editor.caret().node;
-    let expected_height = (0.85 + 0.20) * arrow_app.caret_font_pt(label_node_id) * arrow_scale;
+    let (ascent, descent) = reference_placeholder_band(arrow_app.caret_font_pt(label_node_id));
+    let expected_height = (ascent + descent) * arrow_scale;
     let label_caret = arrow_app
         .caret_rect(origin, arrow_scale)
         .expect("arrow label caret");

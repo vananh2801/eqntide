@@ -106,6 +106,10 @@ impl App {
         &self,
         id: u64,
     ) -> Option<eqntide::render::HitRegion> {
+        let node = self.editor.node(id)?;
+        if !node.text.is_empty() || !node.children.is_empty() {
+            return None;
+        }
         let path = self.editor.path(id)?;
         let rendered = self.rendered.as_ref()?;
         rendered
@@ -127,10 +131,9 @@ impl App {
         node: &eqntide_editor::Node,
         region: &eqntide::render::HitRegion,
     ) -> f32 {
-        if caret.node != self.editor.root().id && node.text.is_empty() && node.children.is_empty() {
-            let slot_region = self.placeholder_region(caret.node);
-            let active_region = slot_region.as_ref().unwrap_or(region);
-            return active_region.x + (active_region.width * 0.5).min(2.5);
+        if let Some(slot_region) = self.placeholder_region(caret.node) {
+            let scale = self.zoom * 96.0 / 72.0;
+            return Self::placeholder_caret_rect(&slot_region, Pos2::ZERO, scale).left() / scale;
         }
         if node.is_token() {
             let char_count = node.text.chars().count();

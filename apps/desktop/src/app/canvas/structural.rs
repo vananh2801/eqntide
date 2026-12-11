@@ -135,77 +135,29 @@ impl App {
         (top, bottom)
     }
 
-    /// Returns `true` when `id` denotes a non-root empty placeholder node.
-    pub(in crate::app::canvas) fn is_placeholder_node(&self, id: u64) -> bool {
-        id != self.editor.root().id
-            && self
-                .editor
-                .node(id)
-                .is_some_and(|node| node.text.is_empty() && node.children.is_empty())
-    }
-
-    /// Returns the union `(min_y, max_y)` of any decorative embellishments immediately
-    /// adjacent to `caret` in equation coordinates.
-    pub(in crate::app::canvas) fn adjacent_embellishment_vertical_bounds(
-        &self,
-        caret: Caret,
-        node: &eqntide_editor::Node,
-    ) -> Option<(f32, f32)> {
-        let mut siblings: [Option<&eqntide_editor::Node>; 2] = [None, None];
-        if !node.is_token() {
-            siblings[0] = caret
-                .offset
-                .checked_sub(1)
-                .and_then(|idx| node.children.get(idx));
-            siblings[1] = node.children.get(caret.offset);
-        } else if let Some(mut path) = self.editor.path(caret.node) {
-            if let Some(child_idx) = path.pop() {
-                if let Some(parent) = self
-                    .editor
-                    .id_at_path(&path)
-                    .and_then(|parent_id| self.editor.node(parent_id))
-                {
-                    if caret.offset == 0 {
-                        siblings[0] = child_idx
-                            .checked_sub(1)
-                            .and_then(|idx| parent.children.get(idx));
-                    }
-                    if caret.offset == node.text.chars().count() {
-                        siblings[1] = parent.children.get(child_idx + 1);
-                    }
-                }
-            }
-        }
-        let mut bounds: Option<(f32, f32)> = None;
-        for sibling in siblings.into_iter().flatten() {
-            if !is_decorative_embellishment(sibling) {
-                continue;
-            }
-            let Some(emb_region) = self.hit_region(sibling.id) else {
-                continue;
-            };
-            let emb_top = emb_region.y;
-            let emb_bottom = emb_region.y + emb_region.height;
-            bounds = Some(match bounds {
-                Some((min_y, max_y)) => (min_y.min(emb_top), max_y.max(emb_bottom)),
-                None => (emb_top, emb_bottom),
-            });
-        }
-        bounds
-    }
-
     /// Finds the innermost enclosing `mover`/`munder`/`munderover` ancestor whose base contains
-    /// the active caret and carries at least one decorative accent/bar/brace script.
+    /// the active insertion row and carries a decorative accent/bar/brace script.
     pub(in crate::app::canvas) fn active_embellishment_base(
         &self,
     ) -> Option<ActiveEmbellishment<'_>> {
         let caret = self.editor.caret();
         let path = self.editor.path(caret.node)?;
-        for depth in (0..path.len()).rev() {
+        'ancestors: for depth in (0..path.len()).rev() {
             let parent_id = self.editor.id_at_path(&path[..depth])?;
             let parent = self.editor.node(parent_id)?;
             if path[depth] != 0 || !is_decorative_embellishment(parent) {
                 continue;
+            }
+            let base = parent.children.first()?;
+            let mut row_node = base;
+            for &child_idx in &path[depth + 1..] {
+                if !matches!(
+                    row_node.tag.as_str(),
+                    "math" | "mrow" | "mstyle" | "mpadded"
+                ) {
+                    continue 'ancestors;
+                }
+                row_node = row_node.children.get(child_idx)?;
             }
             let (under_idx, over_idx) = match parent.tag.as_str() {
                 "munder" => (Some(1), None),
@@ -220,7 +172,7 @@ impl App {
                 .filter(|&idx| parent.is_decorative_under_over_child(idx))
                 .and_then(|idx| parent.children.get(idx));
             if over.is_some() || under.is_some() {
-                return Some(ActiveEmbellishment { over, under });
+                return Some(ActiveEmbellishment { base, over, under });
             }
         }
         None

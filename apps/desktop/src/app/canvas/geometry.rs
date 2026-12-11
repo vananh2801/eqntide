@@ -2,6 +2,9 @@
 
 use super::*;
 
+const PLACEHOLDER_CARET_VERTICAL_INSET_RATIO: f32 = 0.12;
+const ACCENT_CARET_VERTICAL_INSET_RATIO: f32 = 0.06;
+
 impl App {
     /// Resolves the merged layout bounding box for node `id` in rendered equation coordinates.
     pub(in crate::app) fn hit_region(&self, id: u64) -> Option<eqntide::render::HitRegion> {
@@ -104,10 +107,10 @@ impl App {
         ))
     }
 
-    /// Computes the effective MathML script/displaystyle font size (pt) at node `id`.
-    pub(in crate::app) fn caret_font_pt(&self, id: u64) -> f32 {
+    /// Resolves the renderer math style at the insertion node.
+    pub(in crate::app::canvas) fn caret_math_style(&self, id: u64) -> CaretMathStyle {
         let Some(path) = self.editor.path(id) else {
-            return CANVAS_FONT_PT;
+            return CaretMathStyle::Display;
         };
         let mut node = self.editor.root();
         let mut style = CaretMathStyle::Display;
@@ -120,9 +123,7 @@ impl App {
                         Some("true") => CaretMathStyle::Display,
                         _ => style,
                     };
-                    if let Some(level) = node_attr(node, "scriptlevel") {
-                        style = style.apply_scriptlevel(level, ds);
-                    }
+                    // The renderer currently ignores explicit scriptlevel attributes.
                 }
                 "mfrac" => {
                     let frac_style = match ds {
@@ -163,6 +164,12 @@ impl App {
             };
             node = next;
         }
+        style
+    }
+
+    /// Computes the effective MathML script/displaystyle font size (pt) at node `id`.
+    pub(in crate::app) fn caret_font_pt(&self, id: u64) -> f32 {
+        let style = self.caret_math_style(id);
         let constants = eqntide::render::font::fonts().constants();
         let scale_factor = match style {
             CaretMathStyle::Display | CaretMathStyle::Text => 1.0,
@@ -172,68 +179,61 @@ impl App {
         CANVAS_FONT_PT * scale_factor
     }
 
+    /// Fits the caret inside a rendered slot, with insets in screen points.
+    pub(in crate::app::canvas) fn placeholder_caret_rect(
+        slot: &eqntide::render::HitRegion,
+        origin: Pos2,
+        scale: f32,
+    ) -> Rect {
+        let width = slot.width * scale;
+        let height = slot.height * scale;
+        let caret_width = width.min(1.0);
+        let inset_x = ((width - caret_width) * 0.5).clamp(0.0, 3.5);
+        let inset_y = height * PLACEHOLDER_CARET_VERTICAL_INSET_RATIO;
+        Rect::from_min_size(
+            origin + Vec2::new(slot.x * scale + inset_x, slot.y * scale + inset_y),
+            Vec2::new(caret_width, height - 2.0 * inset_y),
+        )
+    }
+
     /// Computes the screen-space caret bar rectangle for the active editor selection/cursor.
     pub(in crate::app) fn caret_rect(&self, origin: Pos2, scale: f32) -> Option<Rect> {
         let caret = self.editor.caret();
         let node = self.editor.node(caret.node)?;
-        let region = self.hit_region(caret.node)?;
-        let is_placeholder = self.is_placeholder_node(caret.node);
-        if is_placeholder {
-            let slot_region = self.placeholder_region(caret.node).unwrap_or(region);
-            let inset_x = (slot_region.width * 0.5).min(2.5 / scale);
-            let inset_y = (2.0 / scale).min(slot_region.height * 0.25);
-            let top = slot_region.y + inset_y;
-            let height = (slot_region.height - 2.0 * inset_y).max(4.0 / scale);
-            return Some(Rect::from_min_size(
-                origin + Vec2::new((slot_region.x + inset_x) * scale, top * scale),
-                Vec2::new(1.0, height * scale),
-            ));
+        if let Some(slot_region) = self.placeholder_region(caret.node) {
+            return Some(Self::placeholder_caret_rect(&slot_region, origin, scale));
         }
+        let region = self.hit_region(caret.node)?;
         let raw_x = self.resolve_caret_x(caret, node, &region);
         let x = self.selection_caret_x(origin, scale).unwrap_or(raw_x);
         let em_pt = self.caret_font_pt(caret.node);
-        let default_top = region.baseline - CARET_ASCENDER_RATIO * em_pt;
-        let default_bottom = region.baseline + CARET_DESCENDER_RATIO * em_pt;
+        let (ascent, descent) = if self.is_caret_in_text() {
+            (0.85 * em_pt, 0.20 * em_pt)
+        } else {
+            super::placeholder_metrics::measure_placeholder(
+                self.caret_math_style(caret.node),
+                node_attr(node, "mathvariant"),
+            )
+        };
+        let default_top = region.baseline - ascent;
+        let default_bottom = region.baseline + descent;
         let (top, height) = if let Some(emb) = self.active_embellishment_base() {
-            let (mut allowed_top, mut allowed_bottom) = self.clamp_vertical_to_embellishment(
+            let base_region = self.hit_region(emb.base.id)?;
+            let inset = base_region.height * ACCENT_CARET_VERTICAL_INSET_RATIO;
+            let (top, bottom) = self.clamp_vertical_to_embellishment(
                 &emb,
-                region.baseline,
+                base_region.baseline,
                 scale,
-                default_top,
-                default_bottom,
+                base_region.y + inset,
+                base_region.y + base_region.height - inset,
             );
-            if allowed_bottom <= allowed_top {
-                allowed_top = default_top;
-                allowed_bottom = default_bottom;
-            }
-            let bottom_pad = if emb.under.is_some() {
-                0.03 * em_pt
-            } else {
-                0.06 * em_pt
-            };
-            let mut fitted_top = (region.y - 0.04 * em_pt).clamp(allowed_top, allowed_bottom);
-            let mut fitted_bottom =
-                (region.y + region.height + bottom_pad).clamp(allowed_top, allowed_bottom);
-            let min_height = (0.35 * em_pt).min((allowed_bottom - allowed_top).max(0.0));
-            if fitted_bottom - fitted_top < min_height {
-                let center = (fitted_top + fitted_bottom) * 0.5;
-                fitted_top = (center - min_height * 0.5)
-                    .clamp(allowed_top, (allowed_bottom - min_height).max(allowed_top));
-                fitted_bottom = (fitted_top + min_height).min(allowed_bottom);
-            }
-            (fitted_top, fitted_bottom - fitted_top)
-        } else if let Some((emb_top, emb_bottom)) =
-            self.adjacent_embellishment_vertical_bounds(caret, node)
-        {
-            let top = default_top.min(emb_top);
-            let bottom = default_bottom.max(emb_bottom);
-            (top, bottom - top)
+            (top, (bottom - top).max(0.0))
         } else {
             (default_top, default_bottom - default_top)
         };
         Some(Rect::from_min_size(
             origin + Vec2::new(x * scale, top * scale),
-            Vec2::new(1.0, (height * scale).max(6.0)),
+            Vec2::new(1.0, height * scale),
         ))
     }
 }

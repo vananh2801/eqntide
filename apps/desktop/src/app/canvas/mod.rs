@@ -10,9 +10,6 @@ use eframe::egui::{self, Pos2, Rect, Stroke, Vec2};
 use eqntide_editor::Caret;
 use std::time::{Duration, Instant};
 
-const CARET_ASCENDER_RATIO: f32 = 0.85;
-const CARET_DESCENDER_RATIO: f32 = 0.20;
-
 mod boundaries;
 mod focus;
 mod geometry;
@@ -20,12 +17,14 @@ mod hit_test;
 mod mode_popup;
 mod navigation;
 mod painting;
+mod placeholder_metrics;
 mod selection;
 mod structural;
 
 pub(in crate::app) use mode_popup::ModePopupState;
 
 struct ActiveEmbellishment<'a> {
+    base: &'a eqntide_editor::Node,
     over: Option<&'a eqntide_editor::Node>,
     under: Option<&'a eqntide_editor::Node>,
 }
@@ -54,35 +53,6 @@ impl CaretMathStyle {
         match self {
             Self::Display | Self::Text => Self::Script,
             Self::Script | Self::ScriptScript => Self::ScriptScript,
-        }
-    }
-
-    fn apply_scriptlevel(self, raw: &str, displaystyle: Option<&str>) -> Self {
-        let trimmed = raw.trim();
-        let current_level: i32 = match self {
-            Self::Display | Self::Text => 0,
-            Self::Script => 1,
-            Self::ScriptScript => 2,
-        };
-        let next_level = if trimmed.starts_with('+') || trimmed.starts_with('-') {
-            trimmed
-                .parse::<i32>()
-                .map_or(current_level, |delta| (current_level + delta).max(0))
-        } else {
-            trimmed
-                .parse::<i32>()
-                .map_or(current_level, |abs| abs.max(0))
-        };
-        match next_level {
-            0 => {
-                if displaystyle == Some("true") || matches!(self, Self::Display) {
-                    Self::Display
-                } else {
-                    Self::Text
-                }
-            }
-            1 => Self::Script,
-            _ => Self::ScriptScript,
         }
     }
 }
