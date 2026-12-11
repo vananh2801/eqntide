@@ -224,7 +224,13 @@ pub(super) fn map_mt_char_token(typeface: u8, mt_code: u16, is_textmode: bool) -
 
     match mt_code {
         0x0009 | 0x000A | 0xFEFF | 0x2000..=0x200B => Some(MathNode::leaf("mtext", &text)),
-        0x0030..=0x0039 | 0x00BC..=0x00BE | 0x2150..=0x218F => Some(MathNode::leaf("mn", &text)),
+        0x0030..=0x0039 | 0x00BC..=0x00BE | 0x2150..=0x218F => {
+            let mut node = MathNode::leaf("mn", &text);
+            if typeface == TF_VECTOR {
+                node.set_attr("mathvariant", "bold");
+            }
+            Some(node)
+        }
         0x0041..=0x005A | 0x0061..=0x007A => {
             let mut node = MathNode::leaf("mi", &text);
             if typeface == TF_VECTOR {

@@ -575,3 +575,85 @@ fn fixed_expressions_render_png_without_error() {
         assert!(png.png.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
 }
+
+#[test]
+fn bug8_sumop_intop_bold_digits_and_single_mi_bigop_bodies_roundtrip() {
+    // 1. Custom big operators (TM_SUMOP / TM_INTOP) decoded from MTEF must serialize cleanly
+    //    without wrapping the operator in `{\displaystyle ...}` that breaks `\limits` on re-parse.
+    for (latex, expect_stacked) in [
+        (r"\bigwedge\limits_{a}^{b} P", true),
+        (r"\bigwedge\nolimits_{a}^{b} P", false),
+        (r"\bigoplus\limits_{i=1}^{n} A_{i}", true),
+    ] {
+        let orig = parse_latex_to_mathml(latex).unwrap();
+        let mtef = build_mtef(&mathml_to_mtef_bytes(&orig).unwrap());
+        let from_mtef = mtef_to_mathml(&mtef).unwrap();
+        let exported = mathml_to_latex(&from_mtef);
+        assert!(
+            !exported.contains(r"{\displaystyle"),
+            "{latex} -> {exported}"
+        );
+        let reparsed = parse_latex_to_mathml(&exported).unwrap();
+        assert_eq!(
+            reparsed.iter().iter().any(|node| node.tag == "munderover"),
+            expect_stacked,
+            "{latex} -> {exported} -> {}",
+            reparsed.to_xml()
+        );
+    }
+
+    // 2. Bold digits (`\mathbf{x^{2}+2}`) survive MTEF and OMML without losing bold weight.
+    {
+        let orig = parse_latex_to_mathml(r"\mathbf{x^{2}+2}").unwrap();
+        let mtef = build_mtef(&mathml_to_mtef_bytes(&orig).unwrap());
+        let from_mtef = mtef_to_mathml(&mtef).unwrap();
+        assert!(
+            from_mtef
+                .find_all("mn")
+                .into_iter()
+                .all(|digit| digit.attr("mathvariant") == Some("bold")),
+            "from_mtef: {}",
+            from_mtef.to_xml()
+        );
+        assert_eq!(mathml_to_latex(&from_mtef), r"\mathbf{{x}^{2}}+\mathbf{2}");
+        let omml = mathml_to_omml_xml(&from_mtef).unwrap();
+        let from_omml = decode_omml_str(&omml);
+        assert!(
+            from_omml
+                .find_all("mn")
+                .into_iter()
+                .all(|digit| digit.attr("mathvariant") == Some("bold")),
+            "from_omml: {}",
+            from_omml.to_xml()
+        );
+        assert_eq!(mathml_to_latex(&from_omml), r"\mathbf{x^{2}}+\mathbf{2}");
+    }
+
+    // 3. Desktop-style single-char `<mi>` variable runs inside big-operator `<mrow>` bodies
+    //    preserve italic variables across MTEF, OLE, OMML, and LaTeX without `\mathrm`.
+    let desktop_sum = MathNode::parse(
+        r#"<math>
+            <mn>2</mn>
+            <mrow>
+                <munderover><mo>∑</mo><mrow><mi>a</mi></mrow><mrow><mi>a</mi></mrow></munderover>
+                <mrow><mi>a</mi><mi>h</mi><mi>a</mi><mi>s</mi><mi>d</mi><mi>a</mi><mi>s</mi><mi>d</mi></mrow>
+            </mrow>
+            <mo>+</mo>
+            <mfrac><mn>1</mn><mn>2</mn></mfrac>
+            <mo>+</mo>
+            <mi>a</mi><mi>a</mi><mi>s</mi><mi>d</mi><mi>a</mi><mi>s</mi><mi>d</mi>
+        </math>"#,
+    )
+    .unwrap();
+    let omml = mathml_to_omml_xml(&desktop_sum).unwrap();
+    let from_omml = decode_omml_str(&omml);
+    assert!(!mathml_to_latex(&from_omml).contains(r"\mathrm"));
+
+    let mtef_bytes = mathml_to_mtef_bytes(&desktop_sum).unwrap();
+    let ole = make_ole(&make_equation_native(&mtef_bytes)).unwrap();
+    let from_ole = ole_to_mathml(&ole).unwrap();
+    let ole_latex = mathml_to_latex(&from_ole);
+    assert!(!ole_latex.contains(r"\mathrm"), "{ole_latex}");
+    assert!(ole_latex.contains("ahasdasd"), "{ole_latex}");
+    assert!(ole_latex.contains("aasdasd"), "{ole_latex}");
+}

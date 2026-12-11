@@ -6,9 +6,11 @@ use super::*;
 pub(super) fn format_superscript(node: &MathNode, active_variant: Option<&str>, out: &mut String) {
     let base = node.children.first();
     let superscript = node.children.get(1);
-    format_optional_wrapped_node(base, active_variant, out);
     if is_large_operator(base) {
+        format_large_operator_base(base, active_variant, out);
         out.push_str("\\nolimits");
+    } else {
+        format_optional_wrapped_node(base, active_variant, out);
     }
 
     if let Some(prime) = prime_shortcut(superscript) {
@@ -21,9 +23,12 @@ pub(super) fn format_superscript(node: &MathNode, active_variant: Option<&str>, 
 
 /// Internal conversion stage helper.
 pub(super) fn format_subscript(node: &MathNode, active_variant: Option<&str>, out: &mut String) {
-    format_optional_wrapped_node(node.children.first(), active_variant, out);
-    if is_large_operator(node.children.first()) {
+    let base = node.children.first();
+    if is_large_operator(base) {
+        format_large_operator_base(base, active_variant, out);
         out.push_str("\\nolimits");
+    } else {
+        format_optional_wrapped_node(base, active_variant, out);
     }
     format_script(node.children.get(1), "_{", active_variant, out);
 }
@@ -34,9 +39,12 @@ pub(super) fn format_subsuperscript(
     active_variant: Option<&str>,
     out: &mut String,
 ) {
-    format_optional_wrapped_node(node.children.first(), active_variant, out);
-    if is_large_operator(node.children.first()) {
+    let base = node.children.first();
+    if is_large_operator(base) {
+        format_large_operator_base(base, active_variant, out);
         out.push_str("\\nolimits");
+    } else {
+        format_optional_wrapped_node(base, active_variant, out);
     }
     format_script(node.children.get(1), "_{", active_variant, out);
     format_script(node.children.get(2), "^{", active_variant, out);
@@ -85,7 +93,7 @@ pub(super) fn format_underscript(node: &MathNode, active_variant: Option<&str>, 
     } else if node.attr("accentunder") == Some("true") {
         format_over_or_under_set("\\underaccent", underscript, base, active_variant, out);
     } else if is_large_operator(base) {
-        format_optional_node(base, active_variant, out);
+        format_large_operator_base(base, active_variant, out);
         if node.attr("data-limloc") == Some("subSup") {
             out.push_str("\\nolimits");
         }
@@ -108,7 +116,7 @@ pub(super) fn format_overscript(node: &MathNode, active_variant: Option<&str>, o
     } else if node.attr("accent") == Some("true") {
         format_over_or_under_set("\\overaccent", overscript, base, active_variant, out);
     } else if is_large_operator(base) {
-        format_optional_node(base, active_variant, out);
+        format_large_operator_base(base, active_variant, out);
         if node.attr("data-limloc") == Some("subSup") {
             out.push_str("\\nolimits");
         }
@@ -133,12 +141,28 @@ pub(super) fn format_underoverscript(
         out.push('}');
         return;
     }
-    format_optional_node(node.children.first(), active_variant, out);
+    format_large_operator_base(node.children.first(), active_variant, out);
     if node.attr("data-limloc") == Some("subSup") {
         out.push_str("\\nolimits");
     }
     format_script(node.children.get(1), "_{", active_variant, out);
     format_script(node.children.get(2), "^{", active_variant, out);
+}
+
+/// Unwrap transparent single-child style/row wrappers (such as MTEF `tmSUMOP`/`tmINTOP`
+/// `140%` wrappers) so large operators serialize cleanly with `\limits`/`\nolimits`.
+fn format_large_operator_base(
+    node: Option<&MathNode>,
+    active_variant: Option<&str>,
+    out: &mut String,
+) {
+    let Some(mut current) = node else {
+        return;
+    };
+    while matches!(current.tag.as_str(), "mstyle" | "mrow") && current.children.len() == 1 {
+        current = &current.children[0];
+    }
+    format_node(current, active_variant, out);
 }
 
 /// Internal conversion stage helper.
