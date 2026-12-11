@@ -4,7 +4,8 @@ use eqntide::MathNode;
 
 use crate::navigation::Caret;
 use crate::node::{
-    clear_as_tag, import_math_node, is_effectively_empty, is_fence_mrow, Node, NodeId,
+    clear_as_tag, import_math_node, is_effectively_empty, is_empty_fence_gap, is_fence_mrow,
+    is_style_wrapper_tag, is_variable_arity_container, Node, NodeId,
 };
 use crate::structures::{adjacent_table_row_caret, cell_edge_caret};
 
@@ -470,7 +471,7 @@ impl Editor {
                 self.prune_empty_token(id, true);
             }
             return Some(selected);
-        } else if node.is_row() {
+        } else if is_variable_arity_container(node) {
             let start = start.min(node.children.len());
             let end = end.min(node.children.len());
             if start < end {
@@ -500,20 +501,27 @@ impl Editor {
         Some(selected)
     }
 
-    /// Prunes empty non-fence `<mrow>` containers left inside a parent row after removing a child,
-    /// and enters any remaining empty `<mrow/>` placeholder at `offset` instead of sitting before it.
+    /// Prunes empty non-fence `<mrow>` and style wrappers left inside a variable-arity parent
+    /// after removing a child, and enters any remaining empty `<mrow/>` placeholder at `offset`.
     pub(crate) fn cleanup_after_row_removal(&mut self, mut row_id: NodeId, mut offset: usize) {
         loop {
             let Some(row) = self.node(row_id) else {
                 return;
             };
-            if row.tag == "mrow" && !is_fence_mrow(row) && is_effectively_empty(row) {
+            if (row.tag == "mrow" || is_style_wrapper_tag(&row.tag))
+                && !is_fence_mrow(row)
+                && is_effectively_empty(row)
+                && !self.is_preserved_row_placeholder(row_id)
+            {
                 let Some(mut path) = self.path(row_id) else {
                     break;
                 };
                 if let Some(child_idx) = path.pop() {
                     if let Some(parent_id) = self.id_at_path(&path) {
-                        if self.node(parent_id).is_some_and(Node::is_row) {
+                        if self
+                            .node(parent_id)
+                            .is_some_and(is_variable_arity_container)
+                        {
                             if let Some(parent) = self.state.root.find_mut(parent_id) {
                                 parent.children.remove(child_idx);
                                 row_id = parent_id;
@@ -526,26 +534,67 @@ impl Editor {
             }
             break;
         }
+        if self
+            .node(row_id)
+            .is_some_and(|row| is_style_wrapper_tag(&row.tag) && is_effectively_empty(row))
+        {
+            if let Some(row) = self.state.root.find_mut(row_id) {
+                clear_as_tag(row, "mrow");
+            }
+            self.state.caret = Caret {
+                node: row_id,
+                offset: 0,
+            };
+            return;
+        }
         let Some(row) = self.node(row_id) else {
             return;
         };
+        let is_style_container = is_style_wrapper_tag(&row.tag);
         let clamped = offset.min(row.children.len());
-        if let Some(next) = row.children.get(clamped) {
-            if next.tag == "mrow" && !is_fence_mrow(next) && is_effectively_empty(next) {
-                let mut target = next;
-                while let Some(first) = target.children.first() {
-                    target = first;
-                }
+        let needs_fence_placeholder =
+            is_fence_mrow(row) && is_empty_fence_gap(&row.children, clamped);
+        if needs_fence_placeholder {
+            let placeholder = import_math_node(&MathNode::new("mrow"), &mut self.next_id);
+            let placeholder_id = placeholder.id;
+            if let Some(row) = self.state.root.find_mut(row_id) {
+                row.children.insert(clamped, placeholder);
                 self.state.caret = Caret {
-                    node: target.id,
+                    node: placeholder_id,
                     offset: 0,
                 };
                 return;
             }
         }
-        self.state.caret = Caret {
+        let Some(row) = self.node(row_id) else {
+            return;
+        };
+        if let Some(next) = row.children.get(clamped) {
+            if (next.tag == "mrow" || is_style_wrapper_tag(&next.tag))
+                && !is_fence_mrow(next)
+                && is_effectively_empty(next)
+            {
+                let mut target = next;
+                while let Some(first) = target.children.first() {
+                    target = first;
+                }
+                if !is_style_wrapper_tag(&target.tag) {
+                    self.state.caret = Caret {
+                        node: target.id,
+                        offset: 0,
+                    };
+                    return;
+                }
+            }
+        }
+        let fallback = Caret {
             node: row_id,
             offset: clamped,
+        };
+        self.state.caret = if is_style_container {
+            self.canonicalize_caret(fallback).unwrap_or(fallback)
+        } else {
+            fallback
         };
     }
 

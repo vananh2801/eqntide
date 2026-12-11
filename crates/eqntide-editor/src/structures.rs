@@ -9,10 +9,11 @@ use crate::node::{import_math_node, is_effectively_empty, Node, NodeId};
 impl Editor {
     /// Inserts a palette template, placing any active selection (or script base) in the first placeholder.
     pub fn insert_template(&mut self, template: &MathNode) {
-        self.insert_template_impl(
-            template,
-            matches!(template.tag.as_str(), "msup" | "msub" | "msubsup"),
-        );
+        let takes_previous_base = matches!(template.tag.as_str(), "msup" | "msub" | "msubsup")
+            && template.children.first().is_some_and(|base| {
+                base.tag == "mrow" && base.text.is_empty() && base.children.is_empty()
+            });
+        self.insert_template_impl(template, takes_previous_base);
     }
 
     /// Inserts `template` while wrapping the preceding expression into its first placeholder

@@ -722,3 +722,48 @@ fn canvas_arrow_right_in_big_operator_keeps_math_variables_out_of_mathrm() {
     assert!(!app.latex.contains(r"\mathrm"), "{}", app.latex);
     assert_eq!(app.latex, r"\sum_{a}^{a}ahasdasd+aasdasd");
 }
+
+#[test]
+fn canvas_backspace_and_delete_in_big_op_trailing_placeholder_select_then_delete() {
+    use egui::Key;
+    for key in [Key::Backspace, Key::Delete] {
+        let mut app = crate::app::tests::helpers::app();
+        app.insert_template(r"\sum\limits_{#?}^{#?} #?");
+        let wrapper_id = app.editor.root().children[0].id;
+        canvas_key(&mut app, Key::ArrowRight);
+        canvas_key(&mut app, Key::ArrowRight);
+
+        canvas_key(&mut app, key);
+        assert_eq!(app.editor.selected_ids(), vec![wrapper_id], "{key:?}");
+
+        canvas_key(&mut app, key);
+        assert!(app.editor.math().children.is_empty(), "{key:?}");
+        assert!(app.latex.is_empty(), "{key:?}");
+    }
+}
+
+#[test]
+fn canvas_deleting_content_in_evaluation_bar_keeps_left_placeholder_box() {
+    use egui::Key;
+    let ctx = egui::Context::default();
+    let mut app = crate::app::tests::helpers::app();
+    type_canvas(&mut app, "f(x)=");
+    app.insert_template(r"\left. #? \right|_{#?}^{#?}");
+    app.sync_render(&ctx);
+    assert_eq!(app.rendered.as_ref().unwrap().placeholders.len(), 3);
+
+    type_canvas(&mut app, "a");
+    app.sync_render(&ctx);
+    assert_eq!(app.rendered.as_ref().unwrap().placeholders.len(), 2);
+
+    canvas_key(&mut app, Key::Backspace);
+    app.sync_render(&ctx);
+    assert_eq!(app.rendered.as_ref().unwrap().placeholders.len(), 3);
+
+    // Next Backspace selects the entire evaluation bar; second deletes it leaving `f(x)=`.
+    let eval_id = app.editor.root().children[5].id;
+    canvas_key(&mut app, Key::Backspace);
+    assert_eq!(app.editor.selected_ids(), vec![eval_id]);
+    canvas_key(&mut app, Key::Backspace);
+    assert_eq!(app.latex, "f(x)=");
+}

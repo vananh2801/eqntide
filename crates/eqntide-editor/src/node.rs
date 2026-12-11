@@ -196,7 +196,7 @@ pub(crate) fn import_math_node(math: &MathNode, next_id: &mut NodeId) -> Node {
 /// Returns `true` if `node` is an empty token (excluding fences) or contains only effectively empty nodes.
 pub(crate) fn is_effectively_empty(node: &Node) -> bool {
     (node.is_token() && !node.is_fence_delimiter() && node.text.is_empty())
-        || (matches!(node.tag.as_str(), "math" | "mrow" | "mtd" | "msqrt")
+        || ((node.is_row() || is_style_wrapper_tag(&node.tag))
             && node.text.is_empty()
             && node.children.iter().all(is_effectively_empty))
 }
@@ -214,9 +214,20 @@ pub(crate) fn is_structure_tag(tag: &str) -> bool {
             | "munder"
             | "mover"
             | "munderover"
+            | "mmultiscripts"
             | "menclose"
             | "mfenced"
     )
+}
+
+/// Returns `true` if `tag` is a transparent presentation wrapper (`mstyle`, `mpadded`, `mphantom`).
+pub(crate) fn is_style_wrapper_tag(tag: &str) -> bool {
+    matches!(tag, "mstyle" | "mpadded" | "mphantom")
+}
+
+/// Returns `true` if `node` acts as a variable-arity row or transparent style wrapper during editing.
+pub(crate) fn is_variable_arity_container(node: &Node) -> bool {
+    node.is_row() || is_style_wrapper_tag(&node.tag)
 }
 
 /// Returns `true` if `node` is an `<mrow>` whose leading child is an opening/infix fence delimiter.
@@ -231,12 +242,65 @@ pub(crate) fn is_fence_mrow(node: &Node) -> bool {
         })
 }
 
+/// Matches `<mrow><mo empty/>...<mo>|</mo></mrow>` evaluation-bar bases (e.g. `\left. x \right|_{0}^{1}`).
+pub(crate) fn is_fenced_eval_bar_base(node: &Node) -> bool {
+    if node.tag != "mrow" || node.children.len() < 2 {
+        return false;
+    }
+    let first = &node.children[0];
+    let last = &node.children[node.children.len() - 1];
+    first.tag == "mo" && first.text.trim().is_empty() && is_eval_bar_base(last)
+}
+
+/// Returns `true` if `children[child_idx]` is the sole non-delimiter child between adjacent fence delimiters.
+pub(crate) fn is_sole_in_fence_segment(children: &[Node], child_idx: usize) -> bool {
+    child_idx > 0
+        && children
+            .get(child_idx - 1)
+            .is_some_and(Node::is_fence_delimiter)
+        && children
+            .get(child_idx + 1)
+            .is_none_or(Node::is_fence_delimiter)
+}
+
+/// Returns `true` if `idx` sits directly in an empty segment between adjacent fence delimiters.
+pub(crate) fn is_empty_fence_gap(children: &[Node], idx: usize) -> bool {
+    idx > 0
+        && children.get(idx - 1).is_some_and(Node::is_fence_delimiter)
+        && children.get(idx).is_none_or(Node::is_fence_delimiter)
+}
+
+/// Returns `true` if `parent` is a three-child `<mrow>` template split by `/`, `→`, or `|`
+/// (`{#?}/{#?}`, `\lim_{#? \to #?}`, or `\left\langle #? \middle| #? \right\rangle`).
+pub(crate) fn is_binary_slot_template_row(parent: &Node) -> bool {
+    parent.tag == "mrow"
+        && !is_fence_mrow(parent)
+        && parent.children.len() == 3
+        && parent.children[1].tag == "mo"
+        && matches!(parent.children[1].text.trim(), "/" | "→" | "|")
+}
+
 /// Resets `node` in place to an empty element with the given `tag`, preserving its [`NodeId`].
 pub(crate) fn clear_as_tag(node: &mut Node, tag: &str) {
     node.tag = tag.into();
     node.text.clear();
     node.attrs.clear();
     node.children.clear();
+}
+
+/// Matches `render::layout::delimiter::is_eval_bar_base` for standalone `|` bases.
+pub(crate) fn is_eval_bar_base(node: &Node) -> bool {
+    let text = node.text.trim();
+    if (node.tag == "mo" || node.tag == "mi") && (text == "|" || text == "\u{2223}") {
+        return true;
+    }
+    if node.tag == "mrow" && node.children.len() == 1 {
+        let child = &node.children[0];
+        let child_text = child.text.trim();
+        return (child.tag == "mo" || child.tag == "mi")
+            && (child_text == "|" || child_text == "\u{2223}");
+    }
+    false
 }
 
 /// Returns `true` if `trimmed` is a single recognized fence delimiter character.

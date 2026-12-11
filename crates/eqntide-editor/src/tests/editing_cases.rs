@@ -1761,4 +1761,398 @@ mod regression_tests {
             ]
         );
     }
+
+    #[test]
+    fn deleting_from_big_op_trailing_placeholder_selects_then_deletes_construct() {
+        for source in [
+            r"\sum\limits_{#?}^{#?} #?",
+            r"\prod\nolimits_{#?}^{#?} #?",
+            r"\bigsqcup\limits_{#?}^{#?} #?",
+            r"\int\limits_{#?}^{#?} #?",
+        ] {
+            let tpl = eqntide::catalog::template(source).unwrap();
+            for backward in [true, false] {
+                // 1. At root: first press selects wrapper, second deletes completely, undo restores.
+                let mut editor = Editor::default();
+                editor.insert_template(&tpl);
+                let wrapper_id = editor.root().children[0].id;
+                editor.move_caret(Move::PreviousPlaceholder, false);
+                let before_delete = editor.math();
+                editor.delete(backward);
+                assert_eq!(editor.selected_ids(), vec![wrapper_id], "{source}");
+                editor.delete(backward);
+                assert!(editor.math().children.is_empty(), "{source}");
+                editor.undo();
+                assert_eq!(editor.math(), before_delete, "{source}");
+
+                // 2. After a prefix expression `a+`: leaves `a+` with no stray placeholder.
+                let mut with_prefix = Editor::default();
+                with_prefix.insert_text("a+");
+                with_prefix.insert_template(&tpl);
+                let prefix_wrapper_id = with_prefix.root().children[2].id;
+                with_prefix.move_caret(Move::PreviousPlaceholder, false);
+                with_prefix.delete(backward);
+                assert_eq!(
+                    with_prefix.selected_ids(),
+                    vec![prefix_wrapper_id],
+                    "{source}"
+                );
+                with_prefix.delete(backward);
+                assert_eq!(with_prefix.math().to_latex(), "a+", "{source}");
+                assert_eq!(
+                    with_prefix.caret(),
+                    Caret {
+                        node: with_prefix.root().id,
+                        offset: 2,
+                    }
+                );
+            }
+        }
+
+        // 3. Nested inside `\frac{...}{2}`: selects inner big-op wrapper rather than `\frac`.
+        let sum_tpl = eqntide::catalog::template(r"\sum\limits_{#?}^{#?} #?").unwrap();
+        let frac_tpl = eqntide::catalog::template(r"\frac{#?}{#?}").unwrap();
+        for backward in [true, false] {
+            let mut nested = Editor::default();
+            nested.insert_template(&frac_tpl);
+            nested.move_caret(Move::NextPlaceholder, false);
+            nested.insert_text("2");
+            nested.move_caret(Move::NextPlaceholder, false);
+            nested.insert_template(&sum_tpl);
+            let frac_id = nested.root().children[0].id;
+            let inner_wrapper_id = nested.root().children[0].children[0].children[0].id;
+            nested.move_caret(Move::PreviousPlaceholder, false);
+            nested.delete(backward);
+            assert_eq!(nested.selected_ids(), vec![inner_wrapper_id]);
+            assert_ne!(nested.selected_ids(), vec![frac_id]);
+            nested.delete(backward);
+            assert_eq!(nested.math().children[0].tag, "mfrac");
+            assert!(nested.math().children[0].children[0].children.is_empty());
+        }
+
+        // 4. Typing an operand and deleting it back to empty restores two-step deletion.
+        let mut typed = Editor::default();
+        typed.insert_template(&sum_tpl);
+        let wrapper_id = typed.root().children[0].id;
+        typed.move_caret(Move::PreviousPlaceholder, false);
+        typed.insert_text("fx");
+        typed.delete(true);
+        typed.delete(true);
+        typed.delete(true);
+        assert_eq!(typed.selected_ids(), vec![wrapper_id]);
+        typed.delete(true);
+        assert!(typed.math().children.is_empty());
+
+        // 5. Bare big-operator `<mo>` followed by empty `<mrow/>`.
+        let mut bare =
+            Editor::new(&MathNode::parse("<math><mrow><mo>∑</mo><mrow/></mrow></math>").unwrap());
+        let bare_wrapper_id = bare.root().children[0].id;
+        let bare_slot_id = bare.root().children[0].children[1].id;
+        bare.set_caret(
+            Caret {
+                node: bare_slot_id,
+                offset: 0,
+            },
+            false,
+        );
+        bare.delete(false);
+        assert_eq!(bare.selected_ids(), vec![bare_wrapper_id]);
+        bare.delete(false);
+        assert!(bare.math().children.is_empty());
+    }
+
+    #[test]
+    fn deleting_big_op_sibling_pairs_and_style_wrappers_cleans_up_shells() {
+        // 1. Ungrouped siblings `[big_op, empty_mrow]` in a multi-child row: from trailing slot and limit slot.
+        for from_limit in [false, true] {
+            for backward in [true, false] {
+                let mut sibling_row = Editor::new(
+                    &MathNode::parse(
+                        "<math><mi>a</mi><mo>+</mo><munderover><mo>∑</mo><mrow/><mrow/></munderover><mrow/></math>",
+                    )
+                    .unwrap(),
+                );
+                let big_op_id = sibling_row.root().children[2].id;
+                let trailing_id = sibling_row.root().children[3].id;
+                let limit_id = sibling_row.root().children[2].children[1].id;
+                sibling_row.set_caret(
+                    Caret {
+                        node: if from_limit { limit_id } else { trailing_id },
+                        offset: 0,
+                    },
+                    false,
+                );
+                sibling_row.delete(backward);
+                assert_eq!(sibling_row.selected_ids(), vec![big_op_id, trailing_id]);
+                sibling_row.delete(backward);
+                assert_eq!(sibling_row.math().to_latex(), "a+");
+            }
+        }
+
+        // 2. `<mstyle>`-wrapped big operators (MTEF `tmSUM` and `\textstyle` shapes).
+        for xml in [
+            "<math><mstyle displaystyle=\"true\"><munderover><mo>∑</mo><mrow/><mrow/></munderover><mrow/></mstyle></math>",
+            "<math><mstyle displaystyle=\"false\"><mrow><munderover><mo>∑</mo><mrow/><mrow/></munderover><mrow/></mrow></mstyle></math>",
+        ] {
+            for from_limit in [false, true] {
+                let mut styled = Editor::new(&MathNode::parse(xml).unwrap());
+                let style_id = styled.root().children[0].id;
+                let (big_op, trailing) = if styled.root().children[0].children.len() == 2 {
+                    (
+                        &styled.root().children[0].children[0],
+                        &styled.root().children[0].children[1],
+                    )
+                } else {
+                    (
+                        &styled.root().children[0].children[0].children[0],
+                        &styled.root().children[0].children[0].children[1],
+                    )
+                };
+                let target_slot = if from_limit {
+                    big_op.children[1].id
+                } else {
+                    trailing.id
+                };
+                styled.set_caret(
+                    Caret {
+                        node: target_slot,
+                        offset: 0,
+                    },
+                    false,
+                );
+                styled.delete(true);
+                if !from_limit {
+                    assert_eq!(styled.selected_ids(), vec![style_id], "{xml}");
+                }
+                styled.delete(true);
+                assert!(styled.math().children.is_empty(), "{xml}");
+            }
+        }
+
+        // 3. Pruning the only token inside `<mstyle>` under a fixed-arity parent leaves `<mrow/>`.
+        let mut styled_num = Editor::new(
+            &MathNode::parse("<math><mfrac><mstyle displaystyle=\"true\"><mi>x</mi></mstyle><mn>2</mn></mfrac></math>")
+                .unwrap(),
+        );
+        let token_id = styled_num.root().children[0].children[0].children[0].id;
+        styled_num.set_caret(
+            Caret {
+                node: token_id,
+                offset: 1,
+            },
+            false,
+        );
+        styled_num.delete(true);
+        let frac = &styled_num.math().children[0];
+        assert_eq!(frac.children[0].tag, "mrow");
+        assert!(frac.children[0].children.is_empty());
+        assert!(styled_num.is_canonical_caret(styled_num.caret()));
+    }
+
+    #[test]
+    fn empty_prescript_and_evaluation_bar_slots_use_two_step_deletion() {
+        // 1. `\prescript` (`mmultiscripts`) at root and nested inside `\frac`.
+        let pre_tpl = eqntide::catalog::template(r"\prescript{#?}{#?}{#?}").unwrap();
+        for backward in [true, false] {
+            let mut editor = Editor::default();
+            editor.insert_template(&pre_tpl);
+            let multi_id = editor.root().children[0].id;
+            editor.delete(backward);
+            assert_eq!(editor.selected_ids(), vec![multi_id]);
+            editor.delete(backward);
+            assert!(editor.math().children.is_empty());
+
+            // Empty base slot inside `mmultiscripts` nested in `\frac`.
+            let frac_tpl = eqntide::catalog::template(r"\frac{#?}{#?}").unwrap();
+            let mut nested = Editor::default();
+            nested.insert_template(&frac_tpl);
+            nested.move_caret(Move::NextPlaceholder, false);
+            nested.insert_text("2");
+            nested.move_caret(Move::NextPlaceholder, false);
+            nested.insert_template(&pre_tpl);
+            let inner_multi_id = nested.root().children[0].children[0].children[0].id;
+            let base_id = nested.root().children[0].children[0].children[0].children[0].id;
+            nested.set_caret(
+                Caret {
+                    node: base_id,
+                    offset: 0,
+                },
+                false,
+            );
+            nested.delete(backward);
+            assert_eq!(nested.selected_ids(), vec![inner_multi_id]);
+            nested.delete(backward);
+            assert!(nested.math().children[0].children[0].children.is_empty());
+        }
+
+        // 2. Evaluation bar `\left. #? \right|_{#?}^{#?}` in its empty base slot (and after clearing content).
+        let eval_tpl = eqntide::catalog::template(r"\left. #? \right|_{#?}^{#?}").unwrap();
+        for backward in [true, false] {
+            let mut eval_editor = Editor::default();
+            eval_editor.insert_template(&eval_tpl);
+            let msubsup_id = eval_editor.root().children[0].id;
+            let before = eval_editor.math();
+            eval_editor.delete(backward);
+            assert_eq!(eval_editor.selected_ids(), vec![msubsup_id]);
+            eval_editor.delete(backward);
+            assert!(eval_editor.math().children.is_empty());
+            eval_editor.undo();
+            assert_eq!(eval_editor.math(), before);
+        }
+
+        let mut cleared_eval = Editor::default();
+        cleared_eval.insert_template(&eval_tpl);
+        let msubsup_id = cleared_eval.root().children[0].id;
+        cleared_eval.insert_text("x");
+        cleared_eval.delete(true);
+        cleared_eval.delete(true);
+        assert_eq!(cleared_eval.selected_ids(), vec![msubsup_id]);
+        cleared_eval.delete(true);
+        assert!(cleared_eval.math().children.is_empty());
+
+        // 3. Big-operator template inside a 2x2 matrix cell selects the inner sum rather than the row.
+        let sum_tpl = eqntide::catalog::template(r"\sum\limits_{#?}^{#?} #?").unwrap();
+        let mat_tpl =
+            eqntide::catalog::template(r"\begin{pmatrix} #? & #? \\ #? & #? \end{pmatrix}")
+                .unwrap();
+        let mut mat = Editor::default();
+        mat.insert_template(&mat_tpl);
+        mat.insert_template(&sum_tpl);
+        let cell_wrapper_id =
+            mat.root().children[0].children[1].children[0].children[0].children[0].children[0].id;
+        mat.move_caret(Move::NextPlaceholder, false);
+        mat.move_caret(Move::NextPlaceholder, false);
+        mat.delete(true);
+        assert_eq!(mat.selected_ids(), vec![cell_wrapper_id]);
+        mat.delete(true);
+        assert!(mat.math().children[0].children[1].children[0].children[0]
+            .children
+            .is_empty());
+    }
+
+    #[test]
+    fn deleting_content_inside_fence_and_binary_template_slots_preserves_placeholders() {
+        // 1. Evaluation bar `\left. #? \right|_{#?}^{#?}`, fences, and bra-ket keep their `<mrow/>`
+        // placeholders when typed content is deleted via Backspace, Delete, or selection erasure.
+        for (source, typed) in [
+            (r"\left. #? \right|_{#?}^{#?}", "a"),
+            (r"\left. #? \right|_{#?}^{#?}", "1"),
+            (r"\left( #? \right)", "x"),
+            (r"\left\langle #? \middle| #? \right\rangle", "a"),
+        ] {
+            let tpl = eqntide::catalog::template(source).unwrap();
+            let mut editor = Editor::default();
+            editor.insert_template(&tpl);
+            let slot_id = editor.caret().node;
+            editor.insert_text(typed);
+            editor.delete(true);
+            assert_eq!(
+                editor.caret(),
+                Caret {
+                    node: slot_id,
+                    offset: 0,
+                },
+                "{source} ({typed})"
+            );
+            assert!(editor.node(slot_id).unwrap().children.is_empty());
+
+            // Selection erasure inside the slot also preserves `<mrow/>`.
+            editor.insert_text("ab");
+            editor.set_caret(
+                Caret {
+                    node: slot_id,
+                    offset: 0,
+                },
+                true,
+            );
+            editor.delete(true);
+            assert_eq!(
+                editor.caret(),
+                Caret {
+                    node: slot_id,
+                    offset: 0,
+                },
+                "{source} select-erase"
+            );
+            assert!(editor.node(slot_id).unwrap().children.is_empty());
+        }
+
+        // 2. Loaded LaTeX evaluation bar (`\left. x \right|_{0}^{1}`) and `\frac{x}{2}` restore `<mrow/>`
+        // placeholders when their direct token child is deleted.
+        let mut loaded_eval = Editor::new(
+            &eqntide::latex::parse_latex_to_mathml(r"f(x)=\left. x \right|_{0}^{1}").unwrap(),
+        );
+        let eval_x_id = loaded_eval.root().children[5].children[0].children[1].id;
+        loaded_eval.set_caret(
+            Caret {
+                node: eval_x_id,
+                offset: 1,
+            },
+            false,
+        );
+        loaded_eval.delete(true);
+        let base_children = &loaded_eval.math().children[5].children[0].children;
+        assert_eq!(base_children.len(), 3);
+        assert_eq!(base_children[1].tag, "mrow");
+        assert!(base_children[1].children.is_empty());
+        assert_eq!(
+            loaded_eval.caret(),
+            Caret {
+                node: loaded_eval.root().children[5].children[0].children[1].id,
+                offset: 0,
+            }
+        );
+
+        let mut loaded_frac =
+            Editor::new(&eqntide::latex::parse_latex_to_mathml(r"\frac{x}{2}").unwrap());
+        let frac_id = loaded_frac.root().children[0].id;
+        let num_x_id = loaded_frac.root().children[0].children[0].id;
+        loaded_frac.set_caret(
+            Caret {
+                node: num_x_id,
+                offset: 1,
+            },
+            false,
+        );
+        loaded_frac.delete(true);
+        assert_eq!(loaded_frac.math().children[0].children[0].tag, "mrow");
+        assert!(loaded_frac.math().children[0].children[0]
+            .children
+            .is_empty());
+        loaded_frac.delete(true);
+        assert_eq!(loaded_frac.selected_ids(), vec![frac_id]);
+        loaded_frac.delete(true);
+        assert!(loaded_frac.math().children.is_empty());
+
+        // 3. Inline fraction `{#?}/{#?}` and `\lim_{#? \to #?}` preserve both left and right `<mrow/>` slots.
+        for source in [r"{#?}/{#?}", r"\lim_{#? \to #?}"] {
+            let tpl = eqntide::catalog::template(source).unwrap();
+            let mut editor = Editor::default();
+            editor.insert_template(&tpl);
+            let left_id = editor.caret().node;
+            editor.insert_text("x");
+            editor.delete(true);
+            assert_eq!(
+                editor.caret(),
+                Caret {
+                    node: left_id,
+                    offset: 0,
+                },
+                "{source} left"
+            );
+            editor.move_caret(Move::NextPlaceholder, false);
+            let right_id = editor.caret().node;
+            assert_ne!(right_id, left_id);
+            editor.insert_text("0");
+            editor.delete(true);
+            assert_eq!(
+                editor.caret(),
+                Caret {
+                    node: right_id,
+                    offset: 0,
+                },
+                "{source} right"
+            );
+        }
+    }
 }

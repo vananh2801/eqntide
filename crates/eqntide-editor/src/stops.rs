@@ -8,7 +8,9 @@
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::navigation::Caret;
-use crate::node::{is_effectively_empty, is_fence_mrow, Node, NodeId};
+use crate::node::{
+    is_effectively_empty, is_eval_bar_base, is_fence_mrow, is_fenced_eval_bar_base, Node, NodeId,
+};
 
 impl Node {
     /// Returns `true` if `children[child_idx]` is a procedurally drawn decorative `<mo>`
@@ -101,7 +103,7 @@ impl Node {
     /// advancing `group` whenever crossing a visible character, delimiter, or slot boundary.
     fn collect_stops(&self, depth: usize, group: &mut usize, stops_out: &mut Vec<StopEntry>) {
         if self.is_opaque() {
-            if last_in_group_is_token_or_placeholder(stops_out, *group) {
+            if group_has_token_or_placeholder(stops_out, *group) {
                 *group += 1;
             }
             *group += 1;
@@ -182,7 +184,7 @@ impl Node {
                     }
                 }
             } else if char_len == 0 {
-                if last_in_group_is_token_or_placeholder(stops_out, *group) {
+                if group_has_token_or_placeholder(stops_out, *group) {
                     *group += 1;
                 }
                 stops_out.push(StopEntry {
@@ -235,7 +237,7 @@ impl Node {
             return;
         }
         if self.tag == "mspace" {
-            if last_in_group_is_token_or_placeholder(stops_out, *group) {
+            if group_has_token_or_placeholder(stops_out, *group) {
                 *group += 1;
             }
             *group += 1;
@@ -341,7 +343,7 @@ impl Node {
                 .first()
                 .is_none_or(|child| !matches!(child.tag.as_str(), "mtext" | "mo"))
         {
-            if is_radical || last_in_group_is_token_or_placeholder(stops_out, *group) {
+            if is_radical || group_has_token_or_placeholder(stops_out, *group) {
                 *group += 1;
             }
             let placeholder_id = deepest_empty_id(self);
@@ -415,12 +417,13 @@ impl Node {
     }
 }
 
-/// Returns `true` if `stops_out` ends with a token-rest or empty-placeholder stop in `group_id`.
-fn last_in_group_is_token_or_placeholder(stops_out: &[StopEntry], group_id: usize) -> bool {
-    stops_out.last().is_some_and(|entry| {
-        entry.group == group_id
-            && matches!(entry.kind, StopKind::TokenRest | StopKind::EmptyPlaceholder)
-    })
+/// Returns `true` if `stops_out` already contains a token-rest or empty-placeholder stop in `group_id`.
+fn group_has_token_or_placeholder(stops_out: &[StopEntry], group_id: usize) -> bool {
+    stops_out
+        .iter()
+        .rev()
+        .take_while(|entry| entry.group == group_id)
+        .any(|entry| matches!(entry.kind, StopKind::TokenRest | StopKind::EmptyPlaceholder))
 }
 
 /// Descends through single-child empty wrappers to find the innermost placeholder [`NodeId`],
@@ -558,29 +561,4 @@ fn mo_arrow_kind(node: &Node) -> Option<ArrowMatch> {
         | '↦' | '⟼' | '↤' | '⟻' | '⇄' | '⇆' => Some(ArrowMatch::Other),
         _ => None,
     }
-}
-
-/// Matches `render::layout::delimiter::is_eval_bar_base` for standalone `|` bases.
-fn is_eval_bar_base(node: &Node) -> bool {
-    let text = node.text.trim();
-    if (node.tag == "mo" || node.tag == "mi") && (text == "|" || text == "\u{2223}") {
-        return true;
-    }
-    if node.tag == "mrow" && node.children.len() == 1 {
-        let child = &node.children[0];
-        let child_text = child.text.trim();
-        return (child.tag == "mo" || child.tag == "mi")
-            && (child_text == "|" || child_text == "\u{2223}");
-    }
-    false
-}
-
-/// Matches `<mrow><mo empty/>...<mo>|</mo></mrow>` evaluation-bar bases (e.g. `\left. x \right|_{0}^{1}`).
-fn is_fenced_eval_bar_base(node: &Node) -> bool {
-    if node.tag != "mrow" || node.children.len() < 2 {
-        return false;
-    }
-    let first = &node.children[0];
-    let last = &node.children[node.children.len() - 1];
-    first.tag == "mo" && first.text.trim().is_empty() && is_eval_bar_base(last)
 }
