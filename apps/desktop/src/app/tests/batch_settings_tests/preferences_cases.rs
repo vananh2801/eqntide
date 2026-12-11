@@ -9,6 +9,7 @@ fn with_settings_path_restores_all_persisted_preferences() {
         theme: ThemeMode::Dark,
         canvas_opacity: 0.65,
         startup_focus: StartupFocus::Latex,
+        caret_underline: true,
         font_pt: 18.5,
         latex_font_pt: 21.5,
         target: "mathtype".into(),
@@ -31,6 +32,7 @@ fn with_settings_path_restores_all_persisted_preferences() {
     assert!((restored.canvas_opacity - 0.65).abs() < 1e-6);
     assert_eq!(ctx.theme(), egui::Theme::Dark);
     assert_eq!(restored.startup_focus, StartupFocus::Latex);
+    assert!(restored.caret_underline);
     assert_eq!(restored.font_pt, 18.5);
     assert_eq!(restored.saved_font, 18.5);
     assert_eq!(restored.latex_font_pt, 21.5);
@@ -381,6 +383,7 @@ fn startup_focus_applies_on_launch_and_return_to_editor() {
     let path = dir.path().join("settings.json");
     Settings {
         startup_focus: StartupFocus::Latex,
+        caret_underline: true,
         ..Settings::default()
     }
     .save_to_path(&path)
@@ -516,4 +519,28 @@ fn latex_font_pt_ctrl_wheel_persists_and_restores_across_restart() {
         })
         .expect("reloaded latex galley");
     assert_eq!(rendered_font, egui::FontId::monospace(14.5));
+}
+
+#[test]
+fn settings_ui_active_region_underline_selector_persists_preference() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
+    assert!(!app.caret_underline);
+
+    app.tab = 2;
+    let tall = Vec2::new(MIN_WINDOW_SIZE[0], 900.0);
+    let out = run_ui_pass_sized(&ctx, &mut app, tall);
+    let on_btn = find_text_center(&out, |text| text == "On");
+    run_ui_pass_sized_events(&ctx, &mut app, tall, click_events(on_btn));
+
+    assert!(app.caret_underline);
+    let on_disk = Settings::load_from_path(&path);
+    assert!(on_disk.caret_underline);
+
+    let fresh_ctx = egui::Context::default();
+    let reloaded = crate::app::tests::helpers::app().with_settings_path(path, Some(&fresh_ctx));
+    assert!(reloaded.caret_underline);
 }

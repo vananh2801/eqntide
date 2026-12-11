@@ -2057,3 +2057,216 @@ fn caret_height_inside_sqrt_matches_radicand_selection_excluding_radical_bar() {
         );
     }
 }
+
+#[test]
+fn active_region_underline_paints_mathtype_bar_only_when_enabled_visible_and_unselected() {
+    let draw_and_collect = |app: &mut App, focused: bool, time: f64| {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 300.0))),
+                focused,
+                time: Some(time),
+                ..Default::default()
+            },
+            |ui| {
+                if focused {
+                    ui.memory_mut(|mem| {
+                        mem.request_focus(App::editor_focus_id(StartupFocus::Canvas))
+                    });
+                }
+                app.draw_canvas(ui);
+            },
+        );
+        out.textures_delta.clear();
+        let vertical: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if (points[0].x - points[1].x).abs() < 0.01
+                        && (stroke.width - 1.5).abs() < 0.1 =>
+                {
+                    Some((*points, stroke.color))
+                }
+                _ => None,
+            })
+            .collect();
+        let horizontal: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if (points[0].y - points[1].y).abs() < 0.01
+                        && (stroke.width - 1.5).abs() < 0.1 =>
+                {
+                    Some((*points, stroke.color))
+                }
+                _ => None,
+            })
+            .collect();
+        (vertical, horizontal)
+    };
+
+    // 1. Default (`caret_underline == false`) emits no horizontal bar on `x+\dfrac{1}{2x}`.
+    let expr_math = eqntide::latex::parse_latex_to_mathml(r"x+\dfrac{1}{2x}").unwrap();
+    let mut app = crate::app::tests::helpers::app();
+    assert!(!app.caret_underline);
+    assert!(app.load_math(&expr_math.to_xml(), None, None));
+    let x_id = app.editor.root().children[0].id;
+    app.editor.set_caret(
+        Caret {
+            node: x_id,
+            offset: 1,
+        },
+        false,
+    );
+    let (vertical_off, horizontal_off) = draw_and_collect(&mut app, true, 0.0);
+    assert_eq!(vertical_off.len(), 1);
+    assert!(horizontal_off.is_empty());
+
+    // 2. Enabling `caret_underline` paints the horizontal bar joined to `cursor.bottom()` across `x+\dfrac{1}{2x}`.
+    app.caret_underline = true;
+    app.caret_blink = None;
+    let (vertical_on, horizontal_on) = draw_and_collect(&mut app, true, 0.0);
+    assert_eq!(vertical_on.len(), 1);
+    assert_eq!(horizontal_on.len(), 1);
+    let caret_bottom_y = vertical_on[0].0[0].y.max(vertical_on[0].0[1].y);
+    let bar_points = horizontal_on[0].0;
+    assert!((bar_points[0].y - caret_bottom_y).abs() < 0.01);
+    assert_eq!(horizontal_on[0].1, vertical_on[0].1);
+    let caret_x = vertical_on[0].0[0].x;
+    assert!(bar_points[0].x.min(bar_points[1].x) <= caret_x + 0.01);
+    assert!(bar_points[0].x.max(bar_points[1].x) >= caret_x - 0.01);
+    let root_region = app.hit_region(app.editor.root().id).unwrap();
+    let scale = app.zoom * 96.0 / 72.0;
+    let bar_width = (bar_points[1].x - bar_points[0].x).abs();
+    assert!((bar_width - root_region.width * scale).abs() < 2.0);
+
+    // 3. Unfocused window suspends both caret and underline (preserving idle CPU suspension).
+    let (vertical_unfocused, horizontal_unfocused) = draw_and_collect(&mut app, false, 0.1);
+    assert!(vertical_unfocused.is_empty());
+    assert!(horizontal_unfocused.is_empty());
+    assert!(app.caret_blink.is_none());
+
+    // 4. Active selection omits the horizontal bar.
+    app.editor.set_caret(
+        Caret {
+            node: app.editor.root().id,
+            offset: 0,
+        },
+        false,
+    );
+    app.editor.set_caret(
+        Caret {
+            node: app.editor.root().id,
+            offset: 1,
+        },
+        true,
+    );
+    let (vertical_sel, horizontal_sel) = draw_and_collect(&mut app, true, 0.2);
+    assert_eq!(vertical_sel.len(), 1);
+    assert!(horizontal_sel.is_empty());
+
+    // 5. Inside `\dfrac{1}{2}` denominator `2`, underline spans only `2`'s width.
+    let dfrac_math = eqntide::latex::parse_latex_to_mathml(r"\dfrac{1}{2}").unwrap();
+    assert!(app.load_math(&dfrac_math.to_xml(), None, None));
+    let den_id = app.editor.root().children[0].children[1].id;
+    app.editor.set_caret(
+        Caret {
+            node: den_id,
+            offset: 1,
+        },
+        false,
+    );
+    app.caret_blink = None;
+    let (_, den_horizontal) = draw_and_collect(&mut app, true, 0.0);
+    assert_eq!(den_horizontal.len(), 1);
+    let den_region = app.hit_region(den_id).unwrap();
+    let den_bar_w = (den_horizontal[0].0[1].x - den_horizontal[0].0[0].x).abs();
+    assert!((den_bar_w - den_region.width * scale).abs() < 2.0);
+
+    // 6. Inside `<mtext>` on a row with `\dfrac{1}{2}`, underline uses `text_caret` color and full row width.
+    assert!(app.load_math(
+        r#"<math><mtext>abc</mtext><mo>+</mo><mfrac displaystyle="true"><mn>1</mn><mn>2</mn></mfrac></math>"#,
+        None,
+        None,
+    ));
+    let text_id = app.editor.root().children[0].id;
+    app.editor.set_caret(
+        Caret {
+            node: text_id,
+            offset: 2,
+        },
+        false,
+    );
+    app.caret_blink = None;
+    let (text_vert, text_horiz) = draw_and_collect(&mut app, true, 0.0);
+    assert_eq!(text_vert.len(), 1);
+    assert_eq!(text_horiz.len(), 1);
+    assert_eq!(text_horiz[0].1, text_vert[0].1);
+    assert_eq!(text_horiz[0].1, app.active_canvas_palette(true).text_caret);
+    let text_root_region = app.hit_region(app.editor.root().id).unwrap();
+    let text_bar_w = (text_horiz[0].0[1].x - text_horiz[0].0[0].x).abs();
+    assert!((text_bar_w - text_root_region.width * scale).abs() < 2.0);
+
+    // 7. Inside `\sqrt{1x}`, underline spans only `1x` (strictly narrower than `<msqrt>` including `√`).
+    let sqrt_math = eqntide::latex::parse_latex_to_mathml(r"\sqrt{1x}").unwrap();
+    assert!(app.load_math(&sqrt_math.to_xml(), None, None));
+    let sqrt_first_id = app.editor.root().children[0].children[0].id;
+    app.editor.set_caret(
+        Caret {
+            node: sqrt_first_id,
+            offset: 1,
+        },
+        false,
+    );
+    app.caret_blink = None;
+    let (_, sqrt_horiz) = draw_and_collect(&mut app, true, 0.0);
+    assert_eq!(sqrt_horiz.len(), 1);
+    let sqrt_region = app.hit_region(app.editor.root().children[0].id).unwrap();
+    let sqrt_bar_w = (sqrt_horiz[0].0[1].x - sqrt_horiz[0].0[0].x).abs();
+    assert!(sqrt_bar_w < sqrt_region.width * scale - 4.0);
+
+    // 8. Empty placeholder omits horizontal bar.
+    assert!(app.load_math("<math/>", None, None));
+    app.caret_blink = None;
+    let (empty_vert, empty_horiz) = draw_and_collect(&mut app, true, 0.0);
+    assert_eq!(empty_vert.len(), 1);
+    assert!(empty_horiz.is_empty());
+
+    // 9. Typing inside a big-operator template body (`\dfrac{12x}{2}x+2x+\bigcup\limits_{i}f(x)+2`)
+    // inherits the enclosing baseline row height and full row underline width.
+    let mut bigop_app = crate::app::tests::helpers::app();
+    bigop_app.caret_underline = true;
+    bigop_app.insert_template(r"\dfrac{#?}{#?}");
+    bigop_app.handle_canvas_text("12x");
+    bigop_app.editor.move_caret(Move::NextPlaceholder, false);
+    bigop_app.handle_canvas_text("2");
+    bigop_app.editor.move_caret(Move::End, false);
+    bigop_app.handle_canvas_text("x+2x+");
+    bigop_app.insert_template(r"\bigcup\limits_{#?} #?");
+    bigop_app.handle_canvas_text("i");
+    bigop_app.editor.move_caret(Move::NextPlaceholder, false);
+    bigop_app.handle_canvas_text("f(x)+2");
+    bigop_app.mark_canvas_changed();
+    let bigop_ctx = egui::Context::default();
+    bigop_app.sync_render(&bigop_ctx);
+    let bigop_scale = bigop_app.zoom * 96.0 / 72.0;
+    let bigop_root_region = bigop_app.hit_region(bigop_app.editor.root().id).unwrap();
+    let (bigop_vert, bigop_horiz) = draw_and_collect(&mut bigop_app, true, 0.0);
+    assert_eq!(bigop_vert.len(), 1);
+    assert_eq!(bigop_horiz.len(), 1);
+    let bigop_caret_h = (bigop_vert[0].0[1].y - bigop_vert[0].0[0].y).abs();
+    let bigop_bar_w = (bigop_horiz[0].0[1].x - bigop_horiz[0].0[0].x).abs();
+    assert!(
+        (bigop_caret_h - bigop_root_region.height * bigop_scale).abs() < 2.0,
+        "bigop trailing caret height ({bigop_caret_h}) must match full root height ({})",
+        bigop_root_region.height * bigop_scale
+    );
+    assert!(
+        (bigop_bar_w - bigop_root_region.width * bigop_scale).abs() < 2.0,
+        "bigop trailing underline width ({bigop_bar_w}) must span full root width ({})",
+        bigop_root_region.width * bigop_scale
+    );
+}

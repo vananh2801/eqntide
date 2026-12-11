@@ -364,6 +364,8 @@ pub struct App {
     pub(super) software_bg: Option<Arc<crate::software_painter::SoftwareBackgroundImage>>,
     /// Configured initial focus target when opening the Editor tab.
     pub(super) startup_focus: StartupFocus,
+    /// Whether to paint a MathType-style horizontal underline along the active insertion region.
+    pub(super) caret_underline: bool,
     /// Most recently focused editor surface (`Canvas` or `Latex`) for focus restore.
     pub(super) active_editor_focus: StartupFocus,
     /// One-shot focus restoration request consumed on the next editor frame.
@@ -547,6 +549,7 @@ impl App {
             software_bg_seq: 0,
             software_bg: None,
             startup_focus: StartupFocus::Canvas,
+            caret_underline: false,
             active_editor_focus: StartupFocus::Canvas,
             pending_focus_restore: Some(StartupFocus::Canvas),
             caret_blink: None,

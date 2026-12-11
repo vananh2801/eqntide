@@ -238,20 +238,31 @@ impl App {
                             let ppp = ui.ctx().pixels_per_point();
                             let snap = |coord: f32| (coord * ppp).round() / ppp;
                             let x = snap(cursor.left());
-                            ui.painter().line_segment(
-                                [
-                                    Pos2::new(x, snap(cursor.top())),
-                                    Pos2::new(x, snap(cursor.bottom())),
-                                ],
-                                Stroke::new(
-                                    1.5,
-                                    if self.is_caret_in_text() {
-                                        pal.text_caret
-                                    } else {
-                                        pal.caret
-                                    },
-                                ),
+                            let top = snap(cursor.top());
+                            let bottom = snap(cursor.bottom());
+                            let caret_stroke = Stroke::new(
+                                1.5,
+                                if self.is_caret_in_text() {
+                                    pal.text_caret
+                                } else {
+                                    pal.caret
+                                },
                             );
+                            ui.painter().line_segment(
+                                [Pos2::new(x, top), Pos2::new(x, bottom)],
+                                caret_stroke,
+                            );
+                            if let Some((left, right)) =
+                                self.caret_underline_span(origin, scale, cursor.left())
+                            {
+                                ui.painter().line_segment(
+                                    [
+                                        Pos2::new(snap(left), bottom),
+                                        Pos2::new(snap(right), bottom),
+                                    ],
+                                    caret_stroke,
+                                );
+                            }
                         }
                         ui.output_mut(|out| {
                             out.ime = Some(egui::output::IMEOutput {

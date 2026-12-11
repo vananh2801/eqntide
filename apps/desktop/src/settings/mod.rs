@@ -159,6 +159,8 @@ pub(crate) struct Settings {
     /// Cached RGB accent seed extracted from the managed background image.
     pub(crate) background_accent: Option<[u8; 3]>,
     pub(crate) startup_focus: StartupFocus,
+    /// Whether to paint a MathType-style horizontal underline along the active insertion region.
+    pub(crate) caret_underline: bool,
     pub(crate) font_pt: f32,
     /// Independent Batch DOCX size; None selects contextual Auto sizing.
     pub(crate) batch_font_pt: Option<f32>,
@@ -190,6 +192,7 @@ impl Default for Settings {
             background_accent_enabled: true,
             background_accent: None,
             startup_focus: StartupFocus::Canvas,
+            caret_underline: false,
             font_pt: DEFAULT_FONT_PT,
             batch_font_pt: None,
             latex_font_pt: DEFAULT_LATEX_FONT_PT,
@@ -219,6 +222,7 @@ impl<'de> Deserialize<'de> for Settings {
             background_accent_enabled: bool,
             background_accent: Option<[u8; 3]>,
             startup_focus: StartupFocus,
+            caret_underline: bool,
             font_pt: f32,
             batch_font_pt: Option<f32>,
             latex_font_pt: f32,
@@ -245,6 +249,7 @@ impl<'de> Deserialize<'de> for Settings {
                     background_accent_enabled: defaults.background_accent_enabled,
                     background_accent: defaults.background_accent,
                     startup_focus: defaults.startup_focus,
+                    caret_underline: defaults.caret_underline,
                     font_pt: defaults.font_pt,
                     batch_font_pt: defaults.batch_font_pt,
                     latex_font_pt: defaults.latex_font_pt,
@@ -289,6 +294,7 @@ impl<'de> Deserialize<'de> for Settings {
             background_accent_enabled: raw.background_accent_enabled,
             background_accent: raw.background_accent,
             startup_focus: raw.startup_focus,
+            caret_underline: raw.caret_underline,
             font_pt: raw.font_pt,
             batch_font_pt: raw.batch_font_pt,
             latex_font_pt: raw.latex_font_pt,

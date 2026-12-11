@@ -223,36 +223,80 @@ impl App {
         ))
     }
 
+    /// Computes the screen-space `[left_x, right_x]` underline span joined to `caret_x` when enabled.
+    pub(in crate::app) fn caret_underline_span(
+        &self,
+        origin: Pos2,
+        scale: f32,
+        caret_x: f32,
+    ) -> Option<(f32, f32)> {
+        if !self.caret_underline || self.editor.selection_span().is_some() {
+            return None;
+        }
+        let (left_pt, right_pt) = self.caret_active_horizontal_band()?;
+        let left = (origin.x + left_pt * scale).min(caret_x);
+        let right = (origin.x + right_pt * scale).max(caret_x);
+        Some((left, right))
+    }
+
     /// Resolves the node ID defining the active insertion region's vertical bounds for `caret_node_id`.
     fn active_caret_region_id(&self, caret_node_id: u64) -> Option<u64> {
         let mut path = self.editor.path(caret_node_id)?;
         let node = self.editor.node(caret_node_id)?;
-        if node.is_token() {
+        let mut active_id = if node.is_token() {
+            let mut resolved = caret_node_id;
             while path.pop().is_some() {
                 let ancestor_id = self.editor.id_at_path(&path)?;
                 let ancestor = self.editor.node(ancestor_id)?;
                 if matches!(ancestor.tag.as_str(), "mstyle" | "mpadded" | "mphantom") {
                     continue;
                 }
-                return Some(if ancestor.is_row() {
-                    ancestor_id
-                } else {
-                    caret_node_id
-                });
-            }
-            return Some(caret_node_id);
-        }
-        let mut current_id = caret_node_id;
-        while let Some(current) = self.editor.node(current_id) {
-            if !matches!(current.tag.as_str(), "mstyle" | "mpadded" | "mphantom") {
+                if ancestor.is_row() {
+                    resolved = ancestor_id;
+                }
                 break;
             }
-            if path.pop().is_none() {
+            resolved
+        } else {
+            let mut current_id = caret_node_id;
+            while let Some(current) = self.editor.node(current_id) {
+                if !matches!(current.tag.as_str(), "mstyle" | "mpadded" | "mphantom") {
+                    break;
+                }
+                if path.pop().is_none() {
+                    break;
+                }
+                current_id = self.editor.id_at_path(&path)?;
+            }
+            current_id
+        };
+
+        // Climb through transparent non-fence `<mrow>` wrappers inside an enclosing baseline row
+        // (such as trailing body slots created by `\sum`/`\bigcup`/`\int` templates).
+        while let Some(current) = self.editor.node(active_id) {
+            if !is_transparent_row_wrapper(current) {
                 break;
             }
-            current_id = self.editor.id_at_path(&path)?;
+            let mut next_path = path.clone();
+            let mut climbed = None;
+            while next_path.pop().is_some() {
+                let ancestor_id = self.editor.id_at_path(&next_path)?;
+                let ancestor = self.editor.node(ancestor_id)?;
+                if matches!(ancestor.tag.as_str(), "mstyle" | "mpadded" | "mphantom") {
+                    continue;
+                }
+                if is_transparent_baseline_parent(ancestor) {
+                    climbed = Some((ancestor_id, next_path));
+                }
+                break;
+            }
+            let Some((parent_id, parent_path)) = climbed else {
+                break;
+            };
+            active_id = parent_id;
+            path = parent_path;
         }
-        Some(current_id)
+        Some(active_id)
     }
 
     /// Computes the vertical `(top_pt, bottom_pt)` band for a non-placeholder caret at `caret_node_id`.
@@ -278,4 +322,43 @@ impl App {
         let region = self.hit_region(target_id)?;
         Some(self.region_vertical_band(target_id, &region))
     }
+
+    /// Resolves the horizontal `(left_pt, right_pt)` bounds of the active insertion region.
+    fn caret_active_horizontal_band(&self) -> Option<(f32, f32)> {
+        let caret = self.editor.caret();
+        if self.placeholder_region(caret.node).is_some() {
+            return None;
+        }
+        let target_id = self.active_caret_region_id(caret.node)?;
+        let target_node = self.editor.node(target_id)?;
+        if target_node.tag == "msqrt" && !target_node.children.is_empty() {
+            let mut span: Option<(f32, f32)> = None;
+            for child in &target_node.children {
+                let Some(region) = self.hit_region(child.id) else {
+                    continue;
+                };
+                let child_right = region.x + region.width;
+                span = Some(match span {
+                    Some((min_x, max_x)) => (min_x.min(region.x), max_x.max(child_right)),
+                    None => (region.x, child_right),
+                });
+            }
+            if let Some(children_span) = span {
+                return Some(children_span);
+            }
+        }
+        let region = self.hit_region(target_id)?;
+        Some((region.x, region.x + region.width))
+    }
+}
+
+fn is_transparent_row_wrapper(node: &eqntide_editor::Node) -> bool {
+    node.tag == "mrow"
+        && !node.children.first().is_some_and(|child| {
+            child.is_fence_delimiter() && node_attr(child, "form") != Some("postfix")
+        })
+}
+
+fn is_transparent_baseline_parent(node: &eqntide_editor::Node) -> bool {
+    matches!(node.tag.as_str(), "math" | "mtd") || is_transparent_row_wrapper(node)
 }

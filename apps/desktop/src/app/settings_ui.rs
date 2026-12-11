@@ -36,6 +36,7 @@ impl App {
         self.background_load_pending = self.background_image.is_some();
         self.background_error = None;
         self.startup_focus = settings.startup_focus;
+        self.caret_underline = settings.caret_underline;
         self.active_editor_focus = settings.startup_focus;
         self.pending_focus_restore = Some(settings.startup_focus);
         self.shortcuts = crate::shortcuts::ShortcutMap::from_overrides(&settings.palette_shortcuts);
@@ -104,32 +105,30 @@ impl App {
                 self.draw_app_background_card(ui, tokens);
                 let tokens = self.theme_tokens(ui);
                 ui.add_space(theme::SPACE_MD);
-                ui::widgets::full_width_card(ui, tokens, |ui| {
-                    ui.label(egui::RichText::new("Startup focus").strong());
-                    ui.add_space(theme::SPACE_XS);
-                    ui.horizontal(|ui| {
-                        let mut focus_changed = false;
-                        for (choice, label) in [
-                            (StartupFocus::Canvas, "Equation canvas"),
-                            (StartupFocus::Latex, "LaTeX source"),
-                        ] {
-                            let selected = self.startup_focus == choice;
-                            if ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
-                                ui::widgets::standard_button(ui, label)
-                            })
-                            .clicked()
-                                && !selected
-                            {
-                                self.startup_focus = choice;
-                                focus_changed = true;
-                            }
-                        }
-                        if focus_changed {
-                            self.persisted.startup_focus = self.startup_focus;
-                            self.settings_dirty = true;
-                        }
-                    });
-                });
+                if draw_binary_choice_card(
+                    ui,
+                    tokens,
+                    "Startup focus",
+                    &mut self.startup_focus,
+                    [
+                        (StartupFocus::Canvas, "Equation canvas"),
+                        (StartupFocus::Latex, "LaTeX source"),
+                    ],
+                ) {
+                    self.persisted.startup_focus = self.startup_focus;
+                    self.settings_dirty = true;
+                }
+                ui.add_space(theme::SPACE_MD);
+                if draw_binary_choice_card(
+                    ui,
+                    tokens,
+                    "Active region underline",
+                    &mut self.caret_underline,
+                    [(false, "Off"), (true, "On")],
+                ) {
+                    self.persisted.caret_underline = self.caret_underline;
+                    self.settings_dirty = true;
+                }
                 ui.add_space(theme::SPACE_MD);
                 self.draw_keyboard_shortcuts_card(ui, tokens);
             },
@@ -314,6 +313,35 @@ impl App {
             }
         }
     }
+}
+
+fn draw_binary_choice_card<T: Copy + Eq>(
+    ui: &mut egui::Ui,
+    tokens: ThemeTokens,
+    title: &str,
+    current: &mut T,
+    choices: [(T, &str); 2],
+) -> bool {
+    let mut changed = false;
+    ui::widgets::full_width_card(ui, tokens, |ui| {
+        ui.label(egui::RichText::new(title).strong());
+        ui.add_space(theme::SPACE_XS);
+        ui.horizontal(|ui| {
+            for (choice, label) in choices {
+                let selected = *current == choice;
+                if ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
+                    ui::widgets::standard_button(ui, label)
+                })
+                .clicked()
+                    && !selected
+                {
+                    *current = choice;
+                    changed = true;
+                }
+            }
+        });
+    });
+    changed
 }
 
 fn draw_opacity_slider_row(

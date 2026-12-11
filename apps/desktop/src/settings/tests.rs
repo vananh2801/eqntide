@@ -48,6 +48,7 @@ fn sanitize_clamps_values_and_falls_back_safely() {
         background_accent_enabled: false,
         background_accent: Some([40, 140, 220]),
         startup_focus: StartupFocus::Latex,
+        caret_underline: true,
         font_pt: 81.3,
         batch_font_pt: Some(999.0),
         latex_font_pt: 60.0,
@@ -235,6 +236,7 @@ fn atomic_round_trip_saves_and_reloads_all_fields() {
         background_accent_enabled: false,
         background_accent: Some([44, 152, 224]),
         startup_focus: StartupFocus::Latex,
+        caret_underline: true,
         font_pt: 16.5,
         batch_font_pt: Some(14.0),
         latex_font_pt: 19.5,
@@ -329,6 +331,7 @@ fn unknown_canvas_presets_in_json_fall_back_without_discarding_other_fields() {
     assert!((loaded.background_opacity - 0.42).abs() < 1e-6);
     assert_eq!(loaded.canvas_opacity, 1.0);
     assert_eq!(loaded.startup_focus, StartupFocus::Canvas);
+    assert!(!loaded.caret_underline);
     assert!(loaded.palette_shortcuts.is_empty());
 }
 
@@ -348,6 +351,7 @@ fn unknown_startup_focus_in_json_falls_back_to_canvas() {
     let loaded = Settings::load_from_path(&path);
     assert_eq!(loaded.zoom, 3.0);
     assert_eq!(loaded.startup_focus, StartupFocus::Canvas);
+    assert!(!loaded.caret_underline);
 }
 
 #[test]
