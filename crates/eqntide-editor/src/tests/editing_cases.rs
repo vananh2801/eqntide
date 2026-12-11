@@ -1715,4 +1715,50 @@ mod regression_tests {
             })
         );
     }
+
+    #[test]
+    fn typing_after_arrow_right_in_big_operator_or_token_edge_keeps_individual_variables() {
+        let tpl = eqntide::catalog::template(r"\sum\limits_{#?}^{#?} #?").unwrap();
+        let mut editor = Editor::default();
+        editor.insert_template(&tpl);
+        editor.insert_text("a");
+        editor.move_caret(Move::Right, false);
+        editor.insert_text("a");
+        editor.move_caret(Move::Right, false);
+        editor.insert_text("a");
+        // Pressing Right at the end of the body canonicalizes onto `<mi>a</mi>`'s trailing edge.
+        editor.move_caret(Move::Right, false);
+        for letter in ["h", "a", "s", "d"] {
+            editor.insert_text(letter);
+        }
+        assert_eq!(editor.math().to_latex(), r"\sum_{a}^{a}ahasd");
+
+        // Navigating across `<mi>` and `<mo>` boundaries in a normal row must not merge tokens either.
+        let mut row_editor = Editor::default();
+        for ch in ["1", "+", "a"] {
+            row_editor.insert_text(ch);
+        }
+        row_editor.move_caret(Move::Right, false);
+        row_editor.insert_text("bc");
+        row_editor.move_caret(Move::Left, false);
+        row_editor.move_caret(Move::Left, false);
+        row_editor.move_caret(Move::Left, false);
+        row_editor.insert_text("(");
+        assert_eq!(row_editor.math().to_latex(), "1+(abc");
+        let math = row_editor.math();
+        assert_eq!(
+            math.children
+                .iter()
+                .map(|child| (child.tag.as_str(), child.text.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("mn", "1"),
+                ("mo", "+"),
+                ("mo", "("),
+                ("mi", "a"),
+                ("mi", "b"),
+                ("mi", "c"),
+            ]
+        );
+    }
 }

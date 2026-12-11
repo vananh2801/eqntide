@@ -309,13 +309,9 @@ impl Editor {
             if let Some(node) = editor.state.root.find_mut(caret.node) {
                 if node.is_token()
                     && !node.is_fence_delimiter()
-                    && (node.tag == "mtext"
-                        || text.chars().all(|ch| match node.tag.as_str() {
-                            "mi" => ch.is_alphabetic(),
-                            "mn" => ch.is_numeric() || ch == '.',
-                            "mo" => !ch.is_alphanumeric() && !ch.is_whitespace(),
-                            _ => true,
-                        }))
+                    && (matches!(node.tag.as_str(), "mtext" | "ms")
+                        || (node.tag == "mn"
+                            && text.chars().all(|ch| ch.is_numeric() || ch == '.')))
                 {
                     let byte_idx = char_byte_offset(&node.text, caret.offset);
                     node.text.insert_str(byte_idx, text);

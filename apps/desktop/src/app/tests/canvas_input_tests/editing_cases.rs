@@ -704,3 +704,21 @@ fn canvas_preview_and_geometry_ignore_output_font_size() {
         }
     }
 }
+
+#[test]
+fn canvas_arrow_right_in_big_operator_keeps_math_variables_out_of_mathrm() {
+    let mut app = crate::app::tests::helpers::app();
+    app.insert_template(r"\sum\limits_{#?}^{#?} #?");
+    type_canvas(&mut app, "a");
+    canvas_key(&mut app, egui::Key::ArrowRight);
+    type_canvas(&mut app, "a");
+    canvas_key(&mut app, egui::Key::ArrowRight);
+    type_canvas(&mut app, "a");
+    canvas_key(&mut app, egui::Key::ArrowRight);
+    type_canvas(&mut app, "hasdasd+a");
+    canvas_key(&mut app, egui::Key::ArrowRight);
+    type_canvas(&mut app, "asdasd");
+
+    assert!(!app.latex.contains(r"\mathrm"), "{}", app.latex);
+    assert_eq!(app.latex, r"\sum_{a}^{a}ahasdasd+aasdasd");
+}
