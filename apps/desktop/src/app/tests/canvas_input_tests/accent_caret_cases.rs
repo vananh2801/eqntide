@@ -14,7 +14,8 @@ fn accent_base_caret_uses_shared_content_bounds_and_resizes_with_content() {
         assert!(app.load_math(&xml, None, None));
         app.sync_render(&ctx);
         let base = &app.editor.root().children[0].children[0];
-        let base_region = app.hit_region(base.id).unwrap();
+        let base_id = base.id;
+        let base_region = app.hit_region(base_id).unwrap();
         let leading = base.children.first().unwrap().id;
         let trailing = base.children.last().unwrap().id;
         let scale = app.zoom * 96.0 / 72.0;
@@ -22,11 +23,9 @@ fn accent_base_caret_uses_shared_content_bounds_and_resizes_with_content() {
         for node in [leading, trailing] {
             app.editor.set_caret(Caret { node, offset: 1 }, false);
             let caret = app.caret_rect(Pos2::ZERO, scale).unwrap();
-            assert!((caret.height() - base_region.height * scale * 0.88).abs() < 0.001);
-            assert!(
-                (caret.center().y - (base_region.y + base_region.height * 0.5) * scale).abs()
-                    < 0.001
-            );
+            let (expected_top, expected_bottom) = app.region_vertical_band(base_id, &base_region);
+            assert!((caret.top() - expected_top * scale).abs() < 0.01);
+            assert!((caret.bottom() - expected_bottom * scale).abs() < 0.01);
             rectangles.push(caret);
         }
         assert_eq!(rectangles[0].top(), rectangles[1].top());
@@ -77,8 +76,8 @@ fn fraction_slots_inside_a_hat_keep_their_local_caret_geometry() {
         app.editor.set_caret(Caret { node, offset: 1 }, false);
         let region = app.hit_region(node).unwrap();
         let caret = app.caret_rect(Pos2::ZERO, scale).unwrap();
-        let (ascent, descent) = reference_placeholder_band(app.caret_font_pt(node));
-        assert!((caret.top() - (region.baseline - ascent) * scale).abs() < 0.01);
-        assert!((caret.bottom() - (region.baseline + descent) * scale).abs() < 0.01);
+        let (expected_top, expected_bottom) = app.region_vertical_band(node, &region);
+        assert!((caret.top() - expected_top * scale).abs() < 0.01);
+        assert!((caret.bottom() - expected_bottom * scale).abs() < 0.01);
     }
 }

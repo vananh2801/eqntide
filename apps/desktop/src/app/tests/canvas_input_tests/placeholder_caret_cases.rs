@@ -123,7 +123,7 @@ fn literal_square_is_content_and_missing_root_hit_region_still_uses_its_slot() {
 }
 
 #[test]
-fn standalone_carets_match_rendered_placeholder_endpoints_beside_tall_structures() {
+fn exterior_carets_match_enclosing_row_selection_bounds_beside_tall_structures() {
     for source in [
         "ABC",
         r"\frac{1}{2}",
@@ -146,19 +146,20 @@ fn standalone_carets_match_rendered_placeholder_endpoints_beside_tall_structures
             assert!(app.load_math(&math.to_xml(), None, None));
             app.zoom = zoom;
             app.sync_render(&ctx);
-            let baseline = app.hit_region(app.editor.root().id).unwrap().baseline;
+            let root_id = app.editor.root().id;
+            let root_region = app.hit_region(root_id).unwrap();
+            let (expected_top, expected_bottom) = app.region_vertical_band(root_id, &root_region);
             let scale = zoom * 96.0 / 72.0;
-            let (ascent, descent) = reference_placeholder_band(CANVAS_FONT_PT);
             for direction in [Move::Home, Move::End] {
                 app.editor.move_caret(direction, false);
                 let caret = app.caret_rect(Pos2::ZERO, scale).unwrap();
                 assert!(
-                    (caret.top() / scale - baseline + ascent).abs() < 0.01,
-                    "{source}: {caret:?}"
+                    (caret.top() / scale - expected_top).abs() < 0.01,
+                    "{source}: {caret:?} vs expected_top={expected_top}"
                 );
                 assert!(
-                    (caret.bottom() / scale - baseline - descent).abs() < 0.01,
-                    "{source}: {caret:?}"
+                    (caret.bottom() / scale - expected_bottom).abs() < 0.01,
+                    "{source}: {caret:?} vs expected_bottom={expected_bottom}"
                 );
             }
         }
@@ -166,7 +167,7 @@ fn standalone_carets_match_rendered_placeholder_endpoints_beside_tall_structures
 }
 
 #[test]
-fn nested_caret_metrics_match_a_placeholder_in_the_same_math_style() {
+fn nested_caret_vertical_bounds_match_active_slot_selection_band() {
     for xml in [
         "<math><mi>q</mi></math>",
         "<math><mi mathvariant=\"bold\">q</mi></math>",
@@ -189,28 +190,28 @@ fn nested_caret_metrics_match_a_placeholder_in_the_same_math_style() {
             .into_iter()
             .find(|stop| app.editor.node(stop.node).unwrap().text == "q")
             .unwrap();
-        app.editor.set_caret(stop, false);
-        let path = app.editor.path(stop.node).unwrap();
-        let reference = MathNode::parse(&xml.replace('q', "□")).unwrap();
-        let preview = eqntide::render::render_interactive(&reference, CANVAS_FONT_PT).unwrap();
-        let slot = preview
-            .regions
-            .iter()
-            .find(|region| region.path == path)
-            .unwrap();
-        let baseline = app.hit_region(stop.node).unwrap().baseline;
         let scale = app.zoom * 96.0 / 72.0;
+        app.editor.set_caret(
+            Caret {
+                node: stop.node,
+                offset: 0,
+            },
+            false,
+        );
+        app.editor.set_caret(
+            Caret {
+                node: stop.node,
+                offset: 1,
+            },
+            true,
+        );
+        let selection = app.selection_rect(Pos2::ZERO, scale).unwrap();
+        app.editor.set_caret(stop, false);
         let caret = app.caret_rect(Pos2::ZERO, scale).unwrap();
         assert!(
-            (caret.top() / scale - baseline - (slot.y - slot.baseline)).abs() < 0.01,
-            "{xml}: caret={caret:?}, slot={slot:?}, baseline={baseline}, font={}",
-            app.caret_font_pt(stop.node)
-        );
-        assert!(
-            (caret.bottom() / scale - baseline - (slot.y + slot.height - slot.baseline)).abs()
-                < 0.01,
-            "{xml}: caret={caret:?}, slot={slot:?}, baseline={baseline}, font={}",
-            app.caret_font_pt(stop.node)
+            (caret.top() - selection.top()).abs() < 0.01
+                && (caret.bottom() - selection.bottom()).abs() < 0.01,
+            "{xml}: caret={caret:?}, selection={selection:?}"
         );
     }
 }

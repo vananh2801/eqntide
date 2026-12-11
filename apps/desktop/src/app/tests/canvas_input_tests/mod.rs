@@ -120,14 +120,3 @@ fn key_press_event(key: egui::Key) -> egui::Event {
         modifiers: egui::Modifiers::NONE,
     }
 }
-
-fn reference_placeholder_band(font_pt: f32) -> (f32, f32) {
-    let math = MathNode::parse("<math><mi>□</mi></math>").unwrap();
-    let preview = eqntide::render::render_interactive(&math, font_pt).unwrap();
-    let slot = preview
-        .regions
-        .iter()
-        .find(|region| region.path == [0])
-        .unwrap();
-    (slot.baseline - slot.y, slot.y + slot.height - slot.baseline)
-}

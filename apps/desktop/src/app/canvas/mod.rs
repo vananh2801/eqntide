@@ -17,17 +17,10 @@ mod hit_test;
 mod mode_popup;
 mod navigation;
 mod painting;
-mod placeholder_metrics;
 mod selection;
 mod structural;
 
 pub(in crate::app) use mode_popup::ModePopupState;
-
-struct ActiveEmbellishment<'a> {
-    base: &'a eqntide_editor::Node,
-    over: Option<&'a eqntide_editor::Node>,
-    under: Option<&'a eqntide_editor::Node>,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CaretMathStyle {
@@ -70,12 +63,6 @@ fn anchored_canvas_scroll_offset(
     let raw_offset = pad + (old_offset + cursor_in_viewport - pad) * ratio - cursor_in_viewport;
     let max_offset = (content_size - viewport_size).max(Vec2::ZERO);
     raw_offset.clamp(Vec2::ZERO, max_offset)
-}
-
-fn is_decorative_embellishment(node: &eqntide_editor::Node) -> bool {
-    matches!(node.tag.as_str(), "mover" | "munder" | "munderover")
-        && !node.is_decorative_under_over_child(0)
-        && (1..node.children.len()).any(|idx| node.is_decorative_under_over_child(idx))
 }
 
 fn node_attr<'a>(node: &'a eqntide_editor::Node, name: &str) -> Option<&'a str> {

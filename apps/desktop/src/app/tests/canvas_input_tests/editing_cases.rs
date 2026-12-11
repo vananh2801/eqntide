@@ -495,17 +495,25 @@ fn canvas_selection_renders_contiguous_lightly_rounded_highlight() {
         theme::CANVAS_OVERLAY_CORNER_RADIUS
     );
 
-    // 2) Selecting `-` alone uses baseline line-height bounds instead of hanging downward.
+    // 2) Selecting `-` alone spans x-height above baseline instead of hanging downward.
     let minus_id = app.editor.root().children[5].id;
     let minus_region = app.hit_region(minus_id).unwrap();
     let scale = app.zoom * 96.0 / 72.0;
     app.editor.select_node(minus_id);
     let minus_rect = app.selection_rect(Pos2::ZERO, scale).unwrap();
-    let expected_top = (minus_region.baseline - 0.72 * CANVAS_FONT_PT) * scale;
-    let expected_bottom = (minus_region.baseline + 0.22 * CANVAS_FONT_PT) * scale;
+    let expected_top = (minus_region.baseline - 0.45 * CANVAS_FONT_PT) * scale;
+    let expected_bottom = minus_region.baseline * scale;
     assert!((minus_rect.top() - expected_top).abs() < 0.1);
     assert!((minus_rect.bottom() - expected_bottom).abs() < 0.1);
     assert!(minus_rect.top() < minus_region.y * scale);
+
+    // Selecting `2` in `\frac{1}{2}` fits snugly to `2`'s ink bounds without descender overhang.
+    let two_id = app.editor.root().children[0].children[1].id;
+    let two_region = app.hit_region(two_id).unwrap();
+    app.editor.select_node(two_id);
+    let two_rect = app.selection_rect(Pos2::ZERO, scale).unwrap();
+    assert!((two_rect.top() - two_region.y * scale).abs() < 0.1);
+    assert!((two_rect.bottom() - (two_region.y + two_region.height) * scale).abs() < 0.1);
 
     // 3) Selecting a substring inside a token highlights only the [start..end] caret span.
     app.load_math("<math><mi>abc</mi></math>", None, None);

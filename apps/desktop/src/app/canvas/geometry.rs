@@ -3,7 +3,7 @@
 use super::*;
 
 const PLACEHOLDER_CARET_VERTICAL_INSET_RATIO: f32 = 0.12;
-const ACCENT_CARET_VERTICAL_INSET_RATIO: f32 = 0.06;
+const REGION_MIN_ASCENT_EM: f32 = 0.45;
 
 impl App {
     /// Resolves the merged layout bounding box for node `id` in rendered equation coordinates.
@@ -69,9 +69,7 @@ impl App {
                 let second_x = region.x + region.width * end_idx as f32 / total;
                 (first_x.min(second_x), first_x.max(second_x))
             };
-            let em_pt = self.caret_font_pt(container_id);
-            let top_y = region.y.min(region.baseline - 0.72 * em_pt);
-            let bottom_y = (region.y + region.height).max(region.baseline + 0.22 * em_pt);
+            let (top_y, bottom_y) = self.region_vertical_band(container_id, &region);
             Some((left_x, top_y, right_x.max(left_x + 2.0), bottom_y))
         } else {
             let start_idx = start.min(node.children.len());
@@ -84,9 +82,7 @@ impl App {
                 let Some(region) = self.hit_region(child.id) else {
                     continue;
                 };
-                let em_pt = self.caret_font_pt(child.id);
-                let child_top = region.y.min(region.baseline - 0.72 * em_pt);
-                let child_bottom = (region.y + region.height).max(region.baseline + 0.22 * em_pt);
+                let (child_top, child_bottom) = self.region_vertical_band(child.id, &region);
                 let child_right = region.x + region.width.max(2.0);
                 bounds = Some(match bounds {
                     Some((min_x, min_y, max_x, max_y)) => (
@@ -105,6 +101,18 @@ impl App {
             origin + Vec2::new(min_x * scale, min_y * scale),
             origin + Vec2::new(max_x * scale, max_y * scale),
         ))
+    }
+
+    /// Computes the ink-fitted vertical span `(top_pt, bottom_pt)` for `region` at `node_id`.
+    pub(in crate::app) fn region_vertical_band(
+        &self,
+        node_id: u64,
+        region: &eqntide::render::HitRegion,
+    ) -> (f32, f32) {
+        let em_pt = self.caret_font_pt(node_id);
+        let top = region.y.min(region.baseline - REGION_MIN_ASCENT_EM * em_pt);
+        let bottom = (region.y + region.height).max(region.baseline);
+        (top, bottom)
     }
 
     /// Resolves the renderer math style at the insertion node.
@@ -206,34 +214,68 @@ impl App {
         let region = self.hit_region(caret.node)?;
         let raw_x = self.resolve_caret_x(caret, node, &region);
         let x = self.selection_caret_x(origin, scale).unwrap_or(raw_x);
-        let em_pt = self.caret_font_pt(caret.node);
-        let (ascent, descent) = if self.is_caret_in_text() {
-            (0.85 * em_pt, 0.20 * em_pt)
-        } else {
-            super::placeholder_metrics::measure_placeholder(
-                self.caret_math_style(caret.node),
-                node_attr(node, "mathvariant"),
-            )
-        };
-        let default_top = region.baseline - ascent;
-        let default_bottom = region.baseline + descent;
-        let (top, height) = if let Some(emb) = self.active_embellishment_base() {
-            let base_region = self.hit_region(emb.base.id)?;
-            let inset = base_region.height * ACCENT_CARET_VERTICAL_INSET_RATIO;
-            let (top, bottom) = self.clamp_vertical_to_embellishment(
-                &emb,
-                base_region.baseline,
-                scale,
-                base_region.y + inset,
-                base_region.y + base_region.height - inset,
-            );
-            (top, (bottom - top).max(0.0))
-        } else {
-            (default_top, default_bottom - default_top)
-        };
+        let (top, bottom) = self
+            .caret_vertical_band(caret.node)
+            .unwrap_or_else(|| self.region_vertical_band(caret.node, &region));
         Some(Rect::from_min_size(
             origin + Vec2::new(x * scale, top * scale),
-            Vec2::new(1.0, height * scale),
+            Vec2::new(1.0, (bottom - top).max(0.0) * scale),
         ))
+    }
+
+    /// Resolves the node ID defining the active insertion region's vertical bounds for `caret_node_id`.
+    fn active_caret_region_id(&self, caret_node_id: u64) -> Option<u64> {
+        let mut path = self.editor.path(caret_node_id)?;
+        let node = self.editor.node(caret_node_id)?;
+        if node.is_token() {
+            while path.pop().is_some() {
+                let ancestor_id = self.editor.id_at_path(&path)?;
+                let ancestor = self.editor.node(ancestor_id)?;
+                if matches!(ancestor.tag.as_str(), "mstyle" | "mpadded" | "mphantom") {
+                    continue;
+                }
+                return Some(if ancestor.is_row() {
+                    ancestor_id
+                } else {
+                    caret_node_id
+                });
+            }
+            return Some(caret_node_id);
+        }
+        let mut current_id = caret_node_id;
+        while let Some(current) = self.editor.node(current_id) {
+            if !matches!(current.tag.as_str(), "mstyle" | "mpadded" | "mphantom") {
+                break;
+            }
+            if path.pop().is_none() {
+                break;
+            }
+            current_id = self.editor.id_at_path(&path)?;
+        }
+        Some(current_id)
+    }
+
+    /// Computes the vertical `(top_pt, bottom_pt)` band for a non-placeholder caret at `caret_node_id`.
+    fn caret_vertical_band(&self, caret_node_id: u64) -> Option<(f32, f32)> {
+        let target_id = self.active_caret_region_id(caret_node_id)?;
+        let target_node = self.editor.node(target_id)?;
+        if target_node.tag == "msqrt" && !target_node.children.is_empty() {
+            let mut band: Option<(f32, f32)> = None;
+            for child in &target_node.children {
+                let Some(region) = self.hit_region(child.id) else {
+                    continue;
+                };
+                let (child_top, child_bottom) = self.region_vertical_band(child.id, &region);
+                band = Some(match band {
+                    Some((min_y, max_y)) => (min_y.min(child_top), max_y.max(child_bottom)),
+                    None => (child_top, child_bottom),
+                });
+            }
+            if let Some(children_band) = band {
+                return Some(children_band);
+            }
+        }
+        let region = self.hit_region(target_id)?;
+        Some(self.region_vertical_band(target_id, &region))
     }
 }

@@ -658,18 +658,19 @@ fn caret_after_wrapped_dfrac_stays_on_main_baseline_across_omml_and_mtef_roundtr
             .hit_region(frac_node.children[1].id)
             .expect("denominator HitRegion");
 
+        let frac_region = app.hit_region(frac_node.id).expect("fraction HitRegion");
         let main_baseline_screen = origin.y + root_region.baseline * scale;
         let num_baseline_screen = origin.y + num_region.baseline * scale;
         let den_baseline_screen = origin.y + den_region.baseline * scale;
         let caret_mid_y = caret_rect.center().y;
-        let (ascent, descent) = reference_placeholder_band(CANVAS_FONT_PT);
-        let expected_top = origin.y + (root_region.baseline - ascent) * scale;
-        let expected_bottom = origin.y + (root_region.baseline + descent) * scale;
+        let (frac_top, frac_bottom) = app.region_vertical_band(frac_node.id, &frac_region);
+        let expected_top = origin.y + frac_top * scale;
+        let expected_bottom = origin.y + frac_bottom * scale;
 
         assert!(
             (caret_rect.top() - expected_top).abs() < 1.5
                 && (caret_rect.bottom() - expected_bottom).abs() < 1.5,
-            "{label}: trailing caret [{}, {}] must align with main baseline band [{expected_top}, {expected_bottom}] (main={main_baseline_screen}, num={num_baseline_screen}, den={den_baseline_screen})",
+            "{label}: trailing caret [{}, {}] must match fraction band [{expected_top}, {expected_bottom}] (main={main_baseline_screen}, num={num_baseline_screen}, den={den_baseline_screen})",
             caret_rect.top(),
             caret_rect.bottom()
         );
@@ -677,7 +678,6 @@ fn caret_after_wrapped_dfrac_stays_on_main_baseline_across_omml_and_mtef_roundtr
             caret_mid_y > num_baseline_screen && caret_mid_y < den_baseline_screen,
             "{label}: caret center y ({caret_mid_y}) must lie between numerator ({num_baseline_screen}) and denominator ({den_baseline_screen})"
         );
-        let frac_region = app.hit_region(frac_node.id).expect("fraction HitRegion");
         assert!(
             caret_rect.left() >= origin.x + (frac_region.x + frac_region.width - 1.0) * scale,
             "{label}: trailing caret x ({}) must sit to the right of fraction bar ({})",
@@ -1627,7 +1627,7 @@ fn cross_layer_caret_invariant_sweep_across_structures_and_roundtrips() {
                 );
                 let stop_tag = stop_node.tag.clone();
                 let is_placeholder = stop_node.text.is_empty() && stop_node.children.is_empty();
-                let region = app.hit_region(stop.node).unwrap_or_else(|| {
+                let _region = app.hit_region(stop.node).unwrap_or_else(|| {
                     panic!(
                         "{label} ({variant}): stop {stop_idx} ({stop:?}, <{stop_tag}>) has no HitRegion"
                     )
@@ -1658,14 +1658,12 @@ fn cross_layer_caret_invariant_sweep_across_structures_and_roundtrips() {
                     origin.y,
                     origin.y + eq_h
                 );
-                if !is_placeholder && stop_tag != "mtext" {
-                    let (ascent, descent) =
-                        reference_placeholder_band(app.caret_font_pt(stop.node));
-                    let band_top = origin.y + (region.baseline - ascent) * scale;
-                    let band_bottom = origin.y + (region.baseline + descent) * scale;
+                if !is_placeholder {
+                    let min_line_height = 0.45 * app.caret_font_pt(stop.node) * scale - 0.05;
                     assert!(
-                        rect.top() >= band_top - 0.01 && rect.bottom() <= band_bottom + 0.01,
-                        "{label} ({variant}): stop {stop_idx} ({stop:?}) caret {rect:?} exceeds placeholder band [{band_top}, {band_bottom}]"
+                        rect.height() >= min_line_height,
+                        "{label} ({variant}): stop {stop_idx} ({stop:?}) caret {rect:?} height {} below minimum band {min_line_height}",
+                        rect.height()
                     );
                 }
                 if stop_idx > 0 && eq_w > 2.0 {
@@ -1713,18 +1711,29 @@ fn embellishment_base_caret_height_fits_base_under_accent() {
     let ctx = egui::Context::default();
     let origin = Pos2::new(60.0, 50.0);
 
-    // 1. Over-accents (`\hat{x}`, `\vec{x}`, `\overline{AB}`): caret inside the base is strictly
-    // shorter than the outside main-row caret and stays strictly below the over-accent top.
+    // 1. Wide over-accents and under-accents: inside caret matches 100% of base content band
+    // (shorter than outside main-row caret which includes the decoration).
     for (label, latex) in [
-        ("hat", r"\hat{x}"),
-        ("vec", r"\vec{x}"),
+        ("widehat", r"\widehat{ABC}"),
         ("overline", r"\overline{AB}"),
+        ("underbrace", r"\underbrace{AB}_{n}"),
     ] {
         let math = eqntide::latex::parse_latex_to_mathml(latex).unwrap();
         let mut app = crate::app::tests::helpers::app();
         assert!(app.load_math(&math.to_xml(), None, None), "{label}");
         app.sync_render(&ctx);
         let scale = app.zoom * 96.0 / 72.0;
+
+        let wrapper_id = app.editor.root().children[0].id;
+        let base_node = if label == "underbrace" {
+            &app.editor.root().children[0].children[0].children[0]
+        } else {
+            &app.editor.root().children[0].children[0]
+        };
+        let base_id = base_node.id;
+        let wrapper_region = app.hit_region(wrapper_id).expect("wrapper region");
+        let base_region = app.hit_region(base_id).expect("base region");
+        let (base_top, base_bottom) = app.region_vertical_band(base_id, &base_region);
 
         app.editor.move_caret(Move::Home, false);
         let outside_before = app.caret_rect(origin, scale).expect("outside before");
@@ -1734,176 +1743,68 @@ fn embellishment_base_caret_height_fits_base_under_accent() {
         app.editor.move_caret(Move::Home, false);
         app.editor.move_caret(Move::Right, false);
         let inside_rect = app.caret_rect(origin, scale).expect("inside base");
+
         assert!(
-            inside_rect.height() < outside_before.height() - 1.0
-                && inside_rect.height() < outside_after.height() - 1.0,
-            "{label}: caret height inside base ({}) must be strictly shorter than outside ({}, {})",
+            (inside_rect.top() - (origin.y + base_top * scale)).abs() < 0.01
+                && (inside_rect.bottom() - (origin.y + base_bottom * scale)).abs() < 0.01,
+            "{label}: inside caret {inside_rect:?} must match base band [{}, {}]",
+            origin.y + base_top * scale,
+            origin.y + base_bottom * scale
+        );
+        assert!(
+            inside_rect.height() < outside_before.height() - 0.5
+                && inside_rect.height() < outside_after.height() - 0.5,
+            "{label}: inside caret height ({}) must be shorter than outside ({}, {})",
             inside_rect.height(),
             outside_before.height(),
             outside_after.height()
         );
-        let mover_id = app.editor.root().children[0].id;
-        let mover_region = app.hit_region(mover_id).expect("mover region");
-        assert!(
-            inside_rect.top() > origin.y + mover_region.y * scale + 0.5,
-            "{label}: caret top inside base ({}) must stay strictly below over-accent top ({})",
-            inside_rect.top(),
-            origin.y + mover_region.y * scale
-        );
+        if label == "underbrace" {
+            assert!(
+                inside_rect.bottom()
+                    < origin.y + (wrapper_region.y + wrapper_region.height) * scale - 1.0,
+                "{label}: inside caret bottom ({}) must stay above underbrace",
+                inside_rect.bottom()
+            );
+        } else {
+            assert!(
+                inside_rect.top() > origin.y + wrapper_region.y * scale + 0.5,
+                "{label}: inside caret top ({}) must stay below decoration top ({})",
+                inside_rect.top(),
+                origin.y + wrapper_region.y * scale
+            );
+        }
     }
 
-    // 2. Under-accents (`\underline{x}`, `\underbrace{AB}_{n}`): caret inside the base is strictly
-    // shorter than outside and stays strictly above the underbar/underbrace.
-    for (label, latex) in [
-        ("underline", r"\underline{x}"),
-        ("underbrace", r"\underbrace{AB}_{n}"),
-    ] {
-        let math = eqntide::latex::parse_latex_to_mathml(latex).unwrap();
-        let mut under_app = crate::app::tests::helpers::app();
-        assert!(under_app.load_math(&math.to_xml(), None, None), "{label}");
-        under_app.sync_render(&ctx);
-        let under_scale = under_app.zoom * 96.0 / 72.0;
-
-        under_app.editor.move_caret(Move::Home, false);
-        let outside_before = under_app
-            .caret_rect(origin, under_scale)
-            .expect("outside before");
-        under_app.editor.move_caret(Move::End, false);
-        let outside_after = under_app
-            .caret_rect(origin, under_scale)
-            .expect("outside after");
-
-        under_app.editor.move_caret(Move::Home, false);
-        under_app.editor.move_caret(Move::Right, false);
-        let inside_rect = under_app.caret_rect(origin, under_scale).expect("inside");
-        let under_wrapper_id = under_app.editor.root().children[0].id;
-        let under_wrapper = under_app
-            .hit_region(under_wrapper_id)
-            .expect("munder region");
-        let base_region = under_app
-            .hit_region(under_app.editor.caret().node)
-            .expect("base region");
-        assert!(
-            inside_rect.height() < outside_before.height() - 1.0
-                && inside_rect.height() < outside_after.height() - 1.0,
-            "{label}: inside caret height ({}) must be strictly shorter than outside ({}, {})",
-            inside_rect.height(),
-            outside_before.height(),
-            outside_after.height()
-        );
-        let underbar_top_approx =
-            origin.y + (base_region.y + base_region.height + 0.05 * CANVAS_FONT_PT) * under_scale;
-        assert!(
-            inside_rect.bottom() < underbar_top_approx
-                && inside_rect.bottom()
-                    < origin.y + (under_wrapper.y + under_wrapper.height) * under_scale - 1.0,
-            "{label}: inside caret bottom ({}) must stay strictly above underbar/underbrace ({underbar_top_approx})",
-            inside_rect.bottom()
-        );
-    }
-
-    // Exterior carets retain the placeholder band beside a wide accent.
-    let widehat_math = eqntide::latex::parse_latex_to_mathml(r"\widehat{ABC}").unwrap();
-    let mut widehat_app = crate::app::tests::helpers::app();
-    assert!(widehat_app.load_math(&widehat_math.to_xml(), None, None));
-    widehat_app.sync_render(&ctx);
-    let widehat_scale = widehat_app.zoom * 96.0 / 72.0;
-    let widehat_mover_id = widehat_app.editor.root().children[0].id;
-    let widehat_mover_region = widehat_app
-        .hit_region(widehat_mover_id)
-        .expect("widehat mover region");
-    let widehat_roof_top = origin.y + widehat_mover_region.y * widehat_scale;
-
-    widehat_app.editor.move_caret(Move::Home, false);
-    let widehat_before = widehat_app
-        .caret_rect(origin, widehat_scale)
-        .expect("widehat before");
-    widehat_app.editor.move_caret(Move::End, false);
-    let widehat_after = widehat_app
-        .caret_rect(origin, widehat_scale)
-        .expect("widehat after");
-    widehat_app.editor.move_caret(Move::Home, false);
-    widehat_app.editor.move_caret(Move::Right, false);
-    let widehat_inside = widehat_app
-        .caret_rect(origin, widehat_scale)
-        .expect("widehat inside");
-
-    assert!(
-        widehat_before.top() > widehat_roof_top + 0.5
-            && widehat_after.top() > widehat_roof_top + 0.5,
-        "outside \\widehat{{ABC}} carets ({}, {}) must stay below the mover roof ({widehat_roof_top})",
-        widehat_before.top(),
-        widehat_after.top()
-    );
-    assert!(
-        widehat_inside.top() > widehat_roof_top + 0.5
-            && widehat_inside.height() < widehat_before.height() - 1.0
-            && widehat_inside.height() < widehat_after.height() - 1.0,
-        "inside \\widehat{{ABC}} caret (top={}, h={}) must stay below roof ({widehat_roof_top}) and shorter than outside ({}, {})",
-        widehat_inside.top(),
-        widehat_inside.height(),
-        widehat_before.height(),
-        widehat_after.height()
-    );
-
-    // Token-adjacent stops in `a\widehat{ABC}b` (`a|\widehat{ABC}b` and `a\widehat{ABC}|b`).
+    // Token-adjacent stops in `a\widehat{ABC}b` share the enclosing `<math>` row height.
     let adj_math = eqntide::latex::parse_latex_to_mathml(r"a\widehat{ABC}b").unwrap();
     let mut adj_app = crate::app::tests::helpers::app();
     assert!(adj_app.load_math(&adj_math.to_xml(), None, None));
     adj_app.sync_render(&ctx);
     let adj_scale = adj_app.zoom * 96.0 / 72.0;
+    let adj_root_id = adj_app.editor.root().id;
+    let adj_root_region = adj_app.hit_region(adj_root_id).expect("adj root region");
+    let (adj_top, adj_bottom) = adj_app.region_vertical_band(adj_root_id, &adj_root_region);
     let adj_a_id = adj_app.editor.root().children[0].id;
-    let adj_mover_id = adj_app.editor.root().children[1].id;
     let adj_b_id = adj_app.editor.root().children[2].id;
-    let adj_mover_region = adj_app
-        .hit_region(adj_mover_id)
-        .expect("adj widehat mover region");
-    let adj_roof_top = origin.y + adj_mover_region.y * adj_scale;
 
-    adj_app.editor.set_caret(
+    for caret in [
         Caret {
             node: adj_a_id,
             offset: 1,
         },
-        false,
-    );
-    let adj_before = adj_app
-        .caret_rect(origin, adj_scale)
-        .expect("caret after a before widehat");
-    adj_app.editor.set_caret(
         Caret {
             node: adj_b_id,
             offset: 0,
         },
-        false,
-    );
-    let adj_after = adj_app
-        .caret_rect(origin, adj_scale)
-        .expect("caret before b after widehat");
-    assert!(
-        adj_before.top() > adj_roof_top + 0.5 && adj_after.top() > adj_roof_top + 0.5,
-        "token-adjacent carets around \\widehat{{ABC}} ({}, {}) must stay compact below roof ({adj_roof_top})",
-        adj_before.top(),
-        adj_after.top()
-    );
+    ] {
+        adj_app.editor.set_caret(caret, false);
+        let rect = adj_app.caret_rect(origin, adj_scale).expect("adj caret");
+        assert!((rect.top() - (origin.y + adj_top * adj_scale)).abs() < 0.01);
+        assert!((rect.bottom() - (origin.y + adj_bottom * adj_scale)).abs() < 0.01);
+    }
 
-    // Flat math input uses the rendered placeholder band.
-    let mut flat_app = crate::app::tests::helpers::app();
-    assert!(flat_app.load_math("<math><mi>A</mi><mi>B</mi><mi>C</mi></math>", None, None));
-    flat_app.sync_render(&ctx);
-    let flat_scale = flat_app.zoom * 96.0 / 72.0;
-    flat_app.editor.move_caret(Move::End, false);
-    let flat_c_id = flat_app.editor.root().children[2].id;
-    let flat_c_region = flat_app.hit_region(flat_c_id).expect("C region");
-    let flat_caret = flat_app.caret_rect(origin, flat_scale).expect("flat caret");
-    let (ascent, descent) = reference_placeholder_band(CANVAS_FONT_PT);
-    let expected_top = origin.y + (flat_c_region.baseline - ascent) * flat_scale;
-    let expected_bottom = origin.y + (flat_c_region.baseline + descent) * flat_scale;
-    assert!((flat_caret.top() - expected_top).abs() < 0.01);
-    assert!((flat_caret.bottom() - expected_bottom).abs() < 0.01);
-
-    // 5. Labeled arrows (`\xrightarrow{a}`) are excluded from embellishment-base shrinking
-    // and retain the script-scaled placeholder band inside their label.
+    // Labeled arrows (`\xrightarrow{a}`) keep local label height inside their label slot.
     let arrow_math = eqntide::latex::parse_latex_to_mathml(r"\xrightarrow{a}").unwrap();
     let mut arrow_app = crate::app::tests::helpers::app();
     assert!(arrow_app.load_math(&arrow_math.to_xml(), None, None));
@@ -1912,14 +1813,247 @@ fn embellishment_base_caret_height_fits_base_under_accent() {
     arrow_app.editor.move_caret(Move::Home, false);
     arrow_app.editor.move_caret(Move::Right, false);
     let label_node_id = arrow_app.editor.caret().node;
-    let (ascent, descent) = reference_placeholder_band(arrow_app.caret_font_pt(label_node_id));
-    let expected_height = (ascent + descent) * arrow_scale;
+    let label_region = arrow_app.hit_region(label_node_id).expect("label region");
+    let (label_top, label_bottom) = arrow_app.region_vertical_band(label_node_id, &label_region);
     let label_caret = arrow_app
         .caret_rect(origin, arrow_scale)
         .expect("arrow label caret");
-    assert!(
-        (label_caret.height() - expected_height).abs() < 0.5,
-        "labeled arrow label caret ({}) must keep standard script caret height ({expected_height})",
-        label_caret.height()
+    assert!((label_caret.top() - (origin.y + label_top * arrow_scale)).abs() < 0.01);
+    assert!((label_caret.bottom() - (origin.y + label_bottom * arrow_scale)).abs() < 0.01);
+}
+
+#[test]
+fn caret_height_matches_active_region_in_fraction_and_row() {
+    let ctx = egui::Context::default();
+    let origin = Pos2::new(40.0, 40.0);
+
+    // 1. `\dfrac{1}{2}`: denominator caret matches denominator height; trailing caret matches fraction selection height.
+    let dfrac_math = eqntide::latex::parse_latex_to_mathml(r"\dfrac{1}{2}").unwrap();
+    let mut dfrac_app = crate::app::tests::helpers::app();
+    assert!(dfrac_app.load_math(&dfrac_math.to_xml(), None, None));
+    dfrac_app.sync_render(&ctx);
+    let dfrac_scale = dfrac_app.zoom * 96.0 / 72.0;
+    let root_id = dfrac_app.editor.root().id;
+    let frac_id = dfrac_app.editor.root().children[0].id;
+    let den_id = dfrac_app.editor.root().children[0].children[1].id;
+    dfrac_app.editor.set_caret(
+        Caret {
+            node: root_id,
+            offset: 0,
+        },
+        false,
     );
+    dfrac_app.editor.set_caret(
+        Caret {
+            node: root_id,
+            offset: 1,
+        },
+        true,
+    );
+    let frac_selection = dfrac_app
+        .selection_rect(origin, dfrac_scale)
+        .expect("fraction selection");
+    dfrac_app.editor.set_caret(
+        Caret {
+            node: root_id,
+            offset: 1,
+        },
+        false,
+    );
+    let after_frac_caret = dfrac_app
+        .caret_rect(origin, dfrac_scale)
+        .expect("after fraction caret");
+    assert!((after_frac_caret.top() - frac_selection.top()).abs() < 0.01);
+    assert!((after_frac_caret.bottom() - frac_selection.bottom()).abs() < 0.01);
+
+    let den_region = dfrac_app.hit_region(den_id).expect("den region");
+    let (den_top, den_bottom) = dfrac_app.region_vertical_band(den_id, &den_region);
+    dfrac_app.editor.set_caret(
+        Caret {
+            node: den_id,
+            offset: 1,
+        },
+        false,
+    );
+    let den_caret = dfrac_app
+        .caret_rect(origin, dfrac_scale)
+        .expect("den caret");
+    assert!((den_caret.top() - (origin.y + den_top * dfrac_scale)).abs() < 0.01);
+    assert!((den_caret.bottom() - (origin.y + den_bottom * dfrac_scale)).abs() < 0.01);
+    assert!(
+        (den_caret.top() - (origin.y + den_region.y * dfrac_scale)).abs() < 0.01
+            && (den_caret.bottom() - (origin.y + (den_region.y + den_region.height) * dfrac_scale))
+                .abs()
+                < 0.01,
+        "denominator '2' caret {den_caret:?} must match exact glyph bounds [{}, {}]",
+        origin.y + den_region.y * dfrac_scale,
+        origin.y + (den_region.y + den_region.height) * dfrac_scale
+    );
+    assert!(den_caret.height() < after_frac_caret.height() * 0.5);
+
+    // 2. `x+\dfrac{1}{2x}`: caret after `x`, after `+`, and after fraction all match fraction height;
+    // caret inside `2x` denominator matches `2x` height.
+    let expr_math = eqntide::latex::parse_latex_to_mathml(r"x+\dfrac{1}{2x}").unwrap();
+    let mut expr_app = crate::app::tests::helpers::app();
+    assert!(expr_app.load_math(&expr_math.to_xml(), None, None));
+    expr_app.sync_render(&ctx);
+    let expr_scale = expr_app.zoom * 96.0 / 72.0;
+    let expr_root = expr_app.editor.root();
+    let x_id = expr_root.children[0].id;
+    let plus_id = expr_root.children[1].id;
+    let expr_frac_id = expr_root.children[2].id;
+    let expr_frac_region = expr_app.hit_region(expr_frac_id).expect("expr frac region");
+    let (frac_top, frac_bottom) = expr_app.region_vertical_band(expr_frac_id, &expr_frac_region);
+    for caret in [
+        Caret {
+            node: x_id,
+            offset: 1,
+        },
+        Caret {
+            node: plus_id,
+            offset: 1,
+        },
+        Caret {
+            node: expr_root.id,
+            offset: 3,
+        },
+    ] {
+        expr_app.editor.set_caret(caret, false);
+        let rect = expr_app
+            .caret_rect(origin, expr_scale)
+            .expect("main row caret");
+        assert!((rect.top() - (origin.y + frac_top * expr_scale)).abs() < 0.01);
+        assert!((rect.bottom() - (origin.y + frac_bottom * expr_scale)).abs() < 0.01);
+    }
+    let den_row = &expr_app.editor.root().children[2].children[1];
+    let den_x_id = den_row.children[1].id;
+    let den_row_region = expr_app.hit_region(den_row.id).expect("den row region");
+    let (den_row_top, den_row_bottom) = expr_app.region_vertical_band(den_row.id, &den_row_region);
+    expr_app.editor.set_caret(
+        Caret {
+            node: den_x_id,
+            offset: 1,
+        },
+        false,
+    );
+    let den_x_caret = expr_app
+        .caret_rect(origin, expr_scale)
+        .expect("den x caret");
+    assert!((den_x_caret.top() - (origin.y + den_row_top * expr_scale)).abs() < 0.01);
+    assert!((den_x_caret.bottom() - (origin.y + den_row_bottom * expr_scale)).abs() < 0.01);
+    assert!(den_x_caret.height() < (frac_bottom - frac_top) * expr_scale * 0.5);
+
+    // 3. `\text{abc}+\dfrac{1}{2}`: caret inside `<mtext>` keeps text color and matches enclosing row height.
+    let mut text_app = crate::app::tests::helpers::app();
+    assert!(text_app.load_math(
+        r#"<math><mtext>abc</mtext><mo>+</mo><mfrac displaystyle="true"><mn>1</mn><mn>2</mn></mfrac></math>"#,
+        None,
+        None,
+    ));
+    text_app.sync_render(&ctx);
+    let text_scale = text_app.zoom * 96.0 / 72.0;
+    let text_id = text_app.editor.root().children[0].id;
+    let text_frac_id = text_app.editor.root().children[2].id;
+    let text_frac_region = text_app.hit_region(text_frac_id).expect("text frac region");
+    let (text_frac_top, text_frac_bottom) =
+        text_app.region_vertical_band(text_frac_id, &text_frac_region);
+    text_app.editor.set_caret(
+        Caret {
+            node: text_id,
+            offset: 2,
+        },
+        false,
+    );
+    assert!(text_app.is_caret_in_text());
+    let text_caret = text_app.caret_rect(origin, text_scale).expect("text caret");
+    assert!((text_caret.top() - (origin.y + text_frac_top * text_scale)).abs() < 0.01);
+    assert!((text_caret.bottom() - (origin.y + text_frac_bottom * text_scale)).abs() < 0.01);
+    let _ = frac_id;
+}
+
+#[test]
+fn caret_height_inside_sqrt_matches_radicand_selection_excluding_radical_bar() {
+    let ctx = egui::Context::default();
+    let origin = Pos2::new(40.0, 40.0);
+
+    for latex in [r"\sqrt{1x}", r"\sqrt{\frac{1}{2}}"] {
+        let math = eqntide::latex::parse_latex_to_mathml(latex).unwrap();
+        let mut app = crate::app::tests::helpers::app();
+        assert!(app.load_math(&math.to_xml(), None, None), "{latex}");
+        app.sync_render(&ctx);
+        let scale = app.zoom * 96.0 / 72.0;
+
+        let root_id = app.editor.root().id;
+        let sqrt_node = &app.editor.root().children[0];
+        let sqrt_id = sqrt_node.id;
+        let child_count = sqrt_node.children.len();
+        let sqrt_region = app.hit_region(sqrt_id).expect("sqrt HitRegion");
+
+        // Select all radicand children inside <msqrt>.
+        app.editor.set_caret(
+            Caret {
+                node: sqrt_id,
+                offset: 0,
+            },
+            false,
+        );
+        app.editor.set_caret(
+            Caret {
+                node: sqrt_id,
+                offset: child_count,
+            },
+            true,
+        );
+        let radicand_selection = app
+            .selection_rect(origin, scale)
+            .expect("radicand selection");
+
+        // Place caret inside the radicand (start of <msqrt> or first child).
+        let inside_stop = app
+            .editor
+            .canonical_stops()
+            .into_iter()
+            .find(|stop| {
+                app.editor
+                    .path(stop.node)
+                    .is_some_and(|path| path.starts_with(&[0]) && !path.is_empty())
+            })
+            .expect("inside sqrt stop");
+        if inside_stop.node == sqrt_id
+            || app
+                .editor
+                .path(inside_stop.node)
+                .is_some_and(|path| path.len() == 2)
+        {
+            app.editor.set_caret(inside_stop, false);
+            let inside_caret = app.caret_rect(origin, scale).expect("inside sqrt caret");
+            assert!(
+                (inside_caret.top() - radicand_selection.top()).abs() < 0.01
+                    && (inside_caret.bottom() - radicand_selection.bottom()).abs() < 0.01,
+                "{latex}: inside caret {inside_caret:?} must match radicand selection {radicand_selection:?}"
+            );
+            assert!(
+                inside_caret.top() > origin.y + sqrt_region.y * scale,
+                "{latex}: inside caret top ({}) must stay below radical overbar ({})",
+                inside_caret.top(),
+                origin.y + sqrt_region.y * scale
+            );
+        }
+
+        // Caret outside <msqrt> spans the full radical including the overbar.
+        app.editor.set_caret(
+            Caret {
+                node: root_id,
+                offset: 1,
+            },
+            false,
+        );
+        let outside_caret = app.caret_rect(origin, scale).expect("outside sqrt caret");
+        assert!(
+            outside_caret.height() > radicand_selection.height(),
+            "{latex}: outside caret ({}) must exceed radicand height ({})",
+            outside_caret.height(),
+            radicand_selection.height()
+        );
+    }
 }
