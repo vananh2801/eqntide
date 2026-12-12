@@ -403,11 +403,7 @@ impl App {
                 self.command_error = None;
                 self.expects_latex_group = template;
                 if template {
-                    if command.is_some_and(|cmd| palette::attaches_to_previous(cmd.source)) {
-                        self.editor.insert_template_wrapping_previous(&math);
-                    } else {
-                        self.editor.insert_template(&math);
-                    }
+                    self.editor.insert_template(&math);
                 } else {
                     self.editor.insert_math(&math);
                 }

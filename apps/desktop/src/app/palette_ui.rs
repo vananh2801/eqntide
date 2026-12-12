@@ -10,11 +10,7 @@ impl App {
     pub(super) fn insert_template(&mut self, source: &str) {
         match palette::template(source) {
             Ok(template) => {
-                if palette::attaches_to_previous(source) {
-                    self.editor.insert_template_wrapping_previous(&template);
-                } else {
-                    self.editor.insert_template(&template);
-                }
+                self.editor.insert_template(&template);
                 self.mark_canvas_changed();
             }
             Err(err) => self.status = err,

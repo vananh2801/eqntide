@@ -252,24 +252,39 @@ fn backspace_and_delete_on_canvas_remove_empty_system_rows() {
 }
 
 #[test]
-fn palette_accents_take_previous_expression_in_one_undo_step() {
+fn palette_accents_wrap_only_active_selection_and_keep_empty_slots() {
     for (source, expected_latex) in [
         (r"\widehat{#?}", r"\widehat{x}"),
         (r"\hat{#?}", r"\widehat{x}"),
         (r"\underline{#?}", r"\underline{x}"),
         (r"\boxed{#?}", r"\boxed{x}"),
     ] {
+        // Without a selection, inserting after `x` keeps `x` as a sibling and adds an empty slot.
         let mut app = crate::app::tests::helpers::app();
         app.editor.insert_text("x");
-        let before = app.editor.math();
         app.insert_template(source);
-        let math = app.editor.math();
+        let without_selection = app.editor.math();
+        assert_eq!(without_selection.children.len(), 2, "{source}");
+        assert!(without_selection.children[0]
+            .to_xml()
+            .contains("<mi>x</mi>"));
+        assert!(!without_selection.children[1]
+            .to_xml()
+            .contains("<mi>x</mi>"));
+
+        // With an explicit selection, the same template wraps `x` in one undo step.
+        let mut selected_app = crate::app::tests::helpers::app();
+        selected_app.editor.insert_text("x");
+        let before = selected_app.editor.math();
+        selected_app.editor.select_all();
+        selected_app.insert_template(source);
+        let math = selected_app.editor.math();
         assert_eq!(math.children.len(), 1, "{source}");
         assert!(math.to_xml().contains("<mi>x</mi>"));
-        assert_eq!(app.latex, expected_latex, "{source}");
-        assert_eq!(app.latex, math.to_latex());
-        app.editor.undo();
-        assert_eq!(app.editor.math(), before, "{source}");
+        assert_eq!(selected_app.latex, expected_latex, "{source}");
+        assert_eq!(selected_app.latex, math.to_latex());
+        selected_app.editor.undo();
+        assert_eq!(selected_app.editor.math(), before, "{source}");
     }
 }
 
@@ -766,4 +781,87 @@ fn canvas_deleting_content_in_evaluation_bar_keeps_left_placeholder_box() {
     assert_eq!(app.editor.selected_ids(), vec![eval_id]);
     canvas_key(&mut app, Key::Backspace);
     assert_eq!(app.latex, "f(x)=");
+}
+
+#[test]
+fn explicit_template_wrapping_across_palette_commands_and_shorthands() {
+    // 1. Palette insertions after a token leave the preceding token untouched.
+    for (source, expected_children, expected_latex) in [
+        (r"\widehat{#?}", 2, r"x\widehat{}"),
+        (r"\boxed{#?}", 2, r"x\boxed{}"),
+        ("^{#?}", 2, r"x{}^{}"),
+        (r"\sum\limits_{#?}^{#?} #?", 2, r"x\sum_{}^{}"),
+        (r"\int", 2, r"x\int"),
+    ] {
+        let mut app = crate::app::tests::helpers::app();
+        type_canvas(&mut app, "x");
+        app.insert_template(source);
+        let math = app.editor.math();
+        assert_eq!(
+            math.children.len(),
+            expected_children,
+            "{source}: {}",
+            math.to_xml()
+        );
+        assert_eq!(app.latex, expected_latex, "{source}: {}", math.to_xml());
+    }
+
+    // 2. `\command` popup insertions after a token never wrap the token without a selection.
+    for (typed_cmd, expected_latex) in [
+        (r"\widehat", r"x\widehat{}"),
+        (r"\vec", r"x\overrightarrow{}"),
+    ] {
+        let mut app = crate::app::tests::helpers::app();
+        type_canvas(&mut app, "x");
+        type_canvas(&mut app, typed_cmd);
+        assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
+        let math = app.editor.math();
+        assert_eq!(math.children.len(), 2, "{typed_cmd}");
+        assert_eq!(app.latex, expected_latex, "{typed_cmd}");
+    }
+
+    // 3. Inline keyboard shorthands (`^`, `_`, `/`) still wrap the preceding expression.
+    for (typed, expected_latex) in [
+        ("x^a", "{x}^{a}"),
+        ("x_a", "{x}_{a}"),
+        ("x/a", r"\frac{x}{a}"),
+    ] {
+        let mut app = crate::app::tests::helpers::app();
+        type_canvas(&mut app, typed);
+        assert_eq!(app.latex, expected_latex, "{typed}");
+        assert_eq!(app.latex, app.editor.math().to_latex(), "{typed}");
+    }
+
+    // 4. Active selections wrap templates, push big-op selections right, keep `\lim` in lower limit,
+    // and let bare `\int` replace the selection.
+    let mut hat_app = crate::app::tests::helpers::app();
+    type_canvas(&mut hat_app, "x");
+    hat_app.editor.select_all();
+    hat_app.insert_template(r"\widehat{#?}");
+    assert_eq!(hat_app.latex, r"\widehat{x}");
+
+    let mut sum_app = crate::app::tests::helpers::app();
+    type_canvas(&mut sum_app, "x");
+    sum_app.editor.select_all();
+    sum_app.insert_template(r"\sum\limits_{#?}^{#?} #?");
+    let sum_math = sum_app.editor.math();
+    assert_eq!(sum_math.children.len(), 1);
+    let sum_row = &sum_math.children[0];
+    assert_eq!(sum_row.children.len(), 2);
+    assert!(sum_row.children[0].children[1].children.is_empty());
+    assert!(sum_row.children[1].to_xml().contains("<mi>x</mi>"));
+    type_canvas(&mut sum_app, "i=1");
+    assert_eq!(sum_app.latex, r"\sum_{i=1}^{}x");
+
+    let mut lim_app = crate::app::tests::helpers::app();
+    type_canvas(&mut lim_app, "x");
+    lim_app.editor.select_all();
+    lim_app.insert_template(r"\lim_{#? \to #?}");
+    assert_eq!(lim_app.latex, r"\lim_{x \rightarrow }");
+
+    let mut int_app = crate::app::tests::helpers::app();
+    type_canvas(&mut int_app, "x");
+    int_app.editor.select_all();
+    int_app.insert_template(r"\int");
+    assert_eq!(int_app.latex, r"\int");
 }

@@ -217,13 +217,18 @@ impl App {
                     self.expects_latex_group = false;
                 }
                 '}' if !self.latex_groups.is_empty() => self.close_latex_group(),
-                '^' | '_' => {
-                    self.insert_template(if ch == '^' { "^{#?}" } else { "_{#?}" });
-                    self.expects_latex_group = true;
-                }
-                '/' => {
-                    if let Ok(template) = palette::template("\\frac{#?}{#?}") {
+                '^' | '_' | '/' => {
+                    let source = match ch {
+                        '^' => "^{#?}",
+                        '_' => "_{#?}",
+                        _ => r"\frac{#?}{#?}",
+                    };
+                    if let Ok(template) = palette::template(source) {
                         self.editor.insert_template_wrapping_previous(&template);
+                        self.mark_canvas_changed();
+                    }
+                    if ch != '/' {
+                        self.expects_latex_group = true;
                     }
                 }
                 ch if ch.is_whitespace() => {}
