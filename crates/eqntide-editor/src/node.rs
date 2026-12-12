@@ -280,6 +280,27 @@ pub(crate) fn is_binary_slot_template_row(parent: &Node) -> bool {
         && matches!(parent.children[1].text.trim(), "/" | "→" | "|")
 }
 
+/// Returns `true` if `tag` is one of the MathML script/limit containers used by big operators.
+pub(crate) fn is_big_op_script_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "msub" | "msup" | "msubsup" | "munder" | "mover" | "munderover"
+    )
+}
+
+/// Returns `true` if `text` is a single recognized big-operator or integral glyph.
+pub(crate) fn is_big_op_glyph(text: &str) -> bool {
+    let mut chars = text.trim().chars();
+    match (chars.next(), chars.next()) {
+        (Some(ch), None) => {
+            eqntide::symbols::is_big_op(ch)
+                || eqntide::symbols::is_integral(ch)
+                || matches!(ch, '\u{2231}' | '\u{2A03}'..='\u{2A06}')
+        }
+        _ => false,
+    }
+}
+
 /// Resets `node` in place to an empty element with the given `tag`, preserving its [`NodeId`].
 pub(crate) fn clear_as_tag(node: &mut Node, tag: &str) {
     node.tag = tag.into();

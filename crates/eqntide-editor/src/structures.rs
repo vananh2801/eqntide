@@ -4,20 +4,20 @@ use eqntide::MathNode;
 
 use crate::editing::Editor;
 use crate::navigation::Caret;
-use crate::node::{import_math_node, is_effectively_empty, Node, NodeId};
+use crate::node::{
+    import_math_node, is_big_op_glyph, is_big_op_script_tag, is_effectively_empty,
+    is_style_wrapper_tag, Node, NodeId,
+};
 
 impl Editor {
-    /// Inserts a palette template, placing any active selection (or script base) in the first placeholder.
+    /// Inserts a template, wrapping any active selection into its primary placeholder
+    /// without absorbing an unselected preceding expression.
     pub fn insert_template(&mut self, template: &MathNode) {
-        let takes_previous_base = matches!(template.tag.as_str(), "msup" | "msub" | "msubsup")
-            && template.children.first().is_some_and(|base| {
-                base.tag == "mrow" && base.text.is_empty() && base.children.is_empty()
-            });
-        self.insert_template_impl(template, takes_previous_base);
+        self.insert_template_impl(template, false);
     }
 
-    /// Inserts `template` while wrapping the preceding expression into its first placeholder
-    /// (used for slash-style fraction entry).
+    /// Inserts `template` while wrapping the active selection or preceding expression into
+    /// its primary placeholder (used for inline `^`, `_`, and `/` shorthands).
     pub fn insert_template_wrapping_previous(&mut self, template: &MathNode) {
         self.insert_template_impl(template, true);
     }
@@ -275,7 +275,7 @@ impl Editor {
             }
             let mut template = template.clone();
             if let Some(selected) = selected {
-                fill_first_empty_slot(&mut template, &selected);
+                fill_selection_slot(&mut template, &selected);
             }
             editor.splice(vec![template]);
         });
@@ -406,17 +406,70 @@ fn one_sided_left_fence_bounds(mrow: &Node) -> Option<(usize, bool)> {
     (content_end >= 2).then_some((content_end, has_empty_close))
 }
 
+/// Fills the target placeholder inside `template` with `selected`, routing big-operator
+/// templates with a trailing operand slot to the right-hand slot instead of a limit slot.
+fn fill_selection_slot(template: &mut MathNode, selected: &MathNode) -> bool {
+    if is_big_op_template_with_trailing_slot(template) {
+        return fill_empty_slot(&mut template.children[1], selected);
+    }
+    fill_first_empty_slot(template, selected)
+}
+
+/// Returns `true` when `template` is `<mrow>[big_op, empty_mrow]</mrow>`.
+fn is_big_op_template_with_trailing_slot(template: &MathNode) -> bool {
+    template.tag == "mrow"
+        && template.children.len() == 2
+        && is_big_op_math_node(&template.children[0])
+        && is_empty_mrow_slot(&template.children[1])
+}
+
+/// Returns `true` if `node` is a bare big-operator `<mo>` or script/limit node over one.
+fn is_big_op_math_node(node: &MathNode) -> bool {
+    let mut inner = node;
+    while (inner.tag == "mrow" || is_style_wrapper_tag(&inner.tag)) && inner.children.len() == 1 {
+        inner = &inner.children[0];
+    }
+    if inner.tag == "mo" && is_big_op_glyph(&inner.text) {
+        return true;
+    }
+    is_big_op_script_tag(&inner.tag)
+        && inner.children.first().is_some_and(|base| {
+            let mut base_inner = base;
+            while (base_inner.tag == "mrow" || is_style_wrapper_tag(&base_inner.tag))
+                && base_inner.children.len() == 1
+            {
+                base_inner = &base_inner.children[0];
+            }
+            base_inner.tag == "mo" && is_big_op_glyph(&base_inner.text)
+        })
+}
+
+/// Returns `true` if `node` is an empty `<mrow/>` or `<mtd/>` placeholder slot.
+fn is_empty_slot_tag(node: &MathNode) -> bool {
+    matches!(node.tag.as_str(), "mrow" | "mtd") && node.text.is_empty() && node.children.is_empty()
+}
+
+/// Returns `true` if `node` is an empty `<mrow/>` slot.
+fn is_empty_mrow_slot(node: &MathNode) -> bool {
+    node.tag == "mrow" && node.text.is_empty() && node.children.is_empty()
+}
+
+/// Replaces `slot`'s children with `selected` when `slot` is an empty `<mrow>` or `<mtd>`.
+fn fill_empty_slot(slot: &mut MathNode, selected: &MathNode) -> bool {
+    if !is_empty_slot_tag(slot) {
+        return false;
+    }
+    slot.children = if matches!(selected.tag.as_str(), "math" | "mrow") {
+        selected.children.clone()
+    } else {
+        vec![selected.clone()]
+    };
+    true
+}
+
 /// Fills the first empty `<mrow>` or `<mtd>` placeholder inside `template` with `selected`.
 fn fill_first_empty_slot(template: &mut MathNode, selected: &MathNode) -> bool {
-    if matches!(template.tag.as_str(), "mrow" | "mtd")
-        && template.text.is_empty()
-        && template.children.is_empty()
-    {
-        template.children = if matches!(selected.tag.as_str(), "math" | "mrow") {
-            selected.children.clone()
-        } else {
-            vec![selected.clone()]
-        };
+    if fill_empty_slot(template, selected) {
         return true;
     }
     template

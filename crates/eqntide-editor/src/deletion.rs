@@ -9,9 +9,10 @@ use eqntide::MathNode;
 use crate::editing::{char_byte_offset, Editor};
 use crate::navigation::{Caret, Move};
 use crate::node::{
-    clear_as_tag, import_math_node, is_binary_slot_template_row, is_effectively_empty,
-    is_empty_fence_gap, is_fence_mrow, is_fenced_eval_bar_base, is_sole_in_fence_segment,
-    is_structure_tag, is_style_wrapper_tag, is_variable_arity_container, Node, NodeId,
+    clear_as_tag, import_math_node, is_big_op_glyph, is_big_op_script_tag,
+    is_binary_slot_template_row, is_effectively_empty, is_empty_fence_gap, is_fence_mrow,
+    is_fenced_eval_bar_base, is_sole_in_fence_segment, is_structure_tag, is_style_wrapper_tag,
+    is_variable_arity_container, Node, NodeId,
 };
 use crate::structures::row_end_caret;
 
@@ -650,14 +651,6 @@ fn is_plain_empty_mrow(node: &Node) -> bool {
     node.tag == "mrow" && !is_fence_mrow(node) && is_effectively_empty(node)
 }
 
-/// Returns `true` if `tag` is one of the MathML script/limit containers used by big operators.
-fn is_big_op_script_tag(tag: &str) -> bool {
-    matches!(
-        tag,
-        "msub" | "msup" | "msubsup" | "munder" | "mover" | "munderover"
-    )
-}
-
 /// Returns `true` if `node` is a bare big-operator `<mo>` or script/limit node over one.
 fn is_big_op_node(node: &Node) -> bool {
     let inner = unwrap_single_transparent(node);
@@ -681,16 +674,5 @@ fn unwrap_single_transparent(mut node: &Node) -> &Node {
 
 /// Returns `true` if `node` is an `<mo>` whose trimmed single glyph is a big operator or integral.
 fn is_big_op_token(node: &Node) -> bool {
-    if node.tag != "mo" {
-        return false;
-    }
-    let mut chars = node.text.trim().chars();
-    match (chars.next(), chars.next()) {
-        (Some(ch), None) => {
-            eqntide::symbols::is_big_op(ch)
-                || eqntide::symbols::is_integral(ch)
-                || matches!(ch, '\u{2231}' | '\u{2A03}'..='\u{2A06}')
-        }
-        _ => false,
-    }
+    node.tag == "mo" && is_big_op_glyph(&node.text)
 }

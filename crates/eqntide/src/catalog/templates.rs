@@ -90,29 +90,12 @@ pub fn tooltip_source(source: &str) -> Cow<'static, str> {
     Cow::Owned(source.to_string())
 }
 
-/// Decorations and scripts attach to the preceding expression when nothing is selected.
+/// Returns whether an inline script or fraction shorthand attaches to the preceding expression.
 pub fn attaches_to_previous(source: &str) -> bool {
-    source.starts_with('^')
-        || source.starts_with('_')
-        || source.starts_with(r"\prescript")
-        || ENTRIES.iter().any(|entry| {
-            entry.source == source
-                && matches!(entry.group, "Scripts" | "Embellishments" | "Bars" | "Boxes")
-        })
-        || [
-            r"\bar{",
-            r"\boxed{",
-            r"\enclose{",
-            r"\hat{",
-            r"\overaccent{",
-            r"\overgroup{",
-            r"\overparen{",
-            r"\tilde{",
-            r"\underaccent{",
-            r"\vec{",
-        ]
-        .iter()
-        .any(|prefix| source.starts_with(prefix))
+    matches!(
+        source,
+        "^" | "_" | "/" | "^{#?}" | "_{#?}" | r"\frac{#?}{#?}"
+    )
 }
 
 /// Construct an editable matrix. Inputs are bounded to the desktop dialog's limits.

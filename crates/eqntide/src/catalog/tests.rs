@@ -98,7 +98,13 @@ fn commands_catalog_includes_style_and_operator_commands() {
             entry.2
         );
     }
-    assert!(attaches_to_previous(r"\vec{#?}"));
+    assert!(!attaches_to_previous(r"\vec{#?}"));
+    assert!(!attaches_to_previous(r"\widehat{#?}"));
+    assert!(!attaches_to_previous(r"\boxed{#?}"));
+    assert!(!attaches_to_previous(r"\prescript{#?}{}{#?}"));
+    assert!(attaches_to_previous("^{#?}"));
+    assert!(attaches_to_previous("_{#?}"));
+    assert!(attaches_to_previous(r"\frac{#?}{#?}"));
     let vec_math = crate::latex::parse_latex_to_mathml(r"\vec{x}").unwrap();
     assert_eq!(vec_math.to_latex(), r"\overrightarrow{x}");
     assert!(!roundtrip_mtef(&vec_math).children.is_empty());

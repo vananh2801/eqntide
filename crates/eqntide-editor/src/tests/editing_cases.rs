@@ -46,10 +46,17 @@ mod regression_tests {
         let mut editor = Editor::default();
         editor.insert_text("x");
         let before = editor.math();
-        editor.insert_template(&MathNode::with_children(
-            "msup",
-            vec![MathNode::new("mrow"), MathNode::new("mrow")],
-        ));
+        let msup =
+            MathNode::with_children("msup", vec![MathNode::new("mrow"), MathNode::new("mrow")]);
+        // Explicit `insert_template` without selection inserts empty placeholders.
+        editor.insert_template(&msup);
+        assert_eq!(editor.math().children.len(), 2);
+        assert!(editor.math().children[1].children[0].children.is_empty());
+        editor.undo();
+        assert_eq!(editor.math(), before);
+
+        // Inline shorthand `insert_template_wrapping_previous` attaches `x` as base.
+        editor.insert_template_wrapping_previous(&msup);
         editor.insert_text("2");
         assert_eq!(editor.math().children.len(), 1);
         assert_eq!(editor.math().children[0].tag, "msup");
@@ -272,7 +279,7 @@ mod regression_tests {
             },
             false,
         );
-        editor.insert_template(&msup);
+        editor.insert_template_wrapping_previous(&msup);
         // Caret right after opening delimiter in parent row: `/` must not steal `∥` into numerator.
         editor.set_caret(
             Caret {
@@ -1100,7 +1107,7 @@ mod regression_tests {
         editor.insert_text("n");
         editor.move_caret(Move::NextPlaceholder, false);
         editor.insert_text("f(x");
-        editor.insert_template(&MathNode::with_children(
+        editor.insert_template_wrapping_previous(&MathNode::with_children(
             "msub",
             vec![MathNode::new("mrow"), MathNode::new("mrow")],
         ));
@@ -2153,6 +2160,99 @@ mod regression_tests {
                 },
                 "{source} right"
             );
+        }
+    }
+
+    #[test]
+    fn template_insertion_only_wraps_explicit_selection_and_places_big_op_selection_on_right() {
+        // 1. Without selection, accent/bar/box/script templates leave existing tokens untouched
+        //    and keep empty placeholder boxes.
+        for source in [
+            r"\widehat{#?}",
+            r"\overline{#?}",
+            r"\boxed{#?}",
+            r"\prescript{#?}{}{#?}",
+            "^{#?}",
+        ] {
+            let tpl = eqntide::catalog::template(source).unwrap();
+            let mut editor = Editor::default();
+            editor.insert_text("y=");
+            editor.insert_template(&tpl);
+            assert_eq!(editor.math().children.len(), 3, "{source}");
+            assert_eq!(editor.math().children[0].text, "y", "{source}");
+            assert_eq!(editor.math().children[1].text, "=", "{source}");
+            assert!(
+                editor
+                    .node(editor.caret().node)
+                    .is_some_and(|slot| slot.text.is_empty() && slot.children.is_empty()),
+                "{source} should place caret in empty placeholder"
+            );
+        }
+
+        // 2. With active selection, `Sums`/`BigOperators`/`Integrals` place selection into the
+        //    trailing right-hand operand placeholder and move caret to the lower limit.
+        for source in [
+            r"\sum\limits_{#?}^{#?} #?",
+            r"\prod\nolimits_{#?}^{#?} #?",
+            r"\int\limits_{#?}^{#?} #?",
+            r"\int\nolimits_{#?} #?",
+        ] {
+            let tpl = eqntide::catalog::template(source).unwrap();
+            let mut editor = Editor::default();
+            editor.insert_text("fx");
+            editor.select_all();
+            editor.insert_template(&tpl);
+            let wrapper = &editor.math().children[0];
+            assert_eq!(wrapper.tag, "mrow", "{source}");
+            let big_op = &wrapper.children[0];
+            let trailing = &wrapper.children[1];
+            assert!(
+                big_op.children[1].children.is_empty(),
+                "{source}: lower limit must stay empty"
+            );
+            assert_eq!(
+                trailing
+                    .children
+                    .iter()
+                    .map(|node| node.text.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["f", "x"],
+                "{source}: selection must go into trailing operand slot"
+            );
+            let lower_limit_id = editor.root().children[0].children[0].children[1].id;
+            assert_eq!(
+                editor.caret(),
+                Caret {
+                    node: lower_limit_id,
+                    offset: 0,
+                },
+                "{source}"
+            );
+        }
+
+        // 3. `\lim`, `\min`, `\max` keep wrapping active selection into their lower limit.
+        for (source, expected_latex) in [
+            (r"\lim_{#? \to #?}", r"\lim_{x \rightarrow }"),
+            (r"\min_{#?}", r"\min_{x}"),
+            (r"\max_{#?}", r"\max_{x}"),
+        ] {
+            let tpl = eqntide::catalog::template(source).unwrap();
+            let mut editor = Editor::default();
+            editor.insert_text("x");
+            editor.select_all();
+            editor.insert_template(&tpl);
+            assert_eq!(editor.math().to_latex(), expected_latex, "{source}");
+        }
+
+        // 4. Slot-free symbols (`\int`, `\sum`, `\prod`) replace any active selection.
+        for source in [r"\int", r"\sum", r"\prod"] {
+            let tpl = eqntide::catalog::template(source).unwrap();
+            let mut editor = Editor::default();
+            editor.insert_text("x");
+            editor.select_all();
+            editor.insert_template(&tpl);
+            assert_eq!(editor.math().children.len(), 1, "{source}");
+            assert_eq!(editor.math().children[0].tag, "mo", "{source}");
         }
     }
 }
