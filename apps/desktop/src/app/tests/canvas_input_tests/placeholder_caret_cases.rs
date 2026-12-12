@@ -216,6 +216,204 @@ fn nested_caret_vertical_bounds_match_active_slot_selection_band() {
     }
 }
 
+#[test]
+fn placeholder_slots_are_cap_height_baseline_squares_across_zoom_and_accents() {
+    let expected_height = 0.66 * CANVAS_FONT_PT;
+    let expected_width = 0.74 * CANVAS_FONT_PT;
+    for zoom in [1.5, 2.0, 4.0] {
+        for dpi in [1.0, 1.25, 2.0] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(dpi);
+            let mut app = crate::app::tests::helpers::app();
+            type_canvas(&mut app, "ABC+");
+            app.insert_template(r"\widehat{#?}");
+            app.zoom = zoom;
+            app.sync_render(&ctx);
+
+            let rendered = app.rendered.as_ref().unwrap();
+            assert_eq!(rendered.placeholders.len(), 1);
+            let slot = &rendered.placeholders[0];
+            assert!((slot.width - expected_width).abs() < 0.01);
+            assert!((slot.height - expected_height).abs() < 0.01);
+
+            let letter_a = rendered
+                .preview
+                .regions
+                .iter()
+                .find(|region| region.path == [0])
+                .unwrap();
+            assert!(
+                (slot.y + slot.height - letter_a.baseline).abs() < 0.01,
+                "placeholder bottom {} must align with ABC baseline {}",
+                slot.y + slot.height,
+                letter_a.baseline
+            );
+            assert_contained(&app);
+        }
+    }
+
+    // Verify dashed stroke width and corner-symmetric segments scale across zoom and ScriptScript levels.
+    let ctx = egui::Context::default();
+    let mut app = crate::app::tests::helpers::app();
+    assert!(app.load_math(
+        "<math><msup><mi>x</mi><msup><mi>y</mi><mrow/></msup></msup></math>",
+        None,
+        None,
+    ));
+    app.sync_render(&ctx);
+    let pal = app.active_canvas_palette(ctx.theme() == egui::Theme::Dark);
+    let collect_stroke_widths = |target_app: &mut App| -> Vec<f32> {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 180.0))),
+                ..Default::default()
+            },
+            |ui| {
+                target_app.draw_canvas(ui);
+            },
+        );
+        out.textures_delta.clear();
+        out.shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::LineSegment { stroke, .. }
+                    if stroke.color == pal.placeholder_stroke =>
+                {
+                    Some(stroke.width)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    app.zoom = 1.5;
+    let widths_small = collect_stroke_widths(&mut app);
+    app.zoom = 4.0;
+    let widths_large = collect_stroke_widths(&mut app);
+    assert!(widths_small.len() >= 8 && widths_large.len() >= 8);
+    assert!(widths_large[0] > widths_small[0]);
+}
+
+#[test]
+fn placeholder_matches_uppercase_cap_height_and_square_footprint_across_script_levels() {
+    struct LevelCase {
+        label: &'static str,
+        xml: &'static str,
+        upper_path: &'static [usize],
+        slot_path: &'static [usize],
+        expected_h: f32,
+        expected_w: f32,
+    }
+    let constants = eqntide::render::font::fonts().constants();
+    let levels = [
+        LevelCase {
+            label: "display",
+            xml: "<math><mi>H</mi><mo>+</mo><mrow/></math>",
+            upper_path: &[0],
+            slot_path: &[2],
+            expected_h: 0.66 * CANVAS_FONT_PT,
+            expected_w: 0.74 * CANVAS_FONT_PT,
+        },
+        LevelCase {
+            label: "script",
+            xml: "<math><msup><mi>H</mi><mi>A</mi></msup><mo>+</mo><msup><mi>H</mi><mrow/></msup></math>",
+            upper_path: &[0, 1],
+            slot_path: &[2, 1],
+            expected_h: 0.71 * CANVAS_FONT_PT * constants.script_percent_scale_down,
+            expected_w: 0.79 * CANVAS_FONT_PT * constants.script_percent_scale_down,
+        },
+        LevelCase {
+            label: "scriptscript",
+            xml: "<math><msup><mi>H</mi><msup><mi>A</mi><mi>B</mi></msup></msup><mo>+</mo><msup><mi>H</mi><msup><mi>A</mi><mrow/></msup></msup></math>",
+            upper_path: &[0, 1, 1],
+            slot_path: &[2, 1, 1],
+            expected_h: 0.74 * CANVAS_FONT_PT * constants.script_script_percent_scale_down,
+            expected_w: 0.82 * CANVAS_FONT_PT * constants.script_script_percent_scale_down,
+        },
+    ];
+
+    for zoom in [1.0, 1.5, 2.0, 4.0] {
+        for case in &levels {
+            let ctx = egui::Context::default();
+            let mut app = crate::app::tests::helpers::app();
+            assert!(app.load_math(case.xml, None, None), "{}", case.label);
+            app.zoom = zoom;
+            app.sync_render(&ctx);
+
+            let rendered = app.rendered.as_ref().unwrap();
+            let slot = rendered
+                .placeholders
+                .iter()
+                .find(|region| region.path.as_slice() == case.slot_path)
+                .expect(case.label);
+            let upper = rendered
+                .preview
+                .regions
+                .iter()
+                .find(|region| region.path.as_slice() == case.upper_path)
+                .expect(case.label);
+
+            assert!(
+                (slot.height - case.expected_h).abs() < 0.01,
+                "{} zoom={zoom}",
+                case.label
+            );
+            assert!(
+                (slot.width - case.expected_w).abs() < 0.01,
+                "{} zoom={zoom}",
+                case.label
+            );
+            assert!(
+                (slot.height - upper.height).abs() < 0.1,
+                "{} zoom={zoom}: slot.height={} vs upper.height={}",
+                case.label,
+                slot.height,
+                upper.height
+            );
+            assert!(
+                (slot.y + slot.height - upper.baseline).abs() < 0.01,
+                "{} zoom={zoom}: slot bottom must rest on uppercase baseline",
+                case.label
+            );
+
+            let pal = app.active_canvas_palette(ctx.theme() == egui::Theme::Dark);
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 200.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    app.draw_canvas(ui);
+                },
+            );
+            out.textures_delta.clear();
+            let mut min_x = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut min_y = f32::INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            let mut stroke_w = 0.0_f32;
+            for clipped in &out.shapes {
+                if let egui::Shape::LineSegment { points, stroke } = &clipped.shape {
+                    if stroke.color == pal.placeholder_stroke {
+                        stroke_w = stroke.width;
+                        min_x = min_x.min(points[0].x).min(points[1].x);
+                        max_x = max_x.max(points[0].x).max(points[1].x);
+                        min_y = min_y.min(points[0].y).min(points[1].y);
+                        max_y = max_y.max(points[0].y).max(points[1].y);
+                    }
+                }
+            }
+            assert!(stroke_w > 0.0, "{} zoom={zoom}", case.label);
+            let outer_w = (max_x - min_x) + stroke_w;
+            let outer_h = (max_y - min_y) + stroke_w;
+            assert!(
+                (outer_w - outer_h).abs() < 1e-3,
+                "{} zoom={zoom}: painted outer box must be 1:1 square ({outer_w} x {outer_h})",
+                case.label
+            );
+        }
+    }
+}
+
 #[track_caller]
 fn assert_contained(app: &App) -> Rect {
     let scale = app.zoom * 96.0 / 72.0;
@@ -240,7 +438,8 @@ fn assert_contained(app: &App) -> Rect {
         "{caret:?} must fit in {bounds:?}"
     );
     assert!(caret.top() > bounds.top() && caret.bottom() < bounds.bottom());
-    assert!(caret.left() > bounds.left() && caret.left() - bounds.left() <= 3.51);
+    let square_left = bounds.left() + (bounds.width() - bounds.height()).max(0.0) * 0.5;
+    assert!(caret.left() > square_left && caret.left() - square_left <= bounds.height() * 0.35);
     assert!((caret.center().y - bounds.center().y).abs() < 0.001);
     assert!((caret.height() / bounds.height() - 0.76).abs() < 0.001);
     assert!(caret.height() > 0.0);

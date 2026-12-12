@@ -195,12 +195,21 @@ impl App {
     ) -> Rect {
         let width = slot.width * scale;
         let height = slot.height * scale;
-        let caret_width = width.min(1.0);
-        let inset_x = ((width - caret_width) * 0.5).clamp(0.0, 3.5);
-        let inset_y = height * PLACEHOLDER_CARET_VERTICAL_INSET_RATIO;
+        let side = height.min(width);
+        let square_left = (width - side) * 0.5;
+        let square_top = (height - side) * 0.5;
+        let caret_width = side.min(1.0);
+        let stroke_w = (side * 0.055).clamp(0.85, 1.5);
+        let inner_inset = ((side - caret_width) * 0.5).min(stroke_w + (side * 0.14).max(0.8));
+        let inset_x = square_left + inner_inset;
+        let inset_y = side * PLACEHOLDER_CARET_VERTICAL_INSET_RATIO;
         Rect::from_min_size(
-            origin + Vec2::new(slot.x * scale + inset_x, slot.y * scale + inset_y),
-            Vec2::new(caret_width, height - 2.0 * inset_y),
+            origin
+                + Vec2::new(
+                    slot.x * scale + inset_x,
+                    slot.y * scale + square_top + inset_y,
+                ),
+            Vec2::new(caret_width, side - 2.0 * inset_y),
         )
     }
 

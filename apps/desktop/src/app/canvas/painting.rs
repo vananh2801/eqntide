@@ -373,30 +373,205 @@ impl App {
         pal.apply_scrollbar_colors(ui.visuals_mut());
     }
 
-    /// Paints an empty structural slot as an unfilled dashed box with light corner rounding.
+    /// Paints an empty structural slot as an unfilled dashed 1:1 square matching cap height.
     pub(in crate::app) fn paint_placeholder(
         painter: &egui::Painter,
         rect: Rect,
         pal: CanvasPalette,
     ) {
-        let rect = rect.shrink(1.0);
-        let radius = theme::CANVAS_OVERLAY_CORNER_RADIUS;
+        let side = rect.height().min(rect.width());
+        let stroke_w = (side * 0.055).clamp(0.85, 1.5);
+        // Strip layout sidebearings and half-stroke thickness so the outer painted dashed
+        // square spans `side x side` flush from cap height down to the baseline.
+        let horiz_bearing = ((rect.width() - side) * 0.5).max(0.0);
+        let vert_bearing = ((rect.height() - side) * 0.5).max(0.0);
+        let rect = rect.shrink2(Vec2::new(
+            horiz_bearing + stroke_w * 0.5,
+            vert_bearing + stroke_w * 0.5,
+        ));
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return;
+        }
+        let inner_side = rect.width().min(rect.height());
+        let radius =
+            (inner_side * 0.11).clamp(0.8, f32::from(theme::CANVAS_OVERLAY_CORNER_RADIUS.nw));
         if pal.placeholder_bg.a() > 0 {
             painter.rect_filled(rect, radius, pal.placeholder_bg);
         }
-        let mut path = vec![];
-        egui::epaint::tessellator::path::rounded_rectangle(
-            &mut path,
-            egui::epaint::RoundedRect::new(rect, radius),
+        paint_symmetric_dashed_rounded_rect(
+            painter,
+            rect,
+            radius,
+            Stroke::new(stroke_w, pal.placeholder_stroke),
         );
-        if let Some(&first) = path.first() {
-            path.push(first);
+    }
+}
+
+fn paint_symmetric_dashed_rounded_rect(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    stroke: Stroke,
+) {
+    let corner_radius = radius
+        .min(rect.width() * 0.5)
+        .min(rect.height() * 0.5)
+        .max(0.0);
+    let left_cx = rect.left() + corner_radius;
+    let right_cx = rect.right() - corner_radius;
+    let top_cy = rect.top() + corner_radius;
+    let bottom_cy = rect.bottom() - corner_radius;
+
+    let mut loop_pts: Vec<Pos2> = Vec::with_capacity(24);
+    let mut push_arc = |center: Pos2, start_angle: f32, end_angle: f32, steps: usize| -> usize {
+        for step in 0..=steps {
+            let ratio = step as f32 / steps as f32;
+            let angle = start_angle + (end_angle - start_angle) * ratio;
+            let pt = Pos2::new(
+                center.x + corner_radius * angle.cos(),
+                center.y + corner_radius * angle.sin(),
+            );
+            if loop_pts.last().is_none_or(|prev| prev.distance(pt) > 1e-4) {
+                loop_pts.push(pt);
+            }
         }
-        painter.extend(egui::Shape::dashed_line(
-            &path,
-            Stroke::new(1.2, pal.placeholder_stroke),
-            4.0,
-            3.0,
-        ));
+        loop_pts.len() - 1
+    };
+
+    // Walk clockwise starting at the top-left corner's 45-degree midpoint so every
+    // corner and edge receives identical symmetric dash placement.
+    let frac_pi_4 = std::f32::consts::FRAC_PI_4;
+    let half_pi = std::f32::consts::FRAC_PI_2;
+    let pi = std::f32::consts::PI;
+    push_arc(Pos2::new(left_cx, top_cy), pi + frac_pi_4, 1.5 * pi, 2);
+    let top_right_mid_idx = push_arc(
+        Pos2::new(right_cx, top_cy),
+        1.5 * pi,
+        1.5 * pi + frac_pi_4,
+        2,
+    );
+    push_arc(
+        Pos2::new(right_cx, top_cy),
+        1.5 * pi + frac_pi_4,
+        2.0 * pi,
+        2,
+    );
+    let bottom_right_mid_idx = push_arc(Pos2::new(right_cx, bottom_cy), 0.0, frac_pi_4, 2);
+    push_arc(Pos2::new(right_cx, bottom_cy), frac_pi_4, half_pi, 2);
+    let bottom_left_mid_idx = push_arc(
+        Pos2::new(left_cx, bottom_cy),
+        half_pi,
+        half_pi + frac_pi_4,
+        2,
+    );
+    push_arc(Pos2::new(left_cx, bottom_cy), half_pi + frac_pi_4, pi, 2);
+    push_arc(Pos2::new(left_cx, top_cy), pi, pi + frac_pi_4, 2);
+
+    if loop_pts.len() < 2 {
+        return;
+    }
+    let mut cum_len = Vec::with_capacity(loop_pts.len());
+    cum_len.push(0.0);
+    for idx in 1..loop_pts.len() {
+        let seg_len = loop_pts[idx - 1].distance(loop_pts[idx]);
+        cum_len.push(cum_len[idx - 1] + seg_len);
+    }
+    let total_len = *cum_len.last().unwrap_or(&0.0);
+    if total_len <= 0.0 {
+        return;
+    }
+
+    let side_anchors = [
+        0.0,
+        cum_len[top_right_mid_idx],
+        cum_len[bottom_right_mid_idx],
+        cum_len[bottom_left_mid_idx],
+        total_len,
+    ];
+    let mut edge_dashes = Vec::with_capacity(4);
+    for idx in 0..4 {
+        let edge_start = side_anchors[idx];
+        let edge_end = side_anchors[idx + 1];
+        let edge_len = edge_end - edge_start;
+        let cycles = if edge_len < 13.0 {
+            1usize
+        } else if edge_len < 26.0 {
+            2usize
+        } else {
+            3usize
+        };
+        let period = edge_len / cycles as f32;
+        let dash = period * 0.58;
+        edge_dashes.push(dash);
+        for cycle in 1..cycles {
+            let center = edge_start + cycle as f32 * period;
+            emit_loop_dash_span(
+                painter,
+                &loop_pts,
+                &cum_len,
+                center - dash * 0.5,
+                center + dash * 0.5,
+                stroke,
+            );
+        }
+    }
+
+    // Emit the 4 corner brackets wrapping symmetrically around each corner midpoint.
+    for idx in 0..4 {
+        let corner_pos = side_anchors[idx];
+        let prev_half = edge_dashes[(idx + 3) % 4] * 0.5;
+        let next_half = edge_dashes[idx] * 0.5;
+        if idx == 0 {
+            emit_loop_dash_span(
+                painter,
+                &loop_pts,
+                &cum_len,
+                total_len - prev_half,
+                total_len,
+                stroke,
+            );
+            emit_loop_dash_span(painter, &loop_pts, &cum_len, 0.0, next_half, stroke);
+        } else {
+            emit_loop_dash_span(
+                painter,
+                &loop_pts,
+                &cum_len,
+                corner_pos - prev_half,
+                corner_pos + next_half,
+                stroke,
+            );
+        }
+    }
+}
+
+fn emit_loop_dash_span(
+    painter: &egui::Painter,
+    loop_pts: &[Pos2],
+    cum_len: &[f32],
+    start_s: f32,
+    end_s: f32,
+    stroke: Stroke,
+) {
+    let total_len = *cum_len.last().unwrap_or(&0.0);
+    let span_start = start_s.clamp(0.0, total_len);
+    let span_end = end_s.clamp(0.0, total_len);
+    if span_end <= span_start + 1e-4 {
+        return;
+    }
+    for idx in 0..loop_pts.len() - 1 {
+        let seg_start = cum_len[idx];
+        let seg_end = cum_len[idx + 1];
+        let seg_len = seg_end - seg_start;
+        if seg_len <= 1e-5 || seg_end <= span_start || seg_start >= span_end {
+            continue;
+        }
+        let ratio_a = ((span_start - seg_start) / seg_len).clamp(0.0, 1.0);
+        let ratio_b = ((span_end - seg_start) / seg_len).clamp(0.0, 1.0);
+        if ratio_b <= ratio_a + 1e-4 {
+            continue;
+        }
+        let pt_a = loop_pts[idx].lerp(loop_pts[idx + 1], ratio_a);
+        let pt_b = loop_pts[idx].lerp(loop_pts[idx + 1], ratio_b);
+        painter.line_segment([pt_a, pt_b], stroke);
     }
 }
