@@ -47,6 +47,7 @@ pub(super) fn handle_session_route(
                 && !route_path.ends_with("/submit")
                 && !route_path.ends_with("/cancel")
                 && !route_path.ends_with("/close")
+                && !route_path.ends_with("/ack")
                 && route_path != "/session/latest" =>
         {
             let session_id = route_path.strip_prefix("/session/").unwrap_or("");
@@ -101,6 +102,11 @@ pub(super) fn handle_session_route(
                 && (route_path.ends_with("/close") || route_path.ends_with("/cancel")) =>
         {
             Some(handle_session_cancel(path, session_mgr, origin))
+        }
+        (Method::Post, route_path)
+            if route_path.starts_with("/session/") && route_path.ends_with("/ack") =>
+        {
+            Some(handle_session_ack(path, session_mgr, origin))
         }
         _ => None,
     }
@@ -476,6 +482,29 @@ fn handle_session_cancel(
         200,
         &SessionActionResponse {
             status: "cancelled".into(),
+            session_id: session_id.into(),
+        },
+        origin,
+    )
+}
+
+fn handle_session_ack(
+    path: &str,
+    session_mgr: &SessionManager,
+    origin: Option<&str>,
+) -> HttpResponse {
+    let session_id = path
+        .strip_prefix("/session/")
+        .and_then(|rest| rest.strip_suffix("/ack"))
+        .unwrap_or("");
+    if session_id.is_empty() {
+        return error_response(400, "missing session id in path", origin);
+    }
+    session_mgr.acknowledge_session(session_id);
+    json_response(
+        200,
+        &SessionActionResponse {
+            status: "ok".into(),
             session_id: session_id.into(),
         },
         origin,

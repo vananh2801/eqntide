@@ -2,7 +2,7 @@
 
 use super::{
     lock_unpoisoned, remove_artifact_paths, take_ready_artifacts, SessionEntry, SessionManager,
-    SessionState, MAX_SESSIONS,
+    SessionState, DEFAULT_READY_SESSION_MAX_AGE, MAX_SESSIONS,
 };
 use std::{
     collections::HashMap,
@@ -29,10 +29,11 @@ impl SessionManager {
         evict_waiting_when_full: bool,
     ) -> Result<String, &'static str> {
         let mut evicted_paths = Vec::new();
+        let ready_max_age = max_age.min(DEFAULT_READY_SESSION_MAX_AGE);
         let inserted = {
             let mut lock = lock_unpoisoned(&self.sessions);
             if !lock.contains_key(&id) && lock.len() >= MAX_SESSIONS {
-                evict_expired_locked(&mut lock, max_age, &mut evicted_paths);
+                evict_expired_locked(&mut lock, max_age, ready_max_age, &mut evicted_paths);
                 while lock.len() >= MAX_SESSIONS {
                     if !evict_oldest_locked(&mut lock, false, &mut evicted_paths) {
                         break;
@@ -66,11 +67,18 @@ impl SessionManager {
 pub(super) fn evict_expired_locked(
     sessions: &mut HashMap<String, Arc<SessionEntry>>,
     max_age: Duration,
+    ready_max_age: Duration,
     stale_paths: &mut Vec<String>,
 ) {
     sessions.retain(|_, entry| {
         let data = lock_unpoisoned(&entry.data);
-        if data.created_at.elapsed() < max_age {
+        let expired = match &data.state {
+            SessionState::Ready { .. } => {
+                data.ready_at.unwrap_or(data.created_at).elapsed() >= ready_max_age
+            }
+            _ => data.created_at.elapsed() >= max_age,
+        };
+        if !expired {
             true
         } else {
             stale_paths.extend(take_ready_artifacts(&data.state));

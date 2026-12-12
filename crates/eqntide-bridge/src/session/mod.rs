@@ -14,11 +14,13 @@ pub(crate) const MAX_SESSIONS: usize = 128;
 
 const DEFAULT_TARGET_MODE: &str = "omml";
 const DEFAULT_SESSION_MAX_AGE: Duration = Duration::from_secs(3600);
+const DEFAULT_READY_SESSION_MAX_AGE: Duration = Duration::from_secs(120);
 const SNIPPET_TEMP_PREFIX: &str = "eqntide_snippet_";
 const SNIPPET_SWEEP_INTERVAL_SECS: u64 = 60;
 const MAX_DIAGNOSTIC_PREVIEW_CHARS: usize = 2048;
 
 static LAST_SNIPPET_SWEEP_SECS: AtomicU64 = AtomicU64::new(0);
+static LAST_SESSION_CLEANUP_SECS: AtomicU64 = AtomicU64::new(0);
 
 /// Callback invoked whenever the bridge records a [`DiagnosticEvent`].
 pub type DiagnosticCallback = Arc<dyn Fn(&DiagnosticEvent) + Send + Sync + 'static>;
@@ -102,6 +104,7 @@ pub struct SessionData {
     pub operation: String,
     pub target_mode: String,
     pub created_at: Instant,
+    pub ready_at: Option<Instant>,
     pub state: SessionState,
 }
 
@@ -543,6 +546,7 @@ impl SessionManager {
                     && path_ref != output.pptx_path.as_deref()
             });
             data.target_mode = output.target_mode.clone();
+            data.ready_at = Some(Instant::now());
             data.state = SessionState::Ready {
                 target_mode: output.target_mode,
                 mathml: output.mathml,
@@ -574,6 +578,7 @@ impl SessionManager {
         let stale_paths = {
             let mut data = lock_unpoisoned(&entry.data);
             let paths = take_ready_artifacts(&data.state);
+            data.ready_at = None;
             data.state = SessionState::Cancelled;
             paths
         };
@@ -629,12 +634,50 @@ impl SessionManager {
         }
     }
 
+    /// Remove a completed or cancelled session upon client acknowledgment.
+    ///
+    /// Leaves active `Waiting` sessions intact and returns `true` if a completed entry was removed.
+    pub(super) fn acknowledge_session(&self, id: &str) -> bool {
+        let can_remove = {
+            let lock = lock_unpoisoned(&self.sessions);
+            let Some(entry) = lock.get(id) else {
+                return false;
+            };
+            let data = lock_unpoisoned(&entry.data);
+            !matches!(data.state, SessionState::Waiting)
+        };
+        if can_remove {
+            self.remove_session(id)
+        } else {
+            false
+        }
+    }
+
+    /// Periodically clean up expired waiting and completed sessions on conversion traffic.
+    pub(super) fn maybe_cleanup_stale(&self, max_age: Duration) {
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        let last_secs = LAST_SESSION_CLEANUP_SECS.load(Ordering::Relaxed);
+        if now_secs.saturating_sub(last_secs) < SNIPPET_SWEEP_INTERVAL_SECS {
+            return;
+        }
+        if LAST_SESSION_CLEANUP_SECS
+            .compare_exchange(last_secs, now_secs, Ordering::SeqCst, Ordering::Relaxed)
+            .is_ok()
+        {
+            self.cleanup_stale(max_age);
+        }
+    }
+
     /// Clean up sessions older than `max_age` and remove associated temporary `.emf`, `.png`, and `.pptx` files.
     pub fn cleanup_stale(&self, max_age: Duration) {
+        let ready_max_age = max_age.min(DEFAULT_READY_SESSION_MAX_AGE);
         let mut stale_paths = Vec::new();
         {
             let mut lock = lock_unpoisoned(&self.sessions);
-            evict_expired_locked(&mut lock, max_age, &mut stale_paths);
+            evict_expired_locked(&mut lock, max_age, ready_max_age, &mut stale_paths);
         }
         remove_artifact_paths(stale_paths);
         if max_age >= Duration::from_secs(SNIPPET_SWEEP_INTERVAL_SECS) {
@@ -759,6 +802,7 @@ fn build_session_entry(
             action_id,
             operation,
             created_at: Instant::now(),
+            ready_at: None,
             state: SessionState::Waiting,
         }),
         cond: Condvar::new(),

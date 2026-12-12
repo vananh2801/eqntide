@@ -2605,3 +2605,53 @@ fn desktop_launcher_ignores_cwd_binary_and_relative_env_paths() {
         verified_desktop_binary_candidates(Some(override_bin.as_os_str()), Some(&fake_cli), None);
     assert_eq!(verified_with_override.first(), Some(&override_bin));
 }
+
+#[test]
+fn session_ack_endpoint_removes_ready_session_and_is_idempotent() {
+    let server = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+
+    let waiting_id = server
+        .session_manager()
+        .create_session("<math/>".into(), None, None);
+    let ready_id = server
+        .session_manager()
+        .create_session("<math/>".into(), None, None);
+    server
+        .session_manager()
+        .update_session(
+            &ready_id,
+            "<math><mi>x</mi></math>".into(),
+            "opc".into(),
+            "<omml/>".into(),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("mark ready");
+
+    let post_ack = |session_id: &str| {
+        send_raw_http(
+            addr,
+            &format!(
+                "POST /session/{session_id}/ack HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            ),
+        )
+    };
+
+    // Acking a Waiting session returns 200 without dropping it.
+    let waiting_resp = post_ack(&waiting_id);
+    assert_eq!(waiting_resp.status, 200, "{}", waiting_resp.body);
+    assert!(server.session_manager().get_session(&waiting_id).is_some());
+
+    // Acking a Ready session removes it immediately; repeated acks remain 200.
+    let ready_resp = post_ack(&ready_id);
+    assert_eq!(ready_resp.status, 200, "{}", ready_resp.body);
+    assert!(server.session_manager().get_session(&ready_id).is_none());
+
+    let repeat_resp = post_ack(&ready_id);
+    assert_eq!(repeat_resp.status, 200, "{}", repeat_resp.body);
+}

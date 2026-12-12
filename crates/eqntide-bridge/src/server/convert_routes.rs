@@ -75,6 +75,7 @@ pub(super) fn handle_snippet_conversion(
     origin: Option<&str>,
 ) {
     crate::session::maybe_sweep_stale_snippets(super::SESSION_MAX_AGE);
+    session_mgr.maybe_cleanup_stale(super::SESSION_MAX_AGE);
     let body = match read_body(&mut req) {
         Ok(body) => body,
         Err(err) => {
@@ -150,6 +151,7 @@ pub(super) fn handle_snippets_conversion(
     origin: Option<&str>,
 ) {
     crate::session::maybe_sweep_stale_snippets(super::SESSION_MAX_AGE);
+    session_mgr.maybe_cleanup_stale(super::SESSION_MAX_AGE);
     let body = match read_body(&mut req) {
         Ok(body) => body,
         Err(err) => {
@@ -259,6 +261,7 @@ pub(super) fn handle_flat_opc_batch_conversion(
     origin: Option<&str>,
 ) {
     crate::session::maybe_sweep_stale_snippets(super::SESSION_MAX_AGE);
+    session_mgr.maybe_cleanup_stale(super::SESSION_MAX_AGE);
     let body = match read_body(&mut req) {
         Ok(body) => body,
         Err(err) => {

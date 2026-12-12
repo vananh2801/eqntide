@@ -419,3 +419,75 @@ fn concurrent_admission_rechecks_final_slot() {
     });
     assert_eq!(manager.session_count(), MAX_SESSIONS);
 }
+
+#[test]
+fn ready_session_evicts_after_short_grace_while_waiting_persists_and_ack_cleans_immediately() {
+    let mgr = SessionManager::new();
+    let waiting_id = mgr.create_session("<math><mi>w</mi></math>".into(), None, None);
+    let ready_id = mgr.create_session("<math><mi>r</mi></math>".into(), None, None);
+
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let emf_path = temp_dir.path().join("ready-evict.emf");
+    std::fs::write(&emf_path, b"emf").expect("write emf");
+    mgr.update_session(
+        &ready_id,
+        "<math/>".into(),
+        "opc".into(),
+        "<omml/>".into(),
+        Some(emf_path.to_string_lossy().into_owned()),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("mark ready");
+
+    // Backdate ready_at beyond DEFAULT_READY_SESSION_MAX_AGE while keeping created_at fresh.
+    {
+        let lock = lock_unpoisoned(&mgr.sessions);
+        let entry = lock.get(&ready_id).expect("ready session present");
+        let mut data = lock_unpoisoned(&entry.data);
+        data.ready_at =
+            Some(Instant::now() - DEFAULT_READY_SESSION_MAX_AGE - Duration::from_secs(1));
+    }
+
+    mgr.cleanup_stale(Duration::from_secs(3600));
+    assert!(
+        mgr.get_session(&ready_id).is_none(),
+        "expired ready session should be evicted"
+    );
+    assert!(
+        !emf_path.exists(),
+        "evicted ready session artifact should be removed"
+    );
+    assert!(
+        mgr.get_session(&waiting_id).is_some(),
+        "active waiting session must survive"
+    );
+
+    // acknowledge_session removes Ready immediately without touching Waiting sessions.
+    assert!(!mgr.acknowledge_session(&waiting_id));
+    assert!(mgr.get_session(&waiting_id).is_some());
+
+    let ack_emf = temp_dir.path().join("ack.emf");
+    std::fs::write(&ack_emf, b"emf").expect("write ack emf");
+    mgr.update_session(
+        &waiting_id,
+        "<math/>".into(),
+        "opc".into(),
+        "<omml/>".into(),
+        Some(ack_emf.to_string_lossy().into_owned()),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("mark waiting ready");
+    assert!(mgr.acknowledge_session(&waiting_id));
+    assert!(mgr.get_session(&waiting_id).is_none());
+    assert!(!ack_emf.exists());
+    assert!(
+        !mgr.acknowledge_session(&waiting_id),
+        "acknowledge must be idempotent"
+    );
+}
