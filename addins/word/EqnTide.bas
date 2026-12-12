@@ -309,15 +309,21 @@ Public Sub ToggleLatexMacro()
                                 If bridgeAborted Then Exit For
                             End If
                             Set chunkRanges(chunkCount) = matchRanges(i)
+                            Set matchRanges(i) = Nothing
                             chunkItems(chunkCount) = itemJson
                             chunkRawTexts(chunkCount) = matches(i).RawText
                             chunkCount = chunkCount + 1
                             chunkBytes = chunkBytes + Len(itemJson)
                             YieldIfNeeded m_LastYield
                         Next i
+                        Erase matchRanges
                         If chunkCount > 0 And Not bridgeAborted Then
                             FlushWordLatexBatch actionId, chunkRanges, chunkItems, chunkRawTexts, chunkCount, False, matchCount, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                        Else
+                            ReleaseBatchSlots chunkRanges, chunkItems, chunkCount
                         End If
+                        chunkCount = 0
+                        chunkBytes = 0
                         handled = True
                     End If
                 End If
@@ -443,6 +449,7 @@ Public Sub ToggleLatexMacro()
                                             Set shapeRange = ValidateWordSource(shpSources(shpChunkIdx))
                                             TrimTrailingRangeBreaks shapeRange
                                             If TryReplaceWordRange(shapeRange, "$" & shpItems(shpChunkIdx).LatexText & "$", lastHttpErr, Nothing) Then batchConverted = batchConverted + 1
+                                            Set shapeRange = Nothing
                                         ElseIf Len(shpItems(shpChunkIdx).ErrorText) > 0 Then
                                             lastHttpErr = shpItems(shpChunkIdx).ErrorText
                                         End If
@@ -457,22 +464,26 @@ Public Sub ToggleLatexMacro()
                             shpBatchXml = ""
                             If shpErrKind = BRIDGE_ERR_CONNECT Then
                                 bridgeAborted = True
-                                Exit Do
                             ElseIf Len(shpErrMsg) > 0 Then
                                 lastHttpErr = shpErrMsg
                                 ReportClientError actionId, "", "toggle_tex", "convert_flat_opc_shape", shpErrMsg, ""
                                 MsgBox shpErrMsg, vbExclamation, "EqnTide Bridge"
                                 bridgeAborted = True
-                                Exit Do
                             End If
                         End If
+                        Erase shpSources
                     End If
                     shpBatchXml = ""
                 End If
 
-                If Not shpBulkHandled And Not bridgeAborted Then
+                If bridgeAborted Then
+                    ReleaseBatchSlots shpChunkRanges, shpChunkItems, shpChunkCount
+                    Exit Do
+                End If
+                If Not shpBulkHandled Then
                     For i = shpLastIdx To shpFirstIdx Step -1
                         Set shape = allShapes(i)
+                        Set allShapes(i) = Nothing
                         Set shapeRange = shape.Range.Duplicate
                         cls = QuickClassifyShape(shape)
                         If cls >= 0 Then
@@ -487,6 +498,7 @@ Public Sub ToggleLatexMacro()
                             Else
                                 shapeXml = ""
                             End If
+                            Set shape = Nothing
                             If Len(shapeXml) > 0 Then
                                 shpItemJson = BuildBatchItemJson(CStr(i), CompactFlatOpc(shapeXml), "flat_opc_mathtype", "latex", 12)
                                 shapeXml = ""
@@ -497,15 +509,20 @@ Public Sub ToggleLatexMacro()
                                     If bridgeAborted Then Exit For
                                 End If
                                 Set shpChunkRanges(shpChunkCount) = shapeRange
+                                Set shapeRange = Nothing
                                 shpChunkItems(shpChunkCount) = shpItemJson
+                                shpItemJson = ""
                                 shpChunkCount = shpChunkCount + 1
-                                shpChunkBytes = shpChunkBytes + Len(shpItemJson)
+                                shpChunkBytes = shpChunkBytes + Len(shpChunkItems(shpChunkCount - 1))
                                 handled = True
                             Else
+                                Set shapeRange = Nothing
                                 stepCount = stepCount + 1
                                 UpdateProgressStatus m_LastStatus, stepCount, totalProgress
                             End If
                         Else
+                            Set shape = Nothing
+                            Set shapeRange = Nothing
                             stepCount = stepCount + 1
                             UpdateProgressStatus m_LastStatus, stepCount, totalProgress
                         End If
@@ -513,12 +530,17 @@ Public Sub ToggleLatexMacro()
                     Next i
                     If shpChunkCount > 0 And Not bridgeAborted Then
                         FlushWordShapeBatch actionId, shpChunkRanges, shpChunkItems, shpChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr
-                        shpChunkCount = 0
-                        shpChunkBytes = 0
+                    Else
+                        ReleaseBatchSlots shpChunkRanges, shpChunkItems, shpChunkCount
                     End If
+                    shpChunkCount = 0
+                    shpChunkBytes = 0
                 End If
             End If
 
+            For i = shpFirstIdx To shpLastIdx
+                Set allShapes(i) = Nothing
+            Next i
             shpLastIdx = shpFirstIdx - 1
         Loop
     End If
@@ -608,11 +630,14 @@ Public Sub ToggleLatexMacro()
                             For omChunkIdx = omSpanCount - 1 To 0 Step -1
                                 Set subRng = ValidateWordSource(omSources(omChunkIdx))
                                 Set om = omList(omFirstIdx + omChunkIdx)
+                                Set omList(omFirstIdx + omChunkIdx) = Nothing
                                 If omItems(omChunkIdx).Ok And Len(omItems(omChunkIdx).LatexText) > 0 Then
                                     If TryReplaceWordOMath(om, omItems(omChunkIdx).LatexText, lastHttpErr) Then batchConverted = batchConverted + 1
                                 ElseIf Len(omItems(omChunkIdx).ErrorText) > 0 Then
                                     lastHttpErr = omItems(omChunkIdx).ErrorText
                                 End If
+                                Set om = Nothing
+                                Set subRng = Nothing
                                 Set omSources(omChunkIdx) = Nothing
                                 stepCount = stepCount + 1
                                 UpdateProgressStatus m_LastStatus, stepCount, totalProgress
@@ -623,24 +648,29 @@ Public Sub ToggleLatexMacro()
                         omBatchXml = ""
                         If omErrKind = BRIDGE_ERR_CONNECT Then
                             bridgeAborted = True
-                            Exit Do
                         ElseIf Len(omErrMsg) > 0 Then
                             lastHttpErr = omErrMsg
                             ReportClientError actionId, "", "toggle_tex", "convert_flat_opc_omml", omErrMsg, ""
                             MsgBox omErrMsg, vbExclamation, "EqnTide Bridge"
                             bridgeAborted = True
-                            Exit Do
                         End If
                     End If
+                    Erase omSources
                 End If
                 omBatchXml = ""
             End If
 
-            If Not omBulkHandled And Not bridgeAborted Then
+            If bridgeAborted Then
+                ReleaseBatchSlots omChunkObjs, omChunkItems, omChunkCount
+                Exit Do
+            End If
+            If Not omBulkHandled Then
                 For i = omLastIdx To omFirstIdx Step -1
                     Set om = omList(i)
+                    Set omList(i) = Nothing
                     Set mathRange = om.Range.Duplicate
                     omItemJson = BuildBatchItemJson(CStr(i), CompactFlatOpc(mathRange.WordOpenXML), "flat_opc_omml", "latex", 12)
+                    Set mathRange = Nothing
                     If omChunkCount > 0 And (omChunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or omChunkBytes + Len(omItemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
                         FlushWordOMathBatch actionId, omChunkObjs, omChunkItems, omChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr
                         omChunkCount = 0
@@ -648,18 +678,25 @@ Public Sub ToggleLatexMacro()
                         If bridgeAborted Then Exit For
                     End If
                     Set omChunkObjs(omChunkCount) = om
+                    Set om = Nothing
                     omChunkItems(omChunkCount) = omItemJson
+                    omItemJson = ""
                     omChunkCount = omChunkCount + 1
-                    omChunkBytes = omChunkBytes + Len(omItemJson)
+                    omChunkBytes = omChunkBytes + Len(omChunkItems(omChunkCount - 1))
                     YieldIfNeeded m_LastYield
                 Next i
                 If omChunkCount > 0 And Not bridgeAborted Then
                     FlushWordOMathBatch actionId, omChunkObjs, omChunkItems, omChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr
-                    omChunkCount = 0
-                    omChunkBytes = 0
+                Else
+                    ReleaseBatchSlots omChunkObjs, omChunkItems, omChunkCount
                 End If
+                omChunkCount = 0
+                omChunkBytes = 0
             End If
 
+            For i = omFirstIdx To omLastIdx
+                Set omList(i) = Nothing
+            Next i
             omLastIdx = omFirstIdx - 1
         Loop
     End If
@@ -761,6 +798,14 @@ ToggleActionCleanup:
 
 End Sub
 
+Private Sub ReleaseBatchSlots(ByRef objSlots() As Object, ByRef itemSlots() As String, ByVal slotCount As Long)
+    Dim slotIndex As Long
+    For slotIndex = 0 To slotCount - 1
+        Set objSlots(slotIndex) = Nothing
+        itemSlots(slotIndex) = ""
+    Next slotIndex
+End Sub
+
 Private Sub FlushWordLatexBatch( _
     ByVal actionId As String, _
     ByRef chunkRanges() As Object, _
@@ -780,11 +825,16 @@ Private Sub FlushWordLatexBatch( _
     For sourceIndex = 0 To chunkCount - 1
         Set original = chunkRanges(sourceIndex)
         If original.Text <> chunkRawTexts(sourceIndex) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: a LaTeX span changed before conversion."
+        chunkRawTexts(sourceIndex) = ""
         Set sources(sourceIndex) = CaptureWordSource(original)
     Next sourceIndex
+    Set original = Nothing
     Dim results() As BatchSnippetResultItem
-    Dim resultCount As Long, errKind As Long, errMsg As String
-    If Not CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg) Then
+    Dim resultCount As Long, errKind As Long, errMsg As String, callOk As Boolean
+    callOk = CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg)
+    ReleaseBatchSlots chunkRanges, chunkItems, chunkCount
+    If Not callOk Then
+        Erase sources
         If errKind = BRIDGE_ERR_CONNECT Then
             bridgeAborted = True
         ElseIf Len(errMsg) > 0 Then
@@ -801,14 +851,17 @@ Private Sub FlushWordLatexBatch( _
         If results(idx).Ok And Len(results(idx).ResultText) > 0 Then
             Set subRng = ValidateWordSource(sources(idx))
             If TryInsertWordPackage(subRng, results(idx).ResultText, moveCursorAfter, lastHttpErr) Then batchConverted = batchConverted + 1
+            Set subRng = Nothing
         ElseIf Len(results(idx).ErrorText) > 0 Then
             lastHttpErr = results(idx).ErrorText
         End If
+        results(idx).ResultText = ""
         Set sources(idx) = Nothing
         stepCount = stepCount + 1
         UpdateProgressStatus m_LastStatus, stepCount, totalCount
         YieldIfNeeded m_LastYield
     Next idx
+    Erase sources
 End Sub
 
 Private Function IsWordDisplayOMath(ByVal om As Object) As Boolean
@@ -930,8 +983,15 @@ Private Sub FlushWordOMathBatch( _
         Set sources(sourceIndex) = CaptureWordSource(original)
     Next sourceIndex
     Dim results() As BatchSnippetResultItem
-    Dim resultCount As Long, errKind As Long, errMsg As String
-    If Not CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg) Then
+    Dim resultCount As Long, errKind As Long, errMsg As String, callOk As Boolean
+    callOk = CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg)
+    Dim batchIdx As Long
+    For batchIdx = 0 To chunkCount - 1
+        chunkItems(batchIdx) = ""
+    Next batchIdx
+    If Not callOk Then
+        ReleaseBatchSlots chunkOms, chunkItems, chunkCount
+        Erase sources
         If errKind = BRIDGE_ERR_CONNECT Then
             bridgeAborted = True
         ElseIf Len(errMsg) > 0 Then
@@ -951,11 +1011,16 @@ Private Sub FlushWordOMathBatch( _
         ElseIf Len(results(idx).ErrorText) > 0 Then
             lastHttpErr = results(idx).ErrorText
         End If
+        results(idx).ResultText = ""
+        Set chunkOms(idx) = Nothing
         Set sources(idx) = Nothing
+        Set original = Nothing
         stepCount = stepCount + 1
         UpdateProgressStatus m_LastStatus, stepCount, totalCount
         YieldIfNeeded m_LastYield
     Next idx
+    ReleaseBatchSlots chunkOms, chunkItems, chunkCount
+    Erase sources
 End Sub
 
 Private Sub FlushWordShapeBatch( _
@@ -978,9 +1043,14 @@ Private Sub FlushWordShapeBatch( _
         If WordSourceSignature(CompactFlatOpc(original.WordOpenXML)) <> WordSourceSignature(payloadSource) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: an equation changed before conversion."
         Set sources(sourceIndex) = CaptureWordSource(original)
     Next sourceIndex
+    Set original = Nothing
+    payloadSource = ""
     Dim results() As BatchSnippetResultItem
-    Dim resultCount As Long, errKind As Long, errMsg As String
-    If Not CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg) Then
+    Dim resultCount As Long, errKind As Long, errMsg As String, callOk As Boolean
+    callOk = CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg)
+    ReleaseBatchSlots chunkRanges, chunkItems, chunkCount
+    If Not callOk Then
+        Erase sources
         If errKind = BRIDGE_ERR_CONNECT Then
             bridgeAborted = True
         ElseIf Len(errMsg) > 0 Then
@@ -998,14 +1068,17 @@ Private Sub FlushWordShapeBatch( _
             Set shapeRange = ValidateWordSource(sources(idx))
             TrimTrailingRangeBreaks shapeRange
             If TryReplaceWordRange(shapeRange, "$" & results(idx).ResultText & "$", lastHttpErr, Nothing, (totalCount <= 1)) Then batchConverted = batchConverted + 1
+            Set shapeRange = Nothing
         ElseIf Len(results(idx).ErrorText) > 0 Then
             lastHttpErr = results(idx).ErrorText
         End If
+        results(idx).ResultText = ""
         Set sources(idx) = Nothing
         stepCount = stepCount + 1
         UpdateProgressStatus m_LastStatus, stepCount, totalCount
         YieldIfNeeded m_LastYield
     Next idx
+    Erase sources
 End Sub
 
 ' =========================================================================
@@ -1185,6 +1258,8 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
             If Len(flatOpc) = 0 Then Err.Raise vbObjectError + 103, , "The editor returned an empty result."
             Set target = ValidateWordSource(editorSource)
             InsertFlatOpcInline target, flatOpc, True, continuation, editNativeMath
+            flatOpc = ""
+            AcknowledgeBridgeSession sessionId
             GoTo EditorActionCleanup
         End If
         If state <> "timeout" And state <> "waiting" Then
@@ -1235,6 +1310,19 @@ EditError:
 EditorActionCleanup:
     EndNativeAction
 
+End Sub
+
+Private Sub AcknowledgeBridgeSession(ByVal sessionId As String)
+    If Len(sessionId) = 0 Then Exit Sub
+    On Error Resume Next
+    Dim ackHttp As Object
+    Set ackHttp = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    ackHttp.setTimeouts 500, 500, 1000, 1500
+    ackHttp.Open "POST", BRIDGE_ROOT & "/session/" & sessionId & "/ack", False
+    ackHttp.setRequestHeader "Content-Type", "application/json"
+    SetBridgeTokenHeader ackHttp
+    ackHttp.send "{}"
+    On Error GoTo 0
 End Sub
 
 ' =========================================================================
@@ -1820,7 +1908,7 @@ Private Sub CaptureWordMutation(ByVal target As Object, ByRef snapshot As WordMu
     If Not target.InStory(probe) Then Err.Raise vbObjectError + 133, , "The source story is unavailable."
     snapshot.SourceText = target.Text
     If snapshot.Finish > snapshot.Start Then
-        snapshot.SourceXml = target.WordOpenXML
+        snapshot.SourceXml = CompactFlatOpc(target.WordOpenXML)
         If Len(snapshot.SourceXml) = 0 Then Err.Raise vbObjectError + 133, , "Word could not capture rich source content."
         snapshot.Signature = WordSourceSignature(snapshot.SourceXml)
     Else
@@ -2007,7 +2095,7 @@ End Function
 ' Resolve relationship references to their content, retaining run order and rich properties.
 Private Function WordSourceSignature(ByVal xml As String) As String
     Dim tree As Object, parts As Object, references As Object, emptyReferences As Object
-    Set tree = LoadWordXml(xml)
+    Set tree = LoadWordXml(CompactFlatOpc(xml))
     Set parts = CreateObject("Scripting.Dictionary")
     Set references = CreateObject("Scripting.Dictionary")
     Set emptyReferences = CreateObject("Scripting.Dictionary")
@@ -2028,7 +2116,13 @@ Private Function WordSourceSignature(ByVal xml As String) As String
                 name = ResolveWordPartTarget(target)
                 If Not parts.Exists(name) Then Err.Raise vbObjectError + 134, , "A source relationship is unavailable."
                 Set payload = parts(name).SelectSingleNode("*[local-name()='binaryData' or local-name()='xmlData']")
-                target = CanonicalWordNode(payload, emptyReferences)
+                If payload Is Nothing Then
+                    target = ""
+                ElseIf payload.baseName = "binaryData" Then
+                    target = DigestWordBinaryPayload(payload)
+                Else
+                    target = CanonicalWordNode(payload, emptyReferences)
+                End If
             End If
             references(WordXmlAttribute(relation, "Id")) = WordXmlAttribute(relation, "Type") & "|" & target
             End If
@@ -2046,7 +2140,7 @@ Private Function WordEquationCoreSignature(ByVal xml As String) As String
     If Len(xml) = 0 Then Exit Function
     On Error GoTo Unavailable
     Dim tree As Object, parts As Object, references As Object, emptyReferences As Object
-    Set tree = LoadWordXml(xml)
+    Set tree = LoadWordXml(CompactFlatOpc(xml))
     Set parts = CreateObject("Scripting.Dictionary")
     Set references = CreateObject("Scripting.Dictionary")
     Set emptyReferences = CreateObject("Scripting.Dictionary")
@@ -2067,39 +2161,107 @@ Private Function WordEquationCoreSignature(ByVal xml As String) As String
                     name = ResolveWordPartTarget(target)
                     If parts.Exists(name) Then
                         Set payload = parts(name).SelectSingleNode("*[local-name()='binaryData' or local-name()='xmlData']")
-                        target = CanonicalWordNode(payload, emptyReferences)
+                        If payload Is Nothing Then
+                            target = ""
+                        ElseIf payload.baseName = "binaryData" Then
+                            target = DigestWordBinaryPayload(payload)
+                        Else
+                            target = CanonicalWordNode(payload, emptyReferences)
+                        End If
                     End If
                 End If
                 references(WordXmlAttribute(relation, "Id")) = WordXmlAttribute(relation, "Type") & "|" & target
             End If
         Next relation
     End If
-    Dim eqNodes As Object, eqNode As Object, acc As String
+    Dim eqNodes As Object, eqNode As Object, chunks() As String, chunkCount As Long, chunkCap As Long
+    chunkCap = 64
+    ReDim chunks(0 To chunkCap - 1)
     Set eqNodes = tree.SelectNodes("//*[local-name()='oMath' or local-name()='object']")
     For Each eqNode In eqNodes
-        acc = acc & CanonicalWordNode(eqNode, references)
+        AppendCanonicalWordNode eqNode, references, chunks, chunkCount, chunkCap
     Next eqNode
-    WordEquationCoreSignature = acc
+    If chunkCount > 0 Then
+        ReDim Preserve chunks(0 To chunkCount - 1)
+        WordEquationCoreSignature = Join(chunks, "")
+    End If
 Unavailable:
 End Function
 
+Private Function DigestWordBinaryPayload(ByVal payload As Object) As String
+    If payload Is Nothing Then Exit Function
+    DigestWordBinaryPayload = "bin:" & HashWordBinaryText(payload.Text)
+End Function
+
+Private Function HashWordBinaryText(ByRef rawText As String) As String
+    Const MOD1 As Double = 4294967291#
+    Const MOD2 As Double = 4294967279#
+    Dim h1 As Double, h2 As Double, strippedLen As Long
+    Dim i As Long, rawLen As Long, chCode As Long
+    h1 = 2166136261#
+    h2 = 5381#
+    rawLen = Len(rawText)
+    For i = 1 To rawLen
+        chCode = AscW(Mid$(rawText, i, 1)) And 65535&
+        If chCode <> 9 And chCode <> 10 And chCode <> 13 And chCode <> 32 Then
+            strippedLen = strippedLen + 1
+            h1 = h1 * 131# + chCode
+            h1 = h1 - MOD1 * Int(h1 / MOD1)
+            h2 = h2 * 65599# + chCode
+            h2 = h2 - MOD2 * Int(h2 / MOD2)
+        End If
+    Next i
+    HashWordBinaryText = CStr(strippedLen) & ":" & FormatUint32Hex(h1) & ":" & FormatUint32Hex(h2)
+End Function
+
+Private Function FormatUint32Hex(ByVal value As Double) As String
+    Dim highPart As Long, lowPart As Long
+    highPart = Int(value / 65536#)
+    lowPart = CLng(value - CDbl(highPart) * 65536#)
+    FormatUint32Hex = Right$("0000" & Hex$(highPart), 4) & Right$("0000" & Hex$(lowPart), 4)
+End Function
+
+Private Sub AppendCanonicalChunk(ByRef chunks() As String, ByRef chunkCount As Long, ByRef chunkCap As Long, ByVal segment As String)
+    If Len(segment) = 0 Then Exit Sub
+    If chunkCount >= chunkCap Then
+        chunkCap = chunkCap * 2
+        ReDim Preserve chunks(0 To chunkCap - 1)
+    End If
+    chunks(chunkCount) = segment
+    chunkCount = chunkCount + 1
+End Sub
+
 Private Function CanonicalWordNode(ByVal node As Object, ByVal references As Object) As String
     If node Is Nothing Then Exit Function
+    Dim chunks() As String, chunkCount As Long, chunkCap As Long
+    chunkCap = 64
+    ReDim chunks(0 To chunkCap - 1)
+    AppendCanonicalWordNode node, references, chunks, chunkCount, chunkCap
+    If chunkCount = 0 Then Exit Function
+    ReDim Preserve chunks(0 To chunkCount - 1)
+    CanonicalWordNode = Join(chunks, "")
+End Function
+
+Private Sub AppendCanonicalWordNode(ByVal node As Object, ByVal references As Object, ByRef chunks() As String, ByRef chunkCount As Long, ByRef chunkCap As Long)
+    If node Is Nothing Then Exit Sub
     Dim value As String, xmlAttribute As Object, child As Object, name As String, attributes() As String
     Dim xmlAttributeCount As Long, leftIndex As Long, rightIndex As Long, swap As String
     If node.nodeType = 3 Or node.nodeType = 4 Then
-        value = node.nodeValue
-        If node.parentNode.baseName = "binaryData" Then
-            value = Replace$(Replace$(Replace$(Replace$(value, vbCr, ""), vbLf, ""), vbTab, ""), " ", "")
+        If Not node.parentNode Is Nothing Then
+            If node.parentNode.baseName = "binaryData" Then
+                AppendCanonicalChunk chunks, chunkCount, chunkCap, "bin:" & HashWordBinaryText(node.nodeValue)
+                Exit Sub
+            End If
         End If
-        CanonicalWordNode = CStr(Len(value)) & ":" & value
-        Exit Function
+        value = node.nodeValue
+        AppendCanonicalChunk chunks, chunkCount, chunkCap, CStr(Len(value)) & ":" & value
+        Exit Sub
     End If
-    If node.nodeType <> 1 Then Exit Function
+    If node.nodeType <> 1 Then Exit Sub
     Dim localName As String
     localName = LCase$(node.baseName)
-    If localName = "prooferr" Or localName = "sectpr" Then Exit Function
-    If localName = "bookmarkstart" And WordXmlAttribute(node, "name") = "_GoBack" Then Exit Function
+    If localName = "prooferr" Or localName = "sectpr" Then Exit Sub
+    If localName = "bookmarkstart" And WordXmlAttribute(node, "name") = "_GoBack" Then Exit Sub
     ReDim attributes(0 To node.Attributes.Length)
     For Each xmlAttribute In node.Attributes
         name = LCase$(xmlAttribute.baseName)
@@ -2135,12 +2297,12 @@ Private Function CanonicalWordNode(ByVal node As Object, ByVal references As Obj
     Else
         value = ""
     End If
-    CanonicalWordNode = "<" & node.namespaceURI & ":" & node.baseName & "[" & value & "]>"
+    AppendCanonicalChunk chunks, chunkCount, chunkCap, "<" & node.namespaceURI & ":" & node.baseName & "[" & value & "]>"
     For Each child In node.childNodes
-        CanonicalWordNode = CanonicalWordNode & CanonicalWordNode(child, references)
+        AppendCanonicalWordNode child, references, chunks, chunkCount, chunkCap
     Next child
-    CanonicalWordNode = CanonicalWordNode & "</>"
-End Function
+    AppendCanonicalChunk chunks, chunkCount, chunkCap, "</>"
+End Sub
 
 Private Function IsEquationShape(ByVal shape As Object, ByVal shapeXml As String) As Boolean
     Dim cls As Long

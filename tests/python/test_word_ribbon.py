@@ -276,6 +276,37 @@ class WordRibbon(unittest.TestCase):
         toggle_btn = self.ribbon.find('.//r:button[@id="btnToggleLatex"]', ns)
         self.assertEqual(toggle_btn.attrib.get('screentip'), 'Toggle LaTeX')
 
+    def test_word_memory_and_ack_contracts(self):
+        source = self.modules['EqnTideMacros']
+        capture_mutation = source.split('Private Sub CaptureWordMutation(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('snapshot.SourceXml = CompactFlatOpc(target.WordOpenXML)', capture_mutation)
+
+        for sig_name in ('WordSourceSignature', 'WordEquationCoreSignature'):
+            sig_fn = source.split(f'Private Function {sig_name}(', 1)[1].split('End Function', 1)[0]
+            self.assertIn('LoadWordXml(CompactFlatOpc(xml))', sig_fn)
+            self.assertIn('DigestWordBinaryPayload(payload)', sig_fn)
+
+        canon_fn = source.split('Private Function CanonicalWordNode(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('AppendCanonicalWordNode node, references, chunks, chunkCount, chunkCap', canon_fn)
+        self.assertIn('Join(chunks, "")', canon_fn)
+        self.assertNotIn('CanonicalWordNode = CanonicalWordNode &', source)
+
+        toggle_macro = source.split('Public Sub ToggleLatexMacro()', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('Erase matchRanges', toggle_macro)
+        self.assertIn('Erase shpSources', toggle_macro)
+        self.assertIn('Erase omSources', toggle_macro)
+        self.assertIn('ReleaseBatchSlots ', toggle_macro)
+
+        for flush_name in ('FlushWordLatexBatch', 'FlushWordOMathBatch', 'FlushWordShapeBatch'):
+            flush_sub = source.split(f'Private Sub {flush_name}(', 1)[1].split('End Sub', 1)[0]
+            self.assertIn('ReleaseBatchSlots ', flush_sub)
+            self.assertIn('Erase sources', flush_sub)
+
+        edit_macro = source.split('Private Sub EditInNativeDesktop(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('AcknowledgeBridgeSession sessionId', edit_macro)
+        ack_sub = source.split('Private Sub AcknowledgeBridgeSession(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('"/session/" & sessionId & "/ack"', ack_sub)
+
 
 if __name__ == '__main__':
     unittest.main()
