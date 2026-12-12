@@ -118,6 +118,8 @@ function ToggleLatex(captured) {
     function finish() {
       if (finished) return;
       finished = true;
+      equationShapes.length = 0;
+      pendingTextScans.length = 0;
       if (action.terminal && action.phase !== "completed") {
         summary.sourceConflict = true;
         summary.errors.push("Source conflict: the original presentation changed or the action was cancelled.");
@@ -192,7 +194,11 @@ function ToggleLatex(captured) {
             if ((summary.recoveryRequired || summary.sourceConflict)) return false;
           }
         },
-        finish,
+        function () {
+          textItems.length = 0;
+          textSources.length = 0;
+          finish();
+        },
         action
       );
     }
@@ -241,9 +247,12 @@ function ToggleLatex(captured) {
           actionId,
           selectConvertedBox, directShapes[dIdx].snapshot, action
         );
+        directShapes[dIdx] = null;
         if ((summary.recoveryRequired || summary.sourceConflict)) break;
       }
+      directShapes.length = 0;
       if (summary.recoveryRequired || summary.sourceConflict) {
+        mathmlShapeItems.length = 0;
         finish();
         return;
       }
@@ -289,6 +298,7 @@ function ToggleLatex(captured) {
           }
         },
         function () {
+          mathmlShapeItems.length = 0;
           convertText(textSources);
         },
         action
@@ -357,6 +367,9 @@ function ToggleLatex(captured) {
           if (scanErrors[idx]) summary.errors.push(scanErrors[idx]);
           if (scanMatches[idx]) textSources.push(scanMatches[idx]);
         }
+        scanMatches.length = 0;
+        scanErrors.length = 0;
+        pendingTextScans.length = 0;
         if (equationShapes.length === 0 && textSources.length === 0) {
           if (summary.errors.length > 0) {
             alert("Failed to analyze LaTeX in selection:\n" + summary.errors.slice(0, 3).join("\n"));

@@ -141,6 +141,7 @@ function HandleSessionResult(waitData, ctx) {
       try { ctx.afterInsert(placed); } catch (refreshError) { wpsLog("Optional insertion refresh failed: " + refreshError); }
     }
     applied = true;
+    if (ownedAction && ctx.sessionId) acknowledgeBridgeSession(ctx.sessionId);
     return true;
   } catch (error) {
     if (error.eqntideRecoveryRequired) ctx.recoveryRequired = true;

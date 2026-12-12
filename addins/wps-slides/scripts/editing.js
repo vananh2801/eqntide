@@ -91,6 +91,7 @@ function InsertEquation(ctx) {
 
 /** Replace a delimited LaTeX span inside `full` for in-place convert flows. */
 function spanReplacer(full, start, raw) {
+  var initialFull = full;
   var parent = full.Parent;
   var shape = parent && parent.TextFrame ? parent : (parent && parent.Parent);
   if (!shape || !shape.TextFrame) throw new Error("The source text container is unavailable.");
@@ -104,28 +105,99 @@ function spanReplacer(full, start, raw) {
   if (original.slice(start, start + raw.length) !== raw) throw new Error("The source text changed before replacement.");
   var prefix = original.slice(0, start);
   var suffix = original.slice(start + raw.length);
-  var fonts = [];
+  var runEntries = [];
   var paragraphs = [];
   if (!shape || !shape.TextFrame2 || !shape.TextFrame2.ThreeD || Number(shape.TextFrame2.ThreeD.Visible) !== 0) {
     throw new Error("The host cannot verify text effects for safe recovery.");
   }
-  function advancedCharacter(index) { return shape.TextFrame2.TextRange.Characters(start + index + 1, 1); }
-  for (var index = 0; index <= raw.length; index++) {
-    if (index === raw.length && (!suffix || !/[\r\n]$/.test(raw))) break;
-    var character = charactersRange(full, start + index, 1);
-    requireNoSlideActions(character);
-    if (index < raw.length) fonts.push(captureSlideFont(character, advancedCharacter(index)));
-    if (/[\r\n]/.test(raw) && (index === 0 || /[\r\n]/.test(raw.charAt(index - 1)))) {
-      if (!character.ParagraphFormat) throw new Error("The host cannot capture paragraph formatting safely.");
-      var format = character.ParagraphFormat;
-      if (!format.Bullet || Number(format.Bullet.Type) !== 0) throw new Error("Multiline bulleted text cannot be recovered safely.");
-      paragraphs.push({ offset: index, values: slideFormatSnapshot(format, ["Alignment", "BaseLineAlignment", "FarEastLineBreakControl",
-        "HangingPunctuation", "LineRuleAfter", "LineRuleBefore", "LineRuleWithin", "SpaceAfter", "SpaceBefore", "SpaceWithin", "TextDirection", "WordWrap"]),
-        bullet: { Type: 0 } });
+  function advancedRange(offset, length) {
+    return shape.TextFrame2.TextRange.Characters(start + offset + 1, length);
+  }
+  function collectRunsFrom(textRange, cuts) {
+    if (!textRange || typeof textRange.Runs !== "function") return false;
+    try {
+      var runs = null;
+      try { runs = textRange.Runs(start + 1, raw.length); } catch (_) {}
+      if (!runs || typeof runs.Count !== "number") runs = textRange.Runs();
+      if (!runs || typeof runs.Count !== "number" || runs.Count < 1) return false;
+      var spanStart1 = start + 1;
+      var spanEnd1 = spanStart1 + raw.length;
+      for (var rIdx = 1; rIdx <= runs.Count; rIdx++) {
+        var run = runs.Item(rIdx);
+        var rStart = Number(run && run.Start);
+        var rLen = Number(run && run.Length);
+        if (!isFinite(rStart) || !isFinite(rLen) || rLen <= 0) return false;
+        var rEnd = rStart + rLen;
+        if (rEnd <= spanStart1 || rStart >= spanEnd1) continue;
+        cuts[Math.max(0, rStart - spanStart1)] = true;
+        cuts[Math.min(raw.length, rEnd - spanStart1)] = true;
+      }
+      return true;
+    } catch (_) {
+      return false;
     }
   }
+  function buildInitialIntervals() {
+    var cuts = Object.create(null);
+    cuts[0] = true;
+    cuts[raw.length] = true;
+    var hasRuns = collectRunsFrom(shape.TextFrame.TextRange, cuts) || collectRunsFrom(initialFull, cuts);
+    if (hasRuns && shape.TextFrame2 && shape.TextFrame2.TextRange) {
+      collectRunsFrom(shape.TextFrame2.TextRange, cuts);
+    }
+    if (!hasRuns) {
+      var fallbackIntervals = [];
+      for (var charIdx = 0; charIdx < raw.length; charIdx++) {
+        fallbackIntervals.push({ offset: charIdx, length: 1 });
+      }
+      return fallbackIntervals;
+    }
+    var points = Object.keys(cuts).map(Number).sort(function (left, right) { return left - right; });
+    var intervals = [];
+    for (var pIdx = 0; pIdx + 1 < points.length; pIdx++) {
+      if (points[pIdx + 1] > points[pIdx]) {
+        intervals.push({ offset: points[pIdx], length: points[pIdx + 1] - points[pIdx] });
+      }
+    }
+    return intervals;
+  }
+  function captureRunInterval(offset, length) {
+    var runRange = charactersRange(full, start + offset, length);
+    requireNoSlideActions(runRange);
+    try {
+      var fontSnapshot = captureSlideFont(runRange, advancedRange(offset, length));
+      runEntries.push({ offset: offset, length: length, font: fontSnapshot });
+    } catch (captureErr) {
+      if (length <= 1) throw captureErr;
+      var half = length >> 1;
+      captureRunInterval(offset, half);
+      captureRunInterval(offset + half, length - half);
+    }
+  }
+  var initialIntervals = buildInitialIntervals();
+  for (var iIdx = 0; iIdx < initialIntervals.length; iIdx++) {
+    captureRunInterval(initialIntervals[iIdx].offset, initialIntervals[iIdx].length);
+  }
+  if (/[\r\n]/.test(raw)) {
+    for (var pChar = 0; pChar <= raw.length; pChar++) {
+      if (pChar === raw.length && (!suffix || !/[\r\n]$/.test(raw))) break;
+      if (pChar === 0 || /[\r\n]/.test(raw.charAt(pChar - 1))) {
+        var paraChar = charactersRange(full, start + pChar, 1);
+        requireNoSlideActions(paraChar);
+        if (!paraChar.ParagraphFormat) throw new Error("The host cannot capture paragraph formatting safely.");
+        var format = paraChar.ParagraphFormat;
+        if (!format.Bullet || Number(format.Bullet.Type) !== 0) throw new Error("Multiline bulleted text cannot be recovered safely.");
+        paragraphs.push({ offset: pChar, values: slideFormatSnapshot(format, ["Alignment", "BaseLineAlignment", "FarEastLineBreakControl",
+          "HangingPunctuation", "LineRuleAfter", "LineRuleBefore", "LineRuleWithin", "SpaceAfter", "SpaceBefore", "SpaceWithin", "TextDirection", "WordWrap"]),
+          bullet: { Type: 0 } });
+      }
+    }
+  }
+  if (suffix && /[\r\n]$/.test(raw)) {
+    requireNoSlideActions(charactersRange(full, start + raw.length, 1));
+  }
   return {
-    recoverySnapshot: { start: start, text: original, raw: raw, fonts: fonts, paragraphs: paragraphs },
+    recoverySnapshot: { start: start, text: original, raw: raw, runs: runEntries, paragraphs: paragraphs },
     removeSpan: function () {
       if (String(full.Text || "") !== original) throw new Error("The source text changed before replacement.");
       var range = charactersRange(full, start, raw.length);
@@ -134,8 +206,8 @@ function spanReplacer(full, start, raw) {
     },
     restoreSpan: function () {
       var current = String(full.Text || "");
-      if (current === original && fonts.every(function (font, index) {
-        return slideFontMatches(captureSlideFont(charactersRange(full, start + index, 1), advancedCharacter(index)), font);
+      if (current === original && runEntries.every(function (entry) {
+        return slideFontMatches(captureSlideFont(charactersRange(full, start + entry.offset, entry.length), advancedRange(entry.offset, entry.length)), entry.font);
       })) return;
       if (current.slice(0, start) !== prefix || current.slice(current.length - suffix.length) !== suffix || current.length < prefix.length + suffix.length) {
         throw new Error("The source text boundary could not be verified for recovery.");
@@ -145,7 +217,10 @@ function spanReplacer(full, start, raw) {
         if (changedLength > 0) charactersRange(full, start, changedLength).Text = raw;
         else insertTextAt(full, start, raw);
       }
-      for (var index = 0; index < fonts.length; index++) restoreSlideFont(charactersRange(full, start + index, 1), fonts[index], advancedCharacter(index));
+      for (var index = 0; index < runEntries.length; index++) {
+        var runEntry = runEntries[index];
+        restoreSlideFont(charactersRange(full, start + runEntry.offset, runEntry.length), runEntry.font, advancedRange(runEntry.offset, runEntry.length));
+      }
       for (var paragraphIndex = 0; paragraphIndex < paragraphs.length; paragraphIndex++) {
         var paragraph = paragraphs[paragraphIndex];
         var format = charactersRange(full, start + paragraph.offset, 1).ParagraphFormat;
@@ -153,8 +228,9 @@ function spanReplacer(full, start, raw) {
         if (paragraph.bullet && format.Bullet) restoreSlideFormat(format.Bullet, paragraph.bullet);
       }
       if (String(full.Text || "") !== original) throw new Error("The source text could not be restored.");
-      for (var verifyIndex = 0; verifyIndex < fonts.length; verifyIndex++) {
-        if (!slideFontMatches(captureSlideFont(charactersRange(full, start + verifyIndex, 1), advancedCharacter(verifyIndex)), fonts[verifyIndex])) {
+      for (var verifyIndex = 0; verifyIndex < runEntries.length; verifyIndex++) {
+        var verifyEntry = runEntries[verifyIndex];
+        if (!slideFontMatches(captureSlideFont(charactersRange(full, start + verifyEntry.offset, verifyEntry.length), advancedRange(verifyEntry.offset, verifyEntry.length)), verifyEntry.font)) {
           throw new Error("The source formatting could not be restored.");
         }
       }

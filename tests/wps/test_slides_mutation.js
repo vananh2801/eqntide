@@ -346,3 +346,72 @@ test('RB06: directShapes recovery-required stops before converting mathmlShapeIt
   assert.equal(env.requests.filter(r => r.url.endsWith('/convert/snippets')).length, 0);
   assert.equal(host.main.list.includes(mathmlOnly), true);
 });
+
+
+test('RB02/CB04: spanReplacer snapshots uniform runs in O(runs) instead of per-character when Runs() is available', () => {
+  const { c: controller, host, env } = setup();
+  const source = host.addShape(host.main, 'textbox', 10, 20, 200, 40);
+  const longLatex = '$' + 'x'.repeat(120) + '$';
+  source.text = 'Intro ' + longLatex + ' tail';
+  const full = source.TextFrame.TextRange;
+  full.Font.Size = 24;
+  // Color/bold split inside the formula: [6..46), [46..86), [86..128)
+  for (let i = 40; i < 80; i++) full.Characters(6 + i + 1, 1).Font.Bold = -1;
+  for (let i = 80; i < longLatex.length; i++) full.Characters(6 + i + 1, 1).Font.Color.RGB = 0x008800;
+  const originalFonts = JSON.parse(JSON.stringify(source.fonts));
+
+  let charCallCount = 0;
+  const origChars = full.Characters.bind(full);
+  full.Characters = (from, count) => {
+    charCallCount++;
+    return origChars(from, count);
+  };
+  full.Runs = (from, count) => {
+    const start1 = from || 1;
+    const end1 = start1 + (count || source.text.length);
+    const segments = [
+      { Start: 1, Length: 46 },
+      { Start: 47, Length: 40 },
+      { Start: 87, Length: source.text.length - 86 }
+    ].filter(seg => seg.Start + seg.Length > start1 && seg.Start < end1);
+    return { Count: segments.length, Item: idx => segments[idx - 1] };
+  };
+  const origDesc = Object.getOwnPropertyDescriptor(source.TextFrame, 'TextRange');
+  Object.defineProperty(source.TextFrame, 'TextRange', {
+    get() {
+      const tr = origDesc.get.call(source.TextFrame);
+      const origTrChars = tr.Characters.bind(tr);
+      tr.Characters = (from, count) => {
+        charCallCount++;
+        return origTrChars(from, count);
+      };
+      tr.Runs = full.Runs;
+      return tr;
+    }
+  });
+
+  const origCapture = controller.captureSlideFont;
+  let fontCaptures = 0;
+  controller.captureSlideFont = (...args) => {
+    fontCaptures++;
+    return origCapture(...args);
+  };
+
+  const replacer = controller.spanReplacer(full, 6, longLatex);
+  assert.equal(fontCaptures, 3, '3 uniform formatting runs across 122 chars should only capture 3 font snapshots');
+  assert.ok(charCallCount <= 10, 'expected bounded run calls, got ' + charCallCount);
+
+  env.faults.failNext('text.Delete', 'after');
+  const context = { slide: host.main, sourceShape: source,
+    removeSpan: replacer.removeSpan, restoreSpan: replacer.restoreSpan };
+  assert.equal(controller.HandleSessionResult({ ...MATHTYPE_READY }, context), false);
+  assert.equal(source.text, 'Intro ' + longLatex + ' tail');
+  assert.deepEqual(source.fonts, originalFonts);
+
+  // Also verify retainSlideRecovery omits per-character/run font arrays.
+  controller.retainSlideRecovery({ sourceSnapshot: { id: 1, type: 17, text: 'a', metadata: '{}' },
+    recoverySnapshot: replacer.recoverySnapshot }, 'Shape 1', 'boom');
+  assert.equal(controller.g_slideRecoveryRequired.source.fonts, undefined);
+  assert.equal(controller.g_slideRecoveryRequired.source.runs, undefined);
+  assert.equal(controller.g_slideRecoveryRequired.source.raw, longLatex);
+});

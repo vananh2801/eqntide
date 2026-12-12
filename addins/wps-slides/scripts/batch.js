@@ -62,12 +62,33 @@ function convertSnippetsChunked(actionId, operation, items, onChunk, onDone, act
   var context = action || g_currentAction;
   var chunks = buildSnippetChunks(items);
   var chunkIndex = 0;
+  function releaseChunk(chunk) {
+    if (!chunk) return;
+    for (var idx = 0; idx < chunk.length; idx++) {
+      if (!chunk[idx]) continue;
+      chunk[idx].item = null;
+      if (chunk[idx].payload) {
+        chunk[idx].payload.data = null;
+        chunk[idx].payload = null;
+      }
+      chunk[idx] = null;
+    }
+  }
+  function releaseAllChunks() {
+    for (var chIdx = 0; chIdx < chunks.length; chIdx++) {
+      releaseChunk(chunks[chIdx]);
+      chunks[chIdx] = null;
+    }
+    chunks.length = 0;
+  }
   function nextChunk() {
-    if (context && !actionIsCurrent(context)) { onDone(); return; }
+    if (context && !actionIsCurrent(context)) { releaseAllChunks(); onDone(); return; }
     if (chunkIndex >= chunks.length) {
+      releaseAllChunks();
       onDone();
       return;
     }
+    var activeIndex = chunkIndex;
     var chunk = chunks[chunkIndex++];
     var payloadItems = [];
     for (var i = 0; i < chunk.length; i++) {
@@ -82,9 +103,11 @@ function convertSnippetsChunked(actionId, operation, items, onChunk, onDone, act
         items: payloadItems
       }),
       function (status, responseText) {
+        payloadItems.length = 0;
         var json = parseJsonSafe(responseText);
         if (context && !actionIsCurrent(context)) {
           if (json && Array.isArray(json.results)) cleanupBatchResultFiles(json.results);
+          releaseAllChunks();
           onDone();
           return;
         }
@@ -94,18 +117,26 @@ function convertSnippetsChunked(actionId, operation, items, onChunk, onDone, act
           catch (error) {
             cleanupBatchResultFiles(json.results);
             onChunk(chunk, null, { status: 200, message: error.message, strictError: true });
+            releaseAllChunks();
             onDone();
             return;
           }
           if (onChunk(chunk, byId, null) === false) {
             cleanupBatchResultFiles(json.results);
+            releaseAllChunks();
             onDone();
             return;
           }
         } else {
           var errMsg = (json && json.error) || responseText || ("HTTP " + status);
-          if (onChunk(chunk, null, { status: status, message: errMsg }) === false) { onDone(); return; }
+          if (onChunk(chunk, null, { status: status, message: errMsg }) === false) {
+            releaseAllChunks();
+            onDone();
+            return;
+          }
         }
+        releaseChunk(chunk);
+        chunks[activeIndex] = null;
         if (chunkIndex < chunks.length && typeof setTimeout === "function") {
           setTimeout(nextChunk, 0);
         } else {

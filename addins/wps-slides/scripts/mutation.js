@@ -65,8 +65,16 @@ function retainSlideRecovery(ctx, target, message) {
   if (g_slideRecoveryTimer !== null) clearTimeout(g_slideRecoveryTimer);
   var source = ctx.sourceSnapshot;
   var detached = source ? { id: source.id, type: source.type, text: source.text, metadata: source.metadata } : null;
+  var compactRecovery = null;
+  if (ctx.recoverySnapshot) {
+    compactRecovery = {
+      start: ctx.recoverySnapshot.start,
+      text: ctx.recoverySnapshot.text,
+      raw: ctx.recoverySnapshot.raw
+    };
+  }
   g_slideRecoveryRequired = { target: target, message: message,
-    source: ctx.recoverySnapshot || detached, expiresAt: Date.now() + 15 * 60 * 1000 };
+    source: compactRecovery || detached, expiresAt: Date.now() + 15 * 60 * 1000 };
   g_slideRecoveryTimer = setTimeout(function () {
     g_slideRecoveryRequired = null;
     g_slideRecoveryTimer = null;
