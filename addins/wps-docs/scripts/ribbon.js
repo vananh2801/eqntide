@@ -12,7 +12,7 @@ function selectedEquationPicture(selection) {
   try {
     if (/^(Equation\.|MathType)/i.test(picture.OLEFormat.ProgID)) return true;
   } catch (_) {}
-  var xml = picture.Range.WordOpenXML || "";
+  var xml = compactFlatOpcXml(picture.Range.WordOpenXML || "");
   if (/ProgID\s*=\s*["'](?:Equation\.|MathType)/i.test(xml)) return true;
   // Existing AddPicture equations have no OLE object: identify their embedded
   // MathType comment. Do not treat every EMF or every drawing as an equation.

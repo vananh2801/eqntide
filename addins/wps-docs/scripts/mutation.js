@@ -57,7 +57,7 @@ function retainWriterRecovery(snapshot, message) {
   if (g_writerRecoveryTimer !== null) clearTimeout(g_writerRecoveryTimer);
   // Keep serialized source only: never retain live document wrappers after failure.
   g_writerRecoveryRequired = { start: snapshot.start, end: snapshot.end, phase: snapshot.phase,
-    message: message, text: snapshot.text, xml: snapshot.xml, font: snapshot.font,
+    message: message, text: snapshot.text, xml: compactFlatOpcXml(snapshot.xml), font: snapshot.font,
     expiresAt: Date.now() + WRITER_RECOVERY_RETENTION_MS };
   g_writerRecoveryTimer = setTimeout(function () {
     g_writerRecoveryRequired = null;
@@ -106,7 +106,7 @@ function captureWriterMutation(doc, range) {
     suffix: doc.Range(end, Math.min(documentEnd, end + 32)).Text
   };
   if (end > start) {
-    try { snapshot.xml = range.WordOpenXML || ""; } catch (_) {}
+    try { snapshot.xml = compactFlatOpcXml(range.WordOpenXML || ""); } catch (_) {}
     if (!snapshot.xml) {
       throw new Error("The host cannot capture rich source content for safe recovery.");
     }
@@ -119,7 +119,7 @@ function captureWriterMutation(doc, range) {
     })) return false;
     if (snapshot.xml) {
       var currentXml = "";
-      try { currentXml = current.WordOpenXML || ""; } catch (_) {}
+      try { currentXml = compactFlatOpcXml(current.WordOpenXML || ""); } catch (_) {}
       if (!currentXml) return false;
       if (hasEquationInXml(snapshot.xml)) {
         return toggleSourceSignature(currentXml, /oMath[\s>]/.test(snapshot.xml)) ===

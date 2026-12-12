@@ -44,6 +44,7 @@ function HandleSessionResult(waitData, continuation) {
     if (inserted && continuation) {
       continuation.phase = "applied";
       restoreActionContinuation(continuation);
+      acknowledgeBridgeSession(continuation.sessionId);
     }
   } catch (error) {
     var message = error && error.message ? error.message : String(error);

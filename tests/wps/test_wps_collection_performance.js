@@ -143,3 +143,39 @@ test('preformatted collapsed imports never search document-wide shapes', () => {
   assert.match(imported, /alt="EqnTide equation"/);
   assert.match(imported, /type="#_x0000_i1_type"/);
 });
+
+
+test('equation discovery compacts bloated Flat OPC parts before DOMParser', () => {
+  const paddedStyles = '<pkg:part pkg:name="/word/styles.xml"><pkg:xmlData>' +
+    'x'.repeat(20000) + '</pkg:xmlData></pkg:part>';
+  const bloatedXml = '<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">' +
+    paddedStyles +
+    '<pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' + equationXml + '</pkg:xmlData></pkg:part>' +
+    '</pkg:package>';
+  let parsedMaxLength = 0;
+  class TrackingDOMParser extends DOMParser {
+    parseFromString(str, type) {
+      parsedMaxLength = Math.max(parsedMaxLength, String(str).length);
+      return super.parseFromString(str, type);
+    }
+  }
+  const range = {
+    StoryType: 1, Start: 0, End: 1,
+    InlineShapes: {
+      Count: 1,
+      Item: () => ({
+        Type: 3,
+        Range: { StoryType: 1, Start: 0, End: 1, WordOpenXML: bloatedXml }
+      })
+    }
+  };
+  const doc = { InlineShapes: range.InlineShapes, OMaths: { Count: 0 }, Fields: { Count: 0 } };
+  const context = vm.createContext({ console, DOMParser: TrackingDOMParser, XMLSerializer });
+  loadEntry(context, path.join(__dirname, '../../addins/wps-docs'));
+  context.wps = { Application: { ActiveDocument: doc, Selection: { Range: range } } };
+  context.wpsLog = () => {};
+  const targets = context.findAllEquationTargetsInRange(range, doc);
+  assert.equal(targets.length, 1);
+  assert.ok(parsedMaxLength > 0 && parsedMaxLength < 2000,
+    'DOMParser should only receive compacted XML without /word/styles.xml, got ' + parsedMaxLength);
+});

@@ -464,3 +464,29 @@ test('ST05/OMML: isDisplayOmml detects Type === 0 without ParentOMathPara and su
   assert.equal(context.isDisplayOmml({ Type: 1, ParentOMathPara: undefined }, null), false);
   assert.equal(context.isDisplayOmml(null, { WordOpenXML: '<m:oMathPara><m:oMath/></m:oMathPara>' }), true);
 });
+
+
+test('RB06: captureWriterMutation and retainWriterRecovery strip bloated Flat OPC parts', () => {
+  const paddedStyles = '<pkg:part pkg:name="/word/styles.xml"><pkg:xmlData>' +
+    's'.repeat(20000) + '</pkg:xmlData></pkg:part>';
+  const bloatedSourceXml = '<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">' +
+    paddedStyles +
+    '<pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>$x$</w:t></w:r></w:p></w:body></w:document>' +
+    '</pkg:xmlData></pkg:part></pkg:package>';
+  const host = writerHost({ body: { text: 'A $x$ B\r', type: 1 } });
+  const story = host.stories.get('body');
+  const range = story.range(2, 5);
+  Object.defineProperty(range, 'WordOpenXML', { get() { return bloatedSourceXml; } });
+  const { context } = writerController(host);
+  const snapshot = context.captureWriterMutation(host.doc, range);
+  assert.ok(snapshot.xml.length < 2000, 'snapshot.xml should exclude bloated styles part: ' + snapshot.xml.length);
+  assert.equal(snapshot.xml.includes('/word/styles.xml'), false);
+
+  host.faults.failNext('InsertXML', 'before');
+  host.faults.failNext('InsertXML', 'before');
+  assert.throws(() => context.insertMathTypeAtDocRange(host.doc, range, { flat_opc: equationXml }, false),
+    error => error.eqntideRecoveryRequired === true);
+  assert.ok(context.g_writerRecoveryRequired.xml.length < 2000);
+  assert.equal(context.g_writerRecoveryRequired.xml.includes('/word/styles.xml'), false);
+});

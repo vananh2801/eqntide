@@ -29,6 +29,11 @@ function cancelBridgeSession(sessionId) {
   try { ajaxPost(BRIDGE_URL + "/session/" + encodeURIComponent(sessionId) + "/cancel", "{}", function () {}, 5000); } catch (_) {}
 }
 
+function acknowledgeBridgeSession(sessionId) {
+  if (!sessionId) return;
+  try { ajaxPost(BRIDGE_URL + "/session/" + encodeURIComponent(sessionId) + "/ack", "{}", function () {}, 5000); } catch (_) {}
+}
+
 function finishOfficeAction(context, phase, cancelServer) {
   if (!context || context.terminal) return;
   context.terminal = true;

@@ -106,7 +106,7 @@ function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml, sour
     var paragraph = target.Paragraphs.Item(1).Range;
     var ordinal = findOmmlParagraphOrdinal(paragraph, start, doc);
     if (ordinal < 0) throw new Error("Cannot locate equation in its paragraph");
-    var xml = ommlPackageToPlainText(paragraph.WordOpenXML, ordinal, latex);
+    var xml = ommlPackageToPlainText(compactFlatOpcXml(paragraph.WordOpenXML), ordinal, latex);
     // Replacing the enclosing paragraph exits WPS's equation editing context.
     // All other runs, equations, bookmarks and paragraph formatting stay in XML.
     replaceOmmlParagraphXml(doc, paragraph, xml);
@@ -116,7 +116,7 @@ function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml, sour
     }
     if (precheckedIsOmml !== false) {
       var nativeXml = "";
-      try { nativeXml = target.WordOpenXML || ""; } catch (_) {}
+      try { nativeXml = compactFlatOpcXml(target.WordOpenXML || ""); } catch (_) {}
       if (/<(?:[A-Za-z_][\w.-]*:)?oMath(?:\s|>)/.test(nativeXml)) {
         throw new Error("Cannot locate the native OMML container; document was not changed");
       }
@@ -278,7 +278,7 @@ function replaceOmmlParagraphXml(doc, paragraph, rewrittenXml) {
         }
       } catch (_) {}
     }
-    return !transaction.sourceIntact();
+    return curEnd !== origDocEnd || !transaction.sourceIntact();
   });
 }
 

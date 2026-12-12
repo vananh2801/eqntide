@@ -148,8 +148,20 @@ function createToggleProgress(total) {
     },
     clear: function () {
       if (total < 2) return;
-      try { if (pane) pane.Visible = false; } catch (_) { g_toggleProgressPane = null; }
       try { wps.PluginStorage.removeItem(TOGGLE_PROGRESS_KEY); } catch (_) {}
+      try {
+        if (pane) {
+          pane.Visible = false;
+          if (typeof pane.Delete === "function") {
+            pane.Delete();
+            if (g_toggleProgressPane === pane) g_toggleProgressPane = null;
+          } else if (typeof pane.Close === "function") {
+            pane.Close();
+            if (g_toggleProgressPane === pane) g_toggleProgressPane = null;
+          }
+        }
+      } catch (_) { g_toggleProgressPane = null; }
+      pane = null;
     }
   };
 }

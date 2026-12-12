@@ -2,6 +2,7 @@
 
 function batchLatexToMathType(doc, selection, latexMatches, rangeInfo) {
   doc = documentForSourceStory(doc, (rangeInfo && rangeInfo.sourceRange) || (selection && selection.Range));
+  if (rangeInfo && rangeInfo.sourceRange) rangeInfo.sourceRange = null;
   if (!toggleDocumentIsCurrent(doc)) return;
   runToggleBatch(latexMatches.length, function (report, finish, actionContext) {
     runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report, finish, actionContext);
@@ -115,11 +116,30 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
   }
   if (currentChunk.length > 0) chunks.push(currentChunk);
 
+  function releaseChunkEntry(entry) {
+    if (!entry) return;
+    entry.result = null;
+    entry.match = null;
+    if (entry.payload) {
+      entry.payload.data = null;
+      entry.payload = null;
+    }
+  }
+
   var batchCompleted = false;
   if (actionContext) actionContext.cancelBatch = function () { completeBatch("Source conflict: the action owner changed or the operation was cancelled."); };
   function completeBatch(error) {
     if (batchCompleted) return;
     batchCompleted = true;
+    for (var chIdx = 0; chIdx < chunks.length; chIdx++) {
+      var leftover = chunks[chIdx];
+      if (leftover) {
+        for (var eIdx = 0; eIdx < leftover.length; eIdx++) releaseChunkEntry(leftover[eIdx]);
+        chunks[chIdx] = null;
+      }
+    }
+    chunks.length = 0;
+    latexMatches.length = 0;
     recoveryError = error || recoveryError;
     if (recoveryError) {
       reportClientError({
@@ -325,6 +345,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
             }
           }
           var chunkBase = processedCount;
+          var activeChunkIndex = chunkCursor - 1;
           applyChunkProgressively(
             chunk,
             applyMatchEntry,
@@ -332,6 +353,8 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
               report("Inserting", chunkBase + doneInChunk);
             },
             function (domErr) {
+              for (var rIdx = 0; rIdx < chunk.length; rIdx++) releaseChunkEntry(chunk[rIdx]);
+              if (activeChunkIndex >= 0 && activeChunkIndex < chunks.length) chunks[activeChunkIndex] = null;
               if (domErr) {
                 completeBatch(domErr);
                 return;

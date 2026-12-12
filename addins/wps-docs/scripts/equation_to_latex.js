@@ -49,11 +49,24 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
 
   report("Replacing with LaTeX", 0);
 
+  function releaseTarget(item) {
+    if (!item) return;
+    item.sourceObject = null;
+    item.sourceRange = null;
+    item.validationRange = null;
+  }
+
   var batchCompleted = false;
   if (actionContext) actionContext.cancelBatch = function () { completeBatch("Source conflict: the action owner changed or the operation was cancelled."); };
   function completeBatch(error) {
     if (batchCompleted) return;
     batchCompleted = true;
+    for (var p1 = 0; p1 < phase1Targets.length; p1++) releaseTarget(phase1Targets[p1]);
+    for (var p2 = 0; p2 < phase2InitialTargets.length; p2++) releaseTarget(phase2InitialTargets[p2]);
+    for (var act = 0; act < activeTargets.length; act++) releaseTarget(activeTargets[act]);
+    phase1Targets.length = 0;
+    phase2InitialTargets.length = 0;
+    activeTargets.length = 0;
     if (error) {
       reportClientError({
         action_id: actionId,
@@ -222,7 +235,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
       if (firstWrite === null) firstWrite = batchNow();
       g_latexBatchMutating = true;
       var groupContinuationFont = continuationFontForRange(doc.Range(continuationItem.start, continuationItem.end), true);
-      var rewrittenXml = ommlPackageToPlainText(paragraph.WordOpenXML, replacements);
+      var rewrittenXml = ommlPackageToPlainText(compactFlatOpcXml(paragraph.WordOpenXML), replacements);
       replaceOmmlParagraphXml(doc, paragraph, rewrittenXml);
       continuationFont = groupContinuationFont;
 
@@ -358,8 +371,11 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
     }
     if (nextTargets.length === 0) return false;
     nextTargets.sort(function (a, b) { return b.start - a.start; });
+    for (var p1 = 0; p1 < phase1Targets.length; p1++) releaseTarget(phase1Targets[p1]);
+    phase1Targets.length = 0;
     phase = 2;
     activeTargets = nextTargets;
+    phase2InitialTargets.length = 0;
     cursor = 0;
     return true;
   }
@@ -517,6 +533,12 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
               report("Replacing with LaTeX", chunkBase + doneEqs);
             },
             function (domErr) {
+              for (var ceIdx = 0; ceIdx < chunkEntries.length; ceIdx++) {
+                releaseTarget(chunkEntries[ceIdx].item);
+                chunkEntries[ceIdx].item = null;
+                chunkEntries[ceIdx].signature = "";
+                chunkEntries[ceIdx].latex = "";
+              }
               if (domErr) {
                 completeBatch(domErr);
                 return;

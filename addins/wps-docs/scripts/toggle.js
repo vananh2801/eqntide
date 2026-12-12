@@ -310,7 +310,8 @@ function ToggleLatex(captured) {
                   }
                   alert((status === 422 ? "Skipped unsupported equation: " : "Failed to convert equation to LaTeX: ") + errMsg);
                 }
-              })
+              }),
+              60000
             );
             return;
           }
@@ -399,7 +400,8 @@ function ToggleLatex(captured) {
                 }
                 alert((status === 422 ? "Skipped unsupported formula:\n" : "Failed to convert LaTeX to an equation:\n") + errMsg);
               }
-            })
+            }),
+            60000
           );
         } catch (cursorErr) {
           var cursorMsg = (cursorErr && cursorErr.message) ? cursorErr.message : String(cursorErr);

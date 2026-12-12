@@ -108,9 +108,11 @@ function refreshBridgeToken(callback, force) {
       script.src = "bridge-token.js?t=" + Date.now();
       script.onload = function () {
         getBridgeToken();
+        if (script.parentNode) script.parentNode.removeChild(script);
         if (callback) callback();
       };
       script.onerror = function () {
+        if (script.parentNode) script.parentNode.removeChild(script);
         if (callback) callback();
       };
       document.head.appendChild(script);

@@ -149,3 +149,80 @@ assert.equal(toggleLatex.hasAttribute('getLabel'), false);
   }
 }
 console.log('WPS equation tab regression tests passed');
+
+
+// Progress task pane polling stops when cleared or hidden, and Delete() clears g_toggleProgressPane.
+{
+  const storage = new Map();
+  let intervalId = 0;
+  const intervals = new Map();
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const pane = { DockPosition: 0, Visible: false, Height: 0, deleted: false, Delete() { this.deleted = true; } };
+  const headChildren = [];
+  const head = {
+    appendChild(node) { headChildren.push(node); node.parentNode = head; },
+    removeChild(node) {
+      const idx = headChildren.indexOf(node);
+      if (idx >= 0) headChildren.splice(idx, 1);
+      node.parentNode = null;
+    }
+  };
+  const ctx = vm.createContext({
+    console: { log() {}, warn() {} },
+    URL,
+    location: { href: 'http://127.0.0.1:17890/wps-addin/index.html' },
+    setTimeout(fn) { fn(); return 1; },
+    clearTimeout() {},
+    setInterval(fn) { const id = ++intervalId; intervals.set(id, fn); return id; },
+    clearInterval(id) { intervals.delete(id); },
+    wps: {
+      PluginStorage: {
+        getItem: key => storage.get(key),
+        setItem: (key, val) => storage.set(key, val),
+        removeItem: key => storage.delete(key)
+      },
+      CreateTaskPane: () => pane
+    },
+    window: { addEventListener: (name, fn) => winListeners.set(name, fn) },
+    document: {
+      hidden: false,
+      head,
+      createElement: () => ({}),
+      getElementById: () => ({ textContent: '' }),
+      addEventListener: (name, fn) => docListeners.set(name, fn)
+    }
+  });
+  loadEntry(ctx, path.join(__dirname, '../../addins/wps-docs'));
+
+  const progressTracker = ctx.createToggleProgress(10);
+  progressTracker.update('Inserting', 0);
+  assert.equal(pane.Visible, true);
+  assert.ok(storage.get(ctx.TOGGLE_PROGRESS_KEY));
+
+  // Simulate toggle-progress.html running scripts/progress.js while batch is active.
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../addins/wps-docs/scripts/progress.js'), 'utf8'), ctx);
+  assert.equal(intervals.size, 1, 'progress.js starts polling while batch progress is active');
+
+  progressTracker.clear();
+  assert.equal(pane.Visible, false);
+  assert.equal(pane.deleted, true);
+  assert.equal(ctx.g_toggleProgressPane, null);
+  for (const tick of intervals.values()) tick();
+  assert.equal(intervals.size, 0, 'progress.js stops polling once storage key is cleared');
+
+  // Re-arm on storage event, then stop on pagehide/visibilitychange.
+  storage.set(ctx.TOGGLE_PROGRESS_KEY, 'Inserting (1 / 10)...');
+  winListeners.get('storage')({ key: ctx.TOGGLE_PROGRESS_KEY });
+  assert.equal(intervals.size, 1);
+  ctx.document.hidden = true;
+  docListeners.get('visibilitychange')();
+  assert.equal(intervals.size, 0, 'visibilitychange stops polling when pane hides');
+
+  // refreshBridgeToken cleans up injected <script> elements.
+  ctx.g_bridgeToken = null;
+  ctx.refreshBridgeToken(() => {}, true);
+  assert.equal(headChildren.length, 1);
+  headChildren[0].onload();
+  assert.equal(headChildren.length, 0, 'token <script> node is removed after onload');
+}

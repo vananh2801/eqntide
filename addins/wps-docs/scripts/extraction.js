@@ -352,7 +352,7 @@ function findMathTypeFieldTargetsInRange(range, doc, knownTargets) {
         if (!sameSourceStory(range, source)) return false;
         var key = sourceStart + ":" + sourceEnd;
         if (seen[key]) return true;
-        if (knownEnds[sourceStart] !== sourceEnd && !hasBatchEquationInXml(source.WordOpenXML || "")) return false;
+        if (knownEnds[sourceStart] !== sourceEnd && !hasBatchEquationInXml(compactFlatOpcXml(source.WordOpenXML || ""))) return false;
         seen[key] = true;
         list.push({ start: sourceStart, end: sourceEnd, sourceEnd: sourceEnd,
           sourceRange: source, isDisplay: false, isOmml: false });
@@ -528,7 +528,7 @@ function findAllEquationTargetsInRange(range, doc) {
       if (cls < 0) return false;
       var sXml = "";
       if (cls === 0) {
-        try { sXml = sourceRange.WordOpenXML || ""; } catch (_) {}
+        try { sXml = compactFlatOpcXml(sourceRange.WordOpenXML || ""); } catch (_) {}
       }
       if (cls === 1 || hasBatchEquationInXml(sXml)) {
         var sStart = sourceRange.Start;
