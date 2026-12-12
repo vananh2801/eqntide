@@ -764,3 +764,93 @@ fn mixed_flat_opc_package_respects_omml_and_mathtype_kind_hints() {
     );
     assert_eq!(flat_opc_to_mathml(&raw_mixed).unwrap().to_latex(), "a+b");
 }
+
+#[test]
+fn bulk_extract_respects_mtype_alternate_content_fallback_for_omaths_and_inline_shapes() {
+    let math = MathNode::parse("<math><mi>x</mi><mo>+</mo><mn>1</mn></math>").unwrap();
+    let mtef_bytes = mathml_to_mtef_bytes(&math).unwrap();
+    let ole_bytes = make_ole(&make_equation_native(&mtef_bytes)).unwrap();
+    let complete_mtef = crate::mtef::build_mtef(&mtef_bytes);
+    let emf_pic = render_emf_with_mtef(&math, 12.0, Some(&complete_mtef)).unwrap();
+
+    let pkg = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">
+  <pkg:part pkg:name="/word/_rels/document.xml.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml">
+    <pkg:xmlData>
+      <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        <Relationship Id="rIdOle1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/oleObject1.bin"/>
+        <Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/equation1.emf"/>
+      </Relationships>
+    </pkg:xmlData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml">
+    <pkg:xmlData>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                  xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"
+                  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                  xmlns:v="urn:schemas-microsoft-com:vml"
+                  xmlns:o="urn:schemas-microsoft-com:office:office"
+                  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                  xmlns:mtype="urn:mathtype:oleobject">
+        <w:body>
+          <w:p>
+            <mc:AlternateContent>
+              <mc:Choice Requires="mtype">
+                <w:r>
+                  <w:object>
+                    <v:shape id="s1" o:ole=""><v:imagedata r:id="rIdImg1"/></v:shape>
+                    <o:OLEObject ProgID="Equation.DSMT4" r:id="rIdOle1"/>
+                  </w:object>
+                </w:r>
+              </mc:Choice>
+              <mc:Fallback>
+                <m:oMath><m:r><m:t>y+2</m:t></m:r></m:oMath>
+              </mc:Fallback>
+            </mc:AlternateContent>
+            <mc:AlternateContent>
+              <mc:Choice Requires="w14"><m:oMath><m:r><m:t>z+3</m:t></m:r></m:oMath></mc:Choice>
+              <mc:Fallback><m:oMath><m:r><m:t>ignored_fallback</m:t></m:r></m:oMath></mc:Fallback>
+            </mc:AlternateContent>
+          </w:p>
+        </w:body>
+      </w:document>
+    </pkg:xmlData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/embeddings/oleObject1.bin" pkg:contentType="application/vnd.openxmlformats-officedocument.oleObject">
+    <pkg:binaryData>{}</pkg:binaryData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/media/equation1.emf" pkg:contentType="image/x-emf">
+    <pkg:binaryData>{}</pkg:binaryData>
+  </pkg:part>
+</pkg:package>"#,
+        base64_encode(&ole_bytes),
+        base64_encode(&emf_pic.emf),
+    );
+
+    let omath_outcome =
+        extract_flat_opc_equations_in_order(&pkg, FlatOpcTargetKind::OMaths, Some(2)).unwrap();
+    let FlatOpcBatchExtractOutcome::Ok {
+        extracted_count,
+        items,
+    } = omath_outcome
+    else {
+        panic!("expected Ok outcome for OMaths");
+    };
+    assert_eq!(extracted_count, 2);
+    assert_eq!(items[0].latex.as_deref(), Some("y+2"));
+    assert_eq!(items[1].latex.as_deref(), Some("z+3"));
+
+    let shape_outcome =
+        extract_flat_opc_equations_in_order(&pkg, FlatOpcTargetKind::InlineShapes, Some(0))
+            .unwrap();
+    let FlatOpcBatchExtractOutcome::Ok {
+        extracted_count: shape_count,
+        items: shape_items,
+    } = shape_outcome
+    else {
+        panic!("expected Ok outcome for InlineShapes");
+    };
+    assert_eq!(shape_count, 0);
+    assert!(shape_items.is_empty());
+}

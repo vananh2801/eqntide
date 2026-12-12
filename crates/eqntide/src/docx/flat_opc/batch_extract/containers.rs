@@ -5,7 +5,9 @@ use super::*;
 /// Internal conversion stage helper.
 pub(super) fn alternate_content_branch(alt: &Element) -> Option<&Element> {
     alt.elements()
-        .find(|child| child.is(NS_MC, "Choice") || child.local == "Choice")
+        .find(|child| {
+            (child.is(NS_MC, "Choice") || child.local == "Choice") && choice_is_supported(child)
+        })
         .or_else(|| {
             alt.elements()
                 .find(|child| child.is(NS_MC, "Fallback") || child.local == "Fallback")
@@ -107,4 +109,15 @@ pub(super) fn metafile_filename(part_name: &str, content_type: &str, bytes: &[u8
     } else {
         "equation.emf".to_owned()
     }
+}
+
+/// Return `true` when an `<mc:Choice>` branch does not require an unsupported
+/// custom namespace such as `mtype`.
+fn choice_is_supported(choice: &Element) -> bool {
+    let Some(requires) = part_attr(choice, "requires") else {
+        return true;
+    };
+    !requires
+        .split_whitespace()
+        .any(|token| token.eq_ignore_ascii_case("mtype"))
 }
