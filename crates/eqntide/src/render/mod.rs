@@ -134,12 +134,32 @@ pub fn render_alpha_at(
 
 /// Raster and hit geometry are generated from the same layout, returning the raw alpha mask
 /// directly without PNG Zlib compression overhead. `raster_scale` scales output pixel dimensions
-/// (1.0 = full `PX_PER_PT` 576 DPI; smaller values rasterize fewer pixels for software renderers)
+/// (1.0 = full `PX_PER_PT` 576 DPI; smaller or larger values match target display pixels)
 /// while keeping `Preview` point dimensions and `HitRegion` coordinates in standard points.
 pub fn render_interactive_alpha_scaled(
     math: &MathNode,
     font_pt: f32,
     raster_scale: f32,
+) -> Result<(AlphaMask, InteractivePreview)> {
+    render_interactive_alpha_inner(math, font_pt, raster_scale, None)
+}
+
+/// Variant of [`render_interactive_alpha_scaled`] that also clamps `raster_scale` so the
+/// resulting alpha mask never exceeds `max_side_px` on either axis or `MAX_PIXELS` overall.
+pub fn render_interactive_alpha_bounded(
+    math: &MathNode,
+    font_pt: f32,
+    raster_scale: f32,
+    max_side_px: u32,
+) -> Result<(AlphaMask, InteractivePreview)> {
+    render_interactive_alpha_inner(math, font_pt, raster_scale, Some(max_side_px))
+}
+
+fn render_interactive_alpha_inner(
+    math: &MathNode,
+    font_pt: f32,
+    raster_scale: f32,
+    max_side_px: Option<u32>,
 ) -> Result<(AlphaMask, InteractivePreview)> {
     let (mut layout_box, em) = layout::layout_math(math, font_pt)?;
     let font_set = fonts();
@@ -222,7 +242,26 @@ pub fn render_interactive_alpha_scaled(
         }
     }
 
-    let scale = raster_scale.clamp(0.25, 1.0);
+    let requested_scale = if raster_scale.is_finite() {
+        raster_scale.clamp(0.25, 4.0)
+    } else {
+        1.0
+    };
+    let scale = if requested_scale > 1.0 || max_side_px.is_some() {
+        let side_limit = max_side_px
+            .map_or(MAX_WIDTH_PX, |limit| (limit as usize).min(MAX_WIDTH_PX))
+            .max(1) as f32;
+        let usable_side = (side_limit - 2.0).max(1.0);
+        let max_w_scale = usable_side / full_w_px.max(1.0);
+        let max_h_scale = usable_side / full_h_px.max(1.0);
+        let max_area_scale =
+            ((MAX_PIXELS as f32 - 1.0) / (full_w_px * full_h_px).max(1.0)).sqrt() * 0.99;
+        let max_fit = max_w_scale.min(max_h_scale).min(max_area_scale);
+        let floor = if max_side_px.is_some() { 0.01 } else { 0.25 };
+        requested_scale.min(max_fit).max(floor)
+    } else {
+        requested_scale
+    };
     let (w_px, h_px, alpha) = if (scale - 1.0).abs() > 1e-4 {
         scale_layout_box(&mut layout_box, scale);
         rasterize_alpha(
@@ -1346,5 +1385,36 @@ mod interactive_tests {
         assert!(
             literal_region.y + literal_region.height > literal_region.baseline + 0.10 * font_pt
         );
+    }
+
+    #[test]
+    fn interactive_alpha_scales_above_one_preserving_points_and_clamping_large_formulas() {
+        let frac = MathNode::parse("<math><mfrac><mi>x</mi><mn>2</mn></mfrac></math>").unwrap();
+        let (mask_1x, preview_1x) = render_interactive_alpha_scaled(&frac, 12.0, 1.0).unwrap();
+        let (mask_2x, preview_2x) = render_interactive_alpha_scaled(&frac, 12.0, 2.0).unwrap();
+
+        assert!(mask_2x.width >= mask_1x.width * 2 - 2);
+        assert!(mask_2x.height >= mask_1x.height * 2 - 2);
+        assert!((preview_2x.preview.width_pt - preview_1x.preview.width_pt).abs() < 1e-4);
+        assert!((preview_2x.preview.height_pt - preview_1x.preview.height_pt).abs() < 1e-4);
+        assert_eq!(preview_2x.regions.len(), preview_1x.regions.len());
+        for (reg_1x, reg_2x) in preview_1x.regions.iter().zip(preview_2x.regions.iter()) {
+            assert_eq!(reg_1x.path, reg_2x.path);
+            assert!((reg_1x.x - reg_2x.x).abs() < 1e-4);
+            assert!((reg_1x.y - reg_2x.y).abs() < 1e-4);
+            assert!((reg_1x.width - reg_2x.width).abs() < 1e-4);
+            assert!((reg_1x.height - reg_2x.height).abs() < 1e-4);
+            assert!((reg_1x.baseline - reg_2x.baseline).abs() < 1e-4);
+        }
+
+        // Wide formula requested at high scale clamps within max_side_px and MAX_PIXELS.
+        let wide_children = (0..60).map(|_| MathNode::leaf("mi", "M")).collect();
+        let wide = MathNode::with_children("math", wide_children);
+        let (bounded_mask, bounded_preview) =
+            render_interactive_alpha_bounded(&wide, 12.0, 3.0, 1024).unwrap();
+        assert!(bounded_mask.width <= 1024);
+        assert!(bounded_mask.height <= 1024);
+        assert!((bounded_mask.width as usize) * (bounded_mask.height as usize) <= MAX_PIXELS);
+        assert!(bounded_preview.preview.width_pt > 0.0);
     }
 }
