@@ -386,6 +386,32 @@ class PowerPointRibbonTests(unittest.TestCase):
         edit_btn = self.ribbon.find('.//r:button[@id="btnEditEquation"]', ns)
         self.assertNotIn('LaTeX', edit_btn.attrib.get('supertip', ''))
 
+    def test_powerpoint_memory_and_run_snapshot_contracts(self):
+        source = self.vba_module
+        capture_text = source.split('Private Sub CapturePptText(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('CollectPptRunCuts shape, snapshot, rawLen, cuts, cutCount', capture_text)
+        self.assertIn('CapturePptRunWithBisection shape, snapshot, cuts(idx), spanLen', capture_text)
+        self.assertNotIn('RequireNoPptActions character', capture_text)
+
+        restore_text = source.split('Private Function RestorePptText(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('fontEntry("Offset")', restore_text)
+        self.assertIn('fontEntry("Length")', restore_text)
+
+        end_action = source.split('Private Sub EndNativeAction()', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('Set m_Fso = Nothing', end_action)
+        self.assertIn('GetPptFso()', source.split('Private Function InsertPictureEquation(', 1)[1].split('End Function', 1)[0])
+        self.assertIn('GetPptFso()', source.split('Private Sub DeleteTempFileQuietly(', 1)[1].split('End Sub', 1)[0])
+
+        for flush_name in ('FlushPptLatexBatch', 'FlushPptPictureBatch'):
+            flush_sub = source.split(f'Private Sub {flush_name}(', 1)[1].split('End Sub', 1)[0]
+            self.assertIn('Erase sources', flush_sub)
+            self.assertTrue('ReleasePptLatexSlots' in flush_sub or 'ReleasePptPictureSlots' in flush_sub)
+
+        edit_macro = source.split('Private Sub EditInNativeDesktop(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('AcknowledgeBridgeSession sessionId', edit_macro)
+        ack_sub = source.split('Private Sub AcknowledgeBridgeSession(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('"/session/" & sessionId & "/ack"', ack_sub)
+
 
 if __name__ == "__main__":
     unittest.main()

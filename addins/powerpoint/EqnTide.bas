@@ -79,6 +79,7 @@ Private Declare Sub SleepMs Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds A
 
 Private m_CachedBridgeToken As String
 Private m_SnippetHttp As Object
+Private m_Fso As Object
 Private m_ActionSeq As Long
 Private m_ActionBusy As Boolean
 Private m_ActionOwner As Object
@@ -106,8 +107,14 @@ End Function
 Private Sub EndNativeAction()
     Set m_ActionOwner = Nothing
     Set m_SnippetHttp = Nothing
+    Set m_Fso = Nothing
     m_ActionBusy = False
 End Sub
+
+Private Function GetPptFso() As Object
+    If m_Fso Is Nothing Then Set m_Fso = CreateObject("Scripting.FileSystemObject")
+    Set GetPptFso = m_Fso
+End Function
 
 Private Sub ValidateNativeActionOwner()
     If Not m_ActionBusy Then Exit Sub
@@ -466,15 +473,24 @@ Private Sub ToggleSelectedShapes( _
 
     If picChunkCount > 0 And Not bridgeAborted Then
         FlushPptPictureBatch slide, actionId, picChunkShapes, picChunkFonts, picChunkItems, picChunkCount, batchConverted, bridgeAborted, lastHttpErr
+    Else
+        ReleasePptPictureSlots picChunkShapes, picChunkItems, picChunkCount
     End If
+    picChunkCount = 0
     If ltxChunkCount > 0 And Not bridgeAborted Then
         FlushPptLatexBatch slide, actionId, ltxChunkShapes, ltxChunkFullTrs, ltxChunkStarts, ltxChunkLens, ltxChunkFonts, ltxChunkRawTexts, ltxChunkLatexes, ltxChunkItems, ltxChunkCount, batchConverted, bridgeAborted, lastHttpErr
+    Else
+        ReleasePptLatexSlots ltxChunkShapes, ltxChunkFullTrs, ltxChunkRawTexts, ltxChunkLatexes, ltxChunkItems, ltxChunkCount
     End If
+    ltxChunkCount = 0
     If batchConverted > 0 Then
         For idx = 1 To shpCount
             If shapeHasLatex(idx) Then DeleteShapeIfEmptyText shapes(idx)
         Next idx
     End If
+    For idx = 1 To shpCount
+        Set shapes(idx) = Nothing
+    Next idx
     If bridgeAborted Then Exit Sub
 
     If Not anyHandled Then
@@ -519,10 +535,15 @@ Private Function ConvertDelimitedLatexInTextRange( _
         batchFound, batchConverted, bridgeAborted, lastHttpErr, _
         chunkShapes, chunkFullTrs, chunkStarts, chunkLens, chunkFonts, chunkRawTexts, chunkLatexes, chunkItems, chunkCount, chunkBytes _
     )
-    If bridgeAborted Then Exit Function
+    If bridgeAborted Then
+        ReleasePptLatexSlots chunkShapes, chunkFullTrs, chunkRawTexts, chunkLatexes, chunkItems, chunkCount
+        Exit Function
+    End If
 
     If chunkCount > 0 Then
         FlushPptLatexBatch slide, actionId, chunkShapes, chunkFullTrs, chunkStarts, chunkLens, chunkFonts, chunkRawTexts, chunkLatexes, chunkItems, chunkCount, batchConverted, bridgeAborted, lastHttpErr
+        chunkCount = 0
+        chunkBytes = 0
         If bridgeAborted Then Exit Function
     End If
 
@@ -662,6 +683,32 @@ Private Function QueueDelimitedLatexInTextRange( _
     Next idx
 End Function
 
+Private Sub ReleasePptLatexSlots( _
+    ByRef chunkShapes() As Object, _
+    ByRef chunkFullTrs() As Object, _
+    ByRef chunkRawTexts() As String, _
+    ByRef chunkLatexes() As String, _
+    ByRef chunkItems() As String, _
+    ByVal slotCount As Long _
+)
+    Dim slotIndex As Long
+    For slotIndex = 0 To slotCount - 1
+        Set chunkShapes(slotIndex) = Nothing
+        Set chunkFullTrs(slotIndex) = Nothing
+        chunkRawTexts(slotIndex) = ""
+        chunkLatexes(slotIndex) = ""
+        chunkItems(slotIndex) = ""
+    Next slotIndex
+End Sub
+
+Private Sub ReleasePptPictureSlots(ByRef chunkShapes() As Object, ByRef chunkItems() As String, ByVal slotCount As Long)
+    Dim slotIndex As Long
+    For slotIndex = 0 To slotCount - 1
+        Set chunkShapes(slotIndex) = Nothing
+        chunkItems(slotIndex) = ""
+    Next slotIndex
+End Sub
+
 Private Sub FlushPptLatexBatch( _
     ByVal slide As Object, _
     ByVal actionId As String, _
@@ -686,9 +733,16 @@ Private Sub FlushPptLatexBatch( _
         Set sourceText = chunkShapes(sourceIndex).TextFrame.TextRange.Characters(chunkStarts(sourceIndex), chunkLens(sourceIndex))
         If sourceText.Text <> chunkRawTexts(sourceIndex) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: a LaTeX span changed before conversion."
     Next sourceIndex
+    Set sourceText = Nothing
     Dim results() As BatchSnippetResultItem
-    Dim resultCount As Long, errKind As Long, errMsg As String
-    If Not CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg) Then
+    Dim resultCount As Long, errKind As Long, errMsg As String, callOk As Boolean
+    callOk = CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg)
+    For sourceIndex = 0 To chunkCount - 1
+        chunkItems(sourceIndex) = ""
+    Next sourceIndex
+    If Not callOk Then
+        ReleasePptLatexSlots chunkShapes, chunkFullTrs, chunkRawTexts, chunkLatexes, chunkItems, chunkCount
+        Erase sources
         If errKind = BRIDGE_ERR_CONNECT Then
             bridgeAborted = True
         ElseIf Len(errMsg) > 0 Then
@@ -712,6 +766,7 @@ Private Sub FlushPptLatexBatch( _
             latexVal = results(idx).Latex
             If Len(latexVal) = 0 Then latexVal = chunkLatexes(idx)
             If TryInsertPptBatchPicture(slide, chunkShapes(idx), subTr, leftPt, topPt, results(idx), latexVal, chunkFonts(idx), lastHttpErr) Then batchConverted = batchConverted + 1
+            Set subTr = Nothing
         Else
             DeleteTempFileQuietly results(idx).EmfPath
             DeleteTempFileQuietly results(idx).PngPath
@@ -723,7 +778,11 @@ Private Sub FlushPptLatexBatch( _
         Set sources(idx) = Nothing
         Set chunkShapes(idx) = Nothing
         Set chunkFullTrs(idx) = Nothing
+        chunkRawTexts(idx) = ""
+        chunkLatexes(idx) = ""
     Next idx
+    ReleasePptLatexSlots chunkShapes, chunkFullTrs, chunkRawTexts, chunkLatexes, chunkItems, chunkCount
+    Erase sources
     Exit Sub
 FlushError:
     Dim flushErrNum As Long, flushErrDesc As String
@@ -732,6 +791,8 @@ FlushError:
     On Error GoTo -1
     On Error GoTo 0
     CleanupBatchResultFiles results, idx, resultCount
+    ReleasePptLatexSlots chunkShapes, chunkFullTrs, chunkRawTexts, chunkLatexes, chunkItems, chunkCount
+    Erase sources
     Err.Raise flushErrNum, , flushErrDesc
 End Sub
 
@@ -756,8 +817,11 @@ Private Sub FlushPptPictureBatch( _
         If mathml <> ExtractJsonField(chunkItems(sourceIndex), "data") Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: equation metadata changed before conversion."
     Next sourceIndex
     Dim results() As BatchSnippetResultItem
-    Dim resultCount As Long, errKind As Long, errMsg As String
-    If Not CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg) Then
+    Dim resultCount As Long, errKind As Long, errMsg As String, callOk As Boolean
+    callOk = CallBridgeSnippets(actionId, "toggle_tex", chunkItems, chunkCount, results, resultCount, errKind, errMsg)
+    ReleasePptPictureSlots chunkShapes, chunkItems, chunkCount
+    If Not callOk Then
+        Erase sources
         If errKind = BRIDGE_ERR_CONNECT Then
             bridgeAborted = True
         ElseIf Len(errMsg) > 0 Then
@@ -767,18 +831,22 @@ Private Sub FlushPptPictureBatch( _
         Exit Sub
     End If
 
-    Dim applyCount As Long, idx As Long
+    Dim applyCount As Long, idx As Long, targetShape As Object
     applyCount = chunkCount
     If resultCount < applyCount Then applyCount = resultCount
     For idx = 0 To applyCount - 1
         ValidatePptSource sources(idx), slide
         If results(idx).Ok And Len(results(idx).ResultText) > 0 Then
-            If TryReplacePptPicture(slide, chunkShapes(idx), results(idx).ResultText, chunkFonts(idx), lastHttpErr) Then batchConverted = batchConverted + 1
+            Set targetShape = sources(idx)("Shape")
+            If TryReplacePptPicture(slide, targetShape, results(idx).ResultText, chunkFonts(idx), lastHttpErr) Then batchConverted = batchConverted + 1
+            Set targetShape = Nothing
         ElseIf Len(results(idx).ErrorText) > 0 Then
             lastHttpErr = results(idx).ErrorText
         End If
+        results(idx).ResultText = ""
         Set sources(idx) = Nothing
     Next idx
+    Erase sources
 End Sub
 
 Private Sub ConvertSingleLatexSlice( _
@@ -1133,6 +1201,8 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
             ValidateNativeActionOwner
             If Not editorSource Is Nothing Then ValidatePptSource editorSource, slide
             ApplySessionReadyResult slide, response, editKind, targetShape, parentShape, targetSubRange, insertLeft, insertTop, fontPt
+            response = ""
+            AcknowledgeBridgeSession sessionId
             GoTo EditorActionCleanup
         End If
         If state <> "timeout" And state <> "waiting" Then
@@ -1357,7 +1427,7 @@ Private Function InsertPictureEquation( _
         hasTextSnapshot = True
     End If
     Dim fso As Object
-    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set fso = GetPptFso()
     Dim widthArg As Single, heightArg As Single
     widthArg = -1
     heightArg = -1
@@ -1804,31 +1874,180 @@ Private Sub CapturePptText(ByVal shape As Object, ByVal source As Object, ByRef 
     Set snapshot.FullRange = shape.TextFrame.TextRange
     snapshot.SourceText = snapshot.FullRange.Text
     snapshot.RawText = source.Text
+    Dim rawLen As Long
+    rawLen = Len(snapshot.RawText)
     snapshot.Start = source.Start - snapshot.FullRange.Start + 1
-    If snapshot.Start < 1 Or snapshot.Start + Len(snapshot.RawText) - 1 > Len(snapshot.SourceText) Then Err.Raise vbObjectError + 143, , "Invalid source text bounds."
-    If Mid$(snapshot.SourceText, snapshot.Start, Len(snapshot.RawText)) <> snapshot.RawText Then Err.Raise vbObjectError + 143, , "The source text is unavailable."
+    If snapshot.Start < 1 Or snapshot.Start + rawLen - 1 > Len(snapshot.SourceText) Then Err.Raise vbObjectError + 143, , "Invalid source text bounds."
+    If Mid$(snapshot.SourceText, snapshot.Start, rawLen) <> snapshot.RawText Then Err.Raise vbObjectError + 143, , "The source text is unavailable."
     Set snapshot.Fonts = New Collection
     Set snapshot.Paragraphs = New Collection
-    Dim index As Long, character As Object, beginsParagraph As Boolean
-    For index = 1 To Len(snapshot.RawText)
-        Set character = snapshot.FullRange.Characters(snapshot.Start + index - 1, 1)
-        RequireNoPptActions character
-        snapshot.Fonts.Add CapturePptFont(character.Font, shape.TextFrame2.TextRange.Characters(snapshot.Start + index - 1, 1).Font)
-        Set snapshot.Fonts(index)("Range") = CapturePptFormat(character, Array("LanguageID", "IndentLevel"))
-        If InStr(snapshot.RawText, vbCr) > 0 Or InStr(snapshot.RawText, vbLf) > 0 Then
-            beginsParagraph = (index = 1)
-            If index > 1 Then beginsParagraph = (InStr(vbCrLf, Mid$(snapshot.RawText, index - 1, 1)) > 0)
+    If rawLen = 0 Then Exit Sub
+
+    Dim cuts() As Long, cutCount As Long, idx As Long, spanLen As Long
+    CollectPptRunCuts shape, snapshot, rawLen, cuts, cutCount
+    For idx = 0 To cutCount - 2
+        spanLen = cuts(idx + 1) - cuts(idx)
+        If spanLen > 0 Then CapturePptRunWithBisection shape, snapshot, cuts(idx), spanLen
+    Next idx
+
+    If InStr(snapshot.RawText, vbCr) > 0 Or InStr(snapshot.RawText, vbLf) > 0 Then
+        Dim character As Object, beginsParagraph As Boolean
+        For idx = 1 To rawLen
+            beginsParagraph = (idx = 1)
+            If idx > 1 Then beginsParagraph = (InStr(vbCrLf, Mid$(snapshot.RawText, idx - 1, 1)) > 0)
             If beginsParagraph Then
-                snapshot.Paragraphs.Add CapturePptParagraph(character, index - 1)
+                Set character = snapshot.FullRange.Characters(snapshot.Start + idx - 1, 1)
+                snapshot.Paragraphs.Add CapturePptParagraph(character, idx - 1)
+            End If
+        Next idx
+        If snapshot.Start + rawLen <= Len(snapshot.SourceText) Then
+            If InStr(vbCrLf, Right$(snapshot.RawText, 1)) > 0 Then
+                Set character = snapshot.FullRange.Characters(snapshot.Start + rawLen, 1)
+                snapshot.Paragraphs.Add CapturePptParagraph(character, rawLen)
             End If
         End If
-    Next index
-    If snapshot.Start + Len(snapshot.RawText) <= Len(snapshot.SourceText) And Len(snapshot.RawText) > 0 Then
-        If InStr(vbCrLf, Right$(snapshot.RawText, 1)) > 0 Then
-            Set character = snapshot.FullRange.Characters(snapshot.Start + Len(snapshot.RawText), 1)
-            snapshot.Paragraphs.Add CapturePptParagraph(character, Len(snapshot.RawText))
+    End If
+End Sub
+
+Private Sub AppendPptCut(ByRef cuts() As Long, ByRef cutCount As Long, ByVal pos As Long)
+    If cutCount > UBound(cuts) Then ReDim Preserve cuts(0 To (UBound(cuts) + 1) * 2 - 1)
+    cuts(cutCount) = pos
+    cutCount = cutCount + 1
+End Sub
+
+Private Sub AddPptRunBoundaries(ByVal textRangeOwner As Object, ByVal rangeStart As Long, ByVal rawLen As Long, ByRef cuts() As Long, ByRef cutCount As Long)
+    On Error Resume Next
+    Dim runsObj As Object, runCount As Long, runIdx As Long, runItem As Object
+    Dim relStart As Long, relEnd As Long
+    Set runsObj = textRangeOwner.Runs(rangeStart, rawLen)
+    If Err.Number <> 0 Or runsObj Is Nothing Then
+        Err.Clear
+        Exit Sub
+    End If
+    runCount = runsObj.Count
+    If Err.Number <> 0 Or runCount <= 0 Then
+        Err.Clear
+        Exit Sub
+    End If
+    For runIdx = 1 To runCount
+        Set runItem = runsObj(runIdx)
+        If Err.Number = 0 And Not runItem Is Nothing Then
+            relStart = runItem.Start - rangeStart
+            relEnd = relStart + runItem.Length
+            If relStart > 0 And relStart < rawLen Then AppendPptCut cuts, cutCount, relStart
+            If relEnd > 0 And relEnd < rawLen Then AppendPptCut cuts, cutCount, relEnd
+        End If
+        Err.Clear
+    Next runIdx
+    On Error GoTo 0
+End Sub
+
+Private Sub CollectPptRunCuts(ByVal shape As Object, ByRef snapshot As PptTextSnapshot, ByVal rawLen As Long, ByRef cuts() As Long, ByRef cutCount As Long)
+    ReDim cuts(0 To 15)
+    AppendPptCut cuts, cutCount, 0
+    AppendPptCut cuts, cutCount, rawLen
+    AddPptRunBoundaries snapshot.FullRange, snapshot.Start, rawLen, cuts, cutCount
+    AddPptRunBoundaries shape.TextFrame2.TextRange, snapshot.Start, rawLen, cuts, cutCount
+
+    Dim leftIdx As Long, rightIdx As Long, swapVal As Long, uniqueCount As Long
+    For leftIdx = 0 To cutCount - 2
+        For rightIdx = leftIdx + 1 To cutCount - 1
+            If cuts(leftIdx) > cuts(rightIdx) Then
+                swapVal = cuts(leftIdx)
+                cuts(leftIdx) = cuts(rightIdx)
+                cuts(rightIdx) = swapVal
+            End If
+        Next rightIdx
+    Next leftIdx
+    uniqueCount = 0
+    For leftIdx = 0 To cutCount - 1
+        If uniqueCount = 0 Or cuts(leftIdx) <> cuts(uniqueCount - 1) Then
+            cuts(uniqueCount) = cuts(leftIdx)
+            uniqueCount = uniqueCount + 1
+        End If
+    Next leftIdx
+    cutCount = uniqueCount
+End Sub
+
+Private Function PptCapturedRunIsUniform(ByVal fontDict As Object, ByVal rangeDict As Object) As Boolean
+    If fontDict Is Nothing Or rangeDict Is Nothing Then Exit Function
+    If Not rangeDict.Exists("LanguageID") Or Not rangeDict.Exists("IndentLevel") Then Exit Function
+    If CLng(rangeDict("LanguageID")) <= 0 Or CLng(rangeDict("IndentLevel")) < 0 Then Exit Function
+    Dim propName As Variant
+    For Each propName In Array("Underline", "Shadow", "Emboss")
+        If fontDict.Exists(propName) Then
+            If CLng(fontDict(propName)) = -2 Then Exit Function
+        End If
+    Next propName
+    If fontDict.Exists("BaselineOffset") Then
+        If CDbl(fontDict("BaselineOffset")) < -100# Or CDbl(fontDict("BaselineOffset")) > 100# Then Exit Function
+    End If
+    Dim colorDict As Object
+    Set colorDict = fontDict("Color")
+    If CLng(colorDict("Type")) = 1 Then
+        If Not colorDict.Exists("RGB") Then Exit Function
+        If CLng(colorDict("RGB")) < 0 Then Exit Function
+    Else
+        If colorDict.Exists("ObjectThemeColor") Then
+            If CLng(colorDict("ObjectThemeColor")) < -1 Then Exit Function
+        End If
+        If colorDict.Exists("SchemeColor") Then
+            If CLng(colorDict("SchemeColor")) < -1 Then Exit Function
         End If
     End If
+    For Each propName In Array("Brightness", "TintAndShade")
+        If colorDict.Exists(propName) Then
+            If CDbl(colorDict(propName)) < -1.1 Or CDbl(colorDict(propName)) > 1.1 Then Exit Function
+        End If
+    Next propName
+    Dim advDict As Object
+    Set advDict = fontDict("Advanced")
+    For Each propName In Array("Allcaps", "Smallcaps", "Caps", "DoubleStrikeThrough", "Strike", "StrikeThrough", "Subscript", "Superscript", "Equalize")
+        If advDict.Exists(propName) Then
+            If CLng(advDict(propName)) = -2 Then Exit Function
+        End If
+    Next propName
+    If advDict.Exists("Kerning") Then
+        If CDbl(advDict("Kerning")) < 0# Or CDbl(advDict("Kerning")) > 10000# Then Exit Function
+    End If
+    If advDict.Exists("Spacing") Then
+        If CDbl(advDict("Spacing")) < -1000# Or CDbl(advDict("Spacing")) > 10000# Then Exit Function
+    End If
+    PptCapturedRunIsUniform = True
+End Function
+
+Private Sub CapturePptRunWithBisection(ByVal shape As Object, ByRef snapshot As PptTextSnapshot, ByVal runOffset As Long, ByVal runLength As Long)
+    Dim runRange As Object, advRange As Object, fontDict As Object, rangeDict As Object
+    Dim errNum As Long, errDesc As String
+    On Error Resume Next
+    Set runRange = snapshot.FullRange.Characters(snapshot.Start + runOffset, runLength)
+    Set advRange = shape.TextFrame2.TextRange.Characters(snapshot.Start + runOffset, runLength)
+    If Err.Number = 0 Then RequireNoPptActions runRange
+    If Err.Number = 0 Then Set fontDict = CapturePptFont(runRange.Font, advRange.Font)
+    If Err.Number = 0 Then Set rangeDict = CapturePptFormat(runRange, Array("LanguageID", "IndentLevel"))
+    errNum = Err.Number
+    errDesc = Err.Description
+    Err.Clear
+    On Error GoTo 0
+    Set runRange = Nothing
+    Set advRange = Nothing
+
+    If errNum = 0 Then
+        If runLength = 1 Or PptCapturedRunIsUniform(fontDict, rangeDict) Then
+            fontDict("Offset") = runOffset
+            fontDict("Length") = runLength
+            Set fontDict("Range") = rangeDict
+            snapshot.Fonts.Add fontDict
+            Exit Sub
+        End If
+    ElseIf runLength = 1 Then
+        Err.Raise errNum, , errDesc
+    End If
+
+    Dim halfLen As Long
+    halfLen = runLength \ 2
+    CapturePptRunWithBisection shape, snapshot, runOffset, halfLen
+    CapturePptRunWithBisection shape, snapshot, runOffset + halfLen, runLength - halfLen
 End Sub
 
 Private Sub DeletePptText(ByRef snapshot As PptTextSnapshot)
@@ -1862,11 +2081,19 @@ Private Function RestorePptText(ByRef snapshot As PptTextSnapshot) As Boolean
         End If
     End If
     Set snapshot.FullRange = snapshot.OwnerShape.TextFrame.TextRange
-    Dim index As Long, paragraph As Object, character As Object
+    Dim index As Long, paragraph As Object, character As Object, fontEntry As Object, runOffset As Long, runLength As Long
     For index = 1 To snapshot.Fonts.Count
-        Set character = snapshot.FullRange.Characters(snapshot.Start + index - 1, 1)
-        RestorePptFont character.Font, snapshot.Fonts(index), snapshot.OwnerShape.TextFrame2.TextRange.Characters(snapshot.Start + index - 1, 1).Font
-        RestorePptFormat character, snapshot.Fonts(index)("Range")
+        Set fontEntry = snapshot.Fonts(index)
+        If fontEntry.Exists("Offset") And fontEntry.Exists("Length") Then
+            runOffset = fontEntry("Offset")
+            runLength = fontEntry("Length")
+        Else
+            runOffset = index - 1
+            runLength = 1
+        End If
+        Set character = snapshot.FullRange.Characters(snapshot.Start + runOffset, runLength)
+        RestorePptFont character.Font, fontEntry, snapshot.OwnerShape.TextFrame2.TextRange.Characters(snapshot.Start + runOffset, runLength).Font
+        RestorePptFormat character, fontEntry("Range")
     Next index
     For Each paragraph In snapshot.Paragraphs
         Set character = snapshot.FullRange.Characters(snapshot.Start + paragraph("Offset"), 1)
@@ -1875,11 +2102,19 @@ Private Function RestorePptText(ByRef snapshot As PptTextSnapshot) As Boolean
     Next paragraph
     If snapshot.FullRange.Text <> snapshot.SourceText Then Exit Function
     For index = 1 To snapshot.Fonts.Count
-        Set character = snapshot.FullRange.Characters(snapshot.Start + index - 1, 1)
-        If Not PptFormatMatches(character, snapshot.Fonts(index)("Range")) Then Exit Function
-        If Not PptFormatMatches(character.Font, snapshot.Fonts(index)) Then Exit Function
-        If Not PptColorMatches(character.Font.Color, snapshot.Fonts(index)("Color")) Then Exit Function
-        If Not PptFormatMatches(snapshot.OwnerShape.TextFrame2.TextRange.Characters(snapshot.Start + index - 1, 1).Font, snapshot.Fonts(index)("Advanced")) Then Exit Function
+        Set fontEntry = snapshot.Fonts(index)
+        If fontEntry.Exists("Offset") And fontEntry.Exists("Length") Then
+            runOffset = fontEntry("Offset")
+            runLength = fontEntry("Length")
+        Else
+            runOffset = index - 1
+            runLength = 1
+        End If
+        Set character = snapshot.FullRange.Characters(snapshot.Start + runOffset, runLength)
+        If Not PptFormatMatches(character, fontEntry("Range")) Then Exit Function
+        If Not PptFormatMatches(character.Font, fontEntry) Then Exit Function
+        If Not PptColorMatches(character.Font.Color, fontEntry("Color")) Then Exit Function
+        If Not PptFormatMatches(snapshot.OwnerShape.TextFrame2.TextRange.Characters(snapshot.Start + runOffset, runLength).Font, fontEntry("Advanced")) Then Exit Function
     Next index
     For Each paragraph In snapshot.Paragraphs
         Set character = snapshot.FullRange.Characters(snapshot.Start + paragraph("Offset"), 1)
@@ -2516,8 +2751,21 @@ Private Sub DeleteTempFileQuietly(ByVal filePath As String)
     If Len(filePath) = 0 Then Exit Sub
     On Error Resume Next
     Dim fso As Object
-    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set fso = GetPptFso()
     If fso.FileExists(filePath) Then fso.DeleteFile filePath, True
+    On Error GoTo 0
+End Sub
+
+Private Sub AcknowledgeBridgeSession(ByVal sessionId As String)
+    If Len(sessionId) = 0 Then Exit Sub
+    On Error Resume Next
+    Dim ackHttp As Object
+    Set ackHttp = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    ackHttp.setTimeouts 500, 500, 1000, 1500
+    ackHttp.Open "POST", BRIDGE_ROOT & "/session/" & sessionId & "/ack", False
+    ackHttp.setRequestHeader "Content-Type", "application/json"
+    SetBridgeTokenHeader ackHttp
+    ackHttp.send "{}"
     On Error GoTo 0
 End Sub
 
