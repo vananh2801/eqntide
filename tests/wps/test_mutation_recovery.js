@@ -490,3 +490,49 @@ test('RB06: captureWriterMutation and retainWriterRecovery strip bloated Flat OP
   assert.ok(context.g_writerRecoveryRequired.xml.length < 2000);
   assert.equal(context.g_writerRecoveryRequired.xml.includes('/word/styles.xml'), false);
 });
+
+test('RB03/OMML: replaceOmmlParagraphXml rolls back when InsertXML duplicates the cell-end OMML line', () => {
+  const nsM = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+  const nsW = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const nsPkg = 'http://schemas.microsoft.com/office/2006/xmlPackage';
+  const ommlParaXml = '<pkg:package xmlns:pkg="' + nsPkg + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+    '<w:document xmlns:w="' + nsW + '" xmlns:m="' + nsM + '"><w:body><w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p></w:body></w:document>' +
+    '</pkg:xmlData></pkg:part></pkg:package>';
+  const rewrittenXml = ommlParaXml.replace('<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>', '<w:r><w:t>$x$</w:t></w:r>');
+  const host = writerHost({ body: { text: 'line1\roooo\r\u0007', type: 1 } });
+  const story = host.stories.get('body');
+  story.addEquation(6, 10, true);
+  story.objects[0].xml = ommlParaXml;
+  const before = story.snapshot();
+  const { context } = writerController(host);
+  const paragraph = { StoryType: 1, Start: 6, End: 12, WordOpenXML: ommlParaXml };
+  const origRange = host.doc.Range;
+  let duplicatedOnce = false;
+  host.doc.Range = (start, end) => {
+    const rng = origRange(start, end);
+    const origInsert = rng.InsertXML;
+    rng.InsertXML = xml => {
+      if (!duplicatedOnce && start === 6 && end === 10) {
+        duplicatedOnce = true;
+        // Simulate WPS duplicating "$x$\r" before the original OMML paragraph in a table cell.
+        story.text = story.text.slice(0, 6) + '$x$\r' + story.text.slice(6);
+        story.fonts.splice(6, 0, ...Array.from({ length: 4 }, () => ({ ...story.fonts[6] })));
+        story.objects.forEach(obj => { if (obj.start >= 6) { obj.start += 4; obj.end += 4; } });
+        return;
+      }
+      if (xml.includes('<m:oMath>')) {
+        // Restoration path via snapshot.xml
+        story.text = 'line1\roooo\r\u0007';
+        story.fonts = JSON.parse(JSON.stringify(before.fonts));
+        story.objects = JSON.parse(JSON.stringify(before.objects));
+        return;
+      }
+      return origInsert.call(rng, xml);
+    };
+    return rng;
+  };
+  assert.throws(() => context.replaceOmmlParagraphXml(host.doc, paragraph, rewrittenXml, 1),
+    /did not insert the replacement/);
+  assert.equal(story.text, before.text);
+  assert.deepEqual(story.objects, before.objects);
+});

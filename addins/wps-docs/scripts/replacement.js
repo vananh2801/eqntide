@@ -1,5 +1,106 @@
 // wps-docs: replacement responsibilities.
 
+function isSupportedMcChoice(choice) {
+  var requires = choice.getAttribute("Requires");
+  if (!requires) return true;
+  var tokens = requires.trim().split(/\s+/);
+  for (var idx = 0; idx < tokens.length; idx++) {
+    if (tokens[idx].toLowerCase() === "mtype") return false;
+  }
+  return true;
+}
+
+function selectMcAlternateContentBranch(altNode, nsMc) {
+  var fallback = null;
+  for (var idx = 0; idx < altNode.childNodes.length; idx++) {
+    var child = altNode.childNodes[idx];
+    if (!child || child.nodeType !== 1) continue;
+    var isMc = child.namespaceURI === nsMc || !child.namespaceURI;
+    if (isMc && child.localName === "Choice" && isSupportedMcChoice(child)) {
+      return child;
+    }
+    if (!fallback && isMc && child.localName === "Fallback") {
+      fallback = child;
+    }
+  }
+  return fallback;
+}
+
+function collectVisibleParagraphOmaths(root, nsM, nsMc) {
+  var out = [];
+  function walk(node) {
+    if (!node || !node.childNodes) return;
+    for (var idx = 0; idx < node.childNodes.length; idx++) {
+      var child = node.childNodes[idx];
+      if (!child || child.nodeType !== 1) continue;
+      if ((child.namespaceURI === nsMc || !child.namespaceURI) && child.localName === "AlternateContent") {
+        var branch = selectMcAlternateContentBranch(child, nsMc);
+        if (branch) walk(branch);
+        continue;
+      }
+      if ((child.namespaceURI === nsM || !child.namespaceURI) && child.localName === "oMath") {
+        out.push(child);
+        continue;
+      }
+      walk(child);
+    }
+  }
+  walk(root);
+  return out;
+}
+
+function replaceOmathInOmathPara(container, math, run, nsM) {
+  var directOmaths = [];
+  for (var idx = 0; idx < container.childNodes.length; idx++) {
+    var child = container.childNodes[idx];
+    if (child && child.nodeType === 1 && (child.namespaceURI === nsM || !child.namespaceURI) && child.localName === "oMath") {
+      directOmaths.push(child);
+    }
+  }
+  if (directOmaths.length <= 1) {
+    container.parentNode.replaceChild(run, container);
+    return;
+  }
+  if (math === directOmaths[0]) {
+    container.removeChild(math);
+    container.parentNode.insertBefore(run, container);
+    return;
+  }
+  if (math === directOmaths[directOmaths.length - 1]) {
+    var afterContainer = container.nextSibling;
+    container.removeChild(math);
+    container.parentNode.insertBefore(run, afterContainer);
+    return;
+  }
+  var tailPara = container.cloneNode(false);
+  var prNode = null;
+  var afterMath = [];
+  var seenMath = false;
+  for (var cIdx = 0; cIdx < container.childNodes.length; cIdx++) {
+    var node = container.childNodes[cIdx];
+    if (node === math) {
+      seenMath = true;
+      continue;
+    }
+    if (!seenMath && node.nodeType === 1 && (node.namespaceURI === nsM || !node.namespaceURI) && node.localName === "oMathParaPr") {
+      prNode = node;
+    }
+    if (seenMath) {
+      afterMath.push(node);
+    }
+  }
+  if (prNode) {
+    tailPara.appendChild(prNode.cloneNode(true));
+  }
+  for (var aIdx = 0; aIdx < afterMath.length; aIdx++) {
+    tailPara.appendChild(container.removeChild(afterMath[aIdx]));
+  }
+  container.removeChild(math);
+  var insertAnchor = container.nextSibling;
+  container.parentNode.insertBefore(run, insertAnchor);
+  container.parentNode.insertBefore(tailPara, insertAnchor);
+}
+
 function ommlPackageToPlainText(xml, ordinalOrReplacements, latex) {
   var replacements = Array.isArray(ordinalOrReplacements)
     ? ordinalOrReplacements.slice()
@@ -9,6 +110,7 @@ function ommlPackageToPlainText(xml, ordinalOrReplacements, latex) {
   var nsPkg = "http://schemas.microsoft.com/office/2006/xmlPackage";
   var nsW = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
   var nsM = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+  var nsMc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
   var tree = new DOMParser().parseFromString(xml, "application/xml");
   if (tree.getElementsByTagName("parsererror").length) throw new Error("Invalid paragraph XML");
   var parts = tree.getElementsByTagNameNS(nsPkg, "part");
@@ -21,7 +123,7 @@ function ommlPackageToPlainText(xml, ordinalOrReplacements, latex) {
     if (parts[i].getAttributeNS(nsPkg, "name") === "/word/document.xml") documentPart = parts[i];
   }
   if (!documentPart) throw new Error("Missing paragraph document part");
-  var maths = documentPart.getElementsByTagNameNS(nsM, "oMath");
+  var maths = collectVisibleParagraphOmaths(documentPart, nsM, nsMc);
   var seenOrdinals = Object.create(null);
   var deduped = [];
   for (var idx = 0; idx < replacements.length; idx++) {
@@ -47,9 +149,8 @@ function ommlPackageToPlainText(xml, ordinalOrReplacements, latex) {
     text.appendChild(tree.createTextNode(rep.latex));
     run.appendChild(text);
     var container = math.parentNode;
-    if (container.namespaceURI === nsM && container.localName === "oMathPara" &&
-        container.getElementsByTagNameNS(nsM, "oMath").length === 1) {
-      container.parentNode.replaceChild(run, container);
+    if (container && (container.namespaceURI === nsM || !container.namespaceURI) && container.localName === "oMathPara") {
+      replaceOmathInOmathPara(container, math, run, nsM);
     } else {
       container.replaceChild(run, math);
     }
@@ -109,7 +210,7 @@ function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml, sour
     var xml = ommlPackageToPlainText(compactFlatOpcXml(paragraph.WordOpenXML), ordinal, latex);
     // Replacing the enclosing paragraph exits WPS's equation editing context.
     // All other runs, equations, bookmarks and paragraph formatting stay in XML.
-    replaceOmmlParagraphXml(doc, paragraph, xml);
+    replaceOmmlParagraphXml(doc, paragraph, xml, 1);
   } else {
     if (precheckedIsOmml === true) {
       throw new Error("Cannot locate the native OMML container; document was not changed");
@@ -246,39 +347,109 @@ function trimTrailingTableMarkers(doc, paraStart, paraEnd) {
   return pEnd;
 }
 
-function replaceOmmlParagraphXml(doc, paragraph, rewrittenXml) {
+function hasAtomicCellBreakAtEnd(doc, paraStart, pEnd) {
+  if (!doc || pEnd <= paraStart) return false;
+  try {
+    var tail = doc.Range(pEnd - 1, pEnd).Text;
+    return typeof tail === "string" && tail.length > 1 && /\r\u0007+$/.test(tail);
+  } catch (_) {}
+  return false;
+}
+
+function countOmathsInRange(doc, rangeStart, rangeEnd) {
+  if (!doc || typeof rangeStart !== "number" || typeof rangeEnd !== "number" || rangeEnd <= rangeStart) {
+    return 0;
+  }
+  try {
+    var range = doc.Range(rangeStart, rangeEnd);
+    var targets = findOmmlTargetsInRange(range, doc, false);
+    if (targets && targets.length > 0) return targets.length;
+    if (range && range.OMaths && typeof range.OMaths.Count === "number") {
+      return range.OMaths.Count;
+    }
+  } catch (_) {}
+  return 0;
+}
+
+function hasUnexpectedParagraphBreak(doc, rangeStart, rangeEnd, allowTrailingBreak) {
+  if (!doc || typeof rangeStart !== "number" || typeof rangeEnd !== "number" || rangeEnd <= rangeStart) {
+    return false;
+  }
+  try {
+    var text = doc.Range(rangeStart, rangeEnd).Text;
+    if (typeof text !== "string" || !text) return false;
+    var limit = allowTrailingBreak ? text.length - 1 : text.length;
+    for (var idx = 0; idx < limit; idx++) {
+      var ch = text.charAt(idx);
+      if (ch === "\r" || ch === "\n") return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function replaceOmmlParagraphXml(doc, paragraph, rewrittenXml, expectedRemovedCount) {
+  var removedCount = typeof expectedRemovedCount === "number" && expectedRemovedCount > 0
+    ? expectedRemovedCount
+    : 1;
   var pEnd = trimTrailingTableMarkers(doc, paragraph.Start, paragraph.End);
   var origDocEnd = getDocEnd(doc);
-  var hadTrailingCr = false;
-  if (pEnd > paragraph.Start) {
+  var atomicCellBreak = hasAtomicCellBreakAtEnd(doc, paragraph.Start, pEnd);
+  var hadTableMarker = atomicCellBreak || pEnd < paragraph.End;
+  var hadTrailingCr = atomicCellBreak;
+  if (!hadTrailingCr && pEnd > paragraph.Start) {
     try {
       hadTrailingCr = doc.Range(pEnd - 1, pEnd).Text === "\r";
     } catch (_) {}
   }
-  var excludeFinalBreak = hadTrailingCr && paragraph.Start > 0 && pEnd === origDocEnd && pEnd > paragraph.Start + 1;
+  var excludeFinalBreak = hadTrailingCr && (pEnd === origDocEnd || hadTableMarker) && pEnd > paragraph.Start + 1;
   var targetEnd = excludeFinalBreak ? pEnd - 1 : pEnd;
+  var omathScanEnd = atomicCellBreak ? targetEnd : pEnd;
   var paragraphTarget = doc.Range(paragraph.Start, targetEnd);
+  var preOmmlCount = countOmathsInRange(doc, paragraph.Start, omathScanEnd);
+  var expectedPostOmmlCount = preOmmlCount > 0 ? Math.max(0, preOmmlCount - removedCount) : 0;
   withWriterMutation(doc, paragraphTarget, function (transaction) {
     paragraphTarget.InsertXML(rewrittenXml);
     var curEnd = getDocEnd(doc);
     var newTargetEnd = targetEnd + (curEnd - origDocEnd);
+    if (newTargetEnd < paragraph.Start || newTargetEnd > curEnd) return false;
+    if (transaction.prefix && doc.Range(Math.max(0, paragraph.Start - 32), paragraph.Start).Text !== transaction.prefix) {
+      return false;
+    }
+    if (transaction.suffix && doc.Range(newTargetEnd, Math.min(curEnd, newTargetEnd + 32)).Text !== transaction.suffix) {
+      return false;
+    }
     if (excludeFinalBreak) {
-      if (newTargetEnd > paragraph.Start && newTargetEnd <= curEnd) {
-        try {
-          if (doc.Range(newTargetEnd - 1, newTargetEnd).Text === "\r") {
-            doc.Range(newTargetEnd - 1, newTargetEnd).Delete();
-          }
-        } catch (_) {}
+      var trimmedBreaks = 0;
+      while (trimmedBreaks < 2 && newTargetEnd > paragraph.Start && newTargetEnd <= curEnd) {
+        var tailCh = "";
+        try { tailCh = doc.Range(newTargetEnd - 1, newTargetEnd).Text; } catch (_) { break; }
+        if (tailCh !== "\r" && tailCh !== "\n") break;
+        doc.Range(newTargetEnd - 1, newTargetEnd).Delete();
+        curEnd = getDocEnd(doc);
+        newTargetEnd--;
+        trimmedBreaks++;
       }
     } else if (hadTrailingCr && pEnd < origDocEnd && newTargetEnd > paragraph.Start && newTargetEnd <= curEnd) {
       try {
         var tailChar = doc.Range(newTargetEnd - 1, newTargetEnd).Text;
         if (tailChar !== "\r" && tailChar !== "\n") {
           doc.Range(newTargetEnd, newTargetEnd).Text = "\r";
+          curEnd = getDocEnd(doc);
+          newTargetEnd++;
         }
       } catch (_) {}
     }
-    return curEnd !== origDocEnd || !transaction.sourceIntact();
+    var checkEnd = (excludeFinalBreak && !atomicCellBreak) ? Math.min(curEnd, newTargetEnd + 1) : newTargetEnd;
+    var postOmmlCount = countOmathsInRange(doc, paragraph.Start, checkEnd);
+    if (preOmmlCount > 0) {
+      if (postOmmlCount > expectedPostOmmlCount || postOmmlCount >= preOmmlCount) return false;
+    } else if (postOmmlCount > 0) {
+      return false;
+    }
+    if (hasUnexpectedParagraphBreak(doc, paragraph.Start, newTargetEnd, !excludeFinalBreak)) {
+      return false;
+    }
+    return !transaction.sourceIntact();
   });
 }
 

@@ -156,7 +156,7 @@ function trimTrailingBreaks(doc, start, end) {
         continue;
       }
       var ch = doc.Range(trimmed - 1, trimmed).Text;
-      if (ch !== "\r" && ch !== "\n" && ch !== "\u0007") break;
+      if (!ch || !/^[\r\n\u0007]+$/.test(ch)) break;
       trimmed--;
     } catch (_) {
       break;

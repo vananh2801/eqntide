@@ -378,7 +378,7 @@ for (const branch of ['single', 'selected', 'batch']) {
       get Text() { return storyText.slice(start, end); },
       set Text(value) { throw Error('must not assign Text inside OMML'); },
       InsertXML(xml) {
-        assert.equal(start, 0); assert.equal(end, 37);
+        assert.equal(start, 0); assert.equal(end, 36);
         const tree = new DOMParser().parseFromString(xml, 'application/xml');
         assert.equal(tree.getElementsByTagNameNS(nsM, 'oMath').length, 1);
         assert.ok(Array.from(tree.getElementsByTagNameNS(nsW, 't')).some(t => t.textContent === '$\\frac{1}{2}x=3$'));
@@ -1004,9 +1004,9 @@ console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift test
     assert.equal(item.data, ole);
     return { status: 200, body: { result: 'x^2' } };
   });
-  c.replaceEquationWithLatex = (_doc, start, end, text) => replacements.push([start, end, text]);
+  c.replaceEquationWithLatex = (_doc, start, end, text, _isOmml, source) => replacements.push([start, end, text, source]);
   c.batchEquationToLatex(doc, selection, targets);
-  assert.deepEqual(replacements, [[4, 5, '$x^2$']]);
+  assert.deepEqual(replacements, [[4, 28, '$x^2$', shape.Range]]);
 }
 
 // Re-export can rename parts and wrap base64 without changing an OLE equation.
@@ -2404,3 +2404,518 @@ for (const isOmml of [true, false]) {
   assert.deepEqual(sentFroms, [isOmml ? 'flat_opc_omml' : 'flat_opc_mathtype']);
 }
 console.log('WPS two-phase MathType-first + grouped OMML + explicit flat_opc tests passed');
+
+// Table-cell multi-line OMML (2-line and 3-line cells ending in \r\u0007) and single-paragraph doc tails
+// exclude the structural \r and trim extra breaks emitted by InsertXML(<w:p>).
+for (const scenario of [
+  {
+    name: '2-line table cell ending in \\r\\u0007',
+    lines: ['oooo', 'oooo'],
+    cellSuffix: '\r\u0007After cell\r',
+    expected: ['$eq1$', '$eq2$']
+  },
+  {
+    name: '3-line table cell ending in \\r\\u0007',
+    lines: ['A oooo', 'oooo', 'B oooo'],
+    cellSuffix: '\r\u0007Next row\r',
+    expected: ['A $eq1$', '$eq2$', 'B $eq3$']
+  },
+  {
+    name: 'single-paragraph document tail',
+    lines: ['Head oooo tail'],
+    cellSuffix: '\r',
+    expected: ['Head $eq1$ tail']
+  }
+]) {
+  const c = controller();
+  let eqCounter = 0;
+  const paragraphs = scenario.lines.map(lineText => {
+    const tokens = [];
+    const idx = lineText.indexOf('oooo');
+    if (idx >= 0) {
+      eqCounter++;
+      tokens.push({ id: 'eq' + eqCounter, start: idx, end: idx + 4 });
+    }
+    return { text: lineText, tokens };
+  });
+
+  function buildParagraphRecords() {
+    let offset = 0;
+    return paragraphs.map((p, idx) => {
+      const start = offset;
+      const isLast = idx === paragraphs.length - 1;
+      const trail = isLast ? scenario.cellSuffix : '\r';
+      const contentEnd = start + p.text.length;
+      const paraEnd = isLast
+        ? start + p.text.length + (scenario.cellSuffix.startsWith('\r\u0007') ? 2 : 1)
+        : contentEnd + 1;
+      offset = contentEnd + trail.length;
+      return { para: p, start, contentEnd, paraEnd, trail, isLast };
+    });
+  }
+
+  let tailAfterCell = scenario.cellSuffix;
+  function fullText() {
+    let out = '';
+    for (let i = 0; i < paragraphs.length; i++) {
+      out += paragraphs[i].text + (i === paragraphs.length - 1 ? tailAfterCell : '\r');
+    }
+    return out;
+  }
+
+  function buildParaXml(para) {
+    let body = '';
+    let pos = 0;
+    for (const tok of para.tokens) {
+      if (tok.start > pos) {
+        body += '<w:r><w:t xml:space="preserve">' + para.text.slice(pos, tok.start) + '</w:t></w:r>';
+      }
+      body += '<m:oMath><m:r><m:t>' + tok.id + '</m:t></m:r></m:oMath>';
+      pos = tok.end;
+    }
+    if (pos < para.text.length) {
+      body += '<w:r><w:t xml:space="preserve">' + para.text.slice(pos) + '</w:t></w:r>';
+    }
+    return '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+      '<w:document xmlns:w="' + nsW + '" xmlns:m="' + nsM + '">' +
+      '<w:body><w:p>' + body + '</w:p></w:body></w:document></pkg:xmlData></pkg:part></pkg:package>';
+  }
+
+  function renderXmlToPara(xml) {
+    const tree = new DOMParser().parseFromString(xml, 'application/xml');
+    const pNode = tree.getElementsByTagNameNS(nsW, 'p')[0];
+    let rebuilt = '';
+    const nextTokens = [];
+    for (let ci = 0; ci < pNode.childNodes.length; ci++) {
+      const child = pNode.childNodes[ci];
+      if (child.localName === 'oMath') {
+        const idNode = child.getElementsByTagNameNS(nsM, 't')[0];
+        const id = idNode ? idNode.textContent : 'om';
+        const sPos = rebuilt.length;
+        rebuilt += 'oooo';
+        nextTokens.push({ id, start: sPos, end: rebuilt.length });
+      } else if (child.localName === 'r') {
+        const ts = child.getElementsByTagNameNS(nsW, 't');
+        for (let ti = 0; ti < ts.length; ti++) rebuilt += ts[ti].textContent;
+      }
+    }
+    return { text: rebuilt, tokens: nextTokens };
+  }
+
+  const doc = plainTextDocument({
+    get Content() { return { End: fullText().length }; },
+    Range(start, end) {
+      if (start === undefined) return { StoryType: 1, End: fullText().length };
+      const records = buildParagraphRecords();
+      function findRecord(off) {
+        return records.find(r => off >= r.start && off < r.paraEnd) || records[records.length - 1];
+      }
+      function collectOmaths() {
+        const out = [];
+        for (const r of records) {
+          for (const tok of r.para.tokens) {
+            const gStart = r.start + tok.start;
+            const gEnd = r.start + tok.end;
+            if (gStart >= start && gEnd <= end) {
+              out.push({
+                Range: {
+                  StoryType: 1, Start: gStart, End: gEnd,
+                  WordOpenXML: '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData><w:p xmlns:w="' + nsW + '" xmlns:m="' + nsM + '"><m:oMath><m:r><m:t>' + tok.id + '</m:t></m:r></m:oMath></w:p></pkg:xmlData></pkg:part></pkg:package>'
+                },
+                ParentOMathPara: null
+              });
+            }
+          }
+        }
+        return { Count: out.length, Item: idx => out[idx - 1] };
+      }
+      return {
+        StoryType: 1, Start: start, End: end, Font: {},
+        get Text() { return fullText().slice(start, end); },
+        get WordOpenXML() {
+          const rec = findRecord(start);
+          const tok = rec.para.tokens.find(t => rec.start + t.start === start && rec.start + t.end === end);
+          if (tok) {
+            return '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData><w:p xmlns:w="' + nsW + '" xmlns:m="' + nsM + '"><m:oMath><m:r><m:t>' + tok.id + '</m:t></m:r></m:oMath></w:p></pkg:xmlData></pkg:part></pkg:package>';
+          }
+          return buildParaXml(rec.para);
+        },
+        get OMaths() { return collectOmaths(); },
+        Paragraphs: {
+          Item() {
+            const rec = findRecord(start);
+            return {
+              StoryType: 1,
+              Range: {
+                StoryType: 1, Start: rec.start, End: rec.paraEnd,
+                get WordOpenXML() { return buildParaXml(rec.para); },
+                get OMaths() {
+                  const om = rec.para.tokens.map(t => ({
+                    Range: { StoryType: 1, Start: rec.start + t.start, End: rec.start + t.end }
+                  }));
+                  return { Count: om.length, Item: idx => om[idx - 1] };
+                }
+              }
+            };
+          }
+        },
+        InsertXML(xml) {
+          const rec = findRecord(start);
+          if (rec.isLast) {
+            // Simulate WPS Writer: InsertXML(<w:p>) on the content range before \r\u0007 or final \r
+            // replaces the content and emits an extra trailing \r before the structural \r.
+            assert.equal(start, rec.start, scenario.name + ': must start at paragraph start');
+            assert.equal(end, rec.contentEnd, scenario.name + ': must exclude structural \\r');
+            const parsed = renderXmlToPara(xml);
+            rec.para.text = parsed.text + '\r';
+            rec.para.tokens = parsed.tokens;
+          } else {
+            const parsed = renderXmlToPara(xml);
+            rec.para.text = parsed.text;
+            rec.para.tokens = parsed.tokens;
+          }
+        },
+        Delete() {
+          const rec = findRecord(start);
+          const localStart = start - rec.start;
+          const localEnd = end - rec.start;
+          if (localStart >= 0 && localEnd <= rec.para.text.length) {
+            rec.para.text = rec.para.text.slice(0, localStart) + rec.para.text.slice(localEnd);
+          }
+        },
+        Select() {}
+      };
+    }
+  });
+  const selEnd = scenario.cellSuffix.startsWith('\r\u0007')
+    ? paragraphs.reduce((acc, p, idx) => acc + p.text.length + (idx < paragraphs.length - 1 ? 1 : 2), 0)
+    : fullText().length;
+  const selection = { StoryType: 1, Start: 0, End: selEnd, Text: fullText().slice(0, selEnd), Range: doc.Range(0, selEnd) };
+  c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
+  c.ensureBridgeRunning = cb => cb();
+  const alerts = [];
+  c.alert = msg => alerts.push(msg);
+  c.ajaxPost = mockBridgeAjax(item => {
+    const id = /<m:t>([^<]+)<\/m:t>/.exec(item.data)[1];
+    return { status: 200, body: { result: id } };
+  });
+  c.ToggleLatex();
+  assert.equal(fullText(), scenario.expected.join('\r') + scenario.cellSuffix, scenario.name + ': clean replacement with no duplicated line');
+  assert.equal(doc.Range(0, fullText().length).OMaths.Count, 0, scenario.name + ': no remaining OMML');
+  if (scenario.lines.length > 1) {
+    assert.match(alerts.at(-1), new RegExp(`Found: ${scenario.lines.length}[\\s\\S]*Converted: ${scenario.lines.length}[\\s\\S]*Skipped\\/Errors: 0`), scenario.name);
+  }
+}
+console.log('WPS table-cell and single-paragraph OMML Toggle LaTeX tests passed');
+
+// MCE-aware top-level visible <m:oMath> traversal and multi-equation <m:oMathPara> replacement.
+{
+  const c = controller();
+  const nsMc = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+
+  // 1. Nested <m:oMath> inside an <m:oMathPara> and another top-level <m:oMath> after it:
+  //    ordinal 0 must replace the whole <m:oMathPara>, and ordinal 1 must hit the second top-level <m:oMath>.
+  const nestedPkg = '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+    '<w:document xmlns:w="' + nsW + '" xmlns:m="' + nsM + '"><w:body><w:p>' +
+    '<m:oMathPara><m:oMath><m:r><m:t>outer</m:t></m:r><m:oMath><m:r><m:t>inner</m:t></m:r></m:oMath></m:oMath></m:oMathPara>' +
+    '<m:oMath><m:r><m:t>second</m:t></m:r></m:oMath>' +
+    '</w:p></w:body></w:document></pkg:xmlData></pkg:part></pkg:package>';
+  const nestedConverted = c.ommlPackageToPlainText(nestedPkg, [
+    { ordinal: 0, latex: '$$outer$$' },
+    { ordinal: 1, latex: '$second$' }
+  ]);
+  const nestedTree = new DOMParser().parseFromString(nestedConverted, 'application/xml');
+  assert.equal(nestedTree.getElementsByTagNameNS(nsM, 'oMathPara').length, 0, 'single oMathPara with nested oMath must be unwrapped');
+  assert.equal(nestedTree.getElementsByTagNameNS(nsM, 'oMath').length, 0);
+  assert.deepEqual(
+    Array.from(nestedTree.getElementsByTagNameNS(nsW, 't'), node => node.textContent),
+    ['$$outer$$', '$second$']
+  );
+
+  // 2. <mc:AlternateContent>: skip Requires="mtype" Choice, keep Requires="w14" Choice.
+  const mcePkg = '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+    '<w:document xmlns:w="' + nsW + '" xmlns:m="' + nsM + '" xmlns:mc="' + nsMc + '" xmlns:mtype="urn:mathtype:oleobject">' +
+    '<w:body><w:p>' +
+    '<mc:AlternateContent>' +
+    '<mc:Choice Requires="mtype"><m:oMath><m:r><m:t>hidden_choice</m:t></m:r></m:oMath></mc:Choice>' +
+    '<mc:Fallback><m:oMath><m:r><m:t>visible_fallback</m:t></m:r></m:oMath></mc:Fallback>' +
+    '</mc:AlternateContent>' +
+    '<mc:AlternateContent>' +
+    '<mc:Choice Requires="w14"><m:oMath><m:r><m:t>visible_w14</m:t></m:r></m:oMath></mc:Choice>' +
+    '<mc:Fallback><m:oMath><m:r><m:t>hidden_fallback</m:t></m:r></m:oMath></mc:Fallback>' +
+    '</mc:AlternateContent>' +
+    '</w:p></w:body></w:document></pkg:xmlData></pkg:part></pkg:package>';
+  const mceConverted = c.ommlPackageToPlainText(mcePkg, [
+    { ordinal: 0, latex: '$fb$' },
+    { ordinal: 1, latex: '$w14$' }
+  ]);
+  assert.ok(mceConverted.includes('hidden_choice'), 'inactive Requires="mtype" choice must not be indexed');
+  assert.ok(mceConverted.includes('hidden_fallback'), 'inactive fallback behind w14 choice must not be indexed');
+  assert.ok(!mceConverted.includes('visible_fallback'));
+  assert.ok(!mceConverted.includes('visible_w14'));
+  const mceTree = new DOMParser().parseFromString(mceConverted, 'application/xml');
+  assert.deepEqual(
+    Array.from(mceTree.getElementsByTagNameNS(nsW, 't'), node => node.textContent),
+    ['$fb$', '$w14$']
+  );
+
+  // 3. Multi-equation <m:oMathPara>: replacing middle or all equations must never leave <w:r> inside <m:oMathPara>.
+  const multiParaPkg = '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+    '<w:document xmlns:w="' + nsW + '" xmlns:m="' + nsM + '"><w:body><w:p>' +
+    '<m:oMathPara><m:oMathParaPr><m:jc m:val="center"/></m:oMathParaPr>' +
+    '<m:oMath><m:r><m:t>e1</m:t></m:r></m:oMath>' +
+    '<m:oMath><m:r><m:t>e2</m:t></m:r></m:oMath>' +
+    '<m:oMath><m:r><m:t>e3</m:t></m:r></m:oMath>' +
+    '</m:oMathPara>' +
+    '</w:p></w:body></w:document></pkg:xmlData></pkg:part></pkg:package>';
+  const midOnly = c.ommlPackageToPlainText(multiParaPkg, 1, '$$e2$$');
+  const midTree = new DOMParser().parseFromString(midOnly, 'application/xml');
+  const omathParas = Array.from(midTree.getElementsByTagNameNS(nsM, 'oMathPara'));
+  assert.equal(omathParas.length, 2, 'splitting middle equation yields two valid oMathPara containers');
+  for (const paraEl of omathParas) {
+    for (let ci = 0; ci < paraEl.childNodes.length; ci++) {
+      assert.notEqual(paraEl.childNodes[ci].localName, 'r', 'w:r must never be a direct child of m:oMathPara');
+    }
+  }
+  assert.equal(midTree.getElementsByTagNameNS(nsM, 'oMath').length, 2);
+  assert.equal(midTree.getElementsByTagNameNS(nsW, 't')[0].textContent, '$$e2$$');
+
+  const allReplaced = c.ommlPackageToPlainText(multiParaPkg, [
+    { ordinal: 0, latex: '$$e1$$' },
+    { ordinal: 1, latex: '$$e2$$' },
+    { ordinal: 2, latex: '$$e3$$' }
+  ]);
+  const allTree = new DOMParser().parseFromString(allReplaced, 'application/xml');
+  assert.equal(allTree.getElementsByTagNameNS(nsM, 'oMathPara').length, 0);
+  assert.deepEqual(
+    Array.from(allTree.getElementsByTagNameNS(nsW, 't'), node => node.textContent),
+    ['$$e1$$', '$$e2$$', '$$e3$$']
+  );
+}
+console.log('WPS MCE-aware OMML traversal and multi-oMathPara tests passed');
+
+// Deduplication using effective [start, sourceEnd] bounds, duplicate EMBED suppression,
+// full sourceEnd replacement when target.InlineShapes is empty, and Phase 2 reconciliation.
+{
+  const c = controller();
+  const fieldBody = '\u0013 EMBED Equation.DSMT4 \u0014#\u0015';
+  const fieldStart = 4;
+  const fieldEnd = fieldStart + fieldBody.length;
+  const mtXmlStr = '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+    '<w:p xmlns:w="' + nsW + '" xmlns:o="urn:schemas-microsoft-com:office:office"><w:r><w:object><o:OLEObject ProgID="Equation.DSMT4"/></w:object></w:r></w:p>' +
+    '</pkg:xmlData></pkg:part></pkg:package>';
+  let fieldXmlReads = 0;
+
+  // Case 1: InlineShape [fieldStart..fieldEnd] + overlapping OMath inside [fieldStart+4..fieldStart+10] + EMBED field [fieldStart..fieldEnd]
+  const shapeRange = { StoryType: 1, Start: fieldStart, End: fieldEnd, WordOpenXML: mtXmlStr };
+  const fieldRange = {
+    StoryType: 1, Start: fieldStart, End: fieldEnd,
+    get WordOpenXML() { fieldXmlReads++; return mtXmlStr; }
+  };
+  const overlapOmath = {
+    Range: { StoryType: 1, Start: fieldStart + 4, End: fieldStart + 10, WordOpenXML: '<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>' },
+    ParentOMathPara: null
+  };
+  const doc1 = {
+    InlineShapes: { Count: 1, Item: () => ({ Type: 1, OLEFormat: { ProgID: 'Equation.DSMT4' }, Range: shapeRange }) },
+    OMaths: { Count: 1, Item: () => overlapOmath },
+    Fields: { Count: 1, Item: () => ({ Code: { StoryType: 1, Start: fieldStart + 1, End: fieldEnd - 3, Text: ' EMBED Equation.DSMT4 ' }, Result: { StoryType: 1, Start: fieldEnd - 2, End: fieldEnd - 1 }, InlineShape: { Range: fieldRange } }) }
+  };
+  const sel1 = { StoryType: 1, Start: 0, End: fieldEnd + 5 };
+  const targets1 = c.findAllEquationTargetsInRange(sel1, doc1);
+  assert.equal(targets1.length, 1, 'dual/overlapping InlineShape + OMath + EMBED field must deduplicate to 1 target');
+  assert.equal(targets1[0].isOmml, false);
+  assert.equal(targets1[0].sourceEnd, fieldEnd);
+  assert.equal(fieldXmlReads, 0, 'known InlineShape overlapping field must suppress duplicate XML export/parse');
+
+  // Case 2: Marker-sized InlineShape inside wider EMBED field [fieldStart..fieldEnd] keeps the full field span.
+  let subFieldXmlReads = 0;
+  const subShapeRange = { StoryType: 1, Start: fieldEnd - 2, End: fieldEnd - 1, WordOpenXML: mtXmlStr };
+  const wideFieldRange = {
+    StoryType: 1, Start: fieldStart, End: fieldEnd,
+    get WordOpenXML() { subFieldXmlReads++; return mtXmlStr; }
+  };
+  const doc2 = {
+    InlineShapes: { Count: 1, Item: () => ({ Type: 1, OLEFormat: { ProgID: 'Equation.DSMT4' }, Range: subShapeRange }) },
+    OMaths: { Count: 0 },
+    Fields: { Count: 1, Item: () => ({ Code: { StoryType: 1, Start: fieldStart + 1, End: fieldEnd - 3, Text: ' EMBED Equation.DSMT4 ' }, Result: { StoryType: 1, Start: fieldEnd - 2, End: fieldEnd - 1 }, InlineShape: { Range: wideFieldRange } }) }
+  };
+  const targets2 = c.findAllEquationTargetsInRange(sel1, doc2);
+  assert.equal(targets2.length, 1);
+  assert.equal(targets2[0].start, fieldStart);
+  assert.equal(targets2[0].sourceEnd, fieldEnd, 'wider EMBED field must win over inner sub-range InlineShape');
+  assert.equal(subFieldXmlReads, 0, 'overlapping InlineShape inside field must suppress redundant XML parsing');
+}
+
+// Case 3: Full sourceEnd replacement when target.InlineShapes is empty (Linux WPS) + ZWNJ + Phase 2 boundary reconciliation.
+{
+  const c = controller();
+  const fieldBody = '\u0013 EMBED Equation.DSMT4 \u0014#\u0015';
+  const prefix = 'See ';
+  const mid = '\u200c + ';
+  const omml1Text = 'OOOO';
+  const outsideGap = ' outside ';
+  const omml2Text = 'OOOO';
+  let docText = prefix + fieldBody + mid + omml1Text + outsideGap + omml2Text;
+  const mtStart = prefix.length;
+  const mtEnd = mtStart + fieldBody.length;
+  const om1Start = mtEnd + mid.length;
+  const om1End = om1Start + omml1Text.length;
+  const om2Start = om1End + outsideGap.length;
+  const om2End = om2Start + omml2Text.length;
+
+  let tokens = [
+    { kind: 'mt', id: 'mt1', start: mtStart, end: mtEnd },
+    { kind: 'omml', id: 'om1', start: om1Start, end: om1End },
+    { kind: 'omml', id: 'om2', start: om2Start, end: om2End }
+  ];
+
+  const mtPkg = '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+    '<w:p xmlns:w="' + nsW + '" xmlns:o="urn:schemas-microsoft-com:office:office"><w:r><w:object><o:OLEObject id="mt1" ProgID="Equation.DSMT4"/></w:object></w:r></w:p>' +
+    '</pkg:xmlData></pkg:part></pkg:package>';
+  function omPkg(id) {
+    return '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+      '<w:document xmlns:w="' + nsW + '" xmlns:m="' + nsM + '"><w:body><w:p><m:oMath><m:r><m:t>' + id + '</m:t></m:r></m:oMath></w:p></w:body></w:document>' +
+      '</pkg:xmlData></pkg:part></pkg:package>';
+  }
+  function shiftTokens(editStart, editEnd, newLen) {
+    const delta = newLen - (editEnd - editStart);
+    tokens = tokens
+      .filter(tok => tok.end <= editStart || tok.start >= editEnd)
+      .map(tok => tok.start >= editEnd
+        ? Object.assign({}, tok, { start: tok.start + delta, end: tok.end + delta })
+        : tok);
+  }
+  const doc = plainTextDocument({
+    get Content() { return { End: docText.length }; },
+    get InlineShapes() {
+      const mt = tokens.filter(t => t.kind === 'mt').map(t => ({
+        Type: 1, OLEFormat: { ProgID: 'Equation.DSMT4' },
+        Range: doc.Range(t.start, t.end)
+      }));
+      return { Count: mt.length, Item: idx => mt[idx - 1] };
+    },
+    get OMaths() {
+      const oms = tokens.filter(t => t.kind === 'omml').map(t => ({
+        ParentOMathPara: null,
+        Range: doc.Range(t.start, t.end)
+      }));
+      return { Count: oms.length, Item: idx => oms[idx - 1] };
+    },
+    Range(start = 0, end = docText.length) {
+      return {
+        StoryType: 1, Start: start, End: end, Font: {},
+        // Simulate Linux WPS: range.InlineShapes is empty, forcing target.Text replacement on [start..end].
+        InlineShapes: { Count: 0 },
+        get OMaths() {
+          const oms = tokens.filter(t => t.kind === 'omml' && t.start >= start && t.end <= end).map(t => ({
+            ParentOMathPara: null,
+            Range: doc.Range(t.start, t.end)
+          }));
+          return { Count: oms.length, Item: idx => oms[idx - 1] };
+        },
+        Paragraphs: {
+          Item() {
+            return {
+              StoryType: 1,
+              Range: {
+                StoryType: 1, Start: 0, End: docText.length,
+                get WordOpenXML() {
+                  const oms = tokens.filter(t => t.kind === 'omml').map(t => '<m:oMath><m:r><m:t>' + t.id + '</m:t></m:r></m:oMath>').join('');
+                  return '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+                    '<w:document xmlns:w="' + nsW + '" xmlns:m="' + nsM + '"><w:body><w:p>' + oms + '</w:p></w:body></w:document>' +
+                    '</pkg:xmlData></pkg:part></pkg:package>';
+                },
+                get OMaths() { return doc.OMaths; }
+              }
+            };
+          }
+        },
+        get Text() { return docText.slice(start, end); },
+        set Text(value) {
+          docText = docText.slice(0, start) + value + docText.slice(end);
+          shiftTokens(start, end, value.length);
+        },
+        get WordOpenXML() {
+          const hit = tokens.find(t => t.start === start && t.end === end);
+          if (hit) return hit.kind === 'mt' ? mtPkg : omPkg(hit.id);
+          return mtPkg;
+        },
+        Delete() {
+          docText = docText.slice(0, start) + docText.slice(end);
+          shiftTokens(start, end, 0);
+        },
+        InsertXML(xml) {
+          const tree = new DOMParser().parseFromString(xml, 'application/xml');
+          const ts = Array.from(tree.getElementsByTagNameNS(nsW, 't'), n => n.textContent);
+          assert.ok(ts.includes('$om1$'), 'only selected om1 must be replaced in paragraph XML');
+          const om1 = tokens.find(t => t.id === 'om1');
+          docText = docText.slice(0, om1.start) + '$om1$' + docText.slice(om1.end);
+          shiftTokens(om1.start, om1.end, '$om1$'.length);
+        },
+        Select() {}
+      };
+    }
+  });
+  const sel = { StoryType: 1, Start: 0, End: om1End, Text: docText.slice(0, om1End), Range: doc.Range(0, om1End) };
+  c.wps = { Application: { ActiveDocument: doc, Selection: sel } };
+  c.ensureBridgeRunning = cb => cb();
+  const alerts = [];
+  c.alert = msg => alerts.push(msg);
+  c.ajaxPost = mockBridgeAjax(item => {
+    const omMatch = /<m:t>([^<]+)<\/m:t>/.exec(item.data);
+    const id = omMatch ? omMatch[1] : 'mt1';
+    return { status: 200, body: { result: id } };
+  });
+  c.ToggleLatex();
+  assert.equal(docText, 'See $mt1$ + $om1$ outside OOOO', 'full field replaced, inside ZWNJ cleaned, outside om2 untouched');
+  assert.equal(tokens.length, 1);
+  assert.equal(tokens[0].id, 'om2');
+  assert.match(alerts.at(-1), /Found: 2[\s\S]*Converted: 2[\s\S]*Skipped\/Errors: 0/);
+}
+console.log('WPS deduplication, full sourceEnd, and Phase 2 reconciliation tests passed');
+
+// Live WPS Writer atomic 1-unit "\r\u0007" cell-end marker + >32-char suffix (surrogate pairs / cell markers).
+{
+  const c = controller();
+  // Model WPS Writer: each element in `units` is 1 WPS range offset unit, even when its `.Text` is 2 UTF-16 chars
+  // (e.g., surrogate-pair math char "𝑐" or atomic end-of-cell "\r\u0007").
+  let units = ['𝑐', '+', '3', '\r\u0007', 'C', 'e', 'l', 'l', ' ', '2', '\r\u0007', '\r\u0007',
+    ...'Mixed: MT1: $\\frac{x}{y}$ and tail padding beyond 32 units!'.split('')];
+  let hasOmath = true;
+  const ommlXml = '<pkg:package xmlns:pkg="' + nsPkgUri + '"><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+    '<w:document xmlns:w="' + nsW + '" xmlns:m="' + nsM + '"><w:body><w:p><m:oMath><m:r><m:t>c+3</m:t></m:r></m:oMath></w:p></w:body></w:document>' +
+    '</pkg:xmlData></pkg:part></pkg:package>';
+  const rewrittenXml = ommlXml.replace('<m:oMath><m:r><m:t>c+3</m:t></m:r></m:oMath>', '<w:r><w:t>$$c+3$$</w:t></w:r>');
+
+  const doc = plainTextDocument({
+    get Content() { return { End: units.length }; },
+    Range(start = 0, end = units.length) {
+      return {
+        StoryType: 1, Start: start, End: end, Font: {},
+        get Text() { return units.slice(start, end).join(''); },
+        get WordOpenXML() { return hasOmath && start === 0 && end === 3 ? ommlXml : '<w:p/>'; },
+        get OMaths() {
+          const hit = hasOmath && start === 0 && end >= 3 ? [{ Range: { StoryType: 1, Start: 0, End: 3 } }] : [];
+          return { Count: hit.length, Item: idx => hit[idx - 1] };
+        },
+        InsertXML() {
+          // Must exclude atomic "\r\u0007" at unit [3..4]
+          assert.equal(start, 0);
+          assert.equal(end, 3);
+          hasOmath = false;
+          units.splice(0, 3, ...'$$c+3$$\r'.split(''));
+        },
+        Delete() {
+          units.splice(start, end - start);
+        }
+      };
+    }
+  });
+  assert.equal(c.trimTrailingBreaks(doc, 0, 4), 3, 'trimTrailingBreaks must strip 1-unit atomic \\r\\u0007');
+  const paragraph = { StoryType: 1, Start: 0, End: 4, WordOpenXML: ommlXml };
+  c.replaceOmmlParagraphXml(doc, paragraph, rewrittenXml, 1);
+  assert.equal(units.slice(0, 9).join(''), '$$c+3$$\r\u0007C');
+  assert.equal(hasOmath, false);
+}
+console.log('WPS atomic \\r\\u0007 cell-end marker and 32-unit suffix tests passed');

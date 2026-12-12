@@ -328,10 +328,20 @@ function findMathTypeFieldTargetsInRange(range, doc, knownTargets) {
         !isFinite(start) || !isFinite(end) || end < start) return list;
   } catch (_) { return list; }
   var seen = Object.create(null);
-  var knownEnds = Object.create(null);
+  var knownShapes = [];
   for (var knownIndex = 0; knownTargets && knownIndex < knownTargets.length; knownIndex++) {
     var known = knownTargets[knownIndex];
-    if (known.isOmml === false) knownEnds[known.start] = known.sourceEnd;
+    if (known && known.isOmml === false) {
+      var knownEnd = typeof known.sourceEnd === "number" ? Math.max(known.end, known.sourceEnd) : known.end;
+      knownShapes.push({ start: known.start, end: knownEnd });
+    }
+  }
+  function findOverlappingKnownShape(sStart, sEnd) {
+    for (var kIdx = 0; kIdx < knownShapes.length; kIdx++) {
+      var shapeSpan = knownShapes[kIdx];
+      if (shapeSpan.start < sEnd && shapeSpan.end > sStart) return shapeSpan;
+    }
+    return null;
   }
   function scan(owner) {
     try {
@@ -352,7 +362,15 @@ function findMathTypeFieldTargetsInRange(range, doc, knownTargets) {
         if (!sameSourceStory(range, source)) return false;
         var key = sourceStart + ":" + sourceEnd;
         if (seen[key]) return true;
-        if (knownEnds[sourceStart] !== sourceEnd && !hasBatchEquationInXml(compactFlatOpcXml(source.WordOpenXML || ""))) return false;
+        var overlappingShape = findOverlappingKnownShape(sourceStart, sourceEnd);
+        if (overlappingShape) {
+          seen[key] = true;
+          if (overlappingShape.start <= sourceStart && overlappingShape.end >= sourceEnd) return true;
+          list.push({ start: sourceStart, end: sourceEnd, sourceEnd: sourceEnd,
+            sourceRange: source, isDisplay: false, isOmml: false });
+          return true;
+        }
+        if (!hasBatchEquationInXml(compactFlatOpcXml(source.WordOpenXML || ""))) return false;
         seen[key] = true;
         list.push({ start: sourceStart, end: sourceEnd, sourceEnd: sourceEnd,
           sourceRange: source, isDisplay: false, isOmml: false });
@@ -561,13 +579,20 @@ function findAllEquationTargetsInRange(range, doc) {
   // Reuse classified shapes to avoid exporting their large OLE packages twice.
   list = list.concat(findMathTypeFieldTargetsInRange(range, doc, list));
 
-  // Sort ascending by start offset
-  list.sort(function (left, right) { return left.start - right.start || right.end - left.end; });
+  function effectiveTargetEnd(item) {
+    if (!item) return 0;
+    return typeof item.sourceEnd === "number" ? Math.max(item.end, item.sourceEnd) : item.end;
+  }
 
-  // Filter out duplicates (if any item shares the exact start offset)
+  // Sort ascending by start offset, widest effective span first on ties
+  list.sort(function (left, right) {
+    return left.start - right.start || effectiveTargetEnd(right) - effectiveTargetEnd(left);
+  });
+
+  // Filter out overlapping/duplicate targets using effective source bounds
   var uniqueList = [];
   for (var k = 0; k < list.length; k++) {
-    if (k === 0 || list[k].start >= uniqueList[uniqueList.length - 1].end) {
+    if (k === 0 || list[k].start >= effectiveTargetEnd(uniqueList[uniqueList.length - 1])) {
       uniqueList.push(list[k]);
     }
   }

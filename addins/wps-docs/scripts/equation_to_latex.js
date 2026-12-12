@@ -32,6 +32,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
 
   var phase1Targets = [];
   var phase2InitialTargets = [];
+  var phase1Mutations = [];
   for (var tIdx = 0; tIdx < eqTargets.length; tIdx++) {
     if (eqTargets[tIdx].isOmml === false) phase1Targets.push(eqTargets[tIdx]);
     else phase2InitialTargets.push(eqTargets[tIdx]);
@@ -132,7 +133,8 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
       var writeStarted = batchNow();
       try {
         var rStart = item.start;
-        var rEnd = item.end;
+        var rEnd = typeof item.sourceEnd === "number" ? Math.max(item.end, item.sourceEnd) : item.end;
+        var itemSource = item.sourceRange || (item.sourceObject && item.sourceObject.Range);
         var latexStr = item.isDisplay ? ("$$" + latex + "$$") : ("$" + latex + "$");
         var currentXml = readToggleEquationXml(doc, item);
         var currentSignature = toggleSourceSignature(currentXml, item.isOmml);
@@ -144,20 +146,30 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
         }
         if (firstWrite === null) firstWrite = batchNow();
         g_latexBatchMutating = true;
+        var beforeMutationEnd = expectedEnd;
         var itemContinuationFont = continuationFontForRange(doc.Range(rStart, rEnd), true);
-        continuationEnd = replaceEquationWithLatex(doc, rStart, rEnd, latexStr, item.isOmml);
+        continuationEnd = replaceEquationWithLatex(doc, rStart, rEnd, latexStr, item.isOmml, itemSource);
         continuationFont = itemContinuationFont;
 
-        // Check and remove adjacent trailing ZWNJ if present
-        try {
-          var afterPos = continuationEnd;
-          var nextChar = doc.Range(afterPos, afterPos + 1);
-          if (nextChar && nextChar.Text === "\u200c") {
-            nextChar.Delete();
-          }
-        } catch (_) {}
+        // Check and remove adjacent trailing ZWNJ inside the original selection if present
+        if (origSelEnd === null || rEnd < origSelEnd) {
+          try {
+            var afterPos = continuationEnd;
+            var nextChar = doc.Range(afterPos, afterPos + 1);
+            if (nextChar && nextChar.Text === "\u200c") {
+              nextChar.Delete();
+            }
+          } catch (_) {}
+        }
 
         expectedEnd = getDocEnd(doc);
+        if (phase === 1) {
+          phase1Mutations.push({
+            origStart: rStart,
+            origEnd: rEnd,
+            delta: expectedEnd - beforeMutationEnd
+          });
+        }
         convertedCount++;
       } catch (repErr) {
         var repMsg = (repErr && repErr.message) ? repErr.message : String(repErr);
@@ -236,7 +248,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
       g_latexBatchMutating = true;
       var groupContinuationFont = continuationFontForRange(doc.Range(continuationItem.start, continuationItem.end), true);
       var rewrittenXml = ommlPackageToPlainText(compactFlatOpcXml(paragraph.WordOpenXML), replacements);
-      replaceOmmlParagraphXml(doc, paragraph, rewrittenXml);
+      replaceOmmlParagraphXml(doc, paragraph, rewrittenXml, replacements.length);
       continuationFont = groupContinuationFont;
 
       // Compute post-InsertXML offsets in ascending document order, then clean descending.
@@ -344,6 +356,51 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
   var cursor = 0;
   var processedCount = 0;
 
+  function shiftOffsetAfterPhase1(origOffset) {
+    var shift = 0;
+    for (var mIdx = 0; mIdx < phase1Mutations.length; mIdx++) {
+      if (phase1Mutations[mIdx].origStart < origOffset) {
+        shift += phase1Mutations[mIdx].delta;
+      }
+    }
+    return origOffset + shift;
+  }
+
+  function reconcilePhase2Targets(scannedTargets) {
+    var reconciled = [];
+    var byStart = Object.create(null);
+    for (var sIdx = 0; sIdx < scannedTargets.length; sIdx++) {
+      var sItem = scannedTargets[sIdx];
+      if (!byStart[sItem.start]) byStart[sItem.start] = sItem;
+    }
+    for (var pIdx = 0; pIdx < phase2InitialTargets.length; pIdx++) {
+      var initItem = phase2InitialTargets[pIdx];
+      var expectedStart = shiftOffsetAfterPhase1(initItem.start);
+      var expectedEnd = shiftOffsetAfterPhase1(initItem.end);
+      var matched = byStart[expectedStart];
+      if (matched) {
+        reconciled.push(matched);
+        continue;
+      }
+      var liveRange = null;
+      var liveObj = null;
+      try {
+        liveRange = doc.Range(expectedStart, expectedEnd);
+        liveObj = findToggleEquationAt(doc, liveRange, expectedStart, "OMaths");
+      } catch (_) {}
+      var liveSource = (liveObj && liveObj.Range) || liveRange;
+      reconciled.push({
+        start: expectedStart,
+        end: (liveSource && typeof liveSource.End === "number") ? liveSource.End : expectedEnd,
+        sourceObject: liveObj || initItem.sourceObject,
+        sourceRange: liveSource || initItem.sourceRange,
+        isDisplay: liveObj ? isDisplayOmml(liveObj, liveSource) : initItem.isDisplay,
+        isOmml: true
+      });
+    }
+    return reconciled;
+  }
+
   function transitionToPhase2() {
     if (phase2InitialTargets.length === 0) return false;
     var updatedDocEnd = getDocEnd(doc);
@@ -357,17 +414,18 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
         var updatedRange = doc.Range(origSelStart, updatedSelEnd);
         if (updatedRange && (hasEquationCollection(updatedRange, "OMaths") ||
             hasEquationCollection(doc, "OMaths") || hasEquationCollection(doc.Content, "OMaths"))) {
-          nextTargets = findOmmlTargetsInRange(updatedRange, doc);
+          var scanned = findOmmlTargetsInRange(updatedRange, doc);
+          nextTargets = reconcilePhase2Targets(scanned);
         } else {
-          nextTargets = phase2InitialTargets.slice();
+          nextTargets = reconcilePhase2Targets([]);
         }
       } catch (reErr) {
         wpsLog("batchEquationToLatex: Phase 2 re-resolve failed: " + reErr);
-        nextTargets = phase2InitialTargets.slice();
+        nextTargets = reconcilePhase2Targets([]);
       }
     }
     if (nextTargets.length === 0 && origSelStart === null && origSelEnd === null) {
-      nextTargets = phase2InitialTargets.slice();
+      nextTargets = reconcilePhase2Targets([]);
     }
     if (nextTargets.length === 0) return false;
     nextTargets.sort(function (a, b) { return b.start - a.start; });
