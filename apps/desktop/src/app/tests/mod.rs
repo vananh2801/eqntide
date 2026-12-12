@@ -1,5 +1,6 @@
 mod batch_settings_tests;
 mod canvas_input_tests;
+mod canvas_zoom_benchmark;
 mod clipboard_tests;
 mod helpers;
 mod icon_benchmark;

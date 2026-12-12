@@ -111,6 +111,18 @@ impl RunnerPainter {
         window: &Arc<Window>,
     ) {
         crate::idle_diagnostics::count("paint-present");
+        let diagnostics_enabled = crate::idle_diagnostics::enabled();
+        let upload_bytes = if diagnostics_enabled {
+            textures_delta
+                .set
+                .values()
+                .flat_map(|deltas| deltas.iter())
+                .map(|delta| delta.image.size().iter().product::<usize>() * 4)
+                .sum::<usize>()
+        } else {
+            0
+        };
+        let started = diagnostics_enabled.then(Instant::now);
         match self {
             Self::Wgpu(painter) => {
                 painter.paint_and_update_textures(
@@ -132,6 +144,13 @@ impl RunnerPainter {
                     window,
                 );
             }
+        }
+        if let Some(started) = started {
+            crate::idle_diagnostics::trace(
+                "paint-present",
+                started.elapsed().as_micros() as u64,
+                serde_json::json!({ "upload_bytes": upload_bytes }),
+            );
         }
     }
 

@@ -11,11 +11,32 @@ use std::{
 
 const MAX_SECONDS: u64 = 14_400;
 const MAX_LABELS: usize = 128;
+const MAX_TRACES_PER_SECOND: usize = 512;
 static RECORDER: OnceLock<Option<Mutex<Recorder>>> = OnceLock::new();
 
 /// Returns whether this process explicitly requested an idle diagnostic report.
 pub(crate) fn enabled() -> bool {
     recorder().is_some()
+}
+
+/// Records a bounded microsecond-timestamped trace sample when diagnostics are enabled.
+pub(crate) fn trace(kind: &str, duration_us: u64, detail: serde_json::Value) {
+    if let Some(recorder) = recorder() {
+        let mut recorder = recorder.lock().unwrap_or_else(|error| error.into_inner());
+        let elapsed = recorder.started.elapsed();
+        let second = elapsed.as_secs();
+        if second < MAX_SECONDS {
+            let traces = &mut recorder.buckets.entry(second).or_default().traces;
+            if traces.len() < MAX_TRACES_PER_SECOND {
+                traces.push(TraceSample {
+                    elapsed_us: elapsed.as_micros() as u64,
+                    kind: kind.to_owned(),
+                    duration_us,
+                    detail,
+                });
+            }
+        }
+    }
 }
 
 /// Counts an event in a bounded, in-memory, monotonic one-second bucket.
@@ -94,12 +115,22 @@ struct Bucket {
     counts: BTreeMap<String, u64>,
     state: Option<serde_json::Value>,
     repaints: Vec<RepaintSample>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    traces: Vec<TraceSample>,
 }
 
 #[derive(Serialize)]
 struct RepaintSample {
     pass_nr: u64,
     delay_ms: f64,
+}
+
+#[derive(Serialize)]
+struct TraceSample {
+    elapsed_us: u64,
+    kind: String,
+    duration_us: u64,
+    detail: serde_json::Value,
 }
 
 impl Recorder {

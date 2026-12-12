@@ -109,6 +109,19 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
             WindowEvent::Resized(_) => "native-resize",
             _ => "native-other",
         });
+        if crate::idle_diagnostics::enabled() {
+            match &event {
+                WindowEvent::MouseWheel { .. } => {
+                    crate::idle_diagnostics::trace("input-wheel", 0, serde_json::json!({}));
+                }
+                WindowEvent::KeyboardInput {
+                    event: key_event, ..
+                } if key_event.state == winit::event::ElementState::Pressed => {
+                    crate::idle_diagnostics::trace("input-keyboard", 0, serde_json::json!({}));
+                }
+                _ => {}
+            }
+        }
         if matches!(event, WindowEvent::RedrawRequested) {
             running.render_frame(event_loop);
             return;
