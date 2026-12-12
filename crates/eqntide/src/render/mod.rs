@@ -38,6 +38,8 @@ use layout::{Item, LBox};
 
 /// Pixels per typographic point in the generated image (288 dpi).
 pub const PX_PER_PT: f32 = 8.0;
+/// MathML attribute marking interactive empty placeholder leaf nodes during rendering.
+pub const PLACEHOLDER_ATTR: &str = "data-eqntide-placeholder";
 
 const MAX_PIXELS: usize = 6_000_000;
 const MAX_WIDTH_PX: usize = 20_000;
@@ -1229,5 +1231,120 @@ mod interactive_tests {
             .expect("missing fraction numerator whitespace mtext HitRegion");
         assert!(num_region.height > 0.0 && num_region.width > 0.0);
         assert_eq!(num_region.carets.len(), 2);
+    }
+
+    #[test]
+    fn placeholder_marker_lays_out_as_baseline_aligned_cap_square_and_preserves_literal_square() {
+        let font_pt = 12.0;
+        let expected_height = 0.66 * font_pt;
+        let expected_width = 0.74 * font_pt;
+
+        // 1. Standalone placeholder `<math><mi data-eqntide-placeholder="true">□</mi></math>`:
+        // cap-height 0.66em resting on baseline with 0.04em sidebearings (0.74em advance)
+        // and zero drawn `U+25A1` ink.
+        let root_placeholder = MathNode::parse(&format!(
+            r#"<math><mi {PLACEHOLDER_ATTR}="true">□</mi></math>"#
+        ))
+        .unwrap();
+        let (mask, preview) =
+            render_interactive_alpha_scaled(&root_placeholder, font_pt, 1.0).unwrap();
+        assert!(
+            mask.alpha.iter().all(|&alpha| alpha == 0),
+            "placeholder marker must not rasterize fallback U+25A1 ink"
+        );
+        let root_slot = preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0])
+            .expect("missing placeholder HitRegion");
+        assert!((root_slot.width - expected_width).abs() < 0.01);
+        assert!((root_slot.height - expected_height).abs() < 0.01);
+        assert!(
+            (root_slot.y + root_slot.height - root_slot.baseline).abs() < 0.01,
+            "placeholder bottom {} must rest on baseline {}",
+            root_slot.y + root_slot.height,
+            root_slot.baseline
+        );
+
+        // 2. Adjacent uppercase/accent framing `ABC + \widehat{□}` keeps baseline flush with `ABC`
+        // and sizes `\widehat` around the placeholder box.
+        let accented = MathNode::parse(&format!(
+            r#"<math><mi>A</mi><mi>B</mi><mi>C</mi><mo>+</mo><mover accent="true"><mi {PLACEHOLDER_ATTR}="true">□</mi><mo stretchy="true">^</mo></mover></math>"#
+        ))
+        .unwrap();
+        let accented_preview = render_interactive(&accented, font_pt).unwrap();
+        let letter_a = accented_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0])
+            .unwrap();
+        let hat_slot = accented_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [4, 0])
+            .unwrap();
+        let mover_region = accented_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [4])
+            .unwrap();
+        assert!((hat_slot.baseline - letter_a.baseline).abs() < 0.01);
+        assert!((hat_slot.y + hat_slot.height - letter_a.baseline).abs() < 0.01);
+        assert!((mover_region.width - expected_width).abs() < 0.01);
+
+        // 3. Script and ScriptScript levels match STIXTwoMath ssty uppercase cap height
+        // (0.71em at ssty=1, 0.74em at ssty=2) with 0.04em sidebearings.
+        let constants = fonts().constants();
+        let nested_scripts = MathNode::parse(&format!(
+            r#"<math><msup><mi>H</mi><mi {PLACEHOLDER_ATTR}="true">□</mi></msup><msup><mi>H</mi><msup><mi>A</mi><mi {PLACEHOLDER_ATTR}="true">□</mi></msup></msup><msup><mi>H</mi><msup><mi>A</mi><mi>B</mi></msup></msup></math>"#
+        ))
+        .unwrap();
+        let scripts_preview = render_interactive(&nested_scripts, font_pt).unwrap();
+        let sup_slot = scripts_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0, 1])
+            .unwrap();
+        let sup_sup_slot = scripts_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [1, 1, 1])
+            .unwrap();
+        let script_a = scripts_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [1, 1, 0])
+            .unwrap();
+        let script_script_b = scripts_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [2, 1, 1])
+            .unwrap();
+        let script_em = font_pt * constants.script_percent_scale_down;
+        let script_script_em = font_pt * constants.script_script_percent_scale_down;
+        assert!((sup_slot.width - 0.79 * script_em).abs() < 0.01);
+        assert!((sup_slot.height - 0.71 * script_em).abs() < 0.01);
+        assert!((sup_slot.height - script_a.height).abs() < 0.1);
+        assert!((sup_sup_slot.width - 0.82 * script_script_em).abs() < 0.01);
+        assert!((sup_sup_slot.height - 0.74 * script_script_em).abs() < 0.01);
+        assert!((sup_sup_slot.height - script_script_b.height).abs() < 0.1);
+
+        // 4. Literal `<mi>□</mi>` without `PLACEHOLDER_ATTR` preserves natural U+25A1 glyph rendering.
+        let literal_square = MathNode::parse("<math><mi>□</mi></math>").unwrap();
+        let (literal_mask, literal_preview) =
+            render_interactive_alpha_scaled(&literal_square, font_pt, 1.0).unwrap();
+        assert!(
+            literal_mask.alpha.iter().any(|&alpha| alpha > 0),
+            "literal <mi>□</mi> must keep drawing the U+25A1 glyph"
+        );
+        let literal_region = literal_preview
+            .regions
+            .iter()
+            .find(|region| region.path == [0])
+            .unwrap();
+        assert!(literal_region.width > 0.85 * font_pt);
+        assert!(
+            literal_region.y + literal_region.height > literal_region.baseline + 0.10 * font_pt
+        );
     }
 }

@@ -6,6 +6,11 @@
 
 use super::*;
 
+const PLACEHOLDER_CAP_EM: f32 = 0.66;
+const PLACEHOLDER_CAP_SCRIPT_EM: f32 = 0.71;
+const PLACEHOLDER_CAP_SCRIPTSCRIPT_EM: f32 = 0.74;
+const PLACEHOLDER_BEARING_EM: f32 = 0.04;
+
 pub(super) fn unicode_math_styled_char(ch: char, mathvariant: Option<&str>) -> Option<char> {
     let cp = match mathvariant? {
         "double-struck" => match ch {
@@ -382,6 +387,31 @@ impl Layout {
 
     /// Push laid-out identifier, function-name, or text atoms for an `<mi>` node.
     pub(super) fn atoms_mi(&self, kid: &MathNode, em: f32, out: &mut Vec<Atom>, ssty: u8) {
+        if kid.attr(crate::render::PLACEHOLDER_ATTR).is_some() {
+            let cap_em = match ssty {
+                0 => PLACEHOLDER_CAP_EM,
+                1 => PLACEHOLDER_CAP_SCRIPT_EM,
+                _ => PLACEHOLDER_CAP_SCRIPTSCRIPT_EM,
+            };
+            let cap_height = cap_em * em;
+            let width = (cap_em + 2.0 * PLACEHOLDER_BEARING_EM) * em;
+            out.push(Atom {
+                class: Class::Ord,
+                layout_box: LBox {
+                    hits: Vec::new(),
+                    w: width,
+                    asc: cap_height,
+                    desc: 0.0,
+                    items: Vec::new(),
+                },
+                delim: None,
+                fence_role: FenceRole::Neutral,
+                stretch: StretchPolicy::None,
+                is_table: false,
+                is_large_op: false,
+            });
+            return;
+        }
         let text = kid.text.trim();
         if text.is_empty() {
             return;
