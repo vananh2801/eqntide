@@ -22,8 +22,8 @@ In Math mode, a backslash (`\`) starts command entry on the Equation Canvas. The
 - **THEN** the editor parses and inserts the full MathML expression into the Equation Canvas in a single undoable step and clears the command buffer
 
 #### Scenario: Standalone template command name still supports placeholder fallback on Enter
-- **WHEN** the user types only a standalone structural template command name such as `\frac`, `\sqrt`, `\boxed`, `\overset`, or `\pmatrix` without brace arguments and presses `Enter`
-- **THEN** the editor inserts the structural template with visible placeholder boxes and wraps any active selection; argument-requiring non-structural commands (`\text`, `\mathbb`, `\mathfrak`, `\mathcal`, `\mathscr`, `\mathrm`, `\mathbf`, `\mathit`, `\boldsymbol`, `\operatorname`, `\hspace`, `\textstyle`, `\displaystyle`, and `\enclose`) SHALL NOT fall back to an empty node or hardcoded default on bare `Enter` and SHALL require complete, non-empty braced arguments
+- **WHEN** the user types only a standalone structural template command name such as `\frac`, `\sqrt`, `\widehat`, `\vec`, `\boxed`, `\overset`, or `\pmatrix` without brace arguments and presses `Enter`
+- **THEN** the editor inserts the structural template with visible placeholder boxes and wraps any active selection (without absorbing an unselected preceding token); argument-requiring non-structural commands (`\text`, `\mathbb`, `\mathfrak`, `\mathcal`, `\mathscr`, `\mathrm`, `\mathbf`, `\mathit`, `\boldsymbol`, `\operatorname`, `\hspace`, `\textstyle`, `\displaystyle`, and `\enclose`) SHALL NOT fall back to an empty node or hardcoded default on bare `Enter` and SHALL require complete, non-empty braced arguments
 
 #### Scenario: Invalid buffered expression stays editable on Enter
 - **WHEN** the user presses `Enter` on an incomplete or invalid buffered LaTeX expression
