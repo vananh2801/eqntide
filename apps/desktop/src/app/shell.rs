@@ -6,6 +6,7 @@ use crate::{
     ui::{self, icons::UI_ICON_SIZE},
 };
 use eframe::egui::{self, AtomExt, Stroke, Vec2};
+use std::time::Instant;
 
 /// Minimum logical window size (width, height in DIP) enforced on native and Wayland viewports.
 pub(crate) const MIN_WINDOW_SIZE: [f32; 2] = [1058.0, 570.0];
@@ -377,6 +378,12 @@ impl App {
                     if zoom_resp.changed() || zoom_wheel_changed {
                         self.persisted.zoom = self.zoom;
                         self.settings_dirty = true;
+                        self.schedule_zoom_reraster(ui.ctx(), Instant::now());
+                    }
+                    if crate::idle_diagnostics::enabled() {
+                        let rect = zoom_resp.rect;
+                        self.footer_zoom_rect =
+                            Some([rect.left(), rect.top(), rect.right(), rect.bottom()]);
                     }
                     if zoom_resp.drag_stopped() && !zoom_resp.has_focus() {
                         self.pending_focus_restore = Some(self.active_editor_focus);

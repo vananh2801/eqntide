@@ -86,6 +86,8 @@ pub(super) const LATEX_PANEL_HEIGHT: f32 = 88.0;
 pub(super) const LATEX_INPUT_HEIGHT: f32 = LATEX_PANEL_HEIGHT - CONTENT_PADDING as f32;
 /// Fixed equation preview font size in points, independent of output size.
 pub(super) const CANVAS_FONT_PT: f32 = 12.0;
+/// Settle delay before re-rasterizing the equation texture after a zoom or DPI change.
+pub(super) const ZOOM_RERASTER_DELAY: std::time::Duration = std::time::Duration::from_millis(90);
 pub(super) use eqntide::render::PLACEHOLDER_ATTR;
 
 /// Modal form state for inserting a custom `mtable` with chosen dimensions and delimiters.
@@ -261,6 +263,8 @@ pub struct App {
     native_ime_state: Option<crate::platform_input::ImeState>,
     /// Transient Text/Math feedback and mode observation baseline.
     mode_popup: canvas::ModePopupState,
+    /// Last painted footer zoom widget rectangle for native benchmark diagnostics.
+    pub(super) footer_zoom_rect: Option<[f32; 4]>,
 
     // ── Navigation, Palette & Icons ──────────────────────────────────────────
     /// Active main view tab (`0` Editor, `1` Batch DOCX, `2` Settings, `3` About).
@@ -299,6 +303,14 @@ pub struct App {
     pub(super) render_key: u64,
     /// Last `render_key` submitted to the renderer.
     pub(super) requested_key: u64,
+    /// Target physical raster scale requested for `requested_key`.
+    pub(super) requested_raster_scale: f32,
+    /// Target physical raster scale used by the currently uploaded equation texture.
+    pub(super) rendered_raster_scale: Option<f32>,
+    /// Debounce deadline before re-rasterizing at an updated zoom or DPI.
+    pub(super) zoom_reraster_deadline: Option<Instant>,
+    /// Last `egui` pass number in which `poll_zoom_reraster` ran from `sync_render`.
+    pub(super) last_zoom_poll_pass: Option<u64>,
     /// True while an equation render pass is active.
     pub(super) render_busy: bool,
 
@@ -512,6 +524,10 @@ impl App {
             rendered: None,
             render_key: 1,
             requested_key: 0,
+            requested_raster_scale: 1.0,
+            rendered_raster_scale: None,
+            zoom_reraster_deadline: None,
+            last_zoom_poll_pass: None,
             render_busy: false,
             ime: String::new(),
             command_input: None,
@@ -554,6 +570,7 @@ impl App {
             caret_blink: None,
             native_ime_state: None,
             mode_popup: canvas::ModePopupState::default(),
+            footer_zoom_rect: None,
             shortcuts: ShortcutMap::default_map(),
             shortcut_capture: None,
             shortcut_capture_error: None,
@@ -579,6 +596,9 @@ impl App {
                 "draft_dirty": self.draft_dirty,
                 "focused": ctx.input(|input| input.focused),
                 "pixels_per_point": ctx.pixels_per_point(),
+                "zoom": self.zoom,
+                "footer_zoom_rect": self.footer_zoom_rect,
+                "tex_size": self.texture.as_ref().map(|texture| texture.size()),
                 "viewport": ctx.input(|input| [input.viewport_rect().width(), input.viewport_rect().height()]),
             }));
         }

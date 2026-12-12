@@ -977,3 +977,216 @@ fn equation_canvas_ctrl_wheel_anchors_zoom_at_pointer_and_avoids_plain_scroll() 
     assert_eq!(app.zoom, 1.5);
     assert_eq!(eq_rect(&clamped_after).min, origin_clamped_before);
 }
+
+#[test]
+fn ctrl_wheel_and_footer_zoom_reraster_at_physical_pixels_after_settle() {
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    app.bridge_ready = true;
+    app.zoom = 1.5;
+    let math = eqntide::latex::parse_latex_to_mathml(r"\frac{x}{2}").unwrap();
+    app.editor.replace(&math);
+    app.render_key += 1;
+
+    let dpi = 2.0_f32;
+    let run_dpi_frame = |app: &mut App, time_sec: f64, events: Vec<egui::Event>| {
+        ctx.set_pixels_per_point(dpi);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
+            time: Some(time_sec),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.draw_ui(ui))
+    };
+
+    let mut warmup = run_dpi_frame(&mut app, 0.9, Vec::new());
+    warmup.textures_delta.clear();
+    let mut initial = run_dpi_frame(&mut app, 1.0, Vec::new());
+    initial.textures_delta.clear();
+    let initial_tex = app.texture.as_ref().expect("initial equation texture");
+    let initial_size = initial_tex.size();
+    let preview = &app.rendered.as_ref().unwrap().preview.preview;
+    let expected_w_15 = preview.width_pt * 1.5 * (96.0 / 72.0) * dpi;
+    assert!(
+        (initial_size[0] as f32 - expected_w_15).abs() <= 2.0,
+        "expected width ~{expected_w_15}, got {}",
+        initial_size[0]
+    );
+
+    // Painted equation rect aligns to physical pixels and matches texel dimensions 1:1.
+    let eq_id = initial_tex.id();
+    let painted_rect = initial
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(shape)
+                if shape
+                    .brush
+                    .as_ref()
+                    .is_some_and(|brush| brush.fill_texture_id == eq_id) =>
+            {
+                Some(shape.rect)
+            }
+            egui::Shape::Mesh(mesh) if mesh.texture_id == eq_id => {
+                Some(clipped.shape.visual_bounding_rect())
+            }
+            _ => None,
+        })
+        .expect("painted equation rect");
+    assert!((painted_rect.min.x * dpi - (painted_rect.min.x * dpi).round()).abs() < 1e-3);
+    assert!((painted_rect.min.y * dpi - (painted_rect.min.y * dpi).round()).abs() < 1e-3);
+    assert!((painted_rect.width() * dpi - initial_size[0] as f32).abs() < 1e-3);
+    assert!((painted_rect.height() * dpi - initial_size[1] as f32).abs() < 1e-3);
+
+    // Ctrl+Wheel up schedules debounced re-rasterization without blocking the gesture frame.
+    let mut wheel_out = run_dpi_frame(
+        &mut app,
+        1.1,
+        vec![
+            egui::Event::PointerMoved(Pos2::new(400.0, 220.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: Vec2::new(0.0, 1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::CTRL,
+            },
+        ],
+    );
+    wheel_out.textures_delta.clear();
+    assert_eq!(app.zoom, 1.6);
+    assert!(app.zoom_reraster_deadline.is_some());
+    assert_eq!(app.texture.as_ref().unwrap().size(), initial_size);
+
+    // Settling triggers re-rasterization at the new target density and stops idle wakeups.
+    let settled_at = app.zoom_reraster_deadline.unwrap() + std::time::Duration::from_millis(5);
+    app.poll_zoom_reraster(&ctx, settled_at);
+    app.sync_render(&ctx);
+    assert!(app.zoom_reraster_deadline.is_none());
+    let size_after_wheel = app.texture.as_ref().unwrap().size();
+    assert!(size_after_wheel[0] > initial_size[0]);
+    let key_after_settle = app.render_key;
+    // Drain the settle frame's texture upload delta, then verify subsequent idle frames upload nothing.
+    let mut settle_drain = run_dpi_frame(&mut app, 1.25, Vec::new());
+    settle_drain.textures_delta.clear();
+    let mut idle_out = run_dpi_frame(&mut app, 1.3, Vec::new());
+    let had_eq_upload = idle_out
+        .textures_delta
+        .set
+        .contains_key(&app.texture.as_ref().unwrap().id());
+    idle_out.textures_delta.clear();
+    assert_eq!(app.render_key, key_after_settle);
+    assert!(app.zoom_reraster_deadline.is_none());
+    assert!(!had_eq_upload);
+
+    // Footer Zoom wheel adjustment also schedules debounced re-rasterization.
+    let footer_center = find_text_center(&idle_out, |text| text == "160%");
+    let mut footer_wheel = run_dpi_frame(
+        &mut app,
+        1.4,
+        vec![
+            egui::Event::PointerMoved(footer_center),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: Vec2::new(0.0, 2.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    footer_wheel.textures_delta.clear();
+    assert!(app.zoom > 1.6);
+    assert!(app.zoom_reraster_deadline.is_some());
+    let footer_settled_at =
+        app.zoom_reraster_deadline.unwrap() + std::time::Duration::from_millis(5);
+    app.poll_zoom_reraster(&ctx, footer_settled_at);
+    app.sync_render(&ctx);
+    assert!(app.zoom_reraster_deadline.is_none());
+    assert!(app.texture.as_ref().unwrap().size()[0] > size_after_wheel[0]);
+}
+
+#[test]
+fn dpi_change_triggers_debounced_reraster_at_new_density() {
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    app.bridge_ready = true;
+    app.zoom = 2.0;
+    let math = eqntide::latex::parse_latex_to_mathml(r"\frac{x+1}{y}").unwrap();
+    app.editor.replace(&math);
+    app.render_key += 1;
+
+    let run_with_dpi = |app: &mut App, dpi: f32, time_sec: f64| {
+        ctx.set_pixels_per_point(dpi);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
+            time: Some(time_sec),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.draw_ui(ui))
+            .textures_delta
+            .clear();
+    };
+
+    run_with_dpi(&mut app, 1.0, 1.0);
+    let size_1x = app.texture.as_ref().unwrap().size();
+    assert!(app.zoom_reraster_deadline.is_none());
+
+    run_with_dpi(&mut app, 2.0, 1.1);
+    assert!(
+        app.zoom_reraster_deadline.is_some(),
+        "ppp={}, rendered_scale={:?}, target_scale={}",
+        ctx.pixels_per_point(),
+        app.rendered_raster_scale,
+        app.target_canvas_raster_scale(&ctx)
+    );
+    let settled_at = app.zoom_reraster_deadline.unwrap() + std::time::Duration::from_millis(5);
+    app.poll_zoom_reraster(&ctx, settled_at);
+    app.sync_render(&ctx);
+    assert!(app.zoom_reraster_deadline.is_none());
+    let size_2x = app.texture.as_ref().unwrap().size();
+    assert!(size_2x[0] >= size_1x[0] * 2 - 2);
+}
+
+#[test]
+fn oversized_equation_clamps_to_max_texture_side_without_reraster_loop() {
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    app.bridge_ready = true;
+    app.zoom = 4.0;
+    let wide =
+        MathNode::with_children("math", (0..60).map(|_| MathNode::leaf("mi", "M")).collect());
+    app.editor.replace(&wide);
+    app.render_key += 1;
+
+    let run_bounded = |app: &mut App, time_sec: f64| {
+        ctx.set_pixels_per_point(2.0);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
+            max_texture_side: Some(1024),
+            time: Some(time_sec),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.draw_ui(ui))
+            .textures_delta
+            .clear();
+    };
+
+    run_bounded(&mut app, 1.0);
+    let tex_size = app
+        .texture
+        .as_ref()
+        .expect("clamped equation texture")
+        .size();
+    assert!(tex_size[0] <= 1024 && tex_size[1] <= 1024);
+    assert!(app.zoom_reraster_deadline.is_none());
+
+    let key_after = app.render_key;
+    run_bounded(&mut app, 1.2);
+    assert_eq!(app.render_key, key_after);
+    assert!(app.zoom_reraster_deadline.is_none());
+}

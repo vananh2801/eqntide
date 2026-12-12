@@ -1,8 +1,6 @@
 //! Background event draining, debounced LaTeX parsing, and async raster render sync.
 
-use super::{
-    session::format_status_with_report, App, GpuProfile, Intent, CANVAS_FONT_PT, PLACEHOLDER_ATTR,
-};
+use super::{session::format_status_with_report, App, Intent, CANVAS_FONT_PT, PLACEHOLDER_ATTR};
 use crate::{
     batch, commands,
     update::{self, UpdateCheckOutcome, UpdateState},
@@ -112,6 +110,7 @@ impl App {
                                     ));
                                 }
                                 self.rendered = Some(rendered);
+                                self.rendered_raster_scale = Some(self.requested_raster_scale);
                             }
                             Err(err) => {
                                 let xml = self.editor.math().to_xml();
@@ -130,6 +129,7 @@ impl App {
                                 );
                                 self.texture = None;
                                 self.rendered = None;
+                                self.rendered_raster_scale = None;
                             }
                         }
                     }
@@ -450,11 +450,49 @@ impl App {
             || self.target != self.saved_mode
     }
 
+    /// Computes the target raster scale matching 1 texel = 1 physical display pixel.
+    pub(super) fn target_canvas_raster_scale(&self, ctx: &egui::Context) -> f32 {
+        let ppp = ctx.pixels_per_point().max(1.0);
+        self.zoom * (96.0 / 72.0) * ppp / eqntide::render::PX_PER_PT
+    }
+
+    /// Schedules a debounced re-rasterization after a zoom or display-scale change.
+    pub(super) fn schedule_zoom_reraster(&mut self, ctx: &egui::Context, now: Instant) {
+        self.zoom_reraster_deadline = Some(now + super::ZOOM_RERASTER_DELAY);
+        ctx.request_repaint_after(super::ZOOM_RERASTER_DELAY);
+    }
+
+    /// Advances any pending zoom/DPI re-rasterization timer and bumps `render_key` once settled.
+    pub(super) fn poll_zoom_reraster(&mut self, ctx: &egui::Context, now: Instant) {
+        let target_scale = self.target_canvas_raster_scale(ctx);
+        if let Some(deadline) = self.zoom_reraster_deadline {
+            if now >= deadline {
+                self.zoom_reraster_deadline = None;
+                if self
+                    .rendered_raster_scale
+                    .is_none_or(|prev| (prev - target_scale).abs() > 1e-3)
+                {
+                    self.render_key += 1;
+                }
+            } else {
+                ctx.request_repaint_after(deadline.saturating_duration_since(now));
+            }
+        } else if !self.render_busy
+            && self.requested_key == self.render_key
+            && self
+                .rendered_raster_scale
+                .is_some_and(|prev| (prev - target_scale).abs() > 1e-3)
+        {
+            self.schedule_zoom_reraster(ctx, now);
+        }
+    }
+
     /// Rasterizes the current equation with placeholder boxes and sends an `Event::Render`.
     pub(super) fn request_render(&mut self, ctx: &egui::Context) {
         if self.render_busy || self.requested_key == self.render_key {
             return;
         }
+        self.zoom_reraster_deadline = None;
         self.render_busy = true;
         self.requested_key = self.render_key;
         let key = self.render_key;
@@ -494,52 +532,73 @@ impl App {
         if math.tag != "math" {
             math = MathNode::with_children("math", vec![math]);
         }
-        let raster_scale = match self.gpu_profile {
-            GpuProfile::Software | GpuProfile::VirtualGpu => {
-                let ppp = ctx.pixels_per_point().max(1.0);
-                (ppp * 2.5 / eqntide::render::PX_PER_PT).clamp(0.5, 1.0)
+        let raster_scale = self.target_canvas_raster_scale(ctx);
+        self.requested_raster_scale = raster_scale;
+        let max_side_px = ctx
+            .input(|input| input.max_texture_side)
+            .clamp(1, u32::MAX as usize) as u32;
+        let render_started = crate::idle_diagnostics::enabled().then(Instant::now);
+        let result = eqntide::render::render_interactive_alpha_bounded(
+            &math,
+            font,
+            raster_scale,
+            max_side_px,
+        )
+        .map_err(|err| err.to_string())
+        .map(|(mut mask, preview)| {
+            let placeholders: Vec<_> = preview
+                .regions
+                .iter()
+                .filter(|region| {
+                    region
+                        .path
+                        .iter()
+                        .try_fold(&math, |node, &index| node.children.get(index))
+                        .is_some_and(|node| {
+                            node.attrs.iter().any(|(key, _)| key == PLACEHOLDER_ATTR)
+                        })
+                })
+                .cloned()
+                .collect();
+            clear_placeholder_alpha(&mut mask, &preview.preview, &placeholders);
+            let pixels = mask
+                .alpha
+                .into_iter()
+                .map(Color32::from_white_alpha)
+                .collect();
+            let image = egui::ColorImage {
+                size: [mask.width as usize, mask.height as usize],
+                source_size: Vec2::new(mask.width as f32, mask.height as f32),
+                pixels,
+            };
+            Rendered {
+                placeholders,
+                image,
+                preview,
             }
-            GpuProfile::Native => 1.0,
-        };
-        let result = eqntide::render::render_interactive_alpha_scaled(&math, font, raster_scale)
-            .map_err(|err| err.to_string())
-            .map(|(mut mask, preview)| {
-                let placeholders: Vec<_> = preview
-                    .regions
-                    .iter()
-                    .filter(|region| {
-                        region
-                            .path
-                            .iter()
-                            .try_fold(&math, |node, &index| node.children.get(index))
-                            .is_some_and(|node| {
-                                node.attrs.iter().any(|(key, _)| key == PLACEHOLDER_ATTR)
-                            })
-                    })
-                    .cloned()
-                    .collect();
-                clear_placeholder_alpha(&mut mask, &preview.preview, &placeholders);
-                let pixels = mask
-                    .alpha
-                    .into_iter()
-                    .map(Color32::from_white_alpha)
-                    .collect();
-                let image = egui::ColorImage {
-                    size: [mask.width as usize, mask.height as usize],
-                    source_size: Vec2::new(mask.width as f32, mask.height as f32),
-                    pixels,
-                };
-                Rendered {
-                    placeholders,
-                    image,
-                    preview,
-                }
-            });
+        });
+        if let (Some(started), Ok(rendered)) = (render_started, &result) {
+            crate::idle_diagnostics::trace(
+                "equation-render",
+                started.elapsed().as_micros() as u64,
+                serde_json::json!({
+                    "zoom": self.zoom,
+                    "raster_scale": raster_scale,
+                    "tex_w": rendered.image.size[0],
+                    "tex_h": rendered.image.size[1],
+                }),
+            );
+        }
         let _ = self.tx.send_local(Event::Render(key, result));
     }
 
     /// Triggers an immediate render and drains the resulting local texture event if stale.
     pub(super) fn sync_render(&mut self, ctx: &egui::Context) {
+        let pass_nr = ctx.cumulative_pass_nr();
+        if self.last_zoom_poll_pass != Some(pass_nr) {
+            self.last_zoom_poll_pass = Some(pass_nr);
+            self.poll_zoom_reraster(ctx, Instant::now());
+        }
         if !self.render_busy && self.requested_key != self.render_key {
             self.request_render(ctx);
             self.process_events(ctx);

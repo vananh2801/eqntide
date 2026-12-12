@@ -1,6 +1,7 @@
 //! Canvas painting behavior.
 
 use super::*;
+use eframe::egui::emath::GuiRounding as _;
 
 impl App {
     /// Renders the central editor workspace: equation canvas and bottom LaTeX source box.
@@ -77,6 +78,7 @@ impl App {
                             self.zoom = new_zoom;
                             self.persisted.zoom = new_zoom;
                             self.settings_dirty = true;
+                            self.schedule_zoom_reraster(ui.ctx(), Instant::now());
                             ui.ctx().request_repaint();
                         }
                     }
@@ -150,11 +152,21 @@ impl App {
                             "Visual equation editor",
                         )
                     });
-                    let origin = rect.min + Vec2::new(4.0, 8.0);
+                    let ppp = ui.ctx().pixels_per_point();
+                    let origin = (rect.min + Vec2::new(4.0, 8.0)).round_to_pixels(ppp);
                     if let Some(texture) = &self.texture {
+                        let tex_size = texture.size();
+                        let is_pixel_matched = self.zoom_reraster_deadline.is_none()
+                            && (tex_size[0] as f32 - size.x * ppp).abs() <= 2.0
+                            && (tex_size[1] as f32 - size.y * ppp).abs() <= 2.0;
+                        let paint_size = if is_pixel_matched {
+                            Vec2::new(tex_size[0] as f32, tex_size[1] as f32) / ppp
+                        } else {
+                            size
+                        };
                         ui.painter().image(
                             texture.id(),
-                            Rect::from_min_size(origin, size),
+                            Rect::from_min_size(origin, paint_size),
                             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                             pal.ink,
                         );
