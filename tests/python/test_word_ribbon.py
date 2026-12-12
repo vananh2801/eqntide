@@ -296,6 +296,16 @@ class WordRibbon(unittest.TestCase):
         self.assertIn('Erase shpSources', toggle_macro)
         self.assertIn('Erase omSources', toggle_macro)
         self.assertIn('ReleaseBatchSlots ', toggle_macro)
+        self.assertIn('FindOverlappingSpanIndex(', toggle_macro)
+        self.assertIn('RecordConvertedSpan pass1Starts, pass1Ends, pass1Count', toggle_macro)
+        self.assertIn('FindOverlappingSpanIndex(omStart, omEnd, pass1Starts, pass1Ends, pass1Count)', toggle_macro)
+        self.assertIn('FindOverlappingSpanIndex(omStart, omEnd, omStarts, omEnds, omIdx)', toggle_macro)
+        self.assertIn('If omIdx > 0 Then', toggle_macro)
+
+        overlap_fn = source.split('Private Function FindOverlappingSpanIndex(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('If candStart < ends(idx) And candEnd > starts(idx) Then', overlap_fn)
+        record_sub = source.split('Private Sub RecordConvertedSpan(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('If starts(idx) >= repOrigEnd Then', record_sub)
 
         for flush_name in ('FlushWordLatexBatch', 'FlushWordOMathBatch', 'FlushWordShapeBatch'):
             flush_sub = source.split(f'Private Sub {flush_name}(', 1)[1].split('End Sub', 1)[0]

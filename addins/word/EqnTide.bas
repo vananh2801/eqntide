@@ -355,6 +355,8 @@ Public Sub ToggleLatexMacro()
     Set shapesCol = scope.InlineShapes
     If shapesCol.Count = 0 Then Set shapesCol = sel.InlineShapes
     Dim rawShapeCount As Long, scanIdx As Long, totalProgress As Long
+    Dim pass1Starts() As Long, pass1Ends() As Long, pass1Count As Long
+    pass1Count = 0
     rawShapeCount = shapesCol.Count
     If rawShapeCount = 0 Then
         Set clickedShape = FindWordClickedInlineShape(sel, scope)
@@ -362,21 +364,61 @@ Public Sub ToggleLatexMacro()
     End If
     scanIdx = 0
     If rawShapeCount > 0 Then
-        Dim allShapes() As Object
+        Dim allShapes() As Object, shapeStarts() As Long, shapeEnds() As Long
         ReDim allShapes(1 To rawShapeCount)
-        Dim cls As Long
+        ReDim shapeStarts(1 To rawShapeCount)
+        ReDim shapeEnds(1 To rawShapeCount)
+        Dim cls As Long, shpSpanStart As Long, shpSpanEnd As Long, shpSpanValid As Boolean, shpOverlapIdx As Long
         If Not clickedShape Is Nothing Then
             scanIdx = 1
             Set allShapes(1) = clickedShape
+            On Error Resume Next
+            shapeStarts(1) = clickedShape.Range.Start
+            shapeEnds(1) = clickedShape.Range.End
+            If Err.Number <> 0 Then
+                shapeStarts(1) = 0
+                shapeEnds(1) = 0
+            End If
+            Err.Clear
+            On Error GoTo ErrorHandler
         Else
             For Each shape In shapesCol
-                scanIdx = scanIdx + 1
-                If scanIdx > UBound(allShapes) Then ReDim Preserve allShapes(1 To scanIdx + 64)
-                Set allShapes(scanIdx) = shape
+                shpSpanValid = False
+                On Error Resume Next
+                shpSpanStart = shape.Range.Start
+                shpSpanEnd = shape.Range.End
+                If Err.Number = 0 And shpSpanEnd > shpSpanStart Then shpSpanValid = True
+                Err.Clear
+                On Error GoTo ErrorHandler
+                shpOverlapIdx = 0
+                If shpSpanValid And scanIdx > 0 Then
+                    shpOverlapIdx = FindOverlappingSpanIndex(shpSpanStart, shpSpanEnd, shapeStarts, shapeEnds, scanIdx)
+                End If
+                If shpOverlapIdx > 0 Then
+                    If shpSpanStart <= shapeStarts(shpOverlapIdx) And shpSpanEnd > shapeEnds(shpOverlapIdx) Then
+                        Set allShapes(shpOverlapIdx) = shape
+                        shapeStarts(shpOverlapIdx) = shpSpanStart
+                        shapeEnds(shpOverlapIdx) = shpSpanEnd
+                    End If
+                Else
+                    scanIdx = scanIdx + 1
+                    If scanIdx > UBound(allShapes) Then
+                        ReDim Preserve allShapes(1 To scanIdx + 64)
+                        ReDim Preserve shapeStarts(1 To scanIdx + 64)
+                        ReDim Preserve shapeEnds(1 To scanIdx + 64)
+                    End If
+                    Set allShapes(scanIdx) = shape
+                    If shpSpanValid Then
+                        shapeStarts(scanIdx) = shpSpanStart
+                        shapeEnds(scanIdx) = shpSpanEnd
+                    End If
+                End If
                 If (scanIdx And 31) = 0 Then UpdateProgressStatus m_LastStatus, scanIdx, 0
                 YieldIfNeeded m_LastYield
             Next shape
         End If
+        Erase shapeStarts
+        Erase shapeEnds
 
         Dim shpChunkRanges() As Object, shpChunkItems() As String
         ReDim shpChunkRanges(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
@@ -446,9 +488,17 @@ Public Sub ToggleLatexMacro()
                                         handled = True
                                         batchFound = batchFound + 1
                                         If shpItems(shpChunkIdx).Ok And Len(shpItems(shpChunkIdx).LatexText) > 0 Then
+                                            Dim repStart As Long, repOrigEnd As Long, beforeStoryLen As Long, afterStoryLen As Long
                                             Set shapeRange = ValidateWordSource(shpSources(shpChunkIdx))
                                             TrimTrailingRangeBreaks shapeRange
-                                            If TryReplaceWordRange(shapeRange, "$" & shpItems(shpChunkIdx).LatexText & "$", lastHttpErr, Nothing) Then batchConverted = batchConverted + 1
+                                            repStart = shapeRange.Start
+                                            repOrigEnd = shapeRange.End
+                                            beforeStoryLen = scope.StoryLength
+                                            If TryReplaceWordRange(shapeRange, "$" & shpItems(shpChunkIdx).LatexText & "$", lastHttpErr, Nothing) Then
+                                                batchConverted = batchConverted + 1
+                                                afterStoryLen = scope.StoryLength
+                                                RecordConvertedSpan pass1Starts, pass1Ends, pass1Count, repStart, repOrigEnd, repOrigEnd + (afterStoryLen - beforeStoryLen)
+                                            End If
                                             Set shapeRange = Nothing
                                         ElseIf Len(shpItems(shpChunkIdx).ErrorText) > 0 Then
                                             lastHttpErr = shpItems(shpChunkIdx).ErrorText
@@ -503,7 +553,7 @@ Public Sub ToggleLatexMacro()
                                 shpItemJson = BuildBatchItemJson(CStr(i), CompactFlatOpc(shapeXml), "flat_opc_mathtype", "latex", 12)
                                 shapeXml = ""
                                 If shpChunkCount > 0 And (shpChunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or shpChunkBytes + Len(shpItemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
-                                    FlushWordShapeBatch actionId, shpChunkRanges, shpChunkItems, shpChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                                    FlushWordShapeBatch actionId, shpChunkRanges, shpChunkItems, shpChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr, scope, pass1Starts, pass1Ends, pass1Count
                                     shpChunkCount = 0
                                     shpChunkBytes = 0
                                     If bridgeAborted Then Exit For
@@ -529,7 +579,7 @@ Public Sub ToggleLatexMacro()
                         YieldIfNeeded m_LastYield
                     Next i
                     If shpChunkCount > 0 And Not bridgeAborted Then
-                        FlushWordShapeBatch actionId, shpChunkRanges, shpChunkItems, shpChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                        FlushWordShapeBatch actionId, shpChunkRanges, shpChunkItems, shpChunkCount, totalProgress, stepCount, batchConverted, bridgeAborted, lastHttpErr, scope, pass1Starts, pass1Ends, pass1Count
                     Else
                         ReleaseBatchSlots shpChunkRanges, shpChunkItems, shpChunkCount
                     End If
@@ -566,16 +616,54 @@ Public Sub ToggleLatexMacro()
     Dim omCount As Long, omIdx As Long
     omCount = omathsCol.Count
     If omCount > 0 Then
-        Dim omList() As Object
+        Dim omList() As Object, omStarts() As Long, omEnds() As Long
         ReDim omList(1 To omCount)
+        ReDim omStarts(1 To omCount)
+        ReDim omEnds(1 To omCount)
+        Dim omStart As Long, omEnd As Long, omSpanValid As Boolean, omOverlapIdx As Long
         omIdx = 0
         For Each om In omathsCol
-            omIdx = omIdx + 1
-            If omIdx > UBound(omList) Then ReDim Preserve omList(1 To omIdx + 64)
-            Set omList(omIdx) = om
+            omSpanValid = False
+            On Error Resume Next
+            omStart = om.Range.Start
+            omEnd = om.Range.End
+            If Err.Number = 0 And omEnd > omStart Then omSpanValid = True
+            Err.Clear
+            On Error GoTo ErrorHandler
+            If omSpanValid And pass1Count > 0 Then
+                If FindOverlappingSpanIndex(omStart, omEnd, pass1Starts, pass1Ends, pass1Count) > 0 Then
+                    omSpanValid = False
+                End If
+            End If
+            If omSpanValid Then
+                omOverlapIdx = 0
+                If omIdx > 0 Then
+                    omOverlapIdx = FindOverlappingSpanIndex(omStart, omEnd, omStarts, omEnds, omIdx)
+                End If
+                If omOverlapIdx > 0 Then
+                    If omStart <= omStarts(omOverlapIdx) And omEnd > omEnds(omOverlapIdx) Then
+                        Set omList(omOverlapIdx) = om
+                        omStarts(omOverlapIdx) = omStart
+                        omEnds(omOverlapIdx) = omEnd
+                    End If
+                Else
+                    omIdx = omIdx + 1
+                    If omIdx > UBound(omList) Then
+                        ReDim Preserve omList(1 To omIdx + 64)
+                        ReDim Preserve omStarts(1 To omIdx + 64)
+                        ReDim Preserve omEnds(1 To omIdx + 64)
+                    End If
+                    Set omList(omIdx) = om
+                    omStarts(omIdx) = omStart
+                    omEnds(omIdx) = omEnd
+                End If
+            End If
             YieldIfNeeded m_LastYield
         Next om
+        Erase omStarts
+        Erase omEnds
 
+        If omIdx > 0 Then
         Dim omChunkObjs() As Object, omChunkItems() As String
         ReDim omChunkObjs(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
         ReDim omChunkItems(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
@@ -699,7 +787,10 @@ Public Sub ToggleLatexMacro()
             Next i
             omLastIdx = omFirstIdx - 1
         Loop
+        End If
     End If
+    Erase pass1Starts
+    Erase pass1Ends
     If bridgeAborted Or handled Then GoTo Cleanup
     If atCaret Then
         MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
@@ -974,13 +1065,14 @@ Private Sub FlushWordOMathBatch( _
     ByRef lastHttpErr As String _
 )
     If chunkCount <= 0 Then Exit Sub
-    Dim sources() As Object, sourceIndex As Long, original As Object, payloadSource As String
+    Dim sources() As Object, sourceIndex As Long, original As Object, payloadSource As String, actualSig As String
     ReDim sources(0 To chunkCount - 1)
     For sourceIndex = 0 To chunkCount - 1
         Set original = chunkOms(sourceIndex).Range
         payloadSource = ExtractJsonField(chunkItems(sourceIndex), "data")
-        If WordSourceSignature(CompactFlatOpc(original.WordOpenXML)) <> WordSourceSignature(payloadSource) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: an equation changed before conversion."
-        Set sources(sourceIndex) = CaptureWordSource(original)
+        actualSig = WordSourceSignature(CompactFlatOpc(original.WordOpenXML))
+        If actualSig <> WordSourceSignature(payloadSource) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: an equation changed before conversion."
+        Set sources(sourceIndex) = CaptureWordSource(original, actualSig)
     Next sourceIndex
     Dim results() As BatchSnippetResultItem
     Dim resultCount As Long, errKind As Long, errMsg As String, callOk As Boolean
@@ -1032,16 +1124,21 @@ Private Sub FlushWordShapeBatch( _
     ByRef stepCount As Long, _
     ByRef batchConverted As Long, _
     ByRef bridgeAborted As Boolean, _
-    ByRef lastHttpErr As String _
+    ByRef lastHttpErr As String, _
+    ByVal scopeRange As Object, _
+    ByRef pass1Starts() As Long, _
+    ByRef pass1Ends() As Long, _
+    ByRef pass1Count As Long _
 )
     If chunkCount <= 0 Then Exit Sub
-    Dim sources() As Object, sourceIndex As Long, original As Object, payloadSource As String
+    Dim sources() As Object, sourceIndex As Long, original As Object, payloadSource As String, actualSig As String
     ReDim sources(0 To chunkCount - 1)
     For sourceIndex = 0 To chunkCount - 1
         Set original = chunkRanges(sourceIndex)
         payloadSource = ExtractJsonField(chunkItems(sourceIndex), "data")
-        If WordSourceSignature(CompactFlatOpc(original.WordOpenXML)) <> WordSourceSignature(payloadSource) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: an equation changed before conversion."
-        Set sources(sourceIndex) = CaptureWordSource(original)
+        actualSig = WordSourceSignature(CompactFlatOpc(original.WordOpenXML))
+        If actualSig <> WordSourceSignature(payloadSource) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: an equation changed before conversion."
+        Set sources(sourceIndex) = CaptureWordSource(original, actualSig)
     Next sourceIndex
     Set original = Nothing
     payloadSource = ""
@@ -1061,13 +1158,21 @@ Private Sub FlushWordShapeBatch( _
     End If
 
     Dim applyCount As Long, idx As Long, shapeRange As Object
+    Dim repStart As Long, repOrigEnd As Long, beforeStoryLen As Long, afterStoryLen As Long
     applyCount = chunkCount
     If resultCount < applyCount Then applyCount = resultCount
     For idx = 0 To applyCount - 1
         If results(idx).Ok And Len(results(idx).ResultText) > 0 Then
             Set shapeRange = ValidateWordSource(sources(idx))
             TrimTrailingRangeBreaks shapeRange
-            If TryReplaceWordRange(shapeRange, "$" & results(idx).ResultText & "$", lastHttpErr, Nothing, (totalCount <= 1)) Then batchConverted = batchConverted + 1
+            repStart = shapeRange.Start
+            repOrigEnd = shapeRange.End
+            beforeStoryLen = scopeRange.StoryLength
+            If TryReplaceWordRange(shapeRange, "$" & results(idx).ResultText & "$", lastHttpErr, Nothing, (totalCount <= 1)) Then
+                batchConverted = batchConverted + 1
+                afterStoryLen = scopeRange.StoryLength
+                RecordConvertedSpan pass1Starts, pass1Ends, pass1Count, repStart, repOrigEnd, repOrigEnd + (afterStoryLen - beforeStoryLen)
+            End If
             Set shapeRange = Nothing
         ElseIf Len(results(idx).ErrorText) > 0 Then
             lastHttpErr = results(idx).ErrorText
@@ -1079,6 +1184,53 @@ Private Sub FlushWordShapeBatch( _
         YieldIfNeeded m_LastYield
     Next idx
     Erase sources
+End Sub
+
+Private Function FindOverlappingSpanIndex( _
+    ByVal candStart As Long, _
+    ByVal candEnd As Long, _
+    ByRef starts() As Long, _
+    ByRef ends() As Long, _
+    ByVal spanCount As Long _
+) As Long
+    Dim idx As Long
+    If spanCount <= 0 Or candEnd <= candStart Then Exit Function
+    For idx = 1 To spanCount
+        If candStart < ends(idx) And candEnd > starts(idx) Then
+            FindOverlappingSpanIndex = idx
+            Exit Function
+        End If
+    Next idx
+End Function
+
+Private Sub RecordConvertedSpan( _
+    ByRef starts() As Long, _
+    ByRef ends() As Long, _
+    ByRef spanCount As Long, _
+    ByVal repStart As Long, _
+    ByVal repOrigEnd As Long, _
+    ByVal repNewEnd As Long _
+)
+    Dim delta As Long, idx As Long
+    delta = repNewEnd - repOrigEnd
+    If spanCount > 0 And delta <> 0 Then
+        For idx = 1 To spanCount
+            If starts(idx) >= repOrigEnd Then
+                starts(idx) = starts(idx) + delta
+                ends(idx) = ends(idx) + delta
+            End If
+        Next idx
+    End If
+    spanCount = spanCount + 1
+    If spanCount = 1 Then
+        ReDim starts(1 To 16)
+        ReDim ends(1 To 16)
+    ElseIf spanCount > UBound(starts) Then
+        ReDim Preserve starts(1 To spanCount * 2)
+        ReDim Preserve ends(1 To spanCount * 2)
+    End If
+    starts(spanCount) = repStart
+    ends(spanCount) = repNewEnd
 End Sub
 
 ' =========================================================================
@@ -1549,12 +1701,15 @@ Private Function CompactFlatOpc(ByRef xml As String) As String
         Exit Function
     End If
 
-    Dim parts() As String
-    Dim cap As Long, cnt As Long
+    Dim partStarts() As Long, partLengths() As Long
+    Dim cap As Long, cnt As Long, skippedAny As Boolean
     cap = 16
-    ReDim parts(0 To cap - 1)
-    parts(0) = Left$(xml, firstPart - 1)
+    ReDim partStarts(0 To cap - 1)
+    ReDim partLengths(0 To cap - 1)
+    partStarts(0) = 1
+    partLengths(0) = firstPart - 1
     cnt = 1
+    skippedAny = False
 
     Dim pos As Long, tagEnd As Long, partEnd As Long, tailPos As Long
     Dim partName As String, nameStart As Long, nameEnd As Long, headerText As String
@@ -1590,12 +1745,16 @@ Private Function CompactFlatOpc(ByRef xml As String) As String
             End If
         End If
 
-        If Not IsBloatedFlatOpcPart(partName) Then
+        If IsBloatedFlatOpcPart(partName) Then
+            skippedAny = True
+        Else
             If cnt >= cap Then
                 cap = cap * 2
-                ReDim Preserve parts(0 To cap - 1)
+                ReDim Preserve partStarts(0 To cap - 1)
+                ReDim Preserve partLengths(0 To cap - 1)
             End If
-            parts(cnt) = Mid$(xml, pos, partEnd - pos)
+            partStarts(cnt) = pos
+            partLengths(cnt) = partEnd - pos
             cnt = cnt + 1
         End If
 
@@ -1603,16 +1762,27 @@ Private Function CompactFlatOpc(ByRef xml As String) As String
         pos = InStr(partEnd, xml, "<pkg:part ", vbBinaryCompare)
     Loop
 
+    If Not skippedAny Then
+        CompactFlatOpc = xml
+        Exit Function
+    End If
+
     If tailPos <= Len(xml) Then
         If cnt >= cap Then
             cap = cap + 1
-            ReDim Preserve parts(0 To cap - 1)
+            ReDim Preserve partStarts(0 To cap - 1)
+            ReDim Preserve partLengths(0 To cap - 1)
         End If
-        parts(cnt) = Mid$(xml, tailPos)
+        partStarts(cnt) = tailPos
+        partLengths(cnt) = Len(xml) - tailPos + 1
         cnt = cnt + 1
     End If
 
-    ReDim Preserve parts(0 To cnt - 1)
+    Dim parts() As String, partIndex As Long
+    ReDim parts(0 To cnt - 1)
+    For partIndex = 0 To cnt - 1
+        parts(partIndex) = Mid$(xml, partStarts(partIndex), partLengths(partIndex))
+    Next partIndex
     CompactFlatOpc = Join(parts, "")
 End Function
 
@@ -1864,14 +2034,18 @@ Failed:
     If errorNumber = WORD_RECOVERY_REQUIRED Or errorNumber = NATIVE_SOURCE_CONFLICT Then Err.Raise errorNumber, , errorText
 End Function
 
-Private Function CaptureWordSource(ByVal target As Object) As Object
+Private Function CaptureWordSource(ByVal target As Object, Optional ByVal precomputedSignature As String = "") As Object
     ValidateNativeActionOwner
     Dim source As Object
     Set source = CreateObject("Scripting.Dictionary")
     Set source("Range") = target.Duplicate
     Set source("Story") = target.Duplicate
     source("Text") = target.Text
-    source("Signature") = WordSourceSignature(target.WordOpenXML)
+    If Len(precomputedSignature) > 0 Then
+        source("Signature") = precomputedSignature
+    Else
+        source("Signature") = WordSourceSignature(target.WordOpenXML)
+    End If
     source("StoryLength") = target.StoryLength
     Set CaptureWordSource = source
 End Function
@@ -2194,31 +2368,39 @@ Private Function DigestWordBinaryPayload(ByVal payload As Object) As String
 End Function
 
 Private Function HashWordBinaryText(ByRef rawText As String) As String
-    Const MOD1 As Double = 4294967291#
-    Const MOD2 As Double = 4294967279#
-    Dim h1 As Double, h2 As Double, strippedLen As Long
-    Dim i As Long, rawLen As Long, chCode As Long
-    h1 = 2166136261#
-    h2 = 5381#
+    Dim rawLen As Long
     rawLen = Len(rawText)
-    For i = 1 To rawLen
-        chCode = AscW(Mid$(rawText, i, 1)) And 65535&
-        If chCode <> 9 And chCode <> 10 And chCode <> 13 And chCode <> 32 Then
-            strippedLen = strippedLen + 1
-            h1 = h1 * 131# + chCode
-            h1 = h1 - MOD1 * Int(h1 / MOD1)
-            h2 = h2 * 65599# + chCode
-            h2 = h2 - MOD2 * Int(h2 / MOD2)
-        End If
-    Next i
-    HashWordBinaryText = CStr(strippedLen) & ":" & FormatUint32Hex(h1) & ":" & FormatUint32Hex(h2)
-End Function
+    If rawLen = 0 Then
+        HashWordBinaryText = "0:00000000:00000000"
+        Exit Function
+    End If
 
-Private Function FormatUint32Hex(ByVal value As Double) As String
-    Dim highPart As Long, lowPart As Long
-    highPart = Int(value / 65536#)
-    lowPart = CLng(value - CDbl(highPart) * 65536#)
-    FormatUint32Hex = Right$("0000" & Hex$(highPart), 4) & Right$("0000" & Hex$(lowPart), 4)
+    Dim bytes() As Byte
+    bytes = rawText
+
+    Dim byteEnd As Long, byteIndex As Long, strippedLen As Long
+    Dim hash1 As Long, hash2 As Long
+    Dim chLow As Long, chHigh As Long, chCode As Long
+    byteEnd = UBound(bytes)
+    hash1 = 2166136&
+    hash2 = 5381&
+
+    For byteIndex = 0 To byteEnd Step 2
+        chLow = bytes(byteIndex)
+        chHigh = bytes(byteIndex + 1)
+        If chHigh = 0 And chLow > 32 Then
+            strippedLen = strippedLen + 1
+            hash1 = (hash1 * 131& + chLow) And &H7FFFFF&
+            hash2 = (hash2 * 251& + chLow) And &H7FFFFF&
+        ElseIf chHigh <> 0 Or (chLow <> 9 And chLow <> 10 And chLow <> 13 And chLow <> 32) Then
+            strippedLen = strippedLen + 1
+            chCode = chLow + chHigh * 256&
+            hash1 = (hash1 * 131& + chCode) And &H7FFFFF&
+            hash2 = (hash2 * 251& + chCode) And &H7FFFFF&
+        End If
+    Next byteIndex
+
+    HashWordBinaryText = CStr(strippedLen) & ":" & Right$("00000000" & Hex$(hash1), 8) & ":" & Right$("00000000" & Hex$(hash2), 8)
 End Function
 
 Private Sub AppendCanonicalChunk(ByRef chunks() As String, ByRef chunkCount As Long, ByRef chunkCap As Long, ByVal segment As String)
