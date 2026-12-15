@@ -301,6 +301,43 @@ class OfficeMacTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     bridge.dispatch(host, "ack\tbad-id\t14\t")
 
+    @unittest.skipUnless(hasattr(os, "geteuid"), "Unix bridge fallback")
+    def test_preview_fallback_is_private_and_cleanup_skips_live_or_unrelated_files(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bridge, "CACHE", Path(tmp) / "cache"), \
+                patch.object(bridge.tempfile, "gettempdir", return_value=tmp):
+            root = Path(tmp)
+            directory = root / f"eqntide-previews-{os.geteuid()}"
+            directory.mkdir(mode=0o700)
+            session = str(uuid.uuid4())
+            preview = directory / f"eqntide_{session}.png"
+            preview.write_bytes(b"\x89PNG\r\n\x1a\ntest")
+            result = dict(target_mode="mathtype", mathml="<math/>", png_path=str(preview),
+                          width_pt=18, height_pt=12)
+            bridge.CACHE.mkdir()
+            stale = bridge.CACHE / "tmpabcd1234.png"
+            fresh = bridge.CACHE / "eqntide-abcd1234.png"
+            other = bridge.CACHE / "other.png"
+            link = bridge.CACHE / "tmpabcd0000.png"
+            for path in (stale, other):
+                path.write_bytes(b"old")
+                os.utime(path, (0, 0))
+            fresh.write_bytes(b"new")
+            link.symlink_to(other)
+            self.assertTrue(bridge.picture_reply(result, 12, session).startswith("picture\t"))
+            self.assertFalse(stale.exists())
+            self.assertTrue(fresh.exists() and other.exists() and link.is_symlink() and preview.exists())
+            self.assertFalse(bridge.is_preview_directory(root / "eqntide-previews-unknown"))
+            outside = root / "other" / directory.name
+            outside.mkdir(mode=0o700, parents=True)
+            self.assertFalse(bridge.is_preview_directory(outside))
+            directory.chmod(0o755)
+            self.assertFalse(bridge.is_preview_directory(directory))
+            directory.chmod(0o700)
+            preview.unlink()
+            preview.symlink_to(other)
+            with self.assertRaisesRegex(ValueError, "Unexpected preview"):
+                bridge.picture_reply(result, 12, session)
+
     def test_office_pictures_are_embedded_from_private_cache(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(bridge, "DATA", Path(tmp)), patch.object(
                 bridge, "CACHE", Path(tmp) / "cache"):

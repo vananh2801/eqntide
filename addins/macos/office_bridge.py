@@ -2,10 +2,14 @@
 import http.client
 import json
 import math
+import os
 from pathlib import Path
 import re
+import stat
+import subprocess
 import sys
 import tempfile
+import time
 import uuid
 import xml.etree.ElementTree as ET
 
@@ -39,6 +43,39 @@ def request(route, body=None):
         connection.close()
 
 
+def is_preview_directory(directory):
+    if directory.is_symlink():
+        return False
+    if directory == DATA / "previews":
+        return True
+    if not hasattr(os, "geteuid") or directory.name != f"eqntide-previews-{os.geteuid()}":
+        return False
+    info = directory.stat()
+    if info.st_uid != os.geteuid() or info.st_mode & 0o077 or not stat.S_ISDIR(info.st_mode):
+        return False
+    roots = [Path(tempfile.gettempdir()), Path("/tmp")]
+    if sys.platform == "darwin":
+        # Office's sandbox TMPDIR can differ from the login bridge's user temp directory.
+        result = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True)
+        if result.returncode == 0 and result.stdout.startswith("/"):
+            roots.append(Path(result.stdout.strip()))
+    return directory.parent.resolve() in {root.resolve() for root in roots}
+
+
+def prune_powerpoint_cache():
+    # VBA normally deletes each file right after embedding. Allow a day for interrupted sessions.
+    cutoff = time.time() - 86400
+    for path in CACHE.glob("*.png"):
+        if not re.fullmatch(r"(?:eqntide-|tmp)[a-z0-9_]{8}\.png", path.name):
+            continue
+        try:
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:
+                path.unlink()
+        except OSError:
+            continue
+
+
 def picture_reply(result, font, session):
     mathml = result.get("mathml")
     if not mathml or result.get("target_mode") != "mathtype":
@@ -55,7 +92,8 @@ def picture_reply(result, font, session):
     else:
         identifier = uuid.UUID(preview.stem.removeprefix("eqntide_snippet_"))
         expected = f"eqntide_snippet_{identifier}"
-    if preview != DATA / "previews" / (expected + ".png") or preview.is_symlink():
+    if (preview.name != expected + ".png" or not is_preview_directory(preview.parent)
+            or preview.is_symlink() or not preview.is_file()):
         raise ValueError("Unexpected preview path.")
     with preview.open("rb") as stream:
         image = stream.read(MAX_RESPONSE + 1)
@@ -63,7 +101,10 @@ def picture_reply(result, font, session):
         raise ValueError("Invalid PNG preview.")
     # Give PowerPoint a path inside its sandbox. VBA removes it after embedding.
     CACHE.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with tempfile.NamedTemporaryFile(dir=CACHE, suffix=".png", delete=False) as staged:
+    if CACHE.is_symlink():
+        raise ValueError("Unexpected PowerPoint cache path.")
+    prune_powerpoint_cache()
+    with tempfile.NamedTemporaryFile(dir=CACHE, prefix="eqntide-", suffix=".png", delete=False) as staged:
         staged.write(image)
     if not session:
         for extension in (".png", ".emf"):
