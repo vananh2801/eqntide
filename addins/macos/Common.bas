@@ -1,13 +1,15 @@
 Attribute VB_Name = "EqnTideMacros"
 Option Explicit
 
-Private mEvents As EqnTideEvents
 Private mBusy As Boolean
 Private mSession As String
 Private mPreview As String
 
 Public Sub RibbonOnLoad(ribbon As IRibbonUI)
-    ConnectEvents
+End Sub
+
+Public Sub HandleWindowBeforeDoubleClick(ByVal Sel As Object, ByRef Cancel As Boolean)
+    ' Required by the embedded event class. Leave native double-clicks to Office.
 End Sub
 
 Public Sub RibbonInsertEquation(control As IRibbonControl)
@@ -103,19 +105,4 @@ Private Function EquationResult(ByVal verb As String, ByVal kind As String, _
     End If
     If Left$(answer, 8) = "picture" & vbTab Then mPreview = Split(answer, vbTab, 3)(1)
     EquationResult = answer
-End Function
-
-Private Function LatexBody(ByVal source As String) As String
-    Dim value As String
-    value = Trim$(source)
-    If (Left$(value, 2) = "\[" And Right$(value, 2) = "\]") Or _
-       (Left$(value, 2) = "\(" And Right$(value, 2) = "\)") Or _
-       (Left$(value, 2) = "$$" And Right$(value, 2) = "$$") Then
-        If Len(value) > 4 Then LatexBody = Mid$(value, 3, Len(value) - 4)
-    ElseIf Left$(value, 1) = "$" And Right$(value, 1) = "$" And Len(value) > 2 Then
-        LatexBody = Mid$(value, 2, Len(value) - 2)
-    End If
-    If Len(Trim$(LatexBody)) = 0 Or InStr(LatexBody, "$") > 0 Or InStr(LatexBody, vbCr) > 0 Then
-        Err.Raise vbObjectError + 104, , "Select one delimited LaTeX expression."
-    End If
 End Function

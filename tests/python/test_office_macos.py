@@ -41,12 +41,57 @@ class OfficeMacTests(unittest.TestCase):
                     self.assertIn(f"Public Sub {button.attrib['onAction']}(", source)
                 self.assertIn('Bridge("cancel", mSession)', source)
                 self.assertIn('Bridge("ack", mSession)', source)
+                self.assertIn('kind = "delimited"', source)
+                self.assertNotIn("LatexBody(", source)
                 if part == "word":
+                    handler = source.split("Public Sub HandleWindowBeforeDoubleClick(", 1)[1].split("End Sub", 1)[0]
+                    statements = [line.strip() for line in handler.splitlines()[1:]
+                                  if line.strip() and not line.strip().startswith("'")]
+                    self.assertEqual(statements, [])
+                    self.assertNotIn("Application.OnTime", source)
+                    self.assertNotIn(".App = Application", source)
+                    self.assertRegex(source, r"Sub RibbonEditEquation\([^\n]+\s+EditEquationMacro\s+End Sub")
+                    self.assertRegex(source, r'Sub EditEquationMacro\(\)\s+RunAction "edit"\s+End Sub')
+                    self.assertIn("Set target = target.OMaths(1).Range.Duplicate", source)
                     self.assertLess(source.index("If Not (ActiveDocument Is doc)"), source.index(".Remove"))
                     self.assertIn("target.FormattedText = saved.FormattedText", source)
                 else:
                     self.assertLess(source.index("If staged.AlternativeText <>"), source.index("source.Delete"))
                     self.assertIn("If Not staged Is Nothing Then staged.Delete", source)
+
+    def test_toggle_sends_one_complete_expression_with_escaped_dollars(self):
+        for host, output in (("word", "flat_opc_omml"), ("powerpoint", "picture")):
+            for left, right in (("$", "$"), ("$$", "$$"), (r"\(", r"\)"), (r"\[", r"\]")):
+                latex = r"p+\$5+\$"
+                raw = left + latex + right
+                scan = {"matches": [{"raw": raw, "latex": latex}]}
+                with (self.subTest(host=host, raw=raw),
+                      patch.object(bridge, "request", side_effect=[scan, {}]) as request,
+                      patch.object(bridge, "ready", return_value="converted")):
+                    reply = bridge.dispatch(host, f"toggle\tdelimited\t12\t {raw} ")
+                    self.assertEqual(reply, "converted")
+                    self.assertEqual(request.call_args_list[0].args, ("/analyze/latex", {"text": raw, "mode": "delimited"}))
+                    route, body = request.call_args.args
+                    self.assertEqual((route, body["from"], body["to"], body["data"]),
+                                     ("/convert/snippet", "latex", output, latex))
+
+    def test_toggle_rejects_partial_multiple_or_unclosed_expressions_before_conversion(self):
+        first = {"raw": "$x$", "latex": "x"}
+        for raw, matches in (("$x$ and $y$", [first, {"raw": "$y$", "latex": "y"}]),
+                             ("text $x$", [first]), (r"$x\$", []),
+                             (r"$$x\\$y$$", [{"raw": r"$$x\\$y$$", "latex": r"x\\$y"}])):
+            with self.subTest(raw=raw), patch.object(bridge, "request", return_value={"matches": matches}) as request:
+                with self.assertRaisesRegex(ValueError, "one delimited"):
+                    bridge.dispatch("word", "toggle\tdelimited\t12\t" + raw)
+                request.assert_called_once_with("/analyze/latex", {"text": raw, "mode": "delimited"})
+
+    def test_toggle_escapes_literal_dollars_once_on_return_to_text(self):
+        latex = r"x+$5+\$+\\$+\\\$"
+        expected = "text\t" + r"$x+\$5+\$+\\\$+\\\$$"
+        with patch.object(bridge, "request", return_value={"result": latex}):
+            self.assertEqual(bridge.dispatch("word", "toggle\tflat_opc\t12\t<xml/>"), expected)
+        metadata = "EqnTide:" + json.dumps({"latex": latex})
+        self.assertEqual(bridge.dispatch("powerpoint", "toggle\tmetadata\t12\t" + metadata), expected)
 
     @unittest.skipIf(sys.platform == "win32", "Unix packaging scripts")
     def test_packaged_install_refresh_and_uninstall_are_scoped(self):

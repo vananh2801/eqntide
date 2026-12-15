@@ -1,11 +1,4 @@
 
-Private Sub ConnectEvents()
-End Sub
-
-Public Sub HandleWindowBeforeDoubleClick(ByVal Sel As Object, ByRef Cancel As Boolean)
-    ' Mac PowerPoint uses the explicit Edit command, without a Windows timer.
-End Sub
-
 Private Sub RequireStandalone(ByVal shape As Object)
     Dim effect As Object, index As Long
     If shape.Type <> 13 And shape.Type <> 17 Then GoTo UnsafeShape
@@ -51,10 +44,10 @@ Private Sub ApplyEquation(ByVal verb As String)
             original = source.AlternativeText
             payload = original
         ElseIf source.Type = 17 And verb = "toggle" Then
-            kind = "latex"
+            kind = "delimited"
             original = source.TextFrame.TextRange.Text
             points = source.TextFrame.TextRange.Font.Size
-            payload = LatexBody(original)
+            payload = original
         Else
             GoTo Unsupported
         End If

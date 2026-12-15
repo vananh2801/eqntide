@@ -13,6 +13,8 @@ DATA = Path.home() / "Library/Application Support/com.eqntide.EqnTide"
 CACHE = Path.home() / "Library/Containers/com.microsoft.Powerpoint/Data/Library/Caches/EqnTide"
 MAX_INPUT = 6 * 1024 * 1024
 MAX_RESPONSE = 16 * 1024 * 1024
+# Capture pairs of backslashes so escaping a literal dollar preserves them.
+UNESCAPED_DOLLAR = re.compile(r"(?<!\\)((?:\\\\)*)\$")
 
 
 def request(route, body=None):
@@ -78,6 +80,27 @@ def ready(host, result, font, session=""):
     return "xml\t" + package
 
 
+def selected_latex(text):
+    selection = text.strip(" ")
+    error = "Select one delimited LaTeX expression."
+    if not selection or any(char in selection for char in "\r\n\v"):
+        raise ValueError(error)
+    matches = request("/analyze/latex", {"text": selection, "mode": "delimited"})["matches"]
+    if len(matches) != 1 or matches[0]["raw"] != selection:
+        raise ValueError(error)
+    latex = matches[0]["latex"]
+    # Display delimiters can enclose additional, unrelated dollar spans.
+    if not latex.strip() or UNESCAPED_DOLLAR.search(latex):
+        raise ValueError(error)
+    return latex
+
+
+def text_reply(latex):
+    if not latex:
+        raise ValueError("No LaTeX returned.")
+    return "text\t$" + UNESCAPED_DOLLAR.sub(r"\1\\$", latex) + "$"
+
+
 def dispatch(host, message):
     if host not in ("word", "powerpoint"):
         raise ValueError("Unknown Office application.")
@@ -102,6 +125,9 @@ def dispatch(host, message):
         if result["status"] == "ready":
             return ready(host, result, font, session)
         raise ValueError("Unexpected session status.")
+    if action == "toggle" and argument == "delimited":
+        data = selected_latex(data)
+        argument = "latex"
     if action not in ("insert", "edit", "toggle") or argument not in ("mathml", "flat_opc", "latex", "metadata"):
         raise ValueError("Unsupported equation request.")
     if argument == "metadata":
@@ -116,7 +142,7 @@ def dispatch(host, message):
         argument = "mathml" if meta.get("mathml") else "latex"
         data = meta[argument]
         if action == "toggle" and argument == "latex" and data:
-            return "text\t$" + data + "$"
+            return text_reply(data)
     if action != "insert" and not data.strip():
         raise ValueError("Select a single equation.")
     context = dict(action_id=str(uuid.uuid4()), source_app=host, operation=action, font_pt=font, data=data)
@@ -126,9 +152,7 @@ def dispatch(host, message):
             output = "flat_opc_omml" if host == "word" else "picture"
         result = request("/convert/snippet", {**context, "from": argument, "to": output})
         if output == "latex":
-            if not result.get("result"):
-                raise ValueError("No LaTeX returned.")
-            return "text\t$" + result["result"] + "$"
+            return text_reply(result.get("result"))
         return ready(host, result, font)
     mode = "omml" if host == "word" else "mathtype"
     result = request("/session/open", dict(context, format=argument, target_mode=mode))

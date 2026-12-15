@@ -1,19 +1,5 @@
 
 Public Sub AutoExec()
-    ConnectEvents
-End Sub
-
-Private Sub ConnectEvents()
-    If mEvents Is Nothing Then Set mEvents = New EqnTideEvents
-    Set mEvents.App = Application
-End Sub
-
-Public Sub HandleWindowBeforeDoubleClick(ByVal Sel As Object, ByRef Cancel As Boolean)
-    If mBusy Or Cancel Then Exit Sub
-    If Sel.OMaths.Count = 1 Then
-        Application.OnTime When:=Now, Name:="EqnTideMacros.EditEquationMacro"
-        Cancel = True
-    End If
 End Sub
 
 Private Sub ApplyEquation(ByVal verb As String)
@@ -36,8 +22,8 @@ Private Sub ApplyEquation(ByVal verb As String)
         If InStr(1, target.WordOpenXML, "Equation.DSMT", vbTextCompare) = 0 And _
            InStr(1, target.WordOpenXML, "Equation.3", vbTextCompare) = 0 Then GoTo Unsupported
     ElseIf verb = "toggle" And target.OMaths.Count = 0 And target.InlineShapes.Count = 0 Then
-        kind = "latex"
-        payload = LatexBody(target.Text)
+        kind = "delimited"
+        payload = target.Text
     Else
         GoTo Unsupported
     End If
