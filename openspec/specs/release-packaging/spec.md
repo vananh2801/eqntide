@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines unified release asset naming, tag-aware pre-release filename versioning, Windows installer-only output, and Linux package identity and upgrade continuity for EqnTide native distributions.
+Defines unified release asset naming, tag-aware pre-release filename versioning, Windows installer-only output, macOS app bundle packaging, and Linux package identity and upgrade continuity for EqnTide native distributions.
 
 ## Requirements
 
@@ -16,6 +16,17 @@ The packaging pipeline SHALL emit release artifacts using lowercase `eqntide-<re
 #### Scenario: Linux release assets use unified x64 filenames
 - **WHEN** packaging runs for a 64-bit Linux build (`--format all`) at release version `1.0.1`
 - **THEN** the emitted artifacts are named `eqntide-1.0.1-linux-x64.tar.gz`, `eqntide-1.0.1-linux-x64.deb`, and `eqntide-1.0.1-linux-x64.rpm`
+
+### Requirement: macOS packages match the requested architecture
+The packager SHALL require both target-specific Mach-O executables and package a single `EqnTide.app` under the versioned archive root.
+
+#### Scenario: Both supported architectures have distinct bundles
+- **WHEN** packaging `aarch64-apple-darwin` or `x86_64-apple-darwin` with matching binaries
+- **THEN** `eqntide-<release-version>-macos-arm64.tar.gz` or `eqntide-<release-version>-macos-x64.tar.gz` respectively contains the bundle with `Contents/Info.plist`, desktop, CLI, and installer scripts
+
+#### Scenario: Missing or mismatched binaries
+- **WHEN** either target-specific binary is absent or has the wrong format or CPU type
+- **THEN** packaging fails before staging even if host binaries exist
 
 ### Requirement: Tag-aware pre-release version in artifact filenames
 When building or packaging from a release tag whose `X.Y.Z` base matches the workspace crate manifests and includes a valid pre-release suffix (such as `v1.0.1-beta.1`), the packaging pipeline SHALL embed the full `X.Y.Z-<suffix>` string in output filenames and the Windows installer display version while keeping `Cargo.toml` manifests at clean `X.Y.Z`.
@@ -115,11 +126,11 @@ The Windows NSIS installer SHALL support an explicit `/RESTART` command-line swi
 - **THEN** installation completes silently without opening `eqntide-desktop.exe`
 
 ### Requirement: Release publication emits and validates `SHA256SUMS.txt`
-The release publication workflow and `scripts/packaging/check_release.py` SHALL generate, validate, and publish a `SHA256SUMS.txt` checksum manifest covering all four native release assets (`.tar.gz`, `.deb`, `.rpm`, and `-setup.exe`) in standard `<64-hex>  <filename>` format alongside every GitHub Release.
+The release publication workflow and `scripts/packaging/check_release.py` SHALL generate, validate, and publish a `SHA256SUMS.txt` checksum manifest covering all six native release assets (three Linux packages, one Windows installer, and two macOS archives) in standard `<64-hex>  <filename>` format alongside every GitHub Release.
 
 #### Scenario: Release workflow attaches verified `SHA256SUMS.txt` with all native assets
 - **WHEN** `.github/workflows/release.yml` publishes a tagged release
-- **THEN** `SHA256SUMS.txt` is generated with SHA-256 digests for the `.tar.gz`, `.deb`, `.rpm`, and `-setup.exe` assets, validated by `scripts/packaging/check_release.py --artifacts dist`, and uploaded as a release asset
+- **THEN** `SHA256SUMS.txt` is generated with SHA-256 digests for the Linux, macOS arm64, and macOS x64 `.tar.gz` archives, `.deb`, `.rpm`, and `-setup.exe`, validated by `scripts/packaging/check_release.py --artifacts dist`, and uploaded as a release asset
 
 #### Scenario: Missing or mismatched `SHA256SUMS.txt` fails release validation
 - **WHEN** `scripts/packaging/check_release.py --artifacts dist` runs against artifacts whose `SHA256SUMS.txt` is missing, malformed, incomplete, or has a digest mismatch

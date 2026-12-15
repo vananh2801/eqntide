@@ -1,24 +1,24 @@
 ---
 name: eqntide-release
-description: Prepare EqnTide releases and Windows/Linux packages, including Word, PowerPoint, WPS Writer, and WPS Presentation add-ins. Use for version bumps, stable/beta/rc builds, local packaging, and release tagging or publishing.
+description: Prepare EqnTide releases and Windows/Linux/macOS packages, including Word, PowerPoint, WPS Writer, and WPS Presentation add-ins. Use for version bumps, stable/beta/rc builds, local packaging, and release tagging or publishing.
 ---
 
 # EqnTide Release & Packaging
 
 Follow this workflow whenever preparing a stable release, a pre-release (`beta`/`rc`), a version bump, or local distribution packages.
 
-Start with `git status --short` and `git diff`; preserve existing user changes. Read `README.md`, `scripts/packaging/package_native.py`, `.github/workflows/build-native.yml`, and `.github/workflows/release.yml` as the current packaging contract. Official targets are Windows x64 and Linux x64; macOS packaging is suspended.
+Start with `git status --short` and `git diff`; preserve existing user changes. Read `README.md`, `scripts/packaging/package_native.py`, `.github/workflows/build-native.yml`, and `.github/workflows/release.yml` as the current packaging contract. Official targets are Windows x64, Linux x64, and macOS arm64 and x64.
 
 ## Distribution Contents & Host Boundaries
 
-Every package stages both native binaries (`eqntide-cli`, `eqntide-desktop`) and all four add-ins, including the Windows-only VBA artifacts in Linux archives:
+Every package stages both native binaries (`eqntide-cli`, `eqntide-desktop`) and all four add-ins, including the Windows-only VBA artifacts in Linux and macOS archives:
 
 | Host | Repository payload | Installation contract |
 | --- | --- | --- |
 | Microsoft Word (Windows) | `addins/word/EqnTide.dotm` | Word `STARTUP` under `%APPDATA%\Microsoft\Word\` |
 | Microsoft PowerPoint (Windows) | `addins/powerpoint/EqnTide.ppam` | `%APPDATA%\Microsoft\AddIns\EqnTide.ppam`; `Path` and `AutoLoad = 1` (`REG_DWORD`) under `HKCU\Software\Microsoft\Office\<ver>\PowerPoint\AddIns\EqnTide` |
-| WPS Writer (Windows/Linux) | `addins/wps-docs/` | `EqnTide`, host type `wps`, URL `EqnTide_1.0.0/` |
-| WPS Presentation / Slides (Windows/Linux) | `addins/wps-slides/` | `EqnTideSlides`, host type `wpp`, URL `EqnTideSlides_1.0.0/` |
+| WPS Writer (Windows/Linux/macOS) | `addins/wps-docs/` | `EqnTide`, host type `wps`, URL `EqnTide_1.0.0/` |
+| WPS Presentation / Slides (Windows/Linux/macOS) | `addins/wps-slides/` | `EqnTideSlides`, host type `wpp`, URL `EqnTideSlides_1.0.0/` |
 
 The WPS `1.0.0` registration paths are installer identifiers, independent of the Cargo release version. Do not replace them during a version bump. Both `publish.xml` and `authaddin.json` must retain the correct `wps`/`wpp` registrations and unrelated add-ins.
 
@@ -56,7 +56,7 @@ python3 addins/powerpoint/build_ppam.py
 
 Rebuild the corresponding artifact after changes to its `.bas`, builder, shared VBA helpers, or embedded Ribbon/icons. Use a full build when VBA changes; `--ui-only` does not refresh compiled-in VBA source. Review generated binary changes and include required `.dotm`/`.ppam` updates in the release commit.
 
-`scripts/packaging/package_native.py` copies the existing `.dotm` and `.ppam`; it builds neither. `.github/workflows/build-native.yml` rebuilds both artifacts and runs the Python add-in/packaging tests before building native packages on Windows and Linux. Local packaging still requires the rebuild steps above; CI's separate test job also checks the committed artifacts against repository sources.
+`scripts/packaging/package_native.py` copies the existing `.dotm` and `.ppam`; it builds neither. `.github/workflows/build-native.yml` rebuilds both artifacts and runs the Python add-in/packaging tests before building native packages on Windows, Linux, and macOS. Local packaging still requires the rebuild steps above; CI's separate test job also checks the committed artifacts against repository sources.
 
 ## 4. Pre-Flight Verification Gate
 
@@ -100,6 +100,20 @@ Emits `eqntide-<version>-linux-x64.tar.gz`, `eqntide-<version>-linux-x64.deb`, a
 
 `--format all` needs `dpkg-deb` and `rpmbuild` (CI installs `rpm`). Use `--format portable` when only an archive is requested, and report any unbuilt formats.
 
+### macOS (`dist/macos/<version>/`)
+
+On macOS, build each target separately. The packager checks both Mach-O executables in the target-specific directory before staging.
+
+```bash
+for target in aarch64-apple-darwin x86_64-apple-darwin; do
+  rustup target add "$target"
+  cargo build --workspace --release --locked --target "$target"
+  python3 scripts/packaging/package_native.py --target "$target" --format portable
+done
+```
+
+Check both `eqntide-<version>-macos-arm64.tar.gz` and `eqntide-<version>-macos-x64.tar.gz` for `EqnTide.app/Contents/Info.plist` and the payload under `Contents/MacOS/`. Test launch, updates, optional WPS setup and the launchd agent in a disposable user profile. Confirm updating a standalone install leaves WPS and launchd untouched.
+
 ### Windows (`dist/windows/<version>/`)
 
 ```powershell
@@ -127,5 +141,5 @@ Before creating or pushing a release tag:
 1. Confirm `git status --short` is clean (all version bumps and doc updates committed).
 2. Confirm `python3 scripts/packaging/package_native.py --print-version` returns the expected `X.Y.Z` (or `X.Y.Z-<suffix>` when checking out a matching tag).
 3. Ensure the exact tag and its resulting stable/prerelease mode are authorized. An earlier explicit request to publish that tag is sufficient; local packaging alone does not authorize tagging or pushing. If authorization is missing, finish the reviewable release preparation before asking.
-4. Check that the tag's `X.Y.Z` matches all five manifests. Pushing `v*` triggers `release.yml`, which calls the reusable `ci.yml` (Rust, documentation, Python, WPS, dependency policy, then `build-native.yml`) before publishing. Manual dispatch runs the same checks but publishes only when the ref is a tag. `scripts/packaging/check_release.py` rejects malformed/mismatched tags and conflicting packaging labels; `--artifacts dist` also requires all four nonempty release assets before publication. The local pre-flight gate remains required before pushing.
-5. After an authorized publish, verify the workflow completed, the expected Linux archives/DEB/RPM and Windows `-setup.exe` are attached, and GitHub reports the intended release mode. Report the tag, release URL, checks, and any untested hosts; do not report a successful release while the workflow is pending or failed.
+4. Check that the tag's `X.Y.Z` matches all five manifests. Pushing `v*` triggers `release.yml`, which calls the reusable `ci.yml` (Rust, documentation, Python, WPS, dependency policy, then `build-native.yml`) before publishing. Manual dispatch runs the same checks but publishes only when the ref is a tag. `scripts/packaging/check_release.py` rejects malformed/mismatched tags and conflicting packaging labels; `--artifacts dist` also requires all six nonempty release assets before publication. The local pre-flight gate remains required before pushing.
+5. After an authorized publish, verify the workflow completed, both macOS archives, the Linux archive/DEB/RPM, and Windows `-setup.exe` are attached, and GitHub reports the intended release mode. Report the tag, release URL, checks, and any untested hosts; do not report a successful release while the workflow is pending or failed.

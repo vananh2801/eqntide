@@ -144,7 +144,6 @@ pub(super) fn evaluate_release_payload(
             .or_else(|| select_matching_asset(payload, ".rpm")),
         InstallMode::LinuxPortableTarGz { .. } => {
             select_matching_asset(payload, "-linux-x64.tar.gz")
-                .or_else(|| select_matching_asset(payload, ".tar.gz"))
         }
         InstallMode::MacOsAppBundle { .. } => macos_archive_suffix(std::env::consts::ARCH)
             .and_then(|suffix| select_matching_asset(payload, suffix)),
@@ -270,6 +269,46 @@ mod tests {
                 }
             ]
         })
+    }
+
+    #[test]
+    fn portable_updates_never_select_another_platforms_archive() {
+        let mut payload = sample_release("v0.12.0", false, false);
+        let mac = InstallMode::MacOsAppBundle {
+            app_dir: PathBuf::from("EqnTide.app"),
+        };
+        let linux = InstallMode::LinuxPortableTarGz {
+            install_dir: PathBuf::from("portable"),
+        };
+        let selected = |payload: &serde_json::Value, mode| {
+            let UpdateCheckOutcome::Available(release) =
+                evaluate_release_payload(payload, "0.11.0", mode, false).unwrap()
+            else {
+                panic!("expected newer release")
+            };
+            release.asset.map(|asset| asset.name)
+        };
+        assert_eq!(selected(&payload, mac.clone()), None);
+        assert_eq!(
+            selected(&payload, linux.clone()).unwrap(),
+            "eqntide-0.12.0-linux-x64.tar.gz"
+        );
+        let assets = payload["assets"].as_array_mut().unwrap();
+        assets.clear();
+        for arch in ["arm64", "x64"] {
+            let name = format!("eqntide-0.12.0-macos-{arch}.tar.gz");
+            assets.push(serde_json::json!({
+                "name": name,
+                "browser_download_url": format!("https://github.com/vananh2801/eqntide/releases/download/v0.12.0/{name}")
+            }));
+        }
+        assert_eq!(selected(&payload, linux), None);
+        let expected = match std::env::consts::ARCH {
+            "aarch64" => Some("eqntide-0.12.0-macos-arm64.tar.gz"),
+            "x86_64" => Some("eqntide-0.12.0-macos-x64.tar.gz"),
+            _ => None,
+        };
+        assert_eq!(selected(&payload, mac).as_deref(), expected);
     }
 
     #[test]

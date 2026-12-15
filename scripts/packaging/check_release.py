@@ -47,7 +47,7 @@ def sha256_file(path):
 
 
 def validate_assets(root, release):
-    """Require each expected Windows/Linux release file to exist and contain data."""
+    """Require each expected native release file to exist and contain data."""
     expected = expected_assets(root, release)
     missing = [str(path) for path in expected if not path.is_file() or path.stat().st_size == 0]
     if missing:

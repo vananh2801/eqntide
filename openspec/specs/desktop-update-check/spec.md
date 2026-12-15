@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Provides on-demand stable update checking inside the desktop About view by querying GitHub Releases, comparing SemVer versions, and opening the official release or installer link in the user's browser without background telemetry or self-modifying binaries.
+Provides on-demand stable update checking inside the desktop About view by querying GitHub Releases, comparing SemVer versions, and installing verified platform updates or opening the release page in the browser.
 
 ## Requirements
 
@@ -112,7 +112,7 @@ When a newer stable release includes a matching platform installer/archive and a
 - **THEN** the background transfer stops promptly, partial temporary files are removed, and the About view returns to the `Available` state
 
 ### Requirement: Cross-platform automatic installation and restart handoff
-After SHA-256 verification succeeds, the desktop application SHALL install the update according to the detected runtime installation mode (Windows NSIS `/S /RESTART /D=<install_dir>`, Linux `.deb` via `pkexec`, Linux `.rpm` via `pkexec`, or Linux portable `.tar.gz` atomic extraction and replacement), release its single-instance lock before spawning or handing off to the new binary, and fall back to opening the release page on dev builds or unsupported installs.
+After SHA-256 verification, the desktop application SHALL install the matching Windows NSIS, Linux DEB/RPM, Linux portable, or macOS bundle update and release its single-instance lock before restart or handoff. Development builds and unsupported installations SHALL fall back to the release page.
 
 #### Scenario: Windows installation invokes silent NSIS with `/RESTART` and exits cleanly
 - **WHEN** SHA-256 verification passes on a Windows installation
@@ -125,6 +125,14 @@ After SHA-256 verification succeeds, the desktop application SHALL install the u
 #### Scenario: Linux portable `.tar.gz` extracts safely, refreshes add-ins, and restarts
 - **WHEN** SHA-256 verification passes on a user-writable Linux portable installation
 - **THEN** the desktop application validates all archive entries against path traversal and escaping symlinks, atomically updates the portable directory, refreshes WPS add-ins and user bridge service when configured, releases its single-instance lock, spawns the updated binary, and exits
+
+#### Scenario: macOS updates preserve optional installations
+- **WHEN** a writable macOS app bundle receives a verified archive for its running architecture
+- **THEN** the updater validates the bundle, replaces its contents with rollback on replacement failure, refreshes only existing WPS add-ins and a configured launch agent, and restarts the updated desktop
+
+#### Scenario: No matching Unix update
+- **WHEN** a macOS installation is incomplete or unwritable, or a portable Linux or macOS update lacks its matching archive
+- **THEN** the desktop offers the release page and never installs an archive for another platform
 
 #### Scenario: Cancelling UAC or Polkit elevation keeps the application running
 - **WHEN** the user cancels the Windows UAC prompt or Linux Polkit (`pkexec`) password dialog during installation

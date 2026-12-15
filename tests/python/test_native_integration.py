@@ -412,6 +412,49 @@ class NativeIntegration(unittest.TestCase):
             self.assertNotIn("target/release", result.stdout)
             self.assertTrue((stage / "scripts/install-addin.sh").is_file())
 
+    @unittest.skipIf(sys.platform == "win32", "Unix installer scripts")
+    def test_macos_refresh_preserves_optional_wps_profiles_and_launch_agent_paths(self):
+        import os
+        import plistlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage = self.stage(root, False)
+            pack.stage_macos_bundle(stage)
+            macos = stage / "EqnTide.app/Contents/MacOS"
+            home = root / "test home"
+            home.mkdir()
+            uname = root / "bin/uname"
+            uname.write_text("#!/bin/sh\necho Darwin\n")
+            uname.chmod(0o755)
+            env = dict(os.environ, HOME=str(home), PATH=f"{uname.parent}:{os.environ['PATH']}")
+            env.pop("EQNTIDE_CLI_BIN", None)
+            env.pop("EQNTIDE_DESKTOP_BIN", None)
+
+            def refresh():
+                subprocess.run(["bash", macos / "scripts/install-addin.sh", "--refresh-only"],
+                               env=env, check=True, capture_output=True)
+
+            refresh()
+            self.assertFalse((home / "Library").exists())
+            profile = home / "Library/Application Support/Kingsoft/wps/jsaddons"
+            writer = profile / "EqnTide"
+            writer.mkdir(parents=True)
+            (writer / "main.js").write_text("old")
+            (writer / "bridge-token.js").write_text("preserve")
+            (profile / "publish.xml").write_text("<jsplugins/>")
+            refresh()
+            self.assertEqual((writer / "main.js").read_bytes(), (macos / "wps-addin/main.js").read_bytes())
+            self.assertEqual((writer / "bridge-token.js").read_text(), "preserve")
+            self.assertEqual((profile / "publish.xml").read_text(), "<jsplugins/>")
+            self.assertFalse((profile / "EqnTideSlides").exists())
+            self.assertFalse((home / "Library/Containers").exists())
+            plist = subprocess.check_output(["bash", macos / "scripts/install-bridge-service.sh", "--print-unit"], env=env)
+            agent = plistlib.loads(plist)
+            self.assertEqual(agent["ProgramArguments"], [str(macos / "eqntide-cli"), "--server"])
+            self.assertEqual(agent["EnvironmentVariables"]["EQNTIDE_DESKTOP_BIN"], str(macos / "eqntide-desktop"))
+            self.assertFalse((home / "Library/LaunchAgents").exists())
+
 
 class WpsConfig(unittest.TestCase):
     def test_install_uninstall_preserve_other_addins(self):
@@ -854,6 +897,7 @@ class SupportedPlatforms(unittest.TestCase):
         import contextlib
         import io
         import plistlib
+        import struct
         import tarfile
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -869,31 +913,56 @@ class SupportedPlatforms(unittest.TestCase):
                     self.assertIn('only supported for Linux targets', stderr.getvalue())
                     populate.assert_not_called()
 
-            for target, arch in (('aarch64-apple-darwin', 'arm64'), ('x86_64-apple-darwin', 'x64')):
-                with self.subTest(target=target):
-                    stage = tmp_path / f'stage-{arch}'
-                    stage.mkdir()
-                    (stage / 'eqntide-desktop').write_bytes(b'desktop')
-                    (stage / 'eqntide-cli').write_bytes(b'cli')
-                    (stage / 'scripts').mkdir()
-                    (stage / 'scripts/install-addin.sh').write_text('#!/bin/sh\n', encoding='utf-8')
-                    pack.stage_macos_bundle(stage, '1.12.1', '1.12.1')
-                    self.assertTrue((stage / 'EqnTide.app/Contents/MacOS/eqntide-desktop').is_file())
-                    self.assertTrue((stage / 'EqnTide.app/Contents/MacOS/eqntide-cli').is_file())
-                    self.assertTrue((stage / 'EqnTide.app/Contents/MacOS/scripts/install-addin.sh').is_file())
-                    with (stage / 'EqnTide.app/Contents/Info.plist').open('rb') as plist_file:
-                        info = plistlib.load(plist_file)
-                    self.assertEqual(info['CFBundleExecutable'], 'eqntide-desktop')
-                    self.assertEqual(info['CFBundleIdentifier'], 'com.eqntide.EqnTide')
-                    self.assertEqual(info['CFBundleURLTypes'][0]['CFBundleURLSchemes'], ['eqntide'])
-                    self.assertEqual(
-                        pack.output_directory(output, target, '1.12.1'),
-                        output / 'macos' / '1.12.1',
-                    )
-                    archive = tmp_path / f'eqntide-1.12.1-macos-{arch}.tar.gz'
-                    with tarfile.open(archive, 'w:gz') as tar:
-                        tar.add(stage, arcname=f'eqntide-1.12.1-macos-{arch}')
-                    self.assertTrue(archive.is_file())
+            def executable(cpu):
+                return struct.pack("<8I", 0xFEEDFACF, cpu, 0, 2, 0, 0, 0, 0)
+
+            # Keep packaging inputs in the repository and build outputs in a disposable tree.
+            original_populate = pack.populate
+
+            def stage_inputs(stage, binary_dir, windows):
+                with patch.object(pack, "ROOT", ROOT):
+                    original_populate(stage, binary_dir, windows)
+
+            arm64, x64 = 0x0100000C, 0x01000007
+            for target, arch, cpu, other_cpu in (
+                ("aarch64-apple-darwin", "arm64", arm64, x64),
+                ("x86_64-apple-darwin", "x64", x64, arm64),
+            ):
+                args = ["package_native.py", "--target", target, "--output", str(output)]
+                with self.subTest(target=target), patch.object(pack, "ROOT", tmp_path), patch.object(
+                    pack, "populate", side_effect=stage_inputs
+                ), patch.object(sys, "argv", args), patch.object(pack, "resolve_release_version", return_value="1.12.1"):
+                    host = tmp_path / "target/release"
+                    host.mkdir(parents=True, exist_ok=True)
+                    for name in ("eqntide-cli", "eqntide-desktop"):
+                        (host / name).write_bytes(executable(cpu))
+                    with self.assertRaises(FileNotFoundError):
+                        pack.main()
+
+                    binaries = tmp_path / "target" / target / "release"
+                    binaries.mkdir(parents=True)
+                    for name in ("eqntide-cli", "eqntide-desktop"):
+                        (binaries / name).write_bytes(executable(cpu))
+                    for name in ("eqntide-cli", "eqntide-desktop"):
+                        binary = binaries / name
+                        for invalid in (b"ELF", executable(other_cpu)):
+                            binary.write_bytes(invalid)
+                            with self.assertRaisesRegex(RuntimeError, name):
+                                pack.main()
+                        binary.write_bytes(executable(cpu))
+
+                    pack.main()
+                    label = f"eqntide-1.12.1-macos-{arch}"
+                    contents = f"{label}/EqnTide.app/Contents"
+                    with tarfile.open(output / "macos/1.12.1" / f"{label}.tar.gz") as archive:
+                        info = plistlib.loads(archive.extractfile(f"{contents}/Info.plist").read())
+                        self.assertEqual(info["CFBundleExecutable"], "eqntide-desktop")
+                        self.assertEqual(info["CFBundleIdentifier"], "com.eqntide.EqnTide")
+                        self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["eqntide"])
+                        for name in ("eqntide-cli", "eqntide-desktop"):
+                            self.assertEqual(archive.extractfile(f"{contents}/MacOS/{name}").read(), executable(cpu))
+                        for script in ("install-addin.sh", "install-bridge-service.sh"):
+                            self.assertTrue(archive.getmember(f"{contents}/MacOS/scripts/{script}").isfile())
 
 
 class LinuxPortableBuildAndAbiGateTests(unittest.TestCase):

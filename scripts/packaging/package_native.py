@@ -6,6 +6,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -265,6 +266,25 @@ xdg-mime default eqntide.desktop x-scheme-handler/eqntide
         (stage / "install-user.sh").chmod(0o755)
 
 
+def validate_macos_binaries(binary_dir, target):
+    """Require thin 64-bit Mach-O executables for the requested Darwin target."""
+    cpu = {"aarch64-apple-darwin": 0x0100000C, "x86_64-apple-darwin": 0x01000007}.get(target)
+    if cpu is None:
+        raise RuntimeError(f"Unsupported macOS target: {target}")
+    for name in ("eqntide-cli", "eqntide-desktop"):
+        binary = binary_dir / name
+        if not binary.is_file():
+            raise FileNotFoundError(f"Missing {binary}. Build with --workspace --target {target}.")
+        with binary.open("rb") as stream:
+            header = stream.read(32)
+        # mach_header_64 begins with magic, CPU type, CPU subtype and file type.
+        if len(header) == 32:
+            magic, cpu_type, _, file_type = struct.unpack_from("<4I", header)
+            if magic == 0xFEEDFACF and cpu_type == cpu and file_type == 2:
+                continue
+        raise RuntimeError(f"{binary} is not a Mach-O executable for {target}.")
+
+
 def macos_info_plist(crate_version=VERSION, release_version=VERSION):
     return {
         "CFBundleDevelopmentRegion": "en",
@@ -373,7 +393,9 @@ def main():
                 "or use --format portable for TAR.GZ only."
             )
     binary_dir = ROOT / "target" / args.target / args.profile
-    if not binary_dir.exists():
+    if macos:
+        validate_macos_binaries(binary_dir, args.target)
+    elif not binary_dir.exists():
         binary_dir = ROOT / "target" / args.profile
     if linux:
         validate_linux_elf_abi(binary_dir, allow_host_glibc=args.allow_host_glibc)

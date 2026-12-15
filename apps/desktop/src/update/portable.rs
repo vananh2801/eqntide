@@ -333,7 +333,10 @@ fn rollback_swapped(swapped: &[(PathBuf, Option<PathBuf>)]) {
 fn refresh_portable_integrations(install_dir: &Path) {
     let addin_script = install_dir.join("scripts/install-addin.sh");
     if addin_script.is_file() {
-        let _ = Command::new("bash").arg(&addin_script).output();
+        let _ = Command::new("bash")
+            .arg(&addin_script)
+            .arg("--refresh-only")
+            .output();
     }
 
     let service_script = install_dir.join("scripts/install-bridge-service.sh");
@@ -809,6 +812,28 @@ mod tests {
         assert!(validate_symlink_target(Path::new("bin/app"), "../lib/foo").is_ok());
         assert!(validate_symlink_target(Path::new("bin/app"), "../../etc/passwd").is_err());
         assert!(validate_symlink_target(Path::new("bin/app"), "/etc/passwd").is_err());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn failed_second_move_restores_the_original_bundle_contents() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("EqnTide.app");
+        let stage = app.join("Stage");
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        std::fs::write(app.join("Contents/Info.plist"), b"old").unwrap();
+        std::fs::create_dir_all(stage.join("Contents")).unwrap();
+        std::fs::write(stage.join("Contents/Info.plist"), b"new").unwrap();
+
+        // After Contents moves, backing up Stage moves the next source out of reach.
+        std::fs::write(stage.join("Stage"), b"collision").unwrap();
+        let error = swap_staged_tree_with_rollback(&stage, &app).unwrap_err();
+        assert!(error.contains("Failed installing"));
+        assert_eq!(
+            std::fs::read(app.join("Contents/Info.plist")).unwrap(),
+            b"old"
+        );
+        assert_eq!(std::fs::read(stage.join("Stage")).unwrap(), b"collision");
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

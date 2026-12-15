@@ -20,6 +20,8 @@ fi
 ACTION="install"
 if [[ "${1:-}" == "--uninstall" || "${1:-}" == "uninstall" ]]; then
   ACTION="uninstall"
+elif [[ "${1:-}" == "--refresh-only" ]]; then
+  ACTION="refresh"
 fi
 
 echo "=========================================================="
@@ -71,15 +73,23 @@ install_jsaddon_dir() {
   write_wps_token_script "${TARGET_DIR}" "${BRIDGE_TOKEN}"
 }
 
-# ------------------------------------------------------------------------------
-# Linux Installation (WPS Office JS Add-ins: Writer + Presentation)
-# ------------------------------------------------------------------------------
+# Preserve profile selection, registration settings, and the existing token.
+refresh_jsaddon_dirs() {
+  local source_dir="$1" destination
+  shift
+  for destination in "$@"; do
+    if [[ ! -L "${destination}" && -f "${destination}/main.js" ]]; then
+      cp -R "${source_dir}"/* "${destination}/"
+    fi
+  done
+}
+
 install_wps_addins() {
   local DATA_DIR="$1"
   shift
   local DIRS=("$@")
   local BRIDGE_TOKEN=""
-  if [[ "${ACTION}" != "uninstall" ]]; then
+  if [[ "${ACTION}" == "install" ]]; then
     BRIDGE_TOKEN="$(ensure_bridge_token "${DATA_DIR}")"
   fi
 
@@ -90,6 +100,12 @@ install_wps_addins() {
     local SLIDES_VERSION_DIR="${TARGET_BASE}/EqnTideSlides_1.0.0"
     local LEGACY_DIR="${TARGET_BASE}/MathEditor"
     local LEGACY_VERSION_DIR="${TARGET_BASE}/MathEditor_1.0.0"
+
+    if [[ "${ACTION}" == "refresh" ]]; then
+      refresh_jsaddon_dirs "${WPS_ADDIN_DIR}" "${TARGET_DIR}" "${TARGET_VERSION_DIR}"
+      refresh_jsaddon_dirs "${WPS_SLIDES_ADDIN_DIR}" "${SLIDES_TARGET_DIR}" "${SLIDES_VERSION_DIR}"
+      continue
+    fi
 
     if [[ "${ACTION}" == "uninstall" ]]; then
       for ADDIN_DIR in "${TARGET_DIR}" "${TARGET_VERSION_DIR}" "${SLIDES_TARGET_DIR}" "${SLIDES_VERSION_DIR}" "${LEGACY_DIR}" "${LEGACY_VERSION_DIR}"; do
@@ -113,7 +129,7 @@ install_wps_addins() {
     echo "✓ WPS Writer & Presentation add-ins registered in ${TARGET_BASE}."
   done
 
-  if [[ "${ACTION}" != "uninstall" ]]; then
+  if [[ "${ACTION}" == "install" ]]; then
     echo "ℹ Please completely exit WPS Office (close all windows) and reopen it."
     echo "  The 'EqnTide' tab will now appear on the Writer and Presentation Ribbons."
   fi

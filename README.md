@@ -17,14 +17,7 @@ A standalone, high-performance **bidirectional math equation converter and edito
 
 ## Installation & Office Integration
 
-> **Platform scope:** Official releases target **Windows (x64)**, **Linux (x64)**, and **macOS (Apple Silicon `arm64` & Intel `x64`)**. Word and PowerPoint use VBA global add-ins (`.dotm` / `.ppam`); WPS Office uses JS add-ins for Writer (`wps`) and Presentation (`wpp`). All add-ins talk to the local bridge on `http://127.0.0.1:17890` — everything stays offline with no telemetry (only **About → Check for updates** queries GitHub Releases on demand).
-
-### macOS (Apple Silicon & Intel)
-
-```bash
-cargo build --workspace --release --locked --target aarch64-apple-darwin
-python3 scripts/packaging/package_native.py --target aarch64-apple-darwin --format portable
-```
+> **Platform scope:** Official releases target **Windows (x64)**, **Linux (x64)**, and **macOS (Apple Silicon `arm64` & Intel `x64`)**. On Windows, Word and PowerPoint use VBA global add-ins (`.dotm` / `.ppam`); WPS Office uses JS add-ins for Writer (`wps`) and Presentation (`wpp`). All add-ins talk to the local bridge on `http://127.0.0.1:17890` — everything stays offline with no telemetry (only **About → Check for updates** queries GitHub Releases on demand).
 
 ### Windows
 
@@ -49,8 +42,8 @@ Download and run **`eqntide-<version>-windows-x64-setup.exe`** from [GitHub Rele
 
 ### macOS
 
-- **App bundle (`eqntide-<version>-macos-arm64.tar.gz` / `x64.tar.gz`):** Extract and move `EqnTide.app` to `/Applications` or `~/Applications`.
-- **Optional WPS add-in & login bridge (`launchd`):**
+- **App bundle (`eqntide-<version>-macos-arm64.tar.gz` / `eqntide-<version>-macos-x64.tar.gz`):** Extract the archive and move `EqnTide.app` from the versioned folder to `/Applications` or `~/Applications`.
+- **Optional WPS add-in and login bridge (`launchd`)** require Python 3. For a per-user install, use `~/Applications` in the commands below. Updates refresh only previously installed integrations.
   ```bash
   bash /Applications/EqnTide.app/Contents/MacOS/scripts/install-addin.sh
   bash /Applications/EqnTide.app/Contents/MacOS/scripts/install-bridge-service.sh
@@ -173,8 +166,11 @@ python3 scripts/packaging/package_native.py --target x86_64-unknown-linux-gnu --
 ### macOS (Apple Silicon & Intel)
 
 ```bash
-cargo build --workspace --release --locked --target aarch64-apple-darwin
-python3 scripts/packaging/package_native.py --target aarch64-apple-darwin --format portable
+# Use x86_64-apple-darwin for Intel.
+target=aarch64-apple-darwin
+rustup target add "$target"
+cargo build --workspace --release --locked --target "$target"
+python3 scripts/packaging/package_native.py --target "$target" --format portable
 ```
 
 ### Windows
@@ -220,7 +216,7 @@ python3 addins/word/build_dotm.py
 python3 addins/powerpoint/build_ppam.py
 ```
 
-> **CI & release versioning:** Set clean `X.Y.Z` once in root `[workspace.package].version` (all workspace members inherit it). Push `vX.Y.Z` for stable releases or `vX.Y.Z-beta.1` / `vX.Y.Z-rc.1` for prereleases. GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) runs full Rust/Python/WPS/license checks, compiles Linux packages in the pinned AlmaLinux 9 container, smoke-tests `.deb` on Ubuntu 22.04 and Debian 13 (LMDE 7), builds Windows NSIS Setup, and publishes all assets with `SHA256SUMS.txt`.
+> **CI & release versioning:** Set clean `X.Y.Z` once in root `[workspace.package].version` (all workspace members inherit it). Push `vX.Y.Z` for stable releases or `vX.Y.Z-beta.1` / `vX.Y.Z-rc.1` for prereleases. GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) runs full Rust/Python/WPS/license checks, compiles Linux packages in the pinned AlmaLinux 9 container, smoke-tests `.deb` on Ubuntu 22.04 and Debian 13 (LMDE 7), builds Windows NSIS Setup and both macOS app archives, and publishes all assets with `SHA256SUMS.txt`.
 
 ---
 
