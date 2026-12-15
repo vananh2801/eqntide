@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # EqnTide Add-in Sideloading Script (Linux & macOS)
-# Registers the WPS Office (Writer & Presentation) add-ins for EqnTide
+# Install WPS add-ins on Linux and both Office suites plus the login bridge on macOS.
 # ==============================================================================
 
 set -euo pipefail
@@ -156,7 +156,7 @@ case "${OS}" in
       "${HOME}/.local/share/Kingsoft/wps_intl/jsaddons"
     ;;
   Darwin*)
-    if [[ "${HOSTS}" == "default" && "${ACTION}" == "refresh" ]]; then HOSTS="all"; fi
+    if [[ "${HOSTS}" == "default" ]]; then HOSTS="all"; fi
     if [[ "${HOSTS}" == "office" || "${HOSTS}" == "all" ]]; then
       office_installer="${SCRIPT_DIR}/install_office.py"
       if [[ ! -f "${office_installer}" ]]; then
@@ -170,6 +170,13 @@ case "${OS}" in
         "${HOME}/Library/Containers/com.kingsoft.wpsoffice.mac/Data/Library/Application Support/Kingsoft/wps/jsaddons" \
         "${HOME}/Library/Application Support/Kingsoft/wps/jsaddons"
     fi
+    # The updater refreshes an existing launch agent separately.
+    if [[ "${HOSTS}" == "all" ]]; then
+      case "${ACTION}" in
+        install) bash "${SCRIPT_DIR}/install-bridge-service.sh" ;;
+        uninstall) bash "${SCRIPT_DIR}/install-bridge-service.sh" --uninstall ;;
+      esac
+    fi
     ;;
   *)
     echo "Unsupported OS: ${OS}. Please use install-addin.ps1 on Windows."
@@ -178,4 +185,7 @@ case "${OS}" in
 esac
 
 echo ""
-echo "Done! Make sure EqnTide / local bridge is running on port 17890."
+if [[ "${ACTION}" == "install" && "${HOSTS}" != "all" ]]; then
+  echo "Make sure the EqnTide bridge is running on port 17890."
+fi
+echo "Done!"

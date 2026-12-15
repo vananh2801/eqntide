@@ -42,32 +42,13 @@ Download and run **`eqntide-<version>-windows-x64-setup.exe`** from [GitHub Rele
 
 ### macOS
 
-- **App bundle (`eqntide-<version>-macos-arm64.tar.gz` / `eqntide-<version>-macos-x64.tar.gz`):** Extract the archive and move `EqnTide.app` from the versioned folder to `/Applications` or `~/Applications`.
-
-#### Optional Office integrations
-
-Close Office and WPS before installing or removing add-ins. Use Python 3.9+ from a persistent installation. Adjust the app path for a per-user install under `~/Applications`.
+Extract the `macos-arm64` (Apple Silicon) or `macos-x64` (Intel) archive and move `EqnTide.app` to `/Applications`. Quit Office and WPS, then run this command with Python 3.9+ installed to set up both suites and the login bridge.
 
 ```bash
-scripts="/Applications/EqnTide.app/Contents/MacOS/scripts"
-bash "$scripts/install-bridge-service.sh"
-bash "$scripts/install-addin.sh" --all
+bash /Applications/EqnTide.app/Contents/MacOS/scripts/install-addin.sh
 ```
 
-Use `--office` for Word and PowerPoint only, `--wps` for WPS Writer and Presentation only (the default), or `--all` for both suites. The login bridge is optional if EqnTide is already running. Restart the Office apps and check the **EqnTide** tab. Updates refresh previously installed add-ins only.
-
-**Microsoft Office for Mac is experimental.** The installer uses the default Office startup folders under `~/Library/Group Containers/UBF8T346G9.Office/User Content.localized/Startup.localized/` and installs an AppleScriptTask handler and Python helper under each host's `~/Library/Application Scripts/` directory. If the tab is missing, check the configured Word Startup folder or load `PowerPoint/EqnTide.ppam` through **Tools → PowerPoint Add-ins**. Follow your organization's macro policy. Reinstall if the Python interpreter moves.
-
-- **Word** supports insertion at the cursor and editing or toggling one equation in an editable main document with Track Changes off. Select one delimited LaTeX expression to convert it to native math.
-- **PowerPoint** inserts an editable PNG at slide center. Select the entire EqnTide picture to edit it or toggle it to LaTeX. To convert back, select a standalone text box containing one delimited expression. Grouped, rotated, linked, and animated objects are outside this workflow.
-- **Verification** should use a disposable document and slide. Insert and edit a fraction, cancel an edit, toggle it to LaTeX and back, then reopen the saved file and edit again. Office host behavior needs verification on a real Mac.
-
-To uninstall, keep the same suite flag used for installation. Remove the login service separately if it is no longer needed.
-
-```bash
-bash "$scripts/install-addin.sh" --all --uninstall
-bash "$scripts/install-bridge-service.sh" --uninstall
-```
+[Custom installation and removal](addins/macos/README.md)
 
 ### Troubleshooting
 

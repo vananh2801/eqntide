@@ -28,12 +28,16 @@ The packager SHALL require both target-specific Mach-O executables and package a
 - **WHEN** either target-specific binary is absent or has the wrong format or CPU type
 - **THEN** packaging fails before staging even if host binaries exist
 
-### Requirement: Optional Office for Mac installation
-macOS packages SHALL include dedicated Word and PowerPoint VBA templates and authenticated AppleScriptTask helpers. The Unix installer SHALL keep WPS as its default and support selecting Microsoft Office alone or both suites on macOS.
+### Requirement: Office integration on macOS
+macOS packages SHALL include dedicated Word and PowerPoint VBA templates and authenticated AppleScriptTask helpers. On macOS the installer SHALL configure both Office suites and the login bridge by default. Linux SHALL retain its WPS-only default.
 
-#### Scenario: Install both suites
-- **WHEN** a macOS user runs `install-addin.sh --all`
-- **THEN** the installer deploys the Mac templates into the user's Word and PowerPoint startup folders, installs helpers in the corresponding Application Scripts directories, and configures both WPS hosts
+#### Scenario: Install both suites and the login bridge
+- **WHEN** a macOS user runs `install-addin.sh` without arguments or with `--all`
+- **THEN** the installer deploys the Mac templates into the user's Word and PowerPoint startup folders, installs helpers in the corresponding Application Scripts directories, configures both WPS hosts, and starts the per-user launch agent
+
+#### Scenario: Remove all integrations
+- **WHEN** a macOS user runs `install-addin.sh --uninstall`
+- **THEN** the installer removes both sets of managed add-ins and the login bridge while preserving unrelated add-ins
 
 #### Scenario: Refresh or remove a subset
 - **WHEN** the updater refreshes integrations or the user runs `install-addin.sh --office --uninstall`

@@ -309,6 +309,9 @@ def macos_info_plist(crate_version=VERSION, release_version=VERSION):
 
 
 def stage_macos_bundle(stage, crate_version=VERSION, release_version=VERSION):
+    guide = stage / "addins/macos/README.md"
+    guide.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(MACOS_OFFICE / "README.md", guide)
     for host, extension in (("word", "dotm"), ("powerpoint", "ppam")):
         destination = stage / f"{host}-template"
         destination.mkdir(exist_ok=True)

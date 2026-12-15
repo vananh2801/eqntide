@@ -115,7 +115,7 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
 done
 ```
 
-Check both `eqntide-<version>-macos-arm64.tar.gz` and `eqntide-<version>-macos-x64.tar.gz` for `EqnTide.app/Contents/Info.plist` and the payload under `Contents/MacOS/`. Test launch, updates, `install-addin.sh --office`, `--wps`, `--all`, their `--uninstall` variants and the launchd agent in a disposable user profile. Confirm updating a standalone install leaves WPS and launchd untouched.
+Check both `eqntide-<version>-macos-arm64.tar.gz` and `eqntide-<version>-macos-x64.tar.gz` for `EqnTide.app/Contents/Info.plist` and the payload under `Contents/MacOS/`. In a disposable profile, verify that `install-addin.sh` installs both suites and the launchd agent by default and `--uninstall` removes them. Check that `--office` and `--wps` leave the other suite and agent unchanged. Confirm updating a standalone install leaves WPS and launchd untouched.
 
 ### Windows (`dist/windows/<version>/`)
 

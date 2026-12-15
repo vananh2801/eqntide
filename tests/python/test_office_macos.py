@@ -58,15 +58,23 @@ class OfficeMacTests(unittest.TestCase):
             binaries.mkdir()
             for name in ("eqntide-cli", "eqntide-desktop"):
                 (binaries / name).write_bytes(b"test")
+                (binaries / name).chmod(0o755)
             uname = binaries / "uname"
             uname.write_text("#!/bin/sh\necho Darwin\n")
             uname.chmod(0o755)
+            launchctl = binaries / "launchctl"
+            launchctl.write_text('#!/bin/sh\necho "$1" >> "$HOME/launchctl.log"\n')
+            launchctl.chmod(0o755)
             env = dict(os.environ, HOME=str(home), PATH=f"{binaries}:{os.environ['PATH']}")
+            env.pop("EQNTIDE_CLI_BIN", None)
+            env.pop("EQNTIDE_DESKTOP_BIN", None)
             stage = root / "stage"
             stage.mkdir()
             pack.populate(stage, binaries, False)
             pack.stage_macos_bundle(stage)
             scripts = stage / "EqnTide.app/Contents/MacOS/scripts"
+
+            self.assertEqual((scripts.parent / "addins/macos/README.md").read_bytes(), (MAC / "README.md").read_bytes())
 
             def run(*args):
                 subprocess.run(["bash", scripts / "install-addin.sh", *args], check=True, env=env,
@@ -100,13 +108,27 @@ class OfficeMacTests(unittest.TestCase):
             self.assertEqual(word.read_bytes(), (MAC / word.name).read_bytes())
             self.assertFalse(ppt.exists())
             self.assertFalse(wps.exists())
-            run("--all")
-            self.assertTrue(ppt.exists() and wps.exists())
+            agent = home / "Library/LaunchAgents/com.eqntide.bridge.plist"
+            calls = home / "launchctl.log"
+            self.assertFalse(agent.exists() or calls.exists())
+            word.unlink()
+            run()
+            self.assertTrue(word.exists() and ppt.exists() and wps.exists() and agent.exists())
+            self.assertIn("bootstrap", calls.read_text().splitlines())
+            previous = calls.read_text()
+            run("--refresh-only")
+            self.assertEqual(calls.read_text(), previous)
             run("--office", "--uninstall")
             self.assertTrue(wps.exists())
             self.assertFalse(word.exists() or ppt.exists() or script.exists())
+            self.assertTrue(agent.exists())
+            run("--uninstall")
+            self.assertFalse(wps.exists() or agent.exists())
+            self.assertEqual(calls.read_text().splitlines()[-1], "bootout")
+            run("--all")
+            self.assertTrue(word.exists() and ppt.exists() and wps.exists() and agent.exists())
             run("--all", "--uninstall")
-            self.assertFalse(wps.exists())
+            self.assertFalse(word.exists() or ppt.exists() or wps.exists() or agent.exists())
             self.assertEqual(other.read_bytes(), b"keep")
 
     def test_transport_uses_fixed_loopback_auth_and_bounded_response(self):
