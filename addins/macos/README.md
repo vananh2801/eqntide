@@ -3,7 +3,7 @@
 The [standard installation](../../README.md#macos) sets up both Office suites and the per-user login bridge. Quit Office and WPS before making changes. For a per-user installation, replace `/Applications` with `~/Applications`.
 
 ```bash
-scripts="/Applications/EqnTide.app/Contents/MacOS/scripts"
+scripts="/Applications/EqnTide.app/Contents/Resources/scripts"
 bash "$scripts/install-addin.sh" --office   # Word and PowerPoint only
 bash "$scripts/install-addin.sh" --wps      # WPS Writer and Presentation only
 ```

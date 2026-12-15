@@ -290,6 +290,7 @@ def macos_info_plist(crate_version=VERSION, release_version=VERSION):
     return {
         "CFBundleDevelopmentRegion": "en",
         "CFBundleExecutable": "eqntide-desktop",
+        "CFBundleIconFile": "EqnTide.icns",
         "CFBundleIdentifier": "com.eqntide.EqnTide",
         "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleName": "EqnTide",
@@ -327,8 +328,17 @@ def stage_macos_bundle(stage, crate_version=VERSION, release_version=VERSION):
     bundle_contents = stage / "EqnTide.app/Contents"
     macos_dir = bundle_contents / "MacOS"
     macos_dir.mkdir(parents=True)
+    resources = bundle_contents / "Resources"
+    resources.mkdir()
     for entry in entries:
-        shutil.move(str(entry), macos_dir / entry.name)
+        directory = macos_dir if entry.name in ("eqntide-cli", "eqntide-desktop") else resources
+        shutil.move(str(entry), directory / entry.name)
+    # An ic09 element contains a 512 x 512 PNG. Both lengths include their own header.
+    png = (resources / "icons/icon.png").read_bytes()
+    if not png.startswith(b"\x89PNG\r\n\x1a\n") or png[16:24] != struct.pack(">II", 512, 512):
+        raise ValueError("Expected the 512 x 512 EqnTide brand PNG.")
+    header = struct.pack(">4sI4sI", b"icns", len(png) + 16, b"ic09", len(png) + 8)
+    (resources / "EqnTide.icns").write_bytes(header + png)
     with (bundle_contents / "Info.plist").open("wb") as plist_file:
         plistlib.dump(macos_info_plist(crate_version, release_version), plist_file)
 

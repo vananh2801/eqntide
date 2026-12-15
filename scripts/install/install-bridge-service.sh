@@ -5,6 +5,9 @@ repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ -f "${repo_dir}/../Cargo.toml" && -d "${repo_dir}/../addins" ]]; then
   repo_dir="$(cd "${repo_dir}/.." && pwd)"
 fi
+if [[ "${repo_dir}" == */Contents/Resources ]]; then
+  repo_dir="$(cd "${repo_dir}/../MacOS" && pwd)"
+fi
 os_name="$(uname -s)"
 if [[ "${os_name}" != "Linux" && "${os_name}" != "Darwin" ]]; then
   echo 'This service installer requires Linux (systemd) or macOS (launchd).' >&2

@@ -422,6 +422,8 @@ class NativeIntegration(unittest.TestCase):
             stage = self.stage(root, False)
             pack.stage_macos_bundle(stage)
             macos = stage / "EqnTide.app/Contents/MacOS"
+            resources = macos.parent / "Resources"
+            self.assertEqual({path.name for path in macos.iterdir()}, {"eqntide-cli", "eqntide-desktop"})
             home = root / "test home"
             home.mkdir()
             uname = root / "bin/uname"
@@ -432,7 +434,7 @@ class NativeIntegration(unittest.TestCase):
             env.pop("EQNTIDE_DESKTOP_BIN", None)
 
             def refresh():
-                subprocess.run(["bash", macos / "scripts/install-addin.sh", "--refresh-only"],
+                subprocess.run(["bash", resources / "scripts/install-addin.sh", "--refresh-only"],
                                env=env, check=True, capture_output=True)
 
             refresh()
@@ -444,12 +446,12 @@ class NativeIntegration(unittest.TestCase):
             (writer / "bridge-token.js").write_text("preserve")
             (profile / "publish.xml").write_text("<jsplugins/>")
             refresh()
-            self.assertEqual((writer / "main.js").read_bytes(), (macos / "wps-addin/main.js").read_bytes())
+            self.assertEqual((writer / "main.js").read_bytes(), (resources / "wps-addin/main.js").read_bytes())
             self.assertEqual((writer / "bridge-token.js").read_text(), "preserve")
             self.assertEqual((profile / "publish.xml").read_text(), "<jsplugins/>")
             self.assertFalse((profile / "EqnTideSlides").exists())
             self.assertFalse((home / "Library/Containers").exists())
-            plist = subprocess.check_output(["bash", macos / "scripts/install-bridge-service.sh", "--print-unit"], env=env)
+            plist = subprocess.check_output(["bash", resources / "scripts/install-bridge-service.sh", "--print-unit"], env=env)
             agent = plistlib.loads(plist)
             self.assertEqual(agent["ProgramArguments"], [str(macos / "eqntide-cli"), "--server"])
             self.assertEqual(agent["EnvironmentVariables"]["EQNTIDE_DESKTOP_BIN"], str(macos / "eqntide-desktop"))
@@ -957,12 +959,15 @@ class SupportedPlatforms(unittest.TestCase):
                     with tarfile.open(output / "macos/1.12.1" / f"{label}.tar.gz") as archive:
                         info = plistlib.loads(archive.extractfile(f"{contents}/Info.plist").read())
                         self.assertEqual(info["CFBundleExecutable"], "eqntide-desktop")
+                        icon = archive.extractfile(f"{contents}/Resources/{info['CFBundleIconFile']}").read()
+                        self.assertEqual(struct.unpack(">4sI4sI", icon[:16]), (b"icns", len(icon), b"ic09", len(icon)-8))
+                        self.assertEqual(icon[16:], (ROOT / "assets/brand/icon.png").read_bytes())
                         self.assertEqual(info["CFBundleIdentifier"], "com.eqntide.EqnTide")
                         self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["eqntide"])
                         for name in ("eqntide-cli", "eqntide-desktop"):
                             self.assertEqual(archive.extractfile(f"{contents}/MacOS/{name}").read(), executable(cpu))
                         for script in ("install-addin.sh", "install-bridge-service.sh"):
-                            self.assertTrue(archive.getmember(f"{contents}/MacOS/scripts/{script}").isfile())
+                            self.assertTrue(archive.getmember(f"{contents}/Resources/scripts/{script}").isfile())
 
 
 class LinuxPortableBuildAndAbiGateTests(unittest.TestCase):

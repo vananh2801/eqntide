@@ -227,7 +227,7 @@ fn apply_macos_bundle_tar_gz_update(
         "scripts/install-addin.sh",
         "scripts/install-bridge-service.sh",
     ] {
-        let candidate = staged_macos.join(rel_script);
+        let candidate = staged_app.join("Contents/Resources").join(rel_script);
         if candidate.is_file() {
             ensure_executable(&candidate)?;
         }
@@ -237,7 +237,7 @@ fn apply_macos_bundle_tar_gz_update(
 
     let installed_macos = app_dir.join("Contents/MacOS");
     if run_session_refresh {
-        refresh_portable_integrations(&installed_macos);
+        refresh_portable_integrations(&app_dir.join("Contents/Resources"));
     }
 
     Ok(UpdateInstallOutcome::ReadyToRestart(Some(
@@ -1031,10 +1031,22 @@ mod tests {
                     "",
                     0o755,
                 ),
+                (
+                    "eqntide-1.12.1-macos-arm64/EqnTide.app/Contents/Resources/scripts/install-addin.sh",
+                    b'0',
+                    br#"printf '%s' "$1" > "$0.called""#,
+                    "",
+                    0o644,
+                ),
             ]),
         )
         .unwrap();
-        let macos_outcome = apply_macos_bundle_tar_gz_update(&macos_tgz, &app_dir, false).unwrap();
+        let macos_outcome = apply_macos_bundle_tar_gz_update(&macos_tgz, &app_dir, true).unwrap();
+        assert_eq!(
+            std::fs::read(app_dir.join("Contents/Resources/scripts/install-addin.sh.called"))
+                .unwrap(),
+            b"--refresh-only"
+        );
         assert_eq!(
             macos_outcome,
             UpdateInstallOutcome::ReadyToRestart(Some(

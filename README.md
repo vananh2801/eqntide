@@ -45,7 +45,7 @@ Download and run **`eqntide-<version>-windows-x64-setup.exe`** from [GitHub Rele
 Extract the `macos-arm64` (Apple Silicon) or `macos-x64` (Intel) archive and move `EqnTide.app` to `/Applications`. Quit Office and WPS, then run this command with Python 3.9+ installed to set up both suites and the login bridge.
 
 ```bash
-bash /Applications/EqnTide.app/Contents/MacOS/scripts/install-addin.sh
+bash /Applications/EqnTide.app/Contents/Resources/scripts/install-addin.sh
 ```
 
 [Custom installation and removal](addins/macos/README.md)

@@ -161,7 +161,7 @@ class OfficeMacTests(unittest.TestCase):
             stage.mkdir()
             pack.populate(stage, binaries, False)
             pack.stage_macos_bundle(stage)
-            scripts = stage / "EqnTide.app/Contents/MacOS/scripts"
+            scripts = stage / "EqnTide.app/Contents/Resources/scripts"
 
             self.assertEqual((scripts.parent / "addins/macos/README.md").read_bytes(), (MAC / "README.md").read_bytes())
 
