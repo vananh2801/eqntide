@@ -53,6 +53,9 @@ Private Sub ApplyEquation(ByVal verb As String)
         ElseIf source.Type = 17 And verb = "toggle" Then
             kind = "delimited"
             original = source.TextFrame.TextRange.Text
+            If InStr(original, vbCr) > 0 Or InStr(original, vbLf) > 0 Or InStr(original, Chr$(11)) > 0 Then
+                If source.TextFrame.TextRange.ParagraphFormat.Bullet.Visible <> 0 Then GoTo Unsupported
+            End If
             points = source.TextFrame.TextRange.Font.Size
             payload = original
         Else

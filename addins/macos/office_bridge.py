@@ -81,9 +81,10 @@ def ready(host, result, font, session=""):
 
 
 def selected_latex(text):
-    selection = text.strip(" ")
+    # Let the shared scanner enforce inline, display and blank-line boundaries.
+    selection = text.strip(" ").replace("\r\n", "\n").replace("\r", "\n").replace("\v", "\n")
     error = "Select one delimited LaTeX expression."
-    if not selection or any(char in selection for char in "\r\n\v"):
+    if not selection:
         raise ValueError(error)
     matches = request("/analyze/latex", {"text": selection, "mode": "delimited"})["matches"]
     if len(matches) != 1 or matches[0]["raw"] != selection:

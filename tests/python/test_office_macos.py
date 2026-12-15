@@ -56,6 +56,7 @@ class OfficeMacTests(unittest.TestCase):
                 else:
                     self.assertNotIn("Application.OnTime", source)
                     self.assertNotIn(".App = Application", source)
+                    self.assertIn("ParagraphFormat.Bullet.Visible <> 0 Then GoTo Unsupported", source)
                     self.assertLess(source.index("If staged.AlternativeText <>"), source.index("source.Delete"))
                     self.assertIn("If Not staged Is Nothing Then staged.Delete", source)
 
@@ -118,6 +119,18 @@ class OfficeMacTests(unittest.TestCase):
                     route, body = request.call_args.args
                     self.assertEqual((route, body["from"], body["to"], body["data"]),
                                      ("/convert/snippet", "latex", output, latex))
+
+    def test_multiline_display_uses_scanner_break_rules_for_office_line_endings(self):
+        for linebreak in ("\r", "\r\n", "\n", "\v"):
+            raw = "$$x+\ny$$"
+            scan = {"matches": [{"raw": raw, "latex": "x+\ny"}]}
+            with self.subTest(linebreak=linebreak), patch.object(bridge, "request", return_value=scan) as request:
+                self.assertEqual(bridge.selected_latex("$$x+" + linebreak + "y$$"), "x+\ny")
+                request.assert_called_once_with("/analyze/latex", {"text": raw, "mode": "delimited"})
+        with patch.object(bridge, "request", return_value={"matches": []}):
+            for raw in ("$x+\ry$", "$$x\r\ry$$"):
+                with self.assertRaisesRegex(ValueError, "one delimited"):
+                    bridge.selected_latex(raw)
 
     def test_toggle_rejects_partial_multiple_or_unclosed_expressions_before_conversion(self):
         first = {"raw": "$x$", "latex": "x"}
