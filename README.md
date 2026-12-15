@@ -17,7 +17,14 @@ A standalone, high-performance **bidirectional math equation converter and edito
 
 ## Installation & Office Integration
 
-> **Platform scope:** Official releases target **Windows (x64)** and **Linux (x64)** (macOS is currently suspended). Word and PowerPoint use VBA global add-ins (`.dotm` / `.ppam`); WPS Office uses JS add-ins for Writer (`wps`) and Presentation (`wpp`). All add-ins talk to the local bridge on `http://127.0.0.1:17890` — everything stays offline with no telemetry (only **About → Check for updates** queries GitHub Releases on demand).
+> **Platform scope:** Official releases target **Windows (x64)**, **Linux (x64)**, and **macOS (Apple Silicon `arm64` & Intel `x64`)**. Word and PowerPoint use VBA global add-ins (`.dotm` / `.ppam`); WPS Office uses JS add-ins for Writer (`wps`) and Presentation (`wpp`). All add-ins talk to the local bridge on `http://127.0.0.1:17890` — everything stays offline with no telemetry (only **About → Check for updates** queries GitHub Releases on demand).
+
+### macOS (Apple Silicon & Intel)
+
+```bash
+cargo build --workspace --release --locked --target aarch64-apple-darwin
+python3 scripts/packaging/package_native.py --target aarch64-apple-darwin --format portable
+```
 
 ### Windows
 
@@ -38,6 +45,15 @@ Download and run **`eqntide-<version>-windows-x64-setup.exe`** from [GitHub Rele
   ./install-user.sh                       # Register eqntide:// desktop entry
   bash scripts/install-addin.sh           # Register WPS Writer & Presentation add-ins (--uninstall to remove)
   bash scripts/install-bridge-service.sh  # Optional systemd user bridge (--print-unit to preview)
+  ```
+
+### macOS
+
+- **App bundle (`eqntide-<version>-macos-arm64.tar.gz` / `x64.tar.gz`):** Extract and move `EqnTide.app` to `/Applications` or `~/Applications`.
+- **Optional WPS add-in & login bridge (`launchd`):**
+  ```bash
+  bash /Applications/EqnTide.app/Contents/MacOS/scripts/install-addin.sh
+  bash /Applications/EqnTide.app/Contents/MacOS/scripts/install-bridge-service.sh
   ```
 
 ### Troubleshooting
@@ -153,6 +169,13 @@ python3 scripts/packaging/package_native.py --target x86_64-unknown-linux-gnu --
 
 - `build_linux_portable.py` auto-detects `podman` or `docker` and compiles inside a pinned AlmaLinux 9 (`glibc 2.34`) container so one universal package runs on Ubuntu 22.04+, Mint 21+, Debian 12+, LMDE 6/7, RHEL/Rocky/AlmaLinux 9+, Fedora, and Arch.
 - `package_native.py` enforces `GLIBC <= 2.34` via `readelf` before staging (pass `--allow-host-glibc` only for same-machine test packages). Use `--format portable`, `deb`, `rpm`, or `all`.
+
+### macOS (Apple Silicon & Intel)
+
+```bash
+cargo build --workspace --release --locked --target aarch64-apple-darwin
+python3 scripts/packaging/package_native.py --target aarch64-apple-darwin --format portable
+```
 
 ### Windows
 

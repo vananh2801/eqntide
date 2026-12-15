@@ -849,21 +849,51 @@ class SupportedPlatforms(unittest.TestCase):
                 populate.assert_not_called()
                 self.assertFalse(output.exists(), 'missing tools must not create partial output')
 
-    def test_macos_packaging_is_rejected_before_staging(self):
+    def test_macos_packaging_builds_app_bundle_and_rejects_linux_formats(self):
         from unittest.mock import patch
         import contextlib
         import io
+        import plistlib
+        import tarfile
         with tempfile.TemporaryDirectory() as tmp:
-            output = Path(tmp) / 'unsupported-output'
-            for target in ('aarch64-apple-darwin', 'x86_64-apple-darwin'):
+            tmp_path = Path(tmp)
+            output = tmp_path / 'dist'
+            for fmt in ('deb', 'rpm'):
                 stderr = io.StringIO()
-                with self.subTest(target=target), patch.object(sys, 'argv', ['package_native.py', '--target', target, '--output', str(output)]), patch.object(pack, 'populate') as populate, contextlib.redirect_stderr(stderr):
+                with self.subTest(format=fmt), patch.object(
+                    sys, 'argv', ['package_native.py', '--target', 'aarch64-apple-darwin', '--format', fmt, '--output', str(output)]
+                ), patch.object(pack, 'populate') as populate, contextlib.redirect_stderr(stderr):
                     with self.assertRaises(SystemExit) as error:
                         pack.main()
                     self.assertEqual(error.exception.code, 2)
-                    self.assertIn('macOS support is temporarily disabled', stderr.getvalue())
+                    self.assertIn('only supported for Linux targets', stderr.getvalue())
                     populate.assert_not_called()
-                    self.assertFalse(output.exists())
+
+            for target, arch in (('aarch64-apple-darwin', 'arm64'), ('x86_64-apple-darwin', 'x64')):
+                with self.subTest(target=target):
+                    stage = tmp_path / f'stage-{arch}'
+                    stage.mkdir()
+                    (stage / 'eqntide-desktop').write_bytes(b'desktop')
+                    (stage / 'eqntide-cli').write_bytes(b'cli')
+                    (stage / 'scripts').mkdir()
+                    (stage / 'scripts/install-addin.sh').write_text('#!/bin/sh\n', encoding='utf-8')
+                    pack.stage_macos_bundle(stage, '1.12.1', '1.12.1')
+                    self.assertTrue((stage / 'EqnTide.app/Contents/MacOS/eqntide-desktop').is_file())
+                    self.assertTrue((stage / 'EqnTide.app/Contents/MacOS/eqntide-cli').is_file())
+                    self.assertTrue((stage / 'EqnTide.app/Contents/MacOS/scripts/install-addin.sh').is_file())
+                    with (stage / 'EqnTide.app/Contents/Info.plist').open('rb') as plist_file:
+                        info = plistlib.load(plist_file)
+                    self.assertEqual(info['CFBundleExecutable'], 'eqntide-desktop')
+                    self.assertEqual(info['CFBundleIdentifier'], 'com.eqntide.EqnTide')
+                    self.assertEqual(info['CFBundleURLTypes'][0]['CFBundleURLSchemes'], ['eqntide'])
+                    self.assertEqual(
+                        pack.output_directory(output, target, '1.12.1'),
+                        output / 'macos' / '1.12.1',
+                    )
+                    archive = tmp_path / f'eqntide-1.12.1-macos-{arch}.tar.gz'
+                    with tarfile.open(archive, 'w:gz') as tar:
+                        tar.add(stage, arcname=f'eqntide-1.12.1-macos-{arch}')
+                    self.assertTrue(archive.is_file())
 
 
 class LinuxPortableBuildAndAbiGateTests(unittest.TestCase):

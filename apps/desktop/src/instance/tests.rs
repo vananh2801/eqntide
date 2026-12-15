@@ -108,7 +108,7 @@ fn unix_ipc_bounds_idle_connections_and_supports_long_state_dir_fallback() {
 
     // 2. Deep state directory (>96 bytes) falls back cleanly to a short 0700 socket path.
     let deep_root = tempfile::tempdir().unwrap();
-    let temp_fallback = tempfile::tempdir().unwrap();
+    let temp_fallback = short_tempdir();
     let deep_dir = deep_root
         .path()
         .join("very-long-directory-segment-one-0123456789")
@@ -152,6 +152,13 @@ fn unix_ipc_bounds_idle_connections_and_supports_long_state_dir_fallback() {
 }
 
 #[cfg(unix)]
+fn short_tempdir() -> tempfile::TempDir {
+    tempfile::tempdir_in("/tmp")
+        .or_else(|_| tempfile::tempdir())
+        .unwrap()
+}
+
+#[cfg(unix)]
 #[test]
 fn unix_socket_short_path_fallback_verifies_ownership_type_and_permissions_before_bind() {
     use std::os::unix::fs::{symlink, PermissionsExt};
@@ -172,7 +179,7 @@ fn unix_socket_short_path_fallback_verifies_ownership_type_and_permissions_befor
     let base_name = format!("eqntide-desktop-{:x}", hasher.finish());
 
     // 1. Owned fallback directory (even with unusable relative XDG_RUNTIME_DIR) is tightened to 0700.
-    let owned_temp = tempfile::tempdir().unwrap();
+    let owned_temp = short_tempdir();
     let expected_fallback_dir = owned_temp.path().join(format!("{base_name}.d"));
     std::fs::create_dir(&expected_fallback_dir).unwrap();
     std::fs::set_permissions(
@@ -207,7 +214,7 @@ fn unix_socket_short_path_fallback_verifies_ownership_type_and_permissions_befor
     drop(primary);
 
     // 2. Symlink at fallback directory aborts before removing existing socket or changing target mode.
-    let symlink_temp = tempfile::tempdir().unwrap();
+    let symlink_temp = short_tempdir();
     let target_dir = symlink_temp.path().join("real-target");
     std::fs::create_dir(&target_dir).unwrap();
     std::fs::set_permissions(&target_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -235,7 +242,7 @@ fn unix_socket_short_path_fallback_verifies_ownership_type_and_permissions_befor
     assert_eq!(std::fs::read(&protected_sock).unwrap(), b"keep-socket");
 
     // 3. Non-directory at fallback path aborts setup.
-    let file_temp = tempfile::tempdir().unwrap();
+    let file_temp = short_tempdir();
     std::fs::write(file_temp.path().join(format!("{base_name}.d")), b"file").unwrap();
     let (file_tx, _file_rx) = mpsc::channel();
     assert!(acquire_in_with_unix_env(
@@ -252,7 +259,7 @@ fn unix_socket_short_path_fallback_verifies_ownership_type_and_permissions_befor
     .is_err());
 
     // 4. Foreign ownership aborts setup with PermissionDenied without modifying permissions or files.
-    let foreign_temp = tempfile::tempdir().unwrap();
+    let foreign_temp = short_tempdir();
     let foreign_dir = foreign_temp.path().join(format!("{base_name}.d"));
     std::fs::create_dir(&foreign_dir).unwrap();
     let foreign_sock = foreign_dir.join("d.sock");
@@ -286,7 +293,7 @@ fn unix_socket_short_path_fallback_verifies_ownership_type_and_permissions_befor
 
     // 5. Permission failure creating fallback directory aborts setup.
     if uid != 0 {
-        let readonly_temp = tempfile::tempdir().unwrap();
+        let readonly_temp = short_tempdir();
         let unwritable_root = readonly_temp.path().join("readonly");
         std::fs::create_dir(&unwritable_root).unwrap();
         std::fs::set_permissions(&unwritable_root, std::fs::Permissions::from_mode(0o500)).unwrap();

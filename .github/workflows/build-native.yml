@@ -21,6 +21,10 @@ jobs:
             os: ubuntu-latest
           - target: x86_64-pc-windows-msvc
             os: windows-latest
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -65,8 +69,16 @@ jobs:
       - name: Build native desktop and CLI (Windows)
         if: runner.os == 'Windows'
         run: cargo build --workspace --release --locked --target ${{ matrix.target }}
+      - name: Build native desktop and CLI (macOS)
+        if: runner.os == 'macOS'
+        run: cargo build --workspace --release --locked --target ${{ matrix.target }}
       - name: Linux executable smoke
         if: runner.os == 'Linux'
+        run: |
+          ./target/${{ matrix.target }}/release/eqntide-cli --version
+          ./target/${{ matrix.target }}/release/eqntide-desktop --version
+      - name: macOS executable smoke
+        if: runner.os == 'macOS' && matrix.target == 'aarch64-apple-darwin'
         run: |
           ./target/${{ matrix.target }}/release/eqntide-cli --version
           ./target/${{ matrix.target }}/release/eqntide-desktop --version
@@ -113,6 +125,9 @@ jobs:
       - name: Package Windows
         if: runner.os == 'Windows'
         run: python scripts/packaging/package_native.py --target ${{ matrix.target }}
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: python scripts/packaging/package_native.py --target ${{ matrix.target }} --format portable
       - name: Build NSIS installer
         if: runner.os == 'Windows'
         shell: pwsh

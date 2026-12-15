@@ -146,6 +146,8 @@ pub(super) fn evaluate_release_payload(
             select_matching_asset(payload, "-linux-x64.tar.gz")
                 .or_else(|| select_matching_asset(payload, ".tar.gz"))
         }
+        InstallMode::MacOsAppBundle { .. } => macos_archive_suffix(std::env::consts::ARCH)
+            .and_then(|suffix| select_matching_asset(payload, suffix)),
         InstallMode::ManualFallback => None,
     };
     let checksums_url = select_exact_asset_url(payload, CHECKSUMS_ASSET_NAME);
@@ -173,6 +175,14 @@ fn is_prerelease_tag(raw: &str) -> bool {
         return false;
     };
     !suffix.is_empty() && parse_stable_semver(core).is_some()
+}
+
+fn macos_archive_suffix(arch: &str) -> Option<&'static str> {
+    match arch {
+        "aarch64" => Some("-macos-arm64.tar.gz"),
+        "x86_64" => Some("-macos-x64.tar.gz"),
+        _ => None,
+    }
 }
 
 fn select_matching_asset(payload: &serde_json::Value, suffix: &str) -> Option<UpdateAsset> {

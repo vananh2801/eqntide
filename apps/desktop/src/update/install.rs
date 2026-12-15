@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
 const LINUX_SYSTEM_LAUNCHER_PATH: &str = "/usr/bin/eqntide-desktop";
 
 /// Detects how the currently running `eqntide-desktop` binary was installed.
@@ -13,10 +13,10 @@ pub(crate) fn detect_install_mode() -> InstallMode {
     let Ok(exe_path) = std::env::current_exe() else {
         return InstallMode::ManualFallback;
     };
-    let has_pkexec = !cfg!(target_os = "windows") && command_exists("pkexec");
-    #[cfg(target_os = "windows")]
+    let has_pkexec = cfg!(target_os = "linux") && command_exists("pkexec");
+    #[cfg(not(target_os = "linux"))]
     let system_launcher: Option<&Path> = None;
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     let system_launcher = Some(Path::new(LINUX_SYSTEM_LAUNCHER_PATH));
 
     detect_install_mode_with(
@@ -49,6 +49,9 @@ pub(super) fn install_verified_update(
         InstallMode::LinuxRpm { exe_path } => run_linux_rpm_install(staged_path, exe_path),
         InstallMode::LinuxPortableTarGz { install_dir } => {
             portable::run_linux_portable_install(staged_path, install_dir)
+        }
+        InstallMode::MacOsAppBundle { app_dir } => {
+            portable::run_macos_bundle_install(staged_path, app_dir)
         }
         InstallMode::ManualFallback => {
             Err("In-app update installation is unavailable for this installation.".into())
@@ -108,6 +111,10 @@ where
         }
     }
 
+    if let Some(app_dir) = detect_macos_app_bundle(&exe_path) {
+        return InstallMode::MacOsAppBundle { app_dir };
+    }
+
     if let Some(install_dir) = exe_path.parent() {
         let has_cli = install_dir.join("eqntide-cli").is_file();
         let has_addin_script = install_dir.join("scripts/install-addin.sh").is_file();
@@ -119,6 +126,32 @@ where
     }
 
     InstallMode::ManualFallback
+}
+
+fn detect_macos_app_bundle(exe_path: &Path) -> Option<PathBuf> {
+    let macos_dir = exe_path.parent()?;
+    if macos_dir.file_name().and_then(|name| name.to_str()) != Some("MacOS") {
+        return None;
+    }
+    let contents_dir = macos_dir.parent()?;
+    if contents_dir.file_name().and_then(|name| name.to_str()) != Some("Contents") {
+        return None;
+    }
+    let app_dir = contents_dir.parent()?;
+    let is_app = app_dir
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+    if is_app
+        && contents_dir.join("Info.plist").is_file()
+        && macos_dir.join("eqntide-cli").is_file()
+        && macos_dir.join("scripts/install-addin.sh").is_file()
+        && is_dir_writable(app_dir)
+    {
+        Some(app_dir.to_path_buf())
+    } else {
+        None
+    }
 }
 
 fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
@@ -503,6 +536,21 @@ mod tests {
                 install_dir: strip_windows_verbatim_prefix(
                     &std::fs::canonicalize(&portable_dir).unwrap()
                 )
+            }
+        );
+
+        let app_dir = dir.path().join("EqnTide.app");
+        let app_macos = app_dir.join("Contents/MacOS");
+        std::fs::create_dir_all(app_macos.join("scripts")).unwrap();
+        std::fs::write(app_dir.join("Contents/Info.plist"), b"<plist/>").unwrap();
+        let app_exe = app_macos.join("eqntide-desktop");
+        std::fs::write(&app_exe, b"desktop").unwrap();
+        std::fs::write(app_macos.join("eqntide-cli"), b"cli").unwrap();
+        std::fs::write(app_macos.join("scripts/install-addin.sh"), b"#!/bin/sh\n").unwrap();
+        assert_eq!(
+            detect_install_mode_with(&app_exe, false, false, None, |_, _| Ok(fake_output(1, ""))),
+            InstallMode::MacOsAppBundle {
+                app_dir: strip_windows_verbatim_prefix(&std::fs::canonicalize(&app_dir).unwrap())
             }
         );
     }

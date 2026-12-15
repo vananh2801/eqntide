@@ -595,7 +595,21 @@ fn desktop_binary_candidates(
             candidates.push(install_path);
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = local_app_data;
+        if let Some(home) = std::env::var_os("HOME") {
+            let user_app = std::path::PathBuf::from(home)
+                .join("Applications/EqnTide.app/Contents/MacOS/eqntide-desktop");
+            if user_app.is_absolute() {
+                candidates.push(user_app);
+            }
+        }
+        candidates.push(std::path::PathBuf::from(
+            "/Applications/EqnTide.app/Contents/MacOS/eqntide-desktop",
+        ));
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = local_app_data;
         candidates.push(std::path::PathBuf::from("/usr/bin/eqntide-desktop"));

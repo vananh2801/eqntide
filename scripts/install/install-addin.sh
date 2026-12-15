@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# EqnTide Add-in Sideloading Script (Linux)
+# EqnTide Add-in Sideloading Script (Linux & macOS)
 # Registers the WPS Office (Writer & Presentation) add-ins for EqnTide
 # ==============================================================================
 
@@ -28,8 +28,8 @@ echo "=========================================================="
 
 OS="$(uname -s)"
 
-ensure_linux_bridge_token() {
-  local DATA_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/eqntide"
+ensure_bridge_token() {
+  local DATA_DIR="$1"
   local TOKEN_FILE="${DATA_DIR}/bridge.token"
   mkdir -p "${DATA_DIR}"
   chmod 700 "${DATA_DIR}"
@@ -74,14 +74,13 @@ install_jsaddon_dir() {
 # ------------------------------------------------------------------------------
 # Linux Installation (WPS Office JS Add-ins: Writer + Presentation)
 # ------------------------------------------------------------------------------
-install_linux_wps() {
-  local DIRS=(
-    "${HOME}/.local/share/Kingsoft/wps/jsaddons"
-    "${HOME}/.local/share/Kingsoft/wps_intl/jsaddons"
-  )
+install_wps_addins() {
+  local DATA_DIR="$1"
+  shift
+  local DIRS=("$@")
   local BRIDGE_TOKEN=""
   if [[ "${ACTION}" != "uninstall" ]]; then
-    BRIDGE_TOKEN="$(ensure_linux_bridge_token)"
+    BRIDGE_TOKEN="$(ensure_bridge_token "${DATA_DIR}")"
   fi
 
   for TARGET_BASE in "${DIRS[@]}"; do
@@ -125,11 +124,16 @@ install_linux_wps() {
 # ------------------------------------------------------------------------------
 case "${OS}" in
   Linux*)
-    install_linux_wps
+    install_wps_addins \
+      "${XDG_DATA_HOME:-${HOME}/.local/share}/eqntide" \
+      "${HOME}/.local/share/Kingsoft/wps/jsaddons" \
+      "${HOME}/.local/share/Kingsoft/wps_intl/jsaddons"
     ;;
   Darwin*)
-    echo "macOS support is temporarily disabled (no test hardware)." >&2
-    exit 1
+    install_wps_addins \
+      "${HOME}/Library/Application Support/com.eqntide.EqnTide" \
+      "${HOME}/Library/Containers/com.kingsoft.wpsoffice.mac/Data/Library/Application Support/Kingsoft/wps/jsaddons" \
+      "${HOME}/Library/Application Support/Kingsoft/wps/jsaddons"
     ;;
   *)
     echo "Unsupported OS: ${OS}. Please use install-addin.ps1 on Windows."

@@ -56,6 +56,11 @@ pub enum InstallMode {
         /// Extracted portable root containing binaries and `scripts/`.
         install_dir: PathBuf,
     },
+    /// User-writable macOS `EqnTide.app` bundle updated from a `.tar.gz` archive.
+    MacOsAppBundle {
+        /// Root `EqnTide.app` bundle directory containing `Contents/`.
+        app_dir: PathBuf,
+    },
     /// Development `target/` build, missing `pkexec`, or unknown layout (browser fallback).
     ManualFallback,
 }

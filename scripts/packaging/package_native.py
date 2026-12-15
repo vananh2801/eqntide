@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import subprocess
@@ -167,9 +168,18 @@ def rpm_version_release(crate_version, release_version):
     return crate_version, f"0.{sanitized_suffix}"
 
 
+def platform_name_for_target(target):
+    if "windows" in target:
+        return "windows"
+    if "apple" in target or "darwin" in target:
+        return "macos"
+    if "linux" in target:
+        return "linux"
+    raise RuntimeError(f"Unsupported target platform: '{target}'.")
+
+
 def output_directory(root, target, version=VERSION):
-    platform = "windows" if "windows" in target else "linux"
-    return root / platform / version
+    return root / platform_name_for_target(target) / version
 
 
 def windows_installer_config(output, release_version=VERSION, arch_label="x64"):
@@ -255,6 +265,43 @@ xdg-mime default eqntide.desktop x-scheme-handler/eqntide
         (stage / "install-user.sh").chmod(0o755)
 
 
+def macos_info_plist(crate_version=VERSION, release_version=VERSION):
+    return {
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleExecutable": "eqntide-desktop",
+        "CFBundleIdentifier": "com.eqntide.EqnTide",
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleName": "EqnTide",
+        "CFBundleDisplayName": "EqnTide",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": release_version,
+        "CFBundleVersion": crate_version,
+        "LSMinimumSystemVersion": "12.0",
+        "NSHighResolutionCapable": True,
+        "CFBundleURLTypes": [
+            {
+                "CFBundleURLName": "EqnTide",
+                "CFBundleURLSchemes": ["eqntide"],
+            }
+        ],
+    }
+
+
+def stage_macos_bundle(stage, crate_version=VERSION, release_version=VERSION):
+    for linux_only in ("eqntide.desktop", "install-user.sh"):
+        candidate = stage / linux_only
+        if candidate.exists():
+            candidate.unlink()
+    entries = list(stage.iterdir())
+    bundle_contents = stage / "EqnTide.app/Contents"
+    macos_dir = bundle_contents / "MacOS"
+    macos_dir.mkdir(parents=True)
+    for entry in entries:
+        shutil.move(str(entry), macos_dir / entry.name)
+    with (bundle_contents / "Info.plist").open("wb") as plist_file:
+        plistlib.dump(macos_info_plist(crate_version, release_version), plist_file)
+
+
 def linux_tree(stage, tree):
     lib = tree / "usr/lib/eqntide"
     lib.parent.mkdir(parents=True, exist_ok=True)
@@ -304,11 +351,17 @@ def main():
         return
     if not args.target:
         parser.error("--target is required when packaging")
-    if not any(platform in args.target for platform in ("linux", "windows")):
-        parser.error("Only Linux and Windows packaging is supported; macOS support is temporarily disabled (no test hardware).")
-    windows = "windows" in args.target
+    try:
+        platform_label = platform_name_for_target(args.target)
+    except RuntimeError as error:
+        parser.error(str(error))
+    windows = platform_label == "windows"
+    linux = platform_label == "linux"
+    macos = platform_label == "macos"
     arch_label = arch_label_for_target(args.target)
-    if not windows:
+    if macos and args.format in ("deb", "rpm"):
+        parser.error(f"Format '{args.format}' is only supported for Linux targets.")
+    if linux:
         missing_tools = [
             tool for tool, formats in (("dpkg-deb", ("deb", "all")), ("rpmbuild", ("rpm", "all")))
             if args.format in formats and shutil.which(tool) is None
@@ -322,17 +375,18 @@ def main():
     binary_dir = ROOT / "target" / args.target / args.profile
     if not binary_dir.exists():
         binary_dir = ROOT / "target" / args.profile
-    if not windows:
+    if linux:
         validate_linux_elf_abi(binary_dir, allow_host_glibc=args.allow_host_glibc)
     args.output = output_directory(args.output, args.target, release_version)
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="eqntide-package-") as temp:
         temp = Path(temp)
-        platform_label = "windows" if windows else "linux"
         label = f"eqntide-{release_version}-{platform_label}-{arch_label}"
         stage = temp / label
         stage.mkdir()
         populate(stage, binary_dir, windows)
+        if macos:
+            stage_macos_bundle(stage, VERSION, release_version)
         if windows:
             windows_stage = args.output / "windows-stage"
             if windows_stage.exists():
@@ -346,6 +400,8 @@ def main():
             with tarfile.open(archive, "w:gz") as file:
                 file.add(stage, arcname=label)
             print(archive)
+        if not linux:
+            return
         if args.format in ("deb", "all"):
             tree = temp / "deb"
             linux_tree(stage, tree)

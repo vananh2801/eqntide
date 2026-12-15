@@ -213,7 +213,18 @@ fn wps_jsaddons_install_dirs() -> Vec<PathBuf> {
         let base = PathBuf::from(appdata).join("Kingsoft/wps/jsaddons");
         push_jsaddons_dirs(&base, &mut out);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        for sub in [
+            "Library/Containers/com.kingsoft.wpsoffice.mac/Data/Library/Application Support/Kingsoft/wps/jsaddons",
+            "Library/Application Support/Kingsoft/wps/jsaddons",
+        ] {
+            let base = home.join(sub);
+            push_jsaddons_dirs(&base, &mut out);
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     if let Some(home) = std::env::var_os("HOME") {
         let home = PathBuf::from(home);
         for sub in [

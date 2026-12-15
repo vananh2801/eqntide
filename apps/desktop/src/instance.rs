@@ -298,7 +298,25 @@ fn resolve_unix_socket_path_with(
         }
     }
 
-    let fallback_dir = env.temp_root.join(format!("{base_name}.d"));
+    let mut fallback_dir = env.temp_root.join(format!("{base_name}.d"));
+    if fallback_dir
+        .join("d.sock")
+        .as_os_str()
+        .as_encoded_bytes()
+        .len()
+        > MAX_UNIX_SOCKET_PATH_BYTES
+    {
+        let short_tmp = Path::new("/tmp").join(format!("{base_name}.d"));
+        if short_tmp
+            .join("d.sock")
+            .as_os_str()
+            .as_encoded_bytes()
+            .len()
+            <= MAX_UNIX_SOCKET_PATH_BYTES
+        {
+            fallback_dir = short_tmp;
+        }
+    }
     ensure_private_dir_with_owner(&fallback_dir, env.expected_uid)?;
     Ok(fallback_dir.join("d.sock"))
 }
