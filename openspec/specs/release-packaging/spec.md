@@ -28,6 +28,17 @@ The packager SHALL require both target-specific Mach-O executables and package a
 - **WHEN** either target-specific binary is absent or has the wrong format or CPU type
 - **THEN** packaging fails before staging even if host binaries exist
 
+### Requirement: Optional Office for Mac installation
+macOS packages SHALL include dedicated Word and PowerPoint VBA templates and authenticated AppleScriptTask helpers. The Unix installer SHALL keep WPS as its default and support selecting Microsoft Office alone or both suites on macOS.
+
+#### Scenario: Install both suites
+- **WHEN** a macOS user runs `install-addin.sh --all`
+- **THEN** the installer deploys the Mac templates into the user's Word and PowerPoint startup folders, installs helpers in the corresponding Application Scripts directories, and configures both WPS hosts
+
+#### Scenario: Refresh or remove a subset
+- **WHEN** the updater refreshes integrations or the user runs `install-addin.sh --office --uninstall`
+- **THEN** refresh skips absent templates and removal deletes only the managed Microsoft Office files, leaving WPS registrations and unrelated templates intact
+
 ### Requirement: Tag-aware pre-release version in artifact filenames
 When building or packaging from a release tag whose `X.Y.Z` base matches the workspace crate manifests and includes a valid pre-release suffix (such as `v1.0.1-beta.1`), the packaging pipeline SHALL embed the full `X.Y.Z-<suffix>` string in output filenames and the Windows installer display version while keeping `Cargo.toml` manifests at clean `X.Y.Z`.
 

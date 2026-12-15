@@ -61,6 +61,12 @@ jobs:
           python -m pip install -r addins/shared/test-requirements.txt
           python addins/word/build_dotm.py
           python addins/powerpoint/build_ppam.py
+      - name: Rebuild and verify Office for Mac helpers
+        if: runner.os == 'macOS'
+        run: |
+          python addins/word/build_dotm.py --macos
+          python addins/powerpoint/build_ppam.py --macos
+          osacompile -o "$RUNNER_TEMP/EqnTide.scpt" addins/macos/EqnTide.applescript
       - name: Validate rebuilt add-ins and packaging inputs
         run: python -m unittest discover -s tests/python -p "test_*.py"
       - name: Build native desktop and CLI (Linux portable glibc 2.34)

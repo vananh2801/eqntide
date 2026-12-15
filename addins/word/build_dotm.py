@@ -11,6 +11,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "addins/shared"))
 
+MACOS = "--macos" in sys.argv[1:]
 UI_ONLY = "--ui-only" in sys.argv[1:]
 
 PROJECT_NAME = "EqnTide"
@@ -218,6 +219,10 @@ def build_vba_ole2(streams: dict[str, bytes]) -> bytes:
 DOTM_PATH = ROOT / "addins/word/EqnTide.dotm"
 BAS_PATH = ROOT / "addins/word/EqnTide.bas"
 EVENTS_CLS_PATH = ROOT / "addins/word/EqnTideEvents.cls"
+if MACOS:
+    DOTM_PATH = ROOT / "addins/macos/EqnTide.dotm"
+    BAS_PATH = ROOT / "addins/macos/Word.bas"
+
 RIBBON_IMAGES = (
     ("iconInsertEq", "images/pencil-plus.png", ROOT / "assets/icons/generated/office-ribbon/pencil-plus-32.png"),
     ("iconEditEq", "images/edit.png", ROOT / "assets/icons/generated/office-ribbon/edit-32.png"),
@@ -272,6 +277,8 @@ else:
     mod = StdModule(MODULE_NAME)
     with open(BAS_PATH, "rb") as bf:
         raw_bas = bf.read()
+    if MACOS:
+        raw_bas = (BAS_PATH.parent / "Common.bas").read_bytes() + raw_bas
     eqntide_src = raw_bas.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
     try:
         eqntide_src.decode("ascii")

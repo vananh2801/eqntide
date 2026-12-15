@@ -11,18 +11,19 @@ Start with `git status --short` and `git diff`; preserve existing user changes. 
 
 ## Distribution Contents & Host Boundaries
 
-Every package stages both native binaries (`eqntide-cli`, `eqntide-desktop`) and all four add-ins, including the Windows-only VBA artifacts in Linux and macOS archives:
+Every package stages both native binaries (`eqntide-cli`, `eqntide-desktop`) and all four add-ins, using Windows VBA templates in Linux archives and dedicated Mac templates in macOS archives.
 
 | Host | Repository payload | Installation contract |
 | --- | --- | --- |
 | Microsoft Word (Windows) | `addins/word/EqnTide.dotm` | Word `STARTUP` under `%APPDATA%\Microsoft\Word\` |
 | Microsoft PowerPoint (Windows) | `addins/powerpoint/EqnTide.ppam` | `%APPDATA%\Microsoft\AddIns\EqnTide.ppam`; `Path` and `AutoLoad = 1` (`REG_DWORD`) under `HKCU\Software\Microsoft\Office\<ver>\PowerPoint\AddIns\EqnTide` |
+| Word and PowerPoint (macOS, experimental) | `addins/macos/EqnTide.dotm`, `EqnTide.ppam` | Per-user Office Startup folders and AppleScriptTask helpers via `install-addin.sh --office` |
 | WPS Writer (Windows/Linux/macOS) | `addins/wps-docs/` | `EqnTide`, host type `wps`, URL `EqnTide_1.0.0/` |
 | WPS Presentation / Slides (Windows/Linux/macOS) | `addins/wps-slides/` | `EqnTideSlides`, host type `wpp`, URL `EqnTideSlides_1.0.0/` |
 
 The WPS `1.0.0` registration paths are installer identifiers, independent of the Cargo release version. Do not replace them during a version bump. Both `publish.xml` and `authaddin.json` must retain the correct `wps`/`wpp` registrations and unrelated add-ins.
 
-All hosts use the local bridge at `http://127.0.0.1:17890`. PowerPoint and WPS Slides support MathType-compatible EMF pictures (WPS can fall back to PNG), with embedded equation data and shape metadata for editing. Native OMML insertion/editing is disabled in presentation sessions; do not claim OMML slide support in release notes.
+All hosts use the local bridge at `http://127.0.0.1:17890`. Windows PowerPoint and WPS Slides support MathType-compatible EMF pictures (WPS can fall back to PNG), with embedded equation data and shape metadata for editing. Mac PowerPoint embeds a PNG with editable metadata. Native OMML insertion/editing is disabled in presentation sessions; do not claim OMML slide support in release notes.
 
 ## 1. Channel & Tag Rules (Never Edit Workflow YAML Per Release)
 
@@ -52,6 +53,8 @@ Run builders from the repository root before release validation and packaging. B
 python3 -m pip install -r addins/shared/test-requirements.txt
 python3 addins/word/build_dotm.py
 python3 addins/powerpoint/build_ppam.py
+python3 addins/word/build_dotm.py --macos
+python3 addins/powerpoint/build_ppam.py --macos
 ```
 
 Rebuild the corresponding artifact after changes to its `.bas`, builder, shared VBA helpers, or embedded Ribbon/icons. Use a full build when VBA changes; `--ui-only` does not refresh compiled-in VBA source. Review generated binary changes and include required `.dotm`/`.ppam` updates in the release commit.
@@ -112,7 +115,7 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
 done
 ```
 
-Check both `eqntide-<version>-macos-arm64.tar.gz` and `eqntide-<version>-macos-x64.tar.gz` for `EqnTide.app/Contents/Info.plist` and the payload under `Contents/MacOS/`. Test launch, updates, optional WPS setup and the launchd agent in a disposable user profile. Confirm updating a standalone install leaves WPS and launchd untouched.
+Check both `eqntide-<version>-macos-arm64.tar.gz` and `eqntide-<version>-macos-x64.tar.gz` for `EqnTide.app/Contents/Info.plist` and the payload under `Contents/MacOS/`. Test launch, updates, `install-addin.sh --office`, `--wps`, `--all`, their `--uninstall` variants and the launchd agent in a disposable user profile. Confirm updating a standalone install leaves WPS and launchd untouched.
 
 ### Windows (`dist/windows/<version>/`)
 

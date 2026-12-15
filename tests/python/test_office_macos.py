@@ -1,0 +1,165 @@
+"""Validate the Mac add-ins in disposable profiles without opening Office."""
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import uuid
+import xml.etree.ElementTree as ET
+import zipfile
+
+import olefile
+from oletools.olevba import decompress_stream
+
+ROOT = Path(__file__).resolve().parents[2]
+MAC = ROOT / "addins/macos"
+sys.path.insert(0, str(MAC))
+sys.path.insert(0, str(ROOT / "scripts/packaging"))
+import office_bridge as bridge
+import package_native as pack
+
+
+class OfficeMacTests(unittest.TestCase):
+    def test_mac_templates_embed_host_sources_and_ribbon_callbacks(self):
+        for host, extension, part in (("Word", "dotm", "word"), ("PowerPoint", "ppam", "ppt")):
+            with self.subTest(host=host), zipfile.ZipFile(MAC / f"EqnTide.{extension}") as package:
+                ribbon = ET.fromstring(package.read("customUI/customUI14.xml"))
+                with olefile.OleFileIO(BytesIO(package.read(f"{part}/vbaProject.bin"))) as ole:
+                    source = decompress_stream(ole.openstream("VBA/EqnTideMacros").read()).decode("ascii")
+                expected = (MAC / "Common.bas").read_text() + (MAC / f"{host}.bas").read_text()
+                self.assertEqual(source.replace("\r\n", "\n"), expected)
+                self.assertIn("AppleScriptTask(", source)
+                for forbidden in ("CreateObject(", "kernel32", "user32", "MSXML", "WScript"):
+                    self.assertNotIn(forbidden, source)
+                buttons = ribbon.findall(".//{*}button")
+                self.assertEqual(len(buttons), 4)
+                for button in buttons:
+                    self.assertIn(f"Public Sub {button.attrib['onAction']}(", source)
+                self.assertIn('Bridge("cancel", mSession)', source)
+                self.assertIn('Bridge("ack", mSession)', source)
+                if part == "word":
+                    self.assertLess(source.index("If Not (ActiveDocument Is doc)"), source.index(".Remove"))
+                    self.assertIn("target.FormattedText = saved.FormattedText", source)
+                else:
+                    self.assertLess(source.index("If staged.AlternativeText <>"), source.index("source.Delete"))
+                    self.assertIn("If Not staged Is Nothing Then staged.Delete", source)
+
+    @unittest.skipIf(sys.platform == "win32", "Unix packaging scripts")
+    def test_packaged_install_refresh_and_uninstall_are_scoped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "Office user's home"
+            home.mkdir()
+            binaries = root / "bin"
+            binaries.mkdir()
+            for name in ("eqntide-cli", "eqntide-desktop"):
+                (binaries / name).write_bytes(b"test")
+            uname = binaries / "uname"
+            uname.write_text("#!/bin/sh\necho Darwin\n")
+            uname.chmod(0o755)
+            env = dict(os.environ, HOME=str(home), PATH=f"{binaries}:{os.environ['PATH']}")
+            stage = root / "stage"
+            stage.mkdir()
+            pack.populate(stage, binaries, False)
+            pack.stage_macos_bundle(stage)
+            scripts = stage / "EqnTide.app/Contents/MacOS/scripts"
+
+            def run(*args):
+                subprocess.run(["bash", scripts / "install-addin.sh", *args], check=True, env=env,
+                               capture_output=True, timeout=30)
+
+            startup = home / "Library/Group Containers/UBF8T346G9.Office/User Content.localized/Startup.localized"
+            word = startup / "Word/EqnTide.dotm"
+            ppt = startup / "PowerPoint/EqnTide.ppam"
+            wps = home / "Library/Application Support/Kingsoft/wps/jsaddons/EqnTide/main.js"
+            run("--office")
+            self.assertFalse(wps.exists())
+            self.assertEqual(word.read_bytes(), (MAC / word.name).read_bytes())
+            self.assertEqual(ppt.read_bytes(), (MAC / ppt.name).read_bytes())
+            for bundle in ("com.microsoft.Word", "com.microsoft.Powerpoint"):
+                app = home / "Library/Application Scripts" / bundle
+                self.assertEqual((app / "EqnTideBridge.py").read_bytes(), (MAC / "office_bridge.py").read_bytes())
+                script = app / "EqnTide.applescript"
+                self.assertNotIn("@COMMAND@", script.read_text())
+                if sys.platform == "darwin":
+                    # Run the actual installed helper with an invalid verb that cannot make an HTTP request.
+                    check = script.read_text() + '\nreturn eqnRequest("invalid" & tab & tab & "12" & tab)\n'
+                    output = subprocess.check_output(["osascript", "-"], input=check, text=True, timeout=20)
+                    self.assertIn("Unsupported equation request", output)
+            other = word.with_name("Unrelated.dotm")
+            other.write_bytes(b"keep")
+            word.write_bytes(b"previous")
+            ppt.unlink()
+            run("--wps", "--refresh-only")
+            self.assertEqual(word.read_bytes(), b"previous")
+            run("--refresh-only")
+            self.assertEqual(word.read_bytes(), (MAC / word.name).read_bytes())
+            self.assertFalse(ppt.exists())
+            self.assertFalse(wps.exists())
+            run("--all")
+            self.assertTrue(ppt.exists() and wps.exists())
+            run("--office", "--uninstall")
+            self.assertTrue(wps.exists())
+            self.assertFalse(word.exists() or ppt.exists() or script.exists())
+            run("--all", "--uninstall")
+            self.assertFalse(wps.exists())
+            self.assertEqual(other.read_bytes(), b"keep")
+
+    def test_transport_uses_fixed_loopback_auth_and_bounded_response(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bridge, "DATA", Path(tmp)), patch.object(
+                bridge.http.client, "HTTPConnection") as connection:
+            token = "0123456789abcdef" * 4
+            (Path(tmp) / "bridge.token").write_text(token + "\n")
+            client = connection.return_value
+            response = client.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"status":"ok"}'
+            bridge.dispatch("word", "batch\t\t12\t")
+            connection.assert_called_once_with("127.0.0.1", 17890, timeout=8)
+            method, path, body, headers = client.request.call_args.args
+            self.assertEqual((method, path, json.loads(body)), ("POST", "/window/show", {"tab": "batch"}))
+            self.assertEqual(headers["X-EqnTide-Token"], token)
+            response.read.assert_called_once_with(bridge.MAX_RESPONSE + 1)
+            response.status = 302
+            with self.assertRaisesRegex(ValueError, "302"):
+                bridge.request("/window/show", {})
+            self.assertEqual(client.close.call_count, 2)
+
+    def test_session_matching_and_cancellation(self):
+        session = str(uuid.uuid4())
+        with patch.object(bridge, "request") as request:
+            for host, mode in (("word", "omml"), ("powerpoint", "mathtype")):
+                request.return_value = {"session_id": session}
+                self.assertEqual(bridge.dispatch(host, "insert\tmathml\t14\t"), "session\t" + session)
+                self.assertEqual(request.call_args.args[1]["target_mode"], mode)
+                request.return_value = {"session_id": session, "status": "cancelled"}
+                self.assertEqual(bridge.dispatch(host, f"wait\t{session}\t14\t"), "cancelled")
+                with self.assertRaises(ValueError):
+                    bridge.dispatch(host, f"wait\t{uuid.uuid4()}\t14\t")
+                with self.assertRaises(ValueError):
+                    bridge.dispatch(host, "ack\tbad-id\t14\t")
+
+    def test_office_pictures_are_embedded_from_private_cache(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bridge, "DATA", Path(tmp)), patch.object(
+                bridge, "CACHE", Path(tmp) / "cache"):
+            preview = bridge.DATA / "previews" / f"eqntide_snippet_{uuid.uuid4()}.png"
+            preview.parent.mkdir()
+            preview.write_bytes(b"\x89PNG\r\n\x1a\ntest")
+            result = dict(target_mode="mathtype", mathml="<math/>", png_path=str(preview),
+                          latex="x", width_pt=18, height_pt=12)
+            reply = bridge.picture_reply(result, 12, "")
+            kind, path, _, _, metadata = reply.split("\t")
+            self.assertEqual(kind, "picture")
+            self.assertEqual(Path(path).parent, bridge.CACHE)
+            self.assertTrue(Path(path).is_file())
+            self.assertFalse(preview.exists())
+            with patch.object(bridge, "request", return_value={"result": "x"}) as request:
+                self.assertEqual(bridge.dispatch("powerpoint", "toggle\tmetadata\t12\t" + metadata), "text\t$x$")
+                self.assertEqual(request.call_args.args[1]["data"], "<math/>")
+            result["png_path"] = path
+            with self.assertRaises(ValueError):
+                bridge.picture_reply(result, 12, "")

@@ -19,6 +19,7 @@ except ImportError:
         if (site_dir / "ms_ovba").is_dir() and str(site_dir) not in sys.path:
             sys.path.insert(0, str(site_dir))
 
+MACOS = "--macos" in sys.argv[1:]
 UI_ONLY = "--ui-only" in sys.argv[1:]
 
 PROJECT_NAME = "EqnTide"
@@ -233,6 +234,10 @@ def build_vba_ole2(streams: dict[str, bytes]) -> bytes:
 PPAM_PATH = ROOT / "addins/powerpoint/EqnTide.ppam"
 BAS_PATH = ROOT / "addins/powerpoint/EqnTide.bas"
 EVENTS_CLS_PATH = ROOT / "addins/powerpoint/EqnTideEvents.cls"
+if MACOS:
+    PPAM_PATH = ROOT / "addins/macos/EqnTide.ppam"
+    BAS_PATH = ROOT / "addins/macos/PowerPoint.bas"
+
 RIBBON_IMAGES = (
     ("iconInsertEq", "images/pencil-plus.png", ROOT / "assets/icons/generated/office-ribbon/pencil-plus-32.png"),
     ("iconEditEq", "images/edit.png", ROOT / "assets/icons/generated/office-ribbon/edit-32.png"),
@@ -269,6 +274,8 @@ else:
 
     mod = StdModule(MODULE_NAME)
     raw_bas = BAS_PATH.read_bytes()
+    if MACOS:
+        raw_bas = (BAS_PATH.parent / "Common.bas").read_bytes() + raw_bas
     eqntide_src = raw_bas.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
     try:
         eqntide_src.decode("ascii")
@@ -517,6 +524,12 @@ customui14_xml = r"""<customUI xmlns="http://schemas.microsoft.com/office/2009/0
     </tabs>
   </ribbon>
 </customUI>"""
+
+if MACOS:
+    customui14_xml = customui14_xml.replace(
+        r"Converts delimited $...$ or \[...\] text into slide equations, or selected equations back to LaTeX text.",
+        "Select one whole LaTeX text box or one EqnTide picture to convert it.",
+    )
 
 # 3. Assemble .ppam ZIP
 PPAM_PATH.parent.mkdir(parents=True, exist_ok=True)

@@ -18,11 +18,17 @@ if [[ -f "${SCRIPT_DIR}/../../Cargo.toml" && -d "${SCRIPT_DIR}/../../addins" ]];
 fi
 
 ACTION="install"
-if [[ "${1:-}" == "--uninstall" || "${1:-}" == "uninstall" ]]; then
-  ACTION="uninstall"
-elif [[ "${1:-}" == "--refresh-only" ]]; then
-  ACTION="refresh"
-fi
+HOSTS="default"
+for option in "$@"; do
+  case "${option}" in
+    --uninstall|uninstall) ACTION="uninstall" ;;
+    --refresh-only) ACTION="refresh" ;;
+    --office) HOSTS="office" ;;
+    --all) HOSTS="all" ;;
+    --wps) HOSTS="wps" ;;
+    *) echo "Usage: $0 [--wps|--office|--all] [--uninstall|--refresh-only]" >&2; exit 2 ;;
+  esac
+done
 
 echo "=========================================================="
 echo " EqnTide Add-in Installer (${ACTION})"
@@ -140,16 +146,30 @@ install_wps_addins() {
 # ------------------------------------------------------------------------------
 case "${OS}" in
   Linux*)
+    if [[ "${HOSTS}" == "office" || "${HOSTS}" == "all" ]]; then
+      echo 'Microsoft Office installation requires macOS or Windows.' >&2
+      exit 2
+    fi
     install_wps_addins \
       "${XDG_DATA_HOME:-${HOME}/.local/share}/eqntide" \
       "${HOME}/.local/share/Kingsoft/wps/jsaddons" \
       "${HOME}/.local/share/Kingsoft/wps_intl/jsaddons"
     ;;
   Darwin*)
-    install_wps_addins \
-      "${HOME}/Library/Application Support/com.eqntide.EqnTide" \
-      "${HOME}/Library/Containers/com.kingsoft.wpsoffice.mac/Data/Library/Application Support/Kingsoft/wps/jsaddons" \
-      "${HOME}/Library/Application Support/Kingsoft/wps/jsaddons"
+    if [[ "${HOSTS}" == "default" && "${ACTION}" == "refresh" ]]; then HOSTS="all"; fi
+    if [[ "${HOSTS}" == "office" || "${HOSTS}" == "all" ]]; then
+      office_installer="${SCRIPT_DIR}/install_office.py"
+      if [[ ! -f "${office_installer}" ]]; then
+        office_installer="${REPO_DIR}/addins/macos/install_office.py"
+      fi
+      python3 "${office_installer}" "${ACTION}"
+    fi
+    if [[ "${HOSTS}" != "office" ]]; then
+      install_wps_addins \
+        "${HOME}/Library/Application Support/com.eqntide.EqnTide" \
+        "${HOME}/Library/Containers/com.kingsoft.wpsoffice.mac/Data/Library/Application Support/Kingsoft/wps/jsaddons" \
+        "${HOME}/Library/Application Support/Kingsoft/wps/jsaddons"
+    fi
     ;;
   *)
     echo "Unsupported OS: ${OS}. Please use install-addin.ps1 on Windows."

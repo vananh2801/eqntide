@@ -17,7 +17,7 @@ A standalone, high-performance **bidirectional math equation converter and edito
 
 ## Installation & Office Integration
 
-> **Platform scope:** Official releases target **Windows (x64)**, **Linux (x64)**, and **macOS (Apple Silicon `arm64` & Intel `x64`)**. On Windows, Word and PowerPoint use VBA global add-ins (`.dotm` / `.ppam`); WPS Office uses JS add-ins for Writer (`wps`) and Presentation (`wpp`). All add-ins talk to the local bridge on `http://127.0.0.1:17890` — everything stays offline with no telemetry (only **About → Check for updates** queries GitHub Releases on demand).
+> **Platform scope:** Official releases target **Windows (x64)**, **Linux (x64)**, and **macOS (Apple Silicon `arm64` & Intel `x64`)**. Word and PowerPoint use platform-specific VBA add-ins (`.dotm` / `.ppam`) on Windows and macOS (experimental). WPS Office uses JS add-ins for Writer (`wps`) and Presentation (`wpp`). All add-ins talk to the local bridge on `http://127.0.0.1:17890` — everything stays offline with no telemetry (only **About → Check for updates** queries GitHub Releases on demand).
 
 ### Windows
 
@@ -43,11 +43,31 @@ Download and run **`eqntide-<version>-windows-x64-setup.exe`** from [GitHub Rele
 ### macOS
 
 - **App bundle (`eqntide-<version>-macos-arm64.tar.gz` / `eqntide-<version>-macos-x64.tar.gz`):** Extract the archive and move `EqnTide.app` from the versioned folder to `/Applications` or `~/Applications`.
-- **Optional WPS add-in and login bridge (`launchd`)** require Python 3. For a per-user install, use `~/Applications` in the commands below. Updates refresh only previously installed integrations.
-  ```bash
-  bash /Applications/EqnTide.app/Contents/MacOS/scripts/install-addin.sh
-  bash /Applications/EqnTide.app/Contents/MacOS/scripts/install-bridge-service.sh
-  ```
+
+#### Optional Office integrations
+
+Close Office and WPS before installing or removing add-ins. Use Python 3.9+ from a persistent installation. Adjust the app path for a per-user install under `~/Applications`.
+
+```bash
+scripts="/Applications/EqnTide.app/Contents/MacOS/scripts"
+bash "$scripts/install-bridge-service.sh"
+bash "$scripts/install-addin.sh" --all
+```
+
+Use `--office` for Word and PowerPoint only, `--wps` for WPS Writer and Presentation only (the default), or `--all` for both suites. The login bridge is optional if EqnTide is already running. Restart the Office apps and check the **EqnTide** tab. Updates refresh previously installed add-ins only.
+
+**Microsoft Office for Mac is experimental.** The installer uses the default Office startup folders under `~/Library/Group Containers/UBF8T346G9.Office/User Content.localized/Startup.localized/` and installs an AppleScriptTask handler and Python helper under each host's `~/Library/Application Scripts/` directory. If the tab is missing, check the configured Word Startup folder or load `PowerPoint/EqnTide.ppam` through **Tools → PowerPoint Add-ins**. Follow your organization's macro policy. Reinstall if the Python interpreter moves.
+
+- **Word** supports insertion at the cursor and editing or toggling one equation in an editable main document with Track Changes off. Select one delimited LaTeX expression to convert it to native math.
+- **PowerPoint** inserts an editable PNG at slide center. Select the entire EqnTide picture to edit it or toggle it to LaTeX. To convert back, select a standalone text box containing one delimited expression. Grouped, rotated, linked, and animated objects are outside this workflow.
+- **Verification** should use a disposable document and slide. Insert and edit a fraction, cancel an edit, toggle it to LaTeX and back, then reopen the saved file and edit again. Office host behavior needs verification on a real Mac.
+
+To uninstall, keep the same suite flag used for installation. Remove the login service separately if it is no longer needed.
+
+```bash
+bash "$scripts/install-addin.sh" --all --uninstall
+bash "$scripts/install-bridge-service.sh" --uninstall
+```
 
 ### Troubleshooting
 
@@ -208,12 +228,14 @@ makensis -DPACKAGE_DIR="$(pwd)/dist/windows/$(python3 scripts/packaging/package_
 
 ### Rebuild Office VBA Add-ins & Releases
 
-Run after editing `addins/word/EqnTide.bas`, `addins/powerpoint/EqnTide.bas`, shared VBA helpers, or embedded Ribbon icons:
+Run after editing `addins/word/EqnTide.bas`, `addins/powerpoint/EqnTide.bas`, `addins/macos/*.bas`, shared VBA helpers, or embedded Ribbon icons:
 
 ```bash
 python3 -m pip install -r addins/shared/test-requirements.txt
 python3 addins/word/build_dotm.py
 python3 addins/powerpoint/build_ppam.py
+python3 addins/word/build_dotm.py --macos
+python3 addins/powerpoint/build_ppam.py --macos
 ```
 
 > **CI & release versioning:** Set clean `X.Y.Z` once in root `[workspace.package].version` (all workspace members inherit it). Push `vX.Y.Z` for stable releases or `vX.Y.Z-beta.1` / `vX.Y.Z-rc.1` for prereleases. GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) runs full Rust/Python/WPS/license checks, compiles Linux packages in the pinned AlmaLinux 9 container, smoke-tests `.deb` on Ubuntu 22.04 and Debian 13 (LMDE 7), builds Windows NSIS Setup and both macOS app archives, and publishes all assets with `SHA256SUMS.txt`.
