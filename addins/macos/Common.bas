@@ -5,12 +5,9 @@ Private mBusy As Boolean
 Private mSession As String
 Private mPreview As String
 
-Public Sub RibbonOnLoad(ribbon As IRibbonUI)
-End Sub
-
-Public Sub HandleWindowBeforeDoubleClick(ByVal Sel As Object, ByRef Cancel As Boolean)
-    ' Required by the embedded event class. Leave native double-clicks to Office.
-End Sub
+' Word keeps the clicked range until its deferred edit runs.
+Private mPendingRange As Object
+Private mPendingXml As String
 
 Public Sub RibbonInsertEquation(control As IRibbonControl)
     InsertEquationMacro

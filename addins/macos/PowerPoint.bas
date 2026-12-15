@@ -1,4 +1,11 @@
 
+Public Sub RibbonOnLoad(ribbon As IRibbonUI)
+End Sub
+
+Public Sub HandleWindowBeforeDoubleClick(ByVal Sel As Object, ByRef Cancel As Boolean)
+    ' PowerPoint for Mac uses the explicit Edit command.
+End Sub
+
 Private Sub RequireStandalone(ByVal shape As Object)
     Dim effect As Object, index As Long
     If shape.Type <> 13 And shape.Type <> 17 Then GoTo UnsafeShape

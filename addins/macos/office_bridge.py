@@ -128,7 +128,9 @@ def dispatch(host, message):
     if action == "toggle" and argument == "delimited":
         data = selected_latex(data)
         argument = "latex"
-    if action not in ("insert", "edit", "toggle") or argument not in ("mathml", "flat_opc", "latex", "metadata"):
+    word_picture = host == "word" and action in ("edit", "toggle") and argument == "flat_opc_mathtype"
+    if action not in ("insert", "edit", "toggle") or (
+            not word_picture and argument not in ("mathml", "flat_opc", "latex", "metadata")):
         raise ValueError("Unsupported equation request.")
     if argument == "metadata":
         if host != "powerpoint" or not data.startswith("EqnTide:"):
@@ -154,7 +156,7 @@ def dispatch(host, message):
         if output == "latex":
             return text_reply(result.get("result"))
         return ready(host, result, font)
-    mode = "omml" if host == "word" else "mathtype"
+    mode = "mathtype" if word_picture or host == "powerpoint" else "omml"
     result = request("/session/open", dict(context, format=argument, target_mode=mode))
     session_id = str(uuid.UUID(result["session_id"]))
     if action == "edit" and not result.get("mathml"):

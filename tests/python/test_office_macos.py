@@ -1,4 +1,5 @@
 """Validate the Mac add-ins in disposable profiles without opening Office."""
+import base64
 from io import BytesIO
 import json
 import os
@@ -30,6 +31,7 @@ class OfficeMacTests(unittest.TestCase):
                 ribbon = ET.fromstring(package.read("customUI/customUI14.xml"))
                 with olefile.OleFileIO(BytesIO(package.read(f"{part}/vbaProject.bin"))) as ole:
                     source = decompress_stream(ole.openstream("VBA/EqnTideMacros").read()).decode("ascii")
+                    events = decompress_stream(ole.openstream("VBA/EqnTideEvents").read()).decode("ascii")
                 expected = (MAC / "Common.bas").read_text() + (MAC / f"{host}.bas").read_text()
                 self.assertEqual(source.replace("\r\n", "\n"), expected)
                 self.assertIn("AppleScriptTask(", source)
@@ -44,20 +46,62 @@ class OfficeMacTests(unittest.TestCase):
                 self.assertIn('kind = "delimited"', source)
                 self.assertNotIn("LatexBody(", source)
                 if part == "word":
-                    handler = source.split("Public Sub HandleWindowBeforeDoubleClick(", 1)[1].split("End Sub", 1)[0]
-                    statements = [line.strip() for line in handler.splitlines()[1:]
-                                  if line.strip() and not line.strip().startswith("'")]
-                    self.assertEqual(statements, [])
-                    self.assertNotIn("Application.OnTime", source)
-                    self.assertNotIn(".App = Application", source)
+                    self.assertIn("EqnTideMacros.HandleWindowBeforeDoubleClick Sel, Cancel", events)
+                    self.check_word_double_click(source)
                     self.assertRegex(source, r"Sub RibbonEditEquation\([^\n]+\s+EditEquationMacro\s+End Sub")
                     self.assertRegex(source, r'Sub EditEquationMacro\(\)\s+RunAction "edit"\s+End Sub')
                     self.assertIn("Set target = target.OMaths(1).Range.Duplicate", source)
                     self.assertLess(source.index("If Not (ActiveDocument Is doc)"), source.index(".Remove"))
                     self.assertIn("target.FormattedText = saved.FormattedText", source)
                 else:
+                    self.assertNotIn("Application.OnTime", source)
+                    self.assertNotIn(".App = Application", source)
                     self.assertLess(source.index("If staged.AlternativeText <>"), source.index("source.Delete"))
                     self.assertIn("If Not staged Is Nothing Then staged.Delete", source)
+
+    def check_word_double_click(self, source):
+        self.assertRegex(source, r"Sub AutoExec\(\)\s+ConnectEvents")
+        self.assertRegex(source, r"Sub RibbonOnLoad\([^\n]+\s+ConnectEvents")
+        self.assertIn("Set events.App = Application", source)
+        handler = source.split("Public Sub HandleWindowBeforeDoubleClick(", 1)[1].split("End Sub", 1)[0]
+        schedule = handler.index('Application.OnTime When:=Now, Name:="EqnTideMacros.EditClickedEquation"')
+        for guard in ("Cancel Or mBusy", "Not mPendingRange Is Nothing", "target.OMaths.Count <> 0",
+                      "target.InlineShapes.Count <> 1", "Not EquationShapeXml(picture, xml)"):
+            self.assertIn(guard + " Then Exit Sub", handler[:schedule])
+        self.assertLess(schedule, handler.index("Cancel = True"))
+        self.assertNotIn("EditEquationMacro", handler)
+        deferred = source.split("Public Sub EditClickedEquation()", 1)[1].split("End Sub", 1)[0]
+        for guard in ("ActiveDocument Is clicked.Document", "current.Start <> clicked.Start",
+                      "current.WordOpenXML <> xml"):
+            self.assertLess(deferred.index(guard), deferred.index("EditEquationMacro"))
+        self.assertIn('If Not EquationShapeXml(target.InlineShapes(1), payload) Then GoTo Unsupported', source)
+        self.assertIn('kind = "flat_opc_mathtype"', source)
+        detector = source.split("Private Function HasEquationEmf(", 1)[1].split("End Function", 1)[0]
+        self.assertIn('".emf"""', detector)
+        self.assertIn("<pkg:binaryData>", detector)
+        # Only complete six-bit groups are independent of neighboring bytes.
+        for offset in range(3):
+            payload = bytes(offset) + b"AppsMFCC"
+            marker = base64.b64encode(payload).decode()[(offset * 8 + 5) // 6:len(payload) * 8 // 6]
+            self.assertIn(f'InStr(encoded, "{marker}")', detector)
+
+    def test_word_picture_edit_requests_mathtype_and_cancels_undecodable_input(self):
+        session = str(uuid.uuid4())
+        message = "edit\tflat_opc_mathtype\t14\t<package/>"
+        with patch.object(bridge, "request") as request:
+            request.return_value = {"session_id": session, "mathml": "<math/>"}
+            self.assertEqual(bridge.dispatch("word", message), "session\t" + session)
+            route, body = request.call_args.args
+            self.assertEqual((route, body["format"], body["target_mode"], body["data"]),
+                             ("/session/open", "flat_opc_mathtype", "mathtype", "<package/>"))
+            request.return_value = {"session_id": session}
+            with self.assertRaisesRegex(ValueError, "could not decode"):
+                bridge.dispatch("word", message)
+            request.assert_called_with(f"/session/{session}/cancel", {})
+            request.reset_mock()
+            with self.assertRaisesRegex(ValueError, "Unsupported"):
+                bridge.dispatch("powerpoint", message)
+            request.assert_not_called()
 
     def test_toggle_sends_one_complete_expression_with_escaped_dollars(self):
         for host, output in (("word", "flat_opc_omml"), ("powerpoint", "picture")):
