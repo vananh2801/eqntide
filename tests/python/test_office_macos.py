@@ -73,8 +73,10 @@ class OfficeMacTests(unittest.TestCase):
         self.assertNotIn("EditEquationMacro", handler)
         deferred = source.split("Public Sub EditClickedEquation()", 1)[1].split("End Sub", 1)[0]
         for guard in ("ActiveDocument Is clicked.Document", "current.Start <> clicked.Start",
-                      "current.WordOpenXML <> xml"):
+                      "SameWordSource(xml, current.WordOpenXML)"):
             self.assertLess(deferred.index(guard), deferred.index("EditEquationMacro"))
+        self.assertIn("If Not SameWordSource(payload, target.WordOpenXML) Then GoTo Changed", source)
+        self.assertIn('expected = Bridge("signature", "", 12, original)', source)
         self.assertIn('If Not EquationShapeXml(target.InlineShapes(1), payload) Then GoTo Unsupported', source)
         self.assertIn('kind = "flat_opc_mathtype"', source)
         detector = source.split("Private Function HasEquationEmf(", 1)[1].split("End Function", 1)[0]
@@ -85,6 +87,38 @@ class OfficeMacTests(unittest.TestCase):
             payload = bytes(offset) + b"AppsMFCC"
             marker = base64.b64encode(payload).decode()[(offset * 8 + 5) // 6:len(payload) * 8 // 6]
             self.assertIn(f'InStr(encoded, "{marker}")', detector)
+
+    def test_word_signature_ignores_renumbering_but_checks_math_and_related_bytes(self):
+        source = """<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage"
+            xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+          <pkg:part pkg:name="/word/document.xml"><pkg:xmlData>
+            <w:document><w:body><w:p w:rsidR="AA" w:rsidP="BB">
+              <m:oMath><m:r><m:t>x</m:t></m:r></m:oMath><w:drawing r:embed="rId1"/>
+            </w:p></w:body></w:document>
+          </pkg:xmlData></pkg:part>
+          <pkg:part pkg:name="/word/_rels/document.xml.rels"><pkg:xmlData>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rId1" Target="media/pic.emf" Type="image"/>
+            </Relationships>
+          </pkg:xmlData></pkg:part>
+          <pkg:part pkg:name="/word/media/pic.emf" pkg:contentType="image/x-emf">
+            <pkg:binaryData>QUJD</pkg:binaryData>
+          </pkg:part></pkg:package>"""
+        with patch.object(bridge, "request") as request:
+            signature = bridge.dispatch("word", "signature\t\t12\t" + source)
+            request.assert_not_called()
+        self.assertEqual(len(signature), 64)
+        renumbered = source.replace("rId1", "rId9").replace("AA", "CC").replace("BB", "DD")
+        renumbered = renumbered.replace("pic.emf", "pic2.emf").replace("QUJD", "QU\nJD")
+        self.assertEqual(signature, bridge.word_source_signature(renumbered))
+        for old, new in ((">x<", ">y<"), ("QUJD", "QUJE"), ('Type="image"', 'Type="object"')):
+            self.assertNotEqual(signature, bridge.word_source_signature(source.replace(old, new)))
+        with self.assertRaises(KeyError):
+            bridge.word_source_signature(source.replace('Target="media/pic.emf"', 'Target="missing"'))
+        with self.assertRaises(KeyError):
+            bridge.word_source_signature(source.replace('r:embed="rId1"', 'r:embed="rId9"'))
 
     def test_word_picture_edit_requests_mathtype_and_cancels_undecodable_input(self):
         session = str(uuid.uuid4())

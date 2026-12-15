@@ -1,9 +1,12 @@
 """Bounded, authenticated Office for Mac requests to the local EqnTide bridge."""
+import base64
+import hashlib
 import http.client
 import json
 import math
 import os
 from pathlib import Path
+import posixpath
 import re
 import stat
 import subprocess
@@ -19,6 +22,10 @@ MAX_INPUT = 6 * 1024 * 1024
 MAX_RESPONSE = 16 * 1024 * 1024
 # Capture pairs of backslashes so escaping a literal dollar preserves them.
 UNESCAPED_DOLLAR = re.compile(r"(?<!\\)((?:\\\\)*)\$")
+PKG = "{http://schemas.microsoft.com/office/2006/xmlPackage}"
+WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+WORD14 = "{http://schemas.microsoft.com/office/word/2010/wordml}"
+REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 
 
 def request(route, body=None):
@@ -121,6 +128,63 @@ def ready(host, result, font, session=""):
     return "xml\t" + package
 
 
+def word_source_signature(xml):
+    """Compare selected Word content and its referenced parts across Flat OPC serializations."""
+    package = ET.fromstring(xml)
+    if package.tag != PKG + "package":
+        raise ValueError("Invalid Word package.")
+    parts = {}
+    for part in package.findall(PKG + "part"):
+        name = part.attrib[PKG + "name"]
+        if name in parts:
+            raise ValueError("Duplicate Word part.")
+        parts[name] = part
+    document = parts["/word/document.xml"].find(PKG + "xmlData/" + WORD + "document")
+    if document is None:
+        raise ValueError("Missing Word document.")
+    relationships = {}
+    rels = parts.get("/word/_rels/document.xml.rels")
+    if rels is not None:
+        for relation in rels.findall(".//{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"):
+            key = relation.attrib["Id"]
+            if key in relationships:
+                raise ValueError("Duplicate Word relationship.")
+            relationships[key] = relation.attrib
+
+    # Relationship IDs are transient. Bind each reference to its actual content.
+    resolved = {}
+    for node in document.iter():
+        for name, value in list(node.attrib.items()):
+            if name.startswith(WORD + "rsid") or name in (WORD14 + "paraId", WORD14 + "textId"):
+                del node.attrib[name]
+            elif name.startswith(REL) or name == "{urn:schemas-microsoft-com:office:office}relid":
+                if value not in resolved:
+                    resolved[value] = word_reference(relationships[value], parts)
+                node.set(name, resolved[value])
+        if len(node) and not (node.text or "").strip():
+            node.text = None
+        if not (node.tail or "").strip():
+            node.tail = None
+    canonical = ET.canonicalize(ET.tostring(document, encoding="unicode"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def word_reference(relation, parts):
+    target = relation["Target"]
+    if relation.get("TargetMode") == "External":
+        return json.dumps([relation["Type"], "External", target])
+    part = parts[posixpath.normpath(posixpath.join("/word", target))]
+    binary = part.find(PKG + "binaryData")
+    if binary is not None:
+        data = base64.b64decode("".join((binary.text or "").split()), validate=True)
+    else:
+        content = part.find(PKG + "xmlData")
+        if content is None:
+            raise ValueError("Missing referenced Word content.")
+        data = ET.tostring(content)
+    return json.dumps([relation["Type"], part.attrib[PKG + "contentType"], hashlib.sha256(data).hexdigest()])
+
+
 def selected_latex(text):
     # Let the shared scanner enforce inline, display and blank-line boundaries.
     selection = text.strip(" ").replace("\r\n", "\n").replace("\r", "\n").replace("\v", "\n")
@@ -147,6 +211,8 @@ def dispatch(host, message):
     if host not in ("word", "powerpoint"):
         raise ValueError("Unknown Office application.")
     action, argument, raw_font, data = message.split("\t", 3)
+    if host == "word" and action == "signature":
+        return word_source_signature(data)
     if action == "batch":
         request("/window/show", {"tab": "batch"})
         return "done"

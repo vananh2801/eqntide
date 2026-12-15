@@ -50,10 +50,21 @@ Public Sub EditClickedEquation()
     If current.StoryType <> wdMainTextStory Then Exit Sub
     If current.Start <> clicked.Start Or current.End <> clicked.End Then Exit Sub
     If current.InlineShapes.Count <> 1 Or current.OMaths.Count <> 0 Then Exit Sub
-    If current.WordOpenXML <> xml Then Exit Sub
+    If Not SameWordSource(xml, current.WordOpenXML) Then Exit Sub
     EditEquationMacro
 Changed:
 End Sub
+
+Private Function SameWordSource(ByRef original As String, ByVal actual As String) As Boolean
+    If original = actual Then
+        SameWordSource = True
+        Exit Function
+    End If
+    ' Word can renumber relationships or rewrite revision attributes between reads.
+    Dim expected As String
+    expected = Bridge("signature", "", 12, original)
+    If Len(expected) = 64 Then SameWordSource = (expected = Bridge("signature", "", 12, actual))
+End Function
 
 Private Function EquationShapeXml(ByVal picture As Object, ByRef xml As String) As Boolean
     Select Case picture.Type
@@ -126,7 +137,7 @@ Private Sub ApplyEquation(ByVal verb As String)
     If Not (ActiveDocument Is doc) Then GoTo Changed
     If target.Start <> first Or target.End <> last Or target.Text <> original Then GoTo Changed
     If kind = "flat_opc" Or kind = "flat_opc_mathtype" Then
-        If target.WordOpenXML <> payload Then GoTo Changed
+        If Not SameWordSource(payload, target.WordOpenXML) Then GoTo Changed
     End If
     If doc.ReadOnly Or doc.ProtectionType <> -1 Or doc.TrackRevisions Then GoTo Changed
     Dim backup As Object, saved As Object, changing As Boolean, suffixLength As Long
