@@ -6,10 +6,12 @@ use eqntide_bridge::{DesktopWindowRequest, HealthResponse, WindowRequestCallback
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Creates an HTTP client agent configured with the default 15-second global timeout.
-pub fn agent() -> ureq::Agent {
+/// Keep loopback traffic and the bridge token off system proxies and redirects.
+fn bridge_agent(seconds: u64) -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(15)))
+        .proxy(None)
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(seconds)))
         .build()
         .into()
 }
@@ -29,7 +31,7 @@ pub fn bridge_token() -> Result<String, String> {
 
 /// Performs an authenticated GET request against `base_url` and parses JSON.
 pub fn get_with_base(base_url: &str, path: &str, token: &str) -> Result<serde_json::Value, String> {
-    agent()
+    bridge_agent(15)
         .get(format!("{base_url}{path}"))
         .header(eqntide_bridge::BRIDGE_TOKEN_HEADER, token)
         .call()
@@ -46,7 +48,7 @@ pub fn post_with_base(
     body: &impl serde::Serialize,
     token: &str,
 ) -> Result<serde_json::Value, String> {
-    agent()
+    bridge_agent(15)
         .post(format!("{base_url}{path}"))
         .header(eqntide_bridge::BRIDGE_TOKEN_HEADER, token)
         .send_json(body)
@@ -109,11 +111,7 @@ pub fn open_folder(path: &std::path::Path) -> Result<(), String> {
 }
 
 fn healthy() -> Result<(), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(2)))
-        .build()
-        .into();
-    let health: HealthResponse = agent
+    let health: HealthResponse = bridge_agent(2)
         .get("http://127.0.0.1:17890/health")
         .call()
         .map_err(|err| err.to_string())?
@@ -130,6 +128,13 @@ fn healthy() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loopback_client_disables_proxies_and_redirects() {
+        let client = bridge_agent(15);
+        assert!(client.config().proxy().is_none());
+        assert_eq!(client.config().max_redirects(), 0);
+    }
 
     #[test]
     fn runtime_client_authenticates_against_token_protected_bridge() {
