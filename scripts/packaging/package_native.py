@@ -16,6 +16,7 @@ import zipfile
 from workspace_version import validate_workspace, workspace_version
 
 ROOT = Path(__file__).resolve().parents[2]
+MACOS_PYTHON = ROOT / "scripts/install/macos-python.sh"
 MACOS_OFFICE = ROOT / "addins/macos"
 VERSION = workspace_version(ROOT)
 
@@ -318,6 +319,7 @@ def stage_macos_bundle(stage, crate_version=VERSION, release_version=VERSION):
         destination.mkdir(exist_ok=True)
         shutil.copy2(MACOS_OFFICE / f"EqnTide.{extension}", destination)
     (stage / "scripts").mkdir(exist_ok=True)
+    shutil.copy2(MACOS_PYTHON, stage / "scripts")
     for script in ("EqnTide.applescript", "office_bridge.py", "install_office.py"):
         shutil.copy2(MACOS_OFFICE / script, stage / "scripts")
     for linux_only in ("eqntide.desktop", "install-user.sh"):

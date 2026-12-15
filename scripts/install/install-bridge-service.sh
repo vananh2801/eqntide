@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install the EqnTide bridge for the current user's graphical login session (Linux systemd / macOS launchd).
 set -euo pipefail
-repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_dir="$(cd "${script_dir}/.." && pwd)"
 if [[ -f "${repo_dir}/../Cargo.toml" && -d "${repo_dir}/../addins" ]]; then
   repo_dir="$(cd "${repo_dir}/.." && pwd)"
 fi
@@ -35,7 +36,7 @@ if [[ "${os_name}" == "Darwin" ]]; then
     exit 1
   fi
   write_plist() {
-    python3 - "${plist_label}" "${cli_bin}" "${desktop_bin}" "$(dirname "${cli_bin}")" <<'PY'
+    /bin/sh "$script_dir/macos-python.sh" - "${plist_label}" "${cli_bin}" "${desktop_bin}" "$(dirname "${cli_bin}")" <<'PY'
 import plistlib, sys
 label, cli, desktop, workdir = sys.argv[1:5]
 payload = {
@@ -56,14 +57,16 @@ PY
     echo "Cannot run ${cli_bin}. Verify the download and check Privacy & Security before retrying setup." >&2
     exit 1
   fi
-  if [[ "${1:-}" == "--ensure" && -f "${plist_path}" ]] && cmp -s <(write_plist) "${plist_path}"; then
+  # Resolve Python and serialize before touching a working launch agent.
+  plist_xml="$(write_plist)"
+  if [[ "${1:-}" == "--ensure" && -f "${plist_path}" ]] && cmp -s <(printf '%s\n' "$plist_xml") "${plist_path}"; then
     launchctl bootstrap "${gui_domain}" "${plist_path}" 2>/dev/null || true
     launchctl kickstart -k "${gui_domain}/${plist_label}" 2>/dev/null || true
     exit 0
   fi
   mkdir -p "${plist_dir}"
   launchctl bootout "${gui_domain}/${plist_label}" 2>/dev/null || true
-  write_plist > "${plist_path}"
+  printf '%s\n' "$plist_xml" > "${plist_path}"
   launchctl bootstrap "${gui_domain}" "${plist_path}"
   launchctl kickstart -k "${gui_domain}/${plist_label}"
   exit 0

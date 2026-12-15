@@ -35,6 +35,8 @@ echo " EqnTide Add-in Installer (${ACTION})"
 echo "=========================================================="
 
 OS="$(uname -s)"
+python_cmd=(python3)
+if [[ "$OS" == Darwin* ]]; then python_cmd=(/bin/sh "$SCRIPT_DIR/macos-python.sh"); fi
 
 ensure_bridge_token() {
   local DATA_DIR="$1"
@@ -42,7 +44,7 @@ ensure_bridge_token() {
   mkdir -p "${DATA_DIR}"
   chmod 700 "${DATA_DIR}"
   if [[ ! -s "${TOKEN_FILE}" ]]; then
-    python3 -c 'import secrets, sys; sys.stdout.write(secrets.token_hex(32) + "\n")' > "${TOKEN_FILE}"
+    "${python_cmd[@]}" -c 'import secrets, sys; sys.stdout.write(secrets.token_hex(32) + "\n")' > "${TOKEN_FILE}"
   fi
   chmod 600 "${TOKEN_FILE}"
   tr -d '\r\n' < "${TOKEN_FILE}"
@@ -52,7 +54,7 @@ write_wps_token_script() {
   local DEST_DIR="$1"
   local TOKEN="$2"
   local TOKEN_JS="${DEST_DIR}/bridge-token.js"
-  python3 - "$TOKEN_JS" "$TOKEN" <<'PY'
+  "${python_cmd[@]}" - "$TOKEN_JS" "$TOKEN" <<'PY'
 import json, os, sys
 path, token = sys.argv[1], sys.argv[2]
 with open(path, "w", encoding="utf-8") as fh:
@@ -120,7 +122,7 @@ install_wps_addins() {
           rm -rf "${ADDIN_DIR}"
         fi
       done
-      if [[ -d "${TARGET_BASE}" ]]; then python3 "${SCRIPT_DIR}/configure_wps.py" "${TARGET_BASE}" --uninstall; fi
+      if [[ -d "${TARGET_BASE}" ]]; then "${python_cmd[@]}" "${SCRIPT_DIR}/configure_wps.py" "${TARGET_BASE}" --uninstall; fi
       echo "✓ EqnTide, EqnTideSlides, and legacy MathEditor WPS add-ins removed."
       continue
     fi
@@ -130,7 +132,7 @@ install_wps_addins() {
     install_jsaddon_dir "${WPS_ADDIN_DIR}" "${TARGET_DIR}" "${TARGET_VERSION_DIR}" "EqnTide" "${BRIDGE_TOKEN}"
     install_jsaddon_dir "${WPS_SLIDES_ADDIN_DIR}" "${SLIDES_TARGET_DIR}" "${SLIDES_VERSION_DIR}" "EqnTideSlides" "${BRIDGE_TOKEN}"
 
-    python3 "${SCRIPT_DIR}/configure_wps.py" "${TARGET_BASE}"
+    "${python_cmd[@]}" "${SCRIPT_DIR}/configure_wps.py" "${TARGET_BASE}"
 
     echo "✓ WPS Writer & Presentation add-ins registered in ${TARGET_BASE}."
   done
@@ -162,7 +164,7 @@ case "${OS}" in
       if [[ ! -f "${office_installer}" ]]; then
         office_installer="${REPO_DIR}/addins/macos/install_office.py"
       fi
-      python3 "${office_installer}" "${ACTION}"
+      "${python_cmd[@]}" "${office_installer}" "${ACTION}"
     fi
     if [[ "${HOSTS}" != "office" ]]; then
       install_wps_addins \

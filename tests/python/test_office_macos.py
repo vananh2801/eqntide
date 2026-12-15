@@ -137,6 +137,25 @@ class OfficeMacTests(unittest.TestCase):
         metadata = "EqnTide:" + json.dumps({"latex": latex})
         self.assertEqual(bridge.dispatch("powerpoint", "toggle\tmetadata\t12\t" + metadata), expected)
 
+    @unittest.skipIf(sys.platform == "win32", "Unix interpreter lookup")
+    def test_macos_python_finds_homebrew_with_restricted_path_after_upgrade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            launcher = root / "launcher.sh"
+            source = (ROOT / "scripts/install/macos-python.sh").read_text()
+            launcher.write_text(source.replace("/opt/homebrew", str(root)))
+            (root / "bin").mkdir()
+            python = root / "bin/python3"
+            for version in ("old", "new"):
+                target = root / version
+                target.write_text(f'#!/bin/sh\n[ "$2" = "-c" ] && exit 0\necho "{version} $@"\n')
+                target.chmod(0o755)
+                python.unlink(missing_ok=True)
+                python.symlink_to(target)
+                output = subprocess.check_output(["/bin/sh", launcher, "script with spaces.py", "word"],
+                                                 text=True, env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
+                self.assertEqual(output.strip(), f"{version} -I script with spaces.py word")
+
     @unittest.skipIf(sys.platform == "win32", "Unix packaging scripts")
     def test_packaged_install_refresh_and_uninstall_are_scoped(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -182,6 +201,13 @@ class OfficeMacTests(unittest.TestCase):
                 self.assertEqual((app / "EqnTideBridge.py").read_bytes(), (MAC / "office_bridge.py").read_bytes())
                 script = app / "EqnTide.applescript"
                 self.assertNotIn("@COMMAND@", script.read_text())
+                self.assertNotIn(sys.executable, script.read_text())
+                self.assertIn("EqnTidePython.sh", script.read_text())
+                launcher = app / "EqnTidePython.sh"
+                self.assertEqual(launcher.read_bytes(), (scripts / "macos-python.sh").read_bytes())
+                output = subprocess.check_output(["/bin/sh", launcher, app / "EqnTideBridge.py", "word"],
+                                                 input="invalid\t\t12\t", text=True, timeout=20)
+                self.assertIn("Unsupported equation request", output)
                 if sys.platform == "darwin":
                     # Run the actual installed helper with an invalid verb that cannot make an HTTP request.
                     check = script.read_text() + '\nreturn eqnRequest("invalid" & tab & tab & "12" & tab)\n'
@@ -217,7 +243,7 @@ class OfficeMacTests(unittest.TestCase):
             self.assertEqual(calls.read_text(), previous)
             run("--office", "--uninstall")
             self.assertTrue(wps.exists())
-            self.assertFalse(word.exists() or ppt.exists() or script.exists())
+            self.assertFalse(word.exists() or ppt.exists() or script.exists() or launcher.exists())
             self.assertTrue(agent.exists())
             run("--uninstall")
             self.assertFalse(wps.exists() or agent.exists())

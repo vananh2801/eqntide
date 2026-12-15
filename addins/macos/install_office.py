@@ -3,7 +3,6 @@ import argparse
 import os
 from pathlib import Path
 import shlex
-import sys
 import tempfile
 
 HOSTS = {
@@ -36,8 +35,9 @@ def configure(home, source, action):
         scripts = library / "Application Scripts" / bundle_id
         script = scripts / "EqnTide.applescript"
         helper = scripts / "EqnTideBridge.py"
+        launcher = scripts / "EqnTidePython.sh"
         if action == "uninstall":
-            for path in (template, script, helper):
+            for path in (template, script, helper, launcher):
                 path.unlink(missing_ok=True)
             continue
         if action == "refresh" and not (template.is_file() and script.is_file()):
@@ -47,8 +47,10 @@ def configure(home, source, action):
         bridge = (source / "office_bridge.py").read_bytes()
         apple = (source / "EqnTide.applescript").read_text(encoding="utf-8")
         # Only installer-controlled paths enter the shell command. Requests travel in a file.
-        command = shlex.join([sys.executable, "-I", str(helper), host])
+        tools = source if source.name == "scripts" else source.parents[1] / "scripts/install"
+        command = shlex.join(["/bin/sh", str(launcher), str(helper), host])
         escaped = command.replace("\\", "\\\\").replace('"', '\\"')
+        replace_file(launcher, (tools / "macos-python.sh").read_bytes())
         replace_file(helper, bridge)
         replace_file(script, apple.replace("@COMMAND@", escaped).encode())
         replace_file(template, payload)
