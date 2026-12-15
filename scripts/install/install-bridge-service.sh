@@ -51,6 +51,11 @@ sys.stdout.buffer.write(plistlib.dumps(payload))
 PY
   }
   if [[ "${1:-}" == "--print-unit" ]]; then write_plist; exit 0; fi
+  # Do not ask launchd to keep retrying a blocked or incompatible binary.
+  if ! "${cli_bin}" --version >/dev/null; then
+    echo "Cannot run ${cli_bin}. Verify the download and check Privacy & Security before retrying setup." >&2
+    exit 1
+  fi
   if [[ "${1:-}" == "--ensure" && -f "${plist_path}" ]] && cmp -s <(write_plist) "${plist_path}"; then
     launchctl bootstrap "${gui_domain}" "${plist_path}" 2>/dev/null || true
     launchctl kickstart -k "${gui_domain}/${plist_label}" 2>/dev/null || true

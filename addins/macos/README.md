@@ -10,6 +10,8 @@ bash "$scripts/install-addin.sh" --wps      # WPS Writer and Presentation only
 
 These individual options leave the login bridge unchanged. Run EqnTide or use `bash "$scripts/install-bridge-service.sh"` to start it at login. Updates refresh only installed integrations.
 
+**First launch.** Compare the archive's SHA-256 with the checksum on the official release page. If macOS cannot verify the developer, try opening the app once, then use **System Settings → Privacy & Security → Open Anyway** only if you trust the download. The installer also checks that `eqntide-cli` can run before registering it at login. If macOS blocks the CLI, review the same prompt for that executable and rerun setup. Stop if macOS reports malware or a damaged download. See [Apple's guidance](https://support.apple.com/en-us/102445).
+
 Run `bash "$scripts/install-addin.sh" --uninstall` to remove both suites and the login bridge. Add `--office` or `--wps` to remove just that suite.
 
 **Microsoft Office for Mac is experimental.** The installer uses the default Office startup folders under `~/Library/Group Containers/UBF8T346G9.Office/User Content.localized/Startup.localized/` and installs an AppleScriptTask handler and Python helper under each host's `~/Library/Application Scripts/` directory. If the tab is missing, check the configured Word Startup folder or load `PowerPoint/EqnTide.ppam` through **Tools → PowerPoint Add-ins**. Follow your organization's macro policy. Reinstall if the Python interpreter moves.

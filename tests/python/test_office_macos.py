@@ -146,7 +146,7 @@ class OfficeMacTests(unittest.TestCase):
             binaries = root / "bin"
             binaries.mkdir()
             for name in ("eqntide-cli", "eqntide-desktop"):
-                (binaries / name).write_bytes(b"test")
+                (binaries / name).write_text('#!/bin/sh\ntest "$1" = "--version"\n')
                 (binaries / name).chmod(0o755)
             uname = binaries / "uname"
             uname.write_text("#!/bin/sh\necho Darwin\n")
@@ -200,6 +200,14 @@ class OfficeMacTests(unittest.TestCase):
             agent = home / "Library/LaunchAgents/com.eqntide.bridge.plist"
             calls = home / "launchctl.log"
             self.assertFalse(agent.exists() or calls.exists())
+            cli = scripts.parents[1] / "MacOS/eqntide-cli"
+            cli.write_text("#!/bin/sh\nexit 126\n")
+            with self.assertRaises(subprocess.CalledProcessError) as blocked:
+                subprocess.run(["bash", scripts / "install-bridge-service.sh"], check=True,
+                               env=env, capture_output=True)
+            self.assertIn(b"Privacy & Security", blocked.exception.stderr)
+            self.assertFalse(agent.exists() or calls.exists())
+            cli.write_bytes((binaries / "eqntide-cli").read_bytes())
             word.unlink()
             run()
             self.assertTrue(word.exists() and ppt.exists() and wps.exists() and agent.exists())
