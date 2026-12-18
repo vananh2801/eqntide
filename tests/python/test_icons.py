@@ -29,7 +29,7 @@ class RenderedIconsTests(unittest.TestCase):
         self.assertEqual(render_icons.check_all(), 0)
 
     def test_expected_icon_counts_and_dimensions(self):
-        self.assertEqual(len(render_icons.DESKTOP_ICONS), 28)
+        self.assertEqual(len(render_icons.DESKTOP_ICONS), 32)
         self.assertEqual(len(render_icons.RIBBON_ICONS), 4)
         expected_svgs = set(render_icons.DESKTOP_ICONS) | set(render_icons.RIBBON_ICONS)
         # Batch controls consume these source SVGs without generated PNG variants.

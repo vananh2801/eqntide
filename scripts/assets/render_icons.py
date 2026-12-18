@@ -60,6 +60,11 @@ DESKTOP_ICONS = (
     # Footer history controls
     "arrow-back-up",
     "arrow-forward-up",
+    # Pinned formulas
+    "pin",
+    "pin-pinned",
+    "trash",
+    "grip-vertical",
     # Secondary views & Batch DOCX
     "chevron-left",
     "file",
