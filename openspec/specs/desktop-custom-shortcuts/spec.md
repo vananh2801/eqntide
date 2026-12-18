@@ -15,11 +15,11 @@ The desktop **Settings** tab SHALL render a full-width **Keyboard Shortcuts** ca
 
 #### Scenario: Left column displays split read-only system shortcuts and preserves outer page scrolling
 - **WHEN** the user views the left `30%` column of the **Keyboard Shortcuts** card
-- **THEN** it renders inside a borderless `panel_bg` container (`16px` inner padding, zero outer margin, matching the right column's top and bottom alignment without horizontal divider lines) listing 10 individual read-only rows (`Save equation` -> `Ctrl+S`, `Undo` -> `Ctrl+Z`, `Redo` -> `Ctrl+Y / Ctrl+Shift+Z`, `Select all` -> `Ctrl+A`, `Copy` -> `Ctrl+C`, `Cut` -> `Ctrl+X`, `Paste` -> `Ctrl+V`, `Next placeholder` -> `Tab`, `Previous placeholder` -> `Shift+Tab`, `Close popup / Exit` -> `Esc`) with each label left-aligned and its borderless `control_bg` shortcut badge right-aligned, and mouse-wheel scrolling over this left column scrolls the outer Settings page
+- **THEN** it renders inside a borderless `panel_bg` container (`16px` inner padding, zero outer margin, matching the right column's top and bottom alignment without horizontal divider lines) listing 11 individual read-only rows (`Save equation` -> `Ctrl+S`, `Undo` -> `Ctrl+Z`, `Redo` -> `Ctrl+Y / Ctrl+Shift+Z`, `Select all` -> `Ctrl+A`, `Copy` -> `Ctrl+C`, `Cut` -> `Ctrl+X`, `Paste` -> `Ctrl+V`, `Next placeholder` -> `Tab`, `Previous placeholder` -> `Shift+Tab`, `Close popup / Exit` -> `Esc`, `Pin selection` -> `Ctrl+D`) with each label left-aligned and its borderless `control_bg` shortcut badge right-aligned, and mouse-wheel scrolling over this left column scrolls the outer Settings page
 
 #### Scenario: Right palette table displays enlarged icons and LaTeX commands
 - **WHEN** the user views the right `70%` **Palette Shortcuts** list in Settings
-- **THEN** it renders inside a matching borderless `panel_bg` container (`16px` inner padding, zero outer margin, `16px` gap from the left column, `360px` vertical scroll viewport) where each row displays its `44.0×28.6` `PaletteAtlas` icon, canonical LaTeX `source` in monospace text (omitting human-readable name labels from the row face while keeping them in hover tooltips and search matching), shortcut button (`Set shortcut` or active chord), and clear (`×`) button when assigned
+- **THEN** it renders inside a matching borderless `panel_bg` container (`16px` inner padding, zero outer margin, `16px` gap from the left column, `392px` vertical scroll viewport, sized to match the eleven fixed rows) where each row displays its `44.0×28.6` `PaletteAtlas` icon, canonical LaTeX `source` in monospace text (omitting human-readable name labels from the row face while keeping them in hover tooltips and search matching), shortcut button (`Set shortcut` or active chord), and clear (`×`) button when assigned
 
 #### Scenario: Filtering and searching the palette shortcuts table
 - **WHEN** the user enters a search query (matching label, LaTeX `source`, or shortcut text) or selects a category filter (`All categories`, `Assigned only`, or a specific palette group from `UI_GROUPS`)
@@ -148,3 +148,18 @@ The desktop Settings shortcut recorder and persisted shortcut parser SHALL disal
 #### Scenario: Persisted shortcut overrides containing reserved editing or navigation chords are ignored
 - **WHEN** `settings.json` contains a palette shortcut override value such as `"Ctrl+ArrowLeft"`, `"Ctrl+Backspace"`, `"Ctrl+Home"`, `"Ctrl+Insert"`, `"Shift+Insert"`, `"Shift+Delete"`, or `"Tab"`
 - **THEN** `ShortcutChord::parse` and `ShortcutMap::from_overrides` ignore that override without binding it
+
+### Requirement: Fixed system pin shortcut
+Pin selection SHALL use fixed Ctrl+D (Cmd+D on macOS). Settings SHALL display it read-only in the left system shortcut column, without a separate editor. Palette assignment SHALL reject this reserved chord. Obsolete pin_shortcut customization and conflicting legacy palette overrides SHALL not replace the system action.
+
+#### Scenario: Fixed shortcut in Settings
+- **WHEN** the user opens Keyboard Shortcuts in Settings
+- **THEN** Pin selection and Ctrl+D appear as a read-only row in the left table and no Apply shortcut control is shown
+
+#### Scenario: Reserved assignment
+- **WHEN** the user tries to assign Ctrl+D to a palette template
+- **THEN** the standard reserved-system conflict is reported and pinning keeps its fixed binding
+
+#### Scenario: Legacy customization
+- **WHEN** stored preferences contain a custom pin_shortcut or a palette Ctrl+D assignment
+- **THEN** the fixed pin binding remains active and the conflicting legacy customization is ignored
