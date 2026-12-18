@@ -97,7 +97,7 @@ eqntide-cli --server
 ### Rust Library (`eqntide`)
 
 ```toml
-eqntide = { git = "https://github.com/vananh2801/eqntide.git", tag = "v1.13.0" }
+eqntide = { git = "https://github.com/vananh2801/eqntide.git", tag = "v1.13.1" }
 ```
 
 ```rust
