@@ -66,7 +66,7 @@ The layout engine SHALL emit an exact `HitRegion` with the row's own baseline fo
 - **THEN** its `HitRegion` has non-zero height spanning the active baseline line-height and `carets.len() == char_count + 1` spanning from `x` to `x + width`
 
 ### Requirement: Baseline-aligned square box layout for interactive placeholder slots
-When a MathML leaf carries the `data-eqntide-placeholder="true"` marker attribute, the box layout engine SHALL size it at uppercase cap height for its optical script level on the baseline (`0.66 * em` for Display/Text `ssty=0`, `0.71 * em` for Script `ssty=1`, `0.74 * em` for ScriptScript `ssty=2`, `0.0` descent, and `0.04 * em` horizontal sidebearings giving `(cap + 0.08) * em` advance width) with no drawn ink items, while literal `<mi>□</mi>` or `<mo>□</mo>` tokens without that attribute retain natural font glyph metrics.
+Leaves marked `data-eqntide-placeholder="true"` SHALL have cap-height boxes on the baseline: cap is 0.66 for Display/Text (`ssty=0`), 0.71 for Script (`ssty=1`), and 0.74 for ScriptScript (`ssty=2`). Height SHALL be `cap * em`, descent 0, each horizontal bearing `0.04 * em`, and advance `(cap + 0.08) * em`, with no drawn ink. Unmarked `<mi>□</mi>` and `<mo>□</mo>` tokens SHALL retain natural glyph metrics.
 
 #### Scenario: Empty placeholder slots lay out at cap height on the baseline
 - **WHEN** the layout engine lays out an empty placeholder node carrying `data-eqntide-placeholder="true"` in `Display`/`Text`, `Script`, or `ScriptScript` context

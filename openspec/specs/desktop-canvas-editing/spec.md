@@ -37,7 +37,7 @@ When `Backspace` or `Delete` removes the final remaining character of a token el
 - **THEN** the denominator becomes structurally empty (`□`) with no lingering empty `<mn>` child node, and the LaTeX output updates accordingly
 
 ### Requirement: Selection-first Backspace and Delete in empty structural slots
-When the caret is inside an empty editable slot of a non-table structure (`mfrac`, `mroot`, `msqrt`, `msub`, `msup`, `msubsup`, `munder`, `mover`, `munderover`, `mmultiscripts`, `menclose`, or a fenced expression, including the empty base of an evaluation bar `\left. #? \right|_{#?}^{#?}`) with no active selection or command buffer, pressing `Backspace` or `Delete` SHALL select the enclosing structure on the first press, and pressing `Backspace` or `Delete` again SHALL delete the selected structure as a single undoable edit.
+Without an active selection or command buffer, `Backspace/Delete` in an empty editable slot of `mfrac`, `mroot`, `msqrt`, `msub`, `msup`, `msubsup`, `munder`, `mover`, `munderover`, `mmultiscripts`, `menclose` or a fenced expression SHALL select the enclosing structure. This includes the empty base of an evaluation bar. A second `Backspace/Delete` SHALL delete the selected structure as one undoable edit.
 
 #### Scenario: Backspace in an empty fraction denominator selects then deletes the fraction
 - **WHEN** the equation contains `\frac{1}{□}` with the caret inside the empty denominator and the user presses `Backspace`

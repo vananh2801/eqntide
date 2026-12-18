@@ -38,7 +38,7 @@ When a failing equation carries a binary or file-backed payload (such as OLE `.b
 - **THEN** the bundle contains `<folder-name>.md` without creating an empty `payloads/` directory
 
 ### Requirement: Error report directory is shared across Desktop, Bridge, and CLI with override support
-The exporter SHALL resolve its target directory from the persisted `error_report_dir` value in the active versioned settings file (`settings.<version>.json`, falling back read-only to the highest SemVer existing `settings.<ver>.json` or legacy `settings.json` when the current version's file does not yet exist), falling back to the per-user `<data_local_dir>/error-reports` directory when unset or invalid, and `eqntide-cli` SHALL support an optional `--error-report-dir <DIR>` flag overriding the persisted setting for that invocation.
+Desktop, Bridge and CLI SHALL use `error_report_dir` from `settings.<version>.json`. If that file is absent, they SHALL read the highest-SemVer `settings.<ver>.json` or legacy `settings.json` without modifying it. Unset or invalid values SHALL default to `<data_local_dir>/error-reports`. The CLI `--error-report-dir <DIR>` flag SHALL override this resolution for that invocation without changing preferences.
 
 #### Scenario: CLI and bridge honor the folder configured in Desktop settings
 - **WHEN** the user configures a custom `error_report_dir` in Desktop settings and runs `eqntide-cli` or `eqntide-cli --server`
