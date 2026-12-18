@@ -38,6 +38,7 @@ impl App {
 
     /// Processes keyboard, clipboard, IME, and text events while the equation canvas is focused.
     pub(in crate::app) fn handle_canvas_keyboard(&mut self, ui: &mut egui::Ui) {
+        let pins_enabled = self.sync_pin_availability(ui);
         let events = ui.input(|input| input.events.clone());
         let before = self.editor.revision();
         for event in events {
@@ -48,12 +49,35 @@ impl App {
                 ..
             } = &event
             {
+                if pins_enabled && self.handle_pin_key(*key, *modifiers) {
+                    continue;
+                }
                 if self.handle_command_key(*key, *modifiers) {
                     continue;
                 }
             }
             match event {
                 egui::Event::Copy => self.copy_selection_latex(ui.ctx()),
+                egui::Event::Cut | egui::Event::Paste(_) if self.is_pin_picker_open() => {}
+                egui::Event::Paste(text) if self.command_input.is_some() => {
+                    if let Some(input) = &mut self.command_input {
+                        let pasted = if input.cursor == 0 {
+                            text.strip_prefix('\\').unwrap_or(&text)
+                        } else {
+                            &text
+                        };
+                        for character in pasted.chars() {
+                            input.insert_char(character);
+                        }
+                    }
+                    self.clear_command_error();
+                    self.resolve_pin_command();
+                    ui.input_mut(|input| {
+                        input
+                            .events
+                            .retain(|event| !matches!(event, egui::Event::Paste(_)))
+                    });
+                }
                 egui::Event::Cut => {
                     self.command_input = None;
                     self.latex_groups.clear();
@@ -192,6 +216,9 @@ impl App {
 
     /// Applies typed canvas characters, opening `\command` popups, scripts, fractions, or braces.
     pub(in crate::app) fn handle_canvas_text(&mut self, text: &str) {
+        if self.handle_pin_text(text) {
+            return;
+        }
         for ch in text.chars() {
             if let Some(input) = &mut self.command_input {
                 if ch.is_whitespace() && input.is_alphabetic_prefix() {
@@ -199,6 +226,7 @@ impl App {
                 }
                 input.insert_char(ch);
                 self.clear_command_error();
+                self.resolve_pin_command();
                 continue;
             }
             if self.is_caret_in_text() {

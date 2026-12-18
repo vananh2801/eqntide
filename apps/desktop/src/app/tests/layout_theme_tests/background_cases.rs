@@ -117,6 +117,25 @@ fn adaptive_background_accent_propagates_to_controls_and_global_style() {
         let adaptive_tokens = ThemeTokens::for_mode_with_accent(dark_mode, Some(seed));
         let default_tokens = ThemeTokens::for_mode(dark_mode);
         assert_ne!(adaptive_tokens.primary_bg, default_tokens.primary_bg);
+        let pin_texture = app.ui_icons.texture_id("pin").unwrap();
+        let pin_tint = |output: &egui::FullOutput| {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(shape)
+                        if shape
+                            .brush
+                            .as_ref()
+                            .is_some_and(|brush| brush.fill_texture_id == pin_texture) =>
+                    {
+                        Some(shape.fill)
+                    }
+                    _ => None,
+                })
+                .expect("footer pin should be painted")
+        };
+        assert_eq!(pin_tint(&out), adaptive_tokens.accent);
 
         let style = ctx.style_of(theme);
         assert_eq!(style.visuals.hyperlink_color, adaptive_tokens.accent);
@@ -140,8 +159,13 @@ fn adaptive_background_accent_propagates_to_controls_and_global_style() {
                     && rect_shape.stroke == Stroke::NONE
         )));
 
+        app.background_accent_enabled = false;
+        let no_accent_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        assert_eq!(pin_tint(&no_accent_out), default_tokens.text_primary);
+        app.background_accent_enabled = true;
         app.background_mode = BackgroundMode::Solid;
         let solid_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        assert_eq!(pin_tint(&solid_out), default_tokens.text_primary);
         let style_after = ctx.style_of(theme);
         assert_eq!(style_after.visuals.hyperlink_color, default_tokens.accent);
         assert_eq!(

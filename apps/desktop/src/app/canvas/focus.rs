@@ -10,7 +10,7 @@ impl App {
                 && input.viewport().minimized != Some(true)
                 && input.viewport().occluded != Some(true)
         });
-        if !active {
+        if !active || self.is_pin_picker_open() || self.has_pin_removal_confirmation() {
             self.caret_blink = None;
             return false;
         }
@@ -47,6 +47,44 @@ impl App {
         ui.ctx()
             .request_repaint_after(Duration::from_secs_f64(next_toggle.max(0.01)));
         visible
+    }
+
+    /// Routes source-box paste before canvas keyboard dispatch can consume the clipboard.
+    pub(in crate::app) fn route_source_paste(&mut self, ui: &egui::Ui) {
+        if self.tab != 0
+            || !ui.is_enabled()
+            || self.pending.is_some()
+            || self.matrix_dialog.is_some()
+            || self.shortcut_conflict.is_some()
+            || self.busy
+            || self.has_pin_removal_confirmation()
+        {
+            return;
+        }
+        if !ui.input(|input| {
+            input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Paste(_)))
+        }) {
+            return;
+        }
+        let source_id = Self::editor_focus_id(StartupFocus::Latex);
+        let source_focused = ui.memory(|memory| memory.has_focus(source_id));
+        let source_hovered = ui.ctx().read_response(source_id).is_some_and(|response| {
+            ui.input(|input| input.pointer.hover_pos())
+                .is_some_and(|position| {
+                    response.rect.contains(position)
+                        && ui.ctx().layer_id_at(position) == Some(response.layer_id)
+                })
+        });
+        if source_focused || source_hovered {
+            self.dismiss_pin_navigation();
+            self.dismiss_command_input();
+            self.pending_focus_restore = None;
+            self.active_editor_focus = StartupFocus::Latex;
+            ui.memory_mut(|memory| memory.request_focus(source_id));
+        }
     }
 
     /// Synchronizes keyboard focus tracking between the visual canvas and LaTeX source box.

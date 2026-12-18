@@ -44,6 +44,8 @@ mod navigation;
 mod palette_ribbon;
 mod palette_ui;
 mod palette_wheel;
+mod pins;
+mod placeholders;
 mod session;
 mod settings_ui;
 mod shell;
@@ -251,6 +253,8 @@ pub struct App {
     pub(super) command_error: Option<String>,
     /// Active IME preedit composition string on the equation canvas.
     pub(super) ime: String,
+    /// Persistent pinned fragments and active slot navigation.
+    pub(super) pins: pins::Pins,
     /// State for the inline canvas `\command` autocomplete popup when open.
     pub(super) command_input: Option<commands::Input>,
     /// Stack of open `{...}` placeholder scopes tracked during fast canvas typing.
@@ -467,6 +471,9 @@ impl App {
         egui_ctx: Option<&egui::Context>,
     ) -> Self {
         let (loaded, path) = Settings::load_or_migrate_in_dir(config_dir, version);
+        if let Some(directory) = path.parent() {
+            self.load_pins(directory);
+        }
         self.settings_path = Some(path);
         self.apply_settings(loaded, egui_ctx);
         self
@@ -480,6 +487,9 @@ impl App {
         egui_ctx: Option<&egui::Context>,
     ) -> Self {
         let loaded = Settings::load_from_path(&path);
+        if let Some(directory) = path.parent() {
+            self.load_pins(directory);
+        }
         self.settings_path = Some(path);
         self.apply_settings(loaded, egui_ctx);
         self
@@ -560,6 +570,7 @@ impl App {
             last_zoom_poll_pass: None,
             render_busy: false,
             ime: String::new(),
+            pins: pins::Pins::default(),
             command_input: None,
             latex_groups: vec![],
             expects_latex_group: false,
@@ -662,7 +673,9 @@ impl App {
             }
         }
         self.sync_render(&ctx);
-        self.draw_shell(ui);
+        ui.add_enabled_ui(!self.has_pin_removal_confirmation(), |ui| {
+            self.draw_shell(ui)
+        });
         if self.tab != 0
             || !ctx.memory(|mem| mem.has_focus(Self::editor_focus_id(StartupFocus::Canvas)))
         {
@@ -671,7 +684,10 @@ impl App {
         if self.tab != 1 {
             self.file_drag.take_paths(None, false);
         }
-        if (save_requested || self.save_clicked) && self.can_save() {
+        if !self.has_pin_removal_confirmation()
+            && (save_requested || self.save_clicked)
+            && self.can_save()
+        {
             self.finish_session(true);
         }
         self.draw_batch_details(&ctx);
@@ -679,6 +695,7 @@ impl App {
         self.draw_shortcut_conflict_dialog(&ctx);
         self.sync_render(&ctx);
         self.draw_dialogs(&ctx);
+        self.draw_pin_removal_dialog(&ctx);
         self.request_latex_parse(&ctx);
         self.drain_before_close(&ctx);
         if self.settings_dirty && !ctx.input(|input| input.pointer.any_down()) {

@@ -1,6 +1,6 @@
 //! Background event draining, debounced LaTeX parsing, and async raster render sync.
 
-use super::{session::format_status_with_report, App, Intent, CANVAS_FONT_PT, PLACEHOLDER_ATTR};
+use super::{session::format_status_with_report, App, Intent, CANVAS_FONT_PT};
 use crate::{
     batch, commands,
     update::{self, UpdateCheckOutcome, UpdateState},
@@ -509,6 +509,9 @@ impl App {
 
     /// Spawns a background LaTeX parse thread once the debounce window expires.
     pub(super) fn request_latex_parse(&mut self, ctx: &egui::Context) {
+        if self.is_source_pin_picker_open() {
+            return;
+        }
         let now = Instant::now();
         if let Some((generation, source)) = self.take_latex_request(now) {
             let tx = self.tx.clone();
@@ -524,6 +527,7 @@ impl App {
 
     /// Marks the LaTeX source box as having unparsed edits and schedules a debounced parse.
     pub(super) fn mark_source_changed(&mut self, now: Instant) {
+        self.clear_source_pin_error();
         self.dismiss_command_input();
         self.latex_groups.clear();
         self.expects_latex_group = false;
@@ -536,6 +540,7 @@ impl App {
 
     /// Synchronizes the LaTeX buffer and bumps `render_key` after a visual canvas edit.
     pub(super) fn mark_canvas_changed(&mut self) {
+        self.clear_source_pin_error();
         self.render_key += 1;
         self.latex = self.editor.math().to_latex();
         self.draft_dirty = false;
@@ -613,40 +618,7 @@ impl App {
         let key = self.render_key;
         let font = CANVAS_FONT_PT;
         let mut math = self.editor.math();
-        fn inject_placeholders(node: &mut MathNode) {
-            if eqntide_editor::is_opaque_tag(&node.tag) {
-                node.text = format!("[{}]", node.tag);
-                node.tag = "mtext".into();
-                node.children.clear();
-                node.attrs.clear();
-                return;
-            }
-            if node.children.is_empty() && matches!(node.tag.as_str(), "math" | "mtd" | "msqrt") {
-                let mut slot = MathNode::leaf("mi", "□");
-                slot.attrs.push((PLACEHOLDER_ATTR.into(), "true".into()));
-                node.children.push(slot);
-                return;
-            }
-            if node.text.is_empty()
-                && node.children.is_empty()
-                && matches!(
-                    node.tag.as_str(),
-                    "math" | "mrow" | "mtd" | "mi" | "mn" | "mtext"
-                )
-            {
-                node.tag = "mi".into();
-                node.text = "□".into();
-                node.attrs.push((PLACEHOLDER_ATTR.into(), "true".into()));
-            }
-            for child in &mut node.children {
-                inject_placeholders(child);
-            }
-        }
-        inject_placeholders(&mut math);
-        // The root is always a container, including the initially empty equation.
-        if math.tag != "math" {
-            math = MathNode::with_children("math", vec![math]);
-        }
+        super::placeholders::inject_placeholders(&mut math);
         let raster_scale = self.target_canvas_raster_scale(ctx);
         self.requested_raster_scale = raster_scale;
         let max_side_px = ctx
@@ -661,21 +633,12 @@ impl App {
         )
         .map_err(|err| err.to_string())
         .map(|(mut mask, preview)| {
-            let placeholders: Vec<_> = preview
-                .regions
-                .iter()
-                .filter(|region| {
-                    region
-                        .path
-                        .iter()
-                        .try_fold(&math, |node, &index| node.children.get(index))
-                        .is_some_and(|node| {
-                            node.attrs.iter().any(|(key, _)| key == PLACEHOLDER_ATTR)
-                        })
-                })
-                .cloned()
-                .collect();
-            clear_placeholder_alpha(&mut mask, &preview.preview, &placeholders);
+            let placeholders = super::placeholders::placeholder_regions(&math, &preview);
+            super::placeholders::clear_placeholder_alpha(
+                &mut mask,
+                &preview.preview,
+                &placeholders,
+            );
             let pixels = mask
                 .alpha
                 .into_iter()
@@ -717,36 +680,6 @@ impl App {
         if !self.render_busy && self.requested_key != self.render_key {
             self.request_render(ctx);
             self.process_events(ctx);
-        }
-    }
-}
-
-fn clear_placeholder_alpha(
-    mask: &mut eqntide::render::AlphaMask,
-    preview: &eqntide::render::Preview,
-    placeholders: &[eqntide::render::HitRegion],
-) {
-    let width = mask.width as usize;
-    let height = mask.height as usize;
-    if width == 0 || height == 0 || preview.width_pt <= 0.0 || preview.height_pt <= 0.0 {
-        return;
-    }
-    let scale_x = width as f32 / preview.width_pt;
-    let scale_y = height as f32 / preview.height_pt;
-    for slot in placeholders {
-        let min_x = ((slot.x * scale_x).floor().max(0.0) as usize).min(width);
-        let max_x = ((slot.x + slot.width) * scale_x)
-            .ceil()
-            .clamp(0.0, width as f32) as usize;
-        let min_y = ((slot.y * scale_y).floor().max(0.0) as usize).min(height);
-        let max_y = ((slot.y + slot.height) * scale_y)
-            .ceil()
-            .clamp(0.0, height as f32) as usize;
-        if min_x < max_x && min_y < max_y {
-            for y in min_y..max_y {
-                let row_start = y * width;
-                mask.alpha[row_start + min_x..row_start + max_x].fill(0);
-            }
         }
     }
 }

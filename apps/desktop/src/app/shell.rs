@@ -44,6 +44,7 @@ impl App {
         self.sync_icon_scale(ui.ctx());
         self.save_clicked = false;
         self.keyboard_handled = false;
+        self.route_source_paste(ui);
         self.reset_mode_popup_if_inactive(ui);
         if self.tab == 0
             && !self.draft_dirty
@@ -389,6 +390,15 @@ impl App {
                     if zoom_resp.drag_stopped() && !zoom_resp.has_focus() {
                         self.pending_focus_restore = Some(self.active_editor_focus);
                     }
+                    ui::widgets::section_separator(ui, tokens);
+                    let source_pins = self.is_source_pin_context()
+                        || ui.memory(|memory| memory.has_focus(egui::Id::unique("latex-source")));
+                    ui.add_enabled_ui(!self.draft_dirty || source_pins, |ui| {
+                        ui.allocate_ui(
+                            Vec2::new(super::pins::PIN_BUTTON_WIDTH, FOOTER_CONTROL_HEIGHT),
+                            |ui| self.draw_pin_toolbar(ui),
+                        );
+                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.draw_save_button(ui);
                     });
@@ -554,10 +564,9 @@ impl App {
                 None
             };
             let active_latex_error = if self.tab == 0 {
-                self.command_error
-                    .as_deref()
-                    .filter(|_| self.command_input.is_some())
-                    .or(self.latex_error.as_deref())
+                self.source_pin_error().or(
+                    self.command_error.as_deref().filter(|_| self.command_input.is_some())
+                        .or(self.latex_error.as_deref()))
             } else {
                 None
             };

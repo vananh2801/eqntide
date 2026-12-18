@@ -106,6 +106,10 @@ impl App {
 
     /// Renders the floating inline `\command` entry and autocomplete list near the caret.
     pub(in crate::app) fn draw_command_popup(&mut self, ui: &mut egui::Ui, anchor: Pos2) {
+        self.resolve_pin_command();
+        if self.is_pin_picker_open() {
+            return;
+        }
         if self.command_input.is_none() {
             return;
         }
@@ -125,6 +129,27 @@ impl App {
             return;
         }
         if has_input_focus {
+            let paste_at_start = egui::TextEdit::load_state(ui.ctx(), cmd_id)
+                .and_then(|state| state.cursor.char_range())
+                .map_or_else(
+                    || {
+                        self.command_input
+                            .as_ref()
+                            .is_some_and(|input| input.cursor == 0)
+                    },
+                    |range| usize::from(range.primary.index.min(range.secondary.index)) == 0,
+                );
+            if paste_at_start {
+                ui.input_mut(|input| {
+                    for event in &mut input.events {
+                        if let egui::Event::Paste(text) = event {
+                            if text.starts_with('\\') {
+                                text.remove(0);
+                            }
+                        }
+                    }
+                });
+            }
             ui.memory_mut(|mem| {
                 mem.set_focus_lock_filter(
                     cmd_id,

@@ -16,7 +16,9 @@ const SHORTCUT_CLEAR_BUTTON_WIDTH: f32 = 28.0;
 const SHORTCUT_LEFT_COLUMN_RATIO: f32 = 0.30;
 const SHORTCUT_COLUMN_GAP: f32 = theme::SPACE_XL;
 const SHORTCUT_LIST_INNER_MARGIN: egui::Margin = egui::Margin::same(16);
-const SHORTCUT_SCROLL_HEIGHT: f32 = 360.0;
+const SHORTCUT_SCROLL_HEIGHT: f32 = shortcuts::SYSTEM_SHORTCUTS.len() as f32
+    * SHORTCUT_SYSTEM_ROW_HEIGHT
+    + (shortcuts::SYSTEM_SHORTCUTS.len() - 1) as f32 * theme::SPACE_XS;
 const SHORTCUT_ICON_SIZE: Vec2 = Vec2::new(44.0, 28.6);
 const SHORTCUT_CAPTURE_HINT: &str =
     "Press Ctrl, Alt, or F1–F12 to bind · Backspace clears · Esc cancels";

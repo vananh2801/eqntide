@@ -145,6 +145,17 @@ impl App {
                         egui::Id::unique("equation-canvas"),
                         egui::Sense::click_and_drag(),
                     );
+                    let allow_pointer = !self.blocks_pin_canvas_pointer(ui.ctx());
+                    if allow_pointer {
+                        response.context_menu(|ui| {
+                            if self.editor.selected_math().is_some()
+                                && ui.button("Pin selection").clicked()
+                            {
+                                self.pin_canvas_context_selection(ui.ctx());
+                                ui.close();
+                            }
+                        });
+                    }
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(
                             egui::Role::TextInput,
@@ -180,25 +191,27 @@ impl App {
                             Self::paint_placeholder(ui.painter(), slot_rect, pal);
                         }
                     }
-                    if response.clicked() || response.drag_started() {
+                    if allow_pointer && (response.clicked() || response.drag_started()) {
                         response.request_focus();
                     }
                     // Enter/Space also set clicked() for a focused egui widget.
                     // Only a real pointer click may cancel command entry or reposition the caret.
-                    let pointer_clicked = response.clicked_by(egui::PointerButton::Primary);
-                    if pointer_clicked || response.drag_started() {
+                    let pointer_clicked =
+                        allow_pointer && response.clicked_by(egui::PointerButton::Primary);
+                    if pointer_clicked || (allow_pointer && response.drag_started()) {
                         self.dismiss_command_input();
                         self.latex_groups.clear();
                         self.expects_latex_group = false;
                     }
-                    if response.drag_started() {
+                    if allow_pointer && response.drag_started() {
                         if let Some(pos) = ui.input(|input| input.pointer.press_origin()) {
                             if let Some(caret) = self.hit_test_caret(pos, origin, scale) {
                                 self.editor.set_caret(caret, false);
                             }
                         }
                     }
-                    if (pointer_clicked || response.dragged()) && !self.render_busy {
+                    if allow_pointer && (pointer_clicked || response.dragged()) && !self.render_busy
+                    {
                         if let Some(pos) = response.interact_pointer_pos() {
                             if let Some(caret) = self.hit_test_caret(pos, origin, scale) {
                                 let extend =
@@ -298,12 +311,14 @@ impl App {
                     }
                     self.draw_mode_popup(ui, origin, scale);
                     self.keyboard_handled = false;
+                    let cursor = self
+                        .caret_rect(origin, scale)
+                        .unwrap_or(Rect::from_min_size(origin, Vec2::new(1.0, 24.0)));
+                    self.sync_canvas_pin_caret(cursor);
                     if self.command_input.is_some() && ui.is_enabled() {
-                        let cursor = self
-                            .caret_rect(origin, scale)
-                            .unwrap_or(Rect::from_min_size(origin, Vec2::new(1.0, 24.0)));
                         self.draw_command_popup(ui, cursor.left_bottom() + Vec2::new(0.0, 6.0));
                     }
+                    self.draw_editor_pin_popup(ui, false);
                 })
             })
             .inner
@@ -311,6 +326,17 @@ impl App {
 
     /// Renders the synchronized multiline LaTeX source editor panel beneath the canvas.
     pub(in crate::app) fn draw_latex_panel(&mut self, ui: &mut egui::Ui) {
+        self.apply_source_pin_edit(ui.ctx());
+        self.handle_source_pin_shortcut(ui);
+        let source_interactive = !self.is_source_pin_picker_open();
+        let typed = ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Text(_) | egui::Event::Ime(egui::ImeEvent::Commit(_))
+                )
+            })
+        });
         let pal = self.active_canvas_palette(ui.visuals().dark_mode);
         let latex_id = Self::editor_focus_id(StartupFocus::Latex);
         let box_height = ui.available_height().clamp(24.0, LATEX_INPUT_HEIGHT);
@@ -350,31 +376,35 @@ impl App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let width = ui.available_width();
-                        ui.add(
-                            egui::TextEdit::multiline(&mut self.latex)
-                                .id(latex_id)
-                                .frame(egui::Frame::NONE.inner_margin(egui::Margin {
-                                    left: 8,
-                                    right: 12,
-                                    top: 6,
-                                    bottom: 6,
-                                }))
-                                .desired_rows(1)
-                                .desired_width(f32::INFINITY)
-                                .min_size(Vec2::new(width, box_height))
-                                .font(egui::FontId::monospace(self.latex_font_pt))
-                                .text_color(pal.ink)
-                                .hint_text(
-                                    egui::RichText::new("Type LaTeX here…")
-                                        .font(egui::FontId::monospace(self.latex_font_pt)),
-                                ),
-                        )
+                        let output = egui::TextEdit::multiline(&mut self.latex)
+                            .interactive(source_interactive)
+                            .id(latex_id)
+                            .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                                left: 8,
+                                right: 12,
+                                top: 6,
+                                bottom: 6,
+                            }))
+                            .desired_rows(1)
+                            .desired_width(f32::INFINITY)
+                            .min_size(Vec2::new(width, box_height))
+                            .font(egui::FontId::monospace(self.latex_font_pt))
+                            .text_color(pal.ink)
+                            .hint_text(
+                                egui::RichText::new("Type LaTeX here…")
+                                    .font(egui::FontId::monospace(self.latex_font_pt)),
+                            )
+                            .show(ui);
+                        self.sync_source_pin_caret(&output);
+                        output.response
                     })
                     .inner
             });
         if frame_resp.inner.changed() {
             self.mark_source_changed(Instant::now());
         }
+        self.sync_source_pin_context(ui, typed && frame_resp.inner.changed());
+        self.draw_editor_pin_popup(ui, true);
     }
 
     pub(in crate::app::canvas) fn configure_canvas_scroll_style(

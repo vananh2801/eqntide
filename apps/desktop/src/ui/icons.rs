@@ -142,6 +142,12 @@ impl IconCache {
 /// Returns embedded SVG markup for the named bundled Tabler UI icon.
 pub(crate) fn tabler_icon_source(name: &str) -> &'static str {
     match name {
+        "pin" => include_str!("../../../../assets/icons/sources/tabler/pin.svg"),
+        "pin-pinned" => include_str!("../../../../assets/icons/sources/tabler/pin-pinned.svg"),
+        "trash" => include_str!("../../../../assets/icons/sources/tabler/trash.svg"),
+        "grip-vertical" => {
+            include_str!("../../../../assets/icons/sources/tabler/grip-vertical.svg")
+        }
         "alpha" => include_str!("../../../../assets/icons/sources/tabler/alpha.svg"),
         "arrow-autofit-right" => {
             include_str!("../../../../assets/icons/sources/tabler/arrow-autofit-right.svg")

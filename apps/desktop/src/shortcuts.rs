@@ -7,6 +7,9 @@ use std::{
     fmt,
 };
 
+/// Fixed system chord for pinning the canvas selection or opening saved formulas.
+pub(crate) const PIN_SELECTION_SHORTCUT: ShortcutChord = ShortcutChord::cmd(ShortcutKey::D);
+
 /// Read-only display entry for the fixed System & Navigation shortcuts group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SystemShortcut {
@@ -58,6 +61,10 @@ pub(crate) const SYSTEM_SHORTCUTS: &[SystemShortcut] = &[
         label: "Close popup / Exit",
         display: "Esc",
     },
+    SystemShortcut {
+        label: "Pin selection",
+        display: "Ctrl+D",
+    },
 ];
 
 /// Canonical default palette shortcuts mapped by exact `PALETTE` template `source`.
@@ -101,6 +108,7 @@ pub(crate) const DEFAULT_PALETTE_SHORTCUTS: &[(&str, ShortcutChord)] = &[
 ];
 
 const RESERVED_SYSTEM_CHORDS: &[(&str, ShortcutChord)] = &[
+    ("Pin selection", PIN_SELECTION_SHORTCUT),
     ("Save equation", ShortcutChord::cmd(ShortcutKey::S)),
     ("Undo", ShortcutChord::cmd(ShortcutKey::Z)),
     ("Redo", ShortcutChord::cmd(ShortcutKey::Y)),
