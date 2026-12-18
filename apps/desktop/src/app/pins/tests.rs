@@ -1397,8 +1397,8 @@ fn source_picker_mouse_insertion_sets_cursor_for_backspace() {
 #[test]
 fn source_full_capacity_replacement_preserves_selected_source() {
     let mut app = app();
-    for index in 0..10 {
-        app.pins.store.slots[index] = Some(formula(&format!("x_{{{index}}}")));
+    for (index, slot) in app.pins.store.slots.iter_mut().enumerate() {
+        *slot = Some(formula(&format!("x_{{{index}}}")));
     }
     let context = egui::Context::default();
     prepare_source(&mut app, &context, r"\sqrt{x}", 0, 8);
@@ -1436,8 +1436,8 @@ fn source_and_canvas_selection_share_duplicate_identity() {
 fn handle_drag_scrolls_to_hidden_slots_and_preserves_swap_or_gap() {
     for (source, target, occupied) in [(8, 9, true), (8, 9, false), (9, 0, true)] {
         let mut app = app();
-        for index in 0..10 {
-            app.pins.store.slots[index] = Some(formula(&format!(
+        for (index, slot) in app.pins.store.slots.iter_mut().enumerate() {
+            *slot = Some(formula(&format!(
                 r"x_{{{index}}}+\frac{{\frac{{1}}{{2}}}}{{3}}"
             )));
         }
@@ -1507,8 +1507,8 @@ fn handle_drag_scrolls_to_hidden_slots_and_preserves_swap_or_gap() {
 #[test]
 fn drag_scroll_pauses_away_from_edges_and_escape_cancels() {
     let mut app = app();
-    for index in 0..10 {
-        app.pins.store.slots[index] = Some(formula(&format!("x_{{{index}}}")));
+    for (index, slot) in app.pins.store.slots.iter_mut().enumerate() {
+        *slot = Some(formula(&format!("x_{{{index}}}")));
     }
     let before = app.pins.store.slots.clone();
     app.open_pins();
@@ -1561,8 +1561,8 @@ fn drag_scroll_pauses_away_from_edges_and_escape_cancels() {
 fn drag_scrolls_far_outside_list_across_window_width() {
     for (source, target, occupied) in [(8, 9, true), (8, 9, false), (9, 0, true)] {
         let mut app = app();
-        for index in 0..10 {
-            app.pins.store.slots[index] = Some(formula(&format!(
+        for (index, slot) in app.pins.store.slots.iter_mut().enumerate() {
+            *slot = Some(formula(&format!(
                 r"x_{{{index}}}+\frac{{\frac{{1}}{{2}}}}{{3}}"
             )));
         }
@@ -1950,8 +1950,8 @@ fn template_pin_restart_and_insertion_keep_empty_slots_and_single_step_undo() {
 
 fn replacement_app() -> App {
     let mut app = app();
-    for index in 0..10 {
-        app.pins.store.slots[index] = Some(formula(&format!("x_{{{index}}}")));
+    for (index, slot) in app.pins.store.slots.iter_mut().enumerate() {
+        *slot = Some(formula(&format!("x_{{{index}}}")));
     }
     app.editor.replace(&formula("z"));
     app.mark_canvas_changed();
@@ -2106,8 +2106,8 @@ fn canvas_context_pin_uses_canvas_selection_after_source_focus_even_when_full() 
         app.editor.select_all();
         let selected = normalize(app.editor.selected_math().unwrap());
         if full {
-            for index in 0..10 {
-                app.pins.store.slots[index] = Some(formula(&format!("a_{{{index}}}")));
+            for (index, slot) in app.pins.store.slots.iter_mut().enumerate() {
+                *slot = Some(formula(&format!("a_{{{index}}}")));
             }
         }
         prepare_source(&mut app, &context, "y", 0, 1);
