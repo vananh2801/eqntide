@@ -61,7 +61,7 @@ impl App {
                 crate::shortcuts::PIN_SELECTION_SHORTCUT
             )
         } else {
-            "Pinned formulas".into()
+            "Pinned formulas (Ctrl+D)".into()
         };
         let response = ui
             .add_enabled_ui(enabled, |ui| {
