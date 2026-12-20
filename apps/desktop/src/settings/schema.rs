@@ -13,6 +13,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const SETTINGS_SCHEMA: &[SettingSpec] = &[
+    SettingSpec::boolean("include_prerelease_updates", false, |settings, value| {
+        settings.include_prerelease_updates = value;
+    }),
     SettingSpec::float_range(
         "zoom",
         ZOOM_RANGE,

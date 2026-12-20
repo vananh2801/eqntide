@@ -62,6 +62,7 @@ fn sanitize_clamps_values_and_falls_back_safely() {
         palette_shortcuts,
         batch_target: 99,
         batch_overwrite: true,
+        include_prerelease_updates: true,
         error_report_dir: Some("  relative/error-reports  ".into()),
     }
     .sanitized();
@@ -255,6 +256,7 @@ fn atomic_round_trip_saves_and_reloads_all_fields() {
         ]),
         batch_target: 1,
         batch_overwrite: true,
+        include_prerelease_updates: true,
         error_report_dir: Some(
             dir.path()
                 .join("custom-reports")
@@ -1000,5 +1002,69 @@ fn icon_style_defaults_round_trips_and_falls_back_safely() {
         assert_eq!(loaded.icon_style, IconStyle::Math);
         assert_eq!(loaded.zoom, 3.25);
         assert_eq!(loaded.theme, ThemeMode::Light);
+    }
+}
+
+#[test]
+fn prerelease_update_preference_round_trips_and_defaults_independently() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("settings.json");
+    for enabled in [true, false] {
+        let settings = Settings {
+            include_prerelease_updates: enabled,
+            ..Settings::default()
+        };
+        settings.save_to_path(&path).unwrap();
+        assert_eq!(Settings::load_from_path(&path), settings);
+    }
+    for invalid in ["null", "1", "\"true\"", "[]", "{}"] {
+        let raw = format!(r#"{{"include_prerelease_updates":{invalid},"zoom":2.75}}"#);
+        let settings: Settings = serde_json::from_str(&raw).unwrap();
+        assert!(!settings.include_prerelease_updates);
+        assert_eq!(settings.zoom, 2.75);
+    }
+    let settings: Settings = serde_json::from_str(r#"{"zoom":2.75}"#).unwrap();
+    assert!(!settings.include_prerelease_updates);
+    assert_eq!(settings.zoom, 2.75);
+}
+
+#[test]
+fn prerelease_update_preference_migrates_and_reconciles_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let old_path = directory.path().join("settings.1.13.2.json");
+    let settings = Settings {
+        include_prerelease_updates: true,
+        ..Settings::default()
+    };
+    settings.save_to_path(&old_path).unwrap();
+    let old_bytes = std::fs::read(&old_path).unwrap();
+    let (migrated, path) = Settings::load_or_migrate_in_dir(directory.path(), "1.14.0-beta.1");
+    assert!(migrated.include_prerelease_updates);
+    assert_eq!(Settings::load_from_path(&path), settings);
+    assert_eq!(std::fs::read(&old_path).unwrap(), old_bytes);
+
+    let mut raw = serde_json::to_value(&migrated).unwrap();
+    raw.as_object_mut()
+        .unwrap()
+        .remove("include_prerelease_updates");
+    std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+    let (reconciled, _) = Settings::load_or_migrate_in_dir(directory.path(), "1.14.0-beta.1");
+    assert!(!reconciled.include_prerelease_updates);
+    let before = std::fs::File::open(&path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let (reloaded, _) = Settings::load_or_migrate_in_dir(directory.path(), "1.14.0-beta.1");
+    assert_eq!(reconciled, reloaded);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        before.metadata().unwrap().modified().unwrap()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().ino(),
+            before.metadata().unwrap().ino()
+        );
     }
 }

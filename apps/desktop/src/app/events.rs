@@ -420,7 +420,11 @@ impl App {
         self.update_check_seq = self.update_check_seq.wrapping_add(1);
         self.update_notice = None;
         self.update_state = UpdateState::Checking;
-        update::spawn_update_check(self.tx.clone(), self.update_check_seq);
+        update::spawn_update_check(
+            self.tx.clone(),
+            self.update_check_seq,
+            self.persisted.include_prerelease_updates,
+        );
     }
 
     /// Starts downloading, verifying, and installing `release` on a background thread.

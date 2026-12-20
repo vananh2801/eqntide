@@ -71,10 +71,10 @@ pub struct UpdateAsset {
     pub url: String,
 }
 
-/// Metadata for a newer stable GitHub Release validated for in-app update or browser handoff.
+/// Metadata for a newer eligible GitHub Release validated for in-app update or browser handoff.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateRelease {
-    /// Normalized `major.minor.patch` version string without a leading `v`.
+    /// Normalized `major.minor.patch[-prerelease]` version string without a leading `v`.
     pub version: String,
     /// Validated HTTPS URL to the GitHub Release page.
     pub release_url: String,
@@ -126,9 +126,9 @@ pub(crate) enum UpdateState {
     Idle,
     /// An on-demand GitHub check is currently running in the background.
     Checking,
-    /// Installed build is up to date with the latest stable GitHub Release.
+    /// Installed build is up to date with the selected eligible GitHub releases.
     UpToDate,
-    /// A newer stable release was found and is ready for in-app update or browser handoff.
+    /// A newer eligible release was found and is ready for in-app update or browser handoff.
     Available(UpdateRelease),
     /// Awaiting explicit user confirmation because an Office session or equation draft is active.
     ConfirmRestart(UpdateRelease),
@@ -147,15 +147,20 @@ pub(crate) enum UpdateState {
     Error(String),
 }
 
-/// Spawns a background thread that checks GitHub for a newer stable release.
-pub(crate) fn spawn_update_check(tx: Sender<Event>, seq: u64) {
+/// Spawns a background thread that checks GitHub for a newer eligible release.
+pub(crate) fn spawn_update_check(tx: Sender<Event>, seq: u64, include_prerelease: bool) {
     std::thread::spawn(move || {
         let mode = install::detect_install_mode();
         let result = check::check_latest_release(
-            check::GITHUB_LATEST_RELEASE_URL,
+            if include_prerelease {
+                check::GITHUB_RELEASES_URL
+            } else {
+                check::GITHUB_LATEST_RELEASE_URL
+            },
             crate::version::app_version(),
             mode,
             cfg!(target_os = "windows"),
+            include_prerelease,
         );
         let _ = tx.send(Event::UpdateCheck(seq, result));
     });

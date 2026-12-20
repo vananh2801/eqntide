@@ -191,6 +191,8 @@ pub(crate) struct Settings {
     /// Optional custom directory where exported error report bundles are saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) error_report_dir: Option<String>,
+    /// Whether manual update checks also consider published prereleases.
+    pub(crate) include_prerelease_updates: bool,
 }
 
 impl Default for Settings {
@@ -217,6 +219,7 @@ impl Default for Settings {
             batch_target: 0,
             batch_overwrite: false,
             error_report_dir: None,
+            include_prerelease_updates: false,
         }
     }
 }

@@ -1,12 +1,11 @@
 //! Desktop release version helpers delegating to `eqntide::version`.
 
-pub(crate) use eqntide::version::{
-    parse_running_version, parse_stable_semver, release_version as app_version,
-};
+pub(crate) use eqntide::version::release_version as app_version;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eqntide::version::{parse_running_version, parse_stable_semver};
 
     #[test]
     fn compiled_app_version_delegates_to_eqntide_release_version() {
