@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn completion_keeps_all_prefix_matches_and_supported_control_symbols() {
+    let shorter = suggestions("lef");
+    assert!(shorter.len() > 8);
+    for command in suggestions("left") {
+        assert!(shorter
+            .iter()
+            .any(|candidate| candidate.name == command.name));
+    }
+    assert_eq!(suggestions("").len(), {
+        let names: std::collections::HashSet<_> =
+            COMMANDS.iter().map(|(name, _, _)| name).collect();
+        names.len()
+    });
+    for name in [
+        ",",
+        ":",
+        ";",
+        "!",
+        "thinspace",
+        "medspace",
+        "thickspace",
+        "negthinspace",
+        "digamma",
+        "clubsuit",
+        "Vert",
+        "underhat",
+        "bigsqcup",
+    ] {
+        let mut input = Input::opened();
+        input.set_name_end(name);
+        assert!(input.is_command_prefix(), "{name}");
+        assert_eq!(suggestions(name)[0].name, name);
+        assert!(palette::template(exact(name).unwrap().source).is_ok());
+    }
+    for expression in ["frac{1}{2}", r"left(x+1\right)"] {
+        let mut input = Input::opened();
+        input.set_name_end(expression);
+        assert!(!input.is_command_prefix());
+    }
+    assert_eq!(suggestions("Alpha")[0].name, "Alpha");
+    assert_eq!(suggestions("alpha")[0].name, "alpha");
+}
+
+#[test]
 fn every_completion_is_an_insertable_template() {
     for &(name, _, source) in COMMANDS {
         assert!(palette::template(source).is_ok(), "{name}");

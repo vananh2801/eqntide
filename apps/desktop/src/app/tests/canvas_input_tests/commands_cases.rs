@@ -1539,3 +1539,46 @@ fn command_popup_preserves_manual_wheel_scroll_and_auto_scrolls_only_on_open_edi
         "reopening the command popup should reset scroll to the initial selection"
     );
 }
+
+#[test]
+fn broad_command_prefixes_reach_the_last_match_without_growing_the_popup() {
+    for prefix in ["lef", "l"] {
+        let context = egui::Context::default();
+        ThemeTokens::apply_style(&context);
+        let mut app = crate::app::tests::helpers::app();
+        let mut time = 0.0;
+        let _ = step_popup_frame(&context, &mut app, &mut time, vec![]);
+        let _ = step_popup_frame(
+            &context,
+            &mut app,
+            &mut time,
+            vec![egui::Event::Text(format!("\\{prefix}"))],
+        );
+        let output = settle_popup_frames(&context, &mut app, &mut time, 3);
+        let candidates = commands::suggestions(prefix);
+        assert!(candidates.len() > 8);
+        let position = find_text_center(&output, |text| text.contains(candidates[1].label));
+        let scrolled = wheel_suggestion_list(&context, &mut app, &mut time, position, -10000.0);
+        assert!(suggestion_visible_y(&scrolled, candidates.last().unwrap().label).is_some());
+        assert_eq!(app.command_input.as_ref().unwrap().selected, 0);
+        assert!(app.editor.math().children.is_empty());
+    }
+}
+
+#[test]
+fn control_symbol_completion_tabs_then_commits_the_existing_spacing_meaning() {
+    for name in [",", ":", ";", "!", "thinspace", "negthinspace"] {
+        let mut app = crate::app::tests::helpers::app();
+        type_canvas(&mut app, &format!("\\{name}"));
+        assert!(app.handle_command_key(egui::Key::Tab, egui::Modifiers::NONE));
+        assert_eq!(app.command_input.as_ref().unwrap().name, name);
+        assert!(app.editor.math().children.is_empty());
+        assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
+        assert_eq!(
+            app.editor.math().children,
+            eqntide::latex::parse_latex_to_mathml(&format!("\\{name}"))
+                .unwrap()
+                .children
+        );
+    }
+}

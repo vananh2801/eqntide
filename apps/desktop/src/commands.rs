@@ -139,10 +139,13 @@ impl Input {
         self.name.bytes().all(|byte| byte.is_ascii_alphabetic())
     }
 
-    /// Returns `true` when the buffer is a pure command prefix or a `\left` fence prefix with suggestions.
+    /// Reports whether the buffer is a command name, control symbol, or partial fence recipe.
     pub fn is_command_prefix(&self) -> bool {
         self.is_alphabetic_prefix()
-            || (self.name.starts_with("left") && !suggestions(&self.name).is_empty())
+            || (!self.name.is_empty()
+                && COMMANDS
+                    .iter()
+                    .any(|(name, _, _)| name.starts_with(&self.name)))
     }
 
     fn byte_index(&self, char_idx: usize) -> usize {
@@ -219,7 +222,6 @@ pub fn suggestions(prefix: &str) -> Vec<Command> {
     }
     commands.sort_by_key(|cmd| (cmd.name != prefix, cmd.name));
     commands.dedup_by_key(|cmd| cmd.name);
-    commands.truncate(8);
     commands
 }
 

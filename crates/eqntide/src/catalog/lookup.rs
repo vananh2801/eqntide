@@ -26,6 +26,7 @@ macro_rules! catalog {
         /// Command-completion entries mapping control-word prefixes to template recipes.
         pub const COMMANDS: &[(&str, &str, &str)] = &[
             $(($name, $label, concat!("\\", $name))),*,
+            $(($pname, $plabel, concat!("\\", $pname))),*,
             $(($cn, $cl, $cs)),*
         ];
     };
@@ -577,6 +578,32 @@ catalog! {
         ("space-2", "Spaces", "2-em space", "\\qquad"),
     ],
     commands: [
+        ("thinspace", "Thin space", "\\thinspace"),
+        ("medspace", "Medium space", "\\medspace"),
+        ("thickspace", "Thick space", "\\thickspace"),
+        ("negthinspace", "Negative thin space", "\\negthinspace"),
+        ("backslash", "Set minus", "\\backslash"),
+        ("vert", "Vertical bar", "\\vert"),
+        ("lvert", "Left vertical bar", "\\lvert"),
+        ("rvert", "Right vertical bar", "\\rvert"),
+        ("lVert", "Left double vertical bar", "\\lVert"),
+        ("rVert", "Right double vertical bar", "\\rVert"),
+        ("bigsqcup", "Large square union", "\\bigsqcup"),
+        ("biguplus", "Large multiset union", "\\biguplus"),
+        ("ointclockwise", "Clockwise contour integral", "\\ointclockwise"),
+        ("acute", "Acute accent", "\\acute{#?}"),
+        ("grave", "Grave accent", "\\grave{#?}"),
+        ("overgroup", "Overgroup", "\\overgroup{#?}"),
+        ("overparen", "Overarc", "\\overparen{#?}"),
+        ("underbreve", "Underbreve", "\\underbreve{#?}"),
+        ("undercheck", "Undercaron", "\\undercheck{#?}"),
+        ("underddddot", "Quadruple underdot", "\\underddddot{#?}"),
+        ("underdddot", "Triple underdot", "\\underdddot{#?}"),
+        ("undergroup", "Undergroup", "\\undergroup{#?}"),
+        ("underhat", "Underhat", "\\underhat{#?}"),
+        ("underring", "Ring below", "\\underring{#?}"),
+        ("overaccent", "Custom over-accent", "\\overaccent{#?}{#?}"),
+        ("underaccent", "Custom under-accent", "\\underaccent{#?}{#?}"),
         ("text", "Text", "\\text{#?}"),
         ("frac", "Fraction", "\\frac{#?}{#?}"),
         ("dfrac", "Display fraction", "\\dfrac{#?}{#?}"),
