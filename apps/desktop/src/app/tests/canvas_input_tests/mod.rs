@@ -34,8 +34,26 @@ fn step_popup_frame(
     ctx: &egui::Context,
     app: &mut App,
     time: &mut f64,
-    events: Vec<egui::Event>,
+    mut events: Vec<egui::Event>,
 ) -> egui::FullOutput {
+    let releases: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            egui::Event::Key {
+                key: key @ (egui::Key::ArrowUp | egui::Key::ArrowDown),
+                pressed: true,
+                ..
+            } => Some(egui::Event::Key {
+                key: *key,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }),
+            _ => None,
+        })
+        .collect();
+    events.extend(releases);
     *time += 1.0 / 60.0;
     let mut output = ctx.run_ui(
         egui::RawInput {

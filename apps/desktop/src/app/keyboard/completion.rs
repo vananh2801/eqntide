@@ -106,6 +106,7 @@ impl App {
 
     /// Renders the floating inline `\command` entry and autocomplete list near the caret.
     pub(in crate::app) fn draw_command_popup(&mut self, ui: &mut egui::Ui, anchor: Pos2) {
+        self.route_menu_navigation(ui);
         self.resolve_pin_command();
         if self.is_pin_picker_open() {
             return;
@@ -445,6 +446,7 @@ impl App {
 
     /// Closes the inline `\command` popup and clears any associated command error.
     pub(in crate::app) fn dismiss_command_input(&mut self) {
+        self.menu_navigation.reset();
         self.command_input = None;
         self.clear_command_error();
     }

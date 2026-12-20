@@ -263,6 +263,8 @@ pub struct App {
     pub(super) expects_latex_group: bool,
     /// Prevents running `handle_canvas_keyboard()` twice between `draw_shell()` and `draw_canvas()`.
     pub(super) keyboard_handled: bool,
+    /// Shared held-arrow timing and menu input ownership.
+    menu_navigation: keyboard::MenuNavigation,
     /// Blink timer state `(caret, revision, cmd_len, phase_start)`.
     pub(super) caret_blink: Option<(Caret, u64, usize, f64)>,
     /// Last IME output consumed by the eframe integration.
@@ -586,6 +588,7 @@ impl App {
             error_recorder,
             warning_cache: None,
             keyboard_handled: false,
+            menu_navigation: Default::default(),
             settings_path: None,
             persisted: Settings::default(),
             settings_dirty: false,

@@ -6,6 +6,9 @@ use eframe::egui::{self, Color32, Pos2};
 use eqntide_editor::{Caret, Move};
 
 mod completion;
+mod menu_navigation;
+
+pub(in crate::app) use menu_navigation::MenuNavigation;
 
 impl App {
     /// Strips `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` key presses before `egui::TextEdit`

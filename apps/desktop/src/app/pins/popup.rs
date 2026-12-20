@@ -239,7 +239,14 @@ impl App {
         let selected = self.pins.selected == index;
         let preview = Rect::from_min_max(
             egui::pos2(rect.left() + NUMBER_WIDTH, rect.top()),
-            egui::pos2(rect.right() - ACTIONS_WIDTH - ACTION_GAP, rect.bottom()),
+            egui::pos2(
+                if math.is_some() {
+                    rect.right() - ACTIONS_WIDTH - ACTION_GAP
+                } else {
+                    rect.right()
+                },
+                rect.bottom(),
+            ),
         );
         let response = chrome::widgets::with_selectable_style(ui, tokens, selected, |ui| {
             ui.put(

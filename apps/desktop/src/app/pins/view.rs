@@ -23,6 +23,7 @@ impl App {
 
     /// Draws the wide, centered pin action and its formula picker.
     pub(in crate::app) fn draw_pin_toolbar(&mut self, ui: &mut egui::Ui) {
+        self.route_menu_navigation(ui);
         let enabled = self.sync_pin_availability(ui);
         if !enabled && self.pins.open && !self.has_pin_removal_confirmation() {
             self.dismiss_pin_navigation();

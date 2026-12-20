@@ -1103,7 +1103,25 @@ fn command_popup_backslash_prefix_aligns_with_input_and_uses_active_accent() {
     let canvas_id = egui::Id::unique("equation-canvas");
 
     let mut frame_time = 0.0_f64;
-    let mut send = |app: &mut App, events: Vec<egui::Event>| {
+    let mut send = |app: &mut App, mut events: Vec<egui::Event>| {
+        if events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::ArrowDown,
+                    pressed: true,
+                    ..
+                }
+            )
+        }) {
+            events.push(egui::Event::Key {
+                key: egui::Key::ArrowDown,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
         frame_time += 1.0;
         let mut out = ctx.run_ui(
             egui::RawInput {
@@ -1244,7 +1262,25 @@ fn command_popup_selected_suggestion_uses_active_selection_tokens() {
     let canvas_id = egui::Id::unique("equation-canvas");
 
     let mut frame_time = 0.0_f64;
-    let mut send = |app: &mut App, events: Vec<egui::Event>| {
+    let mut send = |app: &mut App, mut events: Vec<egui::Event>| {
+        if events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::ArrowDown,
+                    pressed: true,
+                    ..
+                }
+            )
+        }) {
+            events.push(egui::Event::Key {
+                key: egui::Key::ArrowDown,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
         frame_time += 1.0;
         let mut out = ctx.run_ui(
             egui::RawInput {

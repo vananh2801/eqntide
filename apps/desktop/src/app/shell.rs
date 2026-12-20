@@ -41,6 +41,7 @@ const STATUS_SEPARATOR_HEIGHT: f32 = 20.0;
 impl App {
     /// Renders the window chrome (status bar, sidebar, palette ribbon, footer) and active tab content.
     pub(super) fn draw_shell(&mut self, ui: &mut egui::Ui) {
+        self.route_menu_navigation(ui);
         self.sync_icon_scale(ui.ctx());
         self.save_clicked = false;
         self.keyboard_handled = false;

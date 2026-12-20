@@ -84,6 +84,7 @@ impl App {
 
     /// Dismisses pin navigation without changing the canvas or saved formulas.
     pub(super) fn dismiss_pin_navigation(&mut self) {
+        self.menu_navigation.reset();
         self.finish_source_pin(None);
         self.pins.open = false;
         self.pins.pending = None;
@@ -129,6 +130,17 @@ impl App {
             return;
         };
         self.save_pin_snapshot(math);
+    }
+
+    /// Identifies navigation modes that must not share a held arrow.
+    pub(in crate::app) fn pin_navigation_mode(&self) -> u8 {
+        if self.pins.pending.is_some() {
+            1
+        } else if self.pins.moving.is_some() {
+            2
+        } else {
+            0
+        }
     }
 
     /// Routes picker commands before ordinary canvas key handling.
