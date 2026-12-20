@@ -966,6 +966,42 @@ class LinuxPortableBuildAndAbiGateTests(unittest.TestCase):
         self.assertIn(f'{cache}:/cargo-cache', docker_cmd)
         self.assertNotIn('--userns=keep-id', docker_cmd)
 
+    def test_portable_builder_preserves_host_release_identity_without_container_git(self):
+        from unittest.mock import patch
+
+        portable = self._load_portable_module()
+        with patch.object(portable.subprocess, 'run') as run:
+            self.assertEqual(portable.resolve_build_tag({
+                'EQNTIDE_BUILD_TAG': ' v1.13.2-beta.1 ', 'GITHUB_REF_NAME': 'v1.13.1',
+            }), 'v1.13.2-beta.1')
+            self.assertEqual(portable.resolve_build_tag({'GITHUB_REF_NAME': 'v1.13.2-beta.1'}), 'v1.13.2-beta.1')
+            run.assert_not_called()
+            run.return_value = subprocess.CompletedProcess([], 0, stdout='v1.13.2-beta.1\n')
+            self.assertEqual(portable.resolve_build_tag({}), 'v1.13.2-beta.1')
+            run.return_value = subprocess.CompletedProcess([], 1, stdout='')
+            self.assertEqual(portable.resolve_build_tag({}), '')
+            run.side_effect = FileNotFoundError('git')
+            self.assertEqual(portable.resolve_build_tag({}), '')
+        for engine in ('docker', 'podman'):
+            command = portable.build_container_run_command(
+                engine, 'builder:test', Path('/source'), Path('/cache'),
+                build_tag='v1.13.2-beta.1',
+            )
+            forwarded = command.index('EQNTIDE_BUILD_TAG=v1.13.2-beta.1')
+            self.assertEqual(command[forwarded - 1], '-e')
+            self.assertLess(forwarded, command.index('builder:test'))
+
+    def test_linux_ci_checks_full_desktop_release_identity(self):
+        import yaml
+        workflow = yaml.safe_load((ROOT / '.github/workflows/build-native.yml').read_text())
+        steps = {step.get('name'): step for step in workflow['jobs']['build']['steps']}
+        smoke = steps['Linux executable smoke']['run']
+        self.assertIn('package_native.py --print-version', smoke)
+        self.assertIn('test "$desktop_out" = "eqntide-desktop $expected_version"', smoke)
+        deb = steps['Cross-distro Linux DEB smoke test']['run']
+        self.assertIn('EXPECTED_RELEASE_VERSION="${release_version}"', deb)
+        self.assertIn('test "$desktop_out" = "eqntide-desktop ${EXPECTED_RELEASE_VERSION}"', deb)
+
     def test_linux_elf_abi_gate_accepts_glibc_2_34_and_rejects_newer_or_unexpected_libs(self):
         import contextlib
         import io

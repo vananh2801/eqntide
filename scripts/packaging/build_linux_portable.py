@@ -74,6 +74,23 @@ def default_cargo_cache_dir(
     return base_home / ".cache" / "eqntide-portable-cargo"
 
 
+def resolve_build_tag(env: dict[str, str] | None = None) -> str:
+    """Resolve the host build identity before entering the Git-free builder image."""
+    environment = os.environ if env is None else env
+    for key in ("EQNTIDE_BUILD_TAG", "GITHUB_REF_NAME"):
+        value = environment.get(key, "").strip()
+        if value:
+            return value
+    try:
+        result = subprocess.run(
+            ["git", "describe", "--tags", "--exact-match", "HEAD"],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        )
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
 def build_image_command(
     engine: str,
     image: str,
@@ -101,6 +118,7 @@ def build_container_run_command(
     selinux_enforcing: bool = False,
     uid: int | None = None,
     gid: int | None = None,
+    build_tag: str = "",
 ) -> list[str]:
     """Construct the container run command that compiles the Linux workspace binaries."""
     mount_suffix = ":Z" if (engine == "podman" and selinux_enforcing) else ""
@@ -120,6 +138,8 @@ def build_container_run_command(
             "/workspace",
             "-e",
             "CARGO_HOME=/cargo-cache",
+            "-e",
+            f"EQNTIDE_BUILD_TAG={build_tag}",
             image,
             "cargo",
             "build",
@@ -236,6 +256,7 @@ def main(argv: list[str] | None = None) -> int:
         selinux_enforcing=is_selinux_enforcing(),
         uid=uid,
         gid=gid,
+        build_tag=resolve_build_tag(),
     )
     subprocess.run(command, check=True)
     return 0

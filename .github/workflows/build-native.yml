@@ -100,7 +100,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           ./target/${{ matrix.target }}/release/eqntide-cli --version
-          ./target/${{ matrix.target }}/release/eqntide-desktop --version
+          expected_version="$(python scripts/packaging/package_native.py --print-version)"
+          desktop_out="$(./target/${{ matrix.target }}/release/eqntide-desktop --version)"
+          echo "$desktop_out"
+          test "$desktop_out" = "eqntide-desktop $expected_version"
       - name: Windows executable smoke
         if: runner.os == 'Windows'
         shell: pwsh
@@ -128,6 +131,7 @@ jobs:
               -v "${deb_dir}:/pkg:ro" \
               -e DEBIAN_FRONTEND=noninteractive \
               -e EXPECTED_VERSION="${expected_version}" \
+              -e EXPECTED_RELEASE_VERSION="${release_version}" \
               -e DEB_NAME="${deb_name}" \
               "${image}" \
               bash -ceu '
@@ -138,7 +142,7 @@ jobs:
                 echo "cli: ${cli_out}"
                 echo "desktop: ${desktop_out}"
                 grep -Fq "${EXPECTED_VERSION}" <<<"${cli_out}"
-                grep -Fq "${EXPECTED_VERSION}" <<<"${desktop_out}"
+                test "$desktop_out" = "eqntide-desktop ${EXPECTED_RELEASE_VERSION}"
               '
           done
       - name: Package Windows
