@@ -27,7 +27,7 @@ The **About** tab SHALL show update status inline (`Checking`, `Up to date`, `Up
 - **AND** a development build or release missing the matching package or manifest offers **Open release** instead
 
 ### Requirement: In-app update download with progress, cancellation, and SHA-256 verification
-When a newer stable release includes a matching platform installer/archive and a trusted `SHA256SUMS.txt` manifest, the desktop application SHALL allow the user to trigger an in-app download on a background thread showing inline progress and a **Cancel** control, enforcing HTTPS and a strict GitHub asset redirect host allowlist, writing atomically under `<data_local_dir>/updates/`, and verifying the SHA-256 digest before executing any installer.
+When a newer release eligible under the selected prerelease preference includes a matching platform installer/archive and a trusted `SHA256SUMS.txt` manifest, the desktop application SHALL allow the user to trigger an in-app download on a background thread showing inline progress and a **Cancel** control, enforcing HTTPS and a strict GitHub asset redirect host allowlist, writing atomically under `<data_local_dir>/updates/`, and verifying the SHA-256 digest before executing any installer.
 
 #### Scenario: Downloading update streams progress and verifies SHA-256 before install
 - **WHEN** the user clicks **Update & Restart** or **Download & Open Installer** for an eligible release
