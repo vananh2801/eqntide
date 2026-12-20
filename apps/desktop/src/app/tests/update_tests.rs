@@ -2,6 +2,8 @@ use super::super::*;
 use super::helpers::*;
 use crate::update::{UpdateCheckOutcome, UpdateRelease, UpdateState};
 
+mod controls;
+
 fn all_texts(output: &egui::FullOutput) -> Vec<String> {
     output
         .shapes
@@ -412,7 +414,7 @@ fn update_progress_cancel_verifying_installing_and_error_events_transition_clean
         }
     ));
 
-    // Current-sequence download progress renders inline progress bar + Cancel button.
+    // Current-sequence download progress renders inline counts and the Cancel button.
     app.tx
         .send(Event::UpdateDownloadProgress(
             5,
@@ -426,7 +428,9 @@ fn update_progress_cancel_verifying_installing_and_error_events_transition_clean
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let dl_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let dl_texts = all_texts(&dl_out);
-    assert!(dl_texts.iter().any(|text| text.contains("50%")));
+    assert!(dl_texts
+        .iter()
+        .any(|text| text.contains("50% (0.5 MB / 1.0 MB)")));
     assert!(dl_texts.iter().any(|text| text == "Cancel"));
 
     // Clicking Cancel sets the shared cancellation flag.

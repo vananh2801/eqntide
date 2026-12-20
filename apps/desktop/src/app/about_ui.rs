@@ -320,24 +320,16 @@ impl App {
                         format_byte_size(progress.downloaded)
                     ),
                 };
-                ui.label(egui::RichText::new(status_label).color(tokens.text_primary));
-                ui.add_space(theme::SPACE_XS);
-                let fraction = match progress.total {
-                    Some(total) if total > 0 => {
-                        (progress.downloaded as f32 / total as f32).clamp(0.0, 1.0)
-                    }
-                    _ => 0.0,
-                };
-                let mut bar = egui::ProgressBar::new(fraction).desired_width(280.0);
-                if progress.total.is_none_or(|total| total == 0) {
-                    bar = bar.animate(true);
-                }
-                ui.horizontal_wrapped(|ui| {
-                    ui.add(bar);
-                    if ui::widgets::standard_button(ui, "Cancel").clicked() {
-                        self.update_cancel.store(true, Ordering::Release);
-                    }
-                });
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), theme::BUTTON_HEIGHT),
+                    egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+                    |ui| {
+                        ui.label(egui::RichText::new(status_label).color(tokens.text_primary));
+                        if ui::widgets::standard_button(ui, "Cancel").clicked() {
+                            self.update_cancel.store(true, Ordering::Release);
+                        }
+                    },
+                );
             }
             UpdateState::Verifying(release) => {
                 ui.horizontal_wrapped(|ui| {
@@ -382,6 +374,33 @@ impl App {
                     }
                 });
             }
+        }
+        ui.add_space(theme::SPACE_XS);
+        let is_busy = matches!(
+            self.update_state,
+            UpdateState::Checking
+                | UpdateState::Downloading { .. }
+                | UpdateState::Verifying(_)
+                | UpdateState::Installing(_)
+        );
+        if ui
+            .add_enabled_ui(!is_busy, |ui| {
+                ui::widgets::accent_checkbox(
+                    ui,
+                    tokens,
+                    &mut self.persisted.include_prerelease_updates,
+                    false,
+                    "Include prerelease updates",
+                )
+            })
+            .inner
+            .changed()
+        {
+            self.update_check_seq = self.update_check_seq.wrapping_add(1);
+            self.update_state = UpdateState::Idle;
+            self.update_notice = None;
+            self.settings_dirty = true;
+            self.flush_settings();
         }
     }
 
@@ -468,12 +487,5 @@ impl App {
 
 fn format_byte_size(bytes: u64) -> String {
     const MIB: f64 = 1024.0 * 1024.0;
-    const KIB: f64 = 1024.0;
-    if bytes >= 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / MIB)
-    } else if bytes >= 1024 {
-        format!("{:.0} KB", bytes as f64 / KIB)
-    } else {
-        format!("{bytes} B")
-    }
+    format!("{:.1} MB", bytes as f64 / MIB)
 }

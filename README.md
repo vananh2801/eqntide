@@ -19,6 +19,8 @@ A standalone, high-performance **bidirectional math equation converter and edito
 
 > **Platform scope:** Official releases target **Windows (x64)** and **Linux (x64)** with an [experimental Apple Silicon candidate](docs/MACOS.md). Word and PowerPoint use VBA global add-ins (`.dotm` / `.ppam`); WPS Office uses JS add-ins for Writer (`wps`) and Presentation (`wpp`). All add-ins talk to the local bridge on `http://127.0.0.1:17890` — everything stays offline with no telemetry (only **About → Check for updates** queries GitHub Releases on demand).
 
+Update checks use stable releases by default. In **About**, enable **Include prerelease updates** to also receive newer prereleases; this choice is saved across restarts. Updates always require a strictly newer SemVer version. Changing the checkbox does not contact GitHub: click **Check for updates** or **Check again** to check. Downloads show MB counts and **Cancel** on the same row when space permits. Windows and Linux retain **Update & Restart** for eligible installations; macOS uses **Download & Open Installer** with manual approval.
+
 ### Windows
 
 Download and run **`eqntide-<version>-windows-x64-setup.exe`** from [GitHub Releases](https://github.com/vananh2801/eqntide/releases/latest) (prompts for Administrator UAC). It installs EqnTide under `C:\Program Files\EqnTide` and automatically configures Word, PowerPoint, and WPS add-ins plus the per-user local bridge for every Windows account. Close Word, PowerPoint, and WPS before upgrading.

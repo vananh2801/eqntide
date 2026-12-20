@@ -33,7 +33,7 @@ If installation was blocked, quit WPS and retry as the logged-in user. An explic
 
 ## Updates and recovery
 
-Use **About → Check for updates**. Only newer stable releases qualify. Save work and close WPS before choosing **Download & Open Installer**. The app checks the package against SHA256SUMS.txt and quits after handing it to Installer. Complete the prompts yourself, reopen EqnTide and check About. Cancelling before installation leaves the old version available. Use **Open release** if the installed path, package or manifest is unavailable.
+Use **About → Check for updates**. Stable releases are checked by default. Enable **Include prerelease updates** below the check controls to also receive newer prereleases; this choice is saved across restarts. Only versions strictly newer by SemVer qualify, including prerelease-to-stable updates of the same core version. Changing the checkbox does not check automatically. Save work and close WPS before choosing **Download & Open Installer**. The app checks the package against SHA256SUMS.txt and quits after handing it to Installer. Complete the prompts yourself, reopen EqnTide and check About. Cancelling before installation leaves the old version available. Use **Open release** if the installed path, package or manifest is unavailable.
 
 For removal, close the editor and WPS and sign out other sessions. Run the following as the logged-in user. The script verifies the package receipt, bundle, login agent and CLI link, then requests administrator approval for machine-wide removal. It preserves user settings and documents.
 
