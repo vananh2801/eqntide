@@ -41,6 +41,7 @@ const STATUS_SEPARATOR_HEIGHT: f32 = 20.0;
 impl App {
     /// Renders the window chrome (status bar, sidebar, palette ribbon, footer) and active tab content.
     pub(super) fn draw_shell(&mut self, ui: &mut egui::Ui) {
+        self.sync_selection_pin_drag(ui);
         self.route_menu_navigation(ui);
         self.sync_icon_scale(ui.ctx());
         self.save_clicked = false;
@@ -183,6 +184,7 @@ impl App {
                     },
                 );
             });
+        self.finish_selection_pin_drag(ui);
         self.reset_mode_popup_if_inactive(ui);
         let divider_stroke = Stroke::new(1.0, tokens.border);
         ui.painter().hline(

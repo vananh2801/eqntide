@@ -73,7 +73,7 @@ impl App {
             })
             .inner
             .on_hover_text(hint);
-        if response.clicked() {
+        if response.clicked() && self.pins.selection_drag.is_none() {
             self.pins.placement = Placement::Footer;
             self.pin_selection();
         }
@@ -92,6 +92,7 @@ impl App {
 
         self.pins.anchor = Some(response.rect.right_top() - Vec2::new(0.0, 6.0));
         self.pins.toolbar = Some(response.rect);
+        self.pins.drop_target = enabled.then_some((response.rect, ui.ctx().cumulative_frame_nr()));
         #[cfg(test)]
         {
             self.pins.toolbar_enabled = response.enabled();

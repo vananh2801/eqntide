@@ -2196,4 +2196,6 @@ fn packed_digit_input_performs_only_one_picker_action() {
     }
 }
 
+mod drag_capture_tests;
 mod interaction_tests;
+mod selection_drag_tests;

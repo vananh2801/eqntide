@@ -6,6 +6,7 @@ mod confirmation;
 mod placement;
 mod popup;
 mod previews;
+mod selection_drag;
 mod source;
 mod store;
 mod view;
@@ -36,6 +37,12 @@ pub(crate) struct Pins {
     opening_frame: Option<u64>,
     moving: Option<usize>,
     dragging: Option<usize>,
+    /// Canvas-fragment gesture, separate from picker reordering.
+    selection_drag: Option<selection_drag::SelectionDrag>,
+    /// Suppresses canvas edits through the release of a cancelled gesture.
+    selection_drag_cancelled: bool,
+    /// Enabled footer drop bounds and the frame that produced them.
+    drop_target: Option<(Rect, u64)>,
     pending: Option<MathNode>,
     removal: Option<(usize, MathNode)>,
     anchor: Option<Pos2>,

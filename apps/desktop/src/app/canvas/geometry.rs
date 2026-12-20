@@ -98,6 +98,37 @@ impl App {
         ))
     }
 
+    /// Checks selected visual regions without treating gaps between them as selected ink.
+    pub(in crate::app) fn is_position_on_selection(
+        &self,
+        position: Pos2,
+        origin: Pos2,
+        scale: f32,
+    ) -> bool {
+        let Some((container, _, _)) = self.editor.selection_span() else {
+            return false;
+        };
+        if self
+            .editor
+            .node(container)
+            .is_some_and(|node| node.is_token())
+        {
+            return self
+                .selection_rect(origin, scale)
+                .is_some_and(|rect| rect.contains(position));
+        }
+        self.editor.selected_ids().into_iter().any(|node_id| {
+            self.hit_region(node_id).is_some_and(|region| {
+                let (top, bottom) = self.region_vertical_band(node_id, &region);
+                Rect::from_min_max(
+                    origin + Vec2::new(region.x, top) * scale,
+                    origin + Vec2::new(region.x + region.width.max(2.0), bottom) * scale,
+                )
+                .contains(position)
+            })
+        })
+    }
+
     /// Computes the ink-fitted vertical span `(top_pt, bottom_pt)` for `region` at `node_id`.
     pub(in crate::app) fn region_vertical_band(
         &self,

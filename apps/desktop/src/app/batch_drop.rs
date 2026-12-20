@@ -59,7 +59,10 @@ impl App {
         } else {
             painter.rect_filled(workspace, theme::SURFACE_CORNER_RADIUS, fill);
             painter.extend(egui::Shape::dashed_line(
-                &rounded_outline(workspace.round_to_pixels(ui.pixels_per_point()).shrink(0.5)),
+                &rounded_outline(
+                    workspace.round_to_pixels(ui.pixels_per_point()).shrink(0.5),
+                    f32::from(theme::RADIUS_SURFACE) - 0.5,
+                ),
                 Stroke::new(1.0, outline),
                 6.0,
                 4.0,
@@ -96,8 +99,8 @@ impl App {
     }
 }
 
-fn rounded_outline(rect: Rect) -> Vec<Pos2> {
-    let radius = f32::from(theme::RADIUS_SURFACE) - 0.5;
+/// Builds the shared rounded dashed outline for desktop drop targets.
+pub(in crate::app) fn rounded_outline(rect: Rect, radius: f32) -> Vec<Pos2> {
     let mut points = Vec::with_capacity(37);
     for (center, start) in [
         (

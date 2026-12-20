@@ -191,6 +191,9 @@ impl App {
                             Self::paint_placeholder(ui.painter(), slot_rect, pal);
                         }
                     }
+                    let selection_drag = allow_pointer
+                        && self.handle_selection_pin_drag(ui, &response, origin, scale);
+                    let allow_pointer = allow_pointer && !selection_drag;
                     if allow_pointer && (response.clicked() || response.drag_started()) {
                         response.request_focus();
                     }
