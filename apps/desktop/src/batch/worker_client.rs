@@ -9,6 +9,7 @@ pub(super) fn run_via_worker_subprocess(
     items: &[(usize, BatchItem)],
     target: &str,
     font_pt: Option<f32>,
+    symbol_notation: eqntide::SymbolNotation,
     overwrite: bool,
     timestamp: &str,
     stop: &Arc<AtomicBool>,
@@ -48,6 +49,7 @@ pub(super) fn run_via_worker_subprocess(
         items: items.to_vec(),
         target: target.to_owned(),
         font_pt,
+        symbol_notation,
         overwrite,
         timestamp: timestamp.to_owned(),
     };

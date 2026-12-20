@@ -12,6 +12,7 @@ pub(super) fn execute_worker_request<W: Write>(
         &req.items,
         &req.target,
         req.font_pt,
+        req.symbol_notation,
         req.overwrite,
         &req.timestamp,
         stop,

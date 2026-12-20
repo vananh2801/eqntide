@@ -161,6 +161,8 @@ pub(crate) struct Settings {
     pub(crate) theme: ThemeMode,
     /// Icon style (`math` or `outline`) used in the sidebar and symbol palette.
     pub(crate) icon_style: IconStyle,
+    /// Display/preview symbol notation (`international` or `vietnamese`).
+    pub(crate) symbol_notation: eqntide::SymbolNotation,
     /// Active application background display mode (`solid` or `image`).
     pub(crate) background_mode: BackgroundMode,
     pub(crate) background_image: Option<String>,
@@ -201,6 +203,7 @@ impl Default for Settings {
             zoom: DEFAULT_ZOOM,
             theme: ThemeMode::System,
             icon_style: IconStyle::Math,
+            symbol_notation: eqntide::SymbolNotation::International,
             background_mode: BackgroundMode::Solid,
             background_image: None,
             background_opacity: DEFAULT_BACKGROUND_OPACITY,

@@ -161,6 +161,8 @@ pub(super) struct PaletteAtlas {
     pub(super) max_texture_side: usize,
     /// Icon style (`Math` or `Outline`) rendered into this atlas.
     pub(super) icon_style: IconStyle,
+    /// Symbol notation rendered into this atlas.
+    pub(super) symbol_notation: eqntide::SymbolNotation,
 }
 
 impl PaletteAtlas {
@@ -289,6 +291,8 @@ pub struct App {
     pub(super) ui_icons: IconCache,
     /// Active icon style (`Math` or `Outline`) for sidebar categories and palette tiles.
     pub(super) icon_style: IconStyle,
+    /// Active display/preview symbol notation (`International` or `Vietnamese`).
+    pub(super) symbol_notation: eqntide::SymbolNotation,
     /// Cached application logo texture for the About view.
     pub(super) logo_texture: Option<egui::TextureHandle>,
     /// Current state of the manual About-tab GitHub Release update check.
@@ -554,6 +558,7 @@ impl App {
             previous_palette_atlas: None,
             ui_icons: IconCache::default(),
             icon_style: IconStyle::default(),
+            symbol_notation: eqntide::SymbolNotation::International,
             gpu_profile: GpuProfile::Native,
             last_enforced_viewport: None,
             logo_texture: None,

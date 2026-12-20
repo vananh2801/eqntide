@@ -61,7 +61,17 @@ pub(crate) fn run_items(
     stop: Arc<AtomicBool>,
     tx: Sender<Event>,
 ) {
-    run_items_with_error_report_dir(items, target, font_pt, overwrite, timestamp, stop, tx, None);
+    run_items_with_error_report_dir(
+        items,
+        target,
+        font_pt,
+        eqntide::SymbolNotation::International,
+        overwrite,
+        timestamp,
+        stop,
+        tx,
+        None,
+    );
 }
 
 /// Spawn a background worker thread (or subprocess outside tests) to convert `items`,
@@ -71,6 +81,7 @@ pub(crate) fn run_items_with_error_report_dir(
     items: Vec<(usize, BatchItem)>,
     target: String,
     font_pt: Option<f32>,
+    symbol_notation: eqntide::SymbolNotation,
     overwrite: bool,
     timestamp: String,
     stop: Arc<AtomicBool>,
@@ -85,6 +96,7 @@ pub(crate) fn run_items_with_error_report_dir(
             &items,
             &target,
             font_pt,
+            symbol_notation,
             overwrite,
             &timestamp,
             &stop,
@@ -99,6 +111,7 @@ pub(crate) fn run_items_with_error_report_dir(
                 &items,
                 &target,
                 font_pt,
+                symbol_notation,
                 overwrite,
                 &timestamp,
                 &stop,

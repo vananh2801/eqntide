@@ -46,11 +46,13 @@ impl App {
         let pixel_size = crate::ui::svg::physical_size(logical_size, ctx.pixels_per_point());
         let max_texture_side = ctx.input(|input| input.max_texture_side);
         let icon_style = self.icon_style;
+        let symbol_notation = self.symbol_notation;
         let matches = |atlas: &PaletteAtlas| {
             atlas.sources == sources
                 && atlas.pixel_size == pixel_size
                 && atlas.max_texture_side == max_texture_side
                 && atlas.icon_style == icon_style
+                && atlas.symbol_notation == symbol_notation
         };
         if self
             .palette_atlas
@@ -67,6 +69,7 @@ impl App {
                     pixel_size,
                     max_texture_side,
                     icon_style,
+                    symbol_notation,
                 );
                 self.previous_palette_atlas = self.palette_atlas.replace(atlas);
             }
@@ -109,6 +112,7 @@ fn build_palette_atlas(
     pixel_size: [usize; 2],
     max_texture_side: usize,
     icon_style: IconStyle,
+    symbol_notation: eqntide::SymbolNotation,
 ) -> PaletteAtlas {
     let padding = ctx.pixels_per_point().ceil().max(1.0) as usize;
     let cell_width = pixel_size[0] + 2 * padding;
@@ -129,8 +133,9 @@ fn build_palette_atlas(
         let height = chunk.len().div_ceil(columns) * cell_height;
         let mut image = egui::ColorImage::filled([width, height], egui::Color32::TRANSPARENT);
         for (index, source) in chunk.iter().enumerate() {
-            let bytes = palette::source_svg_for_style(source, icon_style)
-                .expect("catalog SVG source is embedded");
+            let bytes =
+                palette::source_svg_for_style_and_notation(source, icon_style, symbol_notation)
+                    .expect("catalog SVG source is embedded");
             let icon = crate::ui::svg::rasterize(bytes, pixel_size);
             let left = (index % columns) * cell_width + padding;
             let top = (index / columns) * cell_height + padding;
@@ -182,5 +187,6 @@ fn build_palette_atlas(
         pixel_size,
         max_texture_side,
         icon_style,
+        symbol_notation,
     }
 }

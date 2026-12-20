@@ -35,6 +35,13 @@ const SETTINGS_SCHEMA: &[SettingSpec] = &[
         noop_sanitize,
     ),
     SettingSpec::custom(
+        "symbol_notation",
+        |settings, value| {
+            settings.symbol_notation = parse_or_default::<eqntide::SymbolNotation>(value);
+        },
+        noop_sanitize,
+    ),
+    SettingSpec::custom(
         "background_mode",
         |settings, value| settings.background_mode = parse_or_default::<BackgroundMode>(value),
         noop_sanitize,

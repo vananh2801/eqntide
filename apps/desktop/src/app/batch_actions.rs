@@ -126,6 +126,7 @@ impl App {
             selected_items,
             self.batch_run.target.clone(),
             self.batch_font_pt,
+            self.symbol_notation,
             self.batch_overwrite,
             self.batch_run.timestamp.clone(),
             Arc::clone(&self.batch_run.stop),

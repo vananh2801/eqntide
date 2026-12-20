@@ -7,6 +7,7 @@ pub(super) fn convert_item_with_cancel(
     item: &BatchItem,
     target: &str,
     font_pt: Option<f32>,
+    symbol_notation: eqntide::SymbolNotation,
     overwrite: bool,
     timestamp: &str,
     stop: Option<&AtomicBool>,
@@ -55,6 +56,7 @@ pub(super) fn convert_item_with_cancel(
                 target: target.into(),
                 preview: eqntide::PreviewFormat::Emf,
                 font_pt,
+                symbol_notation,
                 ..Default::default()
             },
             stop,
@@ -94,10 +96,12 @@ pub(super) fn convert_item_with_cancel(
 }
 
 /// Internal conversion stage helper.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn process_items_sequential(
     items: &[(usize, BatchItem)],
     target: &str,
     font_pt: Option<f32>,
+    symbol_notation: eqntide::SymbolNotation,
     overwrite: bool,
     timestamp: &str,
     stop: &AtomicBool,
@@ -114,8 +118,15 @@ pub(super) fn process_items_sequential(
         if let BatchItemOutcome::Finished {
             result,
             diagnostics,
-        } = convert_item_with_cancel(item, target, font_pt, overwrite, timestamp, Some(stop))
-        {
+        } = convert_item_with_cancel(
+            item,
+            target,
+            font_pt,
+            symbol_notation,
+            overwrite,
+            timestamp,
+            Some(stop),
+        ) {
             on_item(*orig_idx, result, diagnostics);
         }
     }

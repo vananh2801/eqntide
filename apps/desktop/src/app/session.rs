@@ -410,11 +410,15 @@ impl App {
             }
             return;
         }
+        if save {
+            self.flush_settings();
+        }
         self.busy = true;
         let session = self.session.clone();
         let mathml = self.editor.math().to_xml();
         let font = self.font_pt;
         let mode = self.target.clone();
+        let symbol_notation = self.symbol_notation;
         let tx = self.tx.clone();
         let queued: Vec<_> = if matches!(self.pending, Some(Intent::Close)) {
             self.queue
@@ -430,8 +434,12 @@ impl App {
                 if let Some(id) = session {
                     if save {
                         let path = format!("/session/{id}/update");
-                        let body =
-                            serde_json::json!({"mathml":mathml,"target_mode":mode,"font_pt":font});
+                        let body = serde_json::json!({
+                            "mathml": mathml,
+                            "target_mode": mode,
+                            "font_pt": font,
+                            "symbol_notation": symbol_notation,
+                        });
                         runtime::post(&path, &body)?;
                     } else {
                         // Cancellation is best-effort so expired sessions or an offline bridge

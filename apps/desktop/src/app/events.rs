@@ -623,6 +623,7 @@ impl App {
         let font = CANVAS_FONT_PT;
         let mut math = self.editor.math();
         super::placeholders::inject_placeholders(&mut math);
+        let display_math = eqntide::apply_symbol_notation(&math, self.symbol_notation);
         let raster_scale = self.target_canvas_raster_scale(ctx);
         self.requested_raster_scale = raster_scale;
         let max_side_px = ctx
@@ -630,7 +631,7 @@ impl App {
             .clamp(1, u32::MAX as usize) as u32;
         let render_started = crate::idle_diagnostics::enabled().then(Instant::now);
         let result = eqntide::render::render_interactive_alpha_bounded(
-            &math,
+            &display_math,
             font,
             raster_scale,
             max_side_px,

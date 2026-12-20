@@ -8,6 +8,7 @@ fn with_settings_path_restores_all_persisted_preferences() {
         zoom: 3.0,
         theme: ThemeMode::Dark,
         icon_style: crate::settings::IconStyle::Outline,
+        symbol_notation: eqntide::SymbolNotation::Vietnamese,
         canvas_opacity: 0.65,
         startup_focus: StartupFocus::Latex,
         caret_underline: true,
@@ -33,6 +34,10 @@ fn with_settings_path_restores_all_persisted_preferences() {
     assert!((restored.canvas_opacity - 0.65).abs() < 1e-6);
     assert_eq!(ctx.theme(), egui::Theme::Dark);
     assert_eq!(restored.icon_style, crate::settings::IconStyle::Outline);
+    assert_eq!(
+        restored.symbol_notation,
+        eqntide::SymbolNotation::Vietnamese
+    );
     assert_eq!(restored.startup_focus, StartupFocus::Latex);
     assert!(restored.caret_underline);
     assert_eq!(restored.font_pt, 18.5);
@@ -705,6 +710,66 @@ fn window_theme_startup_command_drains_once_through_background_logic() {
 
     let first_ui_output = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(emitted_window_themes(&first_ui_output).is_empty());
+}
+
+#[test]
+fn symbol_notation_toggle_persists_invalidates_caches_and_updates_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
+    app.editor
+        .replace(&eqntide::latex::parse_latex_to_mathml(r"A \sim B \parallel C").unwrap());
+    app.mark_canvas_changed();
+    app.category = "OperatorsAndRelations".into();
+    let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    assert!(app.palette_atlas.is_some());
+    assert_eq!(app.symbol_notation, eqntide::SymbolNotation::International);
+    let intl_render_key = app.render_key;
+    let editor_math = app.editor.math();
+    let intl_math = eqntide::apply_symbol_notation(&editor_math, app.symbol_notation);
+    let (intl_mask, _) =
+        eqntide::render::render_interactive_alpha_bounded(&intl_math, CANVAS_FONT_PT, 1.0, 2048)
+            .unwrap();
+
+    // Switch to Vietnamese in Settings tab and verify immediate persistence + cache invalidation.
+    app.tab = 2;
+    let settings_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let vn_pos = find_text_center(&settings_out, |text| text == "Vietnamese");
+    let _ = run_ui_pass_frame(&ctx, &mut app, click_events(vn_pos));
+
+    assert_eq!(app.symbol_notation, eqntide::SymbolNotation::Vietnamese);
+    assert_eq!(
+        app.persisted.symbol_notation,
+        eqntide::SymbolNotation::Vietnamese
+    );
+    assert!(app.render_key > intl_render_key);
+    assert!(app.previous_palette_atlas.is_none());
+    assert_eq!(
+        app.palette_atlas
+            .as_ref()
+            .map(|atlas| atlas.symbol_notation),
+        Some(eqntide::SymbolNotation::Vietnamese)
+    );
+    assert_eq!(
+        Settings::load_from_path(&path).symbol_notation,
+        eqntide::SymbolNotation::Vietnamese
+    );
+    // Keep canonical LaTeX unchanged.
+    assert_eq!(app.editor.math().to_latex(), r"A \sim B \parallel C");
+
+    // Re-rendering canvas produces different pixels under Vietnamese notation.
+    let vn_editor_math = app.editor.math();
+    let vn_math = eqntide::apply_symbol_notation(&vn_editor_math, app.symbol_notation);
+    let (vn_mask, _) =
+        eqntide::render::render_interactive_alpha_bounded(&vn_math, CANVAS_FONT_PT, 1.0, 2048)
+            .unwrap();
+    assert_ne!(intl_mask.alpha, vn_mask.alpha);
+
+    // Rebuilding palette atlas records Vietnamese notation and updates tiles.
+    let atlas = app.ensure_palette_atlas(&ctx);
+    assert_eq!(atlas.symbol_notation, eqntide::SymbolNotation::Vietnamese);
 }
 
 #[test]

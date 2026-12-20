@@ -1,6 +1,7 @@
 //! Native palette backed by the shared conversion catalog.
 
 mod svg_sources;
+mod vietnamese_svgs;
 
 use eqntide::catalog::ENTRIES;
 #[allow(unused_imports)]
@@ -158,6 +159,20 @@ pub(crate) fn source_svg_for_style(
         crate::settings::IconStyle::Math => source_svg_math(source),
         crate::settings::IconStyle::Outline => source_svg(source),
     }
+}
+
+/// Resolves the bundled SVG artwork for a canonical catalog source, icon style, and notation.
+pub(crate) fn source_svg_for_style_and_notation(
+    source: &str,
+    style: crate::settings::IconStyle,
+    notation: eqntide::SymbolNotation,
+) -> Option<&'static [u8]> {
+    if notation == eqntide::SymbolNotation::Vietnamese {
+        if let Some(svg) = vietnamese_svgs::source_svg_vietnamese(source, style) {
+            return Some(svg);
+        }
+    }
+    source_svg_for_style(source, style)
 }
 
 /// Returns `true` when `ui_group_id` owns `catalog_group` or matches it directly.
@@ -691,6 +706,44 @@ mod tests {
                 assert!(
                     image.pixels.iter().any(|pixel| pixel.a() > 0),
                     "empty {style_name} SVG for {label}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn vietnamese_palette_svgs_override_sim_and_parallel_only() {
+        use crate::settings::IconStyle;
+        use eqntide::SymbolNotation;
+
+        for source in [r"\sim", r"\parallel"] {
+            for style in [IconStyle::Outline, IconStyle::Math] {
+                let intl =
+                    source_svg_for_style_and_notation(source, style, SymbolNotation::International)
+                        .expect("international svg");
+                let vn =
+                    source_svg_for_style_and_notation(source, style, SymbolNotation::Vietnamese)
+                        .expect("vietnamese svg");
+                assert_ne!(intl, vn, "{source} ({style:?}) should differ in Vietnamese");
+                let image = crate::ui::svg::rasterize(vn, [40, 26]);
+                assert!(
+                    image.pixels.iter().any(|pixel| pixel.a() > 0),
+                    "empty Vietnamese SVG for {source} ({style:?})"
+                );
+                let intl_image = crate::ui::svg::rasterize(intl, [40, 26]);
+                assert_ne!(
+                    image.pixels, intl_image.pixels,
+                    "rasterized Vietnamese SVG for {source} ({style:?}) should differ"
+                );
+            }
+        }
+
+        // Unrelated symbols keep exact international bytes under Vietnamese mode.
+        for source in [r"\alpha", r"\frac{#?}{#?}", r"\triangle"] {
+            for style in [IconStyle::Outline, IconStyle::Math] {
+                assert_eq!(
+                    source_svg_for_style_and_notation(source, style, SymbolNotation::Vietnamese),
+                    source_svg_for_style_and_notation(source, style, SymbolNotation::International),
                 );
             }
         }

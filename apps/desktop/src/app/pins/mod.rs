@@ -71,6 +71,16 @@ pub(crate) struct Pins {
     previews: std::collections::HashMap<String, previews::Preview>,
 }
 
+impl Pins {
+    /// Clears cached popup and active selection-drag formula previews.
+    pub(super) fn clear_previews(&mut self) {
+        self.previews.clear();
+        if let Some(drag) = &mut self.selection_drag {
+            drag.clear_preview();
+        }
+    }
+}
+
 impl App {
     /// Prevents dismissing clicks from also editing the underlying canvas selection.
     pub(super) fn blocks_pin_canvas_pointer(&self, context: &egui::Context) -> bool {

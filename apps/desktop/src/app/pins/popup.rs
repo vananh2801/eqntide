@@ -43,7 +43,7 @@ impl App {
             .filter_map(|math| {
                 self.pins
                     .previews
-                    .get(&format!("{}@{}", math.to_xml(), scale))
+                    .get(&preview_cache_key(math, scale, self.symbol_notation))
             })
             .map(|preview| preview.texture.size_vec2().x / scale)
             .fold(0.0, f32::max);
@@ -199,11 +199,13 @@ impl App {
             self.pins.preview_width = width;
         }
         for math in self.pins.store.slots.iter().flatten() {
-            let key = format!("{}@{}", math.to_xml(), scale);
+            let key = preview_cache_key(math, scale, self.symbol_notation);
             if self.pins.previews.contains_key(&key) {
                 continue;
             }
-            if let Some(preview) = Preview::render(context, math, width, scale) {
+            if let Some(preview) =
+                Preview::render(context, math, width, scale, self.symbol_notation)
+            {
                 self.pins.previews.insert(key, preview);
             }
         }
@@ -218,7 +220,7 @@ impl App {
             .and_then(|math| {
                 self.pins
                     .previews
-                    .get(&format!("{}@{}", math.to_xml(), scale))
+                    .get(&preview_cache_key(math, scale, self.symbol_notation))
             })
             .cloned();
         let compact_height =
@@ -386,7 +388,7 @@ impl App {
                 .and_then(|math| {
                     self.pins
                         .previews
-                        .get(&format!("{}@{}", math.to_xml(), scale))
+                        .get(&preview_cache_key(math, scale, self.symbol_notation))
                 })
                 .map(|cached_preview| {
                     Rect::from_min_size(
@@ -413,7 +415,7 @@ impl App {
                 if let Some(cached_preview) =
                     self.pins
                         .previews
-                        .get(&format!("{}@{}", math.to_xml(), scale))
+                        .get(&preview_cache_key(math, scale, self.symbol_notation))
                 {
                     let painter = ui.ctx().layer_painter(egui::LayerId::new(
                         egui::Order::Tooltip,
@@ -442,4 +444,12 @@ impl App {
             self.pins.dragging = None;
         }
     }
+}
+
+fn preview_cache_key(
+    math: &eqntide::mathml::MathNode,
+    scale: f32,
+    notation: eqntide::SymbolNotation,
+) -> String {
+    format!("{}@{scale}@{notation:?}", math.to_xml())
 }

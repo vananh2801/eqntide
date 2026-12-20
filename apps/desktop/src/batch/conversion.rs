@@ -10,7 +10,15 @@ pub(crate) fn convert_item(
     overwrite: bool,
     timestamp: &str,
 ) -> Result<crate::batch::ConvertDocumentResponse, String> {
-    match convert_item_with_cancel(item, target, font_pt, overwrite, timestamp, None) {
+    match convert_item_with_cancel(
+        item,
+        target,
+        font_pt,
+        eqntide::SymbolNotation::International,
+        overwrite,
+        timestamp,
+        None,
+    ) {
         BatchItemOutcome::Finished { result, .. } => result,
         BatchItemOutcome::Cancelled => Err("document conversion cancelled".into()),
     }

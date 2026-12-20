@@ -37,7 +37,10 @@ impl App {
         self.background_error = None;
         self.startup_focus = settings.startup_focus;
         self.icon_style = settings.icon_style;
+        self.symbol_notation = settings.symbol_notation;
         self.ui_icons.set_sidebar_style(self.icon_style);
+        self.render_key += 1;
+        self.pins.clear_previews();
         self.palette_atlas = None;
         self.previous_palette_atlas = None;
         self.caret_underline = settings.caret_underline;
@@ -124,6 +127,24 @@ impl App {
                 ui.add_space(theme::SPACE_MD);
                 self.draw_app_background_card(ui, tokens);
                 let tokens = self.theme_tokens(ui);
+                ui.add_space(theme::SPACE_MD);
+                if draw_binary_choice_card(
+                    ui,
+                    tokens,
+                    "Symbol notation",
+                    &mut self.symbol_notation,
+                    [
+                        (eqntide::SymbolNotation::International, "International"),
+                        (eqntide::SymbolNotation::Vietnamese, "Vietnamese"),
+                    ],
+                ) {
+                    self.persisted.symbol_notation = self.symbol_notation;
+                    self.settings_dirty = true;
+                    self.render_key += 1;
+                    self.pins.clear_previews();
+                    self.palette_atlas = None;
+                    self.previous_palette_atlas = None;
+                }
                 ui.add_space(theme::SPACE_MD);
                 if draw_binary_choice_card(
                     ui,

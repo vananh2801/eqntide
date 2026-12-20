@@ -12,7 +12,14 @@ pub(super) struct SelectionDrag {
     math: MathNode,
     revision: u64,
     active: bool,
-    preview: Option<(f32, Preview)>,
+    preview: Option<(f32, eqntide::SymbolNotation, Preview)>,
+}
+
+impl SelectionDrag {
+    /// Drops the cached drag-ghost preview so it re-renders with updated settings.
+    pub(super) fn clear_preview(&mut self) {
+        self.preview = None;
+    }
 }
 
 impl App {
@@ -197,18 +204,21 @@ impl App {
 
     fn paint_selection_pin_preview(&mut self, ui: &egui::Ui) {
         let scale = ui.pixels_per_point();
+        let notation = self.symbol_notation;
         let Some(drag) = &mut self.pins.selection_drag else {
             return;
         };
         if !drag
             .preview
             .as_ref()
-            .is_some_and(|(cached_scale, _)| *cached_scale == scale)
+            .is_some_and(|(cached_scale, cached_notation, _)| {
+                *cached_scale == scale && *cached_notation == notation
+            })
         {
-            drag.preview =
-                Preview::render(ui.ctx(), &drag.math, 300.0, scale).map(|preview| (scale, preview));
+            drag.preview = Preview::render(ui.ctx(), &drag.math, 300.0, scale, notation)
+                .map(|preview| (scale, notation, preview));
         }
-        let preview = drag.preview.as_ref().map(|(_, preview)| preview.clone());
+        let preview = drag.preview.as_ref().map(|(_, _, preview)| preview.clone());
         if let (Some(preview), Some(position)) =
             (preview, ui.input(|input| input.pointer.hover_pos()))
         {

@@ -37,6 +37,8 @@ pub(super) struct WorkerRequest {
     pub(super) items: Vec<(usize, BatchItem)>,
     pub(super) target: String,
     pub(super) font_pt: Option<f32>,
+    #[serde(default)]
+    pub(super) symbol_notation: eqntide::SymbolNotation,
     pub(super) overwrite: bool,
     pub(super) timestamp: String,
 }

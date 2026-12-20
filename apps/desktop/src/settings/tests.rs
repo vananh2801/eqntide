@@ -45,6 +45,7 @@ fn sanitize_clamps_values_and_falls_back_safely() {
         zoom: 10.0,
         theme: ThemeMode::Dark,
         icon_style: IconStyle::Outline,
+        symbol_notation: eqntide::SymbolNotation::Vietnamese,
         background_mode: BackgroundMode::Image,
         background_image: Some("../escape.png".into()),
         background_opacity: 1.5,
@@ -70,6 +71,7 @@ fn sanitize_clamps_values_and_falls_back_safely() {
     assert_eq!(raw.zoom, *ZOOM_RANGE.end());
     assert_eq!(raw.theme, ThemeMode::Dark);
     assert_eq!(raw.icon_style, IconStyle::Outline);
+    assert_eq!(raw.symbol_notation, eqntide::SymbolNotation::Vietnamese);
     assert_eq!(raw.background_mode, BackgroundMode::Solid);
     assert_eq!(raw.background_image, None);
     assert_eq!(raw.background_accent, None);
@@ -236,6 +238,7 @@ fn atomic_round_trip_saves_and_reloads_all_fields() {
         zoom: 3.25,
         theme: ThemeMode::Light,
         icon_style: IconStyle::Outline,
+        symbol_notation: eqntide::SymbolNotation::Vietnamese,
         background_mode: BackgroundMode::Image,
         background_image: Some("app-background-123.png".into()),
         background_opacity: 0.55,
@@ -1003,6 +1006,112 @@ fn icon_style_defaults_round_trips_and_falls_back_safely() {
         assert_eq!(loaded.zoom, 3.25);
         assert_eq!(loaded.theme, ThemeMode::Light);
     }
+}
+
+#[test]
+fn symbol_notation_defaults_round_trips_migrates_and_reconciles_once() {
+    assert_eq!(
+        Settings::default().symbol_notation,
+        eqntide::SymbolNotation::International
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+
+    for notation in [
+        eqntide::SymbolNotation::International,
+        eqntide::SymbolNotation::Vietnamese,
+    ] {
+        let saved = Settings {
+            symbol_notation: notation,
+            ..Settings::default()
+        };
+        saved.save_to_path(&path).unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let expected_str = match notation {
+            eqntide::SymbolNotation::International => "international",
+            eqntide::SymbolNotation::Vietnamese => "vietnamese",
+        };
+        assert_eq!(raw["symbol_notation"], expected_str);
+        assert_eq!(Settings::load_from_path(&path).symbol_notation, notation);
+    }
+
+    // Omitted field defaults to international while preserving unrelated fields.
+    std::fs::write(&path, r#"{"zoom": 2.75, "theme": "dark"}"#).unwrap();
+    let omitted = Settings::load_from_path(&path);
+    assert_eq!(
+        omitted.symbol_notation,
+        eqntide::SymbolNotation::International
+    );
+    assert_eq!(omitted.zoom, 2.75);
+    assert_eq!(omitted.theme, ThemeMode::Dark);
+
+    // Invalid or wrong-type values reset only symbol_notation.
+    for bad_value in [r#""unknown""#, "123", "true", "null", "[]", "{}"] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"zoom": 3.25, "theme": "light", "symbol_notation": {bad_value}}}"#),
+        )
+        .unwrap();
+        let loaded = Settings::load_from_path(&path);
+        assert_eq!(
+            loaded.symbol_notation,
+            eqntide::SymbolNotation::International
+        );
+        assert_eq!(loaded.zoom, 3.25);
+        assert_eq!(loaded.theme, ThemeMode::Light);
+    }
+
+    // Migration preserves symbol_notation from previous version, and canonical reload does zero writes.
+    let migrate_dir = tempfile::tempdir().unwrap();
+    let old_path = migrate_dir.path().join("settings.1.14.0.json");
+    let vietnamese = Settings {
+        symbol_notation: eqntide::SymbolNotation::Vietnamese,
+        ..Settings::default()
+    };
+    vietnamese.save_to_path(&old_path).unwrap();
+    let old_bytes = std::fs::read(&old_path).unwrap();
+    let (migrated, target_path) = Settings::load_or_migrate_in_dir(migrate_dir.path(), "1.15.0");
+    assert_eq!(
+        migrated.symbol_notation,
+        eqntide::SymbolNotation::Vietnamese
+    );
+    assert_eq!(std::fs::read(&old_path).unwrap(), old_bytes);
+    let before_bytes = std::fs::read(&target_path).unwrap();
+    let before_modified = std::fs::metadata(&target_path).unwrap().modified().unwrap();
+    #[cfg(unix)]
+    let before_inode = {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(&target_path).unwrap().ino()
+    };
+    let (reloaded, _) = Settings::load_or_migrate_in_dir(migrate_dir.path(), "1.15.0");
+    assert_eq!(reloaded, migrated);
+    assert_eq!(std::fs::read(&target_path).unwrap(), before_bytes);
+    assert_eq!(
+        std::fs::metadata(&target_path).unwrap().modified().unwrap(),
+        before_modified
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(std::fs::metadata(&target_path).unwrap().ino(), before_inode);
+    }
+
+    // Same-version drift reconciliation drops unknown value and writes default once.
+    let mut raw = serde_json::to_value(&migrated).unwrap();
+    raw.as_object_mut()
+        .unwrap()
+        .insert("symbol_notation".into(), serde_json::json!("bogus"));
+    std::fs::write(&target_path, serde_json::to_vec(&raw).unwrap()).unwrap();
+    let (reconciled, _) = Settings::load_or_migrate_in_dir(migrate_dir.path(), "1.15.0");
+    assert_eq!(
+        reconciled.symbol_notation,
+        eqntide::SymbolNotation::International
+    );
+    let saved_json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&target_path).unwrap()).unwrap();
+    assert_eq!(saved_json["symbol_notation"], "international");
 }
 
 #[test]
