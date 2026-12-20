@@ -312,3 +312,100 @@ fn private_directory_checks_ownership_type_and_permissions() {
         super::ensure_private_dir(&dir).unwrap();
     }
 }
+
+#[test]
+fn symbol_notation_preferences_are_validated_independently_and_read_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("settings.json");
+    assert_eq!(
+        load_symbol_notation_from_settings(&path),
+        SymbolNotation::International
+    );
+    for (json, expected) in [
+        (
+            r#"{"symbol_notation":"international"}"#,
+            SymbolNotation::International,
+        ),
+        (
+            r#"{"symbol_notation":"vietnamese"}"#,
+            SymbolNotation::Vietnamese,
+        ),
+        ("{}", SymbolNotation::International),
+        (
+            r#"{"symbol_notation":"unknown"}"#,
+            SymbolNotation::International,
+        ),
+        (r#"{"symbol_notation":true}"#, SymbolNotation::International),
+        (r#"{"symbol_notation":42}"#, SymbolNotation::International),
+        (r#"{"symbol_notation":null}"#, SymbolNotation::International),
+        ("invalid json", SymbolNotation::International),
+    ] {
+        std::fs::write(&path, json).unwrap();
+        assert_eq!(
+            load_symbol_notation_from_settings(&path),
+            expected,
+            "{json}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), json);
+    }
+    let missing = temp.path().join("absent");
+    assert_eq!(
+        load_symbol_notation_in_dir(&missing, "1.0.0"),
+        SymbolNotation::International
+    );
+    assert!(!missing.exists());
+}
+
+#[test]
+fn symbol_notation_discovery_uses_semver_and_prefers_current_version() {
+    let temp = tempfile::tempdir().unwrap();
+    for (filename, value) in [
+        ("settings.1.9.0.json", "international"),
+        ("settings.1.10.0.json", "vietnamese"),
+    ] {
+        std::fs::write(
+            temp.path().join(filename),
+            format!(r#"{{"symbol_notation":"{value}"}}"#),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        load_symbol_notation_in_dir(temp.path(), "2.0.0"),
+        SymbolNotation::Vietnamese
+    );
+    assert!(!temp.path().join("settings.2.0.0.json").exists());
+    assert_eq!(
+        load_symbol_notation_in_dir(temp.path(), "1.9.0"),
+        SymbolNotation::International
+    );
+    assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn symbol_notation_serde_and_legacy_fallback_preserve_read_only_contract() {
+    assert_eq!(SymbolNotation::default(), SymbolNotation::International);
+    assert_eq!(
+        serde_json::to_string(&SymbolNotation::International).unwrap(),
+        r#""international""#
+    );
+    assert_eq!(
+        serde_json::to_string(&SymbolNotation::Vietnamese).unwrap(),
+        r#""vietnamese""#
+    );
+    assert_eq!(
+        serde_json::from_str::<SymbolNotation>(r#""vietnamese""#).unwrap(),
+        SymbolNotation::Vietnamese
+    );
+    assert!(serde_json::from_str::<SymbolNotation>(r#""Vietnamese""#).is_err());
+
+    let temp = tempfile::tempdir().unwrap();
+    let legacy = temp.path().join(LEGACY_SETTINGS_FILENAME);
+    std::fs::write(&legacy, r#"{"symbol_notation":"vietnamese"}"#).unwrap();
+    assert_eq!(
+        load_symbol_notation_in_dir(temp.path(), "2.0.0"),
+        SymbolNotation::Vietnamese
+    );
+    assert!(legacy.is_file());
+    assert!(!temp.path().join("settings.2.0.0.json").exists());
+    assert!(!temp.path().join("settings.1.9.0.json").exists());
+}

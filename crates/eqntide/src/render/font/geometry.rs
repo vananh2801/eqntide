@@ -8,6 +8,70 @@ use skrifa::{FontRef, GlyphId, MetadataProvider};
 use super::super::canvas::Canvas;
 use super::Seg;
 
+/// Synthesize opposite-winding triangle contours in pixel coordinates.
+pub(super) fn triangle_segments(em_px: f32, x: f32, y: f32) -> Vec<Seg> {
+    scale_segments(
+        &[
+            Seg::Move(40.0, 0.0),
+            Seg::Line(804.0, 0.0),
+            Seg::Line(422.0, -662.0),
+            Seg::Close,
+            Seg::Move(158.0, -68.0),
+            Seg::Line(422.0, -526.0),
+            Seg::Line(686.0, -68.0),
+            Seg::Close,
+        ],
+        em_px / 1000.0,
+        x,
+        y,
+    )
+}
+
+/// Scale and translate pixel-oriented design coordinates.
+pub(super) fn scale_segments(segments: &[Seg], scale: f32, x: f32, y: f32) -> Vec<Seg> {
+    map_segments(segments, |px, py| (x + px * scale, y + py * scale))
+}
+
+/// Reflect around the glyph center and restore each closed contour's winding.
+pub(super) fn flip_and_reverse_contours(segments: &[Seg], center_sum: f32) -> Vec<Seg> {
+    let reflected = map_segments(segments, |x, y| (x, center_sum - y));
+    let mut output = Vec::with_capacity(reflected.len());
+    let mut edges: Vec<((f32, f32), Seg)> = Vec::new();
+    let mut current = (0.0, 0.0);
+    for segment in reflected {
+        match segment {
+            Seg::Move(x, y) => {
+                current = (x, y);
+                edges.clear();
+            }
+            Seg::Close => {
+                output.push(Seg::Move(current.0, current.1));
+                for (start, edge) in edges.drain(..).rev() {
+                    output.push(match edge {
+                        Seg::Line(..) => Seg::Line(start.0, start.1),
+                        Seg::Quad(cx, cy, ..) => Seg::Quad(cx, cy, start.0, start.1),
+                        Seg::Cubic(cx1, cy1, cx2, cy2, ..) => {
+                            Seg::Cubic(cx2, cy2, cx1, cy1, start.0, start.1)
+                        }
+                        _ => unreachable!("only drawable edges are recorded"),
+                    });
+                }
+                output.push(Seg::Close);
+            }
+            edge => {
+                edges.push((current, edge));
+                current = match edge {
+                    Seg::Line(x, y) | Seg::Quad(_, _, x, y) | Seg::Cubic(_, _, _, _, x, y) => {
+                        (x, y)
+                    }
+                    _ => unreachable!("only drawable edges have endpoints"),
+                };
+            }
+        }
+    }
+    output
+}
+
 struct SegPen {
     scale: f32,
     origin_x: f32,
@@ -265,4 +329,32 @@ pub(super) fn segments_to_polys(
         polygons.push(contour);
     }
     polygons
+}
+
+fn map_segments(segments: &[Seg], mut map: impl FnMut(f32, f32) -> (f32, f32)) -> Vec<Seg> {
+    segments
+        .iter()
+        .map(|segment| match *segment {
+            Seg::Move(x, y) => {
+                let (x, y) = map(x, y);
+                Seg::Move(x, y)
+            }
+            Seg::Line(x, y) => {
+                let (x, y) = map(x, y);
+                Seg::Line(x, y)
+            }
+            Seg::Quad(cx, cy, x, y) => {
+                let (cx, cy) = map(cx, cy);
+                let (x, y) = map(x, y);
+                Seg::Quad(cx, cy, x, y)
+            }
+            Seg::Cubic(cx1, cy1, cx2, cy2, x, y) => {
+                let (cx1, cy1) = map(cx1, cy1);
+                let (cx2, cy2) = map(cx2, cy2);
+                let (x, y) = map(x, y);
+                Seg::Cubic(cx1, cy1, cx2, cy2, x, y)
+            }
+            Seg::Close => Seg::Close,
+        })
+        .collect()
 }

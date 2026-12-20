@@ -131,6 +131,8 @@ pub(super) fn map_operator(op: &str) -> Option<&'static str> {
         "∮" => Some("\\oint "),
         "∴" => Some(" \\therefore "),
         "∵" => Some(" \\because "),
+        "∽" => Some(" \\sim "),
+        "⫽" => Some(" \\parallel "),
         "∼" => Some(" \\sim "),
         "≅" => Some(" \\cong "),
         "√" => Some("\\surd "),

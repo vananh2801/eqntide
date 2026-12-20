@@ -618,6 +618,76 @@ mod wrapped_table_tests {
     use crate::render::render_interactive;
 
     #[test]
+    fn vietnamese_geometry_symbols_use_relational_spacing() {
+        let mut layout = Layout {
+            font_set: fonts(),
+            depth: 0,
+        };
+        let em = 18.0;
+        let contexts = [
+            MathContext::DISPLAY,
+            MathContext::TEXT,
+            MathContext {
+                style: MathVariantStyle::Script,
+                cramped: false,
+            },
+            MathContext {
+                style: MathVariantStyle::ScriptScript,
+                cramped: true,
+            },
+        ];
+        for (symbol, international_symbol) in [('∽', '∼'), ('⫽', '∥')] {
+            for context in contexts {
+                let expected_spacing = if context.is_script() {
+                    0.0
+                } else {
+                    5.0 / 18.0 * em
+                };
+                assert_eq!(
+                    layout.spacing(Class::Ord, Class::Rel, em, context),
+                    expected_spacing
+                );
+                assert_eq!(
+                    layout.spacing(Class::Rel, Class::Ord, em, context),
+                    expected_spacing
+                );
+                for relation in [symbol, international_symbol] {
+                    let operator = MathNode::leaf("mo", &relation.to_string());
+                    assert!(crate::symbols::relations::contains(relation));
+                    assert!(!crate::symbols::operators::is_binary(relation));
+                    assert_eq!(class_of(relation), Class::Rel);
+                    assert_eq!(layout.class_of_node(&operator), Class::Rel);
+                    let nodes = [
+                        MathNode::leaf("mi", "a"),
+                        operator,
+                        MathNode::leaf("mi", "b"),
+                    ];
+                    let widths: Vec<f32> = nodes
+                        .iter()
+                        .map(|node| {
+                            layout
+                                .row(std::slice::from_ref(node), em, context)
+                                .unwrap()
+                                .w
+                        })
+                        .collect();
+                    let left_spacing =
+                        layout.row(&nodes[..2], em, context).unwrap().w - widths[0] - widths[1];
+                    let right_spacing =
+                        layout.row(&nodes[1..], em, context).unwrap().w - widths[1] - widths[2];
+                    let whole = layout.row(&nodes, em, context).unwrap();
+                    assert!((left_spacing - expected_spacing).abs() < 1e-4);
+                    assert!((right_spacing - expected_spacing).abs() < 1e-4);
+                    assert!(
+                        (whole.w - widths.iter().sum::<f32>() - 2.0 * expected_spacing).abs()
+                            < 1e-4
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn lone_brace_stretches_identically_around_wrapped_and_direct_tables() {
         let table = "<mtable><mtr><mtd><mfrac><mi>x</mi><mn>2</mn></mfrac></mtd></mtr><mtr><mtd><mn>4</mn></mtd></mtr></mtable>";
         let direct = MathNode::parse(&format!("<math><mo>{{</mo>{table}</math>")).unwrap();

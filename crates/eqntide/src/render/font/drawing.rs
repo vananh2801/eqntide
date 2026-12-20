@@ -8,6 +8,9 @@ impl Fonts {
     }
 
     pub fn advance_styled(&self, style: MathStyle, ch: char, em_px: f32, ssty: u8) -> f32 {
+        if ch == '△' {
+            return em_px * 844.0 / 1000.0;
+        }
         let (font, id) = self.pick_styled(style, ch, ssty);
         let advance_unscaled = GlyphMetrics::new(font, Size::unscaled(), LocationRef::default())
             .advance_width(id)
@@ -20,6 +23,9 @@ impl Fonts {
     }
 
     pub fn ink_styled(&self, style: MathStyle, ch: char, em_px: f32, ssty: u8) -> (f32, f32) {
+        if ch == '△' {
+            return ((em_px * 662.0 / 1000.0).ceil(), 0.0);
+        }
         let (font, id) = self.pick_styled(style, ch, ssty);
         match Self::glyph_px_bounds(font, id, em_px, 0.0, 0.0) {
             Some((_, min_y, _, max_y)) => ((-min_y).max(0.0), max_y.max(0.0)),
@@ -32,6 +38,12 @@ impl Fonts {
     }
 
     pub fn ink_x_styled(&self, style: MathStyle, ch: char, em_px: f32, ssty: u8) -> (f32, f32) {
+        if ch == '△' {
+            return (
+                (em_px * 40.0 / 1000.0).floor(),
+                (em_px * 804.0 / 1000.0).ceil(),
+            );
+        }
         let (font, id) = self.pick_styled(style, ch, ssty);
         match Self::glyph_px_bounds(font, id, em_px, 0.0, 0.0) {
             Some((min_x, _, max_x, _)) => (min_x, max_x),
@@ -62,13 +74,15 @@ impl Fonts {
         canvas: &mut Canvas,
         ssty: u8,
     ) {
-        let (font, id) = self.pick_styled(style, ch, ssty);
-        let upem = Self::units_per_em(font);
-        let Some(segs) = outline_to_segments(font, id, upem, em_px, x, y) else {
+        let Some(segs) = self.glyph_segments_styled(style, ch, em_px, x, y, ssty) else {
             return;
         };
-        let bounds =
-            Self::glyph_px_bounds(font, id, em_px, x, y).or_else(|| segments_bounds(&segs));
+        let bounds = if ch == '△' {
+            segments_bounds(&segs)
+        } else {
+            let (font, id) = self.pick_styled(style, ch, ssty);
+            Self::glyph_px_bounds(font, id, em_px, x, y).or_else(|| segments_bounds(&segs))
+        };
         let Some((min_x, min_y, max_x, max_y)) = bounds else {
             return;
         };
@@ -108,8 +122,26 @@ impl Fonts {
         y: f32,
         ssty: u8,
     ) -> Option<Vec<Seg>> {
+        if ch == '△' {
+            return Some(super::geometry::triangle_segments(em_px, x, y));
+        }
         let (font, id) = self.pick_styled(style, ch, ssty);
         let upem = Self::units_per_em(font);
+        if ch == '∽' {
+            let (_, y_min, _, y_max) = Self::glyph_bbox(font, id)?;
+            let segments = outline_to_segments(font, id, upem, upem, 0.0, 0.0)?;
+            // Outline extraction uses y-down coordinates even at design-unit scale.
+            let flipped = super::geometry::flip_and_reverse_contours(
+                &segments,
+                -f32::from(y_min) - f32::from(y_max),
+            );
+            return Some(super::geometry::scale_segments(
+                &flipped,
+                em_px / upem,
+                x,
+                y,
+            ));
+        }
         outline_to_segments(font, id, upem, em_px, x, y)
     }
 
@@ -169,6 +201,6 @@ impl Fonts {
     }
 
     pub fn has_glyph(&self, ch: char) -> bool {
-        self.pick(MathStyle::Text, ch).1 != GlyphId::NOTDEF
+        matches!(ch, '△' | '∽') || self.pick(MathStyle::Text, ch).1 != GlyphId::NOTDEF
     }
 }

@@ -1,7 +1,8 @@
 //! Read-only shared preference projections and invocation-local report overrides.
 
 use super::{
-    default_error_report_dir, resolve_settings_path_for_read, resolve_settings_path_for_read_in_dir,
+    default_error_report_dir, resolve_settings_path_for_read,
+    resolve_settings_path_for_read_in_dir, SymbolNotation,
 };
 use std::path::{Path, PathBuf};
 
@@ -95,6 +96,27 @@ pub fn load_target_mode_in_dir(config_dir: &Path, current_version: &str) -> Stri
     resolve_settings_path_for_read_in_dir(config_dir, current_version)
         .map(|path| load_target_mode_from_settings(&path))
         .unwrap_or_else(|| "omml".to_owned())
+}
+
+/// Read symbol notation without changing the settings file; invalid values use International.
+pub fn load_symbol_notation_from_settings(settings_path: &Path) -> SymbolNotation {
+    read_preferences(settings_path)
+        .and_then(|value| serde_json::from_value(value.get("symbol_notation")?.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// Discover and read symbol notation in a configuration directory without writing files.
+pub fn load_symbol_notation_in_dir(config_dir: &Path, current_version: &str) -> SymbolNotation {
+    resolve_settings_path_for_read_in_dir(config_dir, current_version)
+        .map(|path| load_symbol_notation_from_settings(&path))
+        .unwrap_or_default()
+}
+
+/// Read active symbol notation using read-only versioned settings discovery.
+pub fn load_active_symbol_notation() -> SymbolNotation {
+    resolve_settings_path_for_read()
+        .map(|path| load_symbol_notation_from_settings(&path))
+        .unwrap_or_default()
 }
 
 fn read_preferences(path: &Path) -> Option<serde_json::Value> {

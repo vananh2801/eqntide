@@ -1,5 +1,5 @@
 use super::*;
-use crate::mtef::{char_record, TF_NUMBER, TF_SYMBOL, TF_TEXT, TF_VARIABLE};
+use crate::mtef::{char_record, TF_MTEXTRA, TF_NUMBER, TF_SYMBOL, TF_TEXT, TF_VARIABLE};
 
 fn decoded(math: &MathNode) -> MathNode {
     crate::mtef::mtef_to_mathml(&crate::mtef::build_mtef(
@@ -179,6 +179,58 @@ fn matrix_boundaries_preserve_cell_values_and_reject_overflow() {
                     .collect();
                 assert_eq!(digits, (row * width + col + 1).to_string());
             }
+        }
+    }
+}
+
+#[test]
+fn canonical_geometry_symbols_stay_standard_without_custom_font_defs() {
+    for (symbol, expected_tf, expected_latex) in
+        [('∼', TF_SYMBOL, r"\sim"), ('∥', TF_MTEXTRA, r"\parallel")]
+    {
+        let code = symbol as u32;
+        assert_eq!(
+            crate::mtef::charmap::map_char_with_variant(symbol, None, TF_SYMBOL),
+            (expected_tf, code)
+        );
+        let math = MathNode::with_children("math", vec![MathNode::leaf("mo", &symbol.to_string())]);
+        let records = mathml_to_mtef_bytes(&math).unwrap();
+        assert_eq!(records, char_record(expected_tf, code));
+        let stream = crate::mtef::build_mtef(&records);
+        assert!(!stream.windows(12).any(|win| win == b"Cambria Math"));
+        assert!(!stream.windows(3).any(|win| win == b"\x08\x04\x00"));
+        let recovered = decoded(&math);
+        assert_eq!(recovered.to_latex(), expected_latex);
+    }
+
+    for latex in [
+        r"\triangle ABC \sim \triangle DEF",
+        r"AB \parallel CD",
+        r"\mathbb{R} \sim \mathbb{Q}",
+        r"\mathbb{R} \parallel \mathbb{Q}",
+    ] {
+        let math = crate::latex::parse_latex_to_mathml(latex).unwrap();
+        let records = mathml_to_mtef_bytes(&math).unwrap();
+        let stream = crate::mtef::build_mtef(&records);
+        assert!(!stream.windows(12).any(|win| win == b"Cambria Math"));
+        let recovered = decoded(&math);
+        assert_eq!(recovered.to_latex(), math.to_latex());
+        let expected = if latex.contains("parallel") {
+            "∥"
+        } else {
+            "∼"
+        };
+        assert!(recovered
+            .iter()
+            .iter()
+            .any(|node| node.tag == "mo" && node.text == expected));
+        if latex.contains("triangle") {
+            assert!(recovered.to_xml().contains('△'));
+        }
+        if latex.contains("mathbb") {
+            assert!(recovered.iter().iter().any(|node| node.tag == "mi"
+                && node.text == "R"
+                && node.attr("mathvariant") == Some("double-struck")));
         }
     }
 }

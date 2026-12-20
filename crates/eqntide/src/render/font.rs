@@ -261,4 +261,6 @@ pub struct Fonts {
 }
 
 #[cfg(test)]
+mod notation_tests;
+#[cfg(test)]
 mod tests;

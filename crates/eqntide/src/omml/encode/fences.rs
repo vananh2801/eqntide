@@ -187,6 +187,10 @@ pub(super) fn classify_fence_char(value: &str) -> Option<FenceKind> {
 pub(super) fn is_stretchy_fence_mo(node: &MathNode) -> bool {
     node.tag == "mo"
         && node.attr("stretchy") != Some("false")
+        // Parallelism is a relation unless explicitly marked as a norm fence.
+        && (node.text.trim() != "∥"
+            || node.attr("stretchy") == Some("true")
+            || node.attr("fence") == Some("true"))
         && classify_fence_char(node.text.trim()).is_some()
 }
 

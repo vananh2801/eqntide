@@ -54,6 +54,7 @@ pub mod latex;
 pub mod mathml;
 pub mod mathml_to_latex;
 pub mod mtef;
+mod notation;
 pub mod ole;
 pub mod omml;
 pub mod render;
@@ -62,6 +63,7 @@ pub mod symbols;
 pub mod version;
 pub mod xml;
 
+pub use config::SymbolNotation;
 pub use docx::{
     base64_decode, base64_encode, convert, convert_bytes, convert_bytes_to_omml,
     convert_bytes_to_omml_with, convert_bytes_to_omml_with_diagnostics, convert_bytes_with,
@@ -78,6 +80,7 @@ pub use mtef::encode::mathml_to_mtef_bytes;
 pub use mtef::{
     check_mathtype_unsupported, check_mathtype_unsupported_latex, make_equation_native,
 };
+pub use notation::apply_symbol_notation;
 pub use ole::{extract_mtef_from_emf, extract_mtef_from_ole, extract_mtef_from_wmf, make_ole};
 pub use omml::decode::omml_to_mathml;
 pub use omml::encode::{apply_math_font, apply_math_font_size, mathml_to_omml, mathml_to_omml_xml};

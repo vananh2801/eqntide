@@ -233,6 +233,17 @@ impl Fonts {
         ch: char,
         ssty: u8,
     ) -> (&FontRef<'static>, GlyphId) {
+        if ch == '∽' {
+            let level = if style == MathStyle::VectorMatrix {
+                0
+            } else {
+                ssty
+            };
+            let glyph = self
+                .glyph_id_for_math_styled(MathStyle::Symbol, '∾', level)
+                .expect("bundled STIX Two Math contains U+223E");
+            return (&self.math, GlyphId::from(glyph));
+        }
         if ssty > 0 && style != MathStyle::VectorMatrix {
             if let Some(base_gid) = self.glyph_id_for_math(style, ch) {
                 let alt_gid = self.ssty_glyph(base_gid, ssty);
