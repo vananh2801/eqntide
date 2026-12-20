@@ -100,6 +100,9 @@ pub struct SessionUpdateRequest {
     pub source_app: Option<String>,
     #[serde(default)]
     pub operation: Option<String>,
+    /// Optional notation override; omitted requests read the active persisted setting.
+    #[serde(default)]
+    pub symbol_notation: Option<eqntide::SymbolNotation>,
 }
 
 /// Generic response for session actions (`update`, `close`).
@@ -132,6 +135,9 @@ pub struct ConvertSnippetRequest {
     /// Point size for vector EMF preview rendering.
     #[serde(default = "default_font_pt")]
     pub font_pt: f32,
+    /// Optional notation override; omitted requests read the active persisted setting.
+    #[serde(default)]
+    pub symbol_notation: Option<eqntide::SymbolNotation>,
 }
 
 impl Default for ConvertSnippetRequest {
@@ -144,6 +150,7 @@ impl Default for ConvertSnippetRequest {
             from: default_format(),
             to: default_to_target(),
             font_pt: default_font_pt(),
+            symbol_notation: None,
         }
     }
 }
@@ -187,6 +194,9 @@ pub struct ConvertSnippetBatchItem {
     pub to: String,
     #[serde(default = "default_font_pt")]
     pub font_pt: f32,
+    /// Optional notation override; omitted items read the active persisted setting.
+    #[serde(default)]
+    pub symbol_notation: Option<eqntide::SymbolNotation>,
 }
 
 /// Request payload for `POST /convert/snippets`.

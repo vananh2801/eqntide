@@ -2,6 +2,7 @@ use super::*;
 use crate::protocol::*;
 use eqntide::*;
 
+mod notation;
 mod omml;
 
 #[test]
@@ -300,6 +301,7 @@ fn convert_snippets_parallel_preserves_order_and_isolates_errors() {
                 from: "latex".into(),
                 to: "omml".into(),
                 font_pt: 12.0,
+                symbol_notation: None,
             },
             ConvertSnippetBatchItem {
                 id: None,
@@ -307,6 +309,7 @@ fn convert_snippets_parallel_preserves_order_and_isolates_errors() {
                 from: "latex".into(),
                 to: "omml".into(),
                 font_pt: 12.0,
+                symbol_notation: None,
             },
             ConvertSnippetBatchItem {
                 id: Some("bad-font".into()),
@@ -314,6 +317,7 @@ fn convert_snippets_parallel_preserves_order_and_isolates_errors() {
                 from: "latex".into(),
                 to: "omml".into(),
                 font_pt: 0.0,
+                symbol_notation: None,
             },
             ConvertSnippetBatchItem {
                 id: Some("last".into()),
@@ -321,6 +325,7 @@ fn convert_snippets_parallel_preserves_order_and_isolates_errors() {
                 from: "mathml".into(),
                 to: "latex".into(),
                 font_pt: 12.0,
+                symbol_notation: None,
             },
         ],
     };
@@ -382,6 +387,7 @@ fn convert_snippets_rejects_empty_and_oversized_batches() {
             from: "latex".into(),
             to: "picture".into(),
             font_pt: 18.0,
+            symbol_notation: None,
         })
         .collect();
     let oversized_err = convert_snippets(&ConvertSnippetsRequest {
@@ -412,6 +418,7 @@ fn convert_snippets_picture_and_pptx_targets_populate_artifacts() {
                 from: "latex".into(),
                 to: "picture".into(),
                 font_pt: 18.0,
+                symbol_notation: None,
             },
             ConvertSnippetBatchItem {
                 id: Some("pptx".into()),
@@ -419,6 +426,7 @@ fn convert_snippets_picture_and_pptx_targets_populate_artifacts() {
                 from: "latex".into(),
                 to: "pptx_omml".into(),
                 font_pt: 18.0,
+                symbol_notation: None,
             },
         ],
     })

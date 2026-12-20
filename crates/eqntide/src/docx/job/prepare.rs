@@ -150,7 +150,8 @@ pub(super) fn prepare_item(
         DEFAULT_FONT_PT
     };
     let preview = if options.mode == EmbedMode::Preview {
-        match render_picture(&mathml, &eq_bytes, options, effective_font_pt) {
+        let display_math = crate::apply_symbol_notation(&mathml, options.symbol_notation);
+        match render_picture(&display_math, &eq_bytes, options, effective_font_pt) {
             Ok(picture) => Some(picture),
             Err(error) => return failure(diagnostic, "render_preview", error),
         }

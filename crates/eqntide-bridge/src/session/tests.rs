@@ -269,6 +269,7 @@ fn protocol_dtos_stay_backward_compatible_with_legacy_json() {
     assert_eq!(legacy_update.source_app, None);
     assert_eq!(legacy_update.operation, None);
     assert_eq!(legacy_update.target_mode, "omml");
+    assert_eq!(legacy_update.symbol_notation, None);
     assert!((legacy_update.font_pt - 12.0).abs() < f32::EPSILON);
 
     let legacy_snippet: ConvertSnippetRequest =
@@ -278,6 +279,7 @@ fn protocol_dtos_stay_backward_compatible_with_legacy_json() {
     assert_eq!(legacy_snippet.operation, None);
     assert_eq!(legacy_snippet.from, "auto");
     assert_eq!(legacy_snippet.to, "omml");
+    assert_eq!(legacy_snippet.symbol_notation, None);
     assert!((legacy_snippet.font_pt - 12.0).abs() < f32::EPSILON);
 
     let batch: ConvertSnippetsRequest = serde_json::from_str(r#"{"items":[{"data":"x+1"}]}"#)
@@ -288,6 +290,7 @@ fn protocol_dtos_stay_backward_compatible_with_legacy_json() {
     assert_eq!(item.id, None);
     assert_eq!(item.from, "auto");
     assert_eq!(item.to, "omml");
+    assert_eq!(item.symbol_notation, None);
     assert!((item.font_pt - 12.0).abs() < f32::EPSILON);
 }
 

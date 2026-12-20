@@ -8,14 +8,31 @@ use super::*;
 /// * `mode`: Packaging mode ([`FlatOpcMode::ModernOmml`] or [`FlatOpcMode::ModernMathtypeOleEmf`]).
 /// * `font_pt`: Point size used for rendering vector EMF dimensions (e.g. `12.0`).
 pub fn mathml_to_flat_opc(math: &MathNode, mode: FlatOpcMode, font_pt: f32) -> Result<String> {
-    mathml_to_flat_opc_with_metrics(math, mode, font_pt).map(|output| output.xml)
+    mathml_to_flat_opc_with_notation(math, mode, font_pt, crate::SymbolNotation::International)
+}
+
+/// Package a single equation (`MathNode`) into Flat OPC XML, applying `symbol_notation`
+/// only to the rendered EMF preview of [`FlatOpcMode::ModernMathtypeOleEmf`].
+///
+/// Embedded OMML and MTEF binary payloads always preserve canonical international characters.
+pub fn mathml_to_flat_opc_with_notation(
+    math: &MathNode,
+    mode: FlatOpcMode,
+    font_pt: f32,
+    symbol_notation: crate::SymbolNotation,
+) -> Result<String> {
+    mathml_to_flat_opc_with_metrics(math, mode, font_pt, symbol_notation).map(|output| output.xml)
 }
 
 /// Package a single equation (`MathNode`) into Flat OPC XML and return any rendered EMF metrics.
+///
+/// `symbol_notation` affects only the rendered EMF preview of [`FlatOpcMode::ModernMathtypeOleEmf`];
+/// embedded OMML and MTEF payloads always remain canonical.
 pub(crate) fn mathml_to_flat_opc_with_metrics(
     math: &MathNode,
     mode: FlatOpcMode,
     font_pt: f32,
+    symbol_notation: crate::SymbolNotation,
 ) -> Result<FlatOpcPackageOutput> {
     let mut pkg =
         Element::new(Some(NS_PKG), Some("pkg"), "package").with_nsdecl(Some("pkg"), NS_PKG);
@@ -67,7 +84,8 @@ pub(crate) fn mathml_to_flat_opc_with_metrics(
             // Template record tags (3/5) overlap MTEF version bytes.
             // Pass a complete stream, never let the renderer guess from raw records.
             let complete_mtef = crate::mtef::build_mtef(&mtef_bytes);
-            let emf_pic = render_emf_with_mtef(math, font_pt, Some(&complete_mtef))?;
+            let display_math = crate::apply_symbol_notation(math, symbol_notation);
+            let emf_pic = render_emf_with_mtef(&display_math, font_pt, Some(&complete_mtef))?;
             width_pt = Some(emf_pic.width_pt);
             height_pt = Some(emf_pic.height_pt);
             depth_pt = Some(emf_pic.depth_pt);

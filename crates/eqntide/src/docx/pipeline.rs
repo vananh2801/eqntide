@@ -306,3 +306,6 @@ mod legacy_tests;
 
 #[cfg(test)]
 mod smart_tests;
+
+#[cfg(test)]
+mod notation_tests;

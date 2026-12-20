@@ -25,6 +25,15 @@ pub(crate) fn service_error_status(error: &ServiceError) -> u16 {
 pub(crate) fn convert_snippets(
     req: &ConvertSnippetsRequest,
 ) -> std::result::Result<ConvertSnippetsResponse, ServiceError> {
+    let default_notation = eqntide::config::load_active_symbol_notation();
+    convert_snippets_with_default_notation(req, default_notation)
+}
+
+/// Like [`convert_snippets`], using an explicit fallback notation for omitted items.
+pub(crate) fn convert_snippets_with_default_notation(
+    req: &ConvertSnippetsRequest,
+    default_notation: eqntide::SymbolNotation,
+) -> std::result::Result<ConvertSnippetsResponse, ServiceError> {
     if req.items.is_empty() {
         return Err(ServiceError::new(
             ServiceErrorKind::InvalidInput,
@@ -56,6 +65,7 @@ pub(crate) fn convert_snippets(
                 from: item.from.clone().into(),
                 to: item.to.clone().into(),
                 font_pt: item.font_pt,
+                symbol_notation: item.symbol_notation.unwrap_or(default_notation),
             };
             match eqntide::service::convert_snippet(&single_req)
                 .and_then(super::artifacts::publish_snippet)
@@ -131,6 +141,9 @@ impl<'input> From<&'input super::protocol::ConvertSnippetRequest>
             from: request.from.clone().into(),
             to: request.to.clone().into(),
             font_pt: request.font_pt,
+            symbol_notation: request
+                .symbol_notation
+                .unwrap_or_else(eqntide::config::load_active_symbol_notation),
         }
     }
 }

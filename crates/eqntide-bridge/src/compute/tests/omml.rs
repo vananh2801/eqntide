@@ -87,6 +87,7 @@ fn oversized_matrix_errors_are_isolated_without_successful_output() {
                 from: "mathml".into(),
                 to: target.into(),
                 font_pt: 12.0,
+                symbol_notation: None,
             })
             .collect(),
         };

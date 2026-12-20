@@ -825,3 +825,165 @@ fn server_mode_rejects_non_loopback_hosts_and_accepts_loopback_formats() {
         );
     }
 }
+
+#[test]
+fn symbol_notation_flag_defaults_parses_and_rejects_invalid_values() {
+    let parsed_default = Args::try_parse_from(["eqntide-cli", "input.docx"]).unwrap();
+    assert_eq!(
+        parsed_default.symbol_notation,
+        SymbolNotationArg::International
+    );
+
+    let parsed_intl = Args::try_parse_from([
+        "eqntide-cli",
+        "input.docx",
+        "--symbol-notation",
+        "international",
+    ])
+    .unwrap();
+    assert_eq!(
+        parsed_intl.symbol_notation,
+        SymbolNotationArg::International
+    );
+
+    let parsed_vn = Args::try_parse_from([
+        "eqntide-cli",
+        "input.docx",
+        "--symbol-notation",
+        "vietnamese",
+    ])
+    .unwrap();
+    assert_eq!(parsed_vn.symbol_notation, SymbolNotationArg::Vietnamese);
+
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let exit_code = run_with_io(
+        ["eqntide-cli", "input.docx", "--symbol-notation", "foo"],
+        &mut stdout,
+        &mut stderr,
+    );
+    assert_eq!(exit_code, 2);
+    assert!(String::from_utf8(stderr).unwrap().contains("foo"));
+}
+
+#[test]
+fn symbol_notation_cli_renders_vietnamese_mathtype_previews_and_keeps_canonical_omml_mtef() {
+    use std::io::Read;
+
+    let temp = tempfile::tempdir().unwrap();
+    let canonical = eqntide::latex::parse_latex_to_mathml(
+        r"\triangle ABC \sim \triangle DEF \quad AB \parallel CD",
+    )
+    .unwrap();
+    let omml_xml = eqntide::xml::to_string(&eqntide::mathml_to_omml(&canonical).unwrap());
+    let source_docx = temp.path().join("source.docx");
+    std::fs::write(&source_docx, make_minimal_docx(&omml_xml)).unwrap();
+
+    let mut emf_previews = Vec::new();
+    for (label, extra_args) in [
+        ("intl", vec!["--to", "mathtype"]),
+        (
+            "vn",
+            vec!["--to", "mathtype", "--symbol-notation", "vietnamese"],
+        ),
+    ] {
+        let output_docx = temp.path().join(format!("mathtype_{label}.docx"));
+        let mut args = vec![
+            "eqntide-cli",
+            source_docx.to_str().unwrap(),
+            "-o",
+            output_docx.to_str().unwrap(),
+        ];
+        args.extend(extra_args);
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_with_io(args, &mut out, &mut err);
+        assert_eq!(code, 0, "stderr: {}", String::from_utf8_lossy(&err));
+
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&output_docx).unwrap()).unwrap();
+        let mut ole_found = false;
+        let mut emf_found = false;
+        for idx in 0..archive.len() {
+            let mut entry = archive.by_index(idx).unwrap();
+            let name = entry.name().unwrap().to_string();
+            if name.ends_with(".bin") || name.ends_with(".emf") {
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).unwrap();
+                let decoded = if name.ends_with(".bin") {
+                    assert!(!bytes.windows(12).any(|win| win == b"Cambria Math"));
+                    eqntide::mtef::decode::ole_to_mathml(&bytes)
+                } else {
+                    emf_previews.push(bytes.clone());
+                    eqntide::extract_mtef_from_emf(&bytes).and_then(|stream| {
+                        assert!(!stream.windows(12).any(|win| win == b"Cambria Math"));
+                        eqntide::mtef_to_mathml(&stream)
+                    })
+                }
+                .unwrap();
+                assert!(decoded.to_xml().contains('∼'), "{name}");
+                assert!(decoded.to_xml().contains('∥'), "{name}");
+                assert!(!decoded.to_xml().contains('∽'), "{name}");
+                assert!(!decoded.to_xml().contains('⫽'), "{name}");
+                assert_eq!(decoded.to_latex(), canonical.to_latex(), "{name}");
+                if name.ends_with(".bin") {
+                    ole_found = true;
+                } else {
+                    emf_found = true;
+                }
+            }
+        }
+        assert!(ole_found && emf_found, "{label}");
+    }
+    assert_eq!(emf_previews.len(), 2);
+    assert_ne!(emf_previews[0], emf_previews[1]);
+    assert_eq!(
+        eqntide::extract_mtef_from_emf(&emf_previews[0]).unwrap(),
+        eqntide::extract_mtef_from_emf(&emf_previews[1]).unwrap()
+    );
+
+    let ole_source = temp.path().join("mathtype_intl.docx");
+    for (label, extra_args) in [
+        ("default", vec!["--to", "omml"]),
+        (
+            "to_omml_flag_vn",
+            vec!["--to-omml", "--symbol-notation", "vietnamese"],
+        ),
+        (
+            "to_flag_vn",
+            vec!["--to", "omml", "--symbol-notation", "vietnamese"],
+        ),
+    ] {
+        let output_docx = temp.path().join(format!("omml_{label}.docx"));
+        let mut args = vec![
+            "eqntide-cli",
+            ole_source.to_str().unwrap(),
+            "-o",
+            output_docx.to_str().unwrap(),
+        ];
+        args.extend(extra_args);
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_with_io(args, &mut out, &mut err);
+        assert_eq!(code, 0, "stderr: {}", String::from_utf8_lossy(&err));
+
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&output_docx).unwrap()).unwrap();
+        let mut doc_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut doc_xml)
+            .unwrap();
+        let root = eqntide::xml::parse(doc_xml.as_bytes()).unwrap();
+        let equation = root
+            .iter()
+            .into_iter()
+            .find(|element| element.is(eqntide::omml::decode::NS_M, "oMath"))
+            .unwrap();
+        let recovered = eqntide::omml_to_mathml(equation).unwrap();
+        assert!(recovered.to_xml().contains('∼'), "{label}");
+        assert!(recovered.to_xml().contains('∥'), "{label}");
+        assert!(!recovered.to_xml().contains('∽'), "{label}");
+        assert!(!recovered.to_xml().contains('⫽'), "{label}");
+        assert_eq!(recovered.to_latex(), canonical.to_latex(), "{label}");
+    }
+}

@@ -598,6 +598,7 @@ fn matrix_service_snippet_conversions_and_422_guards() {
             "png_base64",
         ] {
             let res = convert_snippet(&ConvertSnippetRequest {
+                symbol_notation: Default::default(),
                 data: data.into(),
                 from: from_fmt.into(),
                 to: to_fmt.into(),
@@ -637,6 +638,7 @@ fn matrix_service_snippet_conversions_and_422_guards() {
 
     // Unknown target returns 400
     let err = convert_snippet(&ConvertSnippetRequest {
+        symbol_notation: Default::default(),
         data: "x+1".into(),
         from: "latex".into(),
         to: "unknown_target".into(),
@@ -647,6 +649,7 @@ fn matrix_service_snippet_conversions_and_422_guards() {
 
     // Unsupported OMML construct returns 422
     let err_422 = convert_snippet(&ConvertSnippetRequest {
+        symbol_notation: Default::default(),
         data: r"\enclose{longdiv}{144}".into(),
         from: "latex".into(),
         to: "omml".into(),
@@ -821,4 +824,82 @@ fn matrix_auto_uses_document_context_and_fixed_size_overrides_it() {
     };
     assert_eq!(preview(None), preview(Some(16.0)));
     assert_ne!(preview(None), preview(Some(11.0)));
+}
+
+#[test]
+fn matrix_vietnamese_notation_changes_only_mathtype_previews_and_keeps_canonical_omml_mtef() {
+    use eqntide::service::{convert_snippet, ConvertSnippetRequest};
+    use eqntide::{extract_mtef_from_emf, mtef_to_mathml, SymbolNotation};
+
+    let formula = r"\triangle ABC \sim \triangle DEF \quad AB \parallel CD";
+    let source = build_synthetic_omml_docx(&[formula]);
+
+    let (intl_docx, intl_summary) = convert_bytes_with(
+        &source,
+        &Options {
+            symbol_notation: SymbolNotation::International,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let (vn_docx, vn_summary) = convert_bytes_with(
+        &source,
+        &Options {
+            symbol_notation: SymbolNotation::Vietnamese,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(intl_summary.converted, 1);
+    assert_eq!(vn_summary.converted, 1);
+
+    let intl_entries = read_zip_entries(&intl_docx);
+    let vn_entries = read_zip_entries(&vn_docx);
+    let intl_emf = intl_entries
+        .iter()
+        .find(|(name, _)| name.ends_with(".emf"))
+        .unwrap()
+        .1
+        .clone();
+    let vn_emf = vn_entries
+        .iter()
+        .find(|(name, _)| name.ends_with(".emf"))
+        .unwrap()
+        .1
+        .clone();
+    assert_ne!(intl_emf, vn_emf);
+    let intl_mtef = extract_mtef_from_emf(&intl_emf).unwrap();
+    let vn_mtef = extract_mtef_from_emf(&vn_emf).unwrap();
+    assert_eq!(intl_mtef, vn_mtef);
+    assert!(!vn_mtef.windows(12).any(|win| win == b"Cambria Math"));
+    let decoded_mtef = mtef_to_mathml(&vn_mtef).unwrap();
+    assert!(decoded_mtef.to_xml().contains('∼'));
+    assert!(decoded_mtef.to_xml().contains('∥'));
+    assert!(!decoded_mtef.to_xml().contains('∽'));
+    assert!(!decoded_mtef.to_xml().contains('⫽'));
+
+    let (omml_docx, omml_summary) =
+        convert_bytes_to_omml_with(&vn_docx, &ToOmmlOptions::default()).unwrap();
+    assert_eq!(omml_summary.converted, 1);
+    let omml_doc = read_zip_entries(&omml_docx)
+        .into_iter()
+        .find(|(name, _)| name == "word/document.xml")
+        .unwrap()
+        .1;
+    let omml_xml = String::from_utf8(omml_doc).unwrap();
+    assert!(omml_xml.contains('∼') && omml_xml.contains('∥'));
+    assert!(!omml_xml.contains('∽') && !omml_xml.contains('⫽'));
+
+    for target in ["omml", "flat_opc_omml", "pptx_omml"] {
+        let resp = convert_snippet(&ConvertSnippetRequest {
+            data: formula.into(),
+            from: "latex".into(),
+            to: target.into(),
+            font_pt: 12.0,
+            symbol_notation: SymbolNotation::Vietnamese,
+        })
+        .unwrap();
+        assert!(resp.result.contains('∼') && resp.result.contains('∥'));
+        assert!(!resp.result.contains('∽') && !resp.result.contains('⫽'));
+    }
 }

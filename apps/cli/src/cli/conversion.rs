@@ -33,6 +33,7 @@ pub(super) fn convert_single_file_with_diagnostics(
         convert_to_omml_with_diagnostics(source, destination, &options, None)
     } else {
         let options = Options {
+            symbol_notation: args.symbol_notation.into(),
             mode: if args.omml_fallback {
                 EmbedMode::OmmlFallback
             } else {

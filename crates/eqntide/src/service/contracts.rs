@@ -63,6 +63,8 @@ format_kind!(FlatOpcSelection, "The equation-container family selected for Flat 
 /// Engine-owned ConvertDocumentRequest conversion data.
 #[derive(Clone, Debug)]
 pub struct ConvertDocumentRequest {
+    /// Geometry convention used for rendered MathType previews.
+    pub symbol_notation: crate::SymbolNotation,
     /// Input document path.
     pub input_path: String,
     /// Requested or completed output document path.
@@ -99,6 +101,8 @@ pub struct ConvertDocumentResponse {
 /// Engine-owned ConvertSnippetRequest conversion data.
 #[derive(Clone, Debug)]
 pub struct ConvertSnippetRequest<'input> {
+    /// Geometry convention used for rendered EMF/PNG previews (including MathType OLE previews).
+    pub symbol_notation: crate::SymbolNotation,
     /// Encoded equation input.
     pub data: Cow<'input, str>,
     /// Input format hint with the existing autodetection precedence.
@@ -107,6 +111,18 @@ pub struct ConvertSnippetRequest<'input> {
     pub to: EquationFormat,
     /// Point size override; document conversions also accept contextual Auto.
     pub font_pt: f32,
+}
+
+impl Default for ConvertSnippetRequest<'_> {
+    fn default() -> Self {
+        Self {
+            symbol_notation: crate::SymbolNotation::International,
+            data: Cow::Borrowed(""),
+            from: "auto".into(),
+            to: "omml".into(),
+            font_pt: 12.0,
+        }
+    }
 }
 
 /// Encoded artifact representation produced by equation conversion.
@@ -203,6 +219,7 @@ pub struct FlatOpcBatchItem {
 impl Default for ConvertDocumentRequest {
     fn default() -> Self {
         Self {
+            symbol_notation: crate::SymbolNotation::International,
             input_path: String::new(),
             output_path: None,
             target: DocumentTarget::Mathtype,

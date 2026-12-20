@@ -1,5 +1,7 @@
 //! Public settings and result types of a conversion run.
 
+use crate::SymbolNotation;
+
 /// Default contextual font size when document properties provide no size.
 pub const DEFAULT_FONT_PT: f32 = 12.0;
 
@@ -30,6 +32,8 @@ pub enum PreviewFormat {
 /// Conversion settings for mixed equations → Modern MathType (`convert*`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
+    /// Geometry convention used for rendered MathType previews.
+    pub symbol_notation: SymbolNotation,
     /// How equations are embedded.
     pub mode: EmbedMode,
     /// Fixed preview size in points, or contextual Auto sizing with a 12 pt fallback.
@@ -43,6 +47,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options {
+            symbol_notation: SymbolNotation::International,
             mode: EmbedMode::Preview,
             font_pt: None,
             preview: PreviewFormat::Emf,

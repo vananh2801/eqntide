@@ -96,6 +96,7 @@ pub fn convert_document_with_cancel_and_diagnostics(
             input,
             output,
             &Options {
+                symbol_notation: req.symbol_notation,
                 font_pt: req.font_pt,
                 preview,
                 mode: req.embed_mode,

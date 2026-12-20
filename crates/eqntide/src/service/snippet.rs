@@ -1,9 +1,7 @@
 //! Selective snippet encoding and returned artifact bytes.
 
 use super::*;
-use crate::{
-    mathml_to_mtef_bytes, mathml_to_omml_xml, render_emf, render_emf_with_mtef, render_preview,
-};
+use crate::{mathml_to_mtef_bytes, mathml_to_omml_xml, render_emf_with_mtef, render_preview};
 
 /// Convert a single equation snippet between supported formats (`omml`, `mathtype`,
 /// `flat_opc_*`, `mathml`, `latex`, `emf`, `png`, `picture`, `pptx_omml`).
@@ -22,6 +20,7 @@ pub fn convert_snippet(
             format!("failed to parse input equation: {err}"),
         )
     })?;
+    let display_math = crate::apply_symbol_notation(&math, req.symbol_notation);
     let mut response = ConvertSnippetResponse {
         result: String::new(),
         target_mode: None,
@@ -50,13 +49,18 @@ pub fn convert_snippet(
                     format!("{reason} is not supported in MathType"),
                 ));
             }
-            mathml_to_flat_opc_with_metrics(&math, FlatOpcMode::ModernMathtypeOleEmf, req.font_pt)
-                .map(|packaged| {
-                    response.width_pt = packaged.width_pt;
-                    response.height_pt = packaged.height_pt;
-                    response.depth_pt = packaged.depth_pt;
-                    packaged.xml
-                })
+            mathml_to_flat_opc_with_metrics(
+                &math,
+                FlatOpcMode::ModernMathtypeOleEmf,
+                req.font_pt,
+                req.symbol_notation,
+            )
+            .map(|packaged| {
+                response.width_pt = packaged.width_pt;
+                response.height_pt = packaged.height_pt;
+                response.depth_pt = packaged.depth_pt;
+                packaged.xml
+            })
         }
         "mathtype" => {
             if let Some(reason) = crate::mtef::check_mathtype_unsupported(&math) {
@@ -65,10 +69,8 @@ pub fn convert_snippet(
                     format!("{reason} is not supported in MathType"),
                 ));
             }
-            let mtef = mathml_to_mtef_bytes(&math)
-                .ok()
-                .map(|records| crate::mtef::build_mtef(&records));
-            if let Ok(pic) = render_emf_with_mtef(&math, req.font_pt, mtef.as_deref()) {
+            let mtef = build_optional_mtef(&math);
+            if let Ok(pic) = render_emf_with_mtef(&display_math, req.font_pt, mtef.as_deref()) {
                 response.artifacts.push(GeneratedArtifact {
                     kind: ArtifactKind::Emf,
                     bytes: pic.emf,
@@ -79,7 +81,12 @@ pub fn convert_snippet(
                 response.depth_pt = Some(pic.depth_pt);
             }
 
-            mathml_to_flat_opc(&math, FlatOpcMode::ModernMathtypeOleEmf, req.font_pt)
+            mathml_to_flat_opc_with_notation(
+                &math,
+                FlatOpcMode::ModernMathtypeOleEmf,
+                req.font_pt,
+                req.symbol_notation,
+            )
         }
         "picture" => {
             if let Some(reason) = crate::mtef::check_mathtype_unsupported(&math) {
@@ -88,16 +95,16 @@ pub fn convert_snippet(
                     format!("{reason} is not supported in MathType"),
                 ));
             }
-            let mtef = mathml_to_mtef_bytes(&math)
-                .ok()
-                .map(|records| crate::mtef::build_mtef(&records));
-            let pic = render_emf_with_mtef(&math, req.font_pt, mtef.as_deref()).map_err(|err| {
-                ServiceError::new(
-                    ServiceErrorKind::Execution,
-                    format!("EMF render failed: {err}"),
-                )
-            })?;
-            let png = render_preview(&math, req.font_pt).map_err(|err| {
+            let mtef = build_optional_mtef(&math);
+            let pic = render_emf_with_mtef(&display_math, req.font_pt, mtef.as_deref()).map_err(
+                |err| {
+                    ServiceError::new(
+                        ServiceErrorKind::Execution,
+                        format!("EMF render failed: {err}"),
+                    )
+                },
+            )?;
+            let png = render_preview(&display_math, req.font_pt).map_err(|err| {
                 ServiceError::new(
                     ServiceErrorKind::Execution,
                     format!("PNG render failed: {err}"),
@@ -164,9 +171,13 @@ pub fn convert_snippet(
         }
         "mathml" => Ok(math.to_xml()),
         "latex" => Ok(math.to_latex()),
-        "emf" | "emf_base64" => render_emf(&math, req.font_pt).map(|pic| base64_encode(&pic.emf)),
+        "emf" | "emf_base64" => {
+            let mtef = build_optional_mtef(&math);
+            render_emf_with_mtef(&display_math, req.font_pt, mtef.as_deref())
+                .map(|pic| base64_encode(&pic.emf))
+        }
         "png" | "png_base64" => {
-            render_preview(&math, req.font_pt).map(|pic| base64_encode(&pic.png))
+            render_preview(&display_math, req.font_pt).map(|pic| base64_encode(&pic.png))
         }
         other => {
             return Err(ServiceError::new(
@@ -182,4 +193,11 @@ pub fn convert_snippet(
         )
     })?;
     Ok(response)
+}
+
+fn build_optional_mtef(math: &crate::MathNode) -> Option<Vec<u8>> {
+    mathml_to_mtef_bytes(math)
+        .ok()
+        .filter(|records| !records.is_empty())
+        .map(|records| crate::mtef::build_mtef(&records))
 }

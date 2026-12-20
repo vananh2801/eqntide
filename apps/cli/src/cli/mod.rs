@@ -83,6 +83,10 @@ pub(super) struct Args {
     #[arg(long, value_enum, default_value_t = PreviewArg::Emf)]
     preview: PreviewArg,
 
+    /// Geometry symbol notation for rendered MathType EMF/PNG previews (international or vietnamese)
+    #[arg(long, value_enum, default_value_t = SymbolNotationArg::International)]
+    symbol_notation: SymbolNotationArg,
+
     /// Contextual Auto sizing or a fixed equation size in points for both targets
     #[arg(long, value_name = "auto|PT", default_value = "auto", value_parser = parse_font_size)]
     font_size: FontSizeArg,
@@ -122,6 +126,23 @@ impl Args {
 pub(super) enum PreviewArg {
     Emf,
     Png,
+}
+
+/// `--symbol-notation` values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum, Default)]
+pub(super) enum SymbolNotationArg {
+    #[default]
+    International,
+    Vietnamese,
+}
+
+impl From<SymbolNotationArg> for eqntide::SymbolNotation {
+    fn from(arg: SymbolNotationArg) -> Self {
+        match arg {
+            SymbolNotationArg::International => Self::International,
+            SymbolNotationArg::Vietnamese => Self::Vietnamese,
+        }
+    }
 }
 
 /// Run the CLI with the process's real stdout / stderr. Returns the exit code.

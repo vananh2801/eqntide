@@ -69,8 +69,8 @@ pub use docx::{
     convert_bytes_to_omml_with, convert_bytes_to_omml_with_diagnostics, convert_bytes_with,
     convert_bytes_with_diagnostics, convert_to_omml, convert_to_omml_with,
     convert_to_omml_with_diagnostics, convert_with, convert_with_diagnostics, flat_opc_to_mathml,
-    mathml_to_flat_opc, ConversionSummary, EmbedMode, EquationDiagnostic, FlatOpcMode, Options,
-    PreviewFormat, ToOmmlOptions,
+    mathml_to_flat_opc, mathml_to_flat_opc_with_notation, ConversionSummary, EmbedMode,
+    EquationDiagnostic, FlatOpcMode, Options, PreviewFormat, ToOmmlOptions,
 };
 pub use error::{Error, Result};
 pub use mathml::MathNode;

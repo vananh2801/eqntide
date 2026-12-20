@@ -83,6 +83,7 @@ fn document_failures_distinguish_missing_cancelled_and_execution_errors() {
 #[test]
 fn format_hints_retain_autodetection_and_distinct_invalid_or_unsupported_errors() {
     let request = ConvertSnippetRequest {
+        symbol_notation: Default::default(),
         data: "<math><mi>x</mi></math>".into(),
         from: "unrecognized_hint".into(),
         to: "latex".into(),
@@ -98,6 +99,7 @@ fn format_hints_retain_autodetection_and_distinct_invalid_or_unsupported_errors(
         ServiceErrorKind::InvalidInput
     );
     let unsupported = ConvertSnippetRequest {
+        symbol_notation: Default::default(),
         data: r"\enclose{longdiv}{144}".into(),
         from: "latex".into(),
         to: "omml".into(),
@@ -112,6 +114,7 @@ fn format_hints_retain_autodetection_and_distinct_invalid_or_unsupported_errors(
 #[test]
 fn direct_picture_conversion_returns_encoded_content_for_the_caller() {
     let request = ConvertSnippetRequest {
+        symbol_notation: Default::default(),
         data: "x+1".into(),
         from: "latex".into(),
         to: "picture".into(),

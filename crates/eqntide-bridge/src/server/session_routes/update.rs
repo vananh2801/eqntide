@@ -1,8 +1,8 @@
 //! Apply equation updates and publish the resulting session artifacts.
 
 use eqntide::{
-    mathml_to_flat_opc, mathml_to_mtef_bytes, mathml_to_omml_xml, render_emf_with_mtef,
-    render_preview, FlatOpcMode, MathNode,
+    apply_symbol_notation, mathml_to_flat_opc_with_notation, mathml_to_mtef_bytes,
+    mathml_to_omml_xml, render_emf_with_mtef, render_preview, FlatOpcMode, MathNode,
 };
 use tiny_http::Request;
 
@@ -197,12 +197,16 @@ pub(super) fn handle_session_update(
         );
         return error_response(422, &msg, origin);
     }
+    let notation = update
+        .symbol_notation
+        .unwrap_or_else(eqntide::config::load_active_symbol_notation);
+    let display_math = apply_symbol_notation(&math, notation);
     let mode = if is_mathtype {
         FlatOpcMode::ModernMathtypeOleEmf
     } else {
         FlatOpcMode::ModernOmml
     };
-    let flat_opc = match mathml_to_flat_opc(&math, mode, update.font_pt) {
+    let flat_opc = match mathml_to_flat_opc_with_notation(&math, mode, update.font_pt, notation) {
         Ok(flat_opc) => flat_opc,
         Err(error) => {
             let msg = format!("failed to package Flat OPC: {error}");
@@ -255,7 +259,7 @@ pub(super) fn handle_session_update(
         let mtef = mathml_to_mtef_bytes(&math)
             .ok()
             .map(|records| eqntide::mtef::build_mtef(&records));
-        let picture = match render_emf_with_mtef(&math, update.font_pt, mtef.as_deref()) {
+        let picture = match render_emf_with_mtef(&display_math, update.font_pt, mtef.as_deref()) {
             Ok(pic) => pic,
             Err(error) => {
                 let msg = format!("failed to render EMF: {error}");
@@ -277,7 +281,7 @@ pub(super) fn handle_session_update(
             }
         };
         let png_preview = if is_presentation {
-            match render_preview(&math, update.font_pt) {
+            match render_preview(&display_math, update.font_pt) {
                 Ok(pic) => Some(pic),
                 Err(error) => {
                     let msg = format!("failed to render PNG: {error}");

@@ -31,8 +31,8 @@ mod package;
 pub use base64::{base64_decode, base64_encode};
 use builders::*;
 use decode::*;
-pub use package::mathml_to_flat_opc;
 pub(crate) use package::mathml_to_flat_opc_with_metrics;
+pub use package::{mathml_to_flat_opc, mathml_to_flat_opc_with_notation};
 
 mod batch_extract;
 
