@@ -116,7 +116,7 @@ pub struct ConvertSnippetRequest<'input> {
 impl Default for ConvertSnippetRequest<'_> {
     fn default() -> Self {
         Self {
-            symbol_notation: crate::SymbolNotation::International,
+            symbol_notation: crate::SymbolNotation::Textbook,
             data: Cow::Borrowed(""),
             from: "auto".into(),
             to: "omml".into(),
@@ -219,7 +219,7 @@ pub struct FlatOpcBatchItem {
 impl Default for ConvertDocumentRequest {
     fn default() -> Self {
         Self {
-            symbol_notation: crate::SymbolNotation::International,
+            symbol_notation: crate::SymbolNotation::Textbook,
             input_path: String::new(),
             output_path: None,
             target: DocumentTarget::Mathtype,

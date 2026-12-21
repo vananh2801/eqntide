@@ -127,7 +127,7 @@ impl Fonts {
         }
         let (font, id) = self.pick_styled(style, ch, ssty);
         let upem = Self::units_per_em(font);
-        if ch == '∽' {
+        if ch == TEXTBOOK_BACKSIM_GLYPH {
             let (_, y_min, _, y_max) = Self::glyph_bbox(font, id)?;
             let segments = outline_to_segments(font, id, upem, upem, 0.0, 0.0)?;
             // Outline extraction uses y-down coordinates even at design-unit scale.
@@ -201,6 +201,7 @@ impl Fonts {
     }
 
     pub fn has_glyph(&self, ch: char) -> bool {
-        matches!(ch, '△' | '∽') || self.pick(MathStyle::Text, ch).1 != GlyphId::NOTDEF
+        matches!(ch, '△' | TEXTBOOK_BACKSIM_GLYPH)
+            || self.pick(MathStyle::Text, ch).1 != GlyphId::NOTDEF
     }
 }

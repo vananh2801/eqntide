@@ -66,7 +66,9 @@ pub fn line(null: bool) -> Vec<u8> {
 /// CHAR record. Only the low 16 bits of `unicode_val` are stored (MTCode).
 /// When `typeface` refers to an explicit Euclid font (`TF_FRAKTUR`, `TF_SCRIPT`,
 /// `TF_DOUBLESTRUCK`), `mtefOPT_CHAR_ENC_CHAR_8` (`0x04`) is set and the 8-bit
-/// ASCII glyph position in that font is appended.
+/// ASCII glyph position in that font is appended. Other typefaces, including
+/// Yu Gothic / Malgun Gothic / MS Gothic with `WinAllCodePages`, use the standard 5-byte record with
+/// `opts = 0x00`, matching MathType 7 without an extra encoded glyph position.
 pub fn char_record(typeface: u8, unicode_val: u32) -> Vec<u8> {
     if let Some(font_pos) = explicit_font_position(typeface, unicode_val) {
         vec![

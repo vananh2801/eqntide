@@ -4,9 +4,11 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SymbolNotation {
-    /// Standard LaTeX similarity and parallelism symbols.
+    /// Textbook geometry convention (curled lazy-S `\backsim` and slanted `\parallel`).
     #[default]
-    International,
-    /// Vietnamese textbook similarity and parallelism symbols.
-    Vietnamese,
+    #[serde(alias = "vietnamese")]
+    Textbook,
+    /// Standard AMS / LaTeX geometry convention (reversed tilde `\backsim` and vertical `\parallel`).
+    #[serde(alias = "international")]
+    Ams,
 }

@@ -17,8 +17,9 @@
 //!   `MathType_MTCode.xml` and `char.xsl`.
 
 use super::typeface::{
-    py_isdigit, TF_DOUBLESTRUCK, TF_FRAKTUR, TF_FRAKTUR_BOLD, TF_FUNCTION, TF_LCGREEK, TF_MTEXTRA,
-    TF_NUMBER, TF_SCRIPT, TF_SCRIPT_BOLD, TF_SYMBOL, TF_TEXT, TF_UCGREEK, TF_VARIABLE, TF_VECTOR,
+    py_isdigit, TF_BACKSIM, TF_DOUBLESTRUCK, TF_FRAKTUR, TF_FRAKTUR_BOLD, TF_FUNCTION, TF_LCGREEK,
+    TF_MTEXTRA, TF_NUMBER, TF_PARALLEL, TF_SCRIPT, TF_SCRIPT_BOLD, TF_SYMBOL, TF_TEXT, TF_UCGREEK,
+    TF_VARIABLE, TF_VECTOR,
 };
 
 /// Map an uppercase ASCII letter `'A'..='Z'` to its MathType Double-Struck
@@ -607,6 +608,14 @@ pub fn map_char_with_variant(ch: char, mathvariant: Option<&str>, default_tf: u8
     if ch == '~' || ch == '∼' || cp == 0x223C {
         return (TF_SYMBOL, 0x223C);
     }
+    // Reversed tilde uses a Unicode glyph position in the notation-specific backsim font.
+    if cp == 0x223D {
+        return (TF_BACKSIM, 0x223D);
+    }
+    // Parallel relation uses MS Gothic (Plain) under Textbook and MT Extra under Ams.
+    if cp == 0x2225 || cp == 0x2AFD {
+        return (TF_PARALLEL, 0x2225);
+    }
     // Increment / Delta: map to Greek Capital Delta in Symbol font
     if cp == 0x2206 {
         return (TF_UCGREEK, 0x0394);
@@ -728,6 +737,22 @@ mod tests {
             map_char_with_variant('𝛼', None, TF_VARIABLE),
             (TF_LCGREEK, 0x03B1)
         );
+    }
+
+    #[test]
+    fn test_similarity_and_parallel_typefaces() {
+        for (symbol, typeface, code) in [
+            ('∽', TF_BACKSIM, 0x223D),
+            ('~', TF_SYMBOL, 0x223C),
+            ('∼', TF_SYMBOL, 0x223C),
+            ('∥', TF_PARALLEL, 0x2225),
+            ('⫽', TF_PARALLEL, 0x2225),
+        ] {
+            assert_eq!(
+                map_char_with_variant(symbol, None, TF_SYMBOL),
+                (typeface, code)
+            );
+        }
     }
 
     #[test]

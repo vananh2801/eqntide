@@ -83,13 +83,80 @@ const EUCLID_FONT_DEFS: &[u8] = b"\
 \x08\x01\x01\
 \x08\x02\x01";
 
-/// Check whether `equation_bytes` contains any `CHAR` record (`0x02`) that uses
-/// one of the explicit Euclid font styles (`0x7B..=0x7F` with `mtefOPT_CHAR_ENC_CHAR_8 = 0x04`).
-fn uses_euclid_font_defs(equation_bytes: &[u8]) -> bool {
-    equation_bytes
-        .windows(3)
-        .any(|w| w[0] == 0x02 && (w[1] & 0x04) != 0 && (0x7B..=0x7F).contains(&w[2]))
-}
+/// Font #4 uses explicit WinAllCodePages encoding #8; style #6 selects it as Bold.
+/// All encodings precede fonts, which precede styles, matching native MathType order.
+const EUCLID_AND_YU_GOTHIC_FONT_DEFS: &[u8] = b"\
+\x13EuclidFraktur\x00\
+\x13EuclidMath1\x00\
+\x13EuclidMath2\x00\
+\x13WinAllCodePages\x00\
+\x11\x05Euclid Fraktur\x00\
+\x11\x06Euclid Math One\x00\
+\x11\x07Euclid Math Two\x00\
+\x11\x08Yu Gothic\x00\
+\x08\x01\x00\
+\x08\x02\x00\
+\x08\x03\x00\
+\x08\x01\x01\
+\x08\x02\x01\
+\x08\x04\x01";
+
+/// Font #4 (`MS Gothic`) uses WinAllCodePages encoding #8; style #7 selects it as Plain.
+/// Style #6 is an unused placeholder so explicit typeface `TF_PARALLEL` (`-7`) keeps index #7.
+const EUCLID_AND_MS_GOTHIC_FONT_DEFS: &[u8] = b"\
+\x13EuclidFraktur\x00\
+\x13EuclidMath1\x00\
+\x13EuclidMath2\x00\
+\x13WinAllCodePages\x00\
+\x11\x05Euclid Fraktur\x00\
+\x11\x06Euclid Math One\x00\
+\x11\x07Euclid Math Two\x00\
+\x11\x08MS Gothic\x00\
+\x08\x01\x00\
+\x08\x02\x00\
+\x08\x03\x00\
+\x08\x01\x01\
+\x08\x02\x01\
+\x08\x01\x00\
+\x08\x04\x00";
+
+/// Fonts #4 (`Yu Gothic`) and #5 (`MS Gothic`) share WinAllCodePages encoding #8:
+/// style #6 selects `Yu Gothic` Bold (`TF_BACKSIM`) and style #7 selects `MS Gothic` Plain (`TF_PARALLEL`).
+const EUCLID_AND_TEXTBOOK_FONT_DEFS: &[u8] = b"\
+\x13EuclidFraktur\x00\
+\x13EuclidMath1\x00\
+\x13EuclidMath2\x00\
+\x13WinAllCodePages\x00\
+\x11\x05Euclid Fraktur\x00\
+\x11\x06Euclid Math One\x00\
+\x11\x07Euclid Math Two\x00\
+\x11\x08Yu Gothic\x00\
+\x11\x08MS Gothic\x00\
+\x08\x01\x00\
+\x08\x02\x00\
+\x08\x03\x00\
+\x08\x01\x01\
+\x08\x02\x01\
+\x08\x04\x01\
+\x08\x05\x00";
+
+/// Font #4 uses explicit WinAllCodePages encoding #8; style #6 selects it as Plain.
+/// All encodings precede fonts, which precede styles, matching native MathType order.
+const EUCLID_AND_MALGUN_GOTHIC_FONT_DEFS: &[u8] = b"\
+\x13EuclidFraktur\x00\
+\x13EuclidMath1\x00\
+\x13EuclidMath2\x00\
+\x13WinAllCodePages\x00\
+\x11\x05Euclid Fraktur\x00\
+\x11\x06Euclid Math One\x00\
+\x11\x07Euclid Math Two\x00\
+\x11\x08Malgun Gothic\x00\
+\x08\x01\x00\
+\x08\x02\x00\
+\x08\x03\x00\
+\x08\x01\x01\
+\x08\x02\x01\
+\x08\x04\x00";
 
 /// Inspect a [`crate::MathNode`] tree for mathematical structures that are not natively supported
 /// in MathType MTEF 5.0.
@@ -148,6 +215,11 @@ pub fn check_mathtype_unsupported_latex(latex: &str) -> Option<&'static str> {
 /// Wrap equation content bytes in a complete MTEF 5.0 stream (the part that
 /// follows the 28-byte `EQNOLEFILEHDR`).
 pub fn build_mtef(equation_bytes: &[u8]) -> Vec<u8> {
+    build_mtef_with_notation(equation_bytes, crate::SymbolNotation::default())
+}
+
+/// Wrap equation records in MTEF 5.0 with notation-specific geometry font definitions.
+pub fn build_mtef_with_notation(equation_bytes: &[u8], notation: crate::SymbolNotation) -> Vec<u8> {
     let header: [u8; 12] = [
         0x05, // MTEF version 5
         0x00, // platform: 0 = Windows
@@ -157,21 +229,40 @@ pub fn build_mtef(equation_bytes: &[u8]) -> Vec<u8> {
         0x44, 0x53, 0x4D, 0x54, 0x35, 0x00, // app key "DSMT5\0"
         0x00, // equation options: 0 = display/block
     ];
-    let has_euclid = uses_euclid_font_defs(equation_bytes);
-    let extra_len = if has_euclid {
-        EUCLID_FONT_DEFS.len()
-    } else {
-        0
+    let has_backsim = uses_backsim_font_defs(equation_bytes);
+    let has_parallel = uses_parallel_font_defs(equation_bytes);
+    let font_defs = match notation {
+        crate::SymbolNotation::Textbook => match (has_backsim, has_parallel) {
+            (true, true) => EUCLID_AND_TEXTBOOK_FONT_DEFS,
+            (true, false) => EUCLID_AND_YU_GOTHIC_FONT_DEFS,
+            (false, true) => EUCLID_AND_MS_GOTHIC_FONT_DEFS,
+            (false, false) if uses_euclid_font_defs(equation_bytes) => EUCLID_FONT_DEFS,
+            (false, false) => &[],
+        },
+        crate::SymbolNotation::Ams => {
+            if has_backsim {
+                EUCLID_AND_MALGUN_GOTHIC_FONT_DEFS
+            } else if uses_euclid_font_defs(equation_bytes) {
+                EUCLID_FONT_DEFS
+            } else {
+                &[]
+            }
+        }
     };
-    let mut out = Vec::with_capacity(header.len() + extra_len + equation_bytes.len() + 12);
+    let rewritten_ams;
+    let body_bytes = if notation == crate::SymbolNotation::Ams && has_parallel {
+        rewritten_ams = rewrite_parallel_to_mtextra(equation_bytes);
+        rewritten_ams.as_slice()
+    } else {
+        equation_bytes
+    };
+    let mut out = Vec::with_capacity(header.len() + font_defs.len() + body_bytes.len() + 12);
     out.extend_from_slice(&header);
-    if has_euclid {
-        out.extend_from_slice(EUCLID_FONT_DEFS);
-    }
+    out.extend_from_slice(font_defs);
     // main line: FULL + LINE + content + END
     out.extend_from_slice(FULL);
     out.extend(line(false));
-    out.extend_from_slice(equation_bytes);
+    out.extend_from_slice(body_bytes);
     out.extend_from_slice(END);
     out
 }
@@ -179,7 +270,15 @@ pub fn build_mtef(equation_bytes: &[u8]) -> Vec<u8> {
 /// Build the complete `Equation Native` OLE stream:
 /// `EQNOLEFILEHDR` (28 bytes) + MTEF data.
 pub fn make_equation_native(equation_bytes: &[u8]) -> Vec<u8> {
-    let mtef_data = build_mtef(equation_bytes);
+    make_equation_native_with_notation(equation_bytes, crate::SymbolNotation::default())
+}
+
+/// Build the complete `Equation Native` OLE stream with notation-specific fonts.
+pub fn make_equation_native_with_notation(
+    equation_bytes: &[u8],
+    notation: crate::SymbolNotation,
+) -> Vec<u8> {
+    let mtef_data = build_mtef_with_notation(equation_bytes, notation);
     // EQNOLEFILEHDR: cbHdr(WORD) + version(DWORD) + cf(WORD) + cbObject(DWORD) + reserved(16)
     let mut out = Vec::with_capacity(28 + mtef_data.len());
     out.extend_from_slice(&28u16.to_le_bytes());
@@ -188,6 +287,53 @@ pub fn make_equation_native(equation_bytes: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&(mtef_data.len() as u32).to_le_bytes());
     out.extend_from_slice(&[0u8; 16]);
     out.extend(mtef_data);
+    out
+}
+
+/// Check for explicit Euclid CHAR records with 8-bit font positions.
+fn uses_euclid_font_defs(equation_bytes: &[u8]) -> bool {
+    equation_bytes.windows(3).any(|window| {
+        window[0] == 0x02 && (window[1] & 0x04) != 0 && (0x7B..=0x7F).contains(&window[2])
+    })
+}
+
+/// Check for explicit backsim CHAR records (`typeface == TF_BACKSIM`, `MTCode == 0x223D`).
+fn uses_backsim_font_defs(equation_bytes: &[u8]) -> bool {
+    equation_bytes.windows(5).any(|window| {
+        window[0] == 0x02
+            && (window[1] & !0x01) == 0
+            && window[2] == TF_BACKSIM.wrapping_add(128)
+            && window[3] == 0x3D
+            && window[4] == 0x22
+    })
+}
+
+/// Check for explicit parallel CHAR records (`typeface == TF_PARALLEL`, `MTCode == 0x2225`).
+fn uses_parallel_font_defs(equation_bytes: &[u8]) -> bool {
+    equation_bytes.windows(5).any(is_parallel_char_record)
+}
+
+fn is_parallel_char_record(window: &[u8]) -> bool {
+    window.len() == 5
+        && window[0] == 0x02
+        && (window[1] & !0x01) == 0
+        && window[2] == TF_PARALLEL.wrapping_add(128)
+        && window[3] == 0x25
+        && window[4] == 0x22
+}
+
+/// Rewrite `TF_PARALLEL` `0x2225` CHAR records to built-in `TF_MTEXTRA` for AMS mode.
+fn rewrite_parallel_to_mtextra(equation_bytes: &[u8]) -> Vec<u8> {
+    let mut out = equation_bytes.to_vec();
+    let mut idx = 0;
+    while idx + 5 <= out.len() {
+        if is_parallel_char_record(&out[idx..idx + 5]) {
+            out[idx + 2] = TF_MTEXTRA.wrapping_add(128);
+            idx += 5;
+        } else {
+            idx += 1;
+        }
+    }
     out
 }
 

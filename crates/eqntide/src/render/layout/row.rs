@@ -131,6 +131,7 @@ impl Layout {
                     &kid.text,
                     kid.attr("form"),
                     kid.attr("stretchy"),
+                    kid.attr(crate::notation::TEXTBOOK_BACKSIM_ATTR) == Some("true"),
                     em,
                     &mut atoms,
                     ssty,
@@ -159,7 +160,7 @@ impl Layout {
                     let text = &kid.text;
                     let digits = text.chars().all(|ch| ch.is_ascii_digit());
                     if !digits && text.chars().count() == 1 && !text_clean.is_empty() {
-                        self.atoms_mo(text, None, None, em, &mut atoms, ssty);
+                        self.atoms_mo(text, None, None, false, em, &mut atoms, ssty);
                     } else {
                         let face = if kid.attr("mathvariant") == Some("bold") {
                             Face::VectorMatrix
@@ -328,11 +329,13 @@ impl Layout {
     }
 
     /// Push laid-out operator/delimiter atoms for an `<mo>` text string.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn atoms_mo(
         &self,
         text: &str,
         form: Option<&str>,
         stretchy: Option<&str>,
+        textbook_backsim: bool,
         em: f32,
         out: &mut Vec<Atom>,
         ssty: u8,
@@ -365,13 +368,18 @@ impl Layout {
                 StretchPolicy::None
             };
             let is_large_op = is_integral(ch) || is_big_op(ch);
+            let glyph_char = if ch == '∽' && textbook_backsim {
+                crate::render::font::TEXTBOOK_BACKSIM_GLYPH
+            } else {
+                display_char(ch)
+            };
             let layout_box = if is_integral(ch) {
                 self.integral_without_limits(ch, 1.45 * em, em)
                     .unwrap_or_else(|| self.glyph_styled(display_char(ch), Face::Symbol, em, ssty))
             } else if is_big_op(ch) {
                 self.big_glyph(ch, Face::ExtraMath, em, 1.45)
             } else {
-                self.glyph_styled(display_char(ch), Face::Symbol, em, ssty)
+                self.glyph_styled(glyph_char, Face::Symbol, em, ssty)
             };
             out.push(Atom {
                 class,
@@ -519,7 +527,7 @@ impl Layout {
                     is_large_op: false,
                 });
             } else {
-                self.atoms_mo(&ch.to_string(), None, None, em, out, ssty);
+                self.atoms_mo(&ch.to_string(), None, None, false, em, out, ssty);
             }
         }
     }
@@ -618,7 +626,7 @@ mod wrapped_table_tests {
     use crate::render::render_interactive;
 
     #[test]
-    fn vietnamese_geometry_symbols_use_relational_spacing() {
+    fn textbook_geometry_symbols_use_relational_spacing() {
         let mut layout = Layout {
             font_set: fonts(),
             depth: 0,
@@ -636,7 +644,7 @@ mod wrapped_table_tests {
                 cramped: true,
             },
         ];
-        for (symbol, international_symbol) in [('∽', '∼'), ('⫽', '∥')] {
+        for (symbol, ams_symbol) in [('∽', '∽'), ('∼', '∼'), ('⫽', '∥')] {
             for context in contexts {
                 let expected_spacing = if context.is_script() {
                     0.0
@@ -651,8 +659,11 @@ mod wrapped_table_tests {
                     layout.spacing(Class::Rel, Class::Ord, em, context),
                     expected_spacing
                 );
-                for relation in [symbol, international_symbol] {
-                    let operator = MathNode::leaf("mo", &relation.to_string());
+                for (relation, textbook) in [(symbol, true), (ams_symbol, false)] {
+                    let mut operator = MathNode::leaf("mo", &relation.to_string());
+                    if textbook && relation == '∽' {
+                        operator.set_attr(crate::notation::TEXTBOOK_BACKSIM_ATTR, "true");
+                    }
                     assert!(crate::symbols::relations::contains(relation));
                     assert!(!crate::symbols::operators::is_binary(relation));
                     assert_eq!(class_of(relation), Class::Rel);
@@ -676,6 +687,15 @@ mod wrapped_table_tests {
                     let right_spacing =
                         layout.row(&nodes[1..], em, context).unwrap().w - widths[1] - widths[2];
                     let whole = layout.row(&nodes, em, context).unwrap();
+                    let expected_glyph = if textbook && relation == '∽' {
+                        crate::render::font::TEXTBOOK_BACKSIM_GLYPH
+                    } else {
+                        relation
+                    };
+                    assert!(whole.items.iter().any(
+                        |item| matches!(item, Item::Glyph { ch, .. } if *ch == expected_glyph)
+                    ));
+
                     assert!((left_spacing - expected_spacing).abs() < 1e-4);
                     assert!((right_spacing - expected_spacing).abs() < 1e-4);
                     assert!(
@@ -947,8 +967,24 @@ mod wrapped_table_tests {
             depth: 0,
         };
         let mut atoms = Vec::new();
-        layout.atoms_mo("∥", Some("prefix"), Some("true"), 18.0, &mut atoms, 0);
-        layout.atoms_mo("∥", Some("postfix"), Some("true"), 18.0, &mut atoms, 0);
+        layout.atoms_mo(
+            "∥",
+            Some("prefix"),
+            Some("true"),
+            false,
+            18.0,
+            &mut atoms,
+            0,
+        );
+        layout.atoms_mo(
+            "∥",
+            Some("postfix"),
+            Some("true"),
+            false,
+            18.0,
+            &mut atoms,
+            0,
+        );
         assert_eq!(atoms[0].fence_role, FenceRole::Prefix);
         assert_eq!(atoms[0].class, Class::Open);
         assert_eq!(atoms[1].fence_role, FenceRole::Postfix);

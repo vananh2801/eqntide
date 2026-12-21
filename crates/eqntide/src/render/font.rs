@@ -22,6 +22,9 @@ mod selection;
 
 use geometry::{outline_to_segments, rasterize_segments, segments_bounds, segments_to_polys};
 
+/// Render-private sentinel for the vertically flipped U+223E textbook backsim glyph.
+pub(crate) const TEXTBOOK_BACKSIM_GLYPH: char = '\u{E001}';
+
 static FONT_REGULAR: &[u8] =
     include_bytes!("../../../../assets/fonts/stixfonts-2.13b171/STIXTwoText-Regular.ttf");
 static FONT_ITALIC: &[u8] =

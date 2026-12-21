@@ -114,7 +114,8 @@ pub(super) fn convert_mathml_to_omml_checked(
     if let Some(reason) = crate::omml::check_omml_unsupported(mathml) {
         return Ok(OmmlConvertOutcome::Skipped(reason));
     }
-    let mut omml = mathml_to_omml(mathml)?;
+    let canonical = crate::apply_symbol_notation(mathml, crate::SymbolNotation::Ams);
+    let mut omml = mathml_to_omml(&canonical)?;
     if let Some(ref font) = options.math_font {
         apply_math_font(&mut omml, font);
     }

@@ -140,3 +140,23 @@ fn direct_picture_conversion_returns_encoded_content_for_the_caller() {
     assert!(output.mathml.unwrap().contains("<math"));
     assert!(output.result.is_empty());
 }
+
+#[test]
+fn conversion_contracts_default_to_textbook_notation() {
+    assert_eq!(
+        crate::SymbolNotation::default(),
+        crate::SymbolNotation::Textbook
+    );
+    assert_eq!(
+        ConvertSnippetRequest::default().symbol_notation,
+        crate::SymbolNotation::Textbook
+    );
+    assert_eq!(
+        ConvertDocumentRequest::default().symbol_notation,
+        crate::SymbolNotation::Textbook
+    );
+    assert_eq!(
+        crate::docx::Options::default().symbol_notation,
+        crate::SymbolNotation::Textbook
+    );
+}

@@ -123,6 +123,8 @@ pub(super) fn encode_mo(node: &MathNode) -> Vec<u8> {
         return char_record(typeface, mt_code);
     }
     let variant = node.attr("mathvariant");
+    let is_explicit_fence =
+        node.attr("fence") == Some("true") || node.attr("stretchy") == Some("true");
     let chars: Vec<char> = text
         .chars()
         .filter(|ch| !ch.is_whitespace() && *ch != '\u{2061}')
@@ -131,7 +133,11 @@ pub(super) fn encode_mo(node: &MathNode) -> Vec<u8> {
     let mut idx = 0;
     while idx < chars.len() {
         let ch = chars[idx];
-        let (typeface, mt_code) = map_char_with_variant(ch, variant, TF_SYMBOL);
+        let (typeface, mt_code) = if is_explicit_fence && ch == '∥' {
+            (TF_MTEXTRA, 0x2225)
+        } else {
+            map_char_with_variant(ch, variant, TF_SYMBOL)
+        };
         idx += 1;
         out.extend(emit_char_with_combining_marks(
             &chars, &mut idx, typeface, mt_code,

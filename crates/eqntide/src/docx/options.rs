@@ -47,7 +47,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options {
-            symbol_notation: SymbolNotation::International,
+            symbol_notation: SymbolNotation::Textbook,
             mode: EmbedMode::Preview,
             font_pt: None,
             preview: PreviewFormat::Emf,

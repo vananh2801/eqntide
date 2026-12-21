@@ -8,13 +8,13 @@ use super::*;
 /// * `mode`: Packaging mode ([`FlatOpcMode::ModernOmml`] or [`FlatOpcMode::ModernMathtypeOleEmf`]).
 /// * `font_pt`: Point size used for rendering vector EMF dimensions (e.g. `12.0`).
 pub fn mathml_to_flat_opc(math: &MathNode, mode: FlatOpcMode, font_pt: f32) -> Result<String> {
-    mathml_to_flat_opc_with_notation(math, mode, font_pt, crate::SymbolNotation::International)
+    mathml_to_flat_opc_with_notation(math, mode, font_pt, crate::SymbolNotation::Textbook)
 }
 
 /// Package a single equation (`MathNode`) into Flat OPC XML, applying `symbol_notation`
-/// only to the rendered EMF preview of [`FlatOpcMode::ModernMathtypeOleEmf`].
+/// to the backsim font and rendered EMF preview of [`FlatOpcMode::ModernMathtypeOleEmf`].
 ///
-/// Embedded OMML and MTEF binary payloads always preserve canonical international characters.
+/// Embedded OMML and MTEF binary payloads always preserve canonical standard characters.
 pub fn mathml_to_flat_opc_with_notation(
     math: &MathNode,
     mode: FlatOpcMode,
@@ -26,7 +26,7 @@ pub fn mathml_to_flat_opc_with_notation(
 
 /// Package a single equation (`MathNode`) into Flat OPC XML and return any rendered EMF metrics.
 ///
-/// `symbol_notation` affects only the rendered EMF preview of [`FlatOpcMode::ModernMathtypeOleEmf`];
+/// `symbol_notation` affects the backsim font and rendered EMF preview of [`FlatOpcMode::ModernMathtypeOleEmf`];
 /// embedded OMML and MTEF payloads always remain canonical.
 pub(crate) fn mathml_to_flat_opc_with_metrics(
     math: &MathNode,
@@ -79,11 +79,15 @@ pub(crate) fn mathml_to_flat_opc_with_metrics(
             if mtef_bytes.is_empty() {
                 return Err(Error::InvalidMtef("empty MTEF stream generated".into()));
             }
-            let native_stream = make_equation_native(&mtef_bytes);
+            let native_stream = if symbol_notation == crate::SymbolNotation::default() {
+                make_equation_native(&mtef_bytes)
+            } else {
+                crate::mtef::make_equation_native_with_notation(&mtef_bytes, symbol_notation)
+            };
             let ole_bin = make_ole(&native_stream)?;
             // Template record tags (3/5) overlap MTEF version bytes.
             // Pass a complete stream, never let the renderer guess from raw records.
-            let complete_mtef = crate::mtef::build_mtef(&mtef_bytes);
+            let complete_mtef = crate::mtef::build_mtef_with_notation(&mtef_bytes, symbol_notation);
             let display_math = crate::apply_symbol_notation(math, symbol_notation);
             let emf_pic = render_emf_with_mtef(&display_math, font_pt, Some(&complete_mtef))?;
             width_pt = Some(emf_pic.width_pt);

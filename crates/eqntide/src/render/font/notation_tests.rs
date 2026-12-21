@@ -3,9 +3,78 @@ use crate::latex::parse_latex_to_mathml;
 use crate::{apply_symbol_notation, SymbolNotation};
 
 #[test]
-fn lazy_s_metrics_and_outlines_use_the_reflected_inverted_lazy_s() {
+fn ams_backsim_uses_native_stix_reversed_tilde() {
     let font_set = fonts();
     assert!(font_set.has_glyph('∽'));
+    let native_id = Charmap::new(&font_set.math).map('∽').unwrap();
+    let upem = Fonts::units_per_em(&font_set.math);
+    let native_segments =
+        outline_to_segments(&font_set.math, native_id, upem, 1000.0, 50.0, 800.0).unwrap();
+    let (min_x, min_y, max_x, max_y) = segments_bounds(&native_segments).unwrap();
+    let mut expected_canvas = Canvas::new(1100, 1100);
+    rasterize_segments(
+        &native_segments,
+        min_x,
+        min_y,
+        max_x,
+        max_y,
+        &mut expected_canvas,
+    );
+    let mut actual_canvas = Canvas::new(1100, 1100);
+    font_set.draw(
+        MathStyle::Symbol,
+        '∽',
+        1000.0,
+        50.0,
+        800.0,
+        &mut actual_canvas,
+    );
+    assert!(actual_canvas.cov.iter().any(|coverage| *coverage > 0.9));
+    assert_eq!(actual_canvas.cov, expected_canvas.cov);
+
+    for level in 0..=2 {
+        let glyph_id = GlyphId::from(font_set.ssty_glyph(native_id.to_u32() as u16, level));
+        let expected =
+            outline_to_segments(&font_set.math, glyph_id, upem, 1000.0, 0.0, 0.0).unwrap();
+        let native = font_set
+            .glyph_segments_styled(MathStyle::Symbol, '∽', 1000.0, 0.0, 0.0, level)
+            .unwrap();
+        assert_eq!(native, expected);
+        assert_ne!(
+            native,
+            font_set
+                .glyph_segments_styled(
+                    MathStyle::Symbol,
+                    TEXTBOOK_BACKSIM_GLYPH,
+                    1000.0,
+                    0.0,
+                    0.0,
+                    level
+                )
+                .unwrap()
+        );
+        let metrics = GlyphMetrics::new(&font_set.math, Size::unscaled(), LocationRef::default());
+        assert_eq!(
+            font_set.advance_styled(MathStyle::Symbol, '∽', upem, level),
+            metrics.advance_width(glyph_id).unwrap()
+        );
+        let (min_x, min_y, max_x, max_y) =
+            Fonts::glyph_px_bounds(&font_set.math, glyph_id, upem, 0.0, 0.0).unwrap();
+        assert_eq!(
+            font_set.ink_styled(MathStyle::Symbol, '∽', upem, level),
+            ((-min_y).max(0.0), max_y.max(0.0))
+        );
+        assert_eq!(
+            font_set.ink_x_styled(MathStyle::Symbol, '∽', upem, level),
+            (min_x, max_x)
+        );
+    }
+}
+
+#[test]
+fn textbook_backsim_metrics_and_outlines_use_the_reflected_inverted_lazy_s() {
+    let font_set = fonts();
+    assert!(font_set.has_glyph(TEXTBOOK_BACKSIM_GLYPH));
     for style in [
         MathStyle::Text,
         MathStyle::Symbol,
@@ -19,15 +88,15 @@ fn lazy_s_metrics_and_outlines_use_the_reflected_inverted_lazy_s() {
                 level
             };
             assert_eq!(
-                font_set.advance_styled(style, '∽', 1000.0, level),
+                font_set.advance_styled(style, TEXTBOOK_BACKSIM_GLYPH, 1000.0, level),
                 font_set.advance_styled(MathStyle::Symbol, '∾', 1000.0, source_level)
             );
             assert_eq!(
-                font_set.ink_styled(style, '∽', 1000.0, level),
+                font_set.ink_styled(style, TEXTBOOK_BACKSIM_GLYPH, 1000.0, level),
                 font_set.ink_styled(MathStyle::Symbol, '∾', 1000.0, source_level)
             );
             assert_eq!(
-                font_set.ink_x_styled(style, '∽', 1000.0, level),
+                font_set.ink_x_styled(style, TEXTBOOK_BACKSIM_GLYPH, 1000.0, level),
                 font_set.ink_x_styled(MathStyle::Symbol, '∾', 1000.0, source_level)
             );
         }
@@ -38,7 +107,7 @@ fn lazy_s_metrics_and_outlines_use_the_reflected_inverted_lazy_s() {
         .glyph_segments(MathStyle::Symbol, '∾', 1000.0, 0.0, 0.0)
         .unwrap();
     let reflected = font_set
-        .glyph_segments(MathStyle::Symbol, '∽', 1000.0, 0.0, 0.0)
+        .glyph_segments(MathStyle::Symbol, TEXTBOOK_BACKSIM_GLYPH, 1000.0, 0.0, 0.0)
         .unwrap();
     let center_sum = -f32::from(y_min) - f32::from(y_max);
     // Reflection plus reversed traversal must be an exact involution, including controls.
@@ -54,7 +123,14 @@ fn lazy_s_metrics_and_outlines_use_the_reflected_inverted_lazy_s() {
             .sum()
     };
     let source_polys = font_set.glyph_polys(MathStyle::Symbol, '∾', 1000.0, 1000.0, 0.0, 0.0);
-    let reflected_polys = font_set.glyph_polys(MathStyle::Symbol, '∽', 1000.0, 1000.0, 0.0, 0.0);
+    let reflected_polys = font_set.glyph_polys(
+        MathStyle::Symbol,
+        TEXTBOOK_BACKSIM_GLYPH,
+        1000.0,
+        1000.0,
+        0.0,
+        0.0,
+    );
     assert_eq!(source_polys.len(), reflected_polys.len());
     for (orig_poly, flipped_poly) in source_polys.iter().zip(reflected_polys.iter()) {
         assert!(
@@ -74,7 +150,7 @@ fn lazy_s_metrics_and_outlines_use_the_reflected_inverted_lazy_s() {
     );
     font_set.draw(
         MathStyle::Symbol,
-        '∽',
+        TEXTBOOK_BACKSIM_GLYPH,
         1000.0,
         50.0,
         800.0,
@@ -153,11 +229,11 @@ fn cap_height_triangle_has_opposite_winding_and_a_clear_interior() {
 fn geometry_renders_across_vector_raster_and_interactive_outputs() {
     for latex in [
         r"\triangle ABC",
-        r"\triangle ABC \sim \triangle DEF",
+        r"\triangle ABC \backsim \triangle DEF",
         r"AB \parallel CD",
     ] {
         let canonical = parse_latex_to_mathml(latex).unwrap();
-        for notation in [SymbolNotation::International, SymbolNotation::Vietnamese] {
+        for notation in [SymbolNotation::Ams, SymbolNotation::Textbook] {
             let projected = apply_symbol_notation(&canonical, notation);
             let emf = crate::render_emf(&projected, 18.0).unwrap();
             let png = crate::render_preview(&projected, 18.0).unwrap();
@@ -185,16 +261,27 @@ fn geometry_renders_across_vector_raster_and_interactive_outputs() {
         }
     }
 
-    // Vietnamese projection visibly changes EMF and SVG outlines for \sim and \parallel.
-    for latex in [r"a \sim b", r"AB \parallel CD"] {
+    let sim = parse_latex_to_mathml(r"a \sim b").unwrap();
+    let projected_sim = apply_symbol_notation(&sim, SymbolNotation::Textbook);
+    assert_eq!(
+        crate::render_svg(&sim, 18.0).unwrap().svg,
+        crate::render_svg(&projected_sim, 18.0).unwrap().svg
+    );
+    assert_eq!(
+        crate::render_emf(&sim, 18.0).unwrap().emf,
+        crate::render_emf(&projected_sim, 18.0).unwrap().emf
+    );
+
+    // Textbook projection changes backsim and parallel outlines only.
+    for latex in [r"a \backsim b", r"AB \parallel CD"] {
         let canonical = parse_latex_to_mathml(latex).unwrap();
-        let intl_svg = crate::render_svg(&canonical, 18.0).unwrap().svg;
-        let viet_math = apply_symbol_notation(&canonical, SymbolNotation::Vietnamese);
-        let viet_svg = crate::render_svg(&viet_math, 18.0).unwrap().svg;
-        assert_ne!(intl_svg, viet_svg, "SVG must differ for {latex}");
+        let ams_svg = crate::render_svg(&canonical, 18.0).unwrap().svg;
+        let textbook_math = apply_symbol_notation(&canonical, SymbolNotation::Textbook);
+        let textbook_svg = crate::render_svg(&textbook_math, 18.0).unwrap().svg;
+        assert_ne!(ams_svg, textbook_svg, "SVG must differ for {latex}");
         assert_ne!(
             crate::render_emf(&canonical, 18.0).unwrap().emf,
-            crate::render_emf(&viet_math, 18.0).unwrap().emf,
+            crate::render_emf(&textbook_math, 18.0).unwrap().emf,
             "EMF must differ for {latex}"
         );
     }
@@ -220,12 +307,12 @@ fn triangle_layout_matches_cap_height_and_preserves_office_codepoint() {
     );
 
     // Triangle rendering is identical across both notations while OMML/MTEF keep U+25B3.
-    let intl_svg = crate::render_svg(&triangle_abc, 18.0).unwrap().svg;
-    let viet_math = apply_symbol_notation(&triangle_abc, SymbolNotation::Vietnamese);
-    let viet_svg = crate::render_svg(&viet_math, 18.0).unwrap().svg;
-    assert_eq!(intl_svg, viet_svg);
+    let ams_svg = crate::render_svg(&triangle_abc, 18.0).unwrap().svg;
+    let textbook_math = apply_symbol_notation(&triangle_abc, SymbolNotation::Textbook);
+    let textbook_svg = crate::render_svg(&textbook_math, 18.0).unwrap().svg;
+    assert_eq!(ams_svg, textbook_svg);
 
-    for notation in [SymbolNotation::International, SymbolNotation::Vietnamese] {
+    for notation in [SymbolNotation::Ams, SymbolNotation::Textbook] {
         let projected = apply_symbol_notation(&triangle_abc, notation);
         let omml = crate::mathml_to_omml_xml(&projected).unwrap();
         assert!(omml.contains('△'));

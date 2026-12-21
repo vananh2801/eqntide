@@ -137,7 +137,8 @@ pub(super) fn prepare_item(
     if eq_bytes.is_empty() {
         return Ok(PreparedOutcome::Skipped("empty content"));
     }
-    let native = crate::mtef::make_equation_native(&eq_bytes);
+    let native =
+        crate::mtef::make_equation_native_with_notation(&eq_bytes, options.symbol_notation);
     let ole_bin = match crate::ole::make_ole(&native) {
         Ok(bytes) => bytes,
         Err(error) => return failure(diagnostic, "ole_build", error),
@@ -264,7 +265,7 @@ fn render_picture(
             })
         }
         PreviewFormat::Emf => {
-            let mtef = crate::mtef::build_mtef(eq_bytes);
+            let mtef = crate::mtef::build_mtef_with_notation(eq_bytes, options.symbol_notation);
             let preview = crate::render::emf::render_emf_with_mtef(mathml, font_pt, Some(&mtef))?;
             Ok(Picture {
                 data: preview.emf,

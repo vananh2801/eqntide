@@ -98,7 +98,7 @@ pub fn load_target_mode_in_dir(config_dir: &Path, current_version: &str) -> Stri
         .unwrap_or_else(|| "omml".to_owned())
 }
 
-/// Read symbol notation without changing the settings file; invalid values use International.
+/// Read symbol notation without changing the settings file; invalid values use Textbook.
 pub fn load_symbol_notation_from_settings(settings_path: &Path) -> SymbolNotation {
     read_preferences(settings_path)
         .and_then(|value| serde_json::from_value(value.get("symbol_notation")?.clone()).ok())

@@ -319,26 +319,28 @@ fn symbol_notation_preferences_are_validated_independently_and_read_only() {
     let path = temp.path().join("settings.json");
     assert_eq!(
         load_symbol_notation_from_settings(&path),
-        SymbolNotation::International
+        SymbolNotation::Textbook
     );
     for (json, expected) in [
         (
+            r#"{"symbol_notation":"textbook"}"#,
+            SymbolNotation::Textbook,
+        ),
+        (r#"{"symbol_notation":"ams"}"#, SymbolNotation::Ams),
+        (
             r#"{"symbol_notation":"international"}"#,
-            SymbolNotation::International,
+            SymbolNotation::Ams,
         ),
         (
             r#"{"symbol_notation":"vietnamese"}"#,
-            SymbolNotation::Vietnamese,
+            SymbolNotation::Textbook,
         ),
-        ("{}", SymbolNotation::International),
-        (
-            r#"{"symbol_notation":"unknown"}"#,
-            SymbolNotation::International,
-        ),
-        (r#"{"symbol_notation":true}"#, SymbolNotation::International),
-        (r#"{"symbol_notation":42}"#, SymbolNotation::International),
-        (r#"{"symbol_notation":null}"#, SymbolNotation::International),
-        ("invalid json", SymbolNotation::International),
+        ("{}", SymbolNotation::Textbook),
+        (r#"{"symbol_notation":"unknown"}"#, SymbolNotation::Textbook),
+        (r#"{"symbol_notation":true}"#, SymbolNotation::Textbook),
+        (r#"{"symbol_notation":42}"#, SymbolNotation::Textbook),
+        (r#"{"symbol_notation":null}"#, SymbolNotation::Textbook),
+        ("invalid json", SymbolNotation::Textbook),
     ] {
         std::fs::write(&path, json).unwrap();
         assert_eq!(
@@ -351,7 +353,7 @@ fn symbol_notation_preferences_are_validated_independently_and_read_only() {
     let missing = temp.path().join("absent");
     assert_eq!(
         load_symbol_notation_in_dir(&missing, "1.0.0"),
-        SymbolNotation::International
+        SymbolNotation::Textbook
     );
     assert!(!missing.exists());
 }
@@ -371,31 +373,42 @@ fn symbol_notation_discovery_uses_semver_and_prefers_current_version() {
     }
     assert_eq!(
         load_symbol_notation_in_dir(temp.path(), "2.0.0"),
-        SymbolNotation::Vietnamese
+        SymbolNotation::Textbook
     );
     assert!(!temp.path().join("settings.2.0.0.json").exists());
     assert_eq!(
         load_symbol_notation_in_dir(temp.path(), "1.9.0"),
-        SymbolNotation::International
+        SymbolNotation::Ams
     );
     assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 2);
 }
 
 #[test]
 fn symbol_notation_serde_and_legacy_fallback_preserve_read_only_contract() {
-    assert_eq!(SymbolNotation::default(), SymbolNotation::International);
+    assert_eq!(SymbolNotation::default(), SymbolNotation::Textbook);
     assert_eq!(
-        serde_json::to_string(&SymbolNotation::International).unwrap(),
-        r#""international""#
+        serde_json::to_string(&SymbolNotation::Ams).unwrap(),
+        r#""ams""#
     );
     assert_eq!(
-        serde_json::to_string(&SymbolNotation::Vietnamese).unwrap(),
-        r#""vietnamese""#
+        serde_json::to_string(&SymbolNotation::Textbook).unwrap(),
+        r#""textbook""#
     );
     assert_eq!(
         serde_json::from_str::<SymbolNotation>(r#""vietnamese""#).unwrap(),
-        SymbolNotation::Vietnamese
+        SymbolNotation::Textbook
     );
+    assert_eq!(
+        serde_json::from_str::<SymbolNotation>(r#""international""#).unwrap(),
+        SymbolNotation::Ams
+    );
+    for notation in [SymbolNotation::Textbook, SymbolNotation::Ams] {
+        let json = serde_json::to_string(&notation).unwrap();
+        assert_eq!(
+            serde_json::from_str::<SymbolNotation>(&json).unwrap(),
+            notation
+        );
+    }
     assert!(serde_json::from_str::<SymbolNotation>(r#""Vietnamese""#).is_err());
 
     let temp = tempfile::tempdir().unwrap();
@@ -403,7 +416,7 @@ fn symbol_notation_serde_and_legacy_fallback_preserve_read_only_contract() {
     std::fs::write(&legacy, r#"{"symbol_notation":"vietnamese"}"#).unwrap();
     assert_eq!(
         load_symbol_notation_in_dir(temp.path(), "2.0.0"),
-        SymbolNotation::Vietnamese
+        SymbolNotation::Textbook
     );
     assert!(legacy.is_file());
     assert!(!temp.path().join("settings.2.0.0.json").exists());

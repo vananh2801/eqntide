@@ -827,79 +827,130 @@ fn matrix_auto_uses_document_context_and_fixed_size_overrides_it() {
 }
 
 #[test]
-fn matrix_vietnamese_notation_changes_only_mathtype_previews_and_keeps_canonical_omml_mtef() {
-    use eqntide::service::{convert_snippet, ConvertSnippetRequest};
-    use eqntide::{extract_mtef_from_emf, mtef_to_mathml, SymbolNotation};
+fn matrix_textbook_notation_changes_only_mathtype_previews_and_keeps_canonical_omml_mtef() {
+    for formula in [
+        r"\triangle ABC \backsim \triangle DEF \quad AB \parallel CD",
+        r"a \sim b",
+    ] {
+        let has_backsim = formula.contains(r"\backsim");
+        let has_parallel = formula.contains(r"\parallel");
+        let changes_preview = has_backsim || has_parallel;
+        let relation = if has_backsim {
+            '∽'
+        } else if has_parallel {
+            '∥'
+        } else {
+            '∼'
+        };
+        let other_relation = if has_backsim { '∼' } else { '∽' };
 
-    let formula = r"\triangle ABC \sim \triangle DEF \quad AB \parallel CD";
-    let source = build_synthetic_omml_docx(&[formula]);
+        use eqntide::service::{convert_snippet, ConvertSnippetRequest};
+        use eqntide::{extract_mtef_from_emf, mtef_to_mathml, SymbolNotation};
 
-    let (intl_docx, intl_summary) = convert_bytes_with(
-        &source,
-        &Options {
-            symbol_notation: SymbolNotation::International,
-            ..Options::default()
-        },
-    )
-    .unwrap();
-    let (vn_docx, vn_summary) = convert_bytes_with(
-        &source,
-        &Options {
-            symbol_notation: SymbolNotation::Vietnamese,
-            ..Options::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(intl_summary.converted, 1);
-    assert_eq!(vn_summary.converted, 1);
+        let source = build_synthetic_omml_docx(&[formula]);
 
-    let intl_entries = read_zip_entries(&intl_docx);
-    let vn_entries = read_zip_entries(&vn_docx);
-    let intl_emf = intl_entries
-        .iter()
-        .find(|(name, _)| name.ends_with(".emf"))
-        .unwrap()
-        .1
-        .clone();
-    let vn_emf = vn_entries
-        .iter()
-        .find(|(name, _)| name.ends_with(".emf"))
-        .unwrap()
-        .1
-        .clone();
-    assert_ne!(intl_emf, vn_emf);
-    let intl_mtef = extract_mtef_from_emf(&intl_emf).unwrap();
-    let vn_mtef = extract_mtef_from_emf(&vn_emf).unwrap();
-    assert_eq!(intl_mtef, vn_mtef);
-    assert!(!vn_mtef.windows(12).any(|win| win == b"Cambria Math"));
-    let decoded_mtef = mtef_to_mathml(&vn_mtef).unwrap();
-    assert!(decoded_mtef.to_xml().contains('∼'));
-    assert!(decoded_mtef.to_xml().contains('∥'));
-    assert!(!decoded_mtef.to_xml().contains('∽'));
-    assert!(!decoded_mtef.to_xml().contains('⫽'));
-
-    let (omml_docx, omml_summary) =
-        convert_bytes_to_omml_with(&vn_docx, &ToOmmlOptions::default()).unwrap();
-    assert_eq!(omml_summary.converted, 1);
-    let omml_doc = read_zip_entries(&omml_docx)
-        .into_iter()
-        .find(|(name, _)| name == "word/document.xml")
-        .unwrap()
-        .1;
-    let omml_xml = String::from_utf8(omml_doc).unwrap();
-    assert!(omml_xml.contains('∼') && omml_xml.contains('∥'));
-    assert!(!omml_xml.contains('∽') && !omml_xml.contains('⫽'));
-
-    for target in ["omml", "flat_opc_omml", "pptx_omml"] {
-        let resp = convert_snippet(&ConvertSnippetRequest {
-            data: formula.into(),
-            from: "latex".into(),
-            to: target.into(),
-            font_pt: 12.0,
-            symbol_notation: SymbolNotation::Vietnamese,
-        })
+        let (ams_docx, ams_summary) = convert_bytes_with(
+            &source,
+            &Options {
+                symbol_notation: SymbolNotation::Ams,
+                ..Options::default()
+            },
+        )
         .unwrap();
-        assert!(resp.result.contains('∼') && resp.result.contains('∥'));
-        assert!(!resp.result.contains('∽') && !resp.result.contains('⫽'));
+        assert_eq!(Options::default().symbol_notation, SymbolNotation::Textbook);
+        let (textbook_docx, textbook_summary) =
+            convert_bytes_with(&source, &Options::default()).unwrap();
+        assert_eq!(ams_summary.converted, 1);
+        assert_eq!(textbook_summary.converted, 1);
+
+        let ams_entries = read_zip_entries(&ams_docx);
+        let textbook_entries = read_zip_entries(&textbook_docx);
+        let ams_emf = ams_entries
+            .iter()
+            .find(|(name, _)| name.ends_with(".emf"))
+            .unwrap()
+            .1
+            .clone();
+        let textbook_emf = textbook_entries
+            .iter()
+            .find(|(name, _)| name.ends_with(".emf"))
+            .unwrap()
+            .1
+            .clone();
+        assert_eq!(ams_emf == textbook_emf, !changes_preview);
+        let ams_mtef = extract_mtef_from_emf(&ams_emf).unwrap();
+        let textbook_mtef = extract_mtef_from_emf(&textbook_emf).unwrap();
+        assert_eq!(ams_mtef == textbook_mtef, !changes_preview);
+        assert!(!ams_mtef.windows(9).any(|window| window == b"Yu Gothic"));
+        assert!(!ams_mtef.windows(9).any(|window| window == b"MS Gothic"));
+        assert!(!textbook_mtef
+            .windows(13)
+            .any(|window| window == b"Malgun Gothic"));
+        assert_eq!(
+            ams_mtef
+                .windows(13)
+                .any(|window| window == b"Malgun Gothic"),
+            has_backsim
+        );
+        assert_eq!(
+            ams_mtef
+                .windows(15)
+                .any(|window| window == b"WinAllCodePages"),
+            has_backsim
+        );
+        assert_eq!(
+            mtef_to_mathml(&ams_mtef).unwrap().to_latex(),
+            mtef_to_mathml(&textbook_mtef).unwrap().to_latex()
+        );
+        assert_eq!(
+            textbook_mtef.windows(9).any(|win| win == b"Yu Gothic"),
+            has_backsim
+        );
+        assert_eq!(
+            textbook_mtef.windows(9).any(|win| win == b"MS Gothic"),
+            has_parallel
+        );
+        assert!(!textbook_mtef.windows(13).any(|win| win == b"Malgun Gothic"));
+        assert_eq!(
+            textbook_mtef
+                .windows(15)
+                .any(|win| win == b"WinAllCodePages"),
+            has_backsim || has_parallel
+        );
+        let decoded_mtef = mtef_to_mathml(&textbook_mtef).unwrap();
+        assert!(decoded_mtef.to_xml().contains(relation));
+        assert_eq!(decoded_mtef.to_xml().contains('∥'), has_parallel);
+        assert!(!decoded_mtef.to_xml().contains(other_relation));
+        assert!(!decoded_mtef.to_xml().contains('⫽'));
+
+        let mut omml_outputs = Vec::new();
+        for mathtype_docx in [&ams_docx, &textbook_docx] {
+            let (omml_docx, omml_summary) =
+                convert_bytes_to_omml_with(mathtype_docx, &ToOmmlOptions::default()).unwrap();
+            assert_eq!(omml_summary.converted, 1);
+            let omml_doc = read_zip_entries(&omml_docx)
+                .into_iter()
+                .find(|(name, _)| name == "word/document.xml")
+                .unwrap()
+                .1;
+            let omml_xml = String::from_utf8(omml_doc).unwrap();
+            assert!(omml_xml.contains(relation) && omml_xml.contains('∥') == has_parallel);
+            assert!(!omml_xml.contains(other_relation) && !omml_xml.contains('⫽'));
+            omml_outputs.push(omml_xml);
+        }
+        assert_eq!(omml_outputs[0], omml_outputs[1]);
+
+        for target in ["omml", "flat_opc_omml", "pptx_omml"] {
+            let resp = convert_snippet(&ConvertSnippetRequest {
+                data: formula.into(),
+                from: "latex".into(),
+                to: target.into(),
+                font_pt: 12.0,
+                symbol_notation: SymbolNotation::Textbook,
+            })
+            .unwrap();
+            assert!(resp.result.contains(relation) && resp.result.contains('∥') == has_parallel);
+            assert!(!resp.result.contains(other_relation) && !resp.result.contains('⫽'));
+        }
     }
 }

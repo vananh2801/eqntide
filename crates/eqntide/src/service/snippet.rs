@@ -69,7 +69,7 @@ pub fn convert_snippet(
                     format!("{reason} is not supported in MathType"),
                 ));
             }
-            let mtef = build_optional_mtef(&math);
+            let mtef = build_optional_mtef(&math, req.symbol_notation);
             if let Ok(pic) = render_emf_with_mtef(&display_math, req.font_pt, mtef.as_deref()) {
                 response.artifacts.push(GeneratedArtifact {
                     kind: ArtifactKind::Emf,
@@ -95,7 +95,7 @@ pub fn convert_snippet(
                     format!("{reason} is not supported in MathType"),
                 ));
             }
-            let mtef = build_optional_mtef(&math);
+            let mtef = build_optional_mtef(&math, req.symbol_notation);
             let pic = render_emf_with_mtef(&display_math, req.font_pt, mtef.as_deref()).map_err(
                 |err| {
                     ServiceError::new(
@@ -172,7 +172,7 @@ pub fn convert_snippet(
         "mathml" => Ok(math.to_xml()),
         "latex" => Ok(math.to_latex()),
         "emf" | "emf_base64" => {
-            let mtef = build_optional_mtef(&math);
+            let mtef = build_optional_mtef(&math, req.symbol_notation);
             render_emf_with_mtef(&display_math, req.font_pt, mtef.as_deref())
                 .map(|pic| base64_encode(&pic.emf))
         }
@@ -195,9 +195,9 @@ pub fn convert_snippet(
     Ok(response)
 }
 
-fn build_optional_mtef(math: &crate::MathNode) -> Option<Vec<u8>> {
+fn build_optional_mtef(math: &crate::MathNode, notation: crate::SymbolNotation) -> Option<Vec<u8>> {
     mathml_to_mtef_bytes(math)
         .ok()
         .filter(|records| !records.is_empty())
-        .map(|records| crate::mtef::build_mtef(&records))
+        .map(|records| crate::mtef::build_mtef_with_notation(&records, notation))
 }

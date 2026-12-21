@@ -43,6 +43,7 @@ catalog! {
         ("Relations", "triangleleft", "◁", "Normal subgroup of", "mo"),
         ("Relations", "triangleright", "▷", "Contains as normal subgroup", "mo"),
         ("Relations", "sim", "∼", "Similar to", "mo"),
+        ("Relations", "backsim", "∽", "Reversed tilde", "mo"),
         ("Relations", "approx", "≈", "Approximately equal to", "mo"),
         ("Relations", "simeq", "≃", "Asymptotically equal to", "mo"),
         ("Relations", "cong", "≅", "Congruent to", "mo"),

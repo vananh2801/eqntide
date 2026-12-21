@@ -233,7 +233,7 @@ impl Fonts {
         ch: char,
         ssty: u8,
     ) -> (&FontRef<'static>, GlyphId) {
-        if ch == '∽' {
+        if ch == TEXTBOOK_BACKSIM_GLYPH {
             let level = if style == MathStyle::VectorMatrix {
                 0
             } else {

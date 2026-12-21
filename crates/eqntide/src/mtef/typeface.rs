@@ -42,6 +42,12 @@ pub const TF_DOUBLESTRUCK: u8 = 253;
 pub const TF_FRAKTUR_BOLD: u8 = 252;
 /// Explicit font style #5 (`-5i8 as u8 = 251`): `Euclid Math One` (Script/Calligraphic Bold).
 pub const TF_SCRIPT_BOLD: u8 = 251;
+/// Explicit font style #6 (`-6i8 as u8 = 250`) uses `WinAllCodePages`:
+/// `Yu Gothic` (Bold) under `Textbook`, or `Malgun Gothic` (Plain) under `Ams`.
+pub const TF_BACKSIM: u8 = 250;
+/// Explicit font style #7 (`-7i8 as u8 = 249`) uses `WinAllCodePages`:
+/// `MS Gothic` (Plain) under `Textbook`, rewritten to `TF_MTEXTRA` under `Ams`.
+pub const TF_PARALLEL: u8 = 249;
 
 /// Approximation of Python's `str.isdigit()` for the characters that matter in
 /// math: ASCII digits, super/subscript digits and full-width digits.

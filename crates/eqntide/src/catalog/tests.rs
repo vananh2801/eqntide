@@ -666,3 +666,19 @@ fn every_catalog_entry_tooltip_matches_canonical_to_latex() {
         mismatches.join("\n")
     );
 }
+
+#[test]
+fn backsim_catalog_entry_round_trips_distinctly_from_sim() {
+    let entry = ENTRIES
+        .iter()
+        .find(|entry| entry.source == r"\backsim")
+        .unwrap();
+    assert_eq!(entry.group, "Relations");
+    for (command, symbol) in [(r"\backsim", "∽"), (r"\sim", "∼")] {
+        let math = template(command).unwrap();
+        assert_eq!(math.tag, "mo");
+        assert_eq!(math.text, symbol);
+        assert_eq!(math.to_latex(), command);
+        assert_eq!(roundtrip_omml(&math).to_latex(), command);
+    }
+}
