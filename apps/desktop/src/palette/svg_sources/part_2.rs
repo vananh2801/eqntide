@@ -3,6 +3,10 @@
 /// Canonical sources paired with their SVG bytes.
 pub(super) const SOURCES: &[(&str, &[u8])] = &[
     (
+        "\\gamma",
+        include_bytes!("../../../../../assets/icons/sources/palette/symbol-gamma.svg"),
+    ),
+    (
         "\\delta",
         include_bytes!("../../../../../assets/icons/sources/palette/symbol-delta.svg"),
     ),
@@ -277,9 +281,5 @@ pub(super) const SOURCES: &[(&str, &[u8])] = &[
     (
         "\\bigvee",
         include_bytes!("../../../../../assets/icons/sources/palette/symbol-bigvee.svg"),
-    ),
-    (
-        "\\bigotimes",
-        include_bytes!("../../../../../assets/icons/sources/palette/symbol-bigotimes.svg"),
     ),
 ];

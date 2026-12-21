@@ -49,7 +49,7 @@ class RenderedIconsTests(unittest.TestCase):
     def test_palette_svgs_and_source_mapping_match_catalog(self):
         self.assertEqual(generate_palette_icons.check_all(), 0)
         entries = generate_palette_icons.parse_catalog()
-        self.assertEqual(len(entries), 524)
+        self.assertEqual(len(entries), 525)
         svg_files = list(generate_palette_icons.SVG_OUT_DIR.glob("*.svg"))
         self.assertEqual(len(svg_files), len(entries))
         self.assertEqual(len({p.name.lower() for p in svg_files}), len(entries))
@@ -114,7 +114,7 @@ class RenderedIconsTests(unittest.TestCase):
 
     def test_math_palette_and_sidebar_svgs_match_manifests(self):
         entries = generate_palette_icons.parse_catalog()
-        self.assertEqual(len(entries), 524)
+        self.assertEqual(len(entries), 525)
 
         math_svgs = list(generate_palette_icons.MATH_SVG_OUT_DIR.glob("*.svg"))
         self.assertEqual(len(math_svgs), len(entries))

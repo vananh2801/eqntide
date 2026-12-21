@@ -3,6 +3,12 @@
 /// Canonical sources paired with their SVG bytes.
 pub(super) const SOURCES: &[(&str, &[u8])] = &[
     (
+        "\\iint\\nolimits_{#?} #?",
+        include_bytes!(
+            "../../../../../assets/icons/sources/palette-math/Integrals-iint-side-lower.svg"
+        ),
+    ),
+    (
         "\\iint\\nolimits_{#?}^{#?} #?",
         include_bytes!(
             "../../../../../assets/icons/sources/palette-math/Integrals-iint-side-both.svg"
@@ -404,12 +410,6 @@ pub(super) const SOURCES: &[(&str, &[u8])] = &[
         "\\bcancel{#?}",
         include_bytes!(
             "../../../../../assets/icons/sources/palette-math/Embellishments-bcancel.svg"
-        ),
-    ),
-    (
-        "\\xcancel{#?}",
-        include_bytes!(
-            "../../../../../assets/icons/sources/palette-math/Embellishments-xcancel.svg"
         ),
     ),
 ];

@@ -65,7 +65,7 @@ pub(crate) fn run_items(
         items,
         target,
         font_pt,
-        eqntide::SymbolNotation::International,
+        eqntide::SymbolNotation::Textbook,
         overwrite,
         timestamp,
         stop,

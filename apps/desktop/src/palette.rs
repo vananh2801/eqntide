@@ -1,7 +1,7 @@
 //! Native palette backed by the shared conversion catalog.
 
 mod svg_sources;
-mod vietnamese_svgs;
+mod textbook_svgs;
 
 use eqntide::catalog::ENTRIES;
 #[allow(unused_imports)]
@@ -167,8 +167,8 @@ pub(crate) fn source_svg_for_style_and_notation(
     style: crate::settings::IconStyle,
     notation: eqntide::SymbolNotation,
 ) -> Option<&'static [u8]> {
-    if notation == eqntide::SymbolNotation::Vietnamese {
-        if let Some(svg) = vietnamese_svgs::source_svg_vietnamese(source, style) {
+    if notation == eqntide::SymbolNotation::Textbook {
+        if let Some(svg) = textbook_svgs::source_svg_textbook(source, style) {
             return Some(svg);
         }
     }
@@ -370,7 +370,7 @@ fn palette_subgroups(group: &str) -> &'static [&'static str] {
         "Relations" => &[
             "leq geq neq ll gg equiv nleq ngeq",
             "prec succ preceq succeq triangleleft triangleright",
-            "sim approx simeq cong asymp propto",
+            "sim backsim approx simeq cong asymp propto",
             "doteq triangleq estimates fallingdotseq risingdotseq parallel perp",
         ],
         "Arrows" => &[
@@ -712,38 +712,50 @@ mod tests {
     }
 
     #[test]
-    fn vietnamese_palette_svgs_override_sim_and_parallel_only() {
+    fn relations_palette_places_backsim_immediately_after_sim() {
+        let relations = items_for_ui_group("OperatorsAndRelations");
+        let sim_index = relations
+            .iter()
+            .position(|(_, _, source)| *source == r"\sim")
+            .expect("sim in palette");
+        assert_eq!(relations[sim_index + 1].2, r"\backsim");
+    }
+
+    #[test]
+    fn textbook_palette_svgs_override_backsim_and_parallel_only() {
         use crate::settings::IconStyle;
         use eqntide::SymbolNotation;
 
-        for source in [r"\sim", r"\parallel"] {
+        for source in [r"\backsim", r"\parallel"] {
             for style in [IconStyle::Outline, IconStyle::Math] {
-                let intl =
-                    source_svg_for_style_and_notation(source, style, SymbolNotation::International)
-                        .expect("international svg");
-                let vn =
-                    source_svg_for_style_and_notation(source, style, SymbolNotation::Vietnamese)
-                        .expect("vietnamese svg");
-                assert_ne!(intl, vn, "{source} ({style:?}) should differ in Vietnamese");
-                let image = crate::ui::svg::rasterize(vn, [40, 26]);
+                let ams = source_svg_for_style_and_notation(source, style, SymbolNotation::Ams)
+                    .expect("AMS svg");
+                let textbook =
+                    source_svg_for_style_and_notation(source, style, SymbolNotation::Textbook)
+                        .expect("Textbook svg");
+                assert_ne!(
+                    ams, textbook,
+                    "{source} ({style:?}) should differ in Textbook"
+                );
+                let image = crate::ui::svg::rasterize(textbook, [40, 26]);
                 assert!(
                     image.pixels.iter().any(|pixel| pixel.a() > 0),
-                    "empty Vietnamese SVG for {source} ({style:?})"
+                    "empty Textbook SVG for {source} ({style:?})"
                 );
-                let intl_image = crate::ui::svg::rasterize(intl, [40, 26]);
+                let ams_image = crate::ui::svg::rasterize(ams, [40, 26]);
                 assert_ne!(
-                    image.pixels, intl_image.pixels,
-                    "rasterized Vietnamese SVG for {source} ({style:?}) should differ"
+                    image.pixels, ams_image.pixels,
+                    "rasterized Textbook SVG for {source} ({style:?}) should differ"
                 );
             }
         }
 
-        // Unrelated symbols keep exact international bytes under Vietnamese mode.
-        for source in [r"\alpha", r"\frac{#?}{#?}", r"\triangle"] {
+        // Unrelated symbols keep exact AMS bytes under Textbook mode.
+        for source in [r"\sim", r"\alpha", r"\frac{#?}{#?}", r"\triangle"] {
             for style in [IconStyle::Outline, IconStyle::Math] {
                 assert_eq!(
-                    source_svg_for_style_and_notation(source, style, SymbolNotation::Vietnamese),
-                    source_svg_for_style_and_notation(source, style, SymbolNotation::International),
+                    source_svg_for_style_and_notation(source, style, SymbolNotation::Textbook),
+                    source_svg_for_style_and_notation(source, style, SymbolNotation::Ams),
                 );
             }
         }

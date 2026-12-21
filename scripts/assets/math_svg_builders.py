@@ -1,7 +1,7 @@
 """STIX Two Math + Nunito Bold SVG builders for EqnTide Math-style icons.
 
 Generates:
-- 524 palette icons (40x26 viewBox) for every catalog entry in lookup.rs.
+- 525 palette icons (40x26 viewBox) for every catalog entry in lookup.rs.
 - 13 sidebar category icons (24x24 viewBox) for UI_GROUPS in palette.rs.
 
 All font-derived glyphs are extracted to pure `<path>` elements via scoped

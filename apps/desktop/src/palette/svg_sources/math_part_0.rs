@@ -39,6 +39,10 @@ pub(super) const SOURCES: &[(&str, &[u8])] = &[
         include_bytes!("../../../../../assets/icons/sources/palette-math/symbol-sim.svg"),
     ),
     (
+        "\\backsim",
+        include_bytes!("../../../../../assets/icons/sources/palette-math/symbol-backsim.svg"),
+    ),
+    (
         "\\approx",
         include_bytes!("../../../../../assets/icons/sources/palette-math/symbol-approx.svg"),
     ),
@@ -303,9 +307,5 @@ pub(super) const SOURCES: &[(&str, &[u8])] = &[
     (
         "\\mapsto",
         include_bytes!("../../../../../assets/icons/sources/palette-math/symbol-mapsto.svg"),
-    ),
-    (
-        "\\hookleftarrow",
-        include_bytes!("../../../../../assets/icons/sources/palette-math/symbol-hookleftarrow.svg"),
     ),
 ];

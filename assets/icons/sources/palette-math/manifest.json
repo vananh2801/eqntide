@@ -57,6 +57,12 @@
       "svg_sha256": "e245423ae9a08220f7d30eb60d4bd2ba2e3ef11d97d7826afb89b19a3d8dd2df"
     },
     {
+      "id": "symbol-backsim",
+      "source": "\\backsim",
+      "svg": "symbol-backsim.svg",
+      "svg_sha256": "c43d8c6c1eca6608b79df248eddd52c11f3649140a1736c6a6e3c03acf3c2bc7"
+    },
+    {
       "id": "symbol-approx",
       "source": "\\approx",
       "svg": "symbol-approx.svg",

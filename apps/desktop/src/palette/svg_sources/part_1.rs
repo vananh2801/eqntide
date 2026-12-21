@@ -3,6 +3,10 @@
 /// Canonical sources paired with their SVG bytes.
 pub(super) const SOURCES: &[(&str, &[u8])] = &[
     (
+        "\\hookleftarrow",
+        include_bytes!("../../../../../assets/icons/sources/palette/symbol-hookleftarrow.svg"),
+    ),
+    (
         "\\hookrightarrow",
         include_bytes!("../../../../../assets/icons/sources/palette/symbol-hookrightarrow.svg"),
     ),
@@ -281,9 +285,5 @@ pub(super) const SOURCES: &[(&str, &[u8])] = &[
     (
         "\\beta",
         include_bytes!("../../../../../assets/icons/sources/palette/symbol-beta.svg"),
-    ),
-    (
-        "\\gamma",
-        include_bytes!("../../../../../assets/icons/sources/palette/symbol-gamma.svg"),
     ),
 ];

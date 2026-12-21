@@ -8,7 +8,7 @@ fn with_settings_path_restores_all_persisted_preferences() {
         zoom: 3.0,
         theme: ThemeMode::Dark,
         icon_style: crate::settings::IconStyle::Outline,
-        symbol_notation: eqntide::SymbolNotation::Vietnamese,
+        symbol_notation: eqntide::SymbolNotation::Textbook,
         canvas_opacity: 0.65,
         startup_focus: StartupFocus::Latex,
         caret_underline: true,
@@ -34,10 +34,7 @@ fn with_settings_path_restores_all_persisted_preferences() {
     assert!((restored.canvas_opacity - 0.65).abs() < 1e-6);
     assert_eq!(ctx.theme(), egui::Theme::Dark);
     assert_eq!(restored.icon_style, crate::settings::IconStyle::Outline);
-    assert_eq!(
-        restored.symbol_notation,
-        eqntide::SymbolNotation::Vietnamese
-    );
+    assert_eq!(restored.symbol_notation, eqntide::SymbolNotation::Textbook);
     assert_eq!(restored.startup_focus, StartupFocus::Latex);
     assert!(restored.caret_underline);
     assert_eq!(restored.font_pt, 18.5);
@@ -714,62 +711,119 @@ fn window_theme_startup_command_drains_once_through_background_logic() {
 
 #[test]
 fn symbol_notation_toggle_persists_invalidates_caches_and_updates_views() {
+    fn pin_preview(ctx: &egui::Context, app: &mut App) -> (egui::TextureId, egui::ImageData) {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        let preview = output
+            .textures_delta
+            .set
+            .iter()
+            .find(|(texture_id, _)| {
+                ctx.tex_manager()
+                    .read()
+                    .meta(**texture_id)
+                    .is_some_and(|meta| meta.name == "pinned-preview")
+            })
+            .map(|(texture_id, deltas)| (*texture_id, deltas[0].image.clone()));
+        output.textures_delta.clear();
+        preview.expect("new pin preview texture")
+    }
+
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.json");
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
     app.editor
-        .replace(&eqntide::latex::parse_latex_to_mathml(r"A \sim B \parallel C").unwrap());
+        .replace(&eqntide::latex::parse_latex_to_mathml(r"A \backsim B \parallel C").unwrap());
     app.mark_canvas_changed();
     app.category = "OperatorsAndRelations".into();
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(app.palette_atlas.is_some());
-    assert_eq!(app.symbol_notation, eqntide::SymbolNotation::International);
-    let intl_render_key = app.render_key;
+    assert_eq!(app.symbol_notation, eqntide::SymbolNotation::Textbook);
+    app.load_pins(dir.path());
+    app.editor.select_all();
+    app.pin_selection();
+    app.open_pins();
+    let (textbook_pin_id, textbook_pin_image) = pin_preview(&ctx, &mut app);
+    app.dismiss_pin_navigation();
+    let textbook_palette_ids = app.palette_texture_ids();
+    let textbook_render_key = app.render_key;
     let editor_math = app.editor.math();
-    let intl_math = eqntide::apply_symbol_notation(&editor_math, app.symbol_notation);
-    let (intl_mask, _) =
-        eqntide::render::render_interactive_alpha_bounded(&intl_math, CANVAS_FONT_PT, 1.0, 2048)
-            .unwrap();
+    let textbook_math = eqntide::apply_symbol_notation(&editor_math, app.symbol_notation);
+    let (textbook_mask, _) = eqntide::render::render_interactive_alpha_bounded(
+        &textbook_math,
+        CANVAS_FONT_PT,
+        1.0,
+        2048,
+    )
+    .unwrap();
 
-    // Switch to Vietnamese in Settings tab and verify immediate persistence + cache invalidation.
+    // Switch to AMS in Settings tab and verify immediate persistence + cache invalidation.
     app.tab = 2;
     let settings_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    let vn_pos = find_text_center(&settings_out, |text| text == "Vietnamese");
-    let _ = run_ui_pass_frame(&ctx, &mut app, click_events(vn_pos));
+    let ams_pos = find_text_center(&settings_out, |text| text == "AMS");
+    let _ = run_ui_pass_frame(&ctx, &mut app, click_events(ams_pos));
 
-    assert_eq!(app.symbol_notation, eqntide::SymbolNotation::Vietnamese);
-    assert_eq!(
-        app.persisted.symbol_notation,
-        eqntide::SymbolNotation::Vietnamese
-    );
-    assert!(app.render_key > intl_render_key);
+    assert_eq!(app.symbol_notation, eqntide::SymbolNotation::Ams);
+    assert_eq!(app.persisted.symbol_notation, eqntide::SymbolNotation::Ams);
+    assert!(app.render_key > textbook_render_key);
     assert!(app.previous_palette_atlas.is_none());
     assert_eq!(
         app.palette_atlas
             .as_ref()
             .map(|atlas| atlas.symbol_notation),
-        Some(eqntide::SymbolNotation::Vietnamese)
+        Some(eqntide::SymbolNotation::Ams)
     );
     assert_eq!(
         Settings::load_from_path(&path).symbol_notation,
-        eqntide::SymbolNotation::Vietnamese
+        eqntide::SymbolNotation::Ams
     );
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["symbol_notation"], "ams");
+    assert!(textbook_math
+        .to_xml()
+        .contains("data-eqntide-textbook-backsim=\"true\""));
     // Keep canonical LaTeX unchanged.
-    assert_eq!(app.editor.math().to_latex(), r"A \sim B \parallel C");
+    assert_eq!(app.editor.math().to_latex(), r"A \backsim B \parallel C");
 
-    // Re-rendering canvas produces different pixels under Vietnamese notation.
-    let vn_editor_math = app.editor.math();
-    let vn_math = eqntide::apply_symbol_notation(&vn_editor_math, app.symbol_notation);
-    let (vn_mask, _) =
-        eqntide::render::render_interactive_alpha_bounded(&vn_math, CANVAS_FONT_PT, 1.0, 2048)
+    // Re-rendering canvas produces different pixels under AMS notation.
+    let ams_editor_math = app.editor.math();
+    let ams_math = eqntide::apply_symbol_notation(&ams_editor_math, app.symbol_notation);
+    let ams_xml = ams_math.to_xml();
+    assert!(!ams_xml.contains("data-eqntide-textbook-backsim"));
+    assert!(ams_xml.contains('∽'));
+    assert!(!ams_xml.contains('⫽'));
+    assert!(ams_xml.contains('∥'));
+    let sim_math = eqntide::latex::parse_latex_to_mathml(r"A \sim B").unwrap();
+    for notation in [
+        eqntide::SymbolNotation::Textbook,
+        eqntide::SymbolNotation::Ams,
+    ] {
+        assert_eq!(
+            eqntide::apply_symbol_notation(&sim_math, notation).as_ref(),
+            &sim_math
+        );
+    }
+    let (ams_mask, _) =
+        eqntide::render::render_interactive_alpha_bounded(&ams_math, CANVAS_FONT_PT, 1.0, 2048)
             .unwrap();
-    assert_ne!(intl_mask.alpha, vn_mask.alpha);
+    assert_ne!(textbook_mask.alpha, ams_mask.alpha);
 
-    // Rebuilding palette atlas records Vietnamese notation and updates tiles.
+    // Rebuilding palette atlas records AMS notation and updates tiles.
     let atlas = app.ensure_palette_atlas(&ctx);
-    assert_eq!(atlas.symbol_notation, eqntide::SymbolNotation::Vietnamese);
+    assert_eq!(atlas.symbol_notation, eqntide::SymbolNotation::Ams);
+    assert_ne!(app.palette_texture_ids(), textbook_palette_ids);
+    app.tab = 0;
+    app.open_pins();
+    let (ams_pin_id, ams_pin_image) = pin_preview(&ctx, &mut app);
+    assert_ne!(textbook_pin_id, ams_pin_id);
+    assert!(textbook_pin_image != ams_pin_image);
 }
 
 #[test]

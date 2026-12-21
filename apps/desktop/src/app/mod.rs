@@ -291,7 +291,7 @@ pub struct App {
     pub(super) ui_icons: IconCache,
     /// Active icon style (`Math` or `Outline`) for sidebar categories and palette tiles.
     pub(super) icon_style: IconStyle,
-    /// Active display/preview symbol notation (`International` or `Vietnamese`).
+    /// Active display/preview symbol notation (`Textbook` by default or `Ams`).
     pub(super) symbol_notation: eqntide::SymbolNotation,
     /// Cached application logo texture for the About view.
     pub(super) logo_texture: Option<egui::TextureHandle>,
@@ -558,7 +558,7 @@ impl App {
             previous_palette_atlas: None,
             ui_icons: IconCache::default(),
             icon_style: IconStyle::default(),
-            symbol_notation: eqntide::SymbolNotation::International,
+            symbol_notation: eqntide::SymbolNotation::Textbook,
             gpu_profile: GpuProfile::Native,
             last_enforced_viewport: None,
             logo_texture: None,

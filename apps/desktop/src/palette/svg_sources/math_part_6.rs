@@ -3,6 +3,12 @@
 /// Canonical sources paired with their SVG bytes.
 pub(super) const SOURCES: &[(&str, &[u8])] = &[
     (
+        "\\xcancel{#?}",
+        include_bytes!(
+            "../../../../../assets/icons/sources/palette-math/Embellishments-xcancel.svg"
+        ),
+    ),
+    (
         "\\enclose{horizontalstrike}{#?}",
         include_bytes!(
             "../../../../../assets/icons/sources/palette-math/Embellishments-strike-horizontal.svg"
@@ -373,9 +379,5 @@ pub(super) const SOURCES: &[(&str, &[u8])] = &[
     (
         "\\begin{matrix} #? & #? \\end{matrix}",
         include_bytes!("../../../../../assets/icons/sources/palette-math/Matrices-plain-1x2.svg"),
-    ),
-    (
-        "\\begin{matrix} #? \\\\ #? \\end{matrix}",
-        include_bytes!("../../../../../assets/icons/sources/palette-math/Matrices-plain-2x1.svg"),
     ),
 ];

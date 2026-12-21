@@ -3,6 +3,10 @@
 /// Canonical sources paired with their SVG bytes.
 pub(super) const SOURCES: &[(&str, &[u8])] = &[
     (
+        "{#?}/{#?}",
+        include_bytes!("../../../../../assets/icons/sources/palette-math/Fractions-linear.svg"),
+    ),
+    (
         "\\tsfrac{#?}{#?}",
         include_bytes!(
             "../../../../../assets/icons/sources/palette-math/Fractions-small-linear.svg"
@@ -312,12 +316,6 @@ pub(super) const SOURCES: &[(&str, &[u8])] = &[
         "\\int\\limits_{#?}^{#?} #?",
         include_bytes!(
             "../../../../../assets/icons/sources/palette-math/Integrals-int-stack-both.svg"
-        ),
-    ),
-    (
-        "\\iint\\nolimits_{#?} #?",
-        include_bytes!(
-            "../../../../../assets/icons/sources/palette-math/Integrals-iint-side-lower.svg"
         ),
     ),
 ];

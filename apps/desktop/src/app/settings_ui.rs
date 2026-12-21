@@ -134,8 +134,8 @@ impl App {
                     "Symbol notation",
                     &mut self.symbol_notation,
                     [
-                        (eqntide::SymbolNotation::International, "International"),
-                        (eqntide::SymbolNotation::Vietnamese, "Vietnamese"),
+                        (eqntide::SymbolNotation::Textbook, "Textbook"),
+                        (eqntide::SymbolNotation::Ams, "AMS"),
                     ],
                 ) {
                     self.persisted.symbol_notation = self.symbol_notation;

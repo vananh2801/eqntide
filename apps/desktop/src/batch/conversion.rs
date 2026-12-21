@@ -14,7 +14,7 @@ pub(crate) fn convert_item(
         item,
         target,
         font_pt,
-        eqntide::SymbolNotation::International,
+        eqntide::SymbolNotation::Textbook,
         overwrite,
         timestamp,
         None,

@@ -1111,6 +1111,8 @@ def build_relations(tid: str) -> tuple[list[str], list[TextPlacement]]:
         return [svg_path("M26 13 L15 7 V19 Z")], []
     if tid == "sim":
         return [svg_path("M13 13.2 Q16.5 9.2 20 13 Q23.5 16.8 27 12.8")], []
+    if tid == "backsim":
+        return [svg_path("M13 12.8 Q16.5 16.8 20 13 Q23.5 9.2 27 13.2")], []
     if tid == "approx":
         return [svg_path("M13 10.6 Q16.5 7.2 20 10.4 Q23.5 13.6 27 10.2 M13 16.2 Q16.5 12.8 20 16.0 Q23.5 19.2 27 15.8")], []
     if tid == "simeq":

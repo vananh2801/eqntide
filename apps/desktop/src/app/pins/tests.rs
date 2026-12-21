@@ -1878,14 +1878,9 @@ fn matrix_and_long_template_preview_bounds_include_empty_cells() {
         long.children.push(MathNode::leaf("mi", "x"));
     }
     for (math, count) in [(&matrix, 4), (&long, 3)] {
-        let preview = previews::Preview::render(
-            &context,
-            math,
-            120.0,
-            2.0,
-            eqntide::SymbolNotation::International,
-        )
-        .unwrap();
+        let preview =
+            previews::Preview::render(&context, math, 120.0, 2.0, eqntide::SymbolNotation::Ams)
+                .unwrap();
         assert_eq!(preview.placeholders.len(), count);
         let size = preview.texture.size_vec2() / 2.0;
         assert!(size.x <= 120.5 && size.y <= 128.5, "{size:?}");
@@ -1896,14 +1891,9 @@ fn matrix_and_long_template_preview_bounds_include_empty_cells() {
             .all(|slot| bounds.contains_rect(*slot)));
     }
     let literal = normalize(MathNode::leaf("mi", "□"));
-    let preview = previews::Preview::render(
-        &context,
-        &literal,
-        120.0,
-        2.0,
-        eqntide::SymbolNotation::International,
-    )
-    .unwrap();
+    let preview =
+        previews::Preview::render(&context, &literal, 120.0, 2.0, eqntide::SymbolNotation::Ams)
+            .unwrap();
     assert!(preview.placeholders.is_empty());
 }
 
@@ -2211,43 +2201,54 @@ fn packed_digit_input_performs_only_one_picker_action() {
 }
 
 #[test]
-fn clear_previews_and_notation_render_differ_for_vietnamese_geometry() {
+fn clear_previews_and_notation_render_differ_for_textbook_geometry() {
     let ctx = egui::Context::default();
-    let math = formula(r"A \sim B \parallel C");
-    let intl = previews::Preview::render(
-        &ctx,
-        &math,
-        240.0,
-        1.0,
-        eqntide::SymbolNotation::International,
-    )
-    .expect("international pin preview");
-    let vn =
-        previews::Preview::render(&ctx, &math, 240.0, 1.0, eqntide::SymbolNotation::Vietnamese)
-            .expect("vietnamese pin preview");
-    assert_ne!(intl.texture.id(), vn.texture.id());
+    let math = formula(r"A \backsim B \parallel C");
+    let ams = previews::Preview::render(&ctx, &math, 240.0, 1.0, eqntide::SymbolNotation::Ams)
+        .expect("ams pin preview");
+    let textbook =
+        previews::Preview::render(&ctx, &math, 240.0, 1.0, eqntide::SymbolNotation::Textbook)
+            .expect("textbook pin preview");
+    assert_ne!(ams.texture.id(), textbook.texture.id());
     assert_ne!(
-        intl.texture.size_vec2(),
+        ams.texture.size_vec2(),
         egui::Vec2::ZERO,
-        "non-empty international preview"
+        "non-empty ams preview"
     );
     assert_ne!(
-        vn.texture.size_vec2(),
+        textbook.texture.size_vec2(),
         egui::Vec2::ZERO,
-        "non-empty vietnamese preview"
+        "non-empty textbook preview"
     );
+
+    let mut textures = ctx.tex_manager().write().take_delta();
+    let image_for = |texture_id| &textures.set.get(&texture_id).unwrap()[0].image;
+    let geometry_differs = image_for(ams.texture.id()) != image_for(textbook.texture.id());
+    textures.clear();
+    assert!(geometry_differs, "geometry preview pixels should switch");
+
+    let sim = formula(r"A \sim B");
+    let sim_previews: Vec<_> = [
+        eqntide::SymbolNotation::Ams,
+        eqntide::SymbolNotation::Textbook,
+    ]
+    .into_iter()
+    .map(|notation| previews::Preview::render(&ctx, &sim, 240.0, 1.0, notation).unwrap())
+    .collect();
+    let mut sim_textures = ctx.tex_manager().write().take_delta();
+    let sim_image_for = |texture_id| &sim_textures.set.get(&texture_id).unwrap()[0].image;
+    let sim_is_invariant =
+        sim_image_for(sim_previews[0].texture.id()) == sim_image_for(sim_previews[1].texture.id());
+    sim_textures.clear();
+    assert!(sim_is_invariant, "sim preview pixels should stay identical");
 
     let mut app = app();
     let mut store = Store::default();
     store.slots[0] = Some(math.clone());
     app.pins.store = store;
     app.pins.previews.insert(
-        format!(
-            "{}@1@{:?}",
-            math.to_xml(),
-            eqntide::SymbolNotation::International
-        ),
-        intl,
+        format!("{}@1@{:?}", math.to_xml(), eqntide::SymbolNotation::Ams),
+        ams,
     );
     app.pins.clear_previews();
     assert!(app.pins.previews.is_empty());

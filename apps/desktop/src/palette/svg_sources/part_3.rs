@@ -3,6 +3,10 @@
 /// Canonical sources paired with their SVG bytes.
 pub(super) const SOURCES: &[(&str, &[u8])] = &[
     (
+        "\\bigotimes",
+        include_bytes!("../../../../../assets/icons/sources/palette/symbol-bigotimes.svg"),
+    ),
+    (
         "\\bigoplus",
         include_bytes!("../../../../../assets/icons/sources/palette/symbol-bigoplus.svg"),
     ),
@@ -287,9 +291,5 @@ pub(super) const SOURCES: &[(&str, &[u8])] = &[
     (
         "\\binom{#?}{#?}",
         include_bytes!("../../../../../assets/icons/sources/palette/Fractions-binom.svg"),
-    ),
-    (
-        "{#?}/{#?}",
-        include_bytes!("../../../../../assets/icons/sources/palette/Fractions-linear.svg"),
     ),
 ];

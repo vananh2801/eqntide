@@ -357,7 +357,7 @@ fn run_items_converts_multiple_files_concurrently_and_honors_stop() {
         items: vec![(7, BatchItem::file(worker_doc.clone()))],
         target: "mathtype".into(),
         font_pt: Some(12.0),
-        symbol_notation: eqntide::SymbolNotation::International,
+        symbol_notation: eqntide::SymbolNotation::Ams,
         overwrite: false,
         timestamp: String::new(),
     };
@@ -453,7 +453,7 @@ fn batch_error_report_exports_for_both_smart_targets() {
         vec![(0, BatchItem::file(clean_doc))],
         "mathtype".into(),
         None,
-        eqntide::SymbolNotation::International,
+        eqntide::SymbolNotation::Ams,
         false,
         String::new(),
         Arc::new(AtomicBool::new(false)),
@@ -485,7 +485,7 @@ fn batch_error_report_exports_for_both_smart_targets() {
         ],
         "omml".into(),
         None,
-        eqntide::SymbolNotation::International,
+        eqntide::SymbolNotation::Ams,
         false,
         String::new(),
         Arc::new(AtomicBool::new(false)),
@@ -522,7 +522,7 @@ fn batch_error_report_exports_for_both_smart_targets() {
         items: vec![(3, BatchItem::file(worker_bad))],
         target: "omml".into(),
         font_pt: Some(12.0),
-        symbol_notation: eqntide::SymbolNotation::International,
+        symbol_notation: eqntide::SymbolNotation::Ams,
         overwrite: false,
         timestamp: String::new(),
     };
@@ -563,7 +563,7 @@ fn batch_error_report_exports_for_both_smart_targets() {
             vec![(0, BatchItem::file(broken_doc.clone()))],
             (*target).into(),
             None,
-            eqntide::SymbolNotation::International,
+            eqntide::SymbolNotation::Ams,
             false,
             String::new(),
             Arc::new(AtomicBool::new(false)),
@@ -600,28 +600,28 @@ fn worker_request_symbol_notation_defaults_and_round_trips() {
     let decoded_legacy: WorkerRequest = serde_json::from_value(legacy_json).unwrap();
     assert_eq!(
         decoded_legacy.symbol_notation,
-        eqntide::SymbolNotation::International
+        eqntide::SymbolNotation::Textbook
     );
 
     let req = WorkerRequest {
         items: vec![],
         target: "mathtype".into(),
         font_pt: Some(12.0),
-        symbol_notation: eqntide::SymbolNotation::Vietnamese,
+        symbol_notation: eqntide::SymbolNotation::Textbook,
         overwrite: false,
         timestamp: String::new(),
     };
     let encoded = serde_json::to_value(&req).unwrap();
-    assert_eq!(encoded["symbol_notation"], "vietnamese");
+    assert_eq!(encoded["symbol_notation"], "textbook");
     let decoded: WorkerRequest = serde_json::from_value(encoded).unwrap();
-    assert_eq!(decoded.symbol_notation, eqntide::SymbolNotation::Vietnamese);
+    assert_eq!(decoded.symbol_notation, eqntide::SymbolNotation::Textbook);
 }
 
 #[test]
-fn batch_conversion_renders_vietnamese_mathtype_preview_and_keeps_canonical_omml_mtef() {
+fn batch_conversion_renders_textbook_mathtype_preview_and_keeps_canonical_omml_mtef() {
     use std::io::{Cursor, Read as _, Write as _};
 
-    fn make_geometry_docx() -> Vec<u8> {
+    fn make_geometry_docx(equation: &str) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let opts = zip::write::SimpleFileOptions::default();
         zip.start_file("[Content_Types].xml", opts).unwrap();
@@ -631,9 +631,10 @@ fn batch_conversion_renders_vietnamese_mathtype_preview_and_keeps_canonical_omml
             concat!(
                 r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
                 r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body><w:p>"#,
-                "<m:oMath><m:r><m:t>A\u{223C}B\u{2225}C</m:t></m:r></m:oMath>",
+                "<m:oMath><m:r><m:t>EQUATION</m:t></m:r></m:oMath>",
                 r#"</w:p></w:body></w:document>"#,
             )
+            .replace("EQUATION", equation)
             .as_bytes(),
         )
         .unwrap();
@@ -641,104 +642,157 @@ fn batch_conversion_renders_vietnamese_mathtype_preview_and_keeps_canonical_omml
     }
 
     let work_dir = tempfile::tempdir().unwrap();
-    let src_bytes = make_geometry_docx();
-
-    // 1. To Modern MathType via worker protocol under both notations.
-    let mut emf_previews = Vec::new();
-    let mut last_mt_bytes = Vec::new();
-    for (label, notation) in [
-        ("intl", eqntide::SymbolNotation::International),
-        ("vn", eqntide::SymbolNotation::Vietnamese),
+    for (case, equation, expected_latex, switches) in [
+        (
+            "geometry",
+            "A\u{223D}B\u{2225}C",
+            r"A \backsim B \parallel C",
+            true,
+        ),
+        ("sim", "A\u{223C}B", r"A \sim B", false),
     ] {
-        let mt_input = work_dir.path().join(format!("geo_mt_{label}.docx"));
-        std::fs::write(&mt_input, &src_bytes).unwrap();
-        let mt_req = WorkerRequest {
-            items: vec![(0, BatchItem::file(mt_input.clone()))],
-            target: "mathtype".into(),
-            font_pt: Some(12.0),
-            symbol_notation: notation,
-            overwrite: false,
-            timestamp: String::new(),
-        };
-        let mut in_bytes = serde_json::to_vec(&mt_req).unwrap();
-        in_bytes.push(b'\n');
-        let mut out_bytes = Vec::new();
-        run_worker_lines(
-            Cursor::new(in_bytes),
-            &mut out_bytes,
-            &AtomicBool::new(false),
-        )
-        .unwrap();
-        let mt_out_path = output_path(&mt_input, "mathtype");
-        let mt_bytes = std::fs::read(&mt_out_path).unwrap();
-        let mut archive = zip::ZipArchive::new(Cursor::new(&mt_bytes)).unwrap();
-        let mut ole_bytes = Vec::new();
-        archive
-            .by_name("word/embeddings/oleObject1.bin")
-            .unwrap()
-            .read_to_end(&mut ole_bytes)
-            .unwrap();
-        assert!(!ole_bytes.windows(12).any(|win| win == b"Cambria Math"));
-        let decoded = eqntide::ole_to_mathml(&ole_bytes).unwrap();
-        let decoded_xml = decoded.to_xml();
-        assert!(
-            decoded_xml.contains('\u{223C}') && decoded_xml.contains('\u{2225}'),
-            "expected canonical symbols in MathType OLE ({label}): {decoded_xml}"
-        );
-        assert!(
-            !decoded_xml.contains('\u{223D}') && !decoded_xml.contains('\u{2AFD}'),
-            "unexpected Vietnamese symbols in MathType OLE ({label}): {decoded_xml}"
-        );
-        assert_eq!(decoded.to_latex(), r"A \sim B \parallel C");
+        let src_bytes = make_geometry_docx(equation);
 
-        let mut emf_bytes = Vec::new();
-        for idx in 0..archive.len() {
-            let mut entry = archive.by_index(idx).unwrap();
-            if entry.name().unwrap().ends_with(".emf") {
-                entry.read_to_end(&mut emf_bytes).unwrap();
-                break;
+        // 1. To Modern MathType via worker protocol under both notations.
+        let mut emf_previews = Vec::new();
+        let mut last_mt_bytes = Vec::new();
+        for (label, notation) in [
+            ("intl", eqntide::SymbolNotation::Ams),
+            ("vn", eqntide::SymbolNotation::Textbook),
+        ] {
+            let mt_input = work_dir.path().join(format!("{case}_mt_{label}.docx"));
+            std::fs::write(&mt_input, &src_bytes).unwrap();
+            let mt_req = WorkerRequest {
+                items: vec![(0, BatchItem::file(mt_input.clone()))],
+                target: "mathtype".into(),
+                font_pt: Some(12.0),
+                symbol_notation: notation,
+                overwrite: false,
+                timestamp: String::new(),
+            };
+            let mut request_json = serde_json::to_value(&mt_req).unwrap();
+            if notation == eqntide::SymbolNotation::Textbook {
+                request_json
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("symbol_notation");
             }
-        }
-        assert!(!emf_bytes.is_empty(), "expected EMF preview ({label})");
-        emf_previews.push(emf_bytes);
-        last_mt_bytes = mt_bytes;
-    }
-    assert_ne!(emf_previews[0], emf_previews[1]);
-    assert_eq!(
-        eqntide::extract_mtef_from_emf(&emf_previews[0]).unwrap(),
-        eqntide::extract_mtef_from_emf(&emf_previews[1]).unwrap()
-    );
+            let mut in_bytes = serde_json::to_vec(&request_json).unwrap();
+            in_bytes.push(b'\n');
+            let mut out_bytes = Vec::new();
+            run_worker_lines(
+                Cursor::new(in_bytes),
+                &mut out_bytes,
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            let mt_out_path = output_path(&mt_input, "mathtype");
+            let mt_bytes = std::fs::read(&mt_out_path).unwrap();
+            let mut archive = zip::ZipArchive::new(Cursor::new(&mt_bytes)).unwrap();
+            let mut ole_bytes = Vec::new();
+            archive
+                .by_name("word/embeddings/oleObject1.bin")
+                .unwrap()
+                .read_to_end(&mut ole_bytes)
+                .unwrap();
+            assert_eq!(
+                ole_bytes.windows(9).any(|win| win == b"Yu Gothic"),
+                switches && (notation == eqntide::SymbolNotation::Textbook)
+            );
+            assert_eq!(
+                ole_bytes.windows(9).any(|win| win == b"MS Gothic"),
+                switches && (notation == eqntide::SymbolNotation::Textbook)
+            );
+            assert_eq!(
+                ole_bytes.windows(13).any(|win| win == b"Malgun Gothic"),
+                switches && !(notation == eqntide::SymbolNotation::Textbook)
+            );
+            assert_eq!(
+                ole_bytes.windows(15).any(|win| win == b"WinAllCodePages"),
+                switches
+            );
+            let decoded = eqntide::ole_to_mathml(&ole_bytes).unwrap();
+            let decoded_xml = decoded.to_xml();
+            assert!(
+                if switches {
+                    decoded_xml.contains('\u{223D}') && decoded_xml.contains('\u{2225}')
+                } else {
+                    decoded_xml.contains('\u{223C}') && !decoded_xml.contains('\u{223D}')
+                },
+                "expected canonical symbols in MathType OLE ({label}): {decoded_xml}"
+            );
+            assert!(
+                !decoded_xml.contains('\u{2AFD}'),
+                "unexpected textbook symbols in MathType OLE ({label}): {decoded_xml}"
+            );
+            assert_eq!(decoded.to_latex(), expected_latex);
 
-    // 2. To OMML from the MathType file with Vietnamese notation stays canonical.
-    let omml_input = work_dir.path().join("geo_omml.docx");
-    std::fs::write(&omml_input, &last_mt_bytes).unwrap();
-    let omml_req = WorkerRequest {
-        items: vec![(1, BatchItem::file(omml_input.clone()))],
-        target: "omml".into(),
-        font_pt: Some(12.0),
-        symbol_notation: eqntide::SymbolNotation::Vietnamese,
-        overwrite: false,
-        timestamp: String::new(),
-    };
-    let mut omml_in = serde_json::to_vec(&omml_req).unwrap();
-    omml_in.push(b'\n');
-    let mut omml_out = Vec::new();
-    run_worker_lines(Cursor::new(omml_in), &mut omml_out, &AtomicBool::new(false)).unwrap();
-    let omml_out_path = output_path(&omml_input, "omml");
-    let omml_bytes = std::fs::read(&omml_out_path).unwrap();
-    let mut omml_archive = zip::ZipArchive::new(Cursor::new(&omml_bytes)).unwrap();
-    let mut doc_xml = String::new();
-    omml_archive
-        .by_name("word/document.xml")
-        .unwrap()
-        .read_to_string(&mut doc_xml)
-        .unwrap();
-    assert!(
-        doc_xml.contains('\u{223C}') && doc_xml.contains('\u{2225}'),
-        "expected canonical symbols in OMML document.xml: {doc_xml}"
-    );
-    assert!(
-        !doc_xml.contains('\u{223D}') && !doc_xml.contains('\u{2AFD}'),
-        "unexpected Vietnamese symbols in OMML document.xml: {doc_xml}"
-    );
+            let mut emf_bytes = Vec::new();
+            for idx in 0..archive.len() {
+                let mut entry = archive.by_index(idx).unwrap();
+                if entry.name().unwrap().ends_with(".emf") {
+                    entry.read_to_end(&mut emf_bytes).unwrap();
+                    break;
+                }
+            }
+            assert!(!emf_bytes.is_empty(), "expected EMF preview ({label})");
+            emf_previews.push(emf_bytes);
+            last_mt_bytes = mt_bytes;
+        }
+        if switches {
+            assert_ne!(emf_previews[0], emf_previews[1]);
+        } else {
+            assert_eq!(emf_previews[0], emf_previews[1]);
+        }
+        assert_eq!(
+            eqntide::extract_mtef_from_emf(&emf_previews[0]).unwrap()
+                == eqntide::extract_mtef_from_emf(&emf_previews[1]).unwrap(),
+            !switches
+        );
+
+        // To OMML stays canonical under both notations.
+        let mut omml_documents = Vec::new();
+        for (label, notation) in [
+            ("intl", eqntide::SymbolNotation::Ams),
+            ("vn", eqntide::SymbolNotation::Textbook),
+        ] {
+            let omml_input = work_dir.path().join(format!("{case}_omml_{label}.docx"));
+            std::fs::write(&omml_input, &last_mt_bytes).unwrap();
+            let omml_req = WorkerRequest {
+                items: vec![(1, BatchItem::file(omml_input.clone()))],
+                target: "omml".into(),
+                font_pt: Some(12.0),
+                symbol_notation: notation,
+                overwrite: false,
+                timestamp: String::new(),
+            };
+            let mut omml_in = serde_json::to_vec(&omml_req).unwrap();
+            omml_in.push(b'\n');
+            let mut omml_out = Vec::new();
+            run_worker_lines(Cursor::new(omml_in), &mut omml_out, &AtomicBool::new(false)).unwrap();
+            let omml_out_path = output_path(&omml_input, "omml");
+            let omml_bytes = std::fs::read(&omml_out_path).unwrap();
+            let mut omml_archive = zip::ZipArchive::new(Cursor::new(&omml_bytes)).unwrap();
+            let mut doc_xml = String::new();
+            omml_archive
+                .by_name("word/document.xml")
+                .unwrap()
+                .read_to_string(&mut doc_xml)
+                .unwrap();
+            assert!(
+                if switches {
+                    doc_xml.contains('\u{223D}') && doc_xml.contains('\u{2225}')
+                } else {
+                    doc_xml.contains('\u{223C}') && !doc_xml.contains('\u{223D}')
+                },
+                "expected canonical symbols in OMML document.xml: {doc_xml}"
+            );
+            assert!(
+                !doc_xml.contains('\u{2AFD}'),
+                "unexpected textbook symbols in OMML document.xml: {doc_xml}"
+            );
+            omml_documents.push(doc_xml);
+        }
+        assert_eq!(omml_documents[0], omml_documents[1]);
+    }
 }

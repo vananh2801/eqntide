@@ -45,7 +45,7 @@ fn sanitize_clamps_values_and_falls_back_safely() {
         zoom: 10.0,
         theme: ThemeMode::Dark,
         icon_style: IconStyle::Outline,
-        symbol_notation: eqntide::SymbolNotation::Vietnamese,
+        symbol_notation: eqntide::SymbolNotation::Textbook,
         background_mode: BackgroundMode::Image,
         background_image: Some("../escape.png".into()),
         background_opacity: 1.5,
@@ -71,7 +71,7 @@ fn sanitize_clamps_values_and_falls_back_safely() {
     assert_eq!(raw.zoom, *ZOOM_RANGE.end());
     assert_eq!(raw.theme, ThemeMode::Dark);
     assert_eq!(raw.icon_style, IconStyle::Outline);
-    assert_eq!(raw.symbol_notation, eqntide::SymbolNotation::Vietnamese);
+    assert_eq!(raw.symbol_notation, eqntide::SymbolNotation::Textbook);
     assert_eq!(raw.background_mode, BackgroundMode::Solid);
     assert_eq!(raw.background_image, None);
     assert_eq!(raw.background_accent, None);
@@ -238,7 +238,7 @@ fn atomic_round_trip_saves_and_reloads_all_fields() {
         zoom: 3.25,
         theme: ThemeMode::Light,
         icon_style: IconStyle::Outline,
-        symbol_notation: eqntide::SymbolNotation::Vietnamese,
+        symbol_notation: eqntide::SymbolNotation::Textbook,
         background_mode: BackgroundMode::Image,
         background_image: Some("app-background-123.png".into()),
         background_opacity: 0.55,
@@ -1012,15 +1012,15 @@ fn icon_style_defaults_round_trips_and_falls_back_safely() {
 fn symbol_notation_defaults_round_trips_migrates_and_reconciles_once() {
     assert_eq!(
         Settings::default().symbol_notation,
-        eqntide::SymbolNotation::International
+        eqntide::SymbolNotation::Textbook
     );
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.json");
 
     for notation in [
-        eqntide::SymbolNotation::International,
-        eqntide::SymbolNotation::Vietnamese,
+        eqntide::SymbolNotation::Ams,
+        eqntide::SymbolNotation::Textbook,
     ] {
         let saved = Settings {
             symbol_notation: notation,
@@ -1030,20 +1030,29 @@ fn symbol_notation_defaults_round_trips_migrates_and_reconciles_once() {
         let raw: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let expected_str = match notation {
-            eqntide::SymbolNotation::International => "international",
-            eqntide::SymbolNotation::Vietnamese => "vietnamese",
+            eqntide::SymbolNotation::Ams => "ams",
+            eqntide::SymbolNotation::Textbook => "textbook",
         };
         assert_eq!(raw["symbol_notation"], expected_str);
         assert_eq!(Settings::load_from_path(&path).symbol_notation, notation);
     }
 
-    // Omitted field defaults to international while preserving unrelated fields.
+    for (alias, expected) in [
+        ("vietnamese", eqntide::SymbolNotation::Textbook),
+        ("international", eqntide::SymbolNotation::Ams),
+    ] {
+        std::fs::write(
+            &path,
+            serde_json::json!({"symbol_notation": alias}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(Settings::load_from_path(&path).symbol_notation, expected);
+    }
+
+    // Omitted field defaults to textbook while preserving unrelated fields.
     std::fs::write(&path, r#"{"zoom": 2.75, "theme": "dark"}"#).unwrap();
     let omitted = Settings::load_from_path(&path);
-    assert_eq!(
-        omitted.symbol_notation,
-        eqntide::SymbolNotation::International
-    );
+    assert_eq!(omitted.symbol_notation, eqntide::SymbolNotation::Textbook);
     assert_eq!(omitted.zoom, 2.75);
     assert_eq!(omitted.theme, ThemeMode::Dark);
 
@@ -1055,10 +1064,7 @@ fn symbol_notation_defaults_round_trips_migrates_and_reconciles_once() {
         )
         .unwrap();
         let loaded = Settings::load_from_path(&path);
-        assert_eq!(
-            loaded.symbol_notation,
-            eqntide::SymbolNotation::International
-        );
+        assert_eq!(loaded.symbol_notation, eqntide::SymbolNotation::Textbook);
         assert_eq!(loaded.zoom, 3.25);
         assert_eq!(loaded.theme, ThemeMode::Light);
     }
@@ -1067,16 +1073,13 @@ fn symbol_notation_defaults_round_trips_migrates_and_reconciles_once() {
     let migrate_dir = tempfile::tempdir().unwrap();
     let old_path = migrate_dir.path().join("settings.1.14.0.json");
     let vietnamese = Settings {
-        symbol_notation: eqntide::SymbolNotation::Vietnamese,
+        symbol_notation: eqntide::SymbolNotation::Textbook,
         ..Settings::default()
     };
     vietnamese.save_to_path(&old_path).unwrap();
     let old_bytes = std::fs::read(&old_path).unwrap();
     let (migrated, target_path) = Settings::load_or_migrate_in_dir(migrate_dir.path(), "1.15.0");
-    assert_eq!(
-        migrated.symbol_notation,
-        eqntide::SymbolNotation::Vietnamese
-    );
+    assert_eq!(migrated.symbol_notation, eqntide::SymbolNotation::Textbook);
     assert_eq!(std::fs::read(&old_path).unwrap(), old_bytes);
     let before_bytes = std::fs::read(&target_path).unwrap();
     let before_modified = std::fs::metadata(&target_path).unwrap().modified().unwrap();
@@ -1107,11 +1110,11 @@ fn symbol_notation_defaults_round_trips_migrates_and_reconciles_once() {
     let (reconciled, _) = Settings::load_or_migrate_in_dir(migrate_dir.path(), "1.15.0");
     assert_eq!(
         reconciled.symbol_notation,
-        eqntide::SymbolNotation::International
+        eqntide::SymbolNotation::Textbook
     );
     let saved_json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&target_path).unwrap()).unwrap();
-    assert_eq!(saved_json["symbol_notation"], "international");
+    assert_eq!(saved_json["symbol_notation"], "textbook");
 }
 
 #[test]
