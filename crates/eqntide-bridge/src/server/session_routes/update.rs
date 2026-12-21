@@ -258,7 +258,7 @@ pub(super) fn handle_session_update(
     let (emf_path, png_path, pptx_path, width_pt, height_pt, depth_pt) = if is_mathtype {
         let mtef = mathml_to_mtef_bytes(&math)
             .ok()
-            .map(|records| eqntide::mtef::build_mtef(&records));
+            .map(|records| eqntide::mtef::build_mtef_with_notation(&records, notation));
         let picture = match render_emf_with_mtef(&display_math, update.font_pt, mtef.as_deref()) {
             Ok(pic) => pic,
             Err(error) => {

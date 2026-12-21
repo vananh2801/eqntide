@@ -532,3 +532,31 @@ fn bridge_read_only_versioned_preferences_fallback_never_mutates_config_dir() {
     assert!(!config_dir.path().join("settings.1.10.0.json").exists());
     assert_eq!(std::fs::read_to_string(&prior).unwrap(), prior_body);
 }
+
+#[test]
+fn protocol_notation_accepts_canonical_values_and_legacy_aliases() {
+    use crate::protocol::{ConvertSnippetBatchItem, ConvertSnippetRequest, SessionUpdateRequest};
+
+    for (value, expected) in [
+        ("textbook", eqntide::SymbolNotation::Textbook),
+        ("vietnamese", eqntide::SymbolNotation::Textbook),
+        ("ams", eqntide::SymbolNotation::Ams),
+        ("international", eqntide::SymbolNotation::Ams),
+    ] {
+        let snippet: ConvertSnippetRequest = serde_json::from_value(serde_json::json!({
+            "data": "x", "symbol_notation": value,
+        }))
+        .unwrap();
+        let item: ConvertSnippetBatchItem = serde_json::from_value(serde_json::json!({
+            "data": "x", "symbol_notation": value,
+        }))
+        .unwrap();
+        let update: SessionUpdateRequest = serde_json::from_value(serde_json::json!({
+            "mathml": "<math><mi>x</mi></math>", "symbol_notation": value,
+        }))
+        .unwrap();
+        assert_eq!(snippet.symbol_notation, Some(expected));
+        assert_eq!(item.symbol_notation, Some(expected));
+        assert_eq!(update.symbol_notation, Some(expected));
+    }
+}

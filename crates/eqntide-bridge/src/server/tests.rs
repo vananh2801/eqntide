@@ -2693,47 +2693,77 @@ fn host_capabilities_requires_auth_and_reports_mathtype_ole_flag() {
 }
 
 #[test]
-fn session_update_route_renders_vietnamese_previews_and_keeps_canonical_omml_and_mtef() {
-    let server = start_bridge_server("127.0.0.1:0").expect("start test server");
-    let addr = server.addr();
-    let token = server.auth_token().to_owned();
+fn session_update_route_renders_textbook_previews_and_keeps_canonical_omml_and_mtef() {
+    for formula in [
+        r"\triangle ABC \backsim \triangle DEF \quad AB \parallel CD",
+        r"a \sim b",
+    ] {
+        let has_backsim = formula.contains(r"\backsim");
+        let has_parallel = formula.contains(r"\parallel");
+        let changes_preview = has_backsim || has_parallel;
+        let relation = if has_backsim {
+            '∽'
+        } else if has_parallel {
+            '∥'
+        } else {
+            '∼'
+        };
+        let other_relation = if has_backsim { '∼' } else { '∽' };
 
-    let canonical = eqntide::latex::parse_latex_to_mathml(
-        r"\triangle ABC \sim \triangle DEF \quad AB \parallel CD",
-    )
-    .unwrap();
-    let mathml_xml = canonical.to_xml();
-    let canonical_latex = canonical.to_latex();
+        let server = start_bridge_server("127.0.0.1:0").expect("start test server");
+        let addr = server.addr();
+        let token = server.auth_token().to_owned();
 
-    for target_mode in ["omml", "mathtype"] {
-        let mut emf_previews = Vec::new();
-        for notation_str in ["international", "vietnamese"] {
-            let open_body = serde_json::json!({
-                "data": mathml_xml,
-                "format": "mathml",
-                "target_mode": target_mode,
-                "font_pt": 12.0
-            })
-            .to_string();
-            let open_resp = send_raw_http(
+        let canonical = eqntide::latex::parse_latex_to_mathml(formula).unwrap();
+        let mathml_xml = canonical.to_xml();
+        let canonical_latex = canonical.to_latex();
+
+        for target_mode in ["omml", "mathtype"] {
+            let mut emf_previews = Vec::new();
+            let mut png_previews = Vec::new();
+            let mut omml_outputs = Vec::new();
+            let mut mtef_outputs = Vec::new();
+            for notation_str in ["ams", "textbook", "international", "vietnamese", ""] {
+                let is_textbook = match notation_str {
+                    "textbook" | "vietnamese" => true,
+                    "ams" | "international" => false,
+                    _ => {
+                        eqntide::config::load_active_symbol_notation()
+                            == eqntide::SymbolNotation::Textbook
+                    }
+                };
+                let open_body = serde_json::json!({
+                    "data": mathml_xml,
+                    "format": "mathml",
+                    "target_mode": target_mode,
+                    "font_pt": 12.0
+                })
+                .to_string();
+                let open_resp = send_raw_http(
                 addr,
                 &format!(
                     "POST /session/open HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{open_body}",
                     open_body.len()
                 ),
             );
-            assert_eq!(open_resp.status, 200, "{}", open_resp.body);
-            let opened: crate::protocol::SessionOpenResponse =
-                serde_json::from_str(&open_resp.body).unwrap();
+                assert_eq!(open_resp.status, 200, "{}", open_resp.body);
+                let opened: crate::protocol::SessionOpenResponse =
+                    serde_json::from_str(&open_resp.body).unwrap();
 
-            let update_body = serde_json::json!({
-                "mathml": mathml_xml,
-                "target_mode": target_mode,
-                "font_pt": 12.0,
-                "symbol_notation": notation_str
-            })
-            .to_string();
-            let update_resp = send_raw_http(
+                let mut update_body = serde_json::json!({
+                    "mathml": mathml_xml,
+                    "target_mode": target_mode,
+                    "font_pt": 12.0,
+                    "symbol_notation": notation_str
+                });
+                if notation_str.is_empty() {
+                    update_body
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("symbol_notation");
+                }
+                let update_body = update_body.to_string();
+                let update_resp = send_raw_http(
                 addr,
                 &format!(
                     "POST /session/{}/update HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{update_body}",
@@ -2741,144 +2771,242 @@ fn session_update_route_renders_vietnamese_previews_and_keeps_canonical_omml_and
                     update_body.len()
                 ),
             );
-            assert_eq!(update_resp.status, 200, "{}", update_resp.body);
+                assert_eq!(update_resp.status, 200, "{}", update_resp.body);
 
-            let wait_resp = send_raw_http(
+                let wait_resp = send_raw_http(
                 addr,
                 &format!(
                     "GET /session/{}/wait HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nConnection: close\r\n\r\n",
                     opened.session_id
                 ),
             );
-            assert_eq!(wait_resp.status, 200, "{}", wait_resp.body);
-            let waited: crate::protocol::SessionWaitResponse =
-                serde_json::from_str(&wait_resp.body).unwrap();
-            assert_eq!(waited.status, "ready");
-            assert_eq!(waited.mathml.as_deref(), Some(mathml_xml.as_str()));
-            assert_eq!(waited.latex.as_deref(), Some(canonical_latex.as_str()));
+                assert_eq!(wait_resp.status, 200, "{}", wait_resp.body);
+                let waited: crate::protocol::SessionWaitResponse =
+                    serde_json::from_str(&wait_resp.body).unwrap();
+                assert_eq!(waited.status, "ready");
+                assert_eq!(waited.mathml.as_deref(), Some(mathml_xml.as_str()));
+                assert_eq!(waited.latex.as_deref(), Some(canonical_latex.as_str()));
 
-            let omml = waited.omml.as_deref().unwrap();
-            assert!(omml.contains('∼'), "{target_mode}/{notation_str} omml");
-            assert!(omml.contains('∥'), "{target_mode}/{notation_str} omml");
-            assert!(!omml.contains('∽'), "{target_mode}/{notation_str} omml");
-            assert!(!omml.contains('⫽'), "{target_mode}/{notation_str} omml");
+                let omml = waited.omml.as_deref().unwrap();
+                omml_outputs.push(omml.to_owned());
+                assert!(omml.contains(relation), "{target_mode}/{notation_str} omml");
+                assert_eq!(
+                    omml.contains('∥'),
+                    has_parallel,
+                    "{target_mode}/{notation_str} omml"
+                );
+                assert!(
+                    !omml.contains(other_relation),
+                    "{target_mode}/{notation_str} omml"
+                );
+                assert!(!omml.contains('⫽'), "{target_mode}/{notation_str} omml");
 
-            let decoded = eqntide::flat_opc_to_mathml(waited.flat_opc.as_deref().unwrap()).unwrap();
-            assert!(decoded.to_xml().contains('∼'));
-            assert!(decoded.to_xml().contains('∥'));
-            assert!(!decoded.to_xml().contains('∽'));
-            assert!(!decoded.to_xml().contains('⫽'));
-            assert_eq!(decoded.to_latex(), canonical_latex);
+                let decoded =
+                    eqntide::flat_opc_to_mathml(waited.flat_opc.as_deref().unwrap()).unwrap();
+                assert!(decoded.to_xml().contains(relation));
+                assert_eq!(decoded.to_xml().contains('∥'), has_parallel);
+                assert!(!decoded.to_xml().contains(other_relation));
+                assert!(!decoded.to_xml().contains('⫽'));
+                assert_eq!(decoded.to_latex(), canonical_latex);
 
-            if let Some(emf_path) = waited.emf_path {
-                let emf_bytes = std::fs::read(&emf_path).unwrap();
-                let mtef = eqntide::extract_mtef_from_emf(&emf_bytes).unwrap();
-                assert!(!mtef.windows(12).any(|win| win == b"Cambria Math"));
-                let emf_decoded = eqntide::mtef_to_mathml(&mtef).unwrap();
-                assert!(emf_decoded.to_xml().contains('∼'));
-                assert!(emf_decoded.to_xml().contains('∥'));
-                assert!(!emf_decoded.to_xml().contains('∽'));
-                assert!(!emf_decoded.to_xml().contains('⫽'));
-                assert_eq!(emf_decoded.to_latex(), canonical_latex);
-                emf_previews.push(emf_bytes);
-                let _ = std::fs::remove_file(emf_path);
+                if let Some(emf_path) = waited.emf_path {
+                    let emf_bytes = std::fs::read(&emf_path).unwrap();
+                    let mtef = eqntide::extract_mtef_from_emf(&emf_bytes).unwrap();
+                    assert_eq!(
+                        mtef.windows(9).any(|win| win == b"Yu Gothic"),
+                        has_backsim && (is_textbook)
+                    );
+                    assert_eq!(
+                        mtef.windows(9).any(|win| win == b"MS Gothic"),
+                        has_parallel && (is_textbook)
+                    );
+                    assert_eq!(
+                        mtef.windows(13).any(|win| win == b"Malgun Gothic"),
+                        has_backsim && !(is_textbook)
+                    );
+                    assert_eq!(
+                        mtef.windows(15).any(|win| win == b"WinAllCodePages"),
+                        has_backsim || (has_parallel && is_textbook)
+                    );
+                    let emf_decoded = eqntide::mtef_to_mathml(&mtef).unwrap();
+                    mtef_outputs.push(mtef);
+                    assert!(emf_decoded.to_xml().contains(relation));
+                    assert_eq!(emf_decoded.to_xml().contains('∥'), has_parallel);
+                    assert!(!emf_decoded.to_xml().contains(other_relation));
+                    assert!(!emf_decoded.to_xml().contains('⫽'));
+                    assert_eq!(emf_decoded.to_latex(), canonical_latex);
+                    emf_previews.push(emf_bytes);
+                    let _ = std::fs::remove_file(emf_path);
+                }
+                if let Some(png_path) = waited.png_path {
+                    png_previews.push(std::fs::read(&png_path).unwrap());
+                    let _ = std::fs::remove_file(png_path);
+                }
             }
-            if let Some(png_path) = waited.png_path {
-                let _ = std::fs::remove_file(png_path);
+            assert!(omml_outputs
+                .windows(2)
+                .all(|outputs| outputs[0] == outputs[1]));
+            let fallback_index = if eqntide::config::load_active_symbol_notation()
+                == eqntide::SymbolNotation::Textbook
+            {
+                1
+            } else {
+                0
+            };
+            if target_mode == "mathtype" {
+                assert_eq!(mtef_outputs.len(), 5);
+                assert_eq!(mtef_outputs[4], mtef_outputs[fallback_index]);
+                assert_eq!(mtef_outputs[0], mtef_outputs[2]);
+                assert_eq!(mtef_outputs[1], mtef_outputs[3]);
+                assert_eq!(mtef_outputs[0] == mtef_outputs[1], !changes_preview);
+                if !png_previews.is_empty() {
+                    assert_eq!(png_previews.len(), 5);
+                    assert_eq!(png_previews[4], png_previews[fallback_index]);
+                    assert_eq!(png_previews[0], png_previews[2]);
+                    assert_eq!(png_previews[1], png_previews[3]);
+                    assert_eq!(png_previews[0] == png_previews[1], !changes_preview);
+                }
+                assert_eq!(emf_previews.len(), 5);
+                assert_eq!(emf_previews[4], emf_previews[fallback_index]);
+                assert_eq!(emf_previews[0], emf_previews[2]);
+                assert_eq!(emf_previews[1], emf_previews[3]);
+                assert_eq!(emf_previews[0] == emf_previews[1], !changes_preview);
             }
-        }
-        if target_mode == "mathtype" {
-            assert_eq!(emf_previews.len(), 2);
-            assert_ne!(emf_previews[0], emf_previews[1]);
         }
     }
 }
 
 #[test]
 fn convert_snippet_and_snippets_http_routes_honor_render_only_symbol_notation() {
-    let server = start_bridge_server("127.0.0.1:0").expect("start test server");
-    let addr = server.addr();
-    let token = server.auth_token().to_owned();
+    for formula in [r"AB \parallel CD \backsim EF", r"a \sim b"] {
+        let has_backsim = formula.contains(r"\backsim");
+        let has_parallel = formula.contains(r"\parallel");
+        let changes_preview = has_backsim || has_parallel;
+        let relation = if has_backsim {
+            '∽'
+        } else if has_parallel {
+            '∥'
+        } else {
+            '∼'
+        };
+        let other_relation = if has_backsim { '∼' } else { '∽' };
 
-    let single_body = serde_json::json!({
-        "data": r"AB \parallel CD \sim EF",
-        "from": "latex",
-        "to": "omml",
-        "font_pt": 12.0,
-        "symbol_notation": "vietnamese"
-    })
-    .to_string();
-    let single_resp = send_raw_http(
+        let server = start_bridge_server("127.0.0.1:0").expect("start test server");
+        let addr = server.addr();
+        let token = server.auth_token().to_owned();
+
+        let single_body = serde_json::json!({
+            "data": formula,
+            "from": "latex",
+            "to": "omml",
+            "font_pt": 12.0,
+            "symbol_notation": "vietnamese"
+        })
+        .to_string();
+        let single_resp = send_raw_http(
         addr,
         &format!(
             "POST /convert/snippet HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{single_body}",
             single_body.len()
         ),
     );
-    assert_eq!(single_resp.status, 200, "{}", single_resp.body);
-    let parsed_single: ConvertSnippetResponse = serde_json::from_str(&single_resp.body).unwrap();
-    assert!(parsed_single.result.contains('∼'));
-    assert!(parsed_single.result.contains('∥'));
-    assert!(!parsed_single.result.contains('∽'));
-    assert!(!parsed_single.result.contains('⫽'));
+        assert_eq!(single_resp.status, 200, "{}", single_resp.body);
+        let parsed_single: ConvertSnippetResponse =
+            serde_json::from_str(&single_resp.body).unwrap();
+        assert!(parsed_single.result.contains(relation));
+        assert_eq!(parsed_single.result.contains('∥'), has_parallel);
+        assert!(!parsed_single.result.contains(other_relation));
+        assert!(!parsed_single.result.contains('⫽'));
 
-    let batch_body = serde_json::json!({
-        "items": [
-            {
-                "id": "vn-emf",
-                "data": r"AB \parallel CD \sim EF",
-                "from": "latex",
-                "to": "emf_base64",
-                "symbol_notation": "vietnamese"
-            },
-            {
-                "id": "intl-emf",
-                "data": r"AB \parallel CD \sim EF",
-                "from": "latex",
-                "to": "emf_base64",
-                "symbol_notation": "international"
-            },
-            {
-                "id": "vn-omml",
-                "data": r"AB \parallel CD \sim EF",
-                "from": "latex",
-                "to": "flat_opc_omml",
-                "symbol_notation": "vietnamese"
-            }
-        ]
-    })
-    .to_string();
-    let batch_resp = send_raw_http(
+        let batch_body = serde_json::json!({
+            "items": [
+                {
+                    "id": "vn-emf",
+                    "data": formula,
+                    "from": "latex",
+                    "to": "emf_base64",
+                    "symbol_notation": "vietnamese"
+                },
+                {
+                    "id": "intl-emf",
+                    "data": formula,
+                    "from": "latex",
+                    "to": "emf_base64",
+                    "symbol_notation": "international"
+                },
+                {
+                    "id": "vn-omml",
+                    "data": formula,
+                    "from": "latex",
+                    "to": "flat_opc_omml",
+                    "symbol_notation": "vietnamese"
+                }
+            ]
+        })
+        .to_string();
+        let batch_resp = send_raw_http(
         addr,
         &format!(
             "POST /convert/snippets HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{batch_body}",
             batch_body.len()
         ),
     );
-    assert_eq!(batch_resp.status, 200, "{}", batch_resp.body);
-    let parsed_batch: crate::protocol::ConvertSnippetsResponse =
-        serde_json::from_str(&batch_resp.body).unwrap();
-    assert_eq!(parsed_batch.summary.converted, 3);
-    assert_ne!(
-        parsed_batch.results[0].result,
-        parsed_batch.results[1].result
-    );
-    let vn_emf =
-        eqntide::base64_decode(parsed_batch.results[0].result.as_deref().unwrap()).unwrap();
-    let intl_emf =
-        eqntide::base64_decode(parsed_batch.results[1].result.as_deref().unwrap()).unwrap();
-    let vn_mtef = eqntide::extract_mtef_from_emf(&vn_emf).unwrap();
-    let intl_mtef = eqntide::extract_mtef_from_emf(&intl_emf).unwrap();
-    assert_eq!(vn_mtef, intl_mtef);
-    assert!(!vn_mtef.windows(12).any(|win| win == b"Cambria Math"));
-    let decoded_mtef = eqntide::mtef_to_mathml(&vn_mtef).unwrap();
-    assert!(decoded_mtef.to_xml().contains('∼'));
-    assert!(decoded_mtef.to_xml().contains('∥'));
-    assert!(!decoded_mtef.to_xml().contains('∽'));
-    assert!(!decoded_mtef.to_xml().contains('⫽'));
-    let vn_omml = parsed_batch.results[2].result.as_deref().unwrap();
-    assert!(vn_omml.contains('∼'));
-    assert!(vn_omml.contains('∥'));
-    assert!(!vn_omml.contains('∽'));
-    assert!(!vn_omml.contains('⫽'));
+        assert_eq!(batch_resp.status, 200, "{}", batch_resp.body);
+        let parsed_batch: crate::protocol::ConvertSnippetsResponse =
+            serde_json::from_str(&batch_resp.body).unwrap();
+        assert_eq!(parsed_batch.summary.converted, 3);
+        assert_eq!(
+            parsed_batch.results[0].result == parsed_batch.results[1].result,
+            !changes_preview
+        );
+        let vn_emf =
+            eqntide::base64_decode(parsed_batch.results[0].result.as_deref().unwrap()).unwrap();
+        let intl_emf =
+            eqntide::base64_decode(parsed_batch.results[1].result.as_deref().unwrap()).unwrap();
+        let vn_mtef = eqntide::extract_mtef_from_emf(&vn_emf).unwrap();
+        let intl_mtef = eqntide::extract_mtef_from_emf(&intl_emf).unwrap();
+        assert_eq!(vn_mtef == intl_mtef, !changes_preview);
+        assert!(!intl_mtef.windows(9).any(|window| window == b"Yu Gothic"));
+        assert!(!intl_mtef.windows(9).any(|window| window == b"MS Gothic"));
+        assert!(!vn_mtef.windows(13).any(|window| window == b"Malgun Gothic"));
+        assert_eq!(
+            intl_mtef
+                .windows(13)
+                .any(|window| window == b"Malgun Gothic"),
+            has_backsim
+        );
+        assert_eq!(
+            intl_mtef
+                .windows(15)
+                .any(|window| window == b"WinAllCodePages"),
+            has_backsim
+        );
+        assert_eq!(
+            eqntide::mtef_to_mathml(&vn_mtef).unwrap().to_latex(),
+            eqntide::mtef_to_mathml(&intl_mtef).unwrap().to_latex()
+        );
+        assert_eq!(
+            vn_mtef.windows(9).any(|win| win == b"Yu Gothic"),
+            has_backsim
+        );
+        assert_eq!(
+            vn_mtef.windows(9).any(|win| win == b"MS Gothic"),
+            has_parallel
+        );
+        assert!(!vn_mtef.windows(13).any(|win| win == b"Malgun Gothic"));
+        assert_eq!(
+            vn_mtef.windows(15).any(|win| win == b"WinAllCodePages"),
+            has_backsim || has_parallel
+        );
+        let decoded_mtef = eqntide::mtef_to_mathml(&vn_mtef).unwrap();
+        assert!(decoded_mtef.to_xml().contains(relation));
+        assert_eq!(decoded_mtef.to_xml().contains('∥'), has_parallel);
+        assert!(!decoded_mtef.to_xml().contains(other_relation));
+        assert!(!decoded_mtef.to_xml().contains('⫽'));
+        let vn_omml = parsed_batch.results[2].result.as_deref().unwrap();
+        assert!(vn_omml.contains(relation));
+        assert_eq!(vn_omml.contains('∥'), has_parallel);
+        assert!(!vn_omml.contains(other_relation));
+        assert!(!vn_omml.contains('⫽'));
+    }
 }

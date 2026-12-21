@@ -83,8 +83,8 @@ pub(super) struct Args {
     #[arg(long, value_enum, default_value_t = PreviewArg::Emf)]
     preview: PreviewArg,
 
-    /// Geometry symbol notation for rendered MathType EMF/PNG previews (international or vietnamese)
-    #[arg(long, value_enum, default_value_t = SymbolNotationArg::International)]
+    /// Geometry symbol notation for rendered MathType EMF/PNG previews (textbook or ams)
+    #[arg(long, value_enum, default_value_t = SymbolNotationArg::Textbook)]
     symbol_notation: SymbolNotationArg,
 
     /// Contextual Auto sizing or a fixed equation size in points for both targets
@@ -131,16 +131,20 @@ pub(super) enum PreviewArg {
 /// `--symbol-notation` values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum, Default)]
 pub(super) enum SymbolNotationArg {
+    /// Curled lazy-S similarity and slanted parallel relations.
     #[default]
-    International,
-    Vietnamese,
+    #[value(alias = "vietnamese")]
+    Textbook,
+    /// Standard AMS similarity and vertical parallel relations.
+    #[value(alias = "international")]
+    Ams,
 }
 
 impl From<SymbolNotationArg> for eqntide::SymbolNotation {
     fn from(arg: SymbolNotationArg) -> Self {
         match arg {
-            SymbolNotationArg::International => Self::International,
-            SymbolNotationArg::Vietnamese => Self::Vietnamese,
+            SymbolNotationArg::Textbook => Self::Textbook,
+            SymbolNotationArg::Ams => Self::Ams,
         }
     }
 }
