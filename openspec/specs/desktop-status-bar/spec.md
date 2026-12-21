@@ -41,7 +41,7 @@ The desktop application SHALL retain a vertically centered `40px` status bar wit
 When the user modifies the equation, edits `LaTeX source`, loads a new equation, opens an inline `\command` buffer, or edits/cancels/dismisses an active command buffer after an invalid command error, the desktop application SHALL clear any prior `self.status` message so transient notices or resolved/canceled errors do not persist.
 
 #### Scenario: Editing the equation clears a prior save or validation notice
-- **WHEN** `self.status` holds a prior message such as `"Saved."`, `"Wait for valid LaTeX before saving."`, or `"Place the caret inside a matrix first."` and the user types on the Equation Canvas, clicks a palette item, or edits `LaTeX source`
+- **WHEN** `self.status` holds a prior message such as `"Saved."`, `"Wait for valid LaTeX before saving."`, or `"Place the caret inside a matrix first."` and the user types on the Equation canvas, clicks a palette item, or edits `LaTeX source`
 - **THEN** `self.status` is cleared immediately upon the edit
 
 #### Scenario: Editing, backspacing out of, or canceling the command popup clears its prior invalid-command error from status

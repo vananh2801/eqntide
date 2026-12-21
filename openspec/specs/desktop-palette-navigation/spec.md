@@ -168,7 +168,7 @@ The desktop `Accents & Bars` palette SHALL present one canonical button per over
 - **THEN** the palette displays `\widehat{#?}`, `\widetilde{#?}`, `\overrightarrow{#?}`, and `\wideparen{#?}` without separate `\hat{#?}` or `\tilde{#?}` tiles, and the SVG/source-mapping check verifies 1-to-1 sync with the updated catalog
 
 #### Scenario: Command completion retains short accent aliases
-- **WHEN** the user types `\hat`, `\tilde`, or `\vec` in Equation Canvas command mode
+- **WHEN** the user types `\hat`, `\tilde`, or `\vec` in Equation canvas command mode
 - **THEN** command suggestions still offer them and pressing `Enter` inserts the corresponding accent structure
 
 ### Requirement: Palette hover tooltips match canonical exported LaTeX

@@ -69,10 +69,10 @@ The desktop application SHALL persist and restore editor, appearance, icon style
 - **THEN** the saved JSON omits `recent_palette` and retains the user's other valid settings
 
 ### Requirement: Immediate save on user changes
-The desktop application SHALL persist updated preferences atomically whenever the user changes a persisted setting (including zooming via `Ctrl+Wheel` on the Equation Canvas or `LaTeX source` box, selecting, adjusting, or clearing the app background, or modifying, clearing, swapping, or resetting palette shortcuts).
+The desktop application SHALL persist updated preferences atomically whenever the user changes a persisted setting (including zooming via `Ctrl+Wheel` on the Equation canvas or `LaTeX source` box, selecting, adjusting, or clearing the app background, or modifying, clearing, swapping, or resetting palette shortcuts).
 
 #### Scenario: User setting edits write safely to disk
-- **WHEN** the user adjusts footer zoom or font size (via drag, direct text entry, or mouse wheel), zooms the Equation Canvas or `LaTeX source` box via `Ctrl+Wheel`, toggles theme, changes startup focus, modifies app background settings, modifies or resets palette shortcuts, changes output target, switches palette category, toggles sidebar labels, or changes batch options
+- **WHEN** the user adjusts footer zoom or font size (via drag, direct text entry, or mouse wheel), zooms the Equation canvas or `LaTeX source` box via `Ctrl+Wheel`, toggles theme, changes startup focus, modifies app background settings, modifies or resets palette shortcuts, changes output target, switches palette category, toggles sidebar labels, or changes batch options
 - **THEN** the updated preferences are written atomically to the preferences file without corrupting existing content on failure (with drag edits flushing on pointer release and discrete wheel or text-commit edits flushing cleanly)
 
 #### Scenario: Palette insertion changes the equation without writing preferences
@@ -260,3 +260,23 @@ The Settings view SHALL provide a `Symbol notation` control with `Textbook` (def
 #### Scenario: Bridge reads symbol_notation read-only from active versioned settings
 - **WHEN** `eqntide-bridge` resolves `symbol_notation` before or after the desktop application launches
 - **THEN** it reads `"symbol_notation"` from `settings.<V>.json` (or falls back read-only to the highest SemVer existing settings file, accepting legacy `"vietnamese"`/`"international"` aliases and defaulting to `Textbook` if absent or invalid) without creating or renaming files
+
+### Requirement: Configurable language preference in Settings
+The Settings view SHALL provide a `Language` control directly after `Appearance` with selectable buttons for each registered language defaulting to `English` (`"en"`), persisting `language` atomically in `settings.<version>.json`, defaulting omitted, unknown, or wrong-type stored values to `"en"` independently of other preferences, and participating in versioned settings migration and reconciliation.
+
+#### Scenario: New and existing installations default to English
+- **WHEN** no settings file exists or an existing `settings.<version>.json` omits `language`
+- **THEN** `language` defaults to `"en"` (`English`) while preserving all other valid preferences
+
+#### Scenario: Switching Language in Settings persists immediately and survives restart
+- **WHEN** the user selects `Tiếng Việt` under **Language** in **Settings** and restarts the desktop application
+- **THEN** the active `settings.<version>.json` contains `"language": "vi"` written atomically
+- **AND** the application launches with Vietnamese active without rewriting an unchanged file while idle
+
+#### Scenario: Invalid or unknown language resets only its own field
+- **WHEN** a settings file contains `"language": "xx-invalid"` or a non-string value alongside valid preferences
+- **THEN** only `language` defaults to `"en"` while all other valid settings are preserved
+
+#### Scenario: Version migration retains the selected language
+- **WHEN** first launch of a new application version migrates valid preferences from an older versioned settings file containing `"language": "vi"`
+- **THEN** the new settings file retains `"language": "vi"` while leaving the old file intact

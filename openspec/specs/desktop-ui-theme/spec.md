@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the modern slate visual design system, technical corner-radius and spacing rules, unified hover and tinted-accent selection states, and per-mode Equation Canvas color presets for the desktop equation editor.
+Defines the modern slate visual design system, technical corner-radius and spacing rules, unified hover and tinted-accent selection states, and per-mode Equation canvas color presets for the desktop equation editor.
 
 ## Requirements
 
@@ -15,10 +15,10 @@ The desktop application SHALL use layered Zed Editor–inspired Ayu neutral surf
 
 #### Scenario: Light and Dark modes apply layered neutral surfaces and legible contrast
 - **WHEN** the desktop application renders in either Light mode or Dark mode with the default solid theme
-- **THEN** window backgrounds (`app_bg`), panels (`panel_bg`), cards (`card_bg`), Equation Canvas / LaTeX surfaces (`pal.bg`), and interactive controls (`control_bg`, `selected_bg`) use distinct layered Ayu neutral tones with high-contrast text and icons and the Ayu amber/orange accent without requiring 1px surface or control borders, with Light-mode surfaces stepping darker from `app_bg` -> `panel_bg` -> `card_bg` -> `control_bg` / `selected_bg` (deepening on hover/active) and Dark-mode controls brighter than surrounding dark surfaces (brightening on hover/active)
+- **THEN** window backgrounds (`app_bg`), panels (`panel_bg`), cards (`card_bg`), Equation canvas / LaTeX surfaces (`pal.bg`), and interactive controls (`control_bg`, `selected_bg`) use distinct layered Ayu neutral tones with high-contrast text and icons and the Ayu amber/orange accent without requiring 1px surface or control borders, with Light-mode surfaces stepping darker from `app_bg` -> `panel_bg` -> `card_bg` -> `control_bg` / `selected_bg` (deepening on hover/active) and Dark-mode controls brighter than surrounding dark surfaces (brightening on hover/active)
 
 #### Scenario: Inline canvas command popup aligns leading backslash and highlights selected suggestions with active accent
-- **WHEN** the user types `\` on the Equation Canvas to open the inline command entry popup and navigates candidate suggestions
+- **WHEN** the user types `\` on the Equation canvas to open the inline command entry popup and navigates candidate suggestions
 - **THEN** the leading `\` prefix is vertically centered with the adjacent command text input, the input box uses a distinct borderless surface fill (`control_bg` or `extreme_bg`), the `\` prefix uses the active theme accent color, and the active suggestion row renders with `selected_bg` and `selected_fg` without an outer popup or selection border
 
 #### Scenario: Batch progress bar and dropdown selections use active accent with crisp contrast
@@ -51,16 +51,16 @@ All interactive controls, including primary and secondary buttons, sidebar categ
 - **WHEN** a control is disabled during busy states or unparsed LaTeX source drafts
 - **THEN** it renders in a muted non-interactive state and does not show active hover emphasis
 
-### Requirement: Fixed Ayu Light and Ayu Dark Equation Canvas surfaces
-The desktop application SHALL render the Equation Canvas and synchronized LaTeX source box as borderless surfaces using the fixed `Ayu light` surface (`#fcfcfc` background with dark ink) in Light mode and the fixed `Ayu dark` surface (`#0d1016` background with light ink over a distinct darker-charcoal `app_bg`) in Dark mode—without multi-preset canvas pickers in Settings—adapting placeholder styling, caret, selection highlight, and scrollbars to maintain contrast and reflect the active accent.
+### Requirement: Fixed Ayu Light and Ayu Dark Equation canvas surfaces
+The desktop application SHALL render the Equation canvas and synchronized LaTeX source box as borderless surfaces using the fixed `Ayu light` surface (`#fcfcfc` background with dark ink) in Light mode and the fixed `Ayu dark` surface (`#0d1016` background with light ink over a distinct darker-charcoal `app_bg`) in Dark mode—without multi-preset canvas pickers in Settings—adapting placeholder styling, caret, selection highlight, and scrollbars to maintain contrast and reflect the active accent.
 
-#### Scenario: Default Equation Canvas uses a soft light paper surface
+#### Scenario: Default Equation canvas uses a soft light paper surface
 - **WHEN** the desktop application renders in Light mode
-- **THEN** the Equation Canvas and LaTeX source box render borderless on the `Ayu light` (`#fcfcfc`) surface contrasted against the `app_bg` central backdrop with dark ink and high-contrast caret, selection, and placeholder overlays
+- **THEN** the Equation canvas and LaTeX source box render borderless on the `Ayu light` (`#fcfcfc`) surface contrasted against the `app_bg` central backdrop with dark ink and high-contrast caret, selection, and placeholder overlays
 
 #### Scenario: Selecting a Dark mode dark canvas preset adapts ink and overlays
 - **WHEN** the desktop application renders in Dark mode
-- **THEN** the Equation Canvas and LaTeX source box render borderless on the `Ayu dark` (`#0d1016`) surface contrasted against a distinct `app_bg` central backdrop with light ink and high-contrast caret, selection highlight, and scrollbars
+- **THEN** the Equation canvas and LaTeX source box render borderless on the `Ayu dark` (`#0d1016`) surface contrasted against a distinct `app_bg` central backdrop with light ink and high-contrast caret, selection highlight, and scrollbars
 
 ### Requirement: Uniform button typography and height tiers
 The desktop application SHALL use a consistent `30px` standard height for footer controls and Settings opacity controls and a `24px` compact height with non-zero vertical padding for inline actions. Labeled controls SHALL use consistent UI typography.
@@ -81,15 +81,15 @@ Font-derived artwork inside palette buttons SHALL use a capped base em size appr
 - **THEN** each outline retains its assigned base em size when it fits its available bounds
 
 ### Requirement: Bounded vertically scrollable LaTeX source box
-The desktop application SHALL render the LaTeX source editor inside a fixed-height container (`88px` panel / `80px` input height below the `8px` top gap) with internal vertical scrolling so multi-line LaTeX input never overflows into the Equation Canvas or clips beneath the footer, and SHALL display a muted `Type LaTeX here…` placeholder hint rendered in the monospace editor font (`JetBrains Mono NL`) at the synchronized `latex_font_pt` size when the LaTeX buffer is empty.
+The desktop application SHALL render the LaTeX source box inside a fixed-height container (`88px` panel / `80px` input height below the `8px` top gap) with internal vertical scrolling so multi-line LaTeX input never overflows into the Equation canvas or clips beneath the footer, and SHALL display a muted `Type LaTeX here…` placeholder hint rendered in the monospace editor font (`JetBrains Mono NL`) at the synchronized `latex_font_pt` size when the LaTeX buffer is empty.
 
 #### Scenario: Empty LaTeX source box shows muted hint text
 - **WHEN** the LaTeX source buffer is empty
-- **THEN** the LaTeX source editor displays a muted `"Type LaTeX here…"` hint in `FontId::monospace(latex_font_pt)` (scaling on `Ctrl+Wheel`) inside the `80px` input without changing the container height or persisting into exported LaTeX
+- **THEN** the LaTeX source box displays a muted `"Type LaTeX here…"` hint in `FontId::monospace(latex_font_pt)` (scaling on `Ctrl+Wheel`) inside the `80px` input without changing the container height or persisting into exported LaTeX
 
 #### Scenario: Entering multiple newlines keeps LaTeX source bounded and scrollable
 - **WHEN** the user presses `Enter` multiple times inside the LaTeX source box so the text exceeds the visible rows
-- **THEN** the LaTeX source container keeps its fixed height without overlapping the Equation Canvas above or clipping beneath the footer below, and scrolls vertically to keep the active lines accessible
+- **THEN** the LaTeX source container keeps its fixed height without overlapping the Equation canvas above or clipping beneath the footer below, and scrolls vertically to keep the active lines accessible
 
 #### Scenario: LaTeX source scrollbar adapts to the active canvas preset
 - **WHEN** the user enters multi-line content in the LaTeX source box under any Light or Dark mode canvas preset
@@ -138,34 +138,34 @@ The **Settings** view SHALL present **Light** and **Dark** theme choices as a se
 - **THEN** the application switches to Light mode, persists the `Light` theme preference, highlights **Light** as selected, and renders **Dark** unselected using the shared selectable button styling
 
 ### Requirement: Custom full-window application background image
-In **Image** mode with a valid image, the desktop application SHALL cover the full viewport behind every view, preserve the image aspect ratio, apply theme-aware dimming and **Overlay opacity**, and apply **Canvas opacity** independently to the Equation Canvas and LaTeX source surfaces.
+In **Image** mode with a valid image, the desktop application SHALL cover the full viewport behind every view, preserve the image aspect ratio, apply theme-aware dimming and **Overlay opacity**, and apply **Canvas opacity** independently to the Equation canvas and LaTeX source surfaces.
 
 #### Scenario: Image backgrounds preserve cover scaling and independent surface opacity
 - **WHEN** **Image** background mode is active and a valid custom background image is loaded
-- **THEN** When **Image** background mode is active and a valid custom background image is loaded, the desktop application SHALL render that image across the full viewport behind all application views (**Editor**, **Batch DOCX**, **Settings**, and **About**) using aspect-preserving cover scaling, layered with a theme-aware dimming scrim (`0%`..`65%`) and translucent-to-opaque chrome/card surfaces controlled by **Overlay opacity** (`38%..=100%`, where `panel_bg`—including the sidebar, top palette panel, footer, and status bar—and `card_bg` use the literal percentage alpha directly and become fully opaque at `100%` while `app_bg` remains transparent over the scrim so the background image stays visible in open areas), while rendering the **Equation Canvas** and **LaTeX source** box with the active mode's Ayu `CanvasPalette` whose background surface alpha directly equals **Canvas opacity** across `38%..=100%` (defaulting to `100%` opaque).
+- **THEN** When **Image** background mode is active and a valid custom background image is loaded, the desktop application SHALL render that image across the full viewport behind all application views (**Editor**, **Batch DOCX**, **Settings**, and **About**) using aspect-preserving cover scaling, layered with a theme-aware dimming scrim (`0%`..`65%`) and translucent-to-opaque chrome/card surfaces controlled by **Overlay opacity** (`38%..=100%`, where `panel_bg`—including the sidebar, top palette panel, footer, and status bar—and `card_bg` use the literal percentage alpha directly and become fully opaque at `100%` while `app_bg` remains transparent over the scrim so the background image stays visible in open areas), while rendering the **Equation canvas** and **LaTeX source** box with the active mode's Ayu `CanvasPalette` whose background surface alpha directly equals **Canvas opacity** across `38%..=100%` (defaulting to `100%` opaque).
 
 #### Scenario: Custom background displays across Editor and secondary views
 - **WHEN** the user configures a valid background image in **Image** mode and navigates between the **Editor**, **Batch DOCX**, **Settings**, and **About** views
 - **THEN** the background image fills the window behind the application shell with aspect-preserving cover scaling and remains visible across open central backdrop areas, while chrome panels (sidebar, top palette panel, footer, and status bar) and cards use the literal **Overlay opacity** alpha (`38%..=100%`, `255` alpha at `100%`)
 
-#### Scenario: Equation Canvas and LaTeX source preserve crisp contrast over a custom background
+#### Scenario: Equation canvas and LaTeX source preserve crisp contrast over a custom background
 - **WHEN** a custom background image is active in either Light mode or Dark mode at the default `100%` **Canvas opacity** (or across `38%..=100%`)
-- **THEN** the **Equation Canvas** and **LaTeX source** box preserve crisp legibility with the active `Ayu light` or `Ayu dark` surface, equation ink, caret, selection, and placeholder colors
+- **THEN** the **Equation canvas** and **LaTeX source** box preserve crisp legibility with the active `Ayu light` or `Ayu dark` surface, equation ink, caret, selection, and placeholder colors
 
-#### Scenario: Equation Canvas and LaTeX source scale translucency with Canvas opacity over a custom background
+#### Scenario: Equation canvas and LaTeX source scale translucency with Canvas opacity over a custom background
 - **WHEN** a custom background image is active in either Light mode or Dark mode and **Canvas opacity** is set to `100%`, an intermediate percentage, or `38%`
-- **THEN** the **Equation Canvas** and **LaTeX source** box share the active `Ayu light` or `Ayu dark` `CanvasPalette` ink, border, caret, selection, and placeholder colors while their background fill (`pal.bg`) alpha equals the literal **Canvas opacity** percentage (`0.38` at `38%` to `1.00` at `100%`, fully opaque by default)
+- **THEN** the **Equation canvas** and **LaTeX source** box share the active `Ayu light` or `Ayu dark` `CanvasPalette` ink, border, caret, selection, and placeholder colors while their background fill (`pal.bg`) alpha equals the literal **Canvas opacity** percentage (`0.38` at `38%` to `1.00` at `100%`, fully opaque by default)
 
 #### Scenario: Clearing or missing background falls back to default slate theme
 - **WHEN** **Solid** mode is selected, no background image is configured, the user clicks **Clear**, or the stored background file cannot be loaded
-- **THEN** the desktop application renders the opaque Ayu Light or Dark theme surfaces (including opaque `255`-alpha chrome panels and **Equation Canvas** / **LaTeX source** fills) and default Ayu accent without visual errors
+- **THEN** the desktop application renders the opaque Ayu Light or Dark theme surfaces (including opaque `255`-alpha chrome panels and **Equation canvas** / **LaTeX source** fills) and default Ayu accent without visual errors
 
 ### Requirement: App background customization controls in Settings
 **Settings** SHALL separate **Appearance** and **App background** into full-width cards. The background card SHALL always offer **Solid** / **Image**, reveal image controls only in **Image** mode, and provide the specified thumbnail, image actions, accent matching, and opacity controls without canvas preset pickers.
 
 #### Scenario: Background settings expose mode-specific image and opacity controls
 - **WHEN** the user views **Settings** with **Solid** or **Image** background mode selected
-- **THEN** The **Settings** view SHALL place **Appearance** (**Light** / **Dark** theme selector) and **App background** in separate full-width cards, where the **App background** card always shows the **Solid** / **Image** selectable mode toggle styled identically to **Light** / **Dark**, hides all image-specific sub-controls whenever **Solid** mode is active, and reveals those image sub-controls only when **Image** mode is selected: a vertically centered row with the `72×48` rounded thumbnail and `Choose image…` / `Clear` buttons (without filename or mode labels beside the thumbnail), a **Match accent color to background** checkbox, a `1%`-stepped **Overlay opacity** level-fill `DragValue` row (`38%..=100%`, `220px` wide × `30px` high), and directly below it a `1%`-stepped **Canvas opacity** level-fill `DragValue` row (`38%..=100%`, `220px` wide × `30px` high, defaulting to `100%`), both level-fill controls displaying their percentage centered inside the `6px`-rounded box (without a slider handle or external right-hand `%` label), painting proportional soft-accent left fills `(value - 38%) / (100% - 38%)`, and supporting horizontal drag and direct numeric entry while ignoring mouse-wheel scroll events so vertical Settings scrolling never conflicts with adjusting opacity, without displaying multi-option Equation Canvas preset pickers.
+- **THEN** The **Settings** view SHALL place **Appearance** (**Light** / **Dark** theme selector) and **App background** in separate full-width cards, where the **App background** card always shows the **Solid** / **Image** selectable mode toggle styled identically to **Light** / **Dark**, hides all image-specific sub-controls whenever **Solid** mode is active, and reveals those image sub-controls only when **Image** mode is selected: a vertically centered row with the `72×48` rounded thumbnail and `Choose image…` / `Clear` buttons (without filename or mode labels beside the thumbnail), a **Match accent color to background** checkbox, a `1%`-stepped **Overlay opacity** level-fill `DragValue` row (`38%..=100%`, `220px` wide × `30px` high), and directly below it a `1%`-stepped **Canvas opacity** level-fill `DragValue` row (`38%..=100%`, `220px` wide × `30px` high, defaulting to `100%`), both level-fill controls displaying their percentage centered inside the `6px`-rounded box (without a slider handle or external right-hand `%` label), painting proportional soft-accent left fills `(value - 38%) / (100% - 38%)`, and supporting horizontal drag and direct numeric entry while ignoring mouse-wheel scroll events so vertical Settings scrolling never conflicts with adjusting opacity, without displaying multi-option Equation canvas preset pickers.
 
 #### Scenario: Multi-row App background layout and vertical canvas preset ordering
 - **WHEN** the user views **Settings** with **Image** mode active
@@ -177,7 +177,7 @@ In **Image** mode with a valid image, the desktop application SHALL cover the fu
 
 #### Scenario: Toggling Solid and Image switches background without deleting the saved image
 - **WHEN** a custom background image is loaded and the user clicks **Solid** and then clicks **Image**
-- **THEN** clicking **Solid** switches immediately to the opaque Ayu solid theme (with opaque Equation Canvas and LaTeX source fills) and collapses the image sub-controls while preserving the saved image reference, and clicking **Image** restores the wallpaper, `Canvas opacity` translucency, and the image sub-controls without re-importing
+- **THEN** clicking **Solid** switches immediately to the opaque Ayu solid theme (with opaque Equation canvas and LaTeX source fills) and collapses the image sub-controls while preserving the saved image reference, and clicking **Image** restores the wallpaper, `Canvas opacity` translucency, and the image sub-controls without re-importing
 
 #### Scenario: Selecting an image updates the live background immediately
 - **WHEN** the user clicks **Choose image…** in **Settings** (or clicks **Image** when no background image is configured yet) and selects a valid `PNG`, `JPEG`, or `WebP` file
@@ -191,15 +191,15 @@ In **Image** mode with a valid image, the desktop application SHALL cover the fu
 - **WHEN** the user adjusts the **Overlay opacity** level-fill box (`38%..=100%` via horizontal drag or numeric entry) while **Image** mode has an active custom background, or scrolls the mouse wheel while hovering over the bar
 - **THEN** adjusting via drag or numeric entry displays the exact percentage (`38%..=100%`) centered inside the `220×30px` bar, `panel_bg` and `card_bg` alphas equal that exact percentage (`0.38` at `38%` to `1.00` / `255` alpha at `100%`), and the theme-tinted `background_scrim` scales from `0%` (at `38%`) to `65%` (at `100%`) without showing scrim percentages on the bar while keeping `app_bg` transparent so open background areas and the thumbnail still show the image underneath, whereas mouse-wheel scrolling over the bar does not alter **Overlay opacity**
 
-#### Scenario: Adjusting canvas opacity updates Equation Canvas and LaTeX box translucency in real time
+#### Scenario: Adjusting canvas opacity updates Equation canvas and LaTeX box translucency in real time
 - **WHEN** the user adjusts the **Canvas opacity** level-fill box (`38%..=100%` via horizontal drag or numeric entry) while **Image** mode has an active custom background, or scrolls the mouse wheel while hovering over the bar
-- **THEN** adjusting via drag or numeric entry displays the exact percentage (`38%..=100%`) centered inside the `220×30px` bar and the **Equation Canvas** and **LaTeX source** box fill alphas equal that exact percentage (`0.38` at `38%` to `1.00` / `255` alpha at `100%`) without changing `panel_bg`, `card_bg`, or the window scrim, whereas mouse-wheel scrolling over the bar does not alter **Canvas opacity**
+- **THEN** adjusting via drag or numeric entry displays the exact percentage (`38%..=100%`) centered inside the `220×30px` bar and the **Equation canvas** and **LaTeX source** box fill alphas equal that exact percentage (`0.38` at `38%` to `1.00` / `255` alpha at `100%`) without changing `panel_bg`, `card_bg`, or the window scrim, whereas mouse-wheel scrolling over the bar does not alter **Canvas opacity**
 
 ### Requirement: Transparent dashed placeholders and lightly rounded canvas overlays
-Within the Equation Canvas, empty structural placeholder boxes (`□`) SHALL render with a dashed border using the active `CanvasPalette` placeholder stroke color, light `2px` corner rounding, and `0` inner fill opacity (`Color32::TRANSPARENT` over the canvas background) without painting an opaque fill patch or leaving baked synthetic square ink visible when the canvas is translucent, and selection highlights SHALL also use `2px` corner rounding.
+Within the Equation canvas, empty structural placeholder boxes (`□`) SHALL render with a dashed border using the active `CanvasPalette` placeholder stroke color, light `2px` corner rounding, and `0` inner fill opacity (`Color32::TRANSPARENT` over the canvas background) without painting an opaque fill patch or leaving baked synthetic square ink visible when the canvas is translucent, and selection highlights SHALL also use `2px` corner rounding.
 
 #### Scenario: Empty structural placeholder displays an unfilled dashed box with light corner rounding
-- **WHEN** an empty structural slot (`□`) is rendered on the Equation Canvas under any Light or Dark mode `CanvasPreset` or any `Canvas opacity` setting (`38%..=100%`)
+- **WHEN** an empty structural slot (`□`) is rendered on the Equation canvas under any Light or Dark mode `CanvasPreset` or any `Canvas opacity` setting (`38%..=100%`)
 - **THEN** the slot displays a dashed outline with `2px` corner rounding, no tinted background fill inside the box (`placeholder_bg` alpha is `0`), and no solid `□` glyph or extra `pal.bg` cover rectangle inside the dashed border, revealing the active opaque or translucent canvas background cleanly
 
 #### Scenario: Placeholder box aligns with the baseline as a cap-height 1:1 square
@@ -218,26 +218,26 @@ When a background image is imported, the desktop application SHALL extract a dom
 - **THEN** UI controls, global widget styles, opacity level-fill bars, checkboxes, footer target selection buttons, Batch progress bar, `ComboBox` and inline `\command` popup chrome, and canvas accent highlights immediately revert to the default Ayu amber/orange accent while preserving the stored accent seed for when adaptive **Image** mode is re-enabled
 
 ### Requirement: Modal workspace dimming and visible keyboard focus rings
-When a desktop modal dialog or blocking operation disables the workspace, the **Equation Canvas** SHALL dim uniformly alongside the sidebar, palette, LaTeX source box, and footer—preserving full `1.0` canvas opacity only when editing is disabled solely by an unparsed `draft_dirty` LaTeX draft—and keyboard-focused buttons in both primary and secondary styles SHALL display a `1.0px` high-contrast focus border matching secondary button stroke thickness and distinct from their background fill.
+When a desktop modal dialog or blocking operation disables the workspace, the **Equation canvas** SHALL dim uniformly alongside the sidebar, palette, LaTeX source box, and footer—preserving full `1.0` canvas opacity only when editing is disabled solely by an unparsed `draft_dirty` LaTeX draft—and keyboard-focused buttons in both primary and secondary styles SHALL display a `1.0px` high-contrast focus border matching secondary button stroke thickness and distinct from their background fill.
 
-#### Scenario: Equation Canvas dims alongside surrounding panels behind modals
+#### Scenario: Equation canvas dims alongside surrounding panels behind modals
 - **WHEN** **Finish current equation** or **Custom matrix** is open over the editor view
-- **THEN** the **Equation Canvas** does not override outer disabled dimming to `1.0` opacity and appears dimmed consistently with the palette, LaTeX source box, sidebar, and footer
+- **THEN** the **Equation canvas** does not override outer disabled dimming to `1.0` opacity and appears dimmed consistently with the palette, LaTeX source box, sidebar, and footer
 
-#### Scenario: Equation Canvas remains full opacity during draft_dirty LaTeX typing
+#### Scenario: Equation canvas remains full opacity during draft_dirty LaTeX typing
 - **WHEN** no modal or `busy` operation is active and the user enters an incomplete LaTeX draft (`draft_dirty == true`)
-- **THEN** the **Equation Canvas** keeps `1.0` opacity so the last valid equation preview remains crisp and legible
+- **THEN** the **Equation canvas** keeps `1.0` opacity so the last valid equation preview remains crisp and legible
 
 #### Scenario: Keyboard-focused primary and standard buttons show a distinct 1px focus border
 - **WHEN** a primary button (`Save`) or standard button (`Discard`, `Cancel`) holds keyboard focus
 - **THEN** it renders a clearly visible `1.0px` contrast focus stroke (`tokens.text_primary` in Dark mode / `tokens.primary_fg` in Light mode on primary buttons; `tokens.accent` on standard buttons) distinct from its background fill in both Light and Dark modes without increasing button height or border thickness relative to neighboring buttons
 
 ### Requirement: Borderless chrome with preserved region dividers, tree lines, and indicator strokes
-The desktop application SHALL omit card, canvas, LaTeX box, modal, popup, thumbnail, progress-bar, status-bar outer box, and idle/hovered/selected control borders, relying on layered Ayu neutral fills while preserving structural region dividers, Batch DOCX tree lines, Equation Canvas dashed placeholders, functional widget indicators, and the temporary Batch DOCX drop-target outline.
+The desktop application SHALL omit card, canvas, LaTeX box, modal, popup, thumbnail, progress-bar, status-bar outer box, and idle/hovered/selected control borders, relying on layered Ayu neutral fills while preserving structural region dividers, Batch DOCX tree lines, Equation canvas dashed placeholders, functional widget indicators, and the temporary Batch DOCX drop-target outline.
 
 #### Scenario: Editor and secondary tabs render region divider lines without card, canvas, or button borders
 - **WHEN** the user views the **Editor**, **Batch DOCX**, **Settings**, or **About** tab in either Light mode or Dark mode (Solid or Image background)
-- **THEN** the sidebar vertical divider, top palette panel bottom horizontal divider, footer horizontal divider, status-bar top horizontal divider, and section separators render cleanly over panel fills while no status-bar outer box, card border, Equation Canvas / LaTeX box outer border, progress bar outer border, or idle/hovered/selected button/dropdown border is drawn, except for the temporary Batch DOCX drop-target outline during an eligible external drag; distinct layered surface and control fills keep every region and control clearly legible
+- **THEN** the sidebar vertical divider, top palette panel bottom horizontal divider, footer horizontal divider, status-bar top horizontal divider, and section separators render cleanly over panel fills while no status-bar outer box, card border, Equation canvas / LaTeX box outer border, progress bar outer border, or idle/hovered/selected button/dropdown border is drawn, except for the temporary Batch DOCX drop-target outline during an eligible external drag; distinct layered surface and control fills keep every region and control clearly legible
 
 #### Scenario: Batch DOCX folder tree preserves internal hierarchy and row lines
 - **WHEN** the user views queued items in **Batch DOCX** in its sole folder-tree presentation
@@ -274,14 +274,14 @@ The editor footer SHALL place labeled **Zoom** and **Font size** level-fill boxe
 - **AND** **Save** stays disabled during dirty LaTeX typing, and opening a modal disables the entire footer
 
 ### Requirement: Fixed desktop scrollbars for overflowing content
-Except for the editor palette, desktop scroll areas SHALL use the unified Equation Canvas scrollbar style, reserve space outside overflowing viewports, and isolate persisted scroll state per area. Fitting axes SHALL immediately hide their scrollbar and reclaim its space; the palette SHALL remain scrollbar-free at a constant three-row height.
+Except for the editor palette, desktop scroll areas SHALL use the unified Equation canvas scrollbar style, reserve space outside overflowing viewports, and isolate persisted scroll state per area. Fitting axes SHALL immediately hide their scrollbar and reclaim its space; the palette SHALL remain scrollbar-free at a constant three-row height.
 
 #### Scenario: Scroll areas preserve handle styling and isolate state across views
 - **WHEN** a desktop scroll area renders an overflowing or fitting axis, or navigation switches between views
-- **THEN** Desktop scroll areas except the editor palette SHALL use the unified **Equation Canvas** scrollbar style (`6px` fixed thickness, `10px` inner content gap, `extreme_bg` track, muted `scroll_inactive` idle handle, `scroll_hover` color (softened darker from `accent` in Dark mode, lighter in Light mode) on pointer hover, and keeps that `scroll_hover` tone (`scroll_active` = `scroll_hover`) while dragging) for each overflowing axis, occupying dedicated space outside the viewport without changing inner widget text/icon colors. Each scroll area across views SHALL isolate its persisted scroll state (`id_salt`) so navigating between overflowing tabs and fitting tabs (such as **Settings** -> **Back** -> **About**) never flashes or animates a stale scrollbar when the active tab fits. When an axis fits, its scrollbar SHALL be hidden and its space returned to the viewport. The editor palette SHALL omit scrollbars and reserve a constant height for three rows.
+- **THEN** Desktop scroll areas except the editor palette SHALL use the unified **Equation canvas** scrollbar style (`6px` fixed thickness, `10px` inner content gap, `extreme_bg` track, muted `scroll_inactive` idle handle, `scroll_hover` color (softened darker from `accent` in Dark mode, lighter in Light mode) on pointer hover, and keeps that `scroll_hover` tone (`scroll_active` = `scroll_hover`) while dragging) for each overflowing axis, occupying dedicated space outside the viewport without changing inner widget text/icon colors. Each scroll area across views SHALL isolate its persisted scroll state (`id_salt`) so navigating between overflowing tabs and fitting tabs (such as **Settings** -> **Back** -> **About**) never flashes or animates a stale scrollbar when the active tab fits. When an axis fits, its scrollbar SHALL be hidden and its space returned to the viewport. The editor palette SHALL omit scrollbars and reserve a constant height for three rows.
 
 #### Scenario: Overflowing content shows a scrollbar while the pointer is elsewhere
-- **WHEN** scrollable content outside the editor's palette (**Settings**, **About**, **Batch DOCX**, **Palette Shortcuts**, **LaTeX source**, **Equation Canvas**, or inline `\command` suggestions) overflows and the pointer is outside the scroll area
+- **WHEN** scrollable content outside the editor's palette (**Settings**, **About**, **Batch DOCX**, **Palette Shortcuts**, **LaTeX source**, **Equation canvas**, or inline `\command` suggestions) overflows and the pointer is outside the scroll area
 - **THEN** the scrollbar is visible at `6px` thickness with a `10px` inner gap on an `extreme_bg` track, and its `scroll_inactive` handle is distinguishable from the track in Light and Dark modes without recoloring inner buttons or labels
 
 #### Scenario: Hover and drag preserve scrollbar and viewport dimensions
@@ -296,7 +296,7 @@ Except for the editor palette, desktop scroll areas SHALL use the unified Equati
 - **WHEN** the user opens an overflowing tab (**Settings**), clicks **Back**, and opens a shorter fitting tab (**About**)
 - **THEN** **About** uses its own isolated scroll state (`id_salt`) and renders with no scrollbar from frame 1, without flashing or animating away a stale scrollbar from **Settings**
 
-#### Scenario: Equation Canvas shows scrollbars on the axes with overflow
+#### Scenario: Equation canvas shows scrollbars on the axes with overflow
 - **WHEN** the equation exceeds the available viewport on one or both supported axes
 - **THEN** each axis that needs scrolling has its own visible `6px` scrollbar beside or below the viewport, outside the equation content
 
@@ -304,27 +304,27 @@ Except for the editor palette, desktop scroll areas SHALL use the unified Equati
 - **WHEN** the active palette category exceeds the available width in its three-row layout
 - **THEN** the palette displays no scrollbar, all three rows remain fully visible vertically, and the palette occupies the same height as a category that fits
 
-### Requirement: Ctrl+Wheel cursor-anchored zoom on Equation Canvas
-Scrolling the mouse wheel while holding `Ctrl` (or the platform command modifier) over the enabled Equation Canvas SHALL adjust Equation Canvas zoom across `150%..=400%` in `10%` increments, synchronize immediately with the footer **Zoom** control, anchor the zoom around the pointer position, and avoid triggering when the Equation Canvas is disabled (`draft_dirty`, modal dialog, or `busy`) or when the pointer is over the inline `\command` popup.
+### Requirement: Ctrl+Wheel cursor-anchored zoom on Equation canvas
+Scrolling the mouse wheel while holding `Ctrl` (or the platform command modifier) over the enabled Equation canvas SHALL adjust Equation canvas zoom across `150%..=400%` in `10%` increments, synchronize immediately with the footer **Zoom** control, anchor the zoom around the pointer position, and avoid triggering when the Equation canvas is disabled (`draft_dirty`, modal dialog, or `busy`) or when the pointer is over the inline `\command` popup.
 
-#### Scenario: Ctrl+Wheel over Equation Canvas zooms and synchronizes with footer Zoom
-- **WHEN** the Equation Canvas is enabled and the user scrolls up or down with `Ctrl+Wheel` while the pointer is inside the Equation Canvas viewport
-- **THEN** Equation Canvas zoom steps by `±10%` (`±0.1`) clamped to `150%..=400%`, the footer **Zoom** control updates immediately to match, the Equation Canvas does not scroll, and the `LaTeX source` box font size remains unchanged
+#### Scenario: Ctrl+Wheel over Equation canvas zooms and synchronizes with footer Zoom
+- **WHEN** the Equation canvas is enabled and the user scrolls up or down with `Ctrl+Wheel` while the pointer is inside the Equation canvas viewport
+- **THEN** Equation canvas zoom steps by `±10%` (`±0.1`) clamped to `150%..=400%`, the footer **Zoom** control updates immediately to match, the Equation canvas does not scroll, and the `LaTeX source` box font size remains unchanged
 
-#### Scenario: Equation Canvas Ctrl+Wheel anchors zoom at the pointer location
-- **WHEN** an overflowing equation is scrolled inside the Equation Canvas and the user performs `Ctrl+Wheel` over a specific point inside the canvas viewport
-- **THEN** the Equation Canvas scroll offsets update in the same frame so the equation point beneath the pointer remains aligned under the pointer (clamped to valid scroll bounds)
+#### Scenario: Equation canvas Ctrl+Wheel anchors zoom at the pointer location
+- **WHEN** an overflowing equation is scrolled inside the Equation canvas and the user performs `Ctrl+Wheel` over a specific point inside the canvas viewport
+- **THEN** the Equation canvas scroll offsets update in the same frame so the equation point beneath the pointer remains aligned under the pointer (clamped to valid scroll bounds)
 
-#### Scenario: Disabled footer Zoom or active command popup suppresses Equation Canvas Ctrl+Wheel
-- **WHEN** `draft_dirty` is true, a modal dialog or `busy` state disables the Equation Canvas or footer, or the pointer is hovering over the open inline `\command` popup while the user performs `Ctrl+Wheel`
-- **THEN** Equation Canvas zoom remains unchanged
+#### Scenario: Disabled footer Zoom or active command popup suppresses Equation canvas Ctrl+Wheel
+- **WHEN** `draft_dirty` is true, a modal dialog or `busy` state disables the Equation canvas or footer, or the pointer is hovering over the open inline `\command` popup while the user performs `Ctrl+Wheel`
+- **THEN** Equation canvas zoom remains unchanged
 
 ### Requirement: Ctrl+Wheel font-size zoom on LaTeX source box
-Scrolling the mouse wheel while holding `Ctrl` (or the platform command modifier) over the enabled `LaTeX source` box SHALL adjust only the `LaTeX source` monospace font size across `8.0..=32.0 pt` in `0.5 pt` increments (default `13.0 pt`) without changing Equation Canvas zoom, equation export font size, footer **Font size** / **Zoom** controls, or the fixed `88px` / `80px` panel height.
+Scrolling the mouse wheel while holding `Ctrl` (or the platform command modifier) over the enabled `LaTeX source` box SHALL adjust only the `LaTeX source` monospace font size across `8.0..=32.0 pt` in `0.5 pt` increments (default `13.0 pt`) without changing Equation canvas zoom, equation export font size, footer **Font size** / **Zoom** controls, or the fixed `88px` / `80px` panel height.
 
 #### Scenario: Ctrl+Wheel over LaTeX source scales monospace text independently
 - **WHEN** the user scrolls up or down with `Ctrl+Wheel` while the pointer is inside the `LaTeX source` box (including during an active `draft_dirty` edit)
-- **THEN** the `LaTeX source` monospace font size steps by `±0.5 pt` clamped to `8.0..=32.0 pt` without vertically scrolling the box, without resizing the `88px` / `80px` container, and without altering Equation Canvas zoom or footer **Font size** / **Zoom** values
+- **THEN** the `LaTeX source` monospace font size steps by `±0.5 pt` clamped to `8.0..=32.0 pt` without vertically scrolling the box, without resizing the `88px` / `80px` container, and without altering Equation canvas zoom or footer **Font size** / **Zoom** values
 
 #### Scenario: Footer Zoom and Font size controls do not affect LaTeX source font size
 - **WHEN** the user adjusts the footer **Zoom** or **Font size** control via drag, text entry, or wheel
@@ -360,13 +360,13 @@ The selected sidebar category button SHALL highlight using a borderless tinted a
 - **THEN** its background is transparent
 - **AND** hovering the enabled button displays the standard hover fill without changing its size or padding
 
-### Requirement: Minimum window and Equation Canvas layout
-The desktop application SHALL launch at its supported minimum inner size. That size SHALL fit the full sidebar, padded three-row palette, fixed-height LaTeX source, and complete single-row editor footer in standalone and Office mode. The Equation Canvas SHALL use the remaining space with uniform `8px` vertical gaps to the palette and LaTeX source, and the LaTeX source SHALL have a matching gap to the footer.
+### Requirement: Minimum window and Equation canvas layout
+The desktop application SHALL launch at its supported minimum inner size. That size SHALL fit the full sidebar, padded three-row palette, fixed-height LaTeX source, and complete single-row editor footer in standalone and Office mode. The Equation canvas SHALL use the remaining space with uniform `8px` vertical gaps to the palette and LaTeX source, and the LaTeX source SHALL have a matching gap to the footer.
 
 #### Scenario: Default launch opens with balanced canvas height
 - **WHEN** the desktop application opens with its default viewport configuration
 - **THEN** its inner size matches the supported minimum of `1058 x 570` logical pixels, the top palette panel reserves `8px` top and bottom padding around its three-row tile grid, and the LaTeX source panel reserves its fixed `88px` height (`80px` input below an `8px` top gap)
-- **AND** the Equation Canvas fills the remaining central area with uniform `8px` vertical spacing below the palette divider, above the LaTeX source box, and below the LaTeX source box to the footer divider
+- **AND** the Equation canvas fills the remaining central area with uniform `8px` vertical spacing below the palette divider, above the LaTeX source box, and below the LaTeX source box to the footer divider
 
 #### Scenario: The complete editor footer fits at the minimum size
 - **WHEN** the editor is displayed at the supported minimum window size in a standalone or Office session
@@ -411,7 +411,7 @@ The desktop application SHALL derive internal UI icon and About logo pixels from
 #### Scenario: Moving between displays replaces obsolete icon resolutions
 - **WHEN** the effective display scale changes while the application is open
 - **THEN** displayed icon textures match the new physical sizes and obsolete resolution variants are released after the frame transition
-- **AND** changing Equation Canvas zoom alone does not alter UI icon resolution
+- **AND** changing Equation canvas zoom alone does not alter UI icon resolution
 
 #### Scenario: Hardware and software backends display the same SVG artwork
 - **WHEN** the same view is rendered through the software, wgpu, or glow backend at the same display scale

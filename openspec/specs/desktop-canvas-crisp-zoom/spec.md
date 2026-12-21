@@ -7,7 +7,7 @@ Defines zoom- and display-DPI-aware equation canvas rasterization so rendered fo
 ## Requirements
 
 ### Requirement: Physical-pixel-matched equation canvas rasterization
-The desktop Equation Canvas SHALL rasterize the equation bitmap at the effective physical pixel density corresponding to the active zoom factor and display scale factor whenever zoom, display scale, or equation content settles, while keeping layout point bounds, hit-testing coordinates, placeholder boxes, and caret positions invariant.
+The desktop Equation canvas SHALL rasterize the equation bitmap at the effective physical pixel density corresponding to the active zoom factor and display scale factor whenever zoom, display scale, or equation content settles, while keeping layout point bounds, hit-testing coordinates, placeholder boxes, and caret positions invariant.
 
 #### Scenario: Zooming out renders crisp downsized glyphs without bilinear aliasing
 - **WHEN** the user sets canvas zoom to `1.5x` on a `1.0x` or `2.0x` display and zoom input settles

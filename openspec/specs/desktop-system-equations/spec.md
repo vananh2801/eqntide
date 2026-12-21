@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Enables direct entry and expansion of multi-line systems of equations with a single left curly brace (`{`) or single left square bracket (`[`) across the Fences palette, Custom matrix dialog, and Equation Canvas keyboard editing.
+Enables direct entry and expansion of multi-line systems of equations with a single left curly brace (`{`) or single left square bracket (`[`) across the Fences palette, Custom matrix dialog, and Equation canvas keyboard editing.
 
 ## Requirements
 
@@ -44,7 +44,7 @@ The **Fences** palette SHALL provide one-column, left-aligned system-of-equation
 - **WHEN** the user opens **Custom matrix**, chooses `None`, `Parentheses ( )`, `Brackets [ ]`, `Braces { }`, `Bars | |`, or `Double bars ‖ ‖`, and clicks **Save**
 - **THEN** the dialog displays no **Alignment** control, the inserted `<mtable>` omits `columnalign`, and `LaTeX source` exports `\begin{matrix} ... \end{matrix}` (with matching `\left...\right` delimiters when fenced) rather than `\begin{array}{...}`
 
-### Requirement: Enter inserts or promotes rows for systems and matrices on the Equation Canvas
+### Requirement: Enter inserts or promotes rows for systems and matrices on the Equation canvas
 In Math mode, when no LaTeX command buffer or active IME preedit is open, pressing `Enter` SHALL insert a new row below the caret inside a table or promote a single-slot left-fenced expression (`{` or `[`) into a two-row left-aligned system. Either action is a single undoable edit.
 
 #### Scenario: Enter inside a table row inserts a new row below and moves the caret
@@ -56,7 +56,7 @@ In Math mode, when no LaTeX command buffer or active IME preedit is open, pressi
 - **THEN** the fenced content is placed into row 1 of a 2×1 left-aligned table under that same left delimiter, a new empty row 2 is created below it with the caret inside row 2, and `Undo` restores the single-slot fenced expression in one step
 
 #### Scenario: Enter during an active LaTeX command buffer keeps command commit behavior
-- **WHEN** the user is typing a `\` command in the Equation Canvas command buffer and presses `Enter`
+- **WHEN** the user is typing a `\` command in the Equation canvas command buffer and presses `Enter`
 - **THEN** `Enter` applies command confirmation rules. Text insertion requires a complete `\text{...}` argument, and no extra table row is inserted
 
 #### Scenario: Enter outside a table or one-sided left fence is a no-op

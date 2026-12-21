@@ -36,7 +36,7 @@ The CPU 2D software backend SHALL rasterize `egui` tessellated primitives and te
 The desktop event loop SHALL process pointer motion, hover transitions, keyboard typing, scrolling, and `egui` multi-pass `RequestRepaint` events without artificial settle delays or frame-rate caps that freeze hover feedback or delay typing responses.
 
 #### Scenario: Hovering and typing schedule immediate UI updates without artificial settle delays
-- **WHEN** the user moves the pointer across palette/sidebar controls or types in the equation canvas or LaTeX source editor
+- **WHEN** the user moves the pointer across palette/sidebar controls or types in the equation canvas or LaTeX source box
 - **THEN** the runner MUST deliver events and process `RequestRepaint` without imposing `HOVER_SETTLE_DELAY` or `frame_cap` delays
 
 ### Requirement: Dependency policy compliance gate with fallback removal of ineffective throttling

@@ -71,7 +71,7 @@ The active `SymbolNotation` setting (default `Textbook`) SHALL propagate to Desk
 
 #### Scenario: Toggling symbol notation in Settings updates Desktop views immediately
 - **WHEN** the user switches `Symbol notation` between `Textbook` and `AMS` in Desktop **Settings**
-- **THEN** the Equation Canvas, Pinned formula previews, and `\backsim`/`\parallel` Palette icons immediately re-render using the newly selected notation without restarting
+- **THEN** the Equation canvas, Pinned formula previews, and `\backsim`/`\parallel` Palette icons immediately re-render using the newly selected notation without restarting
 - **AND** the `\sim` Palette icon and rendered `\sim` equations remain unchanged
 
 #### Scenario: Office bridge renders Vietnamese previews read-only while keeping OMML and MTEF canonical

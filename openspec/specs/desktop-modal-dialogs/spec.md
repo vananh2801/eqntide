@@ -10,11 +10,11 @@ Defines centered modal presentation, uniform layout and spacing, backdrop intera
 The desktop application SHALL track whether the initial/saved equation baseline began empty (`saved_empty`) alongside `saved_xml`, `saved_font`, and `saved_mode`, and SHALL display **Finish current equation** only when a batch job is running or the active state is dirty relative to that baseline. Empty Insert/standalone sessions returning to empty SHALL close without prompting, whereas modifying or clearing a pre-existing Edit equation SHALL prompt.
 
 #### Scenario: Empty Insert or standalone equation closes without confirmation even when font size or target changes
-- **WHEN** the editor opened with an empty baseline (`saved_empty == true`), no batch job is running, and both the **Equation Canvas** and **LaTeX source** are empty (including after typing and deleting back to empty, or changing `font_pt` / `target`)
+- **WHEN** the editor opened with an empty baseline (`saved_empty == true`), no batch job is running, and both the **Equation canvas** and **LaTeX source** are empty (including after typing and deleting back to empty, or changing `font_pt` / `target`)
 - **THEN** closing the window or resolving pending close/next skips **Finish current equation** and exits or cancels cleanly
 
 #### Scenario: Deleting a pre-existing Edit equation still triggers Finish current equation
-- **WHEN** the session opened with a pre-existing equation (`saved_empty == false`) and the user edits it or clears the **Equation Canvas** and **LaTeX source** to empty
+- **WHEN** the session opened with a pre-existing equation (`saved_empty == false`) and the user edits it or clears the **Equation canvas** and **LaTeX source** to empty
 - **THEN** attempting to close or switch sessions displays **Finish current equation**
 
 ### Requirement: Centered modal presentation with non-dismissing backdrop
@@ -51,15 +51,15 @@ The **Finish current equation**, **Custom matrix**, and **Shortcut conflict** di
 `Escape` SHALL cancel the active editor or shortcut modal non-destructively and restore its appropriate focus, unless busy save/cancel work or an inner dropdown prevents dismissal. Opening **Finish current equation** with `Escape` SHALL NOT dismiss it in the same frame.
 
 #### Scenario: Escape respects modal focus destinations and dismissal exceptions
-- **WHEN** the user presses `Escape` in **Finish current equation**, **Custom matrix**, **Shortcut conflict**, or on the **Equation Canvas**
-- **THEN** Pressing `Escape` while **Finish current equation**, **Custom matrix**, or **Shortcut conflict** is open SHALL dismiss the modal as a non-destructive cancel action and restore focus appropriately (`Equation Canvas` / `LaTeX source` for editor modals, or the Settings shortcuts view for **Shortcut conflict**), except when an in-flight save/cancel request (`busy`) blocks dismissal or an inner dropdown popup (`ComboBox`) is currently open, and pressing `Escape` on the **Equation Canvas** to open **Finish current equation** SHALL NOT immediately dismiss it on the same frame.
+- **WHEN** the user presses `Escape` in **Finish current equation**, **Custom matrix**, **Shortcut conflict**, or on the **Equation canvas**
+- **THEN** Pressing `Escape` while **Finish current equation**, **Custom matrix**, or **Shortcut conflict** is open SHALL dismiss the modal as a non-destructive cancel action and restore focus appropriately (`Equation canvas` / `LaTeX source` for editor modals, or the Settings shortcuts view for **Shortcut conflict**), except when an in-flight save/cancel request (`busy`) blocks dismissal or an inner dropdown popup (`ComboBox`) is currently open, and pressing `Escape` on the **Equation canvas** to open **Finish current equation** SHALL NOT immediately dismiss it on the same frame.
 
 #### Scenario: Escape dismisses Finish current equation as Continue editing
 - **WHEN** **Finish current equation** is open (either from clicking window close, switching sessions, or pressing `Escape` on a previous frame) and the user presses `Escape` while not `busy`
 - **THEN** the pending close/next intent is cleared (matching the `Cancel` action), the equation remains intact for continued editing, and editor focus is restored
 
-#### Scenario: Escape on Equation Canvas opens Finish current equation without self-closing
-- **WHEN** the equation has unsaved changes, the **Equation Canvas** is focused, and the user presses `Escape`
+#### Scenario: Escape on Equation canvas opens Finish current equation without self-closing
+- **WHEN** the equation has unsaved changes, the **Equation canvas** is focused, and the user presses `Escape`
 - **THEN** **Finish current equation** opens and stays open until the user acts on it
 
 #### Scenario: Escape closes Custom matrix unless a ComboBox dropdown is open

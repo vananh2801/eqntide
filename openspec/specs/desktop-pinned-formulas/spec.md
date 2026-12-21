@@ -77,7 +77,7 @@ The picker SHALL share the LaTeX command popup selection styling, scrollbar and 
 The footer pin SHALL retain its upward right-edge picker placement. Keyboard invocation through Ctrl+D or typed \pin SHALL anchor the picker beside the active equation or source caret, using current scroll, zoom and text layout. It SHALL prefer below the caret, flip above when needed and stay within the window. Drawing the footer SHALL not override a keyboard picker position.
 
 #### Scenario: Canvas keyboard invocation
-- **WHEN** the user opens pins through \pin or Ctrl+D on the Equation Canvas
+- **WHEN** the user opens pins through \pin or Ctrl+D on the Equation canvas
 - **THEN** the picker opens near the current equation caret, preserving existing insertion and cancellation behavior
 
 #### Scenario: Source keyboard invocation
@@ -280,7 +280,7 @@ Pinned navigation SHALL use the command popup's 350 ms initial hold delay and 10
 - **AND** digit recall, Enter, Esc and removal-confirmation navigation retain their existing behavior
 
 ### Requirement: Drag a canvas selection to pin a copy
-The desktop SHALL allow a primary-pointer drag beginning within an existing Equation Canvas selection to save that fragment by releasing over the enabled footer pin button. Crossing the drag threshold SHALL freeze the selected fragment for the gesture. Saving SHALL copy through the existing pin rules without editing the equation, caret or selection. Ordinary selection drags beginning outside the selection SHALL remain available.
+The desktop SHALL allow a primary-pointer drag beginning within an existing Equation canvas selection to save that fragment by releasing over the enabled footer pin button. Crossing the drag threshold SHALL freeze the selected fragment for the gesture. Saving SHALL copy through the existing pin rules without editing the equation, caret or selection. Ordinary selection drags beginning outside the selection SHALL remain available.
 
 #### Scenario: Save a selected fraction by dragging
 - **WHEN** the user drags from inside a selected fraction to the footer pin button and releases there

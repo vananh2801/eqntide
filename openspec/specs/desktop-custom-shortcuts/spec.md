@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Provides a two-column keyboard shortcut management panel in desktop Settings—keeping system and navigation shortcuts locked on the left while allowing users to customize, clear, reset, and resolve conflicts for palette button shortcuts on the right—and dispatches active palette bindings on the Equation Canvas with tooltip-only shortcut hints.
+Provides a two-column keyboard shortcut management panel in desktop Settings—keeping system and navigation shortcuts locked on the left while allowing users to customize, clear, reset, and resolve conflicts for palette button shortcuts on the right—and dispatches active palette bindings on the Equation canvas with tooltip-only shortcut hints.
 
 ## Requirements
 
@@ -26,7 +26,7 @@ The desktop **Settings** tab SHALL render a full-width **Keyboard Shortcuts** ca
 - **THEN** the **Palette Shortcuts** list updates immediately inside the bounded scrollable container to show only matching palette items
 
 ### Requirement: Always-visible fixed-width solid scrollbar without button overlap
-The **Palette Shortcuts** list SHALL show a fixed-width vertical scrollbar matching the unified Equation Canvas scrollbar style whenever its rows overflow. While visible, the scrollbar SHALL reserve dedicated space clear of the row action controls. The list SHALL isolate vertical scrolling at its boundaries.
+The **Palette Shortcuts** list SHALL show a fixed-width vertical scrollbar matching the unified Equation canvas scrollbar style whenever its rows overflow. While visible, the scrollbar SHALL reserve dedicated space clear of the row action controls. The list SHALL isolate vertical scrolling at its boundaries.
 
 #### Scenario: Scrollbar stays visible at fixed width and never overlaps row buttons
 - **WHEN** the **Palette Shortcuts** list overflows and the pointer is outside the list or hovering over the scrollbar
@@ -43,8 +43,8 @@ The **Palette Shortcuts** list SHALL show a fixed-width vertical scrollbar match
 ### Requirement: Simple default palette shortcut set
 The desktop application SHALL ship with a canonical default set of palette shortcuts mapped directly to exact `PALETTE` `source` templates and allow resetting all palette bindings back to that default set.
 
-#### Scenario: Default shortcuts insert canonical palette templates on the Equation Canvas
-- **WHEN** the application starts with default settings and the **Equation Canvas** has focus
+#### Scenario: Default shortcuts insert canonical palette templates on the Equation canvas
+- **WHEN** the application starts with default settings and the **Equation canvas** has focus
 - **THEN** pressing any default palette shortcut inserts its canonical `PALETTE` template (`Ctrl+F` for `\frac{#?}{#?}`, `Ctrl+R` for `\sqrt{#?}`, `Ctrl+Shift+R` for `\sqrt[#?]{#?}`, `Ctrl+H` for `^{#?}`, `Ctrl+L` for `_{#?}`, `Ctrl+J` for `_{#?}^{#?}`, `Ctrl+Shift+L` for `\lim_{#? \to #?}`, `Ctrl+I` for `\int`, `Ctrl+Shift+I` for `\int\limits_{#?}^{#?} #?`, `Ctrl+Shift+S` for `\sum\limits_{#?}^{#?} #?`, `Ctrl+Shift+P` for `\prod\limits_{#?}^{#?} #?`, `Ctrl+Shift+M` for `\begin{pmatrix} #? & #? \\ #? & #? \end{pmatrix}`, `Ctrl+Shift+C` for `\begin{cases} #? & #? \\ #? & #? \end{cases}`, `Ctrl+9` for `\left( #? \right)`, and `Ctrl+[` for `\left[ #? \right]`)
 
 #### Scenario: Reset to defaults restores default palette bindings
@@ -93,12 +93,12 @@ Whenever a newly recorded shortcut collides with an existing binding on another 
 - **WHEN** the **Shortcut conflict** modal is open and the user clicks **Cancel** or presses `Esc`
 - **THEN** the modal closes and neither the target entry nor the conflicting entry changes
 
-### Requirement: Equation Canvas dispatch and tooltip-only shortcut hints
-While the **Equation Canvas** has focus, pressing an active palette shortcut SHALL insert its template and update `Recent`, while `LaTeX source` editing stays unaffected; editor action and palette buttons SHALL omit shortcut text or badges from button faces and display shortcuts only in hover tooltips.
+### Requirement: Equation canvas dispatch and tooltip-only shortcut hints
+While the **Equation canvas** has focus, pressing an active palette shortcut SHALL insert its template and update `Recent`, while `LaTeX source` editing stays unaffected; editor action and palette buttons SHALL omit shortcut text or badges from button faces and display shortcuts only in hover tooltips.
 
-#### Scenario: Customizing a shortcut updates Equation Canvas insertion and palette tooltip
+#### Scenario: Customizing a shortcut updates Equation canvas insertion and palette tooltip
 - **WHEN** the user rebinds `Fraction` from `Ctrl+F` to `Ctrl+Shift+F` and opens the Editor tab
-- **THEN** the `Fraction` palette button face displays only its icon without shortcut text, hovering `Fraction` shows `Ctrl+Shift+F` in its tooltip instead of `Ctrl+F`, pressing `Ctrl+Shift+F` on the focused Equation Canvas inserts `\frac{#?}{#?}` and records it in `Recent`, and pressing `Ctrl+F` no longer inserts a fraction
+- **THEN** the `Fraction` palette button face displays only its icon without shortcut text, hovering `Fraction` shows `Ctrl+Shift+F` in its tooltip instead of `Ctrl+F`, pressing `Ctrl+Shift+F` on the focused Equation canvas inserts `\frac{#?}{#?}` and records it in `Recent`, and pressing `Ctrl+F` no longer inserts a fraction
 
 #### Scenario: Save button omits shortcut from its label and shows Ctrl+S on hover
 - **WHEN** the editor footer renders the Save button in standalone or Office session mode
@@ -106,7 +106,7 @@ While the **Equation Canvas** has focus, pressing an active palette shortcut SHA
 
 #### Scenario: Typing in LaTeX source does not trigger customizable palette template shortcuts
 - **WHEN** keyboard focus is inside the **LaTeX source** text box and the user presses a customized palette shortcut
-- **THEN** the Equation Canvas palette shortcut handler does not intercept or mutate the canvas state out from under the LaTeX text box
+- **THEN** the Equation canvas palette shortcut handler does not intercept or mutate the canvas state out from under the LaTeX text box
 
 ### Requirement: Disable global toolkit UI zoom and quit shortcuts
 The desktop application SHALL disable built-in global UI-scaling shortcuts (`Ctrl++`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0`, including `Shift`/`Alt` variants) and built-in global quit shortcuts (`Ctrl+Q`, including `Shift`/`Alt` variants) across all rendering backends so customizable chords never rescale the application UI or close the window unexpectedly.
@@ -116,15 +116,15 @@ The desktop application SHALL disable built-in global UI-scaling shortcuts (`Ctr
 - **THEN** the global UI scale factor remains `1.0` and the window chrome, sidebar, palette, and footer geometry stay intact
 
 #### Scenario: Palette shortcut bound to Ctrl+Minus or Ctrl+Equals inserts without UI zoom
-- **WHEN** the user binds `Ctrl+-` or `Ctrl+=` to a palette entry and presses it while the **Equation Canvas** has focus
-- **THEN** the assigned palette template is inserted on the Equation Canvas and the global UI scale remains unchanged
+- **WHEN** the user binds `Ctrl+-` or `Ctrl+=` to a palette entry and presses it while the **Equation canvas** has focus
+- **THEN** the assigned palette template is inserted on the Equation canvas and the global UI scale remains unchanged
 
 #### Scenario: Ctrl+Q does not trigger an unintended window close
 - **WHEN** the user presses `Ctrl+Q` (or `Ctrl+Shift+Q` / `Ctrl+Alt+Q`) anywhere in the desktop application
-- **THEN** no window-close request is emitted by the UI toolkit, and if `Ctrl+Q` is bound to a palette entry and the **Equation Canvas** has focus, that template is inserted normally
+- **THEN** no window-close request is emitted by the UI toolkit, and if `Ctrl+Q` is bound to a palette entry and the **Equation canvas** has focus, that template is inserted normally
 
 ### Requirement: Suppress Emacs/Readline deletion chords inside text inputs
-While a text-editing control has focus and Settings shortcut recording is inactive, the desktop application SHALL suppress `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` so they do not delete text, while preserving standard editing keys and keeping `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` active on the **Equation Canvas** and in the Settings shortcut recorder.
+While a text-editing control has focus and Settings shortcut recording is inactive, the desktop application SHALL suppress `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` so they do not delete text, while preserving standard editing keys and keeping `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` active on the **Equation canvas** and in the Settings shortcut recorder.
 
 #### Scenario: Ctrl+H, Ctrl+K, Ctrl+U, and Ctrl+W do not mutate text inputs
 - **WHEN** focus is inside the `LaTeX source` box, Settings shortcut search box, inline `\command` input, or an active numeric `DragValue` text field and the user presses `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, or `Ctrl+W`
@@ -134,9 +134,9 @@ While a text-editing control has focus and Settings shortcut recording is inacti
 - **WHEN** focus is inside a text-editing control such as `LaTeX source` and the user presses `Ctrl+Arrow*`, `Ctrl+Backspace`, `Ctrl+Delete`, `Ctrl+Home`, `Ctrl+End`, or OS clipboard chords (`Ctrl/Shift+Insert`, `Shift+Delete`)
 - **THEN** cursor movement, word deletion, and clipboard actions behave normally
 
-#### Scenario: Ctrl+H, Ctrl+K, Ctrl+U, and Ctrl+W remain available on Equation Canvas and in Settings recorder
-- **WHEN** the user records `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, or `Ctrl+W` in Settings or presses an assigned one on the focused **Equation Canvas**
-- **THEN** Settings records the chord normally and the Equation Canvas dispatches the assigned palette template (such as `Ctrl+H` for `^{#?}`)
+#### Scenario: Ctrl+H, Ctrl+K, Ctrl+U, and Ctrl+W remain available on Equation canvas and in Settings recorder
+- **WHEN** the user records `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, or `Ctrl+W` in Settings or presses an assigned one on the focused **Equation canvas**
+- **THEN** Settings records the chord normally and the Equation canvas dispatches the assigned palette template (such as `Ctrl+H` for `^{#?}`)
 
 ### Requirement: Reject preserved editing, clipboard, and navigation shortcuts in Settings
 The desktop Settings shortcut recorder and persisted shortcut parser SHALL disallow binding palette shortcuts to preserved text-editing, clipboard, and navigation chords (`Ctrl+Arrow*`, `Ctrl+Backspace`, `Ctrl+Delete`, `Ctrl+Home`, `Ctrl+End`, `Ctrl+Insert`, `Shift+Insert`, `Shift+Delete`, `Tab`, `Shift+Tab`, `Enter`, `Space`, and `Esc`).
