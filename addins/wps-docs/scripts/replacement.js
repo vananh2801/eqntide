@@ -101,6 +101,50 @@ function replaceOmathInOmathPara(container, math, run, nsM) {
   container.parentNode.insertBefore(tailPara, insertAnchor);
 }
 
+function centerWriterXmlParagraph(tree, paragraph, nsW) {
+  var properties = null;
+  for (var index = 0; index < paragraph.childNodes.length; index++) {
+    var child = paragraph.childNodes[index];
+    if (child.nodeType === 1 && child.namespaceURI === nsW && child.localName === "pPr") properties = child;
+  }
+  if (!properties) {
+    properties = tree.createElementNS(nsW, "w:pPr");
+    paragraph.insertBefore(properties, paragraph.firstChild);
+  }
+  var alignments = properties.getElementsByTagNameNS(nsW, "jc");
+  var alignment = alignments.length ? alignments[0] : tree.createElementNS(nsW, "w:jc");
+  alignment.setAttributeNS(nsW, "w:val", "center");
+  if (!alignments.length) properties.appendChild(alignment);
+  var indents = properties.getElementsByTagNameNS(nsW, "ind");
+  for (var indentIndex = 0; indentIndex < indents.length; indentIndex++) {
+    var indent = indents[indentIndex];
+    if (indent.hasAttributeNS(nsW, "firstLine") || indent.hasAttributeNS(nsW, "firstLineChars")) {
+      indent.setAttributeNS(nsW, "w:firstLine", "0");
+      indent.setAttributeNS(nsW, "w:firstLineChars", "0");
+    }
+  }
+}
+
+function writerXmlEquationIsStandalone(paragraph, equation, nsW, nsMc) {
+  function hasContent(node) {
+    if (node === equation) return false;
+    if (node.nodeType === 3) return /[^ \t\u00a0\u200c\r\n\u0007]/.test(node.nodeValue || "");
+    if (node.nodeType !== 1) return false;
+    if ((node.namespaceURI === nsMc || !node.namespaceURI) && node.localName === "AlternateContent") {
+      var branch = selectMcAlternateContentBranch(node, nsMc);
+      return branch ? hasContent(branch) : false;
+    }
+    if ((node.namespaceURI === nsW && (node.localName === "pPr" || node.localName === "rPr")) ||
+        node.localName === "oMathParaPr") return false;
+    if (/^(oMath|object|drawing|pict|fldChar|fldSimple|br)$/.test(node.localName)) return true;
+    for (var index = 0; index < node.childNodes.length; index++) {
+      if (hasContent(node.childNodes[index])) return true;
+    }
+    return false;
+  }
+  return !hasContent(paragraph);
+}
+
 function ommlPackageToPlainText(xml, ordinalOrReplacements, latex) {
   var replacements = Array.isArray(ordinalOrReplacements)
     ? ordinalOrReplacements.slice()
@@ -136,6 +180,11 @@ function ommlPackageToPlainText(xml, ordinalOrReplacements, latex) {
   for (var k = 0; k < deduped.length; k++) {
     var rep = deduped[k];
     var math = maths[rep.ordinal];
+    var paragraphNode = math.parentNode;
+    while (paragraphNode && !(paragraphNode.namespaceURI === nsW && paragraphNode.localName === "p")) paragraphNode = paragraphNode.parentNode;
+    if (paragraphNode && rep.latex.slice(0, 2) === "$$" && writerXmlEquationIsStandalone(paragraphNode, math, nsW, nsMc)) {
+      centerWriterXmlParagraph(tree, paragraphNode, nsW);
+    }
     var run = tree.createElementNS(nsW, "w:r");
     var properties = tree.createElementNS(nsW, "w:rPr");
     for (var j = 0; j < 2; j++) {
@@ -237,11 +286,13 @@ function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml, sour
     } catch (_) {}
     withWriterMutation(doc, target, function () {
       target.Text = latex;
+      if (latex.slice(0, 2) === "$$") centerWriterParagraph(doc.Range(start, start + latex.length));
       return doc.Range(start, start + latex.length).Text === latex;
     });
   }
   try {
     var inserted = doc.Range(start, start + latex.length);
+    if (latex.slice(0, 2) === "$$") centerWriterParagraph(inserted);
     if (inserted.Font) {
       inserted.Font.Position = 0;
       inserted.Font.Subscript = false;

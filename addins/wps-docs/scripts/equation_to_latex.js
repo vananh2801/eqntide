@@ -263,6 +263,9 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
       }
       for (var dIdx = postSpans.length - 1; dIdx >= 0; dIdx--) {
         cleanTrailingZwnjAndFormat(postSpans[dIdx].start, postSpans[dIdx].len);
+        if (doc.Range(postSpans[dIdx].start, postSpans[dIdx].start + 2).Text === "$$") {
+          centerWriterParagraph(doc.Range(postSpans[dIdx].start, postSpans[dIdx].start + postSpans[dIdx].len));
+        }
       }
       continuationEnd = postSpans.length ? postSpans[0].start + postSpans[0].len : null;
 
@@ -394,7 +397,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
         end: (liveSource && typeof liveSource.End === "number") ? liveSource.End : expectedEnd,
         sourceObject: liveObj || initItem.sourceObject,
         sourceRange: liveSource || initItem.sourceRange,
-        isDisplay: liveObj ? isDisplayOmml(liveObj, liveSource) : initItem.isDisplay,
+        isDisplay: liveSource ? isWriterCenterlineEquation(doc, liveSource, true, liveObj) : initItem.isDisplay,
         isOmml: true
       });
     }

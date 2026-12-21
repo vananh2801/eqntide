@@ -271,6 +271,54 @@ function detectEnclosingLatexAtCursor(doc, selection, callback) {
     var pEnd = typeof para.Range.End === "number" ? para.Range.End : getDocEnd(doc);
     var curPos = selection.Start;
     var pText = para.Range.Text || "";
+    var originalStart = pStart;
+    var originalEnd = pEnd;
+    var originalText = pText;
+    var directions = [-1, 1];
+    for (var directionIndex = 0; directionIndex < directions.length; directionIndex++) {
+      var direction = directions[directionIndex];
+      var boundaryPara = para;
+      while (pEnd - pStart < MAX_LATEX_SPAN && /\S/.test(pText.replace(/[\r\n\u0007]/g, ""))) {
+        try {
+          var boundaryRange = boundaryPara.Range;
+          if (direction > 0 && /\u0007/.test(boundaryRange.Text || "")) break;
+          var adjacent = null;
+          var method = direction < 0 ? "Previous" : "Next";
+          try { if (typeof boundaryPara[method] === "function") adjacent = boundaryPara[method](1); } catch (_) {}
+          if (!adjacent) {
+            var offset = direction < 0 ? pStart - 1 : pEnd;
+            if (offset < getDocStart(doc) || offset >= getDocEnd(doc)) break;
+            adjacent = doc.Range(offset, offset).Paragraphs.Item(1);
+          }
+          if (!adjacent || !adjacent.Range) break;
+          var adjacentRange = adjacent.Range;
+          if (direction < 0 ? adjacentRange.End !== pStart : adjacentRange.Start !== pEnd) break;
+          if (!sameSourceStory(para.Range, adjacentRange)) break;
+          var adjacentText = adjacentRange.Text || "";
+          if (!/\S/.test(adjacentText.replace(/[\r\n\u0007]/g, "")) ||
+              (direction < 0 && /\u0007/.test(adjacentText))) break;
+          try {
+            var currentCells = para.Range.Cells;
+            var adjacentCells = adjacentRange.Cells;
+            if (currentCells && adjacentCells && (currentCells.Count !== adjacentCells.Count ||
+                (currentCells.Count && currentCells.Item(1).Range.Start !== adjacentCells.Item(1).Range.Start))) break;
+          } catch (_) {}
+          var expandedStart = direction < 0 ? adjacentRange.Start : pStart;
+          var expandedEnd = direction > 0 ? adjacentRange.End : pEnd;
+          if (expandedEnd - expandedStart > MAX_LATEX_SPAN) break;
+          pStart = expandedStart;
+          pEnd = expandedEnd;
+          pText = doc.Range(pStart, pEnd).Text || "";
+          boundaryPara = adjacent;
+        } catch (_) { break; }
+      }
+    }
+    // Inline detection retains its original single-paragraph scope.
+    if (pText.indexOf("$$") === -1 && pText.indexOf("\\[") === -1) {
+      pStart = originalStart;
+      pEnd = originalEnd;
+      pText = originalText;
+    }
     var relPos = curPos - pStart;
     try {
       var beforeText = doc.Range(pStart, curPos).Text;
@@ -291,6 +339,12 @@ function detectEnclosingLatexAtCursor(doc, selection, callback) {
           return;
         }
         var found = analysis.matches[analysis.enclosing_index];
+        var isDisplay = found.delimiter === "$$" || found.delimiter === "\\[";
+        if (!isDisplay && (found.utf16_start < doc.Range(pStart, originalStart).Text.length ||
+            found.utf16_end > doc.Range(pStart, originalEnd).Text.length)) {
+          callback(null, null);
+          return;
+        }
         var leftLen = relPos - found.utf16_start;
         var rightLen = found.utf16_end - relPos;
         var rStart = Math.max(pStart, curPos - leftLen);
@@ -309,7 +363,14 @@ function detectEnclosingLatexAtCursor(doc, selection, callback) {
             }
           }
         } catch (_) {}
+        var actualSpanText = doc.Range(rStart, rEnd).Text;
+        if (actualSpanText !== found.raw && actualSpanText !== found.raw.replace(/\r\n/g, "\r")) {
+          callback(null, null);
+          return;
+        }
         callback(null, {
+          delimiter: found.delimiter,
+          isDisplay: isDisplay,
           range: doc.Range(rStart, rEnd),
           start: rStart,
           end: rEnd,

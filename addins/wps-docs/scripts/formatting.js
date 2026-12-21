@@ -1,5 +1,37 @@
 // wps-docs: formatting responsibilities.
 
+function writerParagraphFormat(range) {
+  var values = {};
+  ["Alignment", "LeftIndent", "RightIndent", "CharacterUnitFirstLineIndent", "FirstLineIndent"].forEach(function (name) {
+    try {
+      var value = range.ParagraphFormat[name];
+      if (typeof value === "number" && isFinite(value) && value !== 9999999) values[name] = value;
+    } catch (_) {}
+  });
+  return values;
+}
+
+function applyWriterParagraphFormat(range, values) {
+  ["Alignment", "LeftIndent", "RightIndent", "CharacterUnitFirstLineIndent", "FirstLineIndent"].forEach(function (name) {
+    if (!Object.prototype.hasOwnProperty.call(values, name)) return;
+    try { range.ParagraphFormat[name] = values[name]; } catch (_) {}
+  });
+}
+
+function centerWriterParagraph(range) {
+  applyWriterParagraphFormat(range, { Alignment: 1, CharacterUnitFirstLineIndent: 0, FirstLineIndent: 0 });
+}
+
+function writerRangeHasContent(range) {
+  if (range.Start === range.End) return false;
+  if (/[^ \t\u00a0\u200c\r\n\u0007]/.test(range.Text || "")) return true;
+  var names = ["InlineShapes", "OMaths", "Fields"];
+  for (var index = 0; index < names.length; index++) {
+    try { if (range[names[index]] && range[names[index]].Count > 0) return true; } catch (_) {}
+  }
+  return false;
+}
+
 function isValidFontSizePt(size) {
   return typeof size === "number" && isFinite(size) && size >= 1.0 && size <= 200.0;
 }

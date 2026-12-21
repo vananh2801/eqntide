@@ -98,7 +98,7 @@ function ToggleLatex(captured) {
                     start: singleEq.Start,
                     end: singleEq.End,
                     sourceRange: singleEq,
-                    isDisplay: singleIsDisplay,
+                    isDisplay: isWriterCenterlineEquation(doc, singleEq, singleIsOmml) || singleIsDisplay,
                     isOmml: singleIsOmml
                   });
                 }
@@ -256,14 +256,9 @@ function ToggleLatex(captured) {
                     if (!toggleDocumentIsCurrent(doc)) return;
                     validateWriterSource(equationSource, action.document);
                     var clean = snip.result.trim();
-                    var isDisplay = false;
-                    try {
-                      if (eqRange.OMaths && eqRange.OMaths.Count > 0) {
-                        isDisplay = isDisplayOmml(eqRange.OMaths.Item(1), eqRange);
-                      } else if (eqIsOmml) {
-                        isDisplay = isDisplayOmml(null, eqRange);
-                      }
-                    } catch (_) {}
+                    var omathObj = null;
+                    try { if (eqIsOmml && eqRange.OMaths.Count) omathObj = eqRange.OMaths.Item(1); } catch (_) {}
+                    var isDisplay = isWriterCenterlineEquation(doc, eqRange, eqIsOmml, omathObj);
 
                     var latexStr = isDisplay ? ("$$" + clean + "$$") : ("$" + clean + "$");
                     var rStart = eqRange.Start;
@@ -357,7 +352,7 @@ function ToggleLatex(captured) {
                   }
                   if (!toggleDocumentIsCurrent(doc)) return;
                   validateWriterSource(latexSource, action.document);
-                  var inserted = insertMathTypeAtDocRange(doc, targetLatexRange, conv, true, null, latexContinuationFont, action);
+                  var inserted = insertMathTypeAtDocRange(doc, targetLatexRange, conv, true, null, latexContinuationFont, action, latexAtCursor.isDisplay);
                   if (!inserted) {
                     throw new Error("Missing or invalid MathType OLE Flat OPC package.");
                   }

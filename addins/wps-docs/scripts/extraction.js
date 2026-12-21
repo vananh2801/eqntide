@@ -367,13 +367,13 @@ function findMathTypeFieldTargetsInRange(range, doc, knownTargets) {
           seen[key] = true;
           if (overlappingShape.start <= sourceStart && overlappingShape.end >= sourceEnd) return true;
           list.push({ start: sourceStart, end: sourceEnd, sourceEnd: sourceEnd,
-            sourceRange: source, isDisplay: false, isOmml: false });
+            sourceRange: source, isDisplay: isWriterCenterlineEquation(doc, source, false), isOmml: false });
           return true;
         }
         if (!hasBatchEquationInXml(compactFlatOpcXml(source.WordOpenXML || ""))) return false;
         seen[key] = true;
         list.push({ start: sourceStart, end: sourceEnd, sourceEnd: sourceEnd,
-          sourceRange: source, isDisplay: false, isOmml: false });
+          sourceRange: source, isDisplay: isWriterCenterlineEquation(doc, source, false), isOmml: false });
         return true;
       });
       return accepted === count;
@@ -513,11 +513,43 @@ function isDisplayOmml(omath, source) {
   return false;
 }
 
+function isWriterCenterlineEquation(doc, eqRange, isOmml, omathObj) {
+  if (isOmml && isDisplayOmml(omathObj, eqRange)) return true;
+  try {
+    doc = documentForSourceStory(doc, eqRange);
+    var paragraph = eqRange.Paragraphs.Item(1).Range;
+    var contentEnd = trimTrailingBreaks(doc, paragraph.Start, paragraph.End);
+    var start = eqRange.Start;
+    var end = eqRange.End;
+    // EMBED instruction text belongs to the equation, including hidden field bounds.
+    try {
+      var fields = eqRange.Fields;
+      for (var index = 1; fields && index <= fields.Count; index++) {
+        var complete = mathTypeFieldRange(fields.Item(index), doc);
+        if (complete && complete.Start <= end && complete.End >= start) {
+          start = Math.min(start, complete.Start);
+          end = Math.max(end, complete.End);
+        }
+      }
+    } catch (_) {}
+    if (start < paragraph.Start || end > paragraph.End ||
+        writerRangeHasContent(doc.Range(paragraph.Start, start)) ||
+        writerRangeHasContent(doc.Range(Math.min(end, contentEnd), contentEnd))) return false;
+    try { if (paragraph.ParagraphFormat.Alignment === 1) return true; } catch (_) {}
+    try {
+      var style = paragraph.Style;
+      var name = typeof style === "string" ? style : (style.NameLocal || style.Name || "");
+      if (String(name).toLowerCase() === "mtdisplayequation") return true;
+    } catch (_) {}
+  } catch (_) {}
+  return false;
+}
+
 /** Scan native equations without reading unrelated inline shapes or XML. */
 function findOmmlTargetsInRange(range, doc, includeSelection) {
   var list = [];
   visitRangeEquations(range, doc, "OMaths", function (omath, source) {
-    var isDisplay = isDisplayOmml(omath, source);
+    var isDisplay = isWriterCenterlineEquation(doc, source, true, omath);
     list.push({
       start: source.Start,
       end: source.End,
@@ -557,7 +589,7 @@ function findAllEquationTargetsInRange(range, doc) {
           sourceEnd: sEnd,
           sourceObject: shape,
           sourceRange: sourceRange,
-          isDisplay: false,
+          isDisplay: isWriterCenterlineEquation(doc, sourceRange, false),
           isOmml: false
         });
         return true;

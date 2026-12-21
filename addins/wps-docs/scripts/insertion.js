@@ -341,7 +341,22 @@ function persistMathTypeContinuation(xml, snapshot) {
     });
 }
 
-function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, batch, continuationFont, continuationContext) {
+function writerDisplayLayout(doc, targetRange) {
+  var firstPara = doc.Range(targetRange.Start, targetRange.Start).Paragraphs.Item(1).Range;
+  var lastAnchor = Math.max(targetRange.Start, targetRange.End - 1);
+  var lastPara = doc.Range(lastAnchor, targetRange.End).Paragraphs.Item(1).Range;
+  var contentEnd = trimTrailingBreaks(doc, lastPara.Start, lastPara.End);
+  var before = writerRangeHasContent(doc.Range(firstPara.Start, targetRange.Start));
+  var after = writerRangeHasContent(doc.Range(targetRange.End, Math.max(targetRange.End, contentEnd)));
+  var start = targetRange.Start;
+  var end = targetRange.End;
+  while (start > firstPara.Start && /^[ \t\u00a0\u200c]+$/.test(doc.Range(start - 1, start).Text)) start--;
+  while (end < contentEnd && /^[ \t\u00a0\u200c]+$/.test(doc.Range(end, end + 1).Text)) end++;
+  return { start: start, end: end, before: before, after: after,
+    paragraphStart: firstPara.Start, format: writerParagraphFormat(firstPara) };
+}
+
+function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, batch, continuationFont, continuationContext, isDisplay) {
   doc = documentForSourceStory(doc, targetRange);
   var packageXml = waitData && (waitData.flat_opc || waitData.result);
   if (!doc || !targetRange || !packageXml || !/ProgID=["']Equation\./i.test(packageXml)) return null;
@@ -349,8 +364,43 @@ function insertMathTypeAtDocRange(doc, targetRange, waitData, shouldMoveCursor, 
   if (trimmedEnd !== targetRange.End) {
     targetRange = doc.Range(targetRange.Start, trimmedEnd);
   }
+  var display = isDisplay === true || !!(batch && batch.isDisplay);
+  var layout = display ? writerDisplayLayout(doc, targetRange) : null;
+  if (layout) targetRange = doc.Range(layout.start, layout.end);
   return withWriterMutation(doc, targetRange, function (transaction) {
-    return importPreparedMathType(doc, targetRange, waitData, shouldMoveCursor, batch, continuationFont, transaction, continuationContext);
+    if (!layout) return importPreparedMathType(doc, targetRange, waitData, shouldMoveCursor, batch, continuationFont, transaction, continuationContext);
+    var originalEnd = getDocEnd(doc);
+    var result = importPreparedMathType(doc, targetRange, waitData, false, batch, continuationFont, transaction, continuationContext);
+    if (!result) return null;
+    var equationStart = layout.start;
+    var equationEnd = layout.end + getDocEnd(doc) - originalEnd;
+    // Split after import so its paragraph cleanup cannot consume our new breaks.
+    if (layout.after) {
+      var beforeSplitEnd = getDocEnd(doc);
+      doc.Range(equationEnd, equationEnd).Text = "\r";
+      if (getDocEnd(doc) !== beforeSplitEnd + 1 || doc.Range(equationEnd, equationEnd + 1).Text !== "\r") {
+        throw new Error("WPS could not split the trailing display paragraph.");
+      }
+      applyWriterParagraphFormat(doc.Range(equationEnd + 1, equationEnd + 1), layout.format);
+    }
+    if (layout.before) {
+      var beforeLeadingSplitEnd = getDocEnd(doc);
+      doc.Range(equationStart, equationStart).Text = "\r";
+      if (getDocEnd(doc) !== beforeLeadingSplitEnd + 1 || doc.Range(equationStart, equationStart + 1).Text !== "\r") {
+        throw new Error("WPS could not split the leading display paragraph.");
+      }
+      applyWriterParagraphFormat(doc.Range(layout.paragraphStart, layout.paragraphStart), layout.format);
+      equationStart++;
+      equationEnd++;
+    }
+    centerWriterParagraph(doc.Range(equationStart, equationEnd));
+    var inserted = doc.Range(equationStart, equationEnd);
+    var committedEnd = resetMathTypeFieldEndBaseline(doc, inserted, equationEnd);
+    var activeContext = continuationContext || (g_currentAction && g_currentAction.phase === "applying" ? g_currentAction : null);
+    if (activeContext) activeContext.committedEnd = committedEnd;
+    if (batch) batch.committedEnd = committedEnd;
+    if (shouldMoveCursor) moveCursorAfterRange(doc, committedEnd);
+    return { inserted: true, shape: result, end: committedEnd };
   });
 }
 

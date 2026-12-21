@@ -224,6 +224,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
           var itemContinuationFont = continuationFontForRange(targetRange, false);
           var moveAfter = Boolean(rangeInfo && rangeInfo.moveCursorAfter && total === 1);
           var pic = insertMathTypeAtDocRange(doc, targetRange, data, moveAfter, {
+            isDisplay: match.delimiter === "$$" || match.delimiter === "\\[" || match.isDisplay === true,
             timings: timings,
             documentEnd: originalEnd,
             direct: useDirectReplacement && !collapsedImport,
@@ -236,7 +237,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
           if (pic) {
             convertedCount++;
             continuationFont = itemContinuationFont;
-            continuationEnd = match.docStart + expectedEnd - originalEnd + (match.docEnd - match.docStart);
+            continuationEnd = typeof pic.end === "number" ? pic.end : match.docStart + expectedEnd - originalEnd + (match.docEnd - match.docStart);
           }
         } else {
           return "The formula changed during Toggle LaTeX at " + match.docStart + ".";

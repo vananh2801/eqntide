@@ -60,6 +60,7 @@ function retainWriterRecovery(snapshot, message) {
   // Keep serialized source only: never retain live document wrappers after failure.
   g_writerRecoveryRequired = { start: snapshot.start, end: snapshot.end, phase: snapshot.phase,
     message: message, text: snapshot.text, xml: compactFlatOpcXml(snapshot.xml), font: snapshot.font,
+    paragraphs: snapshot.paragraphs,
     expiresAt: Date.now() + WRITER_RECOVERY_RETENTION_MS };
   g_writerRecoveryTimer = setTimeout(function () {
     g_writerRecoveryRequired = null;
@@ -104,10 +105,18 @@ function captureWriterMutation(doc, range) {
       !isFinite(documentEnd) || start < documentStart || end < start || end > documentEnd) throw new Error("Invalid replacement range.");
   var snapshot = {
     document: doc, start: start, end: end, documentEnd: documentEnd,
-    text: range.Text, xml: "", font: mutationFontSnapshot(range), phase: "prepared",
+    text: range.Text, xml: "", font: mutationFontSnapshot(range), paragraphs: [], phase: "prepared",
     prefix: doc.Range(Math.max(documentStart, start - 32), start).Text,
     suffix: doc.Range(end, Math.min(documentEnd, end + 32)).Text
   };
+  try {
+    var paragraphs = range.Paragraphs;
+    var paragraphCount = Number(paragraphs.Count) || 1;
+    for (var paragraphIndex = 1; paragraphIndex <= paragraphCount; paragraphIndex++) {
+      var paragraphRange = paragraphs.Item(paragraphIndex).Range;
+      snapshot.paragraphs.push({ start: paragraphRange.Start, format: writerParagraphFormat(paragraphRange) });
+    }
+  } catch (_) {}
   if (end > start) {
     try { snapshot.xml = compactFlatOpcXml(range.WordOpenXML || ""); } catch (_) {}
     if (!snapshot.xml) {
@@ -116,6 +125,11 @@ function captureWriterMutation(doc, range) {
   }
   snapshot.sourceIntact = function () {
     if (getDocEnd(doc) !== documentEnd || doc.Range(start, end).Text !== snapshot.text) return false;
+    for (var paragraphIndex = 0; paragraphIndex < snapshot.paragraphs.length; paragraphIndex++) {
+      var paragraph = snapshot.paragraphs[paragraphIndex];
+      var currentFormat = writerParagraphFormat(doc.Range(paragraph.start, paragraph.start));
+      if (Object.keys(paragraph.format).some(function (name) { return currentFormat[name] !== paragraph.format[name]; })) return false;
+    }
     var current = doc.Range(start, end);
     if (Object.keys(snapshot.font).some(function (name) {
       try { return !writerFontPropEqual(name, current.Font[name], snapshot.font[name]); } catch (_) { return true; }
@@ -170,6 +184,9 @@ function restoreWriterMutation(snapshot) {
     try {
       if (!writerFontPropEqual(name, restored.Font[name], snapshot.font[name])) restored.Font[name] = snapshot.font[name];
     } catch (_) {}
+  });
+  snapshot.paragraphs.forEach(function (paragraph) {
+    applyWriterParagraphFormat(doc.Range(paragraph.start, paragraph.start), paragraph.format);
   });
   if (!snapshot.sourceIntact()) throw restorationError || new Error("The original source could not be restored.");
 }
