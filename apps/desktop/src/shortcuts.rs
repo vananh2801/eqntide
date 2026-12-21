@@ -15,6 +15,8 @@ pub(crate) const PIN_SELECTION_SHORTCUT: ShortcutChord = ShortcutChord::cmd(Shor
 pub(crate) struct SystemShortcut {
     /// Human-readable action description shown in Settings.
     pub(crate) label: &'static str,
+    /// Localized action description shown in Settings and conflict dialogs.
+    pub(crate) text_key: crate::i18n::TextKey,
     /// Display summary of the fixed key binding(s).
     pub(crate) display: &'static str,
 }
@@ -23,46 +25,57 @@ pub(crate) struct SystemShortcut {
 pub(crate) const SYSTEM_SHORTCUTS: &[SystemShortcut] = &[
     SystemShortcut {
         label: "Save equation",
+        text_key: crate::i18n::TextKey::ShortcutsSystemSave,
         display: "Ctrl+S",
     },
     SystemShortcut {
         label: "Undo",
+        text_key: crate::i18n::TextKey::ShortcutsSystemUndo,
         display: "Ctrl+Z",
     },
     SystemShortcut {
         label: "Redo",
+        text_key: crate::i18n::TextKey::ShortcutsSystemRedo,
         display: "Ctrl+Y / Ctrl+Shift+Z",
     },
     SystemShortcut {
         label: "Select all",
+        text_key: crate::i18n::TextKey::ShortcutsSystemSelectAll,
         display: "Ctrl+A",
     },
     SystemShortcut {
         label: "Copy",
+        text_key: crate::i18n::TextKey::ShortcutsSystemCopy,
         display: "Ctrl+C",
     },
     SystemShortcut {
         label: "Cut",
+        text_key: crate::i18n::TextKey::ShortcutsSystemCut,
         display: "Ctrl+X",
     },
     SystemShortcut {
         label: "Paste",
+        text_key: crate::i18n::TextKey::ShortcutsSystemPaste,
         display: "Ctrl+V",
     },
     SystemShortcut {
         label: "Next placeholder",
+        text_key: crate::i18n::TextKey::ShortcutsSystemNextPlaceholder,
         display: "Tab",
     },
     SystemShortcut {
         label: "Previous placeholder",
+        text_key: crate::i18n::TextKey::ShortcutsSystemPreviousPlaceholder,
         display: "Shift+Tab",
     },
     SystemShortcut {
         label: "Close popup / Exit",
+        text_key: crate::i18n::TextKey::ShortcutsSystemCloseExit,
         display: "Esc",
     },
     SystemShortcut {
         label: "Pin selection",
+        text_key: crate::i18n::TextKey::ShortcutsSystemPinSelection,
         display: "Ctrl+D",
     },
 ];

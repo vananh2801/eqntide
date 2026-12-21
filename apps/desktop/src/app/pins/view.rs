@@ -1,6 +1,7 @@
 //! Toolbar, rendered slot previews and pointer gestures.
 
 use super::{normalize, App, Placement, PIN_BUTTON_WIDTH};
+use crate::i18n::TextKey;
 use eframe::egui::{self, Vec2};
 
 impl App {
@@ -57,12 +58,15 @@ impl App {
                     .source_cursor
                     .is_some_and(|cursor| !cursor.is_empty()));
         let hint = if has_selection {
-            format!(
-                "Pin selected formula ({})",
-                crate::shortcuts::PIN_SELECTION_SHORTCUT
+            self.tr_fmt(
+                TextKey::PinsPinSelected,
+                &[(
+                    "shortcut",
+                    &crate::shortcuts::PIN_SELECTION_SHORTCUT.to_string(),
+                )],
             )
         } else {
-            "Pinned formulas (Ctrl+D)".into()
+            self.tr(TextKey::PinsTitle).into()
         };
         let response = ui
             .add_enabled_ui(enabled, |ui| {

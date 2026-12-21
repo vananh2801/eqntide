@@ -76,6 +76,11 @@ impl App {
         let Some((label, opacity, delay)) = self.mode_popup.presentation(now) else {
             return;
         };
+        let label = self.tr(if label == "Text" {
+            crate::i18n::TextKey::CanvasModeText
+        } else {
+            crate::i18n::TextKey::CanvasModeMath
+        });
         ui.ctx().request_repaint_after(delay);
         if self.render_busy || self.requested_key != self.render_key {
             return;

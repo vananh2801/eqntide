@@ -6,6 +6,7 @@ mod app;
 mod batch;
 mod commands;
 mod file_drop;
+mod i18n;
 mod idle_diagnostics;
 mod instance;
 mod palette;

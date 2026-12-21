@@ -1,15 +1,12 @@
 //! Adaptive formula previews and command-style picker rows.
 
 use super::{previews::Preview, App};
+use crate::i18n::TextKey;
 use crate::{theme, ui as chrome};
 use eframe::egui::{self, emath::GuiRounding as _, Align2, Rect, Vec2};
 
 /// Maximum list viewport height, shared with caret-side placement calculations.
 pub(super) const PICKER_LIST_HEIGHT: f32 = 220.0;
-
-const PICKER_HINT: &str = "↑↓ select · Enter insert · Esc cancel · Ctrl+M move · Delete unpin";
-const REPLACE_TITLE: &str = "All 10 slots are full. Select a formula to replace.";
-const REPLACE_HINT: &str = "↑↓ select · Enter replace · Esc cancel";
 
 const NUMBER_WIDTH: f32 = 28.0;
 const PREVIEW_PADDING: f32 = 4.0;
@@ -29,7 +26,11 @@ impl App {
     pub(in crate::app) fn draw_pin_popup(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
         let replacing = self.pins.pending.is_some();
-        let hint = if replacing { REPLACE_HINT } else { PICKER_HINT };
+        let hint = if replacing {
+            self.tr(TextKey::PinsReplaceHint)
+        } else {
+            self.tr(TextKey::PinsPickerHint)
+        };
         let available = (ui.ctx().input(|input| input.viewport_rect().width()) - 32.0).max(240.0);
         let scale = ui.ctx().pixels_per_point();
         let preview_limit = available - POPUP_OVERHEAD;
@@ -58,7 +59,7 @@ impl App {
                     hint_width.max(
                         fonts
                             .layout_no_wrap(
-                                REPLACE_TITLE.into(),
+                                self.tr(TextKey::PinsSlotsFull).into(),
                                 hint_font,
                                 egui::Color32::PLACEHOLDER,
                             )
@@ -84,7 +85,7 @@ impl App {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_width(width);
                     if replacing {
-                        ui.label(REPLACE_TITLE);
+                        ui.label(self.tr(TextKey::PinsSlotsFull));
                     }
                     let mut destination = None;
                     chrome::scroll::show_styled_scroll_area(
@@ -130,7 +131,7 @@ impl App {
                     );
                     self.pins.needs_scroll = false;
                     if self.pins.moving.is_some() && !replacing {
-                        ui.weak("↑↓ destination · Enter confirm · Esc cancel");
+                        ui.weak(self.tr(TextKey::PinsMoveHint));
                     } else {
                         ui.weak(hint);
                     }
@@ -289,7 +290,7 @@ impl App {
             ui.painter().text(
                 content,
                 Align2::LEFT_CENTER,
-                "Empty",
+                self.tr(TextKey::PinsEmpty),
                 egui::FontId::proportional(13.0),
                 if selected { tokens.selected_fg } else { color },
             );
@@ -337,7 +338,7 @@ impl App {
                     )
                 })
                 .inner
-                .on_hover_text("Unpin");
+                .on_hover_text(self.tr(TextKey::PinsUnpin));
             if can_manage && trash.clicked() {
                 self.remove_pin(index);
             }
@@ -367,7 +368,7 @@ impl App {
             let handle = if can_manage {
                 handle
                     .on_hover_cursor(egui::CursorIcon::Grab)
-                    .on_hover_text("Drag to reorder")
+                    .on_hover_text(self.tr(TextKey::PinsReorder))
             } else {
                 handle
             };

@@ -1,6 +1,7 @@
 //! Batch queue mutations, scheduling, and shared selection.
 
 use super::App;
+use crate::i18n::TextKey;
 use crate::{batch, settings};
 use std::{
     path::PathBuf,
@@ -56,7 +57,13 @@ impl App {
                         }
                     }
                     Err(err) => {
-                        self.status = format!("Failed to scan folder {}: {err}", path.display());
+                        self.status = self.tr_fmt(
+                            TextKey::BatchScanError,
+                            &[
+                                ("path", &path.display().to_string()),
+                                ("err", &err.to_string()),
+                            ],
+                        );
                     }
                 }
             } else if eqntide::docx::is_docx_file(&path)
@@ -66,7 +73,7 @@ impl App {
             }
         }
         if added == 0 && saw_empty_dir {
-            self.status = "No .docx files found in selected folder.".into();
+            self.status = self.tr(TextKey::BatchNoDocuments).into();
         }
     }
 
@@ -106,6 +113,7 @@ impl App {
             .collect();
         self.batch_run = super::batch_state::BatchRun {
             running: true,
+            language: self.language,
             total: selected_items.len(),
             target: batch::TARGETS[self.batch_target].0.into(),
             overwrite: self.batch_overwrite,

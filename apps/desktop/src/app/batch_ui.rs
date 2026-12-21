@@ -1,6 +1,7 @@
 //! Batch workspace with a stationary input toolbar and one folder-tree queue.
 
 use super::App;
+use crate::i18n::TextKey;
 use crate::{batch, theme, ui};
 use eframe::egui::{self, Vec2};
 
@@ -8,6 +9,8 @@ impl App {
     /// Draw input additions and a full-height queue, leaving actions in the shell footer.
     pub(super) fn draw_batch_contents(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
+        let add_files = self.tr(TextKey::BatchAddFiles);
+        let add_folder = self.tr(TextKey::BatchAddFolder);
         ui::widgets::full_width_card(ui, tokens, |ui| {
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!self.batch_run.running, |ui| {
@@ -16,14 +19,15 @@ impl App {
                         &mut self.ui_icons,
                         tokens,
                         "file",
-                        "Add files…",
+                        add_files,
                     )
                     .clicked()
                     {
                         let sender = self.tx.clone();
+                        let filter = self.tr(TextKey::BatchWordDocuments);
                         std::thread::spawn(move || {
                             if let Some(paths) = rfd::FileDialog::new()
-                                .add_filter("Word documents", &["docx"])
+                                .add_filter(filter, &["docx"])
                                 .pick_files()
                             {
                                 let _ = sender.send(crate::Event::Paths(paths));
@@ -35,7 +39,7 @@ impl App {
                         &mut self.ui_icons,
                         tokens,
                         "folder",
-                        "Add folder…",
+                        add_folder,
                     )
                     .clicked()
                     {
@@ -51,13 +55,19 @@ impl App {
                     ui.add_enabled_ui(
                         !self.batch_run.running && !self.batch_entries.is_empty(),
                         |ui| {
-                            if ui::widgets::compact_button(ui, "Clear all").clicked() {
+                            if ui::widgets::compact_button(ui, self.tr(TextKey::BatchClearAll))
+                                .clicked()
+                            {
                                 self.clear_batch();
                             }
-                            if ui::widgets::compact_button(ui, "Deselect all").clicked() {
+                            if ui::widgets::compact_button(ui, self.tr(TextKey::BatchDeselectAll))
+                                .clicked()
+                            {
                                 self.select_batch(false);
                             }
-                            if ui::widgets::compact_button(ui, "Select all").clicked() {
+                            if ui::widgets::compact_button(ui, self.tr(TextKey::BatchSelectAll))
+                                .clicked()
+                            {
                                 self.select_batch(true);
                             }
                         },

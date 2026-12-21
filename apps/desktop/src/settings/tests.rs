@@ -44,6 +44,7 @@ fn sanitize_clamps_values_and_falls_back_safely() {
     let raw = Settings {
         zoom: 10.0,
         theme: ThemeMode::Dark,
+        language: crate::i18n::Language::Vi,
         icon_style: IconStyle::Outline,
         symbol_notation: eqntide::SymbolNotation::Textbook,
         background_mode: BackgroundMode::Image,
@@ -237,6 +238,7 @@ fn atomic_round_trip_saves_and_reloads_all_fields() {
     let original = Settings {
         zoom: 3.25,
         theme: ThemeMode::Light,
+        language: crate::i18n::Language::Vi,
         icon_style: IconStyle::Outline,
         symbol_notation: eqntide::SymbolNotation::Textbook,
         background_mode: BackgroundMode::Image,
@@ -1179,4 +1181,40 @@ fn prerelease_update_preference_migrates_and_reconciles_once() {
             before.metadata().unwrap().ino()
         );
     }
+}
+
+#[test]
+fn language_persists_defaults_and_falls_back_independently() {
+    use crate::i18n::Language;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("settings.json");
+    assert_eq!(Settings::default().language, Language::En);
+    for &language in Language::ALL {
+        let saved = Settings {
+            language,
+            ..Settings::default()
+        };
+        saved.save_to_path(&path).unwrap();
+        assert_eq!(Settings::load_from_path(&path), saved);
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["language"], language.code());
+    }
+    for raw in [
+        r#"{"zoom":2.75}"#,
+        r#"{"language":"unknown","zoom":2.75}"#,
+        r#"{"language":123,"zoom":2.75}"#,
+        r#"{"language":null,"zoom":2.75}"#,
+        r#"{"language":true,"zoom":2.75}"#,
+        r#"{"language":[],"zoom":2.75}"#,
+        r#"{"language":{},"zoom":2.75}"#,
+    ] {
+        std::fs::write(&path, raw).unwrap();
+        let loaded = Settings::load_from_path(&path);
+        assert_eq!(loaded.language, Language::En);
+        assert_eq!(loaded.zoom, 2.75);
+    }
+    let parsed: Settings = serde_json::from_str(r#"{"language":" VI "}"#).unwrap();
+    assert_eq!(parsed.language, Language::Vi);
 }

@@ -1,6 +1,7 @@
 //! Batch workspace geometry and transient native file drop guidance.
 
 use super::App;
+use crate::i18n::TextKey;
 use crate::theme;
 use eframe::egui::{self, emath::GuiRounding as _, Color32, Pos2, Rect, Stroke, Vec2};
 
@@ -69,9 +70,9 @@ impl App {
             ));
         }
         let instruction = if ready {
-            "Release to add files"
+            self.tr(TextKey::BatchDropRelease)
         } else {
-            "Drop DOCX files or folders here"
+            self.tr(TextKey::BatchDropHint)
         };
         let font = egui::TextStyle::Body.resolve(ui.style());
         let galley = painter.layout_no_wrap(instruction.into(), font, tokens.text_primary);

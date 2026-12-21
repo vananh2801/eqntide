@@ -13,6 +13,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const SETTINGS_SCHEMA: &[SettingSpec] = &[
+    SettingSpec::custom(
+        "language",
+        |settings, value| settings.language = parse_or_default::<crate::i18n::Language>(value),
+        noop_sanitize,
+    ),
     SettingSpec::boolean("include_prerelease_updates", false, |settings, value| {
         settings.include_prerelease_updates = value;
     }),

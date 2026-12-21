@@ -119,8 +119,9 @@ pub(crate) fn back_button(
     ui: &mut egui::Ui,
     icons: &mut IconCache,
     tokens: ThemeTokens,
+    label: &str,
 ) -> egui::Response {
-    let response = icon_standard_button(ui, icons, tokens, "chevron-left", "Back");
+    let response = icon_standard_button(ui, icons, tokens, "chevron-left", label);
     ui.add_space(theme::SPACE_MD);
     response
 }

@@ -1,6 +1,7 @@
 //! Background event draining, debounced LaTeX parsing, and async raster render sync.
 
-use super::{session::format_status_with_report, App, Intent, CANVAS_FONT_PT};
+use super::{App, Intent, CANVAS_FONT_PT};
+use crate::i18n::TextKey;
 use crate::{
     batch, commands,
     update::{self, UpdateCheckOutcome, UpdateState},
@@ -57,9 +58,9 @@ impl App {
                 Event::Bridge(result) => match result {
                     Ok(handle) => {
                         self.bridge_status = if handle.is_some() {
-                            "Bridge: hosted by desktop"
+                            self.tr(TextKey::SessionBridgeHosted)
                         } else {
-                            "Bridge: external CLI/service"
+                            self.tr(TextKey::SessionBridgeExternal)
                         }
                         .into();
                         self.bridge = handle;
@@ -73,7 +74,7 @@ impl App {
                     }
                     Err(err) => {
                         self.bridge_status = err;
-                        self.status = "Standalone editing remains available. Free port 17890, then retry the bridge.".into();
+                        self.status = self.tr(TextKey::SessionBridgeUnavailable).into();
                     }
                 },
                 Event::Latex(generation, result) => {
@@ -125,8 +126,11 @@ impl App {
                                     Some("mathml"),
                                     Some(&xml),
                                 );
-                                self.status = format_status_with_report(
-                                    format!("Render error: {err}"),
+                                self.status = self.format_localized_status_with_report(
+                                    self.tr_fmt(
+                                        TextKey::SessionRenderError,
+                                        &[("err", &err.to_string())],
+                                    ),
                                     saved.as_deref(),
                                 );
                                 self.texture = None;
@@ -145,9 +149,8 @@ impl App {
                     match result {
                         Ok(value) => {
                             if value["state"].as_str() != Some("waiting") {
-                                self.status = format!(
-                                    "Session {id} is no longer waiting; current work retained."
-                                );
+                                self.status =
+                                    self.tr_fmt(TextKey::SessionNoLongerWaiting, &[("id", &id)]);
                                 continue;
                             }
                             let session_op = value["operation"].as_str();
@@ -167,10 +170,10 @@ impl App {
                                 }
                                 self.session_omml_disabled_reason = match source_app {
                                     Some("wps_slides") => {
-                                        Some("OMML insertion is not supported in WPS Slides.")
+                                        Some(self.tr(TextKey::SessionWpsOmmlUnsupported))
                                     }
                                     Some("powerpoint") => {
-                                        Some("OMML insertion is not supported in PowerPoint.")
+                                        Some(self.tr(TextKey::SessionPowerpointOmmlUnsupported))
                                     }
                                     _ => None,
                                 };
@@ -184,7 +187,7 @@ impl App {
                                 if !self.queue.is_empty() && self.pending.is_none() {
                                     self.pending = Some(Intent::Next);
                                 }
-                                self.status = "Office session — Save to return".into();
+                                self.status = self.tr(TextKey::SessionOfficeStatus).into();
                             }
                         }
                         Err(err) => {
@@ -197,8 +200,11 @@ impl App {
                                 None,
                                 None,
                             );
-                            self.status = format_status_with_report(
-                                format!("Session {id} unavailable: {err}"),
+                            self.status = self.format_localized_status_with_report(
+                                self.tr_fmt(
+                                    TextKey::SessionUnavailable,
+                                    &[("id", &id), ("err", &err.to_string())],
+                                ),
                                 saved.as_deref(),
                             );
                         }
@@ -226,7 +232,7 @@ impl App {
                                 self.begin_close(ctx);
                             } else {
                                 self.pending = None;
-                                self.status = "Saved.".into();
+                                self.status = self.tr(TextKey::SessionSaved).into();
                             }
                         }
                         Err(err) => {
@@ -240,7 +246,8 @@ impl App {
                                 Some("mathml"),
                                 Some(&xml),
                             );
-                            self.status = format_status_with_report(err, saved.as_deref());
+                            self.status =
+                                self.format_localized_status_with_report(err, saved.as_deref());
                             self.pending = None;
                         }
                     }
@@ -314,11 +321,11 @@ impl App {
                         }
                     }
                     let base_status = if self.batch_run.stop.load(Ordering::Relaxed) {
-                        "Batch stopped."
+                        self.tr(TextKey::BatchStoppedMessage)
                     } else {
-                        "Batch finished."
+                        self.tr(TextKey::BatchFinishedMessage)
                     };
-                    self.status = format_status_with_report(
+                    self.status = self.format_localized_status_with_report(
                         base_status,
                         self.batch_run.error_report_path.as_deref(),
                     );
@@ -374,7 +381,7 @@ impl App {
                         };
                         match result {
                             Ok(update::UpdateInstallOutcome::Cancelled) => {
-                                self.update_notice = Some("Update cancelled.".into());
+                                self.update_notice = Some(self.tr(TextKey::UpdateCancelled).into());
                                 if let Some(release) = active_release {
                                     self.update_state = UpdateState::Available(release);
                                 } else {
@@ -467,8 +474,9 @@ impl App {
         self._instance.take();
         if let Some(exe_path) = maybe_exe {
             if let Err(err) = std::process::Command::new(&exe_path).spawn() {
-                self.update_state =
-                    UpdateState::Error(format!("Updated successfully, but restart failed: {err}"));
+                self.update_state = UpdateState::Error(
+                    self.tr_fmt(TextKey::UpdateRestartFailed, &[("err", &err.to_string())]),
+                );
                 return;
             }
         }

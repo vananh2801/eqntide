@@ -357,6 +357,8 @@ pub struct App {
     // ── Persisted Settings, Appearance & Focus ───────────────────────────────
     /// Resolved on-disk path to the active versioned settings file (None in isolated unit tests).
     pub(super) settings_path: Option<PathBuf>,
+    /// Active desktop interface language.
+    pub(super) language: crate::i18n::Language,
     /// Last applied settings snapshot written to the active settings file when dirty.
     pub(super) persisted: Settings,
     /// True when `persisted` has unsaved changes waiting for flush.
@@ -485,6 +487,23 @@ impl App {
         self
     }
 
+    /// Resolves a localized desktop string for the active UI language.
+    pub(super) fn tr(&self, key: crate::i18n::TextKey) -> &'static str {
+        crate::i18n::text(self.language, key)
+    }
+
+    /// Formats a localized desktop string template using named arguments.
+    pub(super) fn tr_fmt(&self, key: crate::i18n::TextKey, args: &[(&str, &str)]) -> String {
+        crate::i18n::format_text(self.language, key, args)
+    }
+
+    /// Updates the native viewport window title to match the active UI language.
+    pub(super) fn sync_window_title(&self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(
+            self.tr(crate::i18n::TextKey::StartupWindowTitle).to_owned(),
+        ));
+    }
+
     /// Attaches an explicit settings file path and immediately loads and applies any stored preferences.
     #[cfg(test)]
     pub(crate) fn with_settings_path(
@@ -595,6 +614,7 @@ impl App {
             keyboard_handled: false,
             menu_navigation: Default::default(),
             settings_path: None,
+            language: crate::i18n::Language::default(),
             persisted: Settings::default(),
             settings_dirty: false,
             background_mode: BackgroundMode::Solid,

@@ -1,6 +1,7 @@
 //! Three-row symbol and template palette with horizontal navigation.
 
 use super::{App, MatrixDialog, PALETTE_BUTTON_SIZE, PALETTE_GAP, PALETTE_ROWS};
+use crate::i18n::TextKey;
 use crate::{palette, theme, ui};
 use eframe::egui::{self, Color32, Rect, Vec2};
 
@@ -11,11 +12,11 @@ pub(super) const MATRIX_ACTION_BUTTON_HEIGHT: f32 = PALETTE_BUTTON_SIZE.y;
 const MATRIX_ACTION_BUTTON_WIDTH: f32 = 50.0;
 pub(super) const MATRIX_TOOL_BLOCK_WIDTH: f32 = MATRIX_ACTION_BUTTON_WIDTH * 2.0 + PALETTE_GAP;
 
-const MATRIX_ACTIONS: [(&str, bool, bool); 4] = [
-    ("+ row", false, true),
-    ("− row", false, false),
-    ("+ col", true, true),
-    ("− col", true, false),
+const MATRIX_ACTIONS: [(TextKey, bool, bool); 4] = [
+    (TextKey::MatrixAddRow, false, true),
+    (TextKey::MatrixRemoveRow, false, false),
+    (TextKey::MatrixAddColumn, true, true),
+    (TextKey::MatrixRemoveColumn, true, false),
 ];
 
 impl App {
@@ -132,12 +133,15 @@ impl App {
                 labeled_palette_button(
                     ui,
                     custom_rect,
-                    egui::Button::new("Custom"),
-                    "Custom matrix",
+                    egui::Button::new(self.tr(TextKey::MatrixCustom)),
+                    self.tr(TextKey::MatrixTitle),
                 )
             })
             .inner;
-        if custom_response.on_hover_text("Custom matrix").clicked() {
+        if custom_response
+            .on_hover_text(self.tr(TextKey::MatrixTitle))
+            .clicked()
+        {
             self.dismiss_command_input();
             self.matrix_dialog = Some(MatrixDialog::default());
             ui.memory_mut(|mem| {
@@ -147,10 +151,11 @@ impl App {
 
         ui.scope(|ui| {
             ui.spacing_mut().button_padding = Vec2::new(theme::SPACE_XS, 2.0);
-            for (action_rect, (label, column, grow)) in
+            for (action_rect, (key, column, grow)) in
                 matrix_tools.action_rects.iter().zip(MATRIX_ACTIONS)
             {
                 let rect = action_rect.translate(origin.to_vec2());
+                let label = self.tr(key);
                 if labeled_palette_button(ui, rect, egui::Button::new(label), label).clicked() {
                     let changed = if grow {
                         self.editor.grow_matrix(column)
@@ -160,7 +165,7 @@ impl App {
                     if changed {
                         self.mark_canvas_changed();
                     } else {
-                        self.status = "Place the caret inside a matrix first.".into();
+                        self.status = self.tr(TextKey::MatrixCaretRequired).into();
                     }
                     self.pending_focus_restore = Some(self.active_editor_focus);
                 }
@@ -176,6 +181,7 @@ impl App {
         source: &str,
         icon_color: Color32,
     ) -> bool {
+        let label = crate::i18n::palette_item_label(self.language, label);
         let button = self
             .palette_atlas
             .as_ref()
@@ -195,7 +201,10 @@ impl App {
         labeled_palette_button(ui, rect, button, label)
             .on_hover_ui(|ui| {
                 if let Some(chord) = self.shortcuts.binding_for(source) {
-                    ui.label(format!("{label} ({chord})"));
+                    ui.label(self.tr_fmt(
+                        TextKey::ShortcutsWithChord,
+                        &[("label", label), ("chord", &chord.to_string())],
+                    ));
                 } else {
                     ui.label(label);
                 }

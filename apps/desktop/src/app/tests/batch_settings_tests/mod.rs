@@ -10,8 +10,10 @@ mod batch_cases;
 mod drop_capture_cases;
 mod drop_import_cases;
 mod drop_ui_cases;
+mod i18n_cases;
 mod idle_cases;
 mod preferences_cases;
+mod tooltips_cases;
 
 mod redesign_capture_cases;
 mod redesign_layout_cases;
@@ -41,4 +43,15 @@ fn batch_checkbox_rect(output: &egui::FullOutput, label: &str) -> Rect {
         Pos2::new(bounds.x0 as f32, bounds.y0 as f32),
         Pos2::new(bounds.x1 as f32, bounds.y1 as f32),
     )
+}
+
+fn painted_texts(output: &egui::FullOutput) -> Vec<String> {
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text_shape) => Some(text_shape.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
 }

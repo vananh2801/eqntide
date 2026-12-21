@@ -1,6 +1,7 @@
 //! Command input, completion popup, and commit behavior.
 
 use super::*;
+use crate::i18n::TextKey;
 
 impl App {
     /// Routes key presses for the inline `\command` popup and resets brace scope on navigation.
@@ -332,12 +333,16 @@ impl App {
                         Vec::new()
                     };
                     if is_prefix && candidates.is_empty() {
-                        ui.label("No matching command — Esc to cancel");
+                        ui.label(self.tr(TextKey::CompletionNoMatches));
                     }
                     let mut render_candidates = |ui: &mut egui::Ui| {
                         for (index, command) in candidates.iter().enumerate() {
                             let is_selected = index == selected;
-                            let item_text = format!("\\{}   {}", command.name, command.label);
+                            let item_text = format!(
+                                "\\{}   {}",
+                                command.name,
+                                crate::i18n::palette_item_label(self.language, command.label)
+                            );
                             let resp = crate::ui::widgets::with_selectable_style(
                                 ui,
                                 tokens,
@@ -366,9 +371,9 @@ impl App {
                         render_candidates(ui);
                     }
                     if is_prefix {
-                        ui.weak("↑↓ select · Tab complete · Enter insert · Esc cancel");
+                        ui.weak(self.tr(TextKey::CompletionSelectHint));
                     } else {
-                        ui.weak("Enter insert · Esc cancel");
+                        ui.weak(self.tr(TextKey::CompletionInsertHint));
                     }
                 });
             });

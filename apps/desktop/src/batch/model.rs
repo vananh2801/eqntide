@@ -1,6 +1,7 @@
 //! Model conversion stages.
 
 use super::*;
+use crate::i18n::{self, Language, TextKey};
 
 /// A queued batch document along with its optional source folder root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,16 +180,51 @@ pub(crate) enum BatchOutcome {
 }
 
 impl BatchOutcome {
-    /// Return the concise user-facing status.
+    /// Return the English status for compatibility with queue consumers.
+    #[cfg(test)]
     pub(crate) fn label(&self) -> &'static str {
-        match self {
-            Self::Ready => "Ready",
-            Self::Waiting => "Waiting",
-            Self::Completed { counts, .. } if counts[3] > 0 => "Completed with errors",
-            Self::Completed { .. } => "Completed",
-            Self::Failed(_) => "Failed",
-            Self::Stopped => "Stopped",
+        self.localized_label(Language::En)
+    }
+
+    /// Return the concise status in the active interface language.
+    pub(crate) fn localized_label(&self, language: Language) -> &'static str {
+        let key = match self {
+            Self::Ready => TextKey::BatchStatusReady,
+            Self::Waiting => TextKey::BatchStatusWaiting,
+            Self::Completed { counts, .. } if counts[3] > 0 => TextKey::BatchStatusCompletedErrors,
+            Self::Completed { .. } => TextKey::BatchStatusCompleted,
+            Self::Failed(_) => TextKey::BatchStatusFailed,
+            Self::Stopped => TextKey::BatchStatusStopped,
+        };
+        i18n::text(language, key)
+    }
+
+    /// Translate known worker diagnostics while retaining unstructured engine errors.
+    pub(crate) fn localized_error(&self, language: Language) -> Option<String> {
+        let Self::Failed(error) = self else {
+            return None;
+        };
+        for (key, argument) in [
+            (TextKey::BatchWorkerFailed, "err"),
+            (TextKey::BatchWorkerMissing, "status"),
+            (TextKey::BatchOutputExists, "path"),
+            (TextKey::BatchEquationsFailed, "count"),
+        ] {
+            let template = i18n::text(Language::En, key);
+            let placeholder = format!("{{{argument}}}");
+            if let Some((prefix, suffix)) = template.split_once(&placeholder) {
+                if let Some(value) = error
+                    .strip_prefix(prefix)
+                    .and_then(|rest| rest.strip_suffix(suffix))
+                {
+                    return Some(i18n::format_text(language, key, &[(argument, value)]));
+                }
+            }
         }
+        if error == i18n::text(Language::En, TextKey::BatchCancelled) {
+            return Some(i18n::text(language, TextKey::BatchCancelled).into());
+        }
+        Some(error.clone())
     }
 
     /// Return whether the outcome needs error emphasis.
@@ -200,5 +236,66 @@ impl BatchOutcome {
     /// Return whether a terminal outcome can be inspected.
     pub(crate) fn has_details(&self) -> bool {
         !matches!(self, Self::Ready | Self::Waiting)
+    }
+}
+
+/// Return a localized display label while preserving the stable target identifiers.
+pub(crate) fn target_label(language: Language, index: usize) -> &'static str {
+    let key = match TARGETS[index].0 {
+        "omml" => TextKey::BatchToOmml,
+        "mathtype" => TextKey::BatchToMathtype,
+        _ => return TARGETS[index].1,
+    };
+    i18n::text(language, key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_diagnostics_localize_without_changing_the_error_payload() {
+        for (message, key, argument, value) in [
+            (
+                "Batch worker failed: example {err}",
+                TextKey::BatchWorkerFailed,
+                "err",
+                "example {err}",
+            ),
+            (
+                "Batch worker exited with missing results (exit status: 1)",
+                TextKey::BatchWorkerMissing,
+                "status",
+                "exit status: 1",
+            ),
+            (
+                "Output already exists: /tmp/example.docx",
+                TextKey::BatchOutputExists,
+                "path",
+                "/tmp/example.docx",
+            ),
+            (
+                "2 equation(s) failed to convert",
+                TextKey::BatchEquationsFailed,
+                "count",
+                "2",
+            ),
+        ] {
+            let outcome = BatchOutcome::Failed(message.into());
+            assert_eq!(
+                outcome.localized_error(Language::En).as_deref(),
+                Some(message)
+            );
+            assert_eq!(
+                outcome.localized_error(Language::Vi),
+                Some(i18n::format_text(Language::Vi, key, &[(argument, value)]))
+            );
+            assert_eq!(outcome, BatchOutcome::Failed(message.into()));
+        }
+        let outcome = BatchOutcome::Failed("Engine diagnostic: raw details".into());
+        assert_eq!(
+            outcome.localized_error(Language::Vi).as_deref(),
+            Some("Engine diagnostic: raw details")
+        );
     }
 }

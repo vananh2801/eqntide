@@ -20,8 +20,24 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
         app.background_accent_enabled = false;
         app.tab = 2;
 
-        let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-        let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        let run_tall_frame = |ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        Pos2::ZERO,
+                        Vec2::new(MIN_WINDOW_SIZE[0], 720.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.draw_ui(ui),
+            );
+            output.textures_delta.clear();
+            output
+        };
+
+        let _ = run_tall_frame(&ctx, &mut app, vec![]);
+        let out = run_tall_frame(&ctx, &mut app, vec![]);
 
         let find_level_box = |frame: &egui::FullOutput,
                               row_y: f32,
@@ -110,7 +126,7 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
         assert!((canvas_pct_pos.x - canvas_track.center().x).abs() <= 2.0);
 
         // Hovering updates track and fill tones without painting a border stroke.
-        let hovered_out = run_ui_pass_frame(
+        let hovered_out = run_tall_frame(
             &ctx,
             &mut app,
             vec![egui::Event::PointerMoved(overlay_track.center())],
@@ -126,7 +142,7 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
         assert_eq!(hovered_fill_stroke, Stroke::NONE);
 
         // Mouse-wheel scrolling over Settings opacity bars never alters opacity values.
-        let _ = run_ui_pass_frame(
+        let _ = run_tall_frame(
             &ctx,
             &mut app,
             vec![
@@ -141,7 +157,7 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
             ],
         );
         assert!((app.background_opacity - 0.81).abs() < 1e-6);
-        let _ = run_ui_pass_frame(
+        let _ = run_tall_frame(
             &ctx,
             &mut app,
             vec![
@@ -160,7 +176,7 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
         // Horizontal dragging updates Overlay opacity across 38%..=100% cleanly.
         let drag_start = overlay_track.center();
         let drag_end = Pos2::new(drag_start.x - 40.0, drag_start.y);
-        let _ = run_ui_pass_frame(
+        let _ = run_tall_frame(
             &ctx,
             &mut app,
             vec![
@@ -173,8 +189,8 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
                 },
             ],
         );
-        let _ = run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(drag_end)]);
-        let _ = run_ui_pass_frame(
+        let _ = run_tall_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(drag_end)]);
+        let _ = run_tall_frame(
             &ctx,
             &mut app,
             vec![egui::Event::PointerButton {
@@ -187,8 +203,8 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
         assert!(app.background_opacity < 0.81 && app.background_opacity >= 0.38);
 
         // Clicking enters text-edit focus with a 1px accent border and accepts numeric entry.
-        let _ = run_ui_pass_frame(&ctx, &mut app, click_events(overlay_track.center()));
-        let focused_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        let _ = run_tall_frame(&ctx, &mut app, click_events(overlay_track.center()));
+        let focused_out = run_tall_frame(&ctx, &mut app, vec![]);
         assert!(focused_out
             .shapes
             .iter()
@@ -200,7 +216,7 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
                 }
                 _ => false,
             }));
-        let _ = run_ui_pass_frame(
+        let _ = run_tall_frame(
             &ctx,
             &mut app,
             vec![

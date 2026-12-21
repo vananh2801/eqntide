@@ -2,6 +2,7 @@
 
 use super::App;
 use crate::{
+    i18n::TextKey,
     settings::{self, BackgroundMode, IconStyle, Settings, StartupFocus, ThemeMode},
     theme::{self, ThemeTokens},
     ui,
@@ -10,10 +11,19 @@ use eframe::egui::{self, Color32, Vec2};
 
 const OPACITY_CONTROL_WIDTH: f32 = 220.0;
 
+/// Attaches descriptive hover text in both enabled and disabled states.
+pub(super) fn attach_tooltip(response: egui::Response, tooltip: &str) -> egui::Response {
+    response
+        .on_hover_text(tooltip)
+        .on_disabled_hover_text(tooltip)
+}
+
 impl App {
     /// Applies sanitized settings to in-memory app state and updates theme/accent styles when `egui_ctx` is provided.
     pub(super) fn apply_settings(&mut self, settings: Settings, egui_ctx: Option<&egui::Context>) {
         let settings = settings.sanitized();
+        self.language = settings.language;
+        self.warning_cache = None;
         self.zoom = settings.zoom;
         self.font_pt = settings.font_pt;
         self.saved_font = settings.font_pt;
@@ -54,6 +64,7 @@ impl App {
         self.settings_dirty = false;
         self.sync_error_report_dir();
         if let Some(ctx) = egui_ctx {
+            self.sync_window_title(ctx);
             ctx.set_theme(self.persisted.theme.to_egui());
             sync_window_theme(ctx, self.persisted.theme);
             self.sync_accent_style(ctx);
@@ -72,7 +83,16 @@ impl App {
         crate::idle_diagnostics::count("preference-flush");
         let to_save = self.persisted.clone().sanitized();
         if let Err(err) = to_save.save_to_path(path) {
-            eprintln!("Failed to save settings {}: {err}", path.display());
+            eprintln!(
+                "{}",
+                self.tr_fmt(
+                    TextKey::SettingsSaveError,
+                    &[
+                        ("path", &path.display().to_string()),
+                        ("err", &err.to_string())
+                    ]
+                )
+            );
         }
     }
 
@@ -88,16 +108,27 @@ impl App {
                 .auto_shrink([false, false]),
             |ui| {
                 ui::widgets::full_width_card(ui, tokens, |ui| {
-                    ui.label(egui::RichText::new("Appearance").strong());
+                    ui.label(
+                        egui::RichText::new(self.tr(TextKey::SettingsAppearanceTitle)).strong(),
+                    );
                     ui.add_space(theme::SPACE_XS);
                     let is_dark = ui.visuals().dark_mode;
                     ui.horizontal(|ui| {
-                        for (choice, label) in
-                            [(egui::Theme::Light, "Light"), (egui::Theme::Dark, "Dark")]
-                        {
+                        for (choice, label, tooltip) in [
+                            (
+                                egui::Theme::Light,
+                                self.tr(TextKey::SettingsAppearanceLight),
+                                self.tr(TextKey::SettingsAppearanceLightTooltip),
+                            ),
+                            (
+                                egui::Theme::Dark,
+                                self.tr(TextKey::SettingsAppearanceDark),
+                                self.tr(TextKey::SettingsAppearanceDarkTooltip),
+                            ),
+                        ] {
                             let selected = (choice == egui::Theme::Dark) == is_dark;
                             if ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
-                                ui::widgets::standard_button(ui, label)
+                                attach_tooltip(ui::widgets::standard_button(ui, label), tooltip)
                             })
                             .clicked()
                                 && !selected
@@ -111,12 +142,51 @@ impl App {
                     });
                 });
                 ui.add_space(theme::SPACE_MD);
+                ui::widgets::full_width_card(ui, tokens, |ui| {
+                    ui.label(egui::RichText::new(self.tr(TextKey::SettingsLanguageTitle)).strong());
+                    ui.add_space(theme::SPACE_XS);
+                    ui.horizontal_wrapped(|ui| {
+                        for &lang in crate::i18n::Language::ALL {
+                            let selected = self.language == lang;
+                            if ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
+                                attach_tooltip(
+                                    ui::widgets::standard_button(ui, lang.native_name()),
+                                    &self.tr_fmt(
+                                        TextKey::SettingsLanguageOptionTooltip,
+                                        &[("language", lang.native_name())],
+                                    ),
+                                )
+                            })
+                            .clicked()
+                                && !selected
+                            {
+                                self.language = lang;
+                                self.persisted.language = lang;
+                                self.settings_dirty = true;
+                                self.warning_cache = None;
+                                self.sync_window_title(ui.ctx());
+                            }
+                        }
+                    });
+                });
+                ui.add_space(theme::SPACE_MD);
                 if draw_binary_choice_card(
                     ui,
                     tokens,
-                    "Icon style",
+                    self.tr(TextKey::SettingsIconStyleTitle),
+                    [
+                        (
+                            IconStyle::Math,
+                            self.tr(TextKey::SettingsIconStyleMath),
+                            self.tr(TextKey::SettingsIconStyleMathTooltip),
+                        ),
+                        (
+                            IconStyle::Outline,
+                            self.tr(TextKey::SettingsIconStyleOutline),
+                            self.tr(TextKey::SettingsIconStyleOutlineTooltip),
+                        ),
+                    ],
                     &mut self.icon_style,
-                    [(IconStyle::Math, "Math"), (IconStyle::Outline, "Outline")],
                 ) {
                     self.persisted.icon_style = self.icon_style;
                     self.settings_dirty = true;
@@ -131,12 +201,20 @@ impl App {
                 if draw_binary_choice_card(
                     ui,
                     tokens,
-                    "Symbol notation",
-                    &mut self.symbol_notation,
+                    self.tr(TextKey::SettingsSymbolNotationTitle),
                     [
-                        (eqntide::SymbolNotation::Textbook, "Textbook"),
-                        (eqntide::SymbolNotation::Ams, "AMS"),
+                        (
+                            eqntide::SymbolNotation::Textbook,
+                            self.tr(TextKey::SettingsSymbolNotationTextbook),
+                            self.tr(TextKey::SettingsSymbolNotationTextbookTooltip),
+                        ),
+                        (
+                            eqntide::SymbolNotation::Ams,
+                            self.tr(TextKey::SettingsSymbolNotationAms),
+                            self.tr(TextKey::SettingsSymbolNotationAmsTooltip),
+                        ),
                     ],
+                    &mut self.symbol_notation,
                 ) {
                     self.persisted.symbol_notation = self.symbol_notation;
                     self.settings_dirty = true;
@@ -149,12 +227,20 @@ impl App {
                 if draw_binary_choice_card(
                     ui,
                     tokens,
-                    "Startup focus",
-                    &mut self.startup_focus,
+                    self.tr(TextKey::SettingsStartupFocusTitle),
                     [
-                        (StartupFocus::Canvas, "Equation canvas"),
-                        (StartupFocus::Latex, "LaTeX source"),
+                        (
+                            StartupFocus::Canvas,
+                            self.tr(TextKey::SettingsStartupFocusCanvas),
+                            self.tr(TextKey::SettingsStartupFocusCanvasTooltip),
+                        ),
+                        (
+                            StartupFocus::Latex,
+                            self.tr(TextKey::SettingsStartupFocusLatex),
+                            self.tr(TextKey::SettingsStartupFocusLatexTooltip),
+                        ),
                     ],
+                    &mut self.startup_focus,
                 ) {
                     self.persisted.startup_focus = self.startup_focus;
                     self.settings_dirty = true;
@@ -163,9 +249,20 @@ impl App {
                 if draw_binary_choice_card(
                     ui,
                     tokens,
-                    "Active region underline",
+                    self.tr(TextKey::SettingsUnderlineTitle),
+                    [
+                        (
+                            false,
+                            self.tr(TextKey::SettingsUnderlineOff),
+                            self.tr(TextKey::SettingsUnderlineOffTooltip),
+                        ),
+                        (
+                            true,
+                            self.tr(TextKey::SettingsUnderlineOn),
+                            self.tr(TextKey::SettingsUnderlineOnTooltip),
+                        ),
+                    ],
                     &mut self.caret_underline,
-                    [(false, "Off"), (true, "On")],
                 ) {
                     self.persisted.caret_underline = self.caret_underline;
                     self.settings_dirty = true;
@@ -179,16 +276,24 @@ impl App {
     fn draw_app_background_card(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
         ui::widgets::full_width_card(ui, tokens, |ui| {
             let is_dark = ui.visuals().dark_mode;
-            ui.label(egui::RichText::new("App background").strong());
+            ui.label(egui::RichText::new(self.tr(TextKey::SettingsBackgroundTitle)).strong());
             ui.add_space(theme::SPACE_XS);
             ui.horizontal(|ui| {
-                for (choice, label) in [
-                    (BackgroundMode::Solid, "Solid"),
-                    (BackgroundMode::Image, "Image"),
+                for (choice, label, tooltip) in [
+                    (
+                        BackgroundMode::Solid,
+                        self.tr(TextKey::SettingsBackgroundSolid),
+                        self.tr(TextKey::SettingsBackgroundSolidTooltip),
+                    ),
+                    (
+                        BackgroundMode::Image,
+                        self.tr(TextKey::SettingsBackgroundImage),
+                        self.tr(TextKey::SettingsBackgroundImageTooltip),
+                    ),
                 ] {
                     let selected = self.background_mode == choice;
                     if ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
-                        ui::widgets::standard_button(ui, label)
+                        attach_tooltip(ui::widgets::standard_button(ui, label), tooltip)
                     })
                     .clicked()
                         && !selected
@@ -231,14 +336,18 @@ impl App {
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         self.draw_background_thumbnail(ui, tokens, is_dark, thumb_size);
+                        let choose_image_label = self.tr(TextKey::SettingsBackgroundChooseImage);
                         if ui
                             .add_enabled_ui(!self.background_importing, |ui| {
-                                ui::widgets::icon_standard_button(
-                                    ui,
-                                    &mut self.ui_icons,
-                                    tokens,
-                                    "folder-open",
-                                    "Choose image…",
+                                attach_tooltip(
+                                    ui::widgets::icon_standard_button(
+                                        ui,
+                                        &mut self.ui_icons,
+                                        tokens,
+                                        "folder-open",
+                                        choose_image_label,
+                                    ),
+                                    self.tr(TextKey::SettingsBackgroundChooseImageTooltip),
                                 )
                             })
                             .inner
@@ -246,13 +355,15 @@ impl App {
                         {
                             self.spawn_background_picker();
                         }
-                        if ui
-                            .add_enabled(
+                        if attach_tooltip(
+                            ui.add_enabled(
                                 has_bg_setting || self.background_importing,
-                                egui::Button::new("Clear")
+                                egui::Button::new(self.tr(TextKey::SettingsBackgroundClear))
                                     .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
-                            )
-                            .clicked()
+                            ),
+                            self.tr(TextKey::SettingsBackgroundClearTooltip),
+                        )
+                        .clicked()
                         {
                             self.clear_background_image();
                             self.sync_accent_style(ui.ctx());
@@ -268,33 +379,45 @@ impl App {
                 {
                     ui.add_space(theme::SPACE_XS);
                     ui.label(
-                        egui::RichText::new("Saved background image is missing or unreadable")
+                        egui::RichText::new(self.tr(TextKey::SettingsBackgroundMissing))
                             .small()
                             .color(tokens.error_fg),
                     );
                 }
                 ui.add_space(theme::SPACE_XS);
                 ui.add_enabled_ui(has_active_image_bg, |ui| {
+                    let accent_label = self.tr(TextKey::SettingsBackgroundMatchAccent);
                     let accent_checkbox = ui::widgets::accent_checkbox(
                         ui,
                         tokens,
                         &mut self.background_accent_enabled,
                         false,
-                        "Match accent color to background",
+                        accent_label,
                     );
-                    if accent_checkbox.changed() {
+                    if attach_tooltip(
+                        accent_checkbox,
+                        self.tr(TextKey::SettingsBackgroundMatchAccentTooltip),
+                    )
+                    .changed()
+                    {
                         self.persisted.background_accent_enabled = self.background_accent_enabled;
                         self.settings_dirty = true;
                         self.sync_accent_style(ui.ctx());
                     }
                 });
                 let tokens = self.theme_tokens(ui);
+                let overlay_label = self.tr(TextKey::SettingsBackgroundOverlayOpacity);
+                let canvas_label = self.tr(TextKey::SettingsBackgroundCanvasOpacity);
+                let opacity_label_width =
+                    measure_opacity_label_width(ui, [overlay_label, canvas_label]);
                 ui.add_space(theme::SPACE_XS);
                 if draw_opacity_slider_row(
                     ui,
                     tokens,
                     has_active_image_bg,
-                    "Overlay opacity",
+                    opacity_label_width,
+                    overlay_label,
+                    self.tr(TextKey::SettingsBackgroundOverlayOpacityTooltip),
                     &mut self.background_opacity,
                     settings::BACKGROUND_OPACITY_RANGE,
                 ) {
@@ -306,7 +429,9 @@ impl App {
                     ui,
                     tokens,
                     has_active_image_bg,
-                    "Canvas opacity",
+                    opacity_label_width,
+                    canvas_label,
+                    self.tr(TextKey::SettingsBackgroundCanvasOpacityTooltip),
                     &mut self.canvas_opacity,
                     settings::CANVAS_OPACITY_RANGE,
                 ) {
@@ -360,18 +485,18 @@ fn draw_binary_choice_card<T: Copy + Eq>(
     ui: &mut egui::Ui,
     tokens: ThemeTokens,
     title: &str,
+    choices: [(T, &str, &str); 2],
     current: &mut T,
-    choices: [(T, &str); 2],
 ) -> bool {
     let mut changed = false;
     ui::widgets::full_width_card(ui, tokens, |ui| {
         ui.label(egui::RichText::new(title).strong());
         ui.add_space(theme::SPACE_XS);
         ui.horizontal(|ui| {
-            for (choice, label) in choices {
+            for (choice, label, tooltip) in choices {
                 let selected = *current == choice;
                 if ui::widgets::with_selectable_style(ui, tokens, selected, |ui| {
-                    ui::widgets::standard_button(ui, label)
+                    attach_tooltip(ui::widgets::standard_button(ui, label), tooltip)
                 })
                 .clicked()
                     && !selected
@@ -385,18 +510,36 @@ fn draw_binary_choice_card<T: Copy + Eq>(
     changed
 }
 
+fn measure_opacity_label_width(ui: &egui::Ui, labels: [&str; 2]) -> f32 {
+    let font_id = egui::TextStyle::Body.resolve(ui.style());
+    let measured = labels
+        .into_iter()
+        .map(|label| {
+            ui.fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap(label.to_owned(), font_id.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            })
+        })
+        .fold(0.0_f32, f32::max);
+    (measured.ceil() + theme::SPACE_MD).max(140.0)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_opacity_slider_row(
     ui: &mut egui::Ui,
     tokens: ThemeTokens,
     enabled: bool,
+    label_width: f32,
     label: &str,
+    tooltip: &str,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
 ) -> bool {
     let mut changed = false;
     ui.add_enabled_ui(enabled, |ui| {
         ui::widgets::without_double_dimming(ui, enabled, |ui| {
-            let label_width = 108.0;
             let label_color = if enabled {
                 tokens.text_muted
             } else {
@@ -422,7 +565,7 @@ fn draw_opacity_slider_row(
                         None,
                         range.clone(),
                         value,
-                        "Click and drag left/right, or click to type a percentage",
+                        tooltip,
                         |ui, current, drag_speed| {
                             ui.add(
                                 egui::DragValue::from_get_set(|next| {
@@ -446,7 +589,7 @@ fn draw_opacity_slider_row(
                             )
                         },
                     );
-                    changed = drag_resp.changed() || wheel_changed;
+                    changed = attach_tooltip(drag_resp, tooltip).changed() || wheel_changed;
                 },
             );
         });

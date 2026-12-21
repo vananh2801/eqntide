@@ -12,6 +12,7 @@ mod store;
 mod view;
 
 use super::App;
+use crate::i18n::TextKey;
 use crate::shortcuts::{ShortcutChord, PIN_SELECTION_SHORTCUT};
 use eframe::egui::{self, Pos2, Rect};
 use eqntide::mathml::MathNode;
@@ -93,7 +94,7 @@ impl App {
         self.pins.store = match Store::load(path.clone()) {
             Ok(store) => store,
             Err(error) => {
-                self.status = error;
+                self.status = self.localize_status_message(&error);
                 Store::protected(path)
             }
         };
@@ -264,7 +265,10 @@ impl App {
         let mut slots = self.pins.store.slots.clone();
         if let Some(index) = slots.iter().position(|slot| slot.as_ref() == Some(&math)) {
             self.pins.selected = index;
-            self.status = format!("Formula already pinned in slot {}", (index + 1) % 10);
+            self.status = self.tr_fmt(
+                TextKey::PinsAlreadyPinned,
+                &[("slot", &((index + 1) % 10).to_string())],
+            );
             return;
         } else if let Some(index) = slots.iter().position(Option::is_none) {
             slots[index] = Some(math);
@@ -285,7 +289,7 @@ impl App {
                 true
             }
             Err(error) => {
-                self.status = error;
+                self.status = self.localize_status_message(&error);
                 false
             }
         }
@@ -331,7 +335,10 @@ impl App {
             self.pins.open = false;
             self.pending_focus_restore = Some(crate::settings::StartupFocus::Canvas);
         } else {
-            self.status = format!("Pinned slot {} is empty", (index + 1) % 10);
+            self.status = self.tr_fmt(
+                TextKey::PinsEmptySlot,
+                &[("slot", &((index + 1) % 10).to_string())],
+            );
         }
     }
 
@@ -350,7 +357,7 @@ impl App {
             return false;
         };
         if self.pins.store.slots[index].as_ref() != Some(&math) {
-            self.status = "Pinned formula changed. Cancel and select it again.".into();
+            self.status = self.tr(TextKey::PinsFormulaChanged).into();
             return false;
         }
         let mut slots = self.pins.store.slots.clone();

@@ -1,6 +1,7 @@
 //! Main window chrome: shell layout, navigation sidebar, footer controls, status bar, and window sizing.
 
 use super::{App, Intent};
+use crate::i18n::TextKey;
 use crate::{
     palette, runtime, settings, theme,
     ui::{self, icons::UI_ICON_SIZE},
@@ -232,7 +233,7 @@ impl App {
                         egui::Button::new((
                             image,
                             egui::Atom::default().atom_size(Vec2::new(theme::SPACE_LG, 0.0)),
-                            group.label,
+                            crate::i18n::palette_group_label(self.language, group.id, group.label),
                             egui::Atom::grow(),
                         ))
                     };
@@ -250,11 +251,15 @@ impl App {
                             egui::Role::Button,
                             enabled,
                             selected,
-                            group.label,
+                            crate::i18n::palette_group_label(self.language, group.id, group.label),
                         )
                     });
                     let response = if self.persisted.sidebar_collapsed {
-                        response.on_hover_text(group.label)
+                        response.on_hover_text(crate::i18n::palette_group_label(
+                            self.language,
+                            group.id,
+                            group.label,
+                        ))
                     } else {
                         response
                     };
@@ -287,7 +292,10 @@ impl App {
                     let color = ui.visuals().widgets.inactive.fg_stroke.color;
                     let caption =
                         |text: &str| egui::RichText::new(text).font(font.clone()).color(color);
-                    for (choice, label) in [("mathtype", "MathType"), ("omml", "OMML")] {
+                    for (choice, label) in [
+                        ("mathtype", self.tr(TextKey::ShellMathtype)),
+                        ("omml", self.tr(TextKey::ShellOmml)),
+                    ] {
                         let selected = self.target == choice;
                         let enabled = choice != "omml" || self.omml_disabled_reason().is_none();
                         let resp = ui
@@ -311,7 +319,9 @@ impl App {
                         }
                     }
                     ui::widgets::section_separator(ui, tokens);
-                    ui.label(caption("Font size"));
+                    ui.label(caption(self.tr(TextKey::ShellFontSize)));
+                    let adjust_tooltip = self.tr(TextKey::ShellAdjustTooltip);
+                    let point_suffix = self.tr(TextKey::CommonPointSuffix);
                     let (font_resp, font_wheel_changed) = ui::widgets::level_drag_value(
                         ui,
                         tokens,
@@ -320,7 +330,7 @@ impl App {
                         Some(1.0),
                         settings::FONT_PT_RANGE,
                         &mut self.font_pt,
-                        "Click and drag left/right, or scroll to adjust",
+                        adjust_tooltip,
                         |ui, font_pt, speed| {
                             ui.add(
                                 egui::DragValue::from_get_set(|value| {
@@ -333,7 +343,7 @@ impl App {
                                 .min_size(Vec2::new(FONT_SIZE_CONTROL_WIDTH, FOOTER_CONTROL_HEIGHT))
                                 .speed(speed)
                                 .max_decimals(1)
-                                .suffix(" pt"),
+                                .suffix(point_suffix),
                             )
                         },
                     );
@@ -345,7 +355,7 @@ impl App {
                     if font_resp.drag_stopped() && !font_resp.has_focus() {
                         self.pending_focus_restore = Some(self.active_editor_focus);
                     }
-                    ui.label(caption("Zoom"));
+                    ui.label(caption(self.tr(TextKey::ShellZoom)));
                     let (zoom_resp, zoom_wheel_changed) = ui::widgets::level_drag_value(
                         ui,
                         tokens,
@@ -354,7 +364,7 @@ impl App {
                         Some(10.0),
                         settings::ZOOM_RANGE,
                         &mut self.zoom,
-                        "Click and drag left/right, or scroll to adjust",
+                        adjust_tooltip,
                         |ui, zoom, speed| {
                             ui.add(
                                 egui::DragValue::from_get_set(|value| {
@@ -420,11 +430,17 @@ impl App {
                 && self.batch_details.is_none(),
             |ui| {
                 let (icon, label) = if self.tab != 0 {
-                    ("pencil", "Back to editor")
+                    ("pencil", self.tr(TextKey::ShellBackEditor))
                 } else if self.persisted.sidebar_collapsed {
-                    ("layout-sidebar-left-expand", "Show sidebar labels")
+                    (
+                        "layout-sidebar-left-expand",
+                        self.tr(TextKey::ShellShowSidebar),
+                    )
                 } else {
-                    ("layout-sidebar-left-collapse", "Hide sidebar labels")
+                    (
+                        "layout-sidebar-left-collapse",
+                        self.tr(TextKey::ShellHideSidebar),
+                    )
                 };
                 if self.status_icon_button(ui, icon, label, false).clicked() {
                     if self.tab != 0 {
@@ -437,9 +453,9 @@ impl App {
                 }
                 self.draw_status_separator(ui);
                 for (tab, icon, label) in [
-                    (1, "file-type-docx", "Batch DOCX"),
-                    (2, "settings", "Settings"),
-                    (3, "info-circle", "About"),
+                    (1, "file-type-docx", self.tr(TextKey::ShellBatch)),
+                    (2, "settings", self.tr(TextKey::ShellSettings)),
+                    (3, "info-circle", self.tr(TextKey::ShellAbout)),
                 ] {
                     if self
                         .status_icon_button(ui, icon, label, self.tab == tab)
@@ -509,14 +525,23 @@ impl App {
                         .circle_stroke(center, 3.5, Stroke::new(1.5, dot_color));
                 }
             }
-            dot_response.on_hover_text(&self.bridge_status);
-            if !self.bridge_ready && ui::widgets::compact_button(ui, "Retry").clicked() {
+            self.refresh_bridge_status_language();
+            dot_response.on_hover_text(self.localize_status_message(&self.bridge_status));
+            if !self.bridge_ready
+                && ui::widgets::compact_button(ui, self.tr(TextKey::CommonRetry)).clicked()
+            {
                 runtime::start_bridge(self.tx.clone());
                 self.pending_focus_restore = Some(self.active_editor_focus);
             }
             if !self.queue.is_empty()
-                && ui::widgets::compact_button(ui, &format!("Next session ({})", self.queue.len()))
-                    .clicked()
+                && ui::widgets::compact_button(
+                    ui,
+                    &self.tr_fmt(
+                        TextKey::ShellNextSession,
+                        &[("count", &self.queue.len().to_string())],
+                    ),
+                )
+                .clicked()
             {
                 self.pending = Some(Intent::Next);
                 self.pending_focus_restore = Some(self.active_editor_focus);
@@ -534,24 +559,11 @@ impl App {
                     let computed = if self.target == "mathtype" {
                         eqntide::check_mathtype_unsupported(&math)
                             .or_else(|| eqntide::check_mathtype_unsupported_latex(&self.latex))
-                            .map(|unsupported| {
-                                format!("Warning: {unsupported} is not supported in MathType.")
-                            })
+                            .map(|unsupported| unsupported.to_string())
                     } else {
                         eqntide::check_omml_unsupported(&math)
                             .or_else(|| eqntide::check_omml_unsupported_latex(&self.latex))
-                            .map(|unsupported| {
-                                if eqntide::check_mathtype_unsupported(&math)
-                                    .or_else(|| eqntide::check_mathtype_unsupported_latex(&self.latex))
-                                    .is_some()
-                                {
-                                    format!("Warning: {unsupported} is not supported in OMML or MathType.")
-                                } else {
-                                    format!(
-                                        "Warning: {unsupported} is not supported in OMML. Switch target to MathType to insert."
-                                    )
-                                }
-                            })
+                            .map(|unsupported| unsupported.to_string())
                     };
                     self.warning_cache = Some((
                         self.render_key,
@@ -567,14 +579,19 @@ impl App {
                 None
             };
             let active_latex_error = if self.tab == 0 {
-                self.source_pin_error().or(
-                    self.command_error.as_deref().filter(|_| self.command_input.is_some())
-                        .or(self.latex_error.as_deref()))
+                self.source_pin_error().or(self
+                    .command_error
+                    .as_deref()
+                    .filter(|_| self.command_input.is_some())
+                    .or(self.latex_error.as_deref()))
             } else {
                 None
             };
             if let Some(latex_error) = active_latex_error {
-                let error = format!("LaTeX error: {latex_error}");
+                let error = self.tr_fmt(
+                    TextKey::ShellLatexError,
+                    &[("latex_error", &self.localize_status_message(latex_error))],
+                );
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(&error).color(ui.visuals().error_fg_color),
@@ -583,10 +600,21 @@ impl App {
                 )
                 .on_hover_text(error);
             } else if self.tab == 0 && self.draft_dirty {
-                ui.label("Updating equation…");
+                ui.label(self.tr(TextKey::ShellUpdating));
             } else if self.background_importing {
-                ui.label("Importing background image…");
-            } else if let Some(warning) = target_warning {
+                ui.label(self.tr(TextKey::ShellImportingBackground));
+            } else if let Some(unsupported) = target_warning {
+                let key = if self.target == "mathtype" {
+                    TextKey::ShellWarningMathtype
+                } else if eqntide::check_mathtype_unsupported(&self.editor.math())
+                    .or_else(|| eqntide::check_mathtype_unsupported_latex(&self.latex))
+                    .is_some()
+                {
+                    TextKey::ShellWarningBoth
+                } else {
+                    TextKey::ShellWarningOmml
+                };
+                let warning = self.tr_fmt(key, &[("unsupported", &unsupported)]);
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(&warning).color(ui.visuals().error_fg_color),
@@ -594,11 +622,15 @@ impl App {
                     .truncate(),
                 )
                 .on_hover_text(warning);
-            } else if let Some(summary) = (self.tab == 1).then(|| self.batch_run.summary()).flatten() {
-                ui.add(egui::Label::new(&summary).truncate()).on_hover_text(summary);
+            } else if let Some(summary) =
+                (self.tab == 1).then(|| self.batch_run.summary()).flatten()
+            {
+                ui.add(egui::Label::new(&summary).truncate())
+                    .on_hover_text(summary);
             } else if !self.status.is_empty() {
-                ui.add(egui::Label::new(&self.status).truncate())
-                    .on_hover_text(&self.status);
+                let status = self.localize_status_message(&self.status);
+                ui.add(egui::Label::new(&status).truncate())
+                    .on_hover_text(status);
             }
         });
     }

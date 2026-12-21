@@ -1,6 +1,7 @@
 //! App background image import, GPU/software texture upload, adaptive accent sync, and scrim painting.
 
 use super::App;
+use crate::i18n::TextKey;
 use crate::{
     settings::{self, BackgroundMode},
     theme::{CanvasPalette, ThemeTokens},
@@ -77,9 +78,10 @@ impl App {
         let seq = self.background_import_seq;
         let tx = self.tx.clone();
         let settings_path = self.settings_path.clone();
+        let images_filter = self.tr(TextKey::SettingsBackgroundImagesFilter);
         std::thread::spawn(move || {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+                .add_filter(images_filter, &["png", "jpg", "jpeg", "webp"])
                 .pick_file()
             {
                 let _ = tx.send(Event::BackgroundImportStarted(seq));
@@ -135,7 +137,13 @@ impl App {
                 self.sync_accent_style(ctx);
             }
             Err(err) => {
-                eprintln!("Failed to load managed background {filename}: {err}");
+                eprintln!(
+                    "{}",
+                    self.tr_fmt(
+                        TextKey::SettingsBackgroundLoadError,
+                        &[("filename", filename), ("err", &err)]
+                    )
+                );
                 self.background_texture = None;
                 self.software_bg = None;
                 self.sync_accent_style(ctx);
@@ -188,8 +196,9 @@ impl App {
         match result {
             Ok(bg) => self.apply_prepared_background(bg, ctx),
             Err(err) => {
-                self.background_error = Some(err.clone());
-                self.status = err;
+                let error = self.localize_status_message(&err);
+                self.background_error = Some(error.clone());
+                self.status = error;
             }
         }
     }

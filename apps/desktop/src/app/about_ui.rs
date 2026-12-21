@@ -2,6 +2,7 @@
 
 use super::App;
 use crate::{
+    i18n::TextKey,
     runtime,
     theme::{self, ThemeTokens},
     ui::{self, icons::UI_ICON_SIZE},
@@ -58,9 +59,8 @@ impl App {
                             logo_size,
                         ));
                         ui.add_space(theme::SPACE_LG);
-                        let title = format!("EqnTide {}", app_version());
-                        let desc = env!("CARGO_PKG_DESCRIPTION");
-                        let desc = desc.strip_prefix("EqnTide: ").unwrap_or(desc);
+                        let title = self.tr_fmt(TextKey::AboutTitle, &[("version", app_version())]);
+                        let desc = self.tr(TextKey::AboutDescription);
                         let avail_w = ui.available_width().max(1.0);
                         let heading_font = egui::TextStyle::Heading.resolve(ui.style());
                         let body_font = egui::TextStyle::Body.resolve(ui.style());
@@ -94,7 +94,7 @@ impl App {
                 });
                 ui.add_space(theme::SPACE_MD);
                 ui::widgets::full_width_card(ui, tokens, |ui| {
-                    ui.strong("Support & error reports");
+                    ui.strong(self.tr(TextKey::AboutSupport));
                     ui.add_space(theme::SPACE_XS);
                     self.draw_about_error_reports(ui, tokens);
                     ui.add_space(theme::SPACE_MD);
@@ -111,12 +111,15 @@ impl App {
                 ("user", env!("CARGO_PKG_AUTHORS").to_owned(), None),
                 (
                     "license",
-                    format!("{} License", env!("CARGO_PKG_LICENSE")),
+                    self.tr_fmt(
+                        TextKey::AboutLicense,
+                        &[("license", env!("CARGO_PKG_LICENSE"))],
+                    ),
                     None,
                 ),
                 (
                     "brand-github",
-                    "GitHub".to_owned(),
+                    self.tr(TextKey::AboutGithub).to_owned(),
                     Some(env!("CARGO_PKG_REPOSITORY")),
                 ),
             ] {
@@ -151,43 +154,52 @@ impl App {
     }
 
     fn draw_about_updates(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
-        ui.strong("Updates");
+        ui.strong(self.tr(TextKey::AboutUpdates));
         ui.add_space(theme::SPACE_XS);
         match self.update_state.clone() {
             UpdateState::Idle => {
-                if ui::widgets::standard_button(ui, "Check for updates").clicked() {
+                if ui::widgets::standard_button(ui, self.tr(TextKey::AboutCheckUpdates)).clicked() {
                     self.start_update_check();
                 }
             }
             UpdateState::Checking => {
                 ui.horizontal_wrapped(|ui| {
                     ui.add_enabled_ui(false, |ui| {
-                        ui::widgets::standard_button(ui, "Check for updates")
+                        ui::widgets::standard_button(ui, self.tr(TextKey::AboutCheckUpdates))
                     });
-                    ui.label(egui::RichText::new("Checking for updates…").color(tokens.text_muted));
+                    ui.label(
+                        egui::RichText::new(self.tr(TextKey::AboutChecking))
+                            .color(tokens.text_muted),
+                    );
                 });
             }
             UpdateState::UpToDate => {
                 ui.horizontal_wrapped(|ui| {
-                    if ui::widgets::standard_button(ui, "Check again").clicked() {
+                    if ui::widgets::standard_button(ui, self.tr(TextKey::AboutCheckAgain)).clicked()
+                    {
                         self.start_update_check();
                     }
                     ui.label(
-                        egui::RichText::new(format!("EqnTide {} is up to date.", app_version()))
-                            .color(tokens.text_muted),
+                        egui::RichText::new(
+                            self.tr_fmt(TextKey::AboutUpToDate, &[("version", app_version())]),
+                        )
+                        .color(tokens.text_muted),
                     );
                 });
             }
             UpdateState::Available(release) => {
                 ui.label(
-                    egui::RichText::new(format!("Update available: v{}", release.version))
-                        .strong()
-                        .color(tokens.accent),
+                    egui::RichText::new(self.tr_fmt(
+                        TextKey::AboutUpdateAvailable,
+                        &[("version", &release.version)],
+                    ))
+                    .strong()
+                    .color(tokens.accent),
                 );
                 if release.can_self_update()
                     && release.install_mode == update::InstallMode::MacOsPkg
                 {
-                    ui.label("EqnTide will quit after opening Installer. Approve the unsigned package, then reopen EqnTide.");
+                    ui.label(self.tr(TextKey::AboutMacosNotice));
                 }
                 if let Some(notice) = &self.update_notice {
                     ui.add_space(theme::SPACE_XS);
@@ -200,9 +212,9 @@ impl App {
                             ui.add(
                                 egui::Button::new(
                                     if release.install_mode == update::InstallMode::MacOsPkg {
-                                        "Download & Open Installer"
+                                        self.tr(TextKey::AboutDownloadInstaller)
                                     } else {
-                                        "Update & Restart"
+                                        self.tr(TextKey::AboutUpdateRestart)
                                     },
                                 )
                                 .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
@@ -221,9 +233,12 @@ impl App {
                         let button_label = if cfg!(target_os = "windows")
                             && release.download_url != release.release_url
                         {
-                            format!("Download v{}", release.version)
+                            self.tr_fmt(
+                                TextKey::AboutDownloadVersion,
+                                &[("version", &release.version)],
+                            )
                         } else {
-                            format!("Open release v{}", release.version)
+                            self.tr_fmt(TextKey::AboutOpenRelease, &[("version", &release.version)])
                         };
                         if ui::widgets::primary_button_with(ui, tokens, true, |ui| {
                             ui.add(
@@ -239,56 +254,55 @@ impl App {
                         }
                     }
                     if (release.can_self_update() || release.download_url != release.release_url)
-                        && ui::widgets::standard_button(ui, "Release notes").clicked()
+                        && ui::widgets::standard_button(ui, self.tr(TextKey::AboutReleaseNotes))
+                            .clicked()
                         && update::is_trusted_release_url(&release.release_url)
                     {
                         ui.ctx()
                             .open_url(egui::OpenUrl::new_tab(release.release_url.clone()));
                     }
-                    if ui::widgets::standard_button(ui, "Check again").clicked() {
+                    if ui::widgets::standard_button(ui, self.tr(TextKey::AboutCheckAgain)).clicked()
+                    {
                         self.start_update_check();
                     }
                 });
                 if cfg!(target_os = "windows") && release.can_self_update() {
                     ui.add_space(theme::SPACE_XS);
                     ui.label(
-                        egui::RichText::new(
-                            "Close Word, PowerPoint, and WPS before updating so add-ins update cleanly.",
-                        )
-                        .small()
-                        .color(tokens.text_muted),
+                        egui::RichText::new(self.tr(TextKey::AboutCloseOffice))
+                            .small()
+                            .color(tokens.text_muted),
                     );
                 }
             }
             UpdateState::ConfirmRestart(release) => {
                 ui.label(
-                    egui::RichText::new(format!("Update available: v{}", release.version))
-                        .strong()
-                        .color(tokens.accent),
+                    egui::RichText::new(self.tr_fmt(
+                        TextKey::AboutUpdateAvailable,
+                        &[("version", &release.version)],
+                    ))
+                    .strong()
+                    .color(tokens.accent),
                 );
                 ui.add_space(theme::SPACE_XS);
                 ui.label(
-                    egui::RichText::new(
-                        "You have an active Office session or unsaved equation. Save or close it before updating, or click Proceed anyway.",
-                    )
-                    .small()
-                    .color(tokens.error_fg),
+                    egui::RichText::new(self.tr(TextKey::AboutActiveSession))
+                        .small()
+                        .color(tokens.error_fg),
                 );
                 if cfg!(target_os = "windows") {
                     ui.add_space(theme::SPACE_XS);
                     ui.label(
-                        egui::RichText::new(
-                            "Close Word, PowerPoint, and WPS before updating so add-ins update cleanly.",
-                        )
-                        .small()
-                        .color(tokens.text_muted),
+                        egui::RichText::new(self.tr(TextKey::AboutCloseOffice))
+                            .small()
+                            .color(tokens.text_muted),
                     );
                 }
                 ui.add_space(theme::SPACE_XS);
                 ui.horizontal_wrapped(|ui| {
                     if ui::widgets::primary_button_with(ui, tokens, true, |ui| {
                         ui.add(
-                            egui::Button::new("Proceed anyway")
+                            egui::Button::new(self.tr(TextKey::AboutProceed))
                                 .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
                         )
                     })
@@ -296,7 +310,7 @@ impl App {
                     {
                         self.start_update_install(release.clone());
                     }
-                    if ui::widgets::standard_button(ui, "Cancel").clicked() {
+                    if ui::widgets::standard_button(ui, self.tr(TextKey::CommonCancel)).clicked() {
                         self.update_state = UpdateState::Available(release);
                     }
                 });
@@ -306,18 +320,22 @@ impl App {
                     Some(total) if total > 0 => {
                         let percent =
                             ((progress.downloaded as f64 / total as f64) * 100.0).clamp(0.0, 100.0);
-                        format!(
-                            "Downloading v{}… {:.0}% ({} / {})",
-                            release.version,
-                            percent,
-                            format_byte_size(progress.downloaded),
-                            format_byte_size(total)
+                        self.tr_fmt(
+                            TextKey::AboutDownloadingProgress,
+                            &[
+                                ("version", &release.version),
+                                ("percent", &format!("{percent:.0}")),
+                                ("downloaded", &self.format_byte_size(progress.downloaded)),
+                                ("total", &self.format_byte_size(total)),
+                            ],
                         )
                     }
-                    _ => format!(
-                        "Downloading v{}… ({})",
-                        release.version,
-                        format_byte_size(progress.downloaded)
+                    _ => self.tr_fmt(
+                        TextKey::AboutDownloading,
+                        &[
+                            ("version", &release.version),
+                            ("downloaded", &self.format_byte_size(progress.downloaded)),
+                        ],
                     ),
                 };
                 ui.allocate_ui_with_layout(
@@ -325,7 +343,9 @@ impl App {
                     egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
                     |ui| {
                         ui.label(egui::RichText::new(status_label).color(tokens.text_primary));
-                        if ui::widgets::standard_button(ui, "Cancel").clicked() {
+                        if ui::widgets::standard_button(ui, self.tr(TextKey::CommonCancel))
+                            .clicked()
+                        {
                             self.update_cancel.store(true, Ordering::Release);
                         }
                     },
@@ -333,11 +353,13 @@ impl App {
             }
             UpdateState::Verifying(release) => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.add_enabled_ui(false, |ui| ui::widgets::standard_button(ui, "Verifying…"));
+                    ui.add_enabled_ui(false, |ui| {
+                        ui::widgets::standard_button(ui, self.tr(TextKey::AboutVerifying))
+                    });
                     ui.label(
-                        egui::RichText::new(format!(
-                            "Verifying v{} SHA-256 checksum…",
-                            release.version
+                        egui::RichText::new(self.tr_fmt(
+                            TextKey::AboutVerifyingChecksum,
+                            &[("version", &release.version)],
                         ))
                         .color(tokens.text_muted),
                     );
@@ -345,15 +367,20 @@ impl App {
             }
             UpdateState::Installing(release) => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.add_enabled_ui(false, |ui| ui::widgets::standard_button(ui, "Installing…"));
+                    ui.add_enabled_ui(false, |ui| {
+                        ui::widgets::standard_button(ui, self.tr(TextKey::AboutInstalling))
+                    });
                     ui.label(
                         egui::RichText::new(
                             if release.install_mode == update::InstallMode::MacOsPkg {
-                                format!("Opening Installer for v{}…", release.version)
+                                self.tr_fmt(
+                                    TextKey::AboutOpeningInstaller,
+                                    &[("version", &release.version)],
+                                )
                             } else {
-                                format!(
-                                    "Installing v{}… Confirm any administrator prompt to restart.",
-                                    release.version
+                                self.tr_fmt(
+                                    TextKey::AboutInstallingVersion,
+                                    &[("version", &release.version)],
                                 )
                             },
                         )
@@ -365,10 +392,12 @@ impl App {
                 ui.label(egui::RichText::new(err).small().color(tokens.error_fg));
                 ui.add_space(theme::SPACE_XS);
                 ui.horizontal_wrapped(|ui| {
-                    if ui::widgets::standard_button(ui, "Retry").clicked() {
+                    if ui::widgets::standard_button(ui, self.tr(TextKey::CommonRetry)).clicked() {
                         self.start_update_check();
                     }
-                    if ui::widgets::standard_button(ui, "Open Releases").clicked() {
+                    if ui::widgets::standard_button(ui, self.tr(TextKey::AboutOpenReleases))
+                        .clicked()
+                    {
                         ui.ctx()
                             .open_url(egui::OpenUrl::new_tab(update::GITHUB_RELEASES_PAGE_URL));
                     }
@@ -383,6 +412,7 @@ impl App {
                 | UpdateState::Verifying(_)
                 | UpdateState::Installing(_)
         );
+        let prerelease_label = self.tr(TextKey::AboutIncludePrerelease);
         if ui
             .add_enabled_ui(!is_busy, |ui| {
                 ui::widgets::accent_checkbox(
@@ -390,7 +420,7 @@ impl App {
                     tokens,
                     &mut self.persisted.include_prerelease_updates,
                     false,
-                    "Include prerelease updates",
+                    prerelease_label,
                 )
             })
             .inner
@@ -409,8 +439,11 @@ impl App {
         let active_dir = self.persisted.resolved_error_report_dir();
         let path_text = match &active_dir {
             Some(dir_path) if has_custom => dir_path.display().to_string(),
-            Some(dir_path) => format!("{} (default)", dir_path.display()),
-            None => "Unavailable (default)".to_owned(),
+            Some(dir_path) => self.tr_fmt(
+                TextKey::AboutDefaultDirectory,
+                &[("path", &dir_path.display().to_string())],
+            ),
+            None => self.tr(TextKey::AboutUnavailableDirectory).to_owned(),
         };
         ui.add(egui::Label::new(egui::RichText::new(path_text).color(tokens.text_muted)).wrap());
         ui.add_space(theme::SPACE_XS);
@@ -418,7 +451,8 @@ impl App {
             if ui
                 .add_enabled(
                     active_dir.is_some(),
-                    egui::Button::new("Open folder").min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
+                    egui::Button::new(self.tr(TextKey::CommonOpenFolder))
+                        .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
                 )
                 .clicked()
             {
@@ -427,16 +461,18 @@ impl App {
                         .map_err(|err| err.to_string())
                         .and_then(|()| runtime::open_folder(dir_path))
                     {
-                        self.status = format!("Could not open error reports folder: {err}");
+                        self.status =
+                            self.tr_fmt(TextKey::AboutOpenDirectoryError, &[("err", &err)]);
                     }
                 }
             }
+            let button_label = self.tr(TextKey::AboutChooseFolder);
             if ui::widgets::icon_standard_button(
                 ui,
                 &mut self.ui_icons,
                 tokens,
                 "folder-open",
-                "Choose folder…",
+                button_label,
             )
             .clicked()
             {
@@ -450,7 +486,7 @@ impl App {
             if ui
                 .add_enabled(
                     has_custom,
-                    egui::Button::new("Reset default")
+                    egui::Button::new(self.tr(TextKey::AboutResetDefault))
                         .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
                 )
                 .clicked()
@@ -464,12 +500,13 @@ impl App {
     }
 
     fn draw_about_support(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
+        let button_label = self.tr(TextKey::AboutReportIssue);
         if ui::widgets::icon_standard_button(
             ui,
             &mut self.ui_icons,
             tokens,
             "brand-github",
-            "Report an Issue on GitHub",
+            button_label,
         )
         .clicked()
         {
@@ -483,9 +520,12 @@ impl App {
             }
         }
     }
-}
 
-fn format_byte_size(bytes: u64) -> String {
-    const MIB: f64 = 1024.0 * 1024.0;
-    format!("{:.1} MB", bytes as f64 / MIB)
+    fn format_byte_size(&self, bytes: u64) -> String {
+        const MIB: f64 = 1024.0 * 1024.0;
+        self.tr_fmt(
+            TextKey::AboutMegabytes,
+            &[("size", &format!("{:.1}", bytes as f64 / MIB))],
+        )
+    }
 }

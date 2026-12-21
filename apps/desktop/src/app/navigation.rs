@@ -14,7 +14,8 @@ impl App {
     /// Renders the Back button returning from Batch, Settings, or About tabs to the Editor.
     pub(super) fn draw_back_to_editor_button(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
-        if crate::ui::widgets::back_button(ui, &mut self.ui_icons, tokens).clicked() {
+        let back_label = self.tr(crate::i18n::TextKey::CommonBack);
+        if crate::ui::widgets::back_button(ui, &mut self.ui_icons, tokens, back_label).clicked() {
             self.return_to_editor();
         }
     }

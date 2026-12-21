@@ -1,6 +1,7 @@
 //! Virtualized batch row chrome, folder selection, and output actions.
 
 use super::App;
+use crate::i18n::TextKey;
 use crate::{
     batch, runtime,
     theme::{self, ThemeTokens},
@@ -84,6 +85,11 @@ impl App {
         row_height: f32,
         guide: Option<&batch::TreeGuide>,
     ) {
+        let label = if key == "group:individual" {
+            self.tr(TextKey::BatchIndividualFiles)
+        } else {
+            label
+        };
         let total_desc = descendant_indices.len();
         let selected_desc = descendant_indices
             .iter()
@@ -238,7 +244,8 @@ impl App {
                         }
                     }
                     if outcome.has_details() {
-                        let details = ui::widgets::compact_button(ui, "Details");
+                        let details =
+                            ui::widgets::compact_button(ui, self.tr(TextKey::BatchDetails));
                         if details.clicked() {
                             self.batch_details = Some((idx, details.id));
                         }
@@ -248,15 +255,30 @@ impl App {
                     } else {
                         tokens.text_muted
                     };
-                    ui.add_sized(
-                        Vec2::new(138.0, theme::COMPACT_BUTTON_HEIGHT),
-                        egui::Label::new(
-                            egui::RichText::new(outcome.label())
-                                .small()
-                                .color(status_color),
+                    let status = outcome.localized_label(self.language);
+                    let status_width = ui
+                        .painter()
+                        .layout_no_wrap(
+                            status.into(),
+                            egui::TextStyle::Small.resolve(ui.style()),
+                            status_color,
                         )
-                        .truncate(),
+                        .size()
+                        .x
+                        .max(138.0);
+                    let status_response = ui.add_sized(
+                        Vec2::new(status_width, theme::COMPACT_BUTTON_HEIGHT),
+                        egui::Label::new(egui::RichText::new(status).small().color(status_color))
+                            .extend(),
                     );
+                    if let batch::BatchOutcome::Completed { counts, .. } = &outcome {
+                        if counts[3] > 0 {
+                            status_response.on_hover_text(self.tr_fmt(
+                                TextKey::BatchEquationsFailed,
+                                &[("count", &counts[3].to_string())],
+                            ));
+                        }
+                    }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         let name_color = if checked {
                             tokens.text_primary
@@ -305,7 +327,7 @@ impl App {
         if response.clicked_by(egui::PointerButton::Primary) {
             response.surrender_focus();
         }
-        let accessible_name = format!("Select {label}");
+        let accessible_name = self.tr_fmt(TextKey::BatchSelect, &[("label", label)]);
         response.widget_info(|| {
             if partial {
                 egui::WidgetInfo::labeled(egui::Role::CheckBox, enabled, &accessible_name)
@@ -368,8 +390,15 @@ impl App {
         if response.clicked_by(egui::PointerButton::Primary) {
             response.surrender_focus();
         }
-        let action = if collapsed { "Expand" } else { "Collapse" };
-        let accessible_name = format!("{action} {label}");
+        let action = self.tr(if collapsed {
+            TextKey::BatchExpand
+        } else {
+            TextKey::BatchCollapse
+        });
+        let accessible_name = self.tr_fmt(
+            TextKey::BatchDisclosure,
+            &[("action", action), ("label", label)],
+        );
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &accessible_name)
         });
@@ -402,7 +431,7 @@ impl App {
             .scope(|ui| {
                 ui.spacing_mut().button_padding = Vec2::new(theme::SPACE_MD, 3.0);
                 ui.add(
-                    egui::Button::new((icon, "Open folder"))
+                    egui::Button::new((icon, self.tr(TextKey::CommonOpenFolder)))
                         .min_size(Vec2::new(0.0, theme::COMPACT_BUTTON_HEIGHT)),
                 )
             })

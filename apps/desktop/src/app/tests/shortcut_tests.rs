@@ -352,7 +352,7 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
         compact_screen,
         &mut time,
         outer_hover_pos,
-        -480.0,
+        -600.0,
     );
     let visible_set_buttons = compact_out
         .shapes

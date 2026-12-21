@@ -147,21 +147,19 @@ impl App {
                     );
                     let allow_pointer = !self.blocks_pin_canvas_pointer(ui.ctx());
                     if allow_pointer {
+                        let pin_selection_label = self.tr(crate::i18n::TextKey::CanvasPinSelection);
                         response.context_menu(|ui| {
                             if self.editor.selected_math().is_some()
-                                && ui.button("Pin selection").clicked()
+                                && ui.button(pin_selection_label).clicked()
                             {
                                 self.pin_canvas_context_selection(ui.ctx());
                                 ui.close();
                             }
                         });
                     }
+                    let canvas_label = self.tr(crate::i18n::TextKey::CanvasEditor);
                     response.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::TextInput,
-                            true,
-                            "Visual equation editor",
-                        )
+                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, canvas_label)
                     });
                     let ppp = ui.ctx().pixels_per_point();
                     let origin = (rect.min + Vec2::new(4.0, 8.0)).round_to_pixels(ppp);
@@ -379,6 +377,7 @@ impl App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let width = ui.available_width();
+                        let placeholder = self.tr(crate::i18n::TextKey::CanvasLatexPlaceholder);
                         let output = egui::TextEdit::multiline(&mut self.latex)
                             .interactive(source_interactive)
                             .id(latex_id)
@@ -394,7 +393,7 @@ impl App {
                             .font(egui::FontId::monospace(self.latex_font_pt))
                             .text_color(pal.ink)
                             .hint_text(
-                                egui::RichText::new("Type LaTeX here…")
+                                egui::RichText::new(placeholder)
                                     .font(egui::FontId::monospace(self.latex_font_pt)),
                             )
                             .show(ui);

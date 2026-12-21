@@ -1,5 +1,6 @@
 //! Current batch-run counters, captured options, cancellation, and report state.
 
+use crate::i18n::{self, Language, TextKey};
 use std::{
     path::PathBuf,
     sync::{atomic::AtomicBool, Arc},
@@ -8,6 +9,8 @@ use std::{
 /// Transient run state, separate from persisted defaults and queued entries.
 #[derive(Default)]
 pub(super) struct BatchRun {
+    /// Active presentation language, refreshed when drawing batch controls.
+    pub(super) language: Language,
     /// Aggregate batch counters `[found, converted, skipped, errors]`.
     pub(super) totals: [usize; 4],
     /// Whole-document failures, separate from equation errors.
@@ -34,9 +37,16 @@ impl BatchRun {
     /// Rebuild tab-local status text from retained counters, independent of transient app notices.
     pub(super) fn summary(&self) -> Option<String> {
         (self.total > 0).then(|| {
-            format!(
-                "Equations: {} found · {} converted · {} skipped · {} errors     Document failures: {}",
-                self.totals[0], self.totals[1], self.totals[2], self.totals[3], self.document_failures,
+            i18n::format_text(
+                self.language,
+                TextKey::BatchSummary,
+                &[
+                    ("found", &self.totals[0].to_string()),
+                    ("converted", &self.totals[1].to_string()),
+                    ("skipped", &self.totals[2].to_string()),
+                    ("errors", &self.totals[3].to_string()),
+                    ("failures", &self.document_failures.to_string()),
+                ],
             )
         })
     }

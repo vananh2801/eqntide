@@ -1,6 +1,7 @@
 //! Launch/URI dispatch, Office add-in session lifecycle, save/cancel submission, and close draining.
 
 use super::{App, Intent};
+use crate::i18n::TextKey;
 use crate::{runtime, settings, Event};
 use eframe::egui;
 use eqntide::MathNode;
@@ -12,6 +13,121 @@ use std::{
 };
 
 impl App {
+    /// Translates messages from workers that do not carry interface language state.
+    pub(super) fn localize_status_message(&self, message: &str) -> String {
+        if let Some(details) = message.strip_prefix("Bridge unavailable: ") {
+            if let Some((error, reason)) = details
+                .strip_suffix(')')
+                .and_then(|details| details.rsplit_once(" ("))
+            {
+                return self.tr_fmt(
+                    TextKey::BridgeUnavailable,
+                    &[
+                        ("err", &self.localize_status_message(error)),
+                        ("reason", &self.localize_status_message(reason)),
+                    ],
+                );
+            }
+        }
+        if let Some(details) = message.strip_prefix("Failed to read bridge token '") {
+            if let Some((path, error)) = details.split_once("': ") {
+                return self.tr_fmt(
+                    TextKey::BridgeTokenReadError,
+                    &[("path", path), ("err", error)],
+                );
+            }
+        }
+        for key in [
+            TextKey::PinsAlreadyPinned,
+            TextKey::PinsCannotPin,
+            TextKey::PinsConcurrentChange,
+            TextKey::PinsEmptySelection,
+            TextKey::PinsFormulaChanged,
+            TextKey::PinsInvalidSlots,
+            TextKey::PinsLoadError,
+            TextKey::PinsMissingDirectory,
+            TextKey::PinsSourceChanged,
+            TextKey::PinsTooLarge,
+            TextKey::PinsUnsupportedVersion,
+            TextKey::BridgeEmptyToken,
+            TextKey::BridgePortOccupied,
+            TextKey::BridgeTokenPathError,
+            TextKey::BridgeWrongLogin,
+            TextKey::BridgeWpsSetupFailed,
+            TextKey::BridgeWpsUpdated,
+            TextKey::SettingsBackgroundConfigError,
+            TextKey::SettingsBackgroundDecodeError,
+            TextKey::SettingsBackgroundEncodeError,
+            TextKey::SettingsBackgroundFlushError,
+            TextKey::SettingsBackgroundFormatError,
+            TextKey::SettingsBackgroundInvalidFilename,
+            TextKey::SettingsBackgroundManagedDecodeError,
+            TextKey::SettingsBackgroundManagedFormatError,
+            TextKey::SettingsBackgroundManagedOpenError,
+            TextKey::SettingsBackgroundManagedZeroDimensions,
+            TextKey::SettingsBackgroundMissing,
+            TextKey::SettingsBackgroundOpenError,
+            TextKey::SettingsBackgroundSaveError,
+            TextKey::SettingsBackgroundTemporaryError,
+            TextKey::SettingsBackgroundZeroDimensions,
+        ] {
+            let english = crate::i18n::text(crate::i18n::Language::En, key);
+            if message == english {
+                return self.tr(key).into();
+            }
+            if let Some((prefix, remainder)) = english.split_once('{') {
+                if let Some((argument, suffix)) = remainder.split_once('}') {
+                    if let Some(value) = message
+                        .strip_prefix(prefix)
+                        .and_then(|value| value.strip_suffix(suffix))
+                    {
+                        let value = if key == TextKey::PinsCannotPin {
+                            self.localize_status_message(value)
+                        } else {
+                            value.to_owned()
+                        };
+                        return self.tr_fmt(key, &[(argument, &value)]);
+                    }
+                }
+            }
+        }
+        message.into()
+    }
+
+    /// Formats a status and optional report path in the active interface language.
+    pub(super) fn format_localized_status_with_report(
+        &self,
+        base: impl Into<String>,
+        bundle_dir: Option<&Path>,
+    ) -> String {
+        let base = self.localize_status_message(&base.into());
+        match bundle_dir {
+            Some(directory) => self.tr_fmt(
+                TextKey::SessionErrorReportSaved,
+                &[("base", &base), ("path", &directory.display().to_string())],
+            ),
+            None => base,
+        }
+    }
+
+    /// Refreshes standard bridge states after the interface language changes.
+    pub(super) fn refresh_bridge_status_language(&mut self) {
+        let key = if self.bridge_ready {
+            if self.bridge.is_some() {
+                TextKey::SessionBridgeHosted
+            } else {
+                TextKey::SessionBridgeExternal
+            }
+        } else if crate::i18n::Language::ALL.iter().any(|language| {
+            self.bridge_status == crate::i18n::text(*language, TextKey::SessionBridgeConnecting)
+        }) {
+            TextKey::SessionBridgeConnecting
+        } else {
+            return;
+        };
+        self.bridge_status = self.tr(key).into();
+    }
+
     /// Handles CLI file arguments or `eqntide:` custom URIs once the bridge is ready.
     pub(super) fn handle_launch_args(&mut self, args: Vec<String>, ctx: &egui::Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
@@ -63,12 +179,13 @@ impl App {
                                         Some("uri"),
                                         Some(&arg),
                                     );
-                                    self.status = format_status_with_report(msg, saved.as_deref());
+                                    self.status = self
+                                        .format_localized_status_with_report(msg, saved.as_deref());
                                 }
                             }
                         }
                     }
-                    Ok(_) => self.status = "Unsupported EqnTide URI command".into(),
+                    Ok(_) => self.status = self.tr(TextKey::SessionUnsupportedUri).into(),
                     Err(err) => {
                         let saved = self.record_editor_error(
                             "uri_parse",
@@ -79,7 +196,8 @@ impl App {
                             Some("uri"),
                             Some(&arg),
                         );
-                        self.status = format_status_with_report(err, saved.as_deref());
+                        self.status =
+                            self.format_localized_status_with_report(err, saved.as_deref());
                     }
                 }
             } else {
@@ -147,7 +265,7 @@ impl App {
                     }
                 }
             } else if !eqntide_bridge::is_valid_session_id(&request.session_id) {
-                self.status = "Ignored invalid Office session identifier.".into();
+                self.status = self.tr(TextKey::SessionInvalidId).into();
             } else {
                 self.busy = true;
                 let id = request.session_id;
@@ -215,7 +333,8 @@ impl App {
                             payload_label,
                             payload_text,
                         );
-                        self.status = format_status_with_report(err, saved.as_deref());
+                        self.status =
+                            self.format_localized_status_with_report(err, saved.as_deref());
                         return false;
                     }
                 }
@@ -242,9 +361,8 @@ impl App {
                     payload_label,
                     payload_text,
                 );
-                let base =
-                    format!("Could not load equation; existing document retained: {err_text}");
-                self.status = format_status_with_report(base, saved.as_deref());
+                let base = self.tr_fmt(TextKey::SessionLoadError, &[("err_text", &err_text)]);
+                self.status = self.format_localized_status_with_report(base, saved.as_deref());
                 false
             }
         }
@@ -353,7 +471,13 @@ impl App {
 
     /// Explain why OMML is unavailable for the active Office session, if restricted.
     pub(super) fn omml_disabled_reason(&self) -> Option<&'static str> {
-        self.session.as_ref().and(self.session_omml_disabled_reason)
+        self.session.as_ref()?;
+        self.session_omml_disabled_reason
+            .map(|reason| match self.session_source_app.as_deref() {
+                Some("wps_slides") => self.tr(TextKey::SessionWpsOmmlUnsupported),
+                Some("powerpoint") => self.tr(TextKey::SessionPowerpointOmmlUnsupported),
+                _ => reason,
+            })
     }
 
     /// Saves or cancels the active Office session (or writes standalone MathML to disk).
@@ -368,34 +492,36 @@ impl App {
             }
         }
         if save && self.command_input.is_some() {
-            self.status =
-                "Complete the LaTeX command with Tab/Enter or cancel with Esc before saving."
-                    .into();
+            self.status = self.tr(TextKey::SessionCompleteCommand).into();
             return;
         }
         if save && self.draft_dirty {
-            self.status = "Wait for valid LaTeX before saving.".into();
+            self.status = self.tr(TextKey::SessionWaitValid).into();
             return;
         }
         if save && self.session.is_some() {
             let math = self.editor.math();
             if self.target == "omml" {
                 if let Some(unsupported) = eqntide::check_omml_unsupported(&math) {
-                    self.status = format!(
-                        "{unsupported} is not supported in OMML. Switch target to MathType to insert."
+                    self.status = self.tr_fmt(
+                        TextKey::SessionOmmlUnsupported,
+                        &[("unsupported", unsupported)],
                     );
                     return;
                 }
             } else if self.target == "mathtype" {
                 if let Some(unsupported) = eqntide::check_mathtype_unsupported(&math) {
-                    self.status = format!("{unsupported} is not supported in MathType.");
+                    self.status = self.tr_fmt(
+                        TextKey::SessionMathtypeUnsupported,
+                        &[("unsupported", unsupported)],
+                    );
                     return;
                 }
             }
         }
         if self.session.is_none() && save {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("MathML", &["mathml"])
+                .add_filter(self.tr(TextKey::SessionMathmlFilter), &["mathml"])
                 .set_file_name("equation.mathml")
                 .save_file()
             {
@@ -462,7 +588,7 @@ impl App {
         self.flush_settings();
         self.close_deadline = Some(Instant::now() + Duration::from_secs(3));
         self.busy = true;
-        self.status = "Returning the result to Office…".into();
+        self.status = self.tr(TextKey::SessionReturning).into();
         ctx.request_repaint();
     }
 
@@ -493,11 +619,14 @@ impl App {
     pub(super) fn draw_save_button(&mut self, ui: &mut egui::Ui) {
         let (label, tooltip) = if self.session.is_some() {
             (
-                "Save & Return to Document",
-                "Save & Return to Document (Ctrl+S)",
+                self.tr(TextKey::SessionSaveReturn),
+                self.tr(TextKey::SessionSaveReturnTooltip),
             )
         } else {
-            ("Save MathML", "Save MathML (Ctrl+S)")
+            (
+                self.tr(TextKey::SessionSaveMathml),
+                self.tr(TextKey::SessionSaveMathmlTooltip),
+            )
         };
         let enabled = self.can_save() && !self.draft_dirty && self.command_input.is_none();
         let tokens = self.theme_tokens(ui);
@@ -559,14 +688,64 @@ impl App {
     }
 }
 
-/// Appends a saved error report bundle path to a status message when diagnostics were written.
-pub(super) fn format_status_with_report(
-    base: impl Into<String>,
-    bundle_dir: Option<&Path>,
-) -> String {
-    let base = base.into();
-    match bundle_dir {
-        Some(dir_path) => format!("{base} — Error report saved: {}", dir_path.display()),
-        None => base,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::Language;
+
+    fn session_app() -> App {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        App::from_parts(None, crate::EventSender::new(sender), receiver, vec![])
+    }
+
+    #[test]
+    fn standard_bridge_status_tracks_language_changes() {
+        let mut app = session_app();
+        app.language = Language::Vi;
+        app.refresh_bridge_status_language();
+        assert_eq!(app.bridge_status, app.tr(TextKey::SessionBridgeConnecting));
+        app.bridge_ready = true;
+        app.refresh_bridge_status_language();
+        assert_eq!(app.bridge_status, app.tr(TextKey::SessionBridgeExternal));
+        app.language = Language::En;
+        app.refresh_bridge_status_language();
+        assert_eq!(app.bridge_status, app.tr(TextKey::SessionBridgeExternal));
+        app.bridge_ready = false;
+        app.bridge_status = "Custom bridge failure".into();
+        app.refresh_bridge_status_language();
+        assert_eq!(app.bridge_status, "Custom bridge failure");
+    }
+
+    #[test]
+    fn worker_messages_translate_known_wrappers_and_preserve_details() {
+        let mut app = session_app();
+        app.language = Language::Vi;
+        assert_eq!(
+            app.localize_status_message("Cannot pin selection: Select a non-empty LaTeX formula."),
+            app.tr_fmt(
+                TextKey::PinsCannotPin,
+                &[("error", app.tr(TextKey::PinsEmptySelection))]
+            ),
+        );
+        assert_eq!(
+            app.localize_status_message("Could not open background image: missing.png"),
+            app.tr_fmt(
+                TextKey::SettingsBackgroundOpenError,
+                &[("err", "missing.png")]
+            ),
+        );
+        assert_eq!(
+            app.localize_status_message(
+                "Failed to read bridge token '/tmp/token': permission denied"
+            ),
+            app.tr_fmt(
+                TextKey::BridgeTokenReadError,
+                &[("path", "/tmp/token"), ("err", "permission denied")]
+            ),
+        );
+        assert_eq!(
+            app.localize_status_message("Unknown worker failure"),
+            "Unknown worker failure"
+        );
     }
 }

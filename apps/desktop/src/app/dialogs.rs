@@ -2,6 +2,7 @@
 
 use super::{App, MatrixDialog};
 use crate::{
+    i18n::TextKey,
     shortcuts::{self, ShortcutConflict},
     theme::{self, ThemeTokens},
     ui::{modal, widgets},
@@ -67,32 +68,32 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_min_width(MATRIX_MIN_INNER_WIDTH);
                 ui.vertical_centered(|ui| {
-                    ui.heading("Custom matrix");
+                    ui.heading(self.tr(TextKey::MatrixTitle));
                 });
                 ui.add_space(theme::SPACE_LG);
                 let grid_resp = egui::Grid::new("matrix-settings")
                     .spacing([32.0, 10.0])
                     .show(ui, |ui| {
-                        ui.label("Rows");
+                        ui.label(self.tr(TextKey::MatrixRows));
                         rows_id = ui
                             .add(egui::DragValue::new(&mut settings.rows).range(1..=20))
                             .id;
                         ui.end_row();
-                        ui.label("Columns");
+                        ui.label(self.tr(TextKey::MatrixColumns));
                         cols_id = ui
                             .add(egui::DragValue::new(&mut settings.columns).range(1..=20))
                             .id;
                         ui.end_row();
-                        ui.label("Delimiters");
-                        const FENCES: &[(&str, &str)] = &[
-                            ("none", "None"),
-                            ("parentheses", "Parentheses ( )"),
-                            ("brackets", "Brackets [ ]"),
-                            ("braces", "Braces { }"),
-                            ("bars", "Bars | |"),
-                            ("double-bars", "Double bars ‖ ‖"),
-                            ("left-brace", "Left brace {"),
-                            ("left-bracket", "Left bracket ["),
+                        ui.label(self.tr(TextKey::MatrixDelimiters));
+                        const FENCES: &[(&str, TextKey)] = &[
+                            ("none", TextKey::MatrixNone),
+                            ("parentheses", TextKey::MatrixParentheses),
+                            ("brackets", TextKey::MatrixBrackets),
+                            ("braces", TextKey::MatrixBraces),
+                            ("bars", TextKey::MatrixBars),
+                            ("double-bars", TextKey::MatrixDoubleBars),
+                            ("left-brace", TextKey::MatrixLeftBrace),
+                            ("left-bracket", TextKey::MatrixLeftBracket),
                         ];
                         fence_id = egui::ComboBox::from_id_salt("matrix-fence")
                             .width(MATRIX_COMBO_WIDTH)
@@ -100,14 +101,20 @@ impl App {
                                 FENCES
                                     .iter()
                                     .find(|(value, _)| *value == settings.fence)
-                                    .map_or("Parentheses ( )", |&(_, label)| label),
+                                    .map_or(self.tr(TextKey::MatrixParentheses), |&(_, key)| {
+                                        self.tr(key)
+                                    }),
                             )
                             .popup_style(tokens.combo_popup_style())
                             .show_ui(ui, |ui| {
-                                for &(value, label) in FENCES {
+                                for &(value, key) in FENCES {
                                     let selected = settings.fence == value;
                                     widgets::with_selectable_style(ui, tokens, selected, |ui| {
-                                        ui.selectable_value(&mut settings.fence, value, label)
+                                        ui.selectable_value(
+                                            &mut settings.fence,
+                                            value,
+                                            self.tr(key),
+                                        )
                                     });
                                 }
                             })
@@ -122,11 +129,13 @@ impl App {
                     button_row_width,
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| {
-                        let cancel_resp = widgets::standard_button(ui, "Cancel");
+                        let cancel_resp =
+                            widgets::standard_button(ui, self.tr(TextKey::CommonCancel));
                         cancel_id = cancel_resp.id;
                         cancel = cancel_resp.clicked();
 
-                        let insert_resp = widgets::primary_button(ui, tokens, true, "Save");
+                        let insert_resp =
+                            widgets::primary_button(ui, tokens, true, self.tr(TextKey::CommonSave));
                         insert_id = insert_resp.id;
                         insert = insert_resp.clicked();
                     },
@@ -193,38 +202,57 @@ impl App {
                 ui.set_min_width(CONFLICT_MIN_INNER_WIDTH);
                 ui.set_max_width(420.0);
                 let heading = match dialog.conflict {
-                    ShortcutConflict::System(_) => "Shortcut reserved",
-                    ShortcutConflict::Palette(_) => "Shortcut already in use",
+                    ShortcutConflict::System(_) => self.tr(TextKey::ShortcutsReservedTitle),
+                    ShortcutConflict::Palette(_) => self.tr(TextKey::ShortcutsConflictTitle),
                 };
                 ui.vertical_centered(|ui| {
                     ui.heading(heading);
                 });
                 ui.add_space(theme::SPACE_MD);
 
-                let target_label = shortcuts::palette_label(dialog.target_source);
+                let target_label = crate::i18n::palette_item_label(
+                    self.language,
+                    shortcuts::palette_label(dialog.target_source),
+                );
                 match dialog.conflict {
                     ShortcutConflict::System(system_action) => {
-                        ui.label(format!(
-                            "{} is reserved for system command \"{}\".",
-                            dialog.attempted_chord, system_action
+                        let command = shortcuts::SYSTEM_SHORTCUTS
+                            .iter()
+                            .find(|entry| entry.label == system_action)
+                            .map_or(system_action, |entry| self.tr(entry.text_key));
+                        ui.label(self.tr_fmt(
+                            TextKey::ShortcutsReservedMessage,
+                            &[
+                                ("chord", &dialog.attempted_chord.to_string()),
+                                ("command", command),
+                            ],
                         ));
                     }
                     ShortcutConflict::Palette(existing_source) => {
-                        let existing_label = shortcuts::palette_label(existing_source);
-                        ui.label(format!(
-                            "{} is already assigned to {} ({}).",
-                            dialog.attempted_chord, existing_label, existing_source
+                        let existing_label = crate::i18n::palette_item_label(
+                            self.language,
+                            shortcuts::palette_label(existing_source),
+                        );
+                        ui.label(self.tr_fmt(
+                            TextKey::ShortcutsAssignedMessage,
+                            &[
+                                ("chord", &dialog.attempted_chord.to_string()),
+                                ("label", existing_label),
+                                ("source", existing_source),
+                            ],
                         ));
                         if let Some(previous_chord) = dialog.target_previous {
                             ui.add_space(theme::SPACE_XS);
                             ui.label(
-                                egui::RichText::new(format!(
-                                    "Replace clears {} from {}. Swap moves {} from {} to {}.",
-                                    existing_label,
-                                    dialog.attempted_chord,
-                                    previous_chord,
-                                    target_label,
-                                    existing_label
+                                egui::RichText::new(self.tr_fmt(
+                                    TextKey::ShortcutsReplaceSwapHint,
+                                    &[
+                                        ("chord", &dialog.attempted_chord.to_string()),
+                                        ("label", existing_label),
+                                        ("other_chord", &previous_chord.to_string()),
+                                        ("other_label", target_label),
+                                        ("target_label", existing_label),
+                                    ],
                                 ))
                                 .small()
                                 .color(tokens.text_muted),
@@ -241,7 +269,12 @@ impl App {
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| match dialog.conflict {
                         ShortcutConflict::System(_) => {
-                            let cancel_resp = widgets::primary_button(ui, tokens, true, "Cancel");
+                            let cancel_resp = widgets::primary_button(
+                                ui,
+                                tokens,
+                                true,
+                                self.tr(TextKey::CommonCancel),
+                            );
                             let cancel_id = cancel_resp.id;
                             tab_ids.push(cancel_id);
                             button_ids.push(cancel_id);
@@ -251,10 +284,17 @@ impl App {
                             }
                         }
                         ShortcutConflict::Palette(existing_source) => {
-                            let cancel_resp = widgets::standard_button(ui, "Cancel");
-                            let replace_resp = widgets::primary_button(ui, tokens, true, "Replace");
+                            let cancel_resp =
+                                widgets::standard_button(ui, self.tr(TextKey::CommonCancel));
+                            let replace_resp = widgets::primary_button(
+                                ui,
+                                tokens,
+                                true,
+                                self.tr(TextKey::ShortcutsReplace),
+                            );
                             let swap_id = if dialog.target_previous.is_some() {
-                                let swap_resp = widgets::standard_button(ui, "Swap");
+                                let swap_resp =
+                                    widgets::standard_button(ui, self.tr(TextKey::ShortcutsSwap));
                                 if swap_resp.clicked() {
                                     chosen_action = Some(ConflictAction::Swap(existing_source));
                                 }
@@ -361,16 +401,15 @@ impl App {
                     ui.set_max_width(320.0);
                 }
                 ui.vertical_centered(|ui| {
-                    ui.heading("Finish current equation");
+                    ui.heading(self.tr(TextKey::SessionFinishTitle));
                 });
                 if self.batch_run.running {
                     ui.add_space(theme::SPACE_SM);
-                    ui.label(
-                        "A document is being converted. Stop the batch and wait before closing.",
-                    );
+                    ui.label(self.tr(TextKey::SessionBatchActive));
                     ui.scope(|ui| {
                         ui.spacing_mut().button_padding = modal::MODAL_BUTTON_PADDING;
-                        let stop_resp = widgets::standard_button(ui, "Stop batch");
+                        let stop_resp =
+                            widgets::standard_button(ui, self.tr(TextKey::SessionStopBatch));
                         tab_ids.push(stop_resp.id);
                         button_ids.push(stop_resp.id);
                         default_id = Some(stop_resp.id);
@@ -382,25 +421,41 @@ impl App {
                 ui.add_space(theme::SPACE_LG);
                 let actions_enabled = !self.busy && !self.batch_run.running;
                 ui.add_enabled_ui(actions_enabled, |ui| {
-                    modal::centered_button_row(ui, &["Save", "Discard", "Cancel"], 320.0, |ui| {
-                        let save_resp = widgets::primary_button(ui, tokens, true, "Save");
-                        let discard_resp = widgets::standard_button(ui, "Discard");
-                        let cancel_resp = widgets::standard_button(ui, "Cancel");
+                    modal::centered_button_row(
+                        ui,
+                        &[
+                            self.tr(TextKey::CommonSave),
+                            self.tr(TextKey::SessionDiscard),
+                            self.tr(TextKey::CommonCancel),
+                        ],
+                        320.0,
+                        |ui| {
+                            let save_resp = widgets::primary_button(
+                                ui,
+                                tokens,
+                                true,
+                                self.tr(TextKey::CommonSave),
+                            );
+                            let discard_resp =
+                                widgets::standard_button(ui, self.tr(TextKey::SessionDiscard));
+                            let cancel_resp =
+                                widgets::standard_button(ui, self.tr(TextKey::CommonCancel));
 
-                        if actions_enabled {
-                            tab_ids.extend([save_resp.id, discard_resp.id, cancel_resp.id]);
-                            button_ids.extend([save_resp.id, discard_resp.id, cancel_resp.id]);
-                            default_id.get_or_insert(save_resp.id);
-                        }
+                            if actions_enabled {
+                                tab_ids.extend([save_resp.id, discard_resp.id, cancel_resp.id]);
+                                button_ids.extend([save_resp.id, discard_resp.id, cancel_resp.id]);
+                                default_id.get_or_insert(save_resp.id);
+                            }
 
-                        if save_resp.clicked() {
-                            action = Some(FinishAction::Save);
-                        } else if discard_resp.clicked() {
-                            action = Some(FinishAction::Discard);
-                        } else if cancel_resp.clicked() {
-                            action = Some(FinishAction::Cancel);
-                        }
-                    });
+                            if save_resp.clicked() {
+                                action = Some(FinishAction::Save);
+                            } else if discard_resp.clicked() {
+                                action = Some(FinishAction::Discard);
+                            } else if cancel_resp.clicked() {
+                                action = Some(FinishAction::Cancel);
+                            }
+                        },
+                    );
                 });
             });
 

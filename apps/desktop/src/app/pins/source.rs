@@ -1,7 +1,7 @@
 //! Source-editor pin selection, temporary commands, and undoable text replacement.
 
 use super::{normalize, App, Placement};
-use crate::settings::StartupFocus;
+use crate::{i18n::TextKey, settings::StartupFocus};
 use eframe::egui::{
     self,
     text::{CCursor, CCursorRange},
@@ -31,7 +31,10 @@ impl App {
     /// Clears pin validation feedback when the document is edited.
     pub(in crate::app) fn clear_source_pin_error(&mut self) {
         self.pins.source_error = None;
-        if self.status.starts_with("Cannot pin selection:") {
+        if self
+            .status
+            .starts_with(self.tr(TextKey::PinsCannotPinPrefix))
+        {
             self.status.clear();
         }
     }
@@ -79,7 +82,7 @@ impl App {
         }
         let source = &self.latex[range];
         let result = if source.trim().is_empty() {
-            Err("Select a non-empty LaTeX formula.".into())
+            Err(self.tr(TextKey::PinsEmptySelection).to_owned())
         } else {
             Self::parse_desktop_latex(source)
         };
@@ -94,7 +97,7 @@ impl App {
                 }
             }
             Err(error) => {
-                let message = format!("Cannot pin selection: {error}");
+                let message = self.tr_fmt(TextKey::PinsCannotPin, &[("error", &error)]);
                 self.status = message.clone();
                 self.pins.source_error = Some(message);
                 self.pending_focus_restore = Some(StartupFocus::Latex);
@@ -110,7 +113,7 @@ impl App {
         let target = source.range;
         if self.latex.get(target.clone()) != Some(source.trigger.as_str()) {
             self.pins.open = false;
-            self.status = "LaTeX changed while the pin picker was open.".into();
+            self.status = self.tr(TextKey::PinsSourceChanged).to_owned();
             self.pending_focus_restore = Some(StartupFocus::Latex);
             return true;
         }

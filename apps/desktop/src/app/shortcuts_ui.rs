@@ -1,7 +1,8 @@
 //! Settings keyboard shortcuts card covering fixed system bindings and customizable palette keys.
 
-use super::{App, ShortcutCategoryFilter, ShortcutConflictDialog};
+use super::{settings_ui::attach_tooltip, App, ShortcutCategoryFilter, ShortcutConflictDialog};
 use crate::{
+    i18n::TextKey,
     palette,
     shortcuts::{self, ShortcutChord, ShortcutKey, ShortcutMap},
     theme::{self, ThemeTokens},
@@ -11,7 +12,7 @@ use eframe::egui::{self, Vec2};
 
 const SHORTCUT_ROW_HEIGHT: f32 = 36.0;
 const SHORTCUT_SYSTEM_ROW_HEIGHT: f32 = 32.0;
-const SHORTCUT_CAPTURE_BUTTON_WIDTH: f32 = 128.0;
+const SHORTCUT_CAPTURE_BUTTON_WIDTH: f32 = 160.0;
 const SHORTCUT_CLEAR_BUTTON_WIDTH: f32 = 28.0;
 const SHORTCUT_LEFT_COLUMN_RATIO: f32 = 0.30;
 const SHORTCUT_COLUMN_GAP: f32 = theme::SPACE_XL;
@@ -20,10 +21,6 @@ const SHORTCUT_SCROLL_HEIGHT: f32 = shortcuts::SYSTEM_SHORTCUTS.len() as f32
     * SHORTCUT_SYSTEM_ROW_HEIGHT
     + (shortcuts::SYSTEM_SHORTCUTS.len() - 1) as f32 * theme::SPACE_XS;
 const SHORTCUT_ICON_SIZE: Vec2 = Vec2::new(44.0, 28.6);
-const SHORTCUT_CAPTURE_HINT: &str =
-    "Press Ctrl, Alt, or F1–F12 to bind · Backspace clears · Esc cancels";
-const SHORTCUT_CAPTURE_RESERVED_HINT: &str =
-    "Reserved for text editing, clipboard, or navigation · Backspace clears · Esc cancels";
 
 impl App {
     /// Persists active palette shortcut overrides and triggers an immediate settings flush.
@@ -43,19 +40,21 @@ impl App {
                 Vec2::new(ui.available_width(), theme::BUTTON_HEIGHT),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    ui.label(egui::RichText::new("Keyboard Shortcuts").strong());
+                    ui.label(egui::RichText::new(self.tr(TextKey::ShortcutsTitle)).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         (search_has_focus, search_activated) =
                             self.draw_palette_shortcut_filters(ui, tokens);
 
                         let can_reset = !self.shortcuts.is_default();
-                        if ui
-                            .add_enabled(
+                        if attach_tooltip(
+                            ui.add_enabled(
                                 can_reset,
-                                egui::Button::new("Reset to defaults")
+                                egui::Button::new(self.tr(TextKey::ShortcutsReset))
                                     .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
-                            )
-                            .clicked()
+                            ),
+                            self.tr(TextKey::ShortcutsResetTooltip),
+                        )
+                        .clicked()
                         {
                             self.shortcuts = ShortcutMap::default_map();
                             self.shortcut_capture = None;
@@ -91,7 +90,7 @@ impl App {
             ui.horizontal_top(|ui| {
                 let item_spacing_x = ui.spacing().item_spacing.x;
                 ui.spacing_mut().item_spacing.x = 0.0;
-                draw_system_shortcuts_group(ui, tokens, left_width, item_spacing_x);
+                draw_system_shortcuts_group(ui, tokens, self.language, left_width, item_spacing_x);
                 ui.add_space(SHORTCUT_COLUMN_GAP);
                 ui.allocate_ui_with_layout(
                     Vec2::new(right_width, 0.0),
@@ -107,10 +106,17 @@ impl App {
                                         .color(tokens.error_fg),
                                 );
                             } else {
-                                let target_label = shortcuts::palette_label(target_source);
+                                let target_label = crate::i18n::palette_item_label(
+                                    self.language,
+                                    shortcuts::palette_label(target_source),
+                                );
                                 ui.label(
-                                    egui::RichText::new(format!(
-                                        "Recording for {target_label} — {SHORTCUT_CAPTURE_HINT}"
+                                    egui::RichText::new(self.tr_fmt(
+                                        TextKey::ShortcutsRecording,
+                                        &[
+                                            ("target_label", target_label),
+                                            ("hint", self.tr(TextKey::ShortcutsCaptureHint)),
+                                        ],
                                     ))
                                     .small()
                                     .color(tokens.text_muted),
@@ -132,14 +138,18 @@ impl App {
         tokens: ThemeTokens,
     ) -> (bool, bool) {
         let selected_text = match self.shortcut_filter {
-            ShortcutCategoryFilter::All => "All categories",
-            ShortcutCategoryFilter::AssignedOnly => "Assigned only",
-            ShortcutCategoryFilter::Group(group_id) => {
-                palette::ui_group(group_id).map_or(group_id, |group| group.label)
-            }
+            ShortcutCategoryFilter::All => self.tr(TextKey::ShortcutsAllCategories),
+            ShortcutCategoryFilter::AssignedOnly => self.tr(TextKey::ShortcutsAssignedOnly),
+            ShortcutCategoryFilter::Group(group_id) => palette::ui_group(group_id)
+                .map_or(group_id, |group| {
+                    crate::i18n::palette_group_label(self.language, group.id, group.label)
+                }),
         };
+        let all_categories = self.tr(TextKey::ShortcutsAllCategories);
+        let assigned_only = self.tr(TextKey::ShortcutsAssignedOnly);
+        let language = self.language;
         let before_filter = self.shortcut_filter;
-        egui::ComboBox::from_id_salt("shortcut-category-filter")
+        let combo_resp = egui::ComboBox::from_id_salt("shortcut-category-filter")
             .width(196.0)
             .selected_text(selected_text)
             .popup_style(tokens.combo_popup_style())
@@ -147,22 +157,33 @@ impl App {
                 let mut render_option = |value: ShortcutCategoryFilter, label: &str| {
                     let is_selected = self.shortcut_filter == value;
                     ui::widgets::with_selectable_style(ui, tokens, is_selected, |ui| {
-                        ui.selectable_value(&mut self.shortcut_filter, value, label)
+                        attach_tooltip(
+                            ui.selectable_value(&mut self.shortcut_filter, value, label),
+                            label,
+                        )
                     });
                 };
-                render_option(ShortcutCategoryFilter::All, "All categories");
-                render_option(ShortcutCategoryFilter::AssignedOnly, "Assigned only");
+                render_option(ShortcutCategoryFilter::All, all_categories);
+                render_option(ShortcutCategoryFilter::AssignedOnly, assigned_only);
                 for group in palette::UI_GROUPS {
-                    render_option(ShortcutCategoryFilter::Group(group.id), group.label);
+                    render_option(
+                        ShortcutCategoryFilter::Group(group.id),
+                        crate::i18n::palette_group_label(language, group.id, group.label),
+                    );
                 }
             });
+        attach_tooltip(
+            combo_resp.response,
+            self.tr(TextKey::ShortcutsCategoryFilterTooltip),
+        );
         let mut search_activated = self.shortcut_filter != before_filter;
 
+        let search_hint = self.tr(TextKey::ShortcutsSearch);
         let search_resp = ui.add_sized(
             [240.0, theme::BUTTON_HEIGHT],
-            egui::TextEdit::singleline(&mut self.shortcut_search)
-                .hint_text("Search label, LaTeX, or shortcut…"),
+            egui::TextEdit::singleline(&mut self.shortcut_search).hint_text(search_hint),
         );
+        let search_resp = attach_tooltip(search_resp, self.tr(TextKey::ShortcutsSearchTooltip));
         let search_has_focus = search_resp.has_focus();
         search_activated |= search_resp.gained_focus() || search_resp.changed();
         (search_has_focus, search_activated)
@@ -244,10 +265,10 @@ impl App {
                 self.shortcut_capture_error = None;
             }
             CaptureOutcome::Invalid => {
-                self.shortcut_capture_error = Some(SHORTCUT_CAPTURE_HINT.into());
+                self.shortcut_capture_error = Some(self.tr(TextKey::ShortcutsCaptureHint).into());
             }
             CaptureOutcome::Reserved => {
-                self.shortcut_capture_error = Some(SHORTCUT_CAPTURE_RESERVED_HINT.into());
+                self.shortcut_capture_error = Some(self.tr(TextKey::ShortcutsReservedHint).into());
             }
             CaptureOutcome::Chord(chord) => {
                 self.shortcut_capture = None;
@@ -273,7 +294,7 @@ impl App {
     fn draw_palette_shortcuts_list(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
         let rows = self.filtered_palette_rows();
         if rows.is_empty() {
-            ui.weak("No palette items match the current filter.");
+            ui.weak(self.tr(TextKey::ShortcutsNoMatches));
             return;
         }
 
@@ -328,7 +349,12 @@ impl App {
                                             SHORTCUT_ICON_SIZE,
                                             atlas.pixel_size,
                                         ))
-                                        .on_hover_text(row.label);
+                                        .on_hover_text(
+                                            crate::i18n::palette_item_label(
+                                                self.language,
+                                                row.label,
+                                            ),
+                                        );
                                     } else {
                                         ui.allocate_space(SHORTCUT_ICON_SIZE);
                                     }
@@ -343,18 +369,24 @@ impl App {
                                                     theme::BUTTON_HEIGHT,
                                                 )),
                                             );
-                                            if clear_resp.on_hover_text("Clear shortcut").clicked()
+                                            if attach_tooltip(
+                                                clear_resp,
+                                                self.tr(TextKey::ShortcutsClear),
+                                            )
+                                            .clicked()
                                             {
                                                 clicked_clear = Some(row.source);
                                             }
 
                                             let button_text = if is_recording {
-                                                egui::RichText::new("Press shortcut…")
+                                                egui::RichText::new(
+                                                    self.tr(TextKey::ShortcutsPress),
+                                                )
                                             } else if let Some(chord) = binding {
                                                 egui::RichText::new(chord.to_canonical_string())
                                                     .monospace()
                                             } else {
-                                                egui::RichText::new("Set shortcut")
+                                                egui::RichText::new(self.tr(TextKey::ShortcutsSet))
                                                     .color(tokens.text_muted)
                                             };
                                             let capture_btn = ui::widgets::with_selectable_style(
@@ -378,7 +410,14 @@ impl App {
                                                     )
                                                 },
                                             );
-                                            if capture_btn.clicked() {
+                                            let capture_tooltip = if is_recording {
+                                                self.tr(TextKey::ShortcutsRecordingTooltip)
+                                            } else {
+                                                self.tr(TextKey::ShortcutsCaptureTooltip)
+                                            };
+                                            if attach_tooltip(capture_btn, capture_tooltip)
+                                                .clicked()
+                                            {
                                                 clicked_record = Some((row.source, is_recording));
                                             }
 
@@ -398,7 +437,10 @@ impl App {
                                                         )
                                                         .truncate(),
                                                     )
-                                                    .on_hover_text(row.label);
+                                                    .on_hover_text(crate::i18n::palette_item_label(
+                                                        self.language,
+                                                        row.label,
+                                                    ));
                                                 },
                                             );
                                         },
@@ -442,7 +484,7 @@ impl App {
     }
 
     fn filtered_palette_rows(&self) -> Vec<PaletteShortcutRow> {
-        let query = self.shortcut_search.trim().to_ascii_lowercase();
+        let query = self.shortcut_search.trim().to_lowercase();
         let mut rows = Vec::new();
         for group in palette::UI_GROUPS {
             if let ShortcutCategoryFilter::Group(selected_group) = self.shortcut_filter {
@@ -456,7 +498,9 @@ impl App {
                 {
                     continue;
                 }
-                if !query.is_empty() && !matches_query(&query, label, source, binding) {
+                if !query.is_empty()
+                    && !matches_query(self.language, &query, label, source, binding)
+                {
                     continue;
                 }
                 rows.push(PaletteShortcutRow { label, source });
@@ -483,6 +527,7 @@ enum CaptureOutcome {
 fn draw_system_shortcuts_group(
     ui: &mut egui::Ui,
     tokens: ThemeTokens,
+    language: crate::i18n::Language,
     width: f32,
     item_spacing_x: f32,
 ) {
@@ -526,12 +571,18 @@ fn draw_system_shortcuts_group(
                                                 ui.set_max_width(ui.available_width());
                                                 ui.add(
                                                     egui::Label::new(
-                                                        egui::RichText::new(entry.label)
-                                                            .color(tokens.text_primary),
+                                                        egui::RichText::new(crate::i18n::text(
+                                                            language,
+                                                            entry.text_key,
+                                                        ))
+                                                        .color(tokens.text_primary),
                                                     )
                                                     .truncate(),
                                                 )
-                                                .on_hover_text(entry.label);
+                                                .on_hover_text(crate::i18n::text(
+                                                    language,
+                                                    entry.text_key,
+                                                ));
                                             },
                                         );
                                     },
@@ -544,21 +595,25 @@ fn draw_system_shortcuts_group(
     );
 }
 
-fn matches_query(query: &str, label: &str, source: &str, binding: Option<ShortcutChord>) -> bool {
-    if label.to_ascii_lowercase().contains(query)
-        || source.to_ascii_lowercase().contains(query)
+fn matches_query(
+    language: crate::i18n::Language,
+    query: &str,
+    label: &str,
+    source: &str,
+    binding: Option<ShortcutChord>,
+) -> bool {
+    if crate::i18n::palette_item_label(language, label)
+        .to_lowercase()
+        .contains(query)
+        || label.to_lowercase().contains(query)
+        || source.to_lowercase().contains(query)
         || palette::tooltip_source(source)
-            .to_ascii_lowercase()
+            .to_lowercase()
             .contains(query)
     {
         return true;
     }
-    binding.is_some_and(|chord| {
-        chord
-            .to_canonical_string()
-            .to_ascii_lowercase()
-            .contains(query)
-    })
+    binding.is_some_and(|chord| chord.to_canonical_string().to_lowercase().contains(query))
 }
 
 fn is_reserved_editing_or_navigation_key(key: egui::Key, modifiers: egui::Modifiers) -> bool {

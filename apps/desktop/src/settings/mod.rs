@@ -159,6 +159,8 @@ pub(crate) enum StartupFocus {
 pub(crate) struct Settings {
     pub(crate) zoom: f32,
     pub(crate) theme: ThemeMode,
+    /// Desktop interface language persisted as its locale code.
+    pub(crate) language: crate::i18n::Language,
     /// Icon style (`math` or `outline`) used in the sidebar and symbol palette.
     pub(crate) icon_style: IconStyle,
     /// Display/preview symbol notation (`textbook` by default or `ams`).
@@ -202,6 +204,7 @@ impl Default for Settings {
         Self {
             zoom: DEFAULT_ZOOM,
             theme: ThemeMode::System,
+            language: crate::i18n::Language::En,
             icon_style: IconStyle::Math,
             symbol_notation: eqntide::SymbolNotation::Textbook,
             background_mode: BackgroundMode::Solid,

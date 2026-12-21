@@ -1,6 +1,7 @@
 //! Formula removal confirmation using the shared desktop modal presentation.
 
 use super::App;
+use crate::i18n::TextKey;
 use crate::{
     theme::{self, ThemeTokens},
     ui::{modal, widgets},
@@ -54,25 +55,30 @@ impl App {
             .show(context, |ui| {
                 ui.set_min_width(MIN_INNER_WIDTH);
                 ui.vertical_centered(|ui| {
-                    ui.heading(format!("Remove pinned formula {slot}?"));
+                    ui.heading(
+                        self.tr_fmt(TextKey::PinsRemoveConfirm, &[("slot", &slot.to_string())]),
+                    );
                 });
                 ui.add_space(theme::SPACE_LG);
                 let font = egui::TextStyle::Button.resolve(ui.style());
-                let actions_width = ["Remove", "Cancel"]
-                    .iter()
-                    .map(|label| {
-                        ui.fonts_mut(|fonts| {
-                            fonts
-                                .layout_no_wrap(
-                                    (*label).into(),
-                                    font.clone(),
-                                    egui::Color32::PLACEHOLDER,
-                                )
-                                .size()
-                                .x
-                        }) + modal::MODAL_BUTTON_PADDING.x * 2.0
-                    })
-                    .sum::<f32>()
+                let actions_width = [
+                    self.tr(TextKey::CommonRemove),
+                    self.tr(TextKey::CommonCancel),
+                ]
+                .iter()
+                .map(|label| {
+                    ui.fonts_mut(|fonts| {
+                        fonts
+                            .layout_no_wrap(
+                                (*label).into(),
+                                font.clone(),
+                                egui::Color32::PLACEHOLDER,
+                            )
+                            .size()
+                            .x
+                    }) + modal::MODAL_BUTTON_PADDING.x * 2.0
+                })
+                .sum::<f32>()
                     + ui.spacing().item_spacing.x;
                 ui.horizontal(|ui| {
                     ui.add_space(((ui.available_width() - actions_width) * 0.5).max(0.0));
@@ -81,9 +87,14 @@ impl App {
                         actions_width,
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            let remove_response =
-                                widgets::primary_button(ui, tokens, true, "Remove");
-                            let cancel_response = widgets::standard_button(ui, "Cancel");
+                            let remove_response = widgets::primary_button(
+                                ui,
+                                tokens,
+                                true,
+                                self.tr(TextKey::CommonRemove),
+                            );
+                            let cancel_response =
+                                widgets::standard_button(ui, self.tr(TextKey::CommonCancel));
                             remove_id = remove_response.id;
                             cancel_id = cancel_response.id;
                             remove = remove_response.clicked();
