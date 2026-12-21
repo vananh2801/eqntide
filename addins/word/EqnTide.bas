@@ -27,6 +27,10 @@ Private Const wdInlineShapePicture As Long = 3
 Private Const wdInlineShapeLinkedPicture As Long = 4
 Private Const wdSelectionInlineShape As Long = 7
 Private Const wdOMathDisplay As Long = 0
+Private Const wdAlignParagraphCenter As Long = 1
+Private Const wdWithInTable As Long = 12
+Private Const wdUndefined As Long = 9999999
+Private Const MAX_CARET_SCAN_UTF16 As Long = 2000
 
 Private Const BRIDGE_ERR_NONE As Long = 0
 Private Const BRIDGE_ERR_HTTP As Long = 1
@@ -87,6 +91,7 @@ Private Type WordMutationSnapshot
     Suffix As String
     SuffixSpan As Long
     Phase As String
+    ParagraphFormats As Collection
 End Type
 
 Private m_CachedBridgeToken As String
@@ -602,6 +607,12 @@ Public Sub ToggleLatexMacro()
     If atCaret Then Set scope = scope.Paragraphs(1).Range.Duplicate
     Dim txt As String
     txt = scope.Text
+    If atCaret Then
+        If Not HasDelimitedLatexCue(txt) Then
+            ExpandWordCaretScope scope
+            txt = scope.Text
+        End If
+    End If
 
     Dim i As Long, handled As Boolean, stepCount As Long
     Dim batchFound As Long, batchConverted As Long
@@ -628,7 +639,25 @@ Public Sub ToggleLatexMacro()
 
             Dim matches() As LatexMatchSpan
             Dim matchCount As Long, enclosingIndex As Long, isBareLatex As Boolean
-            If CallAnalyzeLatex(txt, analyzeMode, caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr) Then
+            Dim analyzeOk As Boolean
+            analyzeOk = CallAnalyzeLatex(txt, analyzeMode, caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr)
+            If analyzeOk And atCaret Then
+                If enclosingIndex < 0 Or enclosingIndex >= matchCount Then
+                    If scope.Text <> txt Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: the Word scope changed during analysis."
+                    Dim expandedScope As Object
+                    Set expandedScope = scope.Duplicate
+                    ExpandWordCaretScope expandedScope
+                    If expandedScope.Start <> scope.Start Or expandedScope.End <> scope.End Then
+                        Set scope = expandedScope
+                        txt = scope.Text
+                        Set prefixRng = scope.Duplicate
+                        prefixRng.SetRange scope.Start, caretPos
+                        caretUtf16 = Len(prefixRng.Text)
+                        analyzeOk = CallAnalyzeLatex(txt, "caret", caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr)
+                    End If
+                End If
+            End If
+            If analyzeOk Then
                 If scope.Text <> txt Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: the Word scope changed during analysis."
                 If matchCount > 0 Then
                     Dim matchFonts() As Single, matchRanges() As Object
@@ -671,19 +700,23 @@ Public Sub ToggleLatexMacro()
                             If Not matchRanges(resolveLimit) Is Nothing Then
                                 batchFound = 1
                                 Dim singleRanges(0 To 0) As Object, singleItems(0 To 0) As String, singleRawTexts(0 To 0) As String
+                                Dim singleIsDisplay(0 To 0) As Boolean
                                 Set singleRanges(0) = matchRanges(resolveLimit)
                                 singleItems(0) = BuildBatchItemJson("0", matches(resolveLimit).LatexText, "latex", "flat_opc_mathtype", matchFonts(resolveLimit))
                                 singleRawTexts(0) = matches(resolveLimit).RawText
-                                FlushWordLatexBatch actionId, singleRanges, singleItems, singleRawTexts, 1, True, 1, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                                singleIsDisplay(0) = IsDisplayLatexDelimiter(matches(resolveLimit).Delimiter)
+                                FlushWordLatexBatch actionId, singleRanges, singleItems, singleRawTexts, singleIsDisplay, 1, True, 1, stepCount, batchConverted, bridgeAborted, lastHttpErr
                                 handled = True
                             End If
                         End If
                     Else
                         batchFound = matchCount
                         Dim chunkRanges() As Object, chunkItems() As String, chunkRawTexts() As String
+                        Dim chunkIsDisplay() As Boolean
                         ReDim chunkRanges(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
                         ReDim chunkItems(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
                         ReDim chunkRawTexts(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
+                        ReDim chunkIsDisplay(0 To MAX_SNIPPET_CHUNK_ITEMS - 1)
                         Dim chunkCount As Long, chunkBytes As Long, itemJson As String
                         chunkCount = 0
                         chunkBytes = 0
@@ -691,7 +724,7 @@ Public Sub ToggleLatexMacro()
                         For i = matchCount - 1 To 0 Step -1
                             itemJson = BuildBatchItemJson(CStr(i), matches(i).LatexText, "latex", "flat_opc_mathtype", matchFonts(i))
                             If chunkCount > 0 And (chunkCount >= MAX_SNIPPET_CHUNK_ITEMS Or chunkBytes + Len(itemJson) > MAX_SNIPPET_CHUNK_BYTES) Then
-                                FlushWordLatexBatch actionId, chunkRanges, chunkItems, chunkRawTexts, chunkCount, False, matchCount, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                                FlushWordLatexBatch actionId, chunkRanges, chunkItems, chunkRawTexts, chunkIsDisplay, chunkCount, False, matchCount, stepCount, batchConverted, bridgeAborted, lastHttpErr
                                 chunkCount = 0
                                 chunkBytes = 0
                                 If bridgeAborted Then Exit For
@@ -700,13 +733,14 @@ Public Sub ToggleLatexMacro()
                             Set matchRanges(i) = Nothing
                             chunkItems(chunkCount) = itemJson
                             chunkRawTexts(chunkCount) = matches(i).RawText
+                            chunkIsDisplay(chunkCount) = IsDisplayLatexDelimiter(matches(i).Delimiter)
                             chunkCount = chunkCount + 1
                             chunkBytes = chunkBytes + Len(itemJson)
                             YieldIfNeeded m_LastYield
                         Next i
                         Erase matchRanges
                         If chunkCount > 0 And Not bridgeAborted Then
-                            FlushWordLatexBatch actionId, chunkRanges, chunkItems, chunkRawTexts, chunkCount, False, matchCount, stepCount, batchConverted, bridgeAborted, lastHttpErr
+                            FlushWordLatexBatch actionId, chunkRanges, chunkItems, chunkRawTexts, chunkIsDisplay, chunkCount, False, matchCount, stepCount, batchConverted, bridgeAborted, lastHttpErr
                         Else
                             ReleaseBatchSlots chunkRanges, chunkItems, chunkCount
                         End If
@@ -882,7 +916,11 @@ Public Sub ToggleLatexMacro()
                                             repStart = shapeRange.Start
                                             repOrigEnd = shapeRange.End
                                             beforeStoryLen = scope.StoryLength
-                                            If TryReplaceWordRange(shapeRange, "$" & shpItems(shpChunkIdx).LatexText & "$", lastHttpErr, Nothing) Then
+                                            Dim shapeCentered As Boolean, shapeDelimiter As String
+                                            shapeCentered = IsWordCenterlineEquation(shapeRange)
+                                            shapeDelimiter = "$"
+                                            If shapeCentered Then shapeDelimiter = "$$"
+                                            If TryReplaceWordRange(shapeRange, shapeDelimiter & shpItems(shpChunkIdx).LatexText & shapeDelimiter, lastHttpErr, Nothing, False, shapeCentered) Then
                                                 batchConverted = batchConverted + 1
                                                 afterStoryLen = scope.StoryLength
                                                 RecordConvertedSpan pass1Starts, pass1Ends, pass1Count, repStart, repOrigEnd, repOrigEnd + (afterStoryLen - beforeStoryLen)
@@ -1285,11 +1323,219 @@ Private Sub ReleaseBatchSlots(ByRef objSlots() As Object, ByRef itemSlots() As S
     Next slotIndex
 End Sub
 
+Private Function IsDisplayLatexDelimiter(ByVal delim As String) As Boolean
+    IsDisplayLatexDelimiter = (delim = "$$" Or delim = "\[")
+End Function
+
+' Scan only the contiguous paragraph block containing the caret.
+Private Sub ExpandWordCaretScope(ByVal scope As Object)
+    Dim origin As Object, story As Object, candidate As Object
+    Set origin = scope.Duplicate
+    Set story = scope.Duplicate
+    story.WholeStory
+    If Not WordRangeHasContent(scope) Then Exit Sub
+    Dim direction As Long
+    For direction = -1 To 1 Step 2
+        Do
+            Set candidate = scope.Duplicate
+            If direction < 0 Then
+                If scope.Start <= story.Start Then Exit Do
+                candidate.SetRange scope.Start - 1, scope.Start
+            Else
+                If scope.End >= story.End Then Exit Do
+                candidate.SetRange scope.End, scope.End + 1
+            End If
+            Set candidate = candidate.Paragraphs(1).Range.Duplicate
+            If Not candidate.InStory(origin) Then Exit Do
+            If Not SameWordScanCell(origin, candidate) Then Exit Do
+            If Not WordRangeHasContent(candidate) Then Exit Do
+            If direction < 0 Then
+                If scope.End - candidate.Start > MAX_CARET_SCAN_UTF16 Then Exit Do
+                If candidate.Start >= scope.Start Then Exit Do
+                scope.SetRange candidate.Start, scope.End
+            Else
+                If candidate.End - scope.Start > MAX_CARET_SCAN_UTF16 Then Exit Do
+                If candidate.End <= scope.End Then Exit Do
+                scope.SetRange scope.Start, candidate.End
+            End If
+        Loop
+    Next direction
+End Sub
+
+Private Function SameWordScanCell(ByVal origin As Object, ByVal candidate As Object) As Boolean
+    On Error GoTo Unavailable
+    Dim originProbe As Object, candidateProbe As Object
+    Set originProbe = origin.Duplicate
+    originProbe.SetRange origin.Start, origin.Start
+    Set candidateProbe = candidate.Duplicate
+    candidateProbe.SetRange candidate.Start, candidate.Start
+    Dim inTable As Boolean
+    inTable = originProbe.Information(wdWithInTable)
+    If inTable <> CBool(candidateProbe.Information(wdWithInTable)) Then Exit Function
+    If inTable Then
+        If originProbe.Cells(1).Range.Start <> candidateProbe.Cells(1).Range.Start Then Exit Function
+        If originProbe.Cells(1).Range.End <> candidateProbe.Cells(1).Range.End Then Exit Function
+        If candidate.End > originProbe.Cells(1).Range.End Then Exit Function
+    Else
+        If candidate.Tables.Count > 0 Then Exit Function
+    End If
+    SameWordScanCell = True
+Unavailable:
+End Function
+
+Private Function IsWordHorizontalSpace(ByVal text As String) As Boolean
+    IsWordHorizontalSpace = (text = " " Or text = vbTab Or text = ChrW$(&HA0) Or text = ChrW$(&H200C))
+End Function
+
+Private Function WordRangeHasContent(ByVal target As Object) As Boolean
+    If target.End <= target.Start Then Exit Function
+    If target.InlineShapes.Count > 0 Or target.OMaths.Count > 0 Or target.Fields.Count > 0 Then
+        WordRangeHasContent = True
+        Exit Function
+    End If
+    Dim text As String
+    text = target.Text
+    text = Replace$(Replace$(text, " ", ""), vbTab, "")
+    text = Replace$(Replace$(text, ChrW$(&HA0), ""), ChrW$(&H200C), "")
+    text = Replace$(Replace$(Replace$(text, vbCr, ""), vbLf, ""), Chr$(7), "")
+    WordRangeHasContent = (Len(text) > 0)
+End Function
+
+Private Function WordParagraphContentEnd(ByVal paragraphRange As Object) As Long
+    Dim probe As Object, contentEnd As Long, text As String
+    Set probe = paragraphRange.Duplicate
+    contentEnd = probe.End
+    Do While contentEnd > paragraphRange.Start
+        probe.SetRange contentEnd - 1, contentEnd
+        text = probe.Text
+        If text <> vbCr And text <> vbLf And text <> Chr$(7) Then Exit Do
+        contentEnd = contentEnd - 1
+    Loop
+    WordParagraphContentEnd = contentEnd
+End Function
+
+Private Function IsWordCenterlineEquation(ByVal eqRange As Object, Optional ByVal nativeMath As Object = Nothing) As Boolean
+    If Not nativeMath Is Nothing Then
+        If IsWordDisplayOMath(nativeMath) Then
+            IsWordCenterlineEquation = True
+            Exit Function
+        End If
+    End If
+    On Error GoTo Unavailable
+    Dim para As Object, probe As Object, paraContentEnd As Long
+    Set para = eqRange.Paragraphs(1).Range.Duplicate
+    paraContentEnd = WordParagraphContentEnd(para)
+    If eqRange.End > para.End Then Exit Function
+    Dim eqStart As Long, eqEnd As Long
+    eqStart = eqRange.Start
+    eqEnd = eqRange.End
+    If eqRange.Fields.Count = 1 Then
+        Dim fld As Object, fieldCode As String, fieldStart As Long, fieldEnd As Long
+        Set fld = eqRange.Fields(1)
+        fieldCode = UCase$(Trim$(Replace$(fld.Code.Text, vbTab, " ")))
+        If Left$(fieldCode, 6) = "EMBED " And InStr(1, fieldCode, "EQUATION", vbBinaryCompare) > 0 Then
+            fieldStart = fld.Code.Start - 1
+            fieldEnd = fld.Result.End + 1
+            If fieldStart < para.Start Then fieldStart = para.Start
+            If fieldEnd > para.End Then fieldEnd = para.End
+            If fieldStart <= eqStart And fieldEnd >= eqEnd And fieldStart < fieldEnd Then
+                eqStart = fieldStart
+                eqEnd = fieldEnd
+            End If
+        End If
+    End If
+    Set probe = para.Duplicate
+    probe.SetRange para.Start, eqStart
+    If WordRangeHasContent(probe) Then Exit Function
+    If eqEnd < paraContentEnd Then
+        probe.SetRange eqEnd, paraContentEnd
+        If WordRangeHasContent(probe) Then Exit Function
+    End If
+    If para.ParagraphFormat.Alignment = wdAlignParagraphCenter Then
+        IsWordCenterlineEquation = True
+        Exit Function
+    End If
+    Dim styleName As String
+    On Error Resume Next
+    styleName = LCase$(CStr(para.Style.NameLocal))
+    If styleName <> "mtdisplayequation" Then styleName = LCase$(CStr(para.Style))
+    Err.Clear
+    On Error GoTo Unavailable
+    IsWordCenterlineEquation = (styleName = "mtdisplayequation")
+Unavailable:
+End Function
+
+Private Sub CenterWordEquationParagraph(ByVal target As Object)
+    With target.ParagraphFormat
+        .Alignment = wdAlignParagraphCenter
+        On Error Resume Next
+        .CharacterUnitFirstLineIndent = 0
+        Err.Clear
+        On Error GoTo 0
+        .FirstLineIndent = 0
+    End With
+End Sub
+
+Private Sub ApplyWordParagraphFormat(ByVal target As Object, ByVal originalFormat As Object)
+    If originalFormat Is Nothing Then Exit Sub
+    On Error Resume Next
+    With target.ParagraphFormat
+        If originalFormat.Alignment <> wdUndefined Then .Alignment = originalFormat.Alignment
+        If originalFormat.LeftIndent <> wdUndefined Then .LeftIndent = originalFormat.LeftIndent
+        If originalFormat.RightIndent <> wdUndefined Then .RightIndent = originalFormat.RightIndent
+        If originalFormat.CharacterUnitFirstLineIndent <> wdUndefined Then .CharacterUnitFirstLineIndent = originalFormat.CharacterUnitFirstLineIndent
+        If originalFormat.FirstLineIndent <> wdUndefined Then .FirstLineIndent = originalFormat.FirstLineIndent
+    End With
+    Err.Clear
+    On Error GoTo 0
+End Sub
+
+' Absorb horizontal padding without consuming paragraph or table cell marks.
+Private Sub PrepareWordDisplayRange(ByVal target As Object, ByRef hasBeforeContent As Boolean, ByRef hasAfterContent As Boolean, ByRef proseFormat As Object)
+    Dim firstPara As Object, lastPara As Object, probe As Object
+    Set firstPara = target.Paragraphs(1).Range.Duplicate
+    Set lastPara = target.Paragraphs(target.Paragraphs.Count).Range.Duplicate
+    Set proseFormat = firstPara.ParagraphFormat.Duplicate
+    Dim paraContentEnd As Long, replaceStart As Long, replaceEnd As Long
+    paraContentEnd = WordParagraphContentEnd(lastPara)
+    Set probe = target.Duplicate
+    probe.SetRange firstPara.Start, target.Start
+    hasBeforeContent = WordRangeHasContent(probe)
+    probe.SetRange target.End, paraContentEnd
+    hasAfterContent = WordRangeHasContent(probe)
+    replaceStart = target.Start
+    replaceEnd = target.End
+    Do While replaceStart > firstPara.Start
+        probe.SetRange replaceStart - 1, replaceStart
+        If Not IsWordHorizontalSpace(probe.Text) Then Exit Do
+        replaceStart = replaceStart - 1
+    Loop
+    Do While replaceEnd < paraContentEnd
+        probe.SetRange replaceEnd, replaceEnd + 1
+        If Not IsWordHorizontalSpace(probe.Text) Then Exit Do
+        replaceEnd = replaceEnd + 1
+    Loop
+    target.SetRange replaceStart, replaceEnd
+End Sub
+
+Private Sub RestoreWordParagraphFormats(ByRef snapshot As WordMutationSnapshot)
+    If snapshot.ParagraphFormats Is Nothing Then Exit Sub
+    Dim original As Object, idx As Long
+    Set original = snapshot.Anchor.Duplicate
+    original.SetRange snapshot.Start, snapshot.Finish
+    For idx = 1 To snapshot.ParagraphFormats.Count
+        If idx <= original.Paragraphs.Count Then
+            ApplyWordParagraphFormat original.Paragraphs(idx).Range, snapshot.ParagraphFormats(idx)
+        End If
+    Next idx
+End Sub
+
 Private Sub FlushWordLatexBatch( _
     ByVal actionId As String, _
     ByRef chunkRanges() As Object, _
     ByRef chunkItems() As String, _
     ByRef chunkRawTexts() As String, _
+    ByRef chunkIsDisplay() As Boolean, _
     ByVal chunkCount As Long, _
     ByVal moveCursorAfter As Boolean, _
     ByVal totalCount As Long, _
@@ -1329,7 +1575,11 @@ Private Sub FlushWordLatexBatch( _
     For idx = 0 To applyCount - 1
         If results(idx).Ok And Len(results(idx).ResultText) > 0 Then
             Set subRng = ValidateWordSource(sources(idx))
-            If TryInsertWordPackage(subRng, results(idx).ResultText, moveCursorAfter, lastHttpErr) Then batchConverted = batchConverted + 1
+            If chunkIsDisplay(idx) Then
+                If TryInsertWordPackage(subRng, results(idx).ResultText, moveCursorAfter, lastHttpErr, True) Then batchConverted = batchConverted + 1
+            Else
+                If TryInsertWordPackage(subRng, results(idx).ResultText, moveCursorAfter, lastHttpErr) Then batchConverted = batchConverted + 1
+            End If
             Set subRng = Nothing
         ElseIf Len(results(idx).ErrorText) > 0 Then
             lastHttpErr = results(idx).ErrorText
@@ -1369,12 +1619,15 @@ Private Sub ReplaceWordOMathWithLatex(ByVal om As Object, ByVal latexStr As Stri
     Dim mathRange As Object, wrappedLatex As String
     Set mathRange = om.Range.Duplicate
     TrimTrailingRangeBreaks mathRange
-    If IsWordDisplayOMath(om) Then
+    Dim keepCentered As Boolean
+    keepCentered = IsWordCenterlineEquation(mathRange, om)
+    ' IsWordCenterlineEquation also recognizes IsWordDisplayOMath(om).
+    If keepCentered Then
         wrappedLatex = "$$" & latexStr & "$$"
     Else
         wrappedLatex = "$" & latexStr & "$"
     End If
-    ReplaceWordRangeWithLatex mathRange, wrappedLatex, om, moveCursorAfter
+    ReplaceWordRangeWithLatex mathRange, wrappedLatex, om, moveCursorAfter, keepCentered
 End Sub
 
 Private Function TryReplaceWordOMath(ByVal nativeMath As Object, ByVal latexText As String, ByRef errorText As String, Optional ByVal moveCursorAfter As Boolean = False) As Boolean
@@ -1389,7 +1642,7 @@ Failed:
     If errorNumber = WORD_RECOVERY_REQUIRED Or errorNumber = NATIVE_SOURCE_CONFLICT Then Err.Raise errorNumber, , errorText
 End Function
 
-Private Sub ReplaceWordRangeWithLatex(ByVal target As Object, ByVal latexText As String, ByVal nativeMath As Object, Optional ByVal moveCursorAfter As Boolean = False)
+Private Sub ReplaceWordRangeWithLatex(ByVal target As Object, ByVal latexText As String, ByVal nativeMath As Object, Optional ByVal moveCursorAfter As Boolean = False, Optional ByVal keepCentered As Boolean = False)
     Dim normalizedText As String
     normalizedText = Replace$(Replace$(latexText, vbCrLf, vbCr), vbLf, vbCr)
     Dim snapshot As WordMutationSnapshot
@@ -1419,6 +1672,7 @@ Private Sub ReplaceWordRangeWithLatex(ByVal target As Object, ByVal latexText As
     Set verify = snapshot.Anchor.Duplicate
     verify.SetRange snapshot.Start, snapshot.Start + Len(normalizedText)
     If verify.Text <> normalizedText Then Err.Raise vbObjectError + 131, , "Word did not replace the equation."
+    If keepCentered Then CenterWordEquationParagraph verify
     snapshot.Phase = "committed"
     On Error Resume Next
     verify.Font.Italic = False
@@ -1436,9 +1690,9 @@ Failed:
     FailWordMutation snapshot, Err.Number, Err.Description
 End Sub
 
-Private Function TryReplaceWordRange(ByVal target As Object, ByVal latexText As String, ByRef errorText As String, ByVal nativeMath As Object, Optional ByVal moveCursorAfter As Boolean = False) As Boolean
+Private Function TryReplaceWordRange(ByVal target As Object, ByVal latexText As String, ByRef errorText As String, ByVal nativeMath As Object, Optional ByVal moveCursorAfter As Boolean = False, Optional ByVal keepCentered As Boolean = False) As Boolean
     On Error GoTo Failed
-    ReplaceWordRangeWithLatex target, latexText, nativeMath, moveCursorAfter
+    ReplaceWordRangeWithLatex target, latexText, nativeMath, moveCursorAfter, keepCentered
     TryReplaceWordRange = True
     Exit Function
 Failed:
@@ -1563,7 +1817,11 @@ Private Sub FlushWordShapeBatch( _
             repStart = shapeRange.Start
             repOrigEnd = shapeRange.End
             beforeStoryLen = scopeRange.StoryLength
-            If TryReplaceWordRange(shapeRange, "$" & results(idx).ResultText & "$", lastHttpErr, Nothing, (totalCount <= 1)) Then
+            Dim shapeCentered As Boolean, shapeDelimiter As String
+            shapeCentered = IsWordCenterlineEquation(shapeRange)
+            shapeDelimiter = "$"
+            If shapeCentered Then shapeDelimiter = "$$"
+            If TryReplaceWordRange(shapeRange, shapeDelimiter & results(idx).ResultText & shapeDelimiter, lastHttpErr, Nothing, (totalCount <= 1), shapeCentered) Then
                 batchConverted = batchConverted + 1
                 afterStoryLen = scopeRange.StoryLength
                 RecordConvertedSpan pass1Starts, pass1Ends, pass1Count, repStart, repOrigEnd, repOrigEnd + (afterStoryLen - beforeStoryLen)
@@ -2319,13 +2577,15 @@ Unsupported:
     WordStorySupportsFlatOpcInsert = False
 End Function
 
-Private Sub InsertFlatOpcInline(ByVal target As Object, ByVal flatOpc As String, ByVal moveCursorAfter As Boolean, Optional ByVal continuation As Variant, Optional ByVal nativeMath As Object = Nothing)
+Private Sub InsertFlatOpcInline(ByVal target As Object, ByVal flatOpc As String, ByVal moveCursorAfter As Boolean, Optional ByVal continuation As Variant, Optional ByVal nativeMath As Object = Nothing, Optional ByVal isDisplay As Boolean = False)
     If Not WordStorySupportsFlatOpcInsert(target) Then
         Err.Raise vbObjectError + 134, , "Word does not support inserting equation XML in footnotes, endnotes, comments, or text boxes."
     End If
     If IsMissing(continuation) Then continuation = CaptureContinuationFont(target, False)
     If nativeMath Is Nothing Then TrimTrailingRangeBreaks target
     ValidateWordPackage flatOpc
+    Dim hasBeforeContent As Boolean, hasAfterContent As Boolean, proseFormat As Object
+    If isDisplay Then PrepareWordDisplayRange target, hasBeforeContent, hasAfterContent, proseFormat
     Dim snapshot As WordMutationSnapshot
     CaptureWordMutation target, snapshot
     On Error GoTo Failed
@@ -2409,6 +2669,10 @@ Private Sub InsertFlatOpcInline(ByVal target As Object, ByVal flatOpc As String,
             Dim ch As String
             For breaks = 1 To 2
                 If insertedEnd <= insertPos Then Exit For
+                If insertedEnd < newEnd Then
+                    tail.SetRange insertedEnd, insertedEnd + 1
+                    If tail.Text = Chr$(7) Then Exit For
+                End If
                 tail.SetRange insertedEnd - 1, insertedEnd
                 If tail.OMaths.Count > 0 Then Exit For
                 ch = tail.Text
@@ -2417,6 +2681,27 @@ Private Sub InsertFlatOpcInline(ByVal target As Object, ByVal flatOpc As String,
                 insertedEnd = insertedEnd - 1
             Next breaks
         End If
+    End If
+
+    If isDisplay Then
+        Dim layoutRange As Object
+        Set layoutRange = snapshot.Anchor.Duplicate
+        If hasAfterContent Then
+            layoutRange.SetRange insertedEnd, insertedEnd
+            layoutRange.Text = vbCr
+            layoutRange.SetRange insertedEnd + 1, insertedEnd + 1
+            ApplyWordParagraphFormat layoutRange, proseFormat
+        End If
+        If hasBeforeContent Then
+            layoutRange.SetRange insertPos, insertPos
+            layoutRange.Text = vbCr
+            layoutRange.SetRange insertPos, insertPos
+            ApplyWordParagraphFormat layoutRange, proseFormat
+            insertPos = insertPos + 1
+            insertedEnd = insertedEnd + 1
+        End If
+        layoutRange.SetRange insertPos, insertedEnd
+        CenterWordEquationParagraph layoutRange
     End If
 
     snapshot.Phase = "committed"
@@ -2452,9 +2737,9 @@ Failed:
     FailWordMutation snapshot, Err.Number, Err.Description
 End Sub
 
-Private Function TryInsertWordPackage(ByVal target As Object, ByVal flatOpc As String, ByVal moveCursorAfter As Boolean, ByRef errorText As String) As Boolean
+Private Function TryInsertWordPackage(ByVal target As Object, ByVal flatOpc As String, ByVal moveCursorAfter As Boolean, ByRef errorText As String, Optional ByVal isDisplay As Boolean = False) As Boolean
     On Error GoTo Failed
-    InsertFlatOpcInline target, flatOpc, moveCursorAfter
+    InsertFlatOpcInline target, flatOpc, moveCursorAfter, , , isDisplay
     TryInsertWordPackage = True
     Exit Function
 Failed:
@@ -2510,6 +2795,17 @@ Private Sub CaptureWordMutation(ByVal target As Object, ByRef snapshot As WordMu
     Set probe = target.Duplicate
     probe.WholeStory
     If Not target.InStory(probe) Then Err.Raise vbObjectError + 133, , "The source story is unavailable."
+    Set snapshot.ParagraphFormats = New Collection
+    Dim paragraph As Object, paragraphFormat As Object
+    For Each paragraph In target.Paragraphs
+        Set paragraphFormat = Nothing
+        On Error Resume Next
+        Set paragraphFormat = paragraph.Range.ParagraphFormat.Duplicate
+        Err.Clear
+        On Error GoTo 0
+        ' Keep a placeholder when the format is unavailable to preserve paragraph indexes.
+        snapshot.ParagraphFormats.Add paragraphFormat
+    Next paragraph
     snapshot.SourceText = target.Text
     If snapshot.Finish > snapshot.Start Then
         snapshot.SourceXml = CompactFlatOpc(target.WordOpenXML)
@@ -2553,6 +2849,7 @@ End Function
 Private Function RestoreWordMutation(ByRef snapshot As WordMutationSnapshot) As Boolean
     On Error GoTo Unavailable
     If WordMutationIntact(snapshot) Then
+        RestoreWordParagraphFormats snapshot
         RestoreWordMutation = True
         Exit Function
     End If
@@ -2587,6 +2884,7 @@ Private Function RestoreWordMutation(ByRef snapshot As WordMutationSnapshot) As 
                 probe.SetRange snapshot.Start, snapshot.Finish
                 If probe.Text = snapshot.SourceText Then
                     On Error GoTo Unavailable
+                    RestoreWordParagraphFormats snapshot
                     RestoreWordMutation = True
                     Exit Function
                 End If
@@ -2614,11 +2912,13 @@ Private Function RestoreWordMutation(ByRef snapshot As WordMutationSnapshot) As 
             End If
         End If
     End If
+    RestoreWordParagraphFormats snapshot
     RestoreWordMutation = WordMutationIntact(snapshot)
 Unavailable:
 End Function
 
 Private Sub ReleaseWordMutation(ByRef snapshot As WordMutationSnapshot)
+    Set snapshot.ParagraphFormats = Nothing
     snapshot.SourceXml = ""
     snapshot.SourceText = ""
     snapshot.Signature = ""

@@ -385,6 +385,72 @@ class WordRibbon(unittest.TestCase):
         self.assertIn('EnsureAppEvents', source.split('Public Sub AutoExec()', 1)[1].split('End Sub', 1)[0])
         self.assertIn('EnsureAppEvents', source.split('Public Sub RibbonOnLoad(', 1)[1].split('End Sub', 1)[0])
 
+    def test_word_display_and_centerline_toggle_contracts(self):
+        source = self.modules['EqnTideMacros']
+        # Required Option Explicit constants for paragraph centering, table cells, and caret expansion.
+        self.assertIn('Private Const wdAlignParagraphCenter As Long = 1', source)
+        self.assertIn('Private Const wdWithInTable As Long = 12', source)
+        self.assertIn('Private Const wdUndefined As Long = 9999999', source)
+        self.assertIn('Private Const MAX_CARET_SCAN_UTF16 As Long = 2000', source)
+
+        # Display delimiter helper & multi-paragraph caret scope expansion.
+        delim_fn = source.split('Private Function IsDisplayLatexDelimiter(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('delim = "$$" Or delim = "\\["', delim_fn)
+        expand_sub = source.split('Private Sub ExpandWordCaretScope(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('SameWordScanCell(origin, candidate)', expand_sub)
+        self.assertIn('WordRangeHasContent(candidate)', expand_sub)
+        self.assertIn('MAX_CARET_SCAN_UTF16', expand_sub)
+        same_cell_fn = source.split('Private Function SameWordScanCell(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('Information(wdWithInTable)', same_cell_fn)
+
+        # ToggleLatexMacro threads display flags and centerline checks on all paths.
+        toggle_macro = source.split('Public Sub ToggleLatexMacro()', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('ExpandWordCaretScope ', toggle_macro)
+        self.assertIn('singleIsDisplay(0) = IsDisplayLatexDelimiter(', toggle_macro)
+        self.assertIn('chunkIsDisplay(chunkCount) = IsDisplayLatexDelimiter(', toggle_macro)
+        self.assertIn('shapeCentered = IsWordCenterlineEquation(shapeRange)', toggle_macro)
+        self.assertIn('If shapeCentered Then shapeDelimiter = "$$"', toggle_macro)
+
+        flush_latex = source.split('Private Sub FlushWordLatexBatch(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('ByRef chunkIsDisplay() As Boolean', flush_latex)
+        self.assertIn('TryInsertWordPackage(subRng, results(idx).ResultText, moveCursorAfter, lastHttpErr, True)', flush_latex)
+
+        flush_shape = source.split('Private Sub FlushWordShapeBatch(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('shapeCentered = IsWordCenterlineEquation(shapeRange)', flush_shape)
+        self.assertIn('If shapeCentered Then shapeDelimiter = "$$"', flush_shape)
+
+        replace_omath = source.split('Private Sub ReplaceWordOMathWithLatex(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('keepCentered = IsWordCenterlineEquation(mathRange, om)', replace_omath)
+        self.assertIn('ReplaceWordRangeWithLatex mathRange, wrappedLatex, om, moveCursorAfter, keepCentered', replace_omath)
+
+        replace_range = source.split('Private Sub ReplaceWordRangeWithLatex(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('If keepCentered Then CenterWordEquationParagraph verify', replace_range)
+
+        # Centerline detection handles display OMML, full EMBED field span, alignment, and MTDisplayEquation.
+        centerline_fn = source.split('Private Function IsWordCenterlineEquation(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('IsWordDisplayOMath(nativeMath)', centerline_fn)
+        self.assertIn('fld.Code.Start - 1', centerline_fn)
+        self.assertIn('fld.Result.End + 1', centerline_fn)
+        self.assertIn('para.ParagraphFormat.Alignment = wdAlignParagraphCenter', centerline_fn)
+        self.assertIn('"mtdisplayequation"', centerline_fn)
+
+        # Centering resets CharacterUnitFirstLineIndent before FirstLineIndent; ApplyWordParagraphFormat guards wdUndefined.
+        center_sub = source.split('Private Sub CenterWordEquationParagraph(', 1)[1].split('End Sub', 1)[0]
+        self.assertLess(center_sub.index('.CharacterUnitFirstLineIndent = 0'), center_sub.index('.FirstLineIndent = 0'))
+        apply_fmt = source.split('Private Sub ApplyWordParagraphFormat(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('<> wdUndefined', apply_fmt)
+
+        # InsertFlatOpcInline splits prose, preserves format, centers equation, and restores formats on rollback.
+        insert_sub = source.split('Private Sub InsertFlatOpcInline(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('PrepareWordDisplayRange target, hasBeforeContent, hasAfterContent, proseFormat', insert_sub)
+        self.assertIn('ApplyWordParagraphFormat layoutRange, proseFormat', insert_sub)
+        self.assertIn('CenterWordEquationParagraph layoutRange', insert_sub)
+        self.assertIn('If insertedEnd < newEnd Then', insert_sub)
+        capture_mut = source.split('Private Sub CaptureWordMutation(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('Set snapshot.ParagraphFormats = New Collection', capture_mut)
+        restore_mut = source.split('Private Function RestoreWordMutation(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('RestoreWordParagraphFormats snapshot', restore_mut)
+
 
 if __name__ == '__main__':
     unittest.main()
