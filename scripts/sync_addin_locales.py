@@ -443,7 +443,10 @@ def main(argv=None):
                     errors.append(str(path) + ": " + str(error))
                     continue
             else:
-                content = render_wps_i18n_js(host, args.root).encode("utf-8")
+                rendered_js = render_wps_i18n_js(host, args.root)
+                if original is not None and b"\r\n" in original:
+                    rendered_js = rendered_js.replace("\n", "\r\n")
+                content = rendered_js.encode("utf-8")
             if original != content:
                 if args.check:
                     errors.append(str(path) + ": missing or out of date; run scripts/sync_addin_locales.py")

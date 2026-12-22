@@ -67,7 +67,7 @@ class AddinLocaleTests(unittest.TestCase):
     def run_sync(self, root, *arguments):
         return subprocess.run(
             [sys.executable, str(root / "scripts/sync_addin_locales.py"), *arguments],
-            capture_output=True, text=True, check=False,
+            capture_output=True, text=True, encoding="utf-8", check=False,
         )
 
     def test_real_catalog_parity_and_format(self):
@@ -193,15 +193,20 @@ class AddinLocaleTests(unittest.TestCase):
                 path.write_bytes(snapshot[host] + b"// drift\n")
             checked = self.run_sync(root, "--check")
             self.assertNotEqual(checked.returncode, 0)
-            self.assertIn(relative, checked.stderr)
+            self.assertIn(relative, checked.stderr.replace("\\", "/"))
             self.assertEqual(self.run_sync(root).returncode, 0)
+        for host in ("wps-docs", "wps-slides"):
+            path = root / SYNC.TARGETS[host]
+            crlf_bytes = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+            path.write_bytes(crlf_bytes)
+            self.assertEqual(self.run_sync(root, "--check").returncode, 0)
         (root / SYNC.TARGETS["wps-docs"]).unlink()
         self.assertNotEqual(self.run_sync(root, "--check").returncode, 0)
 
     def test_unwired_and_selected_targets(self):
         root = self.make_fixture()
         for host in ("word", "powerpoint"):
-            (root / SYNC.TARGETS[host]).write_text("' unwired\n")
+            (root / SYNC.TARGETS[host]).write_text("' unwired\n", encoding="utf-8")
         result = self.run_sync(root)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Skipped", result.stdout)
@@ -220,7 +225,7 @@ class AddinLocaleTests(unittest.TestCase):
         ):
             root = self.make_fixture()
             path = root / SYNC.TARGETS["word"]
-            path.write_text(marker_text)
+            path.write_text(marker_text, encoding="utf-8")
             self.assertNotEqual(self.run_sync(root).returncode, 0)
             self.assertFalse((root / SYNC.TARGETS["wps-docs"]).exists())
 
@@ -235,12 +240,12 @@ class AddinLocaleTests(unittest.TestCase):
         ):
             root = self.make_fixture()
             path = root / "locales/vi" / filename
-            catalog = json.loads(path.read_text())
+            catalog = json.loads(path.read_text(encoding="utf-8"))
             if replacement is None:
                 del catalog[key]
             else:
                 catalog[key] = replacement
-            path.write_text(json.dumps(catalog))
+            path.write_text(json.dumps(catalog, ensure_ascii=False), encoding="utf-8")
             result = self.run_sync(root)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(diagnostic, result.stderr)
@@ -332,7 +337,7 @@ for (const outcome of ["onload", "onerror"]) {
   assert.equal(called, 1); assert.equal(removed, 1);
 }
 """
-            result = subprocess.run(["node", "-e", harness, str(script)], capture_output=True, text=True)
+            result = subprocess.run(["node", "-e", harness, str(script)], capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(result.returncode, 0, result.stderr)
 
 
