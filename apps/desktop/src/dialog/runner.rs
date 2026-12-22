@@ -5,6 +5,7 @@ use super::{
     ui::{self, DialogUi},
 };
 use crate::{
+    i18n::Language,
     settings::{Settings, ThemeMode},
     software_painter::SoftwarePainter,
     theme::ThemeTokens,
@@ -48,6 +49,14 @@ pub(super) fn resolve_dark_mode(theme: ThemeMode, system_theme: Option<WinitThem
         ThemeMode::Light => false,
         ThemeMode::System => system_theme != Some(WinitTheme::Light),
     }
+}
+
+/// Returns whether a frame must render directly from `about_to_wait` rather than waiting for `WM_PAINT`.
+pub(super) fn should_render_directly_in_about_to_wait(
+    shown: bool,
+    window_visible: Option<bool>,
+) -> bool {
+    !shown || window_visible == Some(false)
 }
 
 struct DialogRunner {
@@ -111,6 +120,7 @@ impl DialogRunner {
             WinitTheme::Light
         };
         window.set_theme(Some(window_theme));
+        center_window_on_monitor(&window, event_loop);
         let window = Arc::new(window);
 
         let painter = SoftwarePainter::new(window.clone())?;
@@ -139,6 +149,71 @@ impl DialogRunner {
     }
 }
 
+impl RunningDialog {
+    fn render_frame(
+        &mut self,
+        notice: &ResolvedDialogNotice,
+        language: Language,
+        event_loop: &ActiveEventLoop,
+    ) {
+        let input = self.input.take_egui_input(&self.window);
+        let output = self.ctx.run_ui(input, |ui| {
+            self.ui.draw(ui, notice, language, self.tokens);
+        });
+        self.input.handle_platform_output_with_event_loop(
+            &self.window,
+            event_loop,
+            output.platform_output,
+        );
+        self.repaint_at = output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .and_then(|viewport| Instant::now().checked_add(viewport.repaint_delay));
+        self.pending_deltas.append(output.textures_delta);
+        if !self.sized_to_content {
+            self.sized_to_content = true;
+            if let Some(desired_height) = self.ui.desired_height {
+                let current_height =
+                    self.window.inner_size().height as f32 / output.pixels_per_point;
+                if (desired_height - current_height).abs() > 1.5 {
+                    let target = winit::dpi::LogicalSize::new(
+                        f64::from(self.logical_width),
+                        f64::from(desired_height),
+                    );
+                    // Update fixed min/max bounds so non-resizable Wayland/X11 windows accept the resize.
+                    self.window.set_min_inner_size(Some(target));
+                    self.window.set_max_inner_size(Some(target));
+                    let _ = self.window.request_inner_size(target);
+                    center_window_on_monitor(&self.window, event_loop);
+                    self.repaint_at = Some(Instant::now());
+                    if self.shown {
+                        self.window.request_redraw();
+                    }
+                    return;
+                }
+            }
+        }
+        let primitives = self.ctx.tessellate(output.shapes, output.pixels_per_point);
+        self.painter.paint_and_update_textures(
+            output.pixels_per_point,
+            self.tokens.app_bg.to_normalized_gamma_f32(),
+            &primitives,
+            &mut self.pending_deltas,
+            &self.window,
+        );
+        if !self.shown {
+            self.shown = true;
+            self.window.set_visible(true);
+            self.window.focus_window();
+            // Request one visible repaint so Windows DWM presents the software surface reliably.
+            self.window.request_redraw();
+        }
+        if self.ui.closed {
+            event_loop.exit();
+        }
+    }
+}
+
 impl ApplicationHandler for DialogRunner {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.running.is_some() {
@@ -158,11 +233,24 @@ impl ApplicationHandler for DialogRunner {
             if let Some(deadline) = running.repaint_at {
                 if deadline <= Instant::now() {
                     running.repaint_at = None;
-                    running.window.request_redraw();
-                } else {
-                    event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
-                    return;
+                    // On Windows, hidden windows never receive `WM_PAINT` from `request_redraw()`.
+                    // Render directly so the initial pass resizes, paints, and calls `set_visible(true)`.
+                    if should_render_directly_in_about_to_wait(
+                        running.shown,
+                        running.window.is_visible(),
+                    ) {
+                        running.render_frame(&self.notice, self.settings.language, event_loop);
+                        if event_loop.exiting() {
+                            return;
+                        }
+                    } else {
+                        running.window.request_redraw();
+                    }
                 }
+            }
+            if let Some(deadline) = running.repaint_at {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+                return;
             }
         }
         event_loop.set_control_flow(ControlFlow::Wait);
@@ -190,73 +278,51 @@ impl ApplicationHandler for DialogRunner {
                 ) {
                     running.painter.on_window_resized(width, height);
                 }
-                running.window.request_redraw();
+                if running.shown {
+                    running.window.request_redraw();
+                } else {
+                    running.repaint_at = Some(Instant::now());
+                }
                 return;
             }
             WindowEvent::ScaleFactorChanged { .. } => {
-                running.window.request_redraw();
+                if running.shown {
+                    running.window.request_redraw();
+                } else {
+                    running.repaint_at = Some(Instant::now());
+                }
                 return;
             }
             WindowEvent::RedrawRequested => {
-                let input = running.input.take_egui_input(&running.window);
-                let output = running.ctx.run_ui(input, |ui| {
-                    running
-                        .ui
-                        .draw(ui, &self.notice, self.settings.language, running.tokens);
-                });
-                running.input.handle_platform_output_with_event_loop(
-                    &running.window,
-                    event_loop,
-                    output.platform_output,
-                );
-                running.repaint_at = output
-                    .viewport_output
-                    .get(&egui::ViewportId::ROOT)
-                    .and_then(|viewport| Instant::now().checked_add(viewport.repaint_delay));
-                running.pending_deltas.append(output.textures_delta);
-                if !running.sized_to_content {
-                    running.sized_to_content = true;
-                    if let Some(desired_height) = running.ui.desired_height {
-                        let current_height =
-                            running.window.inner_size().height as f32 / output.pixels_per_point;
-                        if (desired_height - current_height).abs() > 1.5 {
-                            let target = winit::dpi::LogicalSize::new(
-                                f64::from(running.logical_width),
-                                f64::from(desired_height),
-                            );
-                            // Update fixed min/max bounds so non-resizable Wayland/X11 windows accept the resize.
-                            running.window.set_min_inner_size(Some(target));
-                            running.window.set_max_inner_size(Some(target));
-                            let _ = running.window.request_inner_size(target);
-                            running.repaint_at = Some(Instant::now());
-                            running.window.request_redraw();
-                            return;
-                        }
-                    }
-                }
-                let primitives = running
-                    .ctx
-                    .tessellate(output.shapes, output.pixels_per_point);
-                running.painter.paint_and_update_textures(
-                    output.pixels_per_point,
-                    running.tokens.app_bg.to_normalized_gamma_f32(),
-                    &primitives,
-                    &mut running.pending_deltas,
-                    &running.window,
-                );
-                if !running.shown {
-                    running.shown = true;
-                    running.window.set_visible(true);
-                    running.window.focus_window();
-                }
-                if running.ui.closed {
-                    event_loop.exit();
-                }
+                running.render_frame(&self.notice, self.settings.language, event_loop);
+                return;
             }
             _ => {}
         }
         if response.repaint {
-            running.window.request_redraw();
+            if running.shown {
+                running.window.request_redraw();
+            } else {
+                running.repaint_at = Some(Instant::now());
+            }
         }
     }
+}
+
+fn center_window_on_monitor(window: &Window, event_loop: &ActiveEventLoop) {
+    let Some(monitor) = window
+        .current_monitor()
+        .or_else(|| event_loop.primary_monitor())
+    else {
+        return;
+    };
+    let monitor_pos = monitor.position();
+    let monitor_size = monitor.size();
+    let window_size = window.outer_size();
+    let x = monitor_pos.x + (monitor_size.width as i32 - window_size.width as i32) / 2;
+    let y = monitor_pos.y + (monitor_size.height as i32 - window_size.height as i32) / 2;
+    window.set_outer_position(winit::dpi::PhysicalPosition::new(
+        x.max(monitor_pos.x),
+        y.max(monitor_pos.y),
+    ));
 }

@@ -48,6 +48,8 @@ impl DialogDispatcher {
             match Command::new(&path)
                 .arg("--dialog")
                 .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .spawn()
             {
                 Ok(mut child) => {
@@ -144,7 +146,11 @@ fn desktop_dialog_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(path) = current_exe.as_ref().filter(|path| {
         path.file_name()
-            .is_some_and(|name| name == "eqntide-desktop" || name == "eqntide-desktop.exe")
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                name.eq_ignore_ascii_case("eqntide-desktop")
+                    || name.eq_ignore_ascii_case("eqntide-desktop.exe")
+            })
     }) {
         candidates.push(path.clone());
     }

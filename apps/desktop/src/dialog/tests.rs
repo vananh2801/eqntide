@@ -498,6 +498,26 @@ fn dialog_theme_uses_ayu_default_and_image_accent_only_when_image_background_is_
     ));
     assert!(runner::resolve_dark_mode(ThemeMode::System, None));
 
+    // Hidden windows on Windows never receive WM_PAINT from request_redraw(), so about_to_wait must render directly.
+    assert!(runner::should_render_directly_in_about_to_wait(
+        false,
+        Some(false)
+    ));
+    assert!(runner::should_render_directly_in_about_to_wait(false, None));
+    assert!(runner::should_render_directly_in_about_to_wait(
+        false,
+        Some(true)
+    ));
+    assert!(runner::should_render_directly_in_about_to_wait(
+        true,
+        Some(false)
+    ));
+    assert!(!runner::should_render_directly_in_about_to_wait(
+        true,
+        Some(true)
+    ));
+    assert!(!runner::should_render_directly_in_about_to_wait(true, None));
+
     let temp_dir = tempfile::tempdir().unwrap();
     let settings_path = temp_dir.path().join("settings.1.14.0.json");
     let image_name = "app-background-accent.png";
