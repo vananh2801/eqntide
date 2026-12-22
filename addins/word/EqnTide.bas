@@ -18,7 +18,15 @@ Private m_BoundCommand As String
 Private Const INSERT_KEY As Long = 512 Or 1024 Or 81
 Private m_RefreshingShortcut As Boolean
 #If Win32 Or Win64 Then
+#If VBA7 Then
 Private Declare PtrSafe Function GetKeyboardLayout Lib "user32" (ByVal threadId As Long) As LongPtr
+Private Declare PtrSafe Function MessageBoxW Lib "user32" (ByVal hWnd As LongPtr, ByVal lpText As LongPtr, ByVal lpCaption As LongPtr, ByVal uType As Long) As Long
+Private Declare PtrSafe Function GetActiveWindow Lib "user32" () As LongPtr
+#Else
+Private Declare Function GetKeyboardLayout Lib "user32" (ByVal threadId As Long) As Long
+Private Declare Function MessageBoxW Lib "user32" (ByVal hWnd As Long, ByVal lpText As Long, ByVal lpCaption As Long, ByVal uType As Long) As Long
+Private Declare Function GetActiveWindow Lib "user32" () As Long
+#End If
 #End If
 Private Const wdCollapseEnd As Long = 0
 Private Const wdInlineShapeEmbeddedOLEObject As Long = 1
@@ -103,6 +111,7 @@ Private m_ActionBusy As Boolean
 Private m_ActionOwner As Object
 Private m_ActionOwnerInvalidated As Boolean
 Private m_Ribbon As IRibbonUI
+Private m_RibbonLang As String
 Private m_AppEvents As EqnTideEvents
 Private m_MathTypeCacheProgId As String
 Private m_MathTypeCacheInstalled As Boolean
@@ -158,8 +167,26 @@ End Sub
 
 Public Sub RibbonOnLoad(ribbon As IRibbonUI)
     Set m_Ribbon = ribbon
+    m_RibbonLang = ReadUiLanguage()
     EnsureAppEvents
     RefreshInsertShortcut
+End Sub
+
+Private Function ActiveRibbonLanguage() As String
+    If Len(m_RibbonLang) = 0 Then m_RibbonLang = ReadUiLanguage()
+    ActiveRibbonLanguage = m_RibbonLang
+End Function
+
+Public Sub RibbonGetLabel(control As IRibbonControl, ByRef returnedVal)
+    returnedVal = LookupAddinText(ActiveRibbonLanguage(), "ribbon." & control.ID & ".label")
+End Sub
+
+Public Sub RibbonGetScreentip(control As IRibbonControl, ByRef returnedVal)
+    returnedVal = LookupAddinText(ActiveRibbonLanguage(), "ribbon." & control.ID & ".screentip")
+End Sub
+
+Public Sub RibbonGetSupertip(control As IRibbonControl, ByRef returnedVal)
+    returnedVal = LookupAddinText(ActiveRibbonLanguage(), "ribbon." & control.ID & ".supertip")
 End Sub
 
 Public Sub RibbonInsertEquation(control As IRibbonControl)
@@ -2141,14 +2168,21 @@ Private Sub YieldIfNeeded(ByRef lastYield As Double)
 End Sub
 
 Private Sub UpdateProgressStatus(ByRef lastStatus As Double, ByVal doneCount As Long, ByVal totalCount As Long)
-    Dim nowT As Double
+    Dim nowT As Double, statusText As String
     nowT = Timer
     If nowT < lastStatus Or (nowT - lastStatus) >= 0.25 Then
         On Error Resume Next
         If totalCount > 0 Then
-            Application.StatusBar = "EqnTide: Converting equations (" & doneCount & " / " & totalCount & ")..."
+            statusText = LookupAddinText(ActiveRibbonLanguage(), "status.converting")
+            If Len(statusText) = 0 Then statusText = "EqnTide: Converting equations (" & doneCount & " / " & totalCount & ")..."
+            statusText = Replace(statusText, "{done}", CStr(doneCount))
+            statusText = Replace(statusText, "{total}", CStr(totalCount))
+            Application.StatusBar = statusText
         Else
-            Application.StatusBar = "EqnTide: Scanning equations (" & doneCount & ")..."
+            statusText = LookupAddinText(ActiveRibbonLanguage(), "status.scanning")
+            If Len(statusText) = 0 Then statusText = "EqnTide: Scanning equations (" & doneCount & ")..."
+            statusText = Replace(statusText, "{done}", CStr(doneCount))
+            Application.StatusBar = statusText
         End If
         On Error GoTo 0
         lastStatus = Timer
@@ -3341,6 +3375,8 @@ End Function
 Private Sub NotifyEqnTide(ByVal code As String, ByVal level As String, ByVal message As String, Optional ByVal detail As String = "", Optional ByVal foundCount As Long = -1, Optional ByVal convertedCount As Long = -1, Optional ByVal skippedCount As Long = -1, Optional ByVal operation As String = "", Optional ByVal actionId As String = "", Optional ByVal allowBridge As Boolean = True)
     Dim http As Object, token As String, payload As String
     Dim fallbackText As String, fallbackStyle As Long
+    Dim lang As String, localizedMsg As String
+    Dim foundLabel As String, convertedLabel As String, skippedLabel As String
     On Error GoTo Fallback
     If allowBridge Then
         token = ReadBridgeToken()
@@ -3366,10 +3402,19 @@ Private Sub NotifyEqnTide(ByVal code As String, ByVal level As String, ByVal mes
     End If
 Fallback:
     On Error GoTo 0
-    fallbackText = message
+    lang = ActiveRibbonLanguage()
+    localizedMsg = LookupAddinText(lang, "dialog." & code)
+    If Len(localizedMsg) = 0 Then localizedMsg = message
+    fallbackText = localizedMsg
     If foundCount >= 0 Then
-        fallbackText = fallbackText & vbCrLf & vbCrLf & "Found: " & foundCount & vbCrLf & _
-                       "Converted: " & convertedCount & vbCrLf & "Skipped / Errors: " & skippedCount
+        foundLabel = LookupAddinText(lang, "dialog.found")
+        convertedLabel = LookupAddinText(lang, "dialog.converted")
+        skippedLabel = LookupAddinText(lang, "dialog.skipped")
+        If Len(foundLabel) = 0 Then foundLabel = "Found"
+        If Len(convertedLabel) = 0 Then convertedLabel = "Converted"
+        If Len(skippedLabel) = 0 Then skippedLabel = "Skipped / Errors"
+        fallbackText = fallbackText & vbCrLf & vbCrLf & foundLabel & ": " & foundCount & vbCrLf & _
+                       convertedLabel & ": " & convertedCount & vbCrLf & skippedLabel & ": " & skippedCount
     End If
     If Len(detail) > 0 Then fallbackText = fallbackText & vbCrLf & vbCrLf & detail
     Select Case level
@@ -3377,8 +3422,43 @@ Fallback:
         Case "error": fallbackStyle = vbCritical
         Case Else: fallbackStyle = vbInformation
     End Select
-    MsgBox fallbackText, fallbackStyle, "EqnTide"
+    ShowUnicodeMsgBox fallbackText, fallbackStyle, "EqnTide"
 End Sub
+
+Private Sub ShowUnicodeMsgBox(ByVal text As String, ByVal style As Long, ByVal caption As String)
+#If Win32 Or Win64 Then
+    On Error GoTo FallbackMsgBox
+    MessageBoxW GetActiveWindow(), StrPtr(text), StrPtr(caption), style
+    Exit Sub
+#End If
+FallbackMsgBox:
+    MsgBox text, style, caption
+End Sub
+
+Private Function ReadUiLanguage() As String
+    Dim shell As Object, fso As Object, languagePath As String, ts As Object
+    Dim lang As String
+    ReadUiLanguage = "en"
+    On Error GoTo LanguageError
+    Set shell = CreateObject("WScript.Shell")
+    languagePath = shell.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\eqntide\EqnTide\data\ui.language"
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    If fso.FileExists(languagePath) Then
+        Set ts = fso.OpenTextFile(languagePath, 1, False)
+        If Not ts.AtEndOfStream Then
+            lang = LCase$(Trim$(Replace(Replace(ts.ReadAll, vbCr, ""), vbLf, "")))
+        End If
+        ts.Close
+    End If
+    Select Case lang
+        Case "en", "vi", "ru": ReadUiLanguage = lang
+    End Select
+    Exit Function
+LanguageError:
+    On Error Resume Next
+    If Not ts Is Nothing Then ts.Close
+    ReadUiLanguage = "en"
+End Function
 
 Private Function ReadBridgeToken() As String
     If Len(m_CachedBridgeToken) > 0 Then
@@ -4327,3 +4407,491 @@ Private Function ExtractJsonField(ByRef json As String, ByVal field As String) A
         End If
     Loop
 End Function
+
+' BEGIN GENERATED ADDIN I18N
+' Generated by scripts/sync_addin_locales.py; do not edit.
+Private Function LookupAddinText(ByVal lang As String, ByVal key As String) As String
+    Select Case lang
+        Case "vi"
+            LookupAddinText = LookupAddinText_vi(key)
+        Case "ru"
+            LookupAddinText = LookupAddinText_ru(key)
+        Case Else
+            LookupAddinText = LookupAddinText_en(key)
+    End Select
+End Function
+
+Private Function LookupAddinText_en(ByVal key As String) As String
+    Dim res As String
+    Select Case key
+        Case "dialog.action_busy"
+            res = ""
+            res = res & "An equation conversion is already running. Wait fo" & "r it to finish."
+        Case "dialog.bridge_request_failed"
+            res = ""
+            res = res & "EqnTide bridge request failed."
+        Case "dialog.bridge_unavailable"
+            res = ""
+            res = res & "EqnTide desktop is not running or could not be rea" & "ched. Launch EqnTide and try again."
+        Case "dialog.converted"
+            res = ""
+            res = res & "Converted"
+        Case "dialog.edit_failed"
+            res = ""
+            res = res & "Failed to edit equation."
+        Case "dialog.edit_invalid_picture_metadata"
+            res = ""
+            res = res & "The selected picture does not contain EqnTide equa" & "tion metadata."
+        Case "dialog.edit_multiple_selected"
+            res = ""
+            res = res & "Multiple equations are selected. Select a single M" & "athType or Office equation to edit."
+        Case "dialog.edit_select_single_equation"
+            res = ""
+            res = res & "Select a single MathType or Office equation to edi" & "t. To convert LaTeX text, use Toggle LaTeX."
+        Case "dialog.found"
+            res = ""
+            res = res & "Found"
+        Case "dialog.insert_failed"
+            res = ""
+            res = res & "Failed to insert equation."
+        Case "dialog.no_active_document"
+            res = ""
+            res = res & "Open a document before editing equations."
+        Case "dialog.no_active_slide"
+            res = ""
+            res = res & "Open a presentation slide before editing equations" & "."
+        Case "dialog.omml_unsupported_in_slides"
+            res = ""
+            res = res & "Native OMML equations are not supported in Word."
+        Case "dialog.skipped"
+            res = ""
+            res = res & "Skipped / Errors"
+        Case "dialog.toggle_error"
+            res = ""
+            res = res & "Toggle LaTeX failed."
+        Case "dialog.toggle_failed"
+            res = ""
+            res = res & "Toggle LaTeX could not convert any formulas."
+        Case "dialog.toggle_nothing_found"
+            res = ""
+            res = res & "Place the cursor inside a delimited LaTeX formula " & "or select an equation."
+        Case "dialog.toggle_partial"
+            res = ""
+            res = res & "Toggle LaTeX completed with skipped items or error" & "s."
+        Case "dialog.toggle_recovery_stopped"
+            res = ""
+            res = res & "Toggle LaTeX stopped because the document changed " & "or host recovery was required."
+        Case "dialog.toggle_unsupported_formula"
+            res = ""
+            res = res & "Skipped an unsupported formula or equation."
+        Case "dialog.uri_handler_missing"
+            res = ""
+            res = res & "Please install EqnTide desktop and register its UR" & "I handler."
+        Case "ribbon.EqnTideEqGroup.label"
+            res = ""
+            res = res & "Equations"
+        Case "ribbon.EqnTideToolsGroup.label"
+            res = ""
+            res = res & "Tools"
+        Case "ribbon.btnBatchConverter.label"
+            res = ""
+            res = res & "Batch Converter"
+        Case "ribbon.btnBatchConverter.screentip"
+            res = ""
+            res = res & "Batch Converter"
+        Case "ribbon.btnBatchConverter.supertip"
+            res = ""
+            res = res & "Launches the desktop batch document converter for " & "bulk .docx processing."
+        Case "ribbon.btnEditEquation.label"
+            res = ""
+            res = res & "Edit Equation"
+        Case "ribbon.btnEditEquation.screentip"
+            res = ""
+            res = res & "Edit Equation"
+        Case "ribbon.btnEditEquation.supertip"
+            res = ""
+            res = res & "Opens the selected equation (OMML or MathType) in " & "EqnTide desktop."
+        Case "ribbon.btnInsertEquation.label"
+            res = ""
+            res = res & "Insert Equation"
+        Case "ribbon.btnInsertEquation.screentip"
+            res = ""
+            res = res & "Insert Equation"
+        Case "ribbon.btnInsertEquation.supertip"
+            res = ""
+            res = res & "Opens EqnTide desktop to insert a new equation at " & "the current cursor position."
+        Case "ribbon.btnToggleLatex.label"
+            res = ""
+            res = res & "Toggle LaTeX"
+        Case "ribbon.btnToggleLatex.screentip"
+            res = ""
+            res = res & "Toggle LaTeX"
+        Case "ribbon.btnToggleLatex.supertip"
+            res = ""
+            res = res & "Converts selected $...$ or \[...\] text into a nat" & "ive equation, or selected equation into LaTeX text" & "."
+        Case "status.converting"
+            res = ""
+            res = res & "EqnTide: Converting equations ({done} / {total}).." & "."
+        Case "status.scanning"
+            res = ""
+            res = res & "EqnTide: Scanning equations ({done})..."
+    End Select
+    LookupAddinText_en = res
+End Function
+
+Private Function LookupAddinText_vi(ByVal key As String) As String
+    Dim res As String
+    Select Case key
+        Case "dialog.action_busy"
+            res = ""
+            res = res & ChrW$(&H0110) & "ang chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c. H" & ChrW$(&H00E3) & "y " & ChrW$(&H0111)
+            res = res & ChrW$(&H1EE3) & "i qu" & ChrW$(&H00E1) & " tr" & ChrW$(&H00EC) & "nh ho" & ChrW$(&H00E0) & "n t" & ChrW$(&H1EA5) & "t."
+        Case "dialog.bridge_request_failed"
+            res = ""
+            res = res & "Y" & ChrW$(&H00EA) & "u c" & ChrW$(&H1EA7) & "u " & ChrW$(&H0111) & ChrW$(&H1EBF) & "n c" & ChrW$(&H1EA7) & "u n" & ChrW$(&H1ED1) & "i EqnTide th" & ChrW$(&H1EA5) & "t b"
+            res = res & ChrW$(&H1EA1) & "i."
+        Case "dialog.bridge_unavailable"
+            res = ""
+            res = res & "EqnTide desktop ch" & ChrW$(&H01B0) & "a ch" & ChrW$(&H1EA1) & "y ho" & ChrW$(&H1EB7) & "c kh" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EC3) & " k" & ChrW$(&H1EBF) & "t n"
+            res = res & ChrW$(&H1ED1) & "i. Kh" & ChrW$(&H1EDF) & "i " & ChrW$(&H0111) & ChrW$(&H1ED9) & "ng EqnTide r" & ChrW$(&H1ED3) & "i th" & ChrW$(&H1EED) & " l" & ChrW$(&H1EA1) & "i."
+        Case "dialog.converted"
+            res = ""
+            res = res & ChrW$(&H0110) & ChrW$(&H00E3) & " chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i"
+        Case "dialog.edit_failed"
+            res = ""
+            res = res & "Kh" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EC3) & " ch" & ChrW$(&H1EC9) & "nh s" & ChrW$(&H1EED) & "a c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c."
+        Case "dialog.edit_invalid_picture_metadata"
+            res = ""
+            res = res & ChrW$(&H1EA2) & "nh " & ChrW$(&H0111) & ChrW$(&H00E3) & " ch" & ChrW$(&H1ECD) & "n kh" & ChrW$(&H00F4) & "ng ch" & ChrW$(&H1EE9) & "a si" & ChrW$(&H00EA) & "u d" & ChrW$(&H1EEF)
+            res = res & " li" & ChrW$(&H1EC7) & "u c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c EqnTide."
+        Case "dialog.edit_multiple_selected"
+            res = ""
+            res = res & ChrW$(&H0110) & "ang ch" & ChrW$(&H1ECD) & "n nhi" & ChrW$(&H1EC1) & "u c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c. Ch" & ChrW$(&H1ECD) & "n m" & ChrW$(&H1ED9) & "t c"
+            res = res & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c MathType ho" & ChrW$(&H1EB7) & "c Office " & ChrW$(&H0111) & ChrW$(&H1EC3) & " ch" & ChrW$(&H1EC9) & "nh s" & ChrW$(&H1EED) & "a."
+        Case "dialog.edit_select_single_equation"
+            res = ""
+            res = res & "Ch" & ChrW$(&H1ECD) & "n m" & ChrW$(&H1ED9) & "t c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c MathType ho" & ChrW$(&H1EB7) & "c Office " & ChrW$(&H0111) & ChrW$(&H1EC3)
+            res = res & " ch" & ChrW$(&H1EC9) & "nh s" & ChrW$(&H1EED) & "a. " & ChrW$(&H0110) & ChrW$(&H1EC3) & " chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i v" & ChrW$(&H0103)
+            res = res & "n b" & ChrW$(&H1EA3) & "n LaTeX, d" & ChrW$(&H00F9) & "ng n" & ChrW$(&H00FA) & "t Chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i LaTeX."
+        Case "dialog.found"
+            res = ""
+            res = res & "T" & ChrW$(&H00EC) & "m th" & ChrW$(&H1EA5) & "y"
+        Case "dialog.insert_failed"
+            res = ""
+            res = res & "Kh" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EC3) & " ch" & ChrW$(&H00E8) & "n c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c."
+        Case "dialog.no_active_document"
+            res = ""
+            res = res & "M" & ChrW$(&H1EDF) & " t" & ChrW$(&H00E0) & "i li" & ChrW$(&H1EC7) & "u tr" & ChrW$(&H01B0) & ChrW$(&H1EDB) & "c khi ch" & ChrW$(&H1EC9) & "nh s" & ChrW$(&H1EED) & "a c"
+            res = res & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c."
+        Case "dialog.no_active_slide"
+            res = ""
+            res = res & "M" & ChrW$(&H1EDF) & " trang chi" & ChrW$(&H1EBF) & "u tr" & ChrW$(&H01B0) & ChrW$(&H1EDB) & "c khi ch" & ChrW$(&H1EC9) & "nh s" & ChrW$(&H1EED) & "a c" & ChrW$(&H00F4) & "ng th"
+            res = res & ChrW$(&H1EE9) & "c."
+        Case "dialog.omml_unsupported_in_slides"
+            res = ""
+            res = res & "Word kh" & ChrW$(&H00F4) & "ng h" & ChrW$(&H1ED7) & " tr" & ChrW$(&H1EE3) & " c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c OMML g" & ChrW$(&H1ED1) & "c."
+        Case "dialog.skipped"
+            res = ""
+            res = res & "B" & ChrW$(&H1ECF) & " qua / L" & ChrW$(&H1ED7) & "i"
+        Case "dialog.toggle_error"
+            res = ""
+            res = res & "Chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i LaTeX th" & ChrW$(&H1EA5) & "t b" & ChrW$(&H1EA1) & "i."
+        Case "dialog.toggle_failed"
+            res = ""
+            res = res & "Kh" & ChrW$(&H00F4) & "ng chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i " & ChrW$(&H0111) & ChrW$(&H01B0) & ChrW$(&H1EE3) & "c c" & ChrW$(&H00F4) & "ng th"
+            res = res & ChrW$(&H1EE9) & "c n" & ChrW$(&H00E0) & "o."
+        Case "dialog.toggle_nothing_found"
+            res = ""
+            res = res & ChrW$(&H0110) & ChrW$(&H1EB7) & "t con tr" & ChrW$(&H1ECF) & " trong c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c LaTeX c" & ChrW$(&H00F3) & " d" & ChrW$(&H1EA5) & "u ph"
+            res = res & ChrW$(&H00E2) & "n c" & ChrW$(&H00E1) & "ch ho" & ChrW$(&H1EB7) & "c ch" & ChrW$(&H1ECD) & "n m" & ChrW$(&H1ED9) & "t c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c."
+        Case "dialog.toggle_partial"
+            res = ""
+            res = res & "Chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i LaTeX ho" & ChrW$(&H00E0) & "n t" & ChrW$(&H1EA5) & "t nh" & ChrW$(&H01B0) & "ng c" & ChrW$(&H00F3) & " m"
+            res = res & ChrW$(&H1EE5) & "c b" & ChrW$(&H1ECB) & " b" & ChrW$(&H1ECF) & " qua ho" & ChrW$(&H1EB7) & "c l" & ChrW$(&H1ED7) & "i."
+        Case "dialog.toggle_recovery_stopped"
+            res = ""
+            res = res & "Chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i LaTeX " & ChrW$(&H0111) & ChrW$(&H00E3) & " d" & ChrW$(&H1EEB) & "ng v" & ChrW$(&H00EC) & " t" & ChrW$(&H00E0)
+            res = res & "i li" & ChrW$(&H1EC7) & "u thay " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i ho" & ChrW$(&H1EB7) & "c " & ChrW$(&H1EE9) & "ng d" & ChrW$(&H1EE5) & "ng ch" & ChrW$(&H1EE7) & " c"
+            res = res & ChrW$(&H1EA7) & "n kh" & ChrW$(&H00F4) & "i ph" & ChrW$(&H1EE5) & "c."
+        Case "dialog.toggle_unsupported_formula"
+            res = ""
+            res = res & ChrW$(&H0110) & ChrW$(&H00E3) & " b" & ChrW$(&H1ECF) & " qua m" & ChrW$(&H1ED9) & "t c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c kh" & ChrW$(&H00F4) & "ng " & ChrW$(&H0111)
+            res = res & ChrW$(&H01B0) & ChrW$(&H1EE3) & "c h" & ChrW$(&H1ED7) & " tr" & ChrW$(&H1EE3) & "."
+        Case "dialog.uri_handler_missing"
+            res = ""
+            res = res & "Vui l" & ChrW$(&H00F2) & "ng c" & ChrW$(&H00E0) & "i " & ChrW$(&H0111) & ChrW$(&H1EB7) & "t EqnTide desktop v" & ChrW$(&H00E0) & " " & ChrW$(&H0111) & ChrW$(&H0103) & "ng k"
+            res = res & ChrW$(&H00FD) & " tr" & ChrW$(&H00EC) & "nh x" & ChrW$(&H1EED) & " l" & ChrW$(&H00FD) & " URI."
+        Case "ribbon.EqnTideEqGroup.label"
+            res = ""
+            res = res & "C" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c"
+        Case "ribbon.EqnTideToolsGroup.label"
+            res = ""
+            res = res & "C" & ChrW$(&H00F4) & "ng c" & ChrW$(&H1EE5)
+        Case "ribbon.btnBatchConverter.label"
+            res = ""
+            res = res & "Chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i h" & ChrW$(&H00E0) & "ng lo" & ChrW$(&H1EA1) & "t"
+        Case "ribbon.btnBatchConverter.screentip"
+            res = ""
+            res = res & "Chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i h" & ChrW$(&H00E0) & "ng lo" & ChrW$(&H1EA1) & "t"
+        Case "ribbon.btnBatchConverter.supertip"
+            res = ""
+            res = res & "M" & ChrW$(&H1EDF) & " tr" & ChrW$(&H00EC) & "nh chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i t" & ChrW$(&H00E0) & "i li" & ChrW$(&H1EC7) & "u h"
+            res = res & ChrW$(&H00E0) & "ng lo" & ChrW$(&H1EA1) & "t tr" & ChrW$(&H00EA) & "n m" & ChrW$(&H00E1) & "y t" & ChrW$(&H00ED) & "nh " & ChrW$(&H0111) & ChrW$(&H1EC3) & " x" & ChrW$(&H1EED)
+            res = res & " l" & ChrW$(&H00FD) & " nhi" & ChrW$(&H1EC1) & "u t" & ChrW$(&H1EC7) & "p .docx."
+        Case "ribbon.btnEditEquation.label"
+            res = ""
+            res = res & "S" & ChrW$(&H1EED) & "a c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c"
+        Case "ribbon.btnEditEquation.screentip"
+            res = ""
+            res = res & "S" & ChrW$(&H1EED) & "a c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c"
+        Case "ribbon.btnEditEquation.supertip"
+            res = ""
+            res = res & "M" & ChrW$(&H1EDF) & " c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c " & ChrW$(&H0111) & ChrW$(&H00E3) & " ch" & ChrW$(&H1ECD) & "n (OMML ho" & ChrW$(&H1EB7)
+            res = res & "c MathType) trong EqnTide desktop."
+        Case "ribbon.btnInsertEquation.label"
+            res = ""
+            res = res & "Ch" & ChrW$(&H00E8) & "n c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c"
+        Case "ribbon.btnInsertEquation.screentip"
+            res = ""
+            res = res & "Ch" & ChrW$(&H00E8) & "n c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c"
+        Case "ribbon.btnInsertEquation.supertip"
+            res = ""
+            res = res & "M" & ChrW$(&H1EDF) & " EqnTide desktop " & ChrW$(&H0111) & ChrW$(&H1EC3) & " ch" & ChrW$(&H00E8) & "n c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c m" & ChrW$(&H1EDB) & "i t"
+            res = res & ChrW$(&H1EA1) & "i v" & ChrW$(&H1ECB) & " tr" & ChrW$(&H00ED) & " con tr" & ChrW$(&H1ECF) & "."
+        Case "ribbon.btnToggleLatex.label"
+            res = ""
+            res = res & "Chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i LaTeX"
+        Case "ribbon.btnToggleLatex.screentip"
+            res = ""
+            res = res & "Chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i LaTeX"
+        Case "ribbon.btnToggleLatex.supertip"
+            res = ""
+            res = res & "Chuy" & ChrW$(&H1EC3) & "n v" & ChrW$(&H0103) & "n b" & ChrW$(&H1EA3) & "n $...$ ho" & ChrW$(&H1EB7) & "c \[...\] " & ChrW$(&H0111) & ChrW$(&H00E3) & " ch" & ChrW$(&H1ECD)
+            res = res & "n th" & ChrW$(&H00E0) & "nh c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c g" & ChrW$(&H1ED1) & "c, ho" & ChrW$(&H1EB7) & "c c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c "
+            res = res & ChrW$(&H0111) & ChrW$(&H00E3) & " ch" & ChrW$(&H1ECD) & "n th" & ChrW$(&H00E0) & "nh v" & ChrW$(&H0103) & "n b" & ChrW$(&H1EA3) & "n LaTeX."
+        Case "status.converting"
+            res = ""
+            res = res & "EqnTide: " & ChrW$(&H0110) & "ang chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c ({done} / {total})..."
+        Case "status.scanning"
+            res = ""
+            res = res & "EqnTide: " & ChrW$(&H0110) & "ang qu" & ChrW$(&H00E9) & "t c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c ({done})..."
+    End Select
+    LookupAddinText_vi = res
+End Function
+
+Private Function LookupAddinText_ru(ByVal key As String) As String
+    Dim res As String
+    Select Case key
+        Case "dialog.action_busy"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430)
+            res = res & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0435) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & " " & ChrW$(&H0443)
+            res = res & ChrW$(&H0436) & ChrW$(&H0435) & " " & ChrW$(&H0432) & ChrW$(&H044B) & ChrW$(&H043F) & ChrW$(&H043E) & ChrW$(&H043B) & ChrW$(&H043D) & ChrW$(&H044F) & ChrW$(&H0435) & ChrW$(&H0442)
+            res = res & ChrW$(&H0441) & ChrW$(&H044F) & ". " & ChrW$(&H0414) & ChrW$(&H043E) & ChrW$(&H0436) & ChrW$(&H0434) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H0435) & ChrW$(&H0441) & ChrW$(&H044C)
+            res = res & " " & ChrW$(&H0435) & ChrW$(&H0433) & ChrW$(&H043E) & " " & ChrW$(&H0437) & ChrW$(&H0430) & ChrW$(&H0432) & ChrW$(&H0435) & ChrW$(&H0440) & ChrW$(&H0448) & ChrW$(&H0435)
+            res = res & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H044F) & "."
+        Case "dialog.bridge_request_failed"
+            res = ""
+            res = res & ChrW$(&H041E) & ChrW$(&H0448) & ChrW$(&H0438) & ChrW$(&H0431) & ChrW$(&H043A) & ChrW$(&H0430) & " " & ChrW$(&H0437) & ChrW$(&H0430) & ChrW$(&H043F) & ChrW$(&H0440) & ChrW$(&H043E)
+            res = res & ChrW$(&H0441) & ChrW$(&H0430) & " " & ChrW$(&H043A) & " " & ChrW$(&H043C) & ChrW$(&H043E) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0443) & " EqnTide."
+        Case "dialog.bridge_unavailable"
+            res = ""
+            res = res & "EqnTide desktop " & ChrW$(&H043D) & ChrW$(&H0435) & " " & ChrW$(&H0437) & ChrW$(&H0430) & ChrW$(&H043F) & ChrW$(&H0443) & ChrW$(&H0449) & ChrW$(&H0435) & ChrW$(&H043D) & " "
+            res = res & ChrW$(&H0438) & ChrW$(&H043B) & ChrW$(&H0438) & " " & ChrW$(&H043D) & ChrW$(&H0435) & ChrW$(&H0434) & ChrW$(&H043E) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0443) & ChrW$(&H043F)
+            res = res & ChrW$(&H0435) & ChrW$(&H043D) & ". " & ChrW$(&H0417) & ChrW$(&H0430) & ChrW$(&H043F) & ChrW$(&H0443) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H0435)
+            res = res & " EqnTide " & ChrW$(&H0438) & " " & ChrW$(&H043F) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0442) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H0435)
+            res = res & " " & ChrW$(&H043F) & ChrW$(&H043E) & ChrW$(&H043F) & ChrW$(&H044B) & ChrW$(&H0442) & ChrW$(&H043A) & ChrW$(&H0443) & "."
+        Case "dialog.converted"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430)
+            res = res & ChrW$(&H043D) & ChrW$(&H043E)
+        Case "dialog.edit_failed"
+            res = ""
+            res = res & ChrW$(&H041D) & ChrW$(&H0435) & " " & ChrW$(&H0443) & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043B) & ChrW$(&H043E) & ChrW$(&H0441) & ChrW$(&H044C) & " " & ChrW$(&H043E)
+            res = res & ChrW$(&H0442) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043A) & ChrW$(&H0442) & ChrW$(&H0438) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H0432)
+            res = res & ChrW$(&H0430) & ChrW$(&H0442) & ChrW$(&H044C) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H0443) & "."
+        Case "dialog.edit_invalid_picture_metadata"
+            res = ""
+            res = res & ChrW$(&H0412) & ChrW$(&H044B) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H043D) & ChrW$(&H043E) & ChrW$(&H0435) & " " & ChrW$(&H0438) & ChrW$(&H0437)
+            res = res & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0436) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0435) & " " & ChrW$(&H043D) & ChrW$(&H0435)
+            res = res & " " & ChrW$(&H0441) & ChrW$(&H043E) & ChrW$(&H0434) & ChrW$(&H0435) & ChrW$(&H0440) & ChrW$(&H0436) & ChrW$(&H0438) & ChrW$(&H0442) & " " & ChrW$(&H043C) & ChrW$(&H0435)
+            res = res & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H043D) & ChrW$(&H044B) & ChrW$(&H0445) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440)
+            res = res & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H044B) & " EqnTide."
+        Case "dialog.edit_multiple_selected"
+            res = ""
+            res = res & ChrW$(&H0412) & ChrW$(&H044B) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H043E) & " " & ChrW$(&H043D) & ChrW$(&H0435) & ChrW$(&H0441) & ChrW$(&H043A)
+            res = res & ChrW$(&H043E) & ChrW$(&H043B) & ChrW$(&H044C) & ChrW$(&H043A) & ChrW$(&H043E) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B)
+            res = res & ". " & ChrW$(&H0414) & ChrW$(&H043B) & ChrW$(&H044F) & " " & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043A) & ChrW$(&H0442) & ChrW$(&H0438)
+            res = res & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H044F) & " " & ChrW$(&H0432) & ChrW$(&H044B) & ChrW$(&H0431) & ChrW$(&H0435)
+            res = res & ChrW$(&H0440) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H0435) & " " & ChrW$(&H043E) & ChrW$(&H0434) & ChrW$(&H043D) & ChrW$(&H0443) & " " & ChrW$(&H0444) & ChrW$(&H043E)
+            res = res & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H0443) & " MathType " & ChrW$(&H0438) & ChrW$(&H043B) & ChrW$(&H0438) & " Office."
+        Case "dialog.edit_select_single_equation"
+            res = ""
+            res = res & ChrW$(&H0414) & ChrW$(&H043B) & ChrW$(&H044F) & " " & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043A) & ChrW$(&H0442) & ChrW$(&H0438) & ChrW$(&H0440)
+            res = res & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H044F) & " " & ChrW$(&H0432) & ChrW$(&H044B) & ChrW$(&H0431) & ChrW$(&H0435) & ChrW$(&H0440)
+            res = res & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H0435) & " " & ChrW$(&H043E) & ChrW$(&H0434) & ChrW$(&H043D) & ChrW$(&H0443) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440)
+            res = res & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H0443) & " MathType " & ChrW$(&H0438) & ChrW$(&H043B) & ChrW$(&H0438) & " Office. " & ChrW$(&H0414) & ChrW$(&H043B)
+            res = res & ChrW$(&H044F) & " " & ChrW$(&H043F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432)
+            res = res & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H044F) & " " & ChrW$(&H0442) & ChrW$(&H0435) & ChrW$(&H043A) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0430) & " LaTeX "
+            res = res & ChrW$(&H0438) & ChrW$(&H0441) & ChrW$(&H043F) & ChrW$(&H043E) & ChrW$(&H043B) & ChrW$(&H044C) & ChrW$(&H0437) & ChrW$(&H0443) & ChrW$(&H0439) & ChrW$(&H0442) & ChrW$(&H0435) & " "
+            res = res & ChrW$(&H00AB) & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432)
+            res = res & ChrW$(&H0430) & ChrW$(&H0442) & ChrW$(&H044C) & " LaTeX" & ChrW$(&H00BB) & "."
+        Case "dialog.found"
+            res = ""
+            res = res & ChrW$(&H041D) & ChrW$(&H0430) & ChrW$(&H0439) & ChrW$(&H0434) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H043E)
+        Case "dialog.insert_failed"
+            res = ""
+            res = res & ChrW$(&H041D) & ChrW$(&H0435) & " " & ChrW$(&H0443) & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043B) & ChrW$(&H043E) & ChrW$(&H0441) & ChrW$(&H044C) & " " & ChrW$(&H0432)
+            res = res & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H0432) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H044C) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C)
+            res = res & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H0443) & "."
+        Case "dialog.no_active_document"
+            res = ""
+            res = res & ChrW$(&H041E) & ChrW$(&H0442) & ChrW$(&H043A) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H0439) & ChrW$(&H0442) & ChrW$(&H0435) & " " & ChrW$(&H0434) & ChrW$(&H043E) & ChrW$(&H043A)
+            res = res & ChrW$(&H0443) & ChrW$(&H043C) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0442) & " " & ChrW$(&H043F) & ChrW$(&H0435) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0434) & " "
+            res = res & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043A) & ChrW$(&H0442) & ChrW$(&H0438) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430)
+            res = res & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0435) & ChrW$(&H043C) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & "."
+        Case "dialog.no_active_slide"
+            res = ""
+            res = res & ChrW$(&H041E) & ChrW$(&H0442) & ChrW$(&H043A) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H0439) & ChrW$(&H0442) & ChrW$(&H0435) & " " & ChrW$(&H0441) & ChrW$(&H043B) & ChrW$(&H0430)
+            res = res & ChrW$(&H0439) & ChrW$(&H0434) & " " & ChrW$(&H043F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0437) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H0446)
+            res = res & ChrW$(&H0438) & ChrW$(&H0438) & " " & ChrW$(&H043F) & ChrW$(&H0435) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0434) & " " & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0434)
+            res = res & ChrW$(&H0430) & ChrW$(&H043A) & ChrW$(&H0442) & ChrW$(&H0438) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0435)
+            res = res & ChrW$(&H043C) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & "."
+        Case "dialog.omml_unsupported_in_slides"
+            res = ""
+            res = res & ChrW$(&H0412) & " Word " & ChrW$(&H0432) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H043D) & ChrW$(&H044B)
+            res = res & ChrW$(&H0435) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H044B) & " OMML " & ChrW$(&H043D) & ChrW$(&H0435) & " "
+            res = res & ChrW$(&H043F) & ChrW$(&H043E) & ChrW$(&H0434) & ChrW$(&H0434) & ChrW$(&H0435) & ChrW$(&H0440) & ChrW$(&H0436) & ChrW$(&H0438) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H044E)
+            res = res & ChrW$(&H0442) & ChrW$(&H0441) & ChrW$(&H044F) & "."
+        Case "dialog.skipped"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H043F) & ChrW$(&H0443) & ChrW$(&H0441) & ChrW$(&H043A) & ChrW$(&H0438) & " / " & ChrW$(&H041E) & ChrW$(&H0448)
+            res = res & ChrW$(&H0438) & ChrW$(&H0431) & ChrW$(&H043A) & ChrW$(&H0438)
+        Case "dialog.toggle_error"
+            res = ""
+            res = res & ChrW$(&H041D) & ChrW$(&H0435) & " " & ChrW$(&H0443) & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043B) & ChrW$(&H043E) & ChrW$(&H0441) & ChrW$(&H044C) & " " & ChrW$(&H043F)
+            res = res & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H0442)
+            res = res & ChrW$(&H044C) & " LaTeX."
+        Case "dialog.toggle_failed"
+            res = ""
+            res = res & ChrW$(&H041D) & ChrW$(&H0435) & " " & ChrW$(&H0443) & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043B) & ChrW$(&H043E) & ChrW$(&H0441) & ChrW$(&H044C) & " " & ChrW$(&H043F)
+            res = res & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H0442)
+            res = res & ChrW$(&H044C) & " " & ChrW$(&H043D) & ChrW$(&H0438) & " " & ChrW$(&H043E) & ChrW$(&H0434) & ChrW$(&H043D) & ChrW$(&H043E) & ChrW$(&H0439) & " " & ChrW$(&H0444) & ChrW$(&H043E)
+            res = res & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H044B) & "."
+        Case "dialog.toggle_nothing_found"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H043E) & ChrW$(&H043C) & ChrW$(&H0435) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H0435) & " " & ChrW$(&H043A) & ChrW$(&H0443)
+            res = res & ChrW$(&H0440) & ChrW$(&H0441) & ChrW$(&H043E) & ChrW$(&H0440) & " " & ChrW$(&H0432) & ChrW$(&H043D) & ChrW$(&H0443) & ChrW$(&H0442) & ChrW$(&H0440) & ChrW$(&H044C) & " "
+            res = res & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H044B) & " LaTeX " & ChrW$(&H0441) & " " & ChrW$(&H0440) & ChrW$(&H0430)
+            res = res & ChrW$(&H0437) & ChrW$(&H0434) & ChrW$(&H0435) & ChrW$(&H043B) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H0435) & ChrW$(&H043B) & ChrW$(&H044F) & ChrW$(&H043C) & ChrW$(&H0438) & " "
+            res = res & ChrW$(&H0438) & ChrW$(&H043B) & ChrW$(&H0438) & " " & ChrW$(&H0432) & ChrW$(&H044B) & ChrW$(&H0431) & ChrW$(&H0435) & ChrW$(&H0440) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H0435)
+            res = res & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H0443) & "."
+        Case "dialog.toggle_partial"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430)
+            res = res & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0435) & " LaTeX " & ChrW$(&H0437) & ChrW$(&H0430) & ChrW$(&H0432) & ChrW$(&H0435) & ChrW$(&H0440) & ChrW$(&H0448) & ChrW$(&H0435)
+            res = res & ChrW$(&H043D) & ChrW$(&H043E) & " " & ChrW$(&H0441) & " " & ChrW$(&H043F) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H043F) & ChrW$(&H0443) & ChrW$(&H0441) & ChrW$(&H043A)
+            res = res & ChrW$(&H0430) & ChrW$(&H043C) & ChrW$(&H0438) & " " & ChrW$(&H0438) & ChrW$(&H043B) & ChrW$(&H0438) & " " & ChrW$(&H043E) & ChrW$(&H0448) & ChrW$(&H0438) & ChrW$(&H0431)
+            res = res & ChrW$(&H043A) & ChrW$(&H0430) & ChrW$(&H043C) & ChrW$(&H0438) & "."
+        Case "dialog.toggle_recovery_stopped"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430)
+            res = res & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0435) & " LaTeX " & ChrW$(&H043E) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H043E) & ChrW$(&H0432)
+            res = res & ChrW$(&H043B) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H043E) & " " & ChrW$(&H0438) & ChrW$(&H0437) & "-" & ChrW$(&H0437) & ChrW$(&H0430) & " " & ChrW$(&H0438) & ChrW$(&H0437)
+            res = res & ChrW$(&H043C) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H044F) & " " & ChrW$(&H0434) & ChrW$(&H043E) & ChrW$(&H043A) & ChrW$(&H0443)
+            res = res & ChrW$(&H043C) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0442) & ChrW$(&H0430) & " " & ChrW$(&H0438) & ChrW$(&H043B) & ChrW$(&H0438) & " " & ChrW$(&H043D) & ChrW$(&H0435)
+            res = res & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0445) & ChrW$(&H043E) & ChrW$(&H0434) & ChrW$(&H0438) & ChrW$(&H043C) & ChrW$(&H043E) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0438) & " "
+            res = res & ChrW$(&H0432) & ChrW$(&H043E) & ChrW$(&H0441) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H043B) & ChrW$(&H0435)
+            res = res & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H044F) & " " & ChrW$(&H043F) & ChrW$(&H0440) & ChrW$(&H0438) & ChrW$(&H043B) & ChrW$(&H043E) & ChrW$(&H0436) & ChrW$(&H0435) & ChrW$(&H043D)
+            res = res & ChrW$(&H0438) & ChrW$(&H044F) & "."
+        Case "dialog.toggle_unsupported_formula"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H043F) & ChrW$(&H0443) & ChrW$(&H0449) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0430) & " " & ChrW$(&H043D) & ChrW$(&H0435)
+            res = res & ChrW$(&H043F) & ChrW$(&H043E) & ChrW$(&H0434) & ChrW$(&H0434) & ChrW$(&H0435) & ChrW$(&H0440) & ChrW$(&H0436) & ChrW$(&H0438) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H0435)
+            res = res & ChrW$(&H043C) & ChrW$(&H0430) & ChrW$(&H044F) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H0430) & "."
+        Case "dialog.uri_handler_missing"
+            res = ""
+            res = res & ChrW$(&H0423) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H0435) & " EqnTide desktop "
+            res = res & ChrW$(&H0438) & " " & ChrW$(&H0437) & ChrW$(&H0430) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0433) & ChrW$(&H0438) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0440) & ChrW$(&H0438)
+            res = res & ChrW$(&H0440) & ChrW$(&H0443) & ChrW$(&H0439) & ChrW$(&H0442) & ChrW$(&H0435) & " " & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0431) & ChrW$(&H043E)
+            res = res & ChrW$(&H0442) & ChrW$(&H0447) & ChrW$(&H0438) & ChrW$(&H043A) & " URI."
+        Case "ribbon.EqnTideEqGroup.label"
+            res = ""
+            res = res & ChrW$(&H0424) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H044B)
+        Case "ribbon.EqnTideToolsGroup.label"
+            res = ""
+            res = res & ChrW$(&H0418) & ChrW$(&H043D) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0440) & ChrW$(&H0443) & ChrW$(&H043C) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0442) & ChrW$(&H044B)
+        Case "ribbon.btnBatchConverter.label"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0430) & ChrW$(&H043A) & ChrW$(&H0435) & ChrW$(&H0442) & ChrW$(&H043D) & ChrW$(&H0430) & ChrW$(&H044F) & " " & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440)
+            res = res & ChrW$(&H0430) & ChrW$(&H0431) & ChrW$(&H043E) & ChrW$(&H0442) & ChrW$(&H043A) & ChrW$(&H0430)
+        Case "ribbon.btnBatchConverter.screentip"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0430) & ChrW$(&H043A) & ChrW$(&H0435) & ChrW$(&H0442) & ChrW$(&H043D) & ChrW$(&H0430) & ChrW$(&H044F) & " " & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440)
+            res = res & ChrW$(&H0430) & ChrW$(&H0431) & ChrW$(&H043E) & ChrW$(&H0442) & ChrW$(&H043A) & ChrW$(&H0430)
+        Case "ribbon.btnBatchConverter.supertip"
+            res = ""
+            res = res & ChrW$(&H0417) & ChrW$(&H0430) & ChrW$(&H043F) & ChrW$(&H0443) & ChrW$(&H0441) & ChrW$(&H043A) & ChrW$(&H0430) & ChrW$(&H0435) & ChrW$(&H0442) & " " & ChrW$(&H043D) & ChrW$(&H0430)
+            res = res & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H043E) & ChrW$(&H043B) & ChrW$(&H044C) & ChrW$(&H043D) & ChrW$(&H044B) & ChrW$(&H0439) & " " & ChrW$(&H043A) & ChrW$(&H043E) & ChrW$(&H043D)
+            res = res & ChrW$(&H0432) & ChrW$(&H0435) & ChrW$(&H0440) & ChrW$(&H0442) & ChrW$(&H0435) & ChrW$(&H0440) & " " & ChrW$(&H0434) & ChrW$(&H043E) & ChrW$(&H043A) & ChrW$(&H0443) & ChrW$(&H043C)
+            res = res & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0442) & ChrW$(&H043E) & ChrW$(&H0432) & " " & ChrW$(&H0434) & ChrW$(&H043B) & ChrW$(&H044F) & " " & ChrW$(&H043C) & ChrW$(&H0430)
+            res = res & ChrW$(&H0441) & ChrW$(&H0441) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H043E) & ChrW$(&H0439) & " " & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0431)
+            res = res & ChrW$(&H043E) & ChrW$(&H0442) & ChrW$(&H043A) & ChrW$(&H0438) & " " & ChrW$(&H0444) & ChrW$(&H0430) & ChrW$(&H0439) & ChrW$(&H043B) & ChrW$(&H043E) & ChrW$(&H0432) & " .docx."
+        Case "ribbon.btnEditEquation.label"
+            res = ""
+            res = res & ChrW$(&H0418) & ChrW$(&H0437) & ChrW$(&H043C) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H044C) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440)
+            res = res & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H0443)
+        Case "ribbon.btnEditEquation.screentip"
+            res = ""
+            res = res & ChrW$(&H0418) & ChrW$(&H0437) & ChrW$(&H043C) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H044C) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440)
+            res = res & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H0443)
+        Case "ribbon.btnEditEquation.supertip"
+            res = ""
+            res = res & ChrW$(&H041E) & ChrW$(&H0442) & ChrW$(&H043A) & ChrW$(&H0440) & ChrW$(&H044B) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H0435) & ChrW$(&H0442) & " " & ChrW$(&H0432) & ChrW$(&H044B)
+            res = res & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H043D) & ChrW$(&H0443) & ChrW$(&H044E) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C)
+            res = res & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H0443) & " (OMML " & ChrW$(&H0438) & ChrW$(&H043B) & ChrW$(&H0438) & " MathType) " & ChrW$(&H0432) & " EqnTide desktop."
+        Case "ribbon.btnInsertEquation.label"
+            res = ""
+            res = res & ChrW$(&H0412) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H0432) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H044C) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440)
+            res = res & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H0443)
+        Case "ribbon.btnInsertEquation.screentip"
+            res = ""
+            res = res & ChrW$(&H0412) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H0432) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H044C) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440)
+            res = res & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H0443)
+        Case "ribbon.btnInsertEquation.supertip"
+            res = ""
+            res = res & ChrW$(&H041E) & ChrW$(&H0442) & ChrW$(&H043A) & ChrW$(&H0440) & ChrW$(&H044B) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H0435) & ChrW$(&H0442) & " EqnTide desktop " & ChrW$(&H0434)
+            res = res & ChrW$(&H043B) & ChrW$(&H044F) & " " & ChrW$(&H0432) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H0432) & ChrW$(&H043A) & ChrW$(&H0438) & " " & ChrW$(&H043D)
+            res = res & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H043E) & ChrW$(&H0439) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H044B)
+            res = res & " " & ChrW$(&H0432) & " " & ChrW$(&H043F) & ChrW$(&H043E) & ChrW$(&H0437) & ChrW$(&H0438) & ChrW$(&H0446) & ChrW$(&H0438) & ChrW$(&H0438) & " " & ChrW$(&H043A) & ChrW$(&H0443)
+            res = res & ChrW$(&H0440) & ChrW$(&H0441) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H0430) & "."
+        Case "ribbon.btnToggleLatex.label"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430)
+            res = res & ChrW$(&H0442) & ChrW$(&H044C) & " LaTeX"
+        Case "ribbon.btnToggleLatex.screentip"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430)
+            res = res & ChrW$(&H0442) & ChrW$(&H044C) & " LaTeX"
+        Case "ribbon.btnToggleLatex.supertip"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H0443) & ChrW$(&H0435) & ChrW$(&H0442) & " "
+            res = res & ChrW$(&H0432) & ChrW$(&H044B) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H043D) & ChrW$(&H044B) & ChrW$(&H0439) & " " & ChrW$(&H0442) & ChrW$(&H0435)
+            res = res & ChrW$(&H043A) & ChrW$(&H0441) & ChrW$(&H0442) & " $...$ " & ChrW$(&H0438) & ChrW$(&H043B) & ChrW$(&H0438) & " \[...\] " & ChrW$(&H0432) & ChrW$(&H043E) & " " & ChrW$(&H0432)
+            res = res & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H043D) & ChrW$(&H0443) & ChrW$(&H044E) & " " & ChrW$(&H0444) & ChrW$(&H043E)
+            res = res & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H0443) & ", " & ChrW$(&H0430) & " " & ChrW$(&H0432) & ChrW$(&H044B) & ChrW$(&H0431) & ChrW$(&H0440)
+            res = res & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H043D) & ChrW$(&H0443) & ChrW$(&H044E) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B)
+            res = res & ChrW$(&H0443) & " " & ChrW$(&H2014) & " " & ChrW$(&H0432) & " " & ChrW$(&H0442) & ChrW$(&H0435) & ChrW$(&H043A) & ChrW$(&H0441) & ChrW$(&H0442) & " LaTeX."
+        Case "status.converting"
+            res = ""
+            res = res & "EqnTide: " & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432)
+            res = res & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0435) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B)
+            res = res & " ({done} / {total})..."
+        Case "status.scanning"
+            res = ""
+            res = res & "EqnTide: " & ChrW$(&H041F) & ChrW$(&H043E) & ChrW$(&H0438) & ChrW$(&H0441) & ChrW$(&H043A) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443)
+            res = res & ChrW$(&H043B) & " ({done})..."
+    End Select
+    LookupAddinText_ru = res
+End Function
+' END GENERATED ADDIN I18N

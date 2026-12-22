@@ -172,6 +172,17 @@ class PowerPointRibbonTests(unittest.TestCase):
         tab = self.ribbon.find(".//r:tab", ns)
         self.assertIsNotNone(tab)
         self.assertEqual(tab.attrib["id"], "EqnTideTab")
+        self.assertEqual(tab.attrib["label"], "EqnTide")
+        self.assertNotIn("getLabel", tab.attrib)
+
+        groups = self.ribbon.findall(".//r:group", ns)
+        self.assertEqual(
+            {group.attrib["id"] for group in groups},
+            {"EqnTideEqGroup", "EqnTideToolsGroup"},
+        )
+        for group in groups:
+            self.assertEqual(group.attrib["getLabel"], "RibbonGetLabel")
+            self.assertNotIn("label", group.attrib)
 
         expected_buttons = {
             "btnInsertEquation": ("RibbonInsertEquation", "images/pencil-plus.png", "pencil-plus-32.png"),
@@ -186,6 +197,9 @@ class PowerPointRibbonTests(unittest.TestCase):
         rel_map = {rel.attrib["Id"]: rel.attrib["Target"] for rel in self.customui_rels}
         seen_targets = set()
         for button in buttons:
+            for attribute in ("Label", "Screentip", "Supertip"):
+                self.assertEqual(button.attrib["get" + attribute], "RibbonGet" + attribute)
+                self.assertNotIn(attribute.lower(), button.attrib)
             btn_id = button.attrib["id"]
             expected_cb, expected_target, src_png = expected_buttons[btn_id]
             self.assertEqual(button.attrib["onAction"], expected_cb)
@@ -397,7 +411,8 @@ class PowerPointRibbonTests(unittest.TestCase):
         self.assertIn('Failed to insert equation.', edit_macro)
         ns = {'r': 'http://schemas.microsoft.com/office/2009/07/customui'}
         edit_btn = self.ribbon.find('.//r:button[@id="btnEditEquation"]', ns)
-        self.assertNotIn('LaTeX', edit_btn.attrib.get('supertip', ''))
+        self.assertEqual(edit_btn.attrib['getSupertip'], 'RibbonGetSupertip')
+        self.assertNotIn('supertip', edit_btn.attrib)
 
     def test_notifications_use_short_authenticated_requests_and_local_fallback(self):
         source = self.vba_module
@@ -422,11 +437,14 @@ class PowerPointRibbonTests(unittest.TestCase):
             'If foundCount >= 0 Then',
             'Case "warning": icon = vbExclamation',
             'Case "error": icon = vbCritical', 'Case Else: icon = vbInformation',
-            'fallbackText = message',
-            'fallbackText & vbCrLf & vbCrLf & "Found: " & foundCount & vbCrLf',
-            '"Converted: " & convertedCount & vbCrLf & "Skipped / Errors: " & skippedCount',
+            'lang = ActiveRibbonLanguage()',
+            'localizedMsg = LookupAddinText(lang, "dialog." & code)',
+            'If Len(localizedMsg) = 0 Then localizedMsg = message',
+            'fallbackText = localizedMsg',
+            'fallbackText & vbCrLf & vbCrLf & foundLabel & ": " & foundCount & vbCrLf',
+            'convertedLabel & ": " & convertedCount & vbCrLf & skippedLabel & ": " & skippedCount',
             'If Len(detail) > 0 Then fallbackText = fallbackText & vbCrLf & vbCrLf & detail',
-            'MsgBox fallbackText, icon, "EqnTide"',
+            'ShowUnicodeMsgBox fallbackText, icon, "EqnTide"',
         ):
             self.assertIn(expected, helper)
         for field, variable in (
@@ -443,14 +461,103 @@ class PowerPointRibbonTests(unittest.TestCase):
         self.assertLess(helper.index('If allowBridge Then'), helper.index('ReadBridgeToken()'))
         self.assertLess(helper.index('If Len(token) > 0 Then'), helper.index('CreateObject('))
         self.assertLess(helper.index('Then Exit Sub'), helper.index('Fallback:'))
+        self.assertGreater(helper.index('lang = ActiveRibbonLanguage()'), helper.index('Fallback:'))
+        for label, key, english in (
+            ('foundLabel', 'found', 'Found'),
+            ('convertedLabel', 'converted', 'Converted'),
+            ('skippedLabel', 'skipped', 'Skipped / Errors'),
+        ):
+            self.assertIn(f'{label} = LookupAddinText(lang, "dialog.{key}")', helper)
+            self.assertIn(f'If Len({label}) = 0 Then {label} = "{english}"', helper)
         for forbidden in ('eqntide://open', 'SendBridgePostJson', 'WaitForBridgeReady', 'm_SnippetHttp'):
             self.assertNotIn(forbidden, helper)
-        outside_helper = source.replace('Private Sub NotifyEqnTide(' + helper + 'End Sub', '')
+        unicode_helper = source.split('Private Sub ShowUnicodeMsgBox(', 1)[1].split('End Sub', 1)[0]
+        outside_helper = source.replace('Private Sub ShowUnicodeMsgBox(' + unicode_helper + 'End Sub', '')
         self.assertNotRegex(outside_helper, r'(?i)\bMsgBox\b')
-        self.assertEqual(source.count('MsgBox '), 1)
+        self.assertEqual(len(re.findall(r'(?im)^\s*MsgBox\s', source)), 1)
         for obsolete in ('Toggle LaTeX Succeeded!', 'start-server.bat', 'EqnTide Bridge'):
             self.assertNotIn(obsolete, source)
         self.assertTrue((ROOT / 'addins/powerpoint/EqnTide.bas').read_bytes().isascii())
+
+    def test_ribbon_language_callbacks_initialize_on_load_without_mid_session_invalidation(self):
+        source = self.vba_module.replace('\r\n', '\n')
+        self.assertIn('Private m_RibbonLang As String', source)
+        on_load = source.split('Public Sub RibbonOnLoad(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('Set m_Ribbon = ribbon', on_load)
+        self.assertIn('m_RibbonLang = ReadUiLanguage()', on_load)
+        self.assertIn('EnsureAppEvents', on_load)
+        active = source.split('Private Function ActiveRibbonLanguage()', 1)[1].split('End Function', 1)[0]
+        self.assertIn('If Len(m_RibbonLang) = 0 Then m_RibbonLang = ReadUiLanguage()', active)
+        self.assertIn('ActiveRibbonLanguage = m_RibbonLang', active)
+        self.assertNotIn('RefreshRibbonLanguage', source)
+        self.assertNotIn('m_Ribbon.Invalidate', source)
+        for suffix in ('Label', 'Screentip', 'Supertip'):
+            callback = source.split(
+                f'Public Sub RibbonGet{suffix}(control As IRibbonControl, ByRef returnedVal)', 1
+            )[1].split('End Sub', 1)[0]
+            self.assertIn(
+                f'returnedVal = LookupAddinText(ActiveRibbonLanguage(), "ribbon." & control.ID & ".{suffix.lower()}")',
+                callback,
+            )
+        self.assertNotIn('App_WindowActivate', self.events_module)
+
+    def test_ui_language_reads_disk_fresh_and_defaults_to_english(self):
+        reader = self.vba_module.split('Private Function ReadUiLanguage()', 1)[1].split('End Function', 1)[0]
+        for expected in (
+            'ReadUiLanguage = "en"', 'On Error GoTo LanguageError',
+            'CreateObject("WScript.Shell")', 'CreateObject("Scripting.FileSystemObject")',
+            'shell.ExpandEnvironmentStrings("%LOCALAPPDATA%")',
+            r'\eqntide\EqnTide\data\ui.language',
+            'fso.FileExists(languagePath)', 'fso.OpenTextFile(languagePath, 1, False)',
+            'LCase$(Trim$(Replace$(Replace$(stream.ReadAll, vbCr, ""), vbLf, "")))',
+            'Case "en", "vi", "ru": ReadUiLanguage = lang', 'stream.Close',
+            'LanguageError:',
+        ):
+            self.assertIn(expected, reader)
+        self.assertNotIn('m_RibbonLang', reader)
+        self.assertIn('ReadUiLanguage = "en"', reader.split('LanguageError:', 1)[1])
+
+    def test_unicode_message_box_supports_both_pointer_widths_and_fallback(self):
+        source = self.vba_module
+        declarations = source.split('#If VBA7 Then', 1)[1].split('#End If', 1)[0]
+        modern, legacy = declarations.split('#Else', 1)
+        for branch, modifier, pointer in ((modern, 'PtrSafe ', 'LongPtr'), (legacy, '', 'Long')):
+            self.assertIn(
+                f'Private Declare {modifier}Function MessageBoxW Lib "user32" (ByVal hWnd As {pointer}, '
+                f'ByVal lpText As {pointer}, ByVal lpCaption As {pointer}, ByVal uType As Long) As Long',
+                branch,
+            )
+            self.assertIn(f'Private Declare {modifier}Function GetActiveWindow Lib "user32" () As {pointer}', branch)
+        helper = source.split(
+            'Private Sub ShowUnicodeMsgBox(ByVal text As String, ByVal style As Long, ByVal caption As String)', 1
+        )[1].split('End Sub', 1)[0]
+        self.assertIn('On Error GoTo FallbackMsgBox', helper)
+        self.assertIn('MessageBoxW GetActiveWindow(), StrPtr(text), StrPtr(caption), style', helper)
+        self.assertLess(helper.index('Exit Sub'), helper.index('FallbackMsgBox:'))
+        self.assertIn('MsgBox text, style, caption', helper.split('FallbackMsgBox:', 1)[1])
+
+    def test_generated_i18n_section_covers_ribbon_and_dialog_keys_and_is_ascii(self):
+        source = self.vba_module
+        begin = "' BEGIN GENERATED ADDIN I18N"
+        end = "' END GENERATED ADDIN I18N"
+        self.assertEqual(source.count(begin), 1)
+        self.assertEqual(source.count(end), 1)
+        self.assertTrue(source.rstrip().endswith(end))
+        generated = source.split(begin, 1)[1].split(end, 1)[0]
+        self.assertIn('Private Function LookupAddinText(ByVal lang As String, ByVal key As String) As String', generated)
+        namespace = {'r': 'http://schemas.microsoft.com/office/2009/07/customui'}
+        for tag in ('group', 'button'):
+            for control in self.ribbon.findall(f'.//r:{tag}', namespace):
+                for attribute in ('Label', 'Screentip', 'Supertip'):
+                    if 'get' + attribute in control.attrib:
+                        self.assertIn(f'"ribbon.{control.attrib["id"]}.{attribute.lower()}"', generated)
+        codes = set(re.findall(r'NotifyEqnTide "([a-z_]+)"', source))
+        for key in codes | {'found', 'converted', 'skipped'}:
+            self.assertIn(f'"dialog.{key}"', generated)
+        for filename in ('EqnTide.bas', 'EqnTideEvents.cls'):
+            self.assertTrue((ROOT / 'addins/powerpoint' / filename).read_bytes().isascii())
+        self.assertTrue(source.isascii())
+        self.assertTrue(self.events_module.isascii())
 
     def test_notification_codes_use_standard_english_messages(self):
         source = self.vba_module.replace(' _\r\n', '').replace(' _\n', '')

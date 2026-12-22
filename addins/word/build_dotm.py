@@ -405,13 +405,13 @@ customui14_xml = r"""<customUI xmlns="http://schemas.microsoft.com/office/2009/0
   <ribbon>
     <tabs>
       <tab id="EqnTideTab" label="EqnTide">
-        <group id="EqnTideEqGroup" label="Equations">
-          <button id="btnInsertEquation" label="Insert Equation" size="large" image="iconInsertEq" onAction="RibbonInsertEquation" screentip="Insert Equation" supertip="Opens EqnTide desktop to insert a new equation at the current cursor position." />
-          <button id="btnEditEquation" label="Edit Equation" size="large" image="iconEditEq" onAction="RibbonEditEquation" screentip="Edit Equation" supertip="Opens the selected equation (OMML or MathType) in EqnTide desktop." />
-          <button id="btnToggleLatex" label="Toggle LaTeX" size="large" image="iconToggleLatex" onAction="RibbonToggleLatex" screentip="Toggle LaTeX" supertip="Converts selected $...$ or \[...\] text into a native equation, or selected equation into LaTeX text." />
+        <group id="EqnTideEqGroup" getLabel="RibbonGetLabel">
+          <button id="btnInsertEquation" getLabel="RibbonGetLabel" size="large" image="iconInsertEq" onAction="RibbonInsertEquation" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
+          <button id="btnEditEquation" getLabel="RibbonGetLabel" size="large" image="iconEditEq" onAction="RibbonEditEquation" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
+          <button id="btnToggleLatex" getLabel="RibbonGetLabel" size="large" image="iconToggleLatex" onAction="RibbonToggleLatex" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
         </group>
-        <group id="EqnTideToolsGroup" label="Tools">
-          <button id="btnBatchConverter" label="Batch Converter" size="large" image="iconBatchConv" onAction="RibbonBatchConverter" screentip="Batch Converter" supertip="Launches the desktop batch document converter for bulk .docx processing." />
+        <group id="EqnTideToolsGroup" getLabel="RibbonGetLabel">
+          <button id="btnBatchConverter" getLabel="RibbonGetLabel" size="large" image="iconBatchConv" onAction="RibbonBatchConverter" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
         </group>
       </tab>
     </tabs>

@@ -28,6 +28,109 @@ class WordRibbon(unittest.TestCase):
                 for name in ('EqnTideMacros', 'ThisDocument', 'EqnTideEvents')
             }
 
+    def test_ribbon_localization_uses_only_dynamic_control_attributes(self):
+        ns = {'r': 'http://schemas.microsoft.com/office/2009/07/customui'}
+        tab = self.ribbon.find('.//r:tab', ns)
+        self.assertEqual(tab.attrib['label'], 'EqnTide')
+        self.assertNotIn('getLabel', tab.attrib)
+        groups = self.ribbon.findall('.//r:group', ns)
+        self.assertEqual({group.attrib['id'] for group in groups},
+                         {'EqnTideEqGroup', 'EqnTideToolsGroup'})
+        for control in groups + self.ribbon.findall('.//r:button', ns):
+            attributes = ('label',) if control in groups else ('label', 'screentip', 'supertip')
+            for attribute in attributes:
+                callback = 'RibbonGet' + attribute.capitalize()
+                self.assertEqual(control.attrib.get('get' + attribute.capitalize()), callback)
+                self.assertNotIn(attribute, control.attrib)
+                body = self.modules['EqnTideMacros'].split(
+                    f'Public Sub {callback}(control As IRibbonControl, ByRef returnedVal)', 1)[1].split('End Sub', 1)[0]
+                self.assertIn('returnedVal = LookupAddinText(ActiveRibbonLanguage(), "ribbon." & control.ID & ".' + attribute + '")', body)
+
+    def test_ribbon_language_refresh_and_initialization(self):
+        source = self.modules['EqnTideMacros']
+        load = source.split('Public Sub RibbonOnLoad(', 1)[1].split('End Sub', 1)[0]
+        for fragment in ('Set m_Ribbon = ribbon', 'm_RibbonLang = ReadUiLanguage()',
+                         'EnsureAppEvents', 'RefreshInsertShortcut'):
+            self.assertIn(fragment, load)
+        self.assertNotIn('RefreshRibbonLanguage', source)
+        self.assertNotIn('m_Ribbon.Invalidate', source)
+        active = source.split('Private Function ActiveRibbonLanguage()', 1)[1].split('End Function', 1)[0]
+        self.assertIn('If Len(m_RibbonLang) = 0 Then m_RibbonLang = ReadUiLanguage()', active)
+        self.assertIn('ActiveRibbonLanguage = m_RibbonLang', active)
+        event = self.modules['EqnTideEvents'].split('Private Sub App_WindowActivate(', 1)[1].split('End Sub', 1)[0]
+        self.assertNotIn('RefreshRibbonLanguage', event)
+        self.assertIn('EqnTideMacros.RefreshInsertShortcut', event)
+
+    def test_ui_language_reads_disk_fresh_and_defaults_to_english(self):
+        source = self.modules['EqnTideMacros']
+        reader = source.split('Private Function ReadUiLanguage() As String', 1)[1].split('End Function', 1)[0]
+        for fragment in ('CreateObject("WScript.Shell")', 'CreateObject("Scripting.FileSystemObject")',
+                         'ExpandEnvironmentStrings("%LOCALAPPDATA%")',
+                         r'\eqntide\EqnTide\data\ui.language',
+                         'On Error GoTo LanguageError', 'fso.FileExists(languagePath)',
+                         'fso.OpenTextFile(languagePath, 1, False)', 'ts.ReadAll', 'ts.Close',
+                         'LCase$(Trim$(Replace(Replace(', 'vbCr, ""', 'vbLf, ""',
+                         'Case "en", "vi", "ru": ReadUiLanguage = lang'):
+            self.assertIn(fragment, reader)
+        self.assertEqual(reader.count('ReadUiLanguage = "en"'), 2)
+        self.assertNotIn('m_RibbonLang', reader)
+        self.assertNotIn('Exit Function', reader.split('ts.ReadAll', 1)[0])
+
+    def test_unicode_dialog_has_windows_declarations_and_portable_fallback(self):
+        source = self.modules['EqnTideMacros']
+        declarations = source.split('#If Win32 Or Win64 Then', 1)[1].split('Private Const wdCollapseEnd', 1)[0]
+        self.assertIn('#If VBA7 Then', declarations)
+        modern, legacy = declarations.split('#Else', 1)
+        for name, arguments, return_type in (
+            ('MessageBoxW', '(ByVal hWnd As LongPtr, ByVal lpText As LongPtr, ByVal lpCaption As LongPtr, ByVal uType As Long)', 'Long'),
+            ('GetActiveWindow', '()', 'LongPtr'),
+        ):
+            self.assertIn(f'Private Declare PtrSafe Function {name} Lib "user32" {arguments} As {return_type}', modern)
+            self.assertIn(f'Private Declare Function {name} Lib "user32" {arguments} As {return_type}'.replace('LongPtr', 'Long'), legacy)
+        helper = source.split('Private Sub ShowUnicodeMsgBox(', 1)[1].split('End Sub', 1)[0]
+        for fragment in ('#If Win32 Or Win64 Then', 'On Error GoTo FallbackMsgBox',
+                         'MessageBoxW GetActiveWindow(), StrPtr(text), StrPtr(caption), style',
+                         'Exit Sub', 'FallbackMsgBox:', 'MsgBox text, style, caption'):
+            self.assertIn(fragment, helper)
+        self.assertLess(helper.index('#End If'), helper.index('FallbackMsgBox:'))
+        notify = source.split('Private Sub NotifyEqnTide(', 1)[1].split('End Sub', 1)[0]
+        online, fallback = notify.split('\nFallback:', 1)
+        self.assertNotIn('LookupAddinText', online)
+        for variable, key, english in (('foundLabel', 'found', 'Found'),
+                                       ('convertedLabel', 'converted', 'Converted'),
+                                       ('skippedLabel', 'skipped', 'Skipped / Errors')):
+            self.assertIn(f'{variable} = LookupAddinText(lang, "dialog.{key}")', fallback)
+            self.assertIn(f'If Len({variable}) = 0 Then {variable} = "{english}"', fallback)
+
+    def test_status_progress_uses_localized_templates_and_english_fallbacks(self):
+        source = self.modules['EqnTideMacros']
+        progress = source.split('Private Sub UpdateProgressStatus(', 1)[1].split('End Sub', 1)[0]
+        for key in ('converting', 'scanning'):
+            self.assertIn(f'LookupAddinText(ActiveRibbonLanguage(), "status.{key}")', progress)
+        self.assertEqual(progress.count('Replace(statusText, "{done}", CStr(doneCount))'), 2)
+        self.assertIn('Replace(statusText, "{total}", CStr(totalCount))', progress)
+        self.assertIn('If Len(statusText) = 0 Then statusText = "EqnTide: Converting equations ("', progress)
+        self.assertIn('If Len(statusText) = 0 Then statusText = "EqnTide: Scanning equations ("', progress)
+        self.assertEqual(progress.count('Application.StatusBar = statusText'), 2)
+
+    def test_generated_locale_section_and_vba_are_strict_ascii(self):
+        source = (ROOT / 'addins/word/EqnTide.bas').read_bytes().decode('ascii')
+        self.modules['EqnTideMacros'].encode('ascii')
+        begin = "' BEGIN GENERATED ADDIN I18N"
+        end = "' END GENERATED ADDIN I18N"
+        self.assertEqual(source.count(begin), 1)
+        self.assertEqual(source.count(end), 1)
+        self.assertTrue(source.rstrip().endswith(end))
+        generated = source.split(begin, 1)[1].split(end, 1)[0]
+        self.assertIn('Private Function LookupAddinText(ByVal lang As String, ByVal key As String) As String', generated)
+        for key in ('ribbon.EqnTideEqGroup.label', 'ribbon.EqnTideToolsGroup.label',
+                    'dialog.found', 'dialog.converted', 'dialog.skipped',
+                    'status.converting', 'status.scanning'):
+            self.assertIn('"' + key + '"', generated)
+        for identifier in ('btnInsertEquation', 'btnEditEquation', 'btnToggleLatex', 'btnBatchConverter'):
+            for attribute in ('label', 'screentip', 'supertip'):
+                self.assertIn(f'"ribbon.{identifier}.{attribute}"', generated)
+
     def test_only_fixed_ctrl_alt_q_is_registered(self):
         source = self.modules['EqnTideMacros']
         self.assertIn('Const INSERT_KEY As Long = 512 Or 1024 Or 81', source)
@@ -314,16 +417,16 @@ class WordRibbon(unittest.TestCase):
         self.assertIn('Failed to insert equation.', edit_macro)
         ns = {'r': 'http://schemas.microsoft.com/office/2009/07/customui'}
         toggle_btn = self.ribbon.find('.//r:button[@id="btnToggleLatex"]', ns)
-        self.assertEqual(toggle_btn.attrib.get('screentip'), 'Toggle LaTeX')
+        self.assertEqual(toggle_btn.attrib.get('getScreentip'), 'RibbonGetScreentip')
 
     def test_notifications_use_short_authenticated_requests_and_local_fallback(self):
         source = self.modules['EqnTideMacros']
         helper_start = source.index('Private Sub NotifyEqnTide(')
         helper_end = source.index('End Sub', helper_start) + len('End Sub')
         helper = source[helper_start:helper_end]
-        self.assertNotRegex(source[:helper_start] + source[helper_end:], r'(?i)\bMsgBox\b')
-        self.assertEqual(helper.count('MsgBox '), 1)
-        self.assertIn('MsgBox fallbackText, fallbackStyle, "EqnTide"', helper)
+        self.assertEqual(source.count('    MsgBox '), 1)
+        self.assertNotIn('    MsgBox ', helper)
+        self.assertIn('ShowUnicodeMsgBox fallbackText, fallbackStyle, "EqnTide"', helper)
         for fragment in (
             'If allowBridge Then', 'token = ReadBridgeToken()', 'If Len(token) > 0 Then',
             'CreateObject("MSXML2.ServerXMLHTTP.6.0")', 'http.setTimeouts 250, 250, 400, 600',
@@ -331,9 +434,11 @@ class WordRibbon(unittest.TestCase):
             'http.setRequestHeader "Content-Type", "application/json"',
             'http.setRequestHeader "X-EqnTide-Token", token', 'http.send payload',
             'If http.Status = 202 Or http.Status = 200 Then Exit Sub',
-            'On Error GoTo Fallback', 'fallbackText = message',
-            'If foundCount >= 0 Then', 'vbCrLf & vbCrLf & "Found: " & foundCount',
-            '"Converted: " & convertedCount', '"Skipped / Errors: " & skippedCount',
+            'On Error GoTo Fallback', 'fallbackText = localizedMsg',
+            'lang = ActiveRibbonLanguage()', 'localizedMsg = LookupAddinText(lang, "dialog." & code)',
+            'If Len(localizedMsg) = 0 Then localizedMsg = message',
+            'If foundCount >= 0 Then', 'foundLabel & ": " & foundCount',
+            'convertedLabel & ": " & convertedCount', 'skippedLabel & ": " & skippedCount',
             'If Len(detail) > 0 Then fallbackText = fallbackText & vbCrLf & vbCrLf & detail',
             'Case "warning": fallbackStyle = vbExclamation',
             'Case "error": fallbackStyle = vbCritical', 'Case Else: fallbackStyle = vbInformation',
