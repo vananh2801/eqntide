@@ -150,8 +150,21 @@ if ($Uninstall) {
         [IO.File]::WriteAllText($BridgeTokenFile, ($BridgeToken + "`n"), [Text.UTF8Encoding]::new($false))
     }
     $TokenJs = "// Generated per-user EqnTide bridge token`nwindow.EQNTIDE_BRIDGE_TOKEN = `"$BridgeToken`";`n"
+    $UiLanguageFile = Join-Path $BridgeDataDir "ui.language"
+    $UiLanguage = if (Test-Path -LiteralPath $UiLanguageFile -PathType Leaf) { ([string](Get-Content -Raw -LiteralPath $UiLanguageFile)).Trim() } else { "" }
     foreach ($DestDir in @($WpsTargetPath, $WpsVersionPath, $WpsSlidesTargetPath, $WpsSlidesVersionPath)) {
         [IO.File]::WriteAllText((Join-Path $DestDir "bridge-token.js"), $TokenJs, [Text.UTF8Encoding]::new($false))
+        if ($UiLanguage -cin @("en", "vi", "ru")) {
+            $LanguageJs = "// Generated per-user EqnTide UI language`nwindow.EQNTIDE_UI_LANGUAGE = `"$UiLanguage`";`n"
+            $LanguageTarget = Join-Path $DestDir "ui-language.js"
+            $LanguageStaged = Join-Path $DestDir ([IO.Path]::GetRandomFileName())
+            try {
+                [IO.File]::WriteAllText($LanguageStaged, $LanguageJs, [Text.UTF8Encoding]::new($false))
+                Move-Item -LiteralPath $LanguageStaged -Destination $LanguageTarget -Force
+            } finally {
+                if (Test-Path -LiteralPath $LanguageStaged) { Remove-Item -LiteralPath $LanguageStaged -Force }
+            }
+        }
     }
 
     $PublishXml = Join-Path $WpsBasePath "publish.xml"

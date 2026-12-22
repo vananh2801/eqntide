@@ -63,11 +63,30 @@ impl App {
         self.persisted = settings;
         self.settings_dirty = false;
         self.sync_error_report_dir();
+        self.sync_ui_language();
         if let Some(ctx) = egui_ctx {
             self.sync_window_title(ctx);
             ctx.set_theme(self.persisted.theme.to_egui());
             sync_window_theme(ctx, self.persisted.theme);
             self.sync_accent_style(ctx);
+        }
+    }
+
+    /// Synchronizes the active language only when an explicit target is configured.
+    pub(super) fn sync_ui_language(&self) {
+        let language_code = self.persisted.language.code();
+        let result = match &self.ui_language_sync_target {
+            None => return,
+            Some(super::UiLanguageSyncTarget::User) => {
+                eqntide_bridge::sync_ui_language(language_code)
+            }
+            #[cfg(test)]
+            Some(super::UiLanguageSyncTarget::Directories { data_dir, wps_dirs }) => {
+                eqntide_bridge::sync_ui_language_in(data_dir, wps_dirs, language_code)
+            }
+        };
+        if let Err(error) = result {
+            eprintln!("Could not synchronize UI language: {error}");
         }
     }
 
@@ -77,6 +96,7 @@ impl App {
             return;
         }
         self.settings_dirty = false;
+        self.sync_ui_language();
         let Some(path) = self.settings_path.as_deref() else {
             return;
         };

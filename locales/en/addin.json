@@ -1,0 +1,22 @@
+{
+  "progress.inserting": "Inserting",
+  "progress.replacing_with_latex": "Replacing with LaTeX",
+  "ribbon.batch.label": "Batch Converter",
+  "ribbon.batch.supertip.document": "Launches the desktop batch document converter for bulk .docx processing.",
+  "ribbon.batch.supertip.slides": "Launches the desktop batch document converter.",
+  "ribbon.edit.label": "Edit Equation",
+  "ribbon.edit.supertip.document": "Opens the selected equation (OMML or MathType) in EqnTide desktop.",
+  "ribbon.edit.supertip.slides": "Opens the selected EqnTide equation picture in the editor. Native OMML editing is unavailable.",
+  "ribbon.group.equations": "Equations",
+  "ribbon.group.tools": "Tools",
+  "ribbon.insert.label": "Insert Equation",
+  "ribbon.insert.supertip.document": "Opens EqnTide desktop to insert a new equation at the current cursor position.",
+  "ribbon.insert.supertip.powerpoint": "Opens EqnTide desktop to insert a new equation onto the slide.",
+  "ribbon.insert.supertip.wps_slides": "Opens the fast popup EqnTide to insert a new equation as a MathType-compatible picture on the current slide.",
+  "ribbon.toggle.label": "Toggle LaTeX",
+  "ribbon.toggle.supertip.document": "Converts selected $...$ or \\[...\\] text into a native equation, or selected equation into LaTeX text.",
+  "ribbon.toggle.supertip.powerpoint": "Converts delimited $...$ or \\[...\\] text into slide equations, or selected equations back to LaTeX text.",
+  "ribbon.toggle.supertip.wps_slides": "Converts selected $...$ or \\[...\\] text into an equation, or selected equations into LaTeX text.",
+  "status.converting": "EqnTide: Converting equations ({done} / {total})...",
+  "status.scanning": "EqnTide: Scanning equations ({done})..."
+}

@@ -176,6 +176,18 @@ impl PaletteAtlas {
     }
 }
 
+/// Destination for offline language synchronization.
+pub(super) enum UiLanguageSyncTarget {
+    /// Platform per-user data and installed WPS directories.
+    User,
+    /// Explicit temporary destinations for isolated filesystem tests.
+    #[cfg(test)]
+    Directories {
+        data_dir: PathBuf,
+        wps_dirs: Vec<PathBuf>,
+    },
+}
+
 /// Top-level native desktop application state shared across editor, batch, and settings views.
 pub struct App {
     // ── Instance & Event Channel ─────────────────────────────────────────────
@@ -357,6 +369,8 @@ pub struct App {
     // ── Persisted Settings, Appearance & Focus ───────────────────────────────
     /// Resolved on-disk path to the active versioned settings file (None in isolated unit tests).
     pub(super) settings_path: Option<PathBuf>,
+    /// Optional language synchronization target; absent in isolated constructors.
+    pub(super) ui_language_sync_target: Option<UiLanguageSyncTarget>,
     /// Active desktop interface language.
     pub(super) language: crate::i18n::Language,
     /// Last applied settings snapshot written to the active settings file when dirty.
@@ -468,6 +482,8 @@ impl App {
                 Some(egui_ctx),
             );
         }
+        app.ui_language_sync_target = Some(UiLanguageSyncTarget::User);
+        app.sync_ui_language();
         app
     }
 
@@ -614,6 +630,7 @@ impl App {
             keyboard_handled: false,
             menu_navigation: Default::default(),
             settings_path: None,
+            ui_language_sync_target: None,
             language: crate::i18n::Language::default(),
             persisted: Settings::default(),
             settings_dirty: false,

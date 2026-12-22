@@ -1,0 +1,22 @@
+{
+  "progress.inserting": "Вставка формул",
+  "progress.replacing_with_latex": "Замена на LaTeX",
+  "ribbon.batch.label": "Пакетная обработка",
+  "ribbon.batch.supertip.document": "Запускает настольный конвертер документов для массовой обработки файлов .docx.",
+  "ribbon.batch.supertip.slides": "Запускает настольный конвертер документов для пакетной обработки.",
+  "ribbon.edit.label": "Изменить формулу",
+  "ribbon.edit.supertip.document": "Открывает выбранную формулу (OMML или MathType) в EqnTide desktop.",
+  "ribbon.edit.supertip.slides": "Открывает выбранное изображение формулы EqnTide в редакторе. Редактирование встроенных формул OMML недоступно.",
+  "ribbon.group.equations": "Формулы",
+  "ribbon.group.tools": "Инструменты",
+  "ribbon.insert.label": "Вставить формулу",
+  "ribbon.insert.supertip.document": "Открывает EqnTide desktop для вставки новой формулы в позиции курсора.",
+  "ribbon.insert.supertip.powerpoint": "Открывает EqnTide desktop для вставки новой формулы на слайд.",
+  "ribbon.insert.supertip.wps_slides": "Открывает всплывающее окно EqnTide для вставки новой формулы как изображения, совместимого с MathType, на текущий слайд.",
+  "ribbon.toggle.label": "Преобразовать LaTeX",
+  "ribbon.toggle.supertip.document": "Преобразует выбранный текст $...$ или \\[...\\] во встроенную формулу, а выбранную формулу — в текст LaTeX.",
+  "ribbon.toggle.supertip.powerpoint": "Преобразует текст в разделителях $...$ или \\[...\\] в формулы на слайде, а выбранные формулы — обратно в текст LaTeX.",
+  "ribbon.toggle.supertip.wps_slides": "Преобразует выбранный текст $...$ или \\[...\\] в формулу, а выбранные формулы — в текст LaTeX.",
+  "status.converting": "EqnTide: Преобразование формул ({done} / {total})...",
+  "status.scanning": "EqnTide: Поиск формул ({done})..."
+}

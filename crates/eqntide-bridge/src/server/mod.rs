@@ -38,7 +38,8 @@ use addin_assets::is_safe_relative_addin_path;
 use addin_assets::serve_addin_route;
 pub use auth::{
     bridge_token_path, is_allowed_origin, is_valid_host, load_or_create_bridge_token,
-    load_or_create_bridge_token_in, user_data_dir,
+    load_or_create_bridge_token_in, sync_ui_language, sync_ui_language_in, ui_language_path,
+    user_data_dir,
 };
 use auth::{constant_time_eq, generate_random_token, is_valid_token_format};
 use capabilities::detect_host_capabilities;

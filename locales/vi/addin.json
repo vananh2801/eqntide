@@ -1,0 +1,22 @@
+{
+  "progress.inserting": "Đang chèn công thức",
+  "progress.replacing_with_latex": "Đang chuyển sang LaTeX",
+  "ribbon.batch.label": "Chuyển đổi hàng loạt",
+  "ribbon.batch.supertip.document": "Mở trình chuyển đổi tài liệu hàng loạt trên máy tính để xử lý nhiều tệp .docx.",
+  "ribbon.batch.supertip.slides": "Mở trình chuyển đổi tài liệu hàng loạt trên máy tính.",
+  "ribbon.edit.label": "Sửa công thức",
+  "ribbon.edit.supertip.document": "Mở công thức đã chọn (OMML hoặc MathType) trong EqnTide desktop.",
+  "ribbon.edit.supertip.slides": "Mở ảnh công thức EqnTide đã chọn trong trình chỉnh sửa. Không hỗ trợ sửa công thức OMML gốc.",
+  "ribbon.group.equations": "Công thức",
+  "ribbon.group.tools": "Công cụ",
+  "ribbon.insert.label": "Chèn công thức",
+  "ribbon.insert.supertip.document": "Mở EqnTide desktop để chèn công thức mới tại vị trí con trỏ.",
+  "ribbon.insert.supertip.powerpoint": "Mở EqnTide desktop để chèn công thức mới vào trang chiếu.",
+  "ribbon.insert.supertip.wps_slides": "Mở cửa sổ bật lên EqnTide để chèn công thức mới dưới dạng ảnh tương thích MathType vào trang chiếu hiện tại.",
+  "ribbon.toggle.label": "Chuyển đổi LaTeX",
+  "ribbon.toggle.supertip.document": "Chuyển văn bản $...$ hoặc \\[...\\] đã chọn thành công thức gốc, hoặc công thức đã chọn thành văn bản LaTeX.",
+  "ribbon.toggle.supertip.powerpoint": "Chuyển văn bản trong dấu $...$ hoặc \\[...\\] thành công thức trên trang chiếu, hoặc công thức đã chọn trở lại văn bản LaTeX.",
+  "ribbon.toggle.supertip.wps_slides": "Chuyển văn bản $...$ hoặc \\[...\\] đã chọn thành công thức, hoặc các công thức đã chọn thành văn bản LaTeX.",
+  "status.converting": "EqnTide: Đang chuyển đổi công thức ({done} / {total})...",
+  "status.scanning": "EqnTide: Đang quét công thức ({done})..."
+}

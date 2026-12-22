@@ -9,6 +9,8 @@ pub const ERROR_REPORTS_DIR_NAME: &str = "error-reports";
 pub const LEGACY_SETTINGS_FILENAME: &str = "settings.json";
 /// Synthetic SemVer assigned to legacy unversioned `settings.json` files.
 pub const LEGACY_SETTINGS_VERSION: &str = "1.9.0";
+/// Filename of the offline UI language indicator.
+pub const UI_LANGUAGE_FILENAME: &str = "ui.language";
 
 const SETTINGS_FILENAME_PREFIX: &str = "settings.";
 const SETTINGS_FILENAME_SUFFIX: &str = ".json";
@@ -23,6 +25,11 @@ pub fn config_dir() -> Option<PathBuf> {
 pub fn data_local_dir() -> Option<PathBuf> {
     directories::ProjectDirs::from("com", "eqntide", "EqnTide")
         .map(|directories| directories.data_local_dir().to_path_buf())
+}
+
+/// Return the per-user offline UI language indicator path.
+pub fn ui_language_path() -> Option<PathBuf> {
+    data_local_dir().map(|directory| directory.join(UI_LANGUAGE_FILENAME))
 }
 
 /// Build the versioned settings filename (`settings.<version>.json`) for `version`.

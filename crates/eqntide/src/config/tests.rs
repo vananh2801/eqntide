@@ -422,3 +422,12 @@ fn symbol_notation_serde_and_legacy_fallback_preserve_read_only_contract() {
     assert!(!temp.path().join("settings.2.0.0.json").exists());
     assert!(!temp.path().join("settings.1.9.0.json").exists());
 }
+
+#[test]
+fn ui_language_indicator_uses_local_data_directory() {
+    assert_eq!(UI_LANGUAGE_FILENAME, "ui.language");
+    assert_eq!(
+        ui_language_path(),
+        data_local_dir().map(|directory| directory.join("ui.language"))
+    );
+}

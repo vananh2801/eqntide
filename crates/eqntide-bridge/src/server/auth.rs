@@ -54,6 +54,60 @@ pub fn load_or_create_bridge_token_in(dir: &Path) -> eqntide::error::Result<Stri
     Ok(token)
 }
 
+/// Return the per-user offline UI language indicator path.
+pub fn ui_language_path() -> Option<PathBuf> {
+    eqntide::config::ui_language_path()
+}
+
+/// Atomically synchronize the UI language to per-user state and installed WPS add-ins.
+pub fn sync_ui_language(language_code: &str) -> eqntide::error::Result<()> {
+    let directory = user_data_dir().ok_or_else(|| {
+        eqntide::error::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "could not resolve per-user EqnTide data directory",
+        ))
+    })?;
+    sync_ui_language_in(&directory, &wps_jsaddons_install_dirs(), language_code)
+}
+
+/// Atomically synchronize language state using explicit data and WPS directories.
+///
+/// Codes must contain 2–16 lowercase ASCII letters, digits, underscores, or hyphens.
+/// Invalid codes fall back to English. Missing WPS directories are left untouched.
+pub fn sync_ui_language_in(
+    data_dir: &Path,
+    wps_dirs: &[PathBuf],
+    language_code: &str,
+) -> eqntide::error::Result<()> {
+    let language_code = if (2..=16).contains(&language_code.len())
+        && language_code.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
+        }) {
+        language_code
+    } else {
+        "en"
+    };
+    eqntide::config::ensure_private_dir(data_dir)?;
+    write_private_file_in(
+        data_dir,
+        &data_dir.join(eqntide::config::UI_LANGUAGE_FILENAME),
+        format!("{language_code}\n").as_bytes(),
+    )?;
+    let payload = format!(
+        "// Generated per-user EqnTide UI language\nwindow.EQNTIDE_UI_LANGUAGE = \"{language_code}\";\n"
+    );
+    for directory in wps_dirs {
+        if directory.is_dir() {
+            write_private_file_in(
+                directory,
+                &directory.join("ui-language.js"),
+                payload.as_bytes(),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Validate that the `Host` header resolves strictly to local loopback (anti-DNS-rebinding).
 pub fn is_valid_host(host: &str) -> bool {
     let host_trimmed = host.trim();

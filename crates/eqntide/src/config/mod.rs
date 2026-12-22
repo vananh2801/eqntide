@@ -12,7 +12,8 @@ pub use paths::{
     config_dir, data_local_dir, default_error_report_dir, discover_versioned_settings_files,
     ensure_private_dir, parse_versioned_settings_filename, resolve_settings_path_for_read,
     resolve_settings_path_for_read_in_dir, settings_filename_for_version, settings_json_path,
-    ERROR_REPORTS_DIR_NAME, LEGACY_SETTINGS_FILENAME, LEGACY_SETTINGS_VERSION,
+    ui_language_path, ERROR_REPORTS_DIR_NAME, LEGACY_SETTINGS_FILENAME, LEGACY_SETTINGS_VERSION,
+    UI_LANGUAGE_FILENAME,
 };
 #[cfg(unix)]
 pub use paths::{effective_uid, ensure_private_dir_with_owner};

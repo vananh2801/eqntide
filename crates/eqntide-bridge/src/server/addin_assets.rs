@@ -45,6 +45,7 @@ pub(super) fn is_safe_relative_addin_path(rel_path: &str) -> bool {
                 let segment_str = seg.to_string_lossy();
                 if segment_str.starts_with('.')
                     || segment_str.eq_ignore_ascii_case("bridge-token.js")
+                    || segment_str.eq_ignore_ascii_case("ui-language.js")
                 {
                     return false;
                 }

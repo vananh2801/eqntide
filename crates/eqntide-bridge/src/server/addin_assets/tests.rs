@@ -60,3 +60,14 @@ fn app_bundle_serves_both_hosts_from_resources() {
         assert!(serve_addin_file(&candidates, "bridge-token.js", None).is_none());
     }
 }
+
+#[test]
+fn language_scripts_are_never_served_even_when_present() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::create_dir(directory.path().join("scripts")).unwrap();
+    let candidates = vec![directory.path().to_path_buf()];
+    for relative in ["ui-language.js", "UI-LANGUAGE.JS", "scripts/ui-language.js"] {
+        std::fs::write(directory.path().join(relative), "private language").unwrap();
+        assert!(serve_addin_file(&candidates, relative, None).is_none());
+    }
+}
