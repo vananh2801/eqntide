@@ -1222,6 +1222,27 @@ test('hostOnAction btnEditEquation preserves active slide for empty and multi-eq
   assert.match(env.alerts.pop(), /Multiple objects are selected\. Select a single EqnTide equation picture to edit\./);
 });
 
+test('ToggleLatex collapsed cursor inside invalid delimited LaTeX reports unified toggle_failed with stats', async () => {
+  const { c, env, host } = setup({ target: 'mathtype', bridgeNotices: true });
+  const originalRoute = env.route;
+  env.route = (method, url, body) => url.endsWith('/dialog/notify')
+    ? { status: 202, json: {} } : originalRoute(method, url, body);
+  env.snippet = () => ({ status: 422, json: { status: 'error', error: 'unsupported or invalid LaTeX command' } });
+  const box = host.addShape(host.main, 'textbox', 20, 20, 120, 36);
+  box.text = '$\\f$';
+  host.selection = host.textSelection(box, 3, 0);
+  c.ToggleLatex();
+  await settle(env);
+  const dialogReq = env.requests.find(req => req.url.endsWith('/dialog/notify'));
+  assert.ok(dialogReq, 'expected /dialog/notify request');
+  const payload = JSON.parse(JSON.stringify(dialogReq.body));
+  assert.equal(payload.code, 'toggle_failed');
+  assert.equal(payload.level, 'error');
+  assert.deepEqual(payload.stats, { found: 1, converted: 0, skipped: 1 });
+  assert.match(payload.detail, /Unsupported or invalid LaTeX: \\f/);
+  assert.deepEqual(env.alerts, []);
+});
+
 module.exports = { setup, settle, flushTimers, tagEquation, MATHTYPE_READY };
 
 if (require.main === module) (async () => {

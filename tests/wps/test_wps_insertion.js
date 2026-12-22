@@ -2913,3 +2913,58 @@ console.log('WPS deduplication, full sourceEnd, and Phase 2 reconciliation tests
   assert.equal(hasOmath, false);
 }
 console.log('WPS atomic \\r\\u0007 cell-end marker and 32-unit suffix tests passed');
+
+// Collapsed-cursor Toggle LaTeX failure ($\f|$) reports unified toggle_failed with 3 stats cells (Found/Converted/Skipped).
+{
+  const c = controller();
+  const notices = [];
+  const alerts = [];
+  c.alert = message => alerts.push(message);
+  const origNotify = c.notifyEqnTide;
+  c.notifyEqnTide = options => {
+    notices.push(options);
+    return origNotify(options);
+  };
+  const docText = '$\\f$';
+  const doc = plainTextDocument({
+    get Content() { return { End: docText.length }; },
+    Range(start = 0, end = docText.length) {
+      return {
+        StoryType: 1, Start: start, End: end, Font: { Size: 12 },
+        get Text() { return docText.slice(start, end); },
+        Paragraphs: { Count: 1, Item: () => ({ Range: { StoryType: 1, Start: 0, End: docText.length, Text: docText, Font: { Size: 12 } } }) }
+      };
+    }
+  });
+  const selection = {
+    StoryType: 1, Start: 3, End: 3, Text: '', Font: { Size: 12 },
+    Range: doc.Range(3, 3),
+    Paragraphs: { Count: 1, Item: () => ({ Range: doc.Range(0, docText.length) }) }
+  };
+  c.wps = { Application: { ActiveDocument: doc, Selection: selection } };
+  c.ensureBridgeRunning = cb => cb();
+  c.ajaxPost = (url, body, cb) => {
+    if (url.endsWith('/analyze/latex')) {
+      cb(200, JSON.stringify({
+        status: 'ok',
+        matches: [{ utf16_start: 0, utf16_end: 4, raw: '$\\f$', latex: '\\f', delimiter: '$' }],
+        enclosing_index: 0,
+        is_bare_latex: false
+      }));
+      return;
+    }
+    if (url.endsWith('/convert/snippet')) {
+      cb(422, JSON.stringify({ status: 'error', error: 'unsupported or invalid LaTeX command' }));
+      return;
+    }
+    cb(200, JSON.stringify({ status: 'ok' }));
+  };
+  c.ToggleLatex();
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].code, 'toggle_failed');
+  assert.equal(notices[0].level, 'error');
+  assert.deepEqual(JSON.parse(JSON.stringify(notices[0].stats)), { found: 1, converted: 0, skipped: 1 });
+  assert.equal(notices[0].detail, 'unsupported or invalid LaTeX command');
+  assert.match(alerts[0], /Found: 1\nConverted: 0\nSkipped \/ Errors: 1/);
+}
+console.log('WPS collapsed-cursor Toggle LaTeX single-failure stats parity test passed');

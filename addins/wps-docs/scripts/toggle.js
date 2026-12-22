@@ -286,7 +286,15 @@ function ToggleLatex(captured) {
                       stage: "dom_replace",
                       message: domMsg
                     });
-                    notifyEqnTide({ code: "toggle_error", level: "error", message: "Toggle LaTeX failed.", detail: domMsg });
+                    notifyEqnTide({
+                      code: "toggle_failed",
+                      level: "error",
+                      message: "Toggle LaTeX could not convert any formulas.",
+                      stats: { found: 1, converted: 0, skipped: 1 },
+                      detail: domMsg,
+                      operation: "toggle_tex",
+                      actionId: actionId
+                    });
                   }
                 } else {
                   var errMsg = responseText;
@@ -303,7 +311,15 @@ function ToggleLatex(captured) {
                       message: "HTTP " + status + ": " + errMsg
                     });
                   }
-                  notifyEqnTide({ code: status === 422 ? "toggle_unsupported_formula" : "toggle_error", level: status === 422 ? "warning" : "error", message: status === 422 ? "Skipped an unsupported formula or equation." : "Toggle LaTeX failed.", detail: errMsg, operation: "toggle_tex", actionId: actionId });
+                  notifyEqnTide({
+                    code: "toggle_failed",
+                    level: "error",
+                    message: "Toggle LaTeX could not convert any formulas.",
+                    stats: { found: 1, converted: 0, skipped: 1 },
+                    detail: errMsg,
+                    operation: "toggle_tex",
+                    actionId: actionId
+                  });
                 }
               }),
               60000
@@ -375,7 +391,15 @@ function ToggleLatex(captured) {
                     message: insMsg,
                     context_preview: cleanLatex
                   });
-                  notifyEqnTide({ code: "toggle_error", level: "error", message: "Toggle LaTeX failed.", detail: insMsg });
+                  notifyEqnTide({
+                    code: "toggle_failed",
+                    level: "error",
+                    message: "Toggle LaTeX could not convert any formulas.",
+                    stats: { found: 1, converted: 0, skipped: 1 },
+                    detail: insMsg,
+                    operation: "toggle_tex",
+                    actionId: actionId
+                  });
                 }
               } else {
                 var errMsg = responseText;
@@ -393,7 +417,15 @@ function ToggleLatex(captured) {
                     context_preview: cleanLatex
                   });
                 }
-                notifyEqnTide({ code: status === 422 ? "toggle_unsupported_formula" : "toggle_error", level: status === 422 ? "warning" : "error", message: status === 422 ? "Skipped an unsupported formula or equation." : "Toggle LaTeX failed.", detail: errMsg, operation: "toggle_tex", actionId: actionId });
+                notifyEqnTide({
+                  code: "toggle_failed",
+                  level: "error",
+                  message: "Toggle LaTeX could not convert any formulas.",
+                  stats: { found: 1, converted: 0, skipped: 1 },
+                  detail: errMsg,
+                  operation: "toggle_tex",
+                  actionId: actionId
+                });
               }
             }),
             60000

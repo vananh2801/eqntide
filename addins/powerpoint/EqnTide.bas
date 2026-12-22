@@ -347,7 +347,7 @@ Public Sub ToggleLatexMacro()
             End If
         ElseIf batchFound = 1 And batchConverted = 0 And Len(lastHttpErr) > 0 Then
             NotifyEqnTide "toggle_failed", "error", "Toggle LaTeX could not convert any formulas.", _
-                detail:=lastHttpErr, operation:="toggle_tex", actionId:=actionId
+                lastHttpErr, batchFound, batchConverted, batchFound - batchConverted, "toggle_tex", actionId
         End If
     End If
     GoTo ToggleActionCleanup

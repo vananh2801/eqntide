@@ -480,7 +480,7 @@ class PowerPointRibbonTests(unittest.TestCase):
                 self.assertEqual((level, message), expected[code])
                 if code in ('bridge_unavailable', 'uri_handler_missing'):
                     self.assertIn('allowBridge:=False', arguments)
-                if code in ('toggle_partial', 'toggle_recovery_stopped', 'toggle_error'):
+                if code in ('toggle_failed', 'toggle_partial', 'toggle_recovery_stopped', 'toggle_error'):
                     self.assertIn('batchFound, batchConverted, batchFound - batchConverted', arguments)
 
     def test_toggle_success_is_silent_and_failures_include_details(self):
@@ -491,10 +491,10 @@ class PowerPointRibbonTests(unittest.TestCase):
         failed, partial = summary.split('            Else', 1)
         self.assertIn('NotifyEqnTide "toggle_failed", "error"', failed)
         self.assertIn('NotifyEqnTide "toggle_partial", "warning"', partial)
-        self.assertEqual(summary.count('lastHttpErr, batchFound, batchConverted, batchFound - batchConverted'), 2)
+        self.assertEqual(summary.count('lastHttpErr, batchFound, batchConverted, batchFound - batchConverted'), 3)
         single = summary.split('ElseIf batchFound = 1 And batchConverted = 0 And Len(lastHttpErr) > 0 Then', 1)[1]
         self.assertIn('NotifyEqnTide "toggle_failed", "error"', single)
-        self.assertIn('detail:=lastHttpErr', single)
+        self.assertIn('lastHttpErr, batchFound, batchConverted, batchFound - batchConverted', single)
         self.assertEqual(summary.count('NotifyEqnTide '), 3)
         self.assertNotIn('Else\r\n', single)
         self.assertNotIn('Else\n', single)
