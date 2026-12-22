@@ -195,7 +195,7 @@ function unloadWordStartupTemplate() {
  */
 function hostOnAddinLoad(ribbonUI) {
   g_ribbonUI = ribbonUI;
-  refreshEqnTideLanguage(function () { refreshRibbonLanguage(); });
+  getEqnTideLanguage();
   if (typeof console !== "undefined" && console && typeof console.log === "function") console.log("EqnTide WPS JS Add-in loaded successfully.");
   unloadWordStartupTemplate();
   initAppEventListeners();

@@ -59,7 +59,7 @@ pub fn ui_language_path() -> Option<PathBuf> {
     eqntide::config::ui_language_path()
 }
 
-/// Atomically synchronize the UI language to per-user state and installed WPS add-ins.
+/// Atomically synchronize the UI language to per-user state without modifying WPS add-in directories.
 pub fn sync_ui_language(language_code: &str) -> eqntide::error::Result<()> {
     let directory = user_data_dir().ok_or_else(|| {
         eqntide::error::Error::Io(std::io::Error::new(
@@ -67,18 +67,15 @@ pub fn sync_ui_language(language_code: &str) -> eqntide::error::Result<()> {
             "could not resolve per-user EqnTide data directory",
         ))
     })?;
-    sync_ui_language_in(&directory, &wps_jsaddons_install_dirs(), language_code)
+    sync_ui_language_in(&directory, language_code)
 }
 
-/// Atomically synchronize language state using explicit data and WPS directories.
+/// Atomically synchronize language state inside `data_dir`.
 ///
 /// Codes must contain 2–16 lowercase ASCII letters, digits, underscores, or hyphens.
-/// Invalid codes fall back to English. Missing WPS directories are left untouched.
-pub fn sync_ui_language_in(
-    data_dir: &Path,
-    wps_dirs: &[PathBuf],
-    language_code: &str,
-) -> eqntide::error::Result<()> {
+/// Invalid codes fall back to English. Keeping language state outside WPS `jsaddons`
+/// directories avoids changing WPS add-in integrity hashes and re-triggering trust prompts.
+pub fn sync_ui_language_in(data_dir: &Path, language_code: &str) -> eqntide::error::Result<()> {
     let language_code = if (2..=16).contains(&language_code.len())
         && language_code.bytes().all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
@@ -88,23 +85,12 @@ pub fn sync_ui_language_in(
         "en"
     };
     eqntide::config::ensure_private_dir(data_dir)?;
-    write_private_file_in(
-        data_dir,
-        &data_dir.join(eqntide::config::UI_LANGUAGE_FILENAME),
-        format!("{language_code}\n").as_bytes(),
-    )?;
-    let payload = format!(
-        "// Generated per-user EqnTide UI language\nwindow.EQNTIDE_UI_LANGUAGE = \"{language_code}\";\n"
-    );
-    for directory in wps_dirs {
-        if directory.is_dir() {
-            write_private_file_in(
-                directory,
-                &directory.join("ui-language.js"),
-                payload.as_bytes(),
-            )?;
-        }
+    let target = data_dir.join(eqntide::config::UI_LANGUAGE_FILENAME);
+    let payload = format!("{language_code}\n");
+    if std::fs::read(&target).ok().as_deref() == Some(payload.as_bytes()) {
+        return Ok(());
     }
+    write_private_file_in(data_dir, &target, payload.as_bytes())?;
     Ok(())
 }
 
@@ -213,7 +199,7 @@ pub(super) fn push_jsaddons_dirs(base: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Write `bridge-token.js` into every existing WPS add-in directory in `dirs`.
+/// Write `bridge-token.js` into every existing WPS add-in directory in `dirs` when missing or changed.
 pub(super) fn sync_wps_addin_token_in_dirs(token: &str, dirs: &[PathBuf]) {
     let payload = format!(
         "// Generated per-user EqnTide bridge token\nwindow.EQNTIDE_BRIDGE_TOKEN = \"{token}\";\n"
@@ -221,6 +207,9 @@ pub(super) fn sync_wps_addin_token_in_dirs(token: &str, dirs: &[PathBuf]) {
     for dir in dirs {
         if dir.is_dir() {
             let target = dir.join("bridge-token.js");
+            if std::fs::read(&target).ok().as_deref() == Some(payload.as_bytes()) {
+                continue;
+            }
             let _ = write_private_file(&target, payload.as_bytes());
         }
     }

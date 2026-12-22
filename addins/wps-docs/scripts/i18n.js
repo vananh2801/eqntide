@@ -120,7 +120,6 @@ var EQNTIDE_I18N_CATALOG = {
 };
 
 var g_uiLanguage = null;
-var g_ribbonLanguage = null;
 
 function normalizeEqnTideLanguage(raw) {
   var language = String(raw || "").replace(/^\s+|\s+$/g, "").toLowerCase();
@@ -184,30 +183,6 @@ function getEqnTideLanguage(forceReload) {
   return g_uiLanguage;
 }
 
-function refreshEqnTideLanguage(callback) {
-  getEqnTideLanguage(true);
-  try {
-    var hasFileSystem = typeof wps !== "undefined" && wps && wps.FileSystem &&
-      typeof wps.FileSystem.ReadFile === "function";
-    if (!hasFileSystem && typeof document !== "undefined" && document && document.head) {
-      var script = document.createElement("script");
-      script.type = "text/javascript";
-      script.src = "ui-language.js?t=" + Date.now();
-      var finish = function () {
-        script.onload = script.onerror = null;
-        getEqnTideLanguage(true);
-        if (script.parentNode) script.parentNode.removeChild(script);
-        if (callback) callback();
-      };
-      script.onload = finish;
-      script.onerror = finish;
-      document.head.appendChild(script);
-      return;
-    }
-  } catch (error) {}
-  if (callback) callback();
-}
-
 function tAddin(key, fallbackText) {
   var catalog = EQNTIDE_I18N_CATALOG[getEqnTideLanguage()];
   if (Object.prototype.hasOwnProperty.call(catalog, key)) return catalog[key];
@@ -225,23 +200,6 @@ function hostGetScreentip(control) {
 
 function hostGetSupertip(control) {
   return tAddin("ribbon." + (control && control.Id) + ".supertip");
-}
-
-function refreshRibbonLanguage() {
-  var language = getEqnTideLanguage(true);
-  if (language === g_ribbonLanguage) return;
-  g_ribbonLanguage = language;
-  if (typeof g_ribbonUI === "undefined" || !g_ribbonUI) return;
-  try {
-    if (typeof g_ribbonUI.Invalidate === "function") {
-      g_ribbonUI.Invalidate();
-      return;
-    }
-  } catch (error) {}
-  var controls = ["GroupEquation", "GroupConvert", "btnInsertEquation", "btnEditEquation", "btnToggleLatex", "btnBatchConverter"];
-  for (var i = 0; i < controls.length; i++) {
-    try { g_ribbonUI.InvalidateControl(controls[i]); } catch (error) {}
-  }
 }
 
 EqnTideModules.register("i18n", "state");

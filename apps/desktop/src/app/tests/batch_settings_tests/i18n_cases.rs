@@ -239,13 +239,6 @@ fn language_startup_and_saves_sync_only_to_explicit_temporary_targets() {
     let directory = tempfile::tempdir().unwrap();
     let config_dir = directory.path().join("config");
     let data_dir = directory.path().join("data");
-    let wps_dirs = vec![
-        directory.path().join("EqnTide"),
-        directory.path().join("EqnTideSlides"),
-    ];
-    for target in &wps_dirs {
-        std::fs::create_dir(target).unwrap();
-    }
     std::fs::create_dir(&config_dir).unwrap();
     let initial = crate::settings::Settings {
         language: Language::Vi,
@@ -257,20 +250,19 @@ fn language_startup_and_saves_sync_only_to_explicit_temporary_targets() {
 
     let mut app = crate::app::tests::helpers::app();
     assert!(app.ui_language_sync_target.is_none());
-    app.ui_language_sync_target = Some(crate::app::UiLanguageSyncTarget::Directories {
-        data_dir: data_dir.clone(),
-        wps_dirs: wps_dirs.clone(),
-    });
+    app.ui_language_sync_target = Some(crate::app::UiLanguageSyncTarget::Directory(
+        data_dir.clone(),
+    ));
     let mut app = app.with_settings_in_dir(&config_dir, eqntide::version::release_version(), None);
     assert_eq!(app.persisted.language, Language::Vi);
-    assert_language_indicator_files(&data_dir, &wps_dirs, "vi");
+    assert_language_indicator_file(&data_dir, "vi");
 
     for language in [Language::En, Language::Vi, Language::Ru, Language::En] {
         app.language = language;
         app.persisted.language = language;
         app.settings_dirty = true;
         app.flush_settings();
-        assert_language_indicator_files(&data_dir, &wps_dirs, language.code());
+        assert_language_indicator_file(&data_dir, language.code());
         assert_eq!(
             crate::settings::Settings::load_from_path(app.settings_path.as_ref().unwrap()).language,
             language
@@ -283,24 +275,13 @@ fn language_startup_and_saves_sync_only_to_explicit_temporary_targets() {
     isolated.persisted.language = Language::Ru;
     isolated.settings_dirty = true;
     isolated.flush_settings();
-    assert_language_indicator_files(&data_dir, &wps_dirs, "en");
+    assert_language_indicator_file(&data_dir, "en");
 }
 
-fn assert_language_indicator_files(
-    data_dir: &std::path::Path,
-    wps_dirs: &[std::path::PathBuf],
-    language_code: &str,
-) {
+fn assert_language_indicator_file(data_dir: &std::path::Path, language_code: &str) {
     assert_eq!(
         std::fs::read_to_string(data_dir.join("ui.language")).unwrap(),
         format!("{language_code}\n")
     );
     assert_eq!(std::fs::read_dir(data_dir).unwrap().count(), 1);
-    for target in wps_dirs {
-        assert_eq!(
-            std::fs::read_to_string(target.join("ui-language.js")).unwrap(),
-            format!("// Generated per-user EqnTide UI language\nwindow.EQNTIDE_UI_LANGUAGE = \"{language_code}\";\n")
-        );
-        assert_eq!(std::fs::read_dir(target).unwrap().count(), 1);
-    }
 }

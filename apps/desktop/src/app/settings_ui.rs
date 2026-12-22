@@ -81,8 +81,8 @@ impl App {
                 eqntide_bridge::sync_ui_language(language_code)
             }
             #[cfg(test)]
-            Some(super::UiLanguageSyncTarget::Directories { data_dir, wps_dirs }) => {
-                eqntide_bridge::sync_ui_language_in(data_dir, wps_dirs, language_code)
+            Some(super::UiLanguageSyncTarget::Directory(data_dir)) => {
+                eqntide_bridge::sync_ui_language_in(data_dir, language_code)
             }
         };
         if let Err(error) = result {

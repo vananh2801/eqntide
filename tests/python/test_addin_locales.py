@@ -283,15 +283,6 @@ assert.equal(ctx.hostGetLabel({Id: "btnInsertEquation"}), "Insert Equation");
 ctx.window.EQNTIDE_UI_LANGUAGE = "ru";
 assert.equal(ctx.getEqnTideLanguage(), "vi");
 assert.equal(ctx.getEqnTideLanguage(true), "ru");
-let invalidated = 0;
-ctx.g_ribbonUI = {Invalidate: function() { invalidated++; }};
-ctx.refreshRibbonLanguage(); ctx.refreshRibbonLanguage();
-assert.equal(invalidated, 1);
-let controls = [];
-ctx.g_ribbonUI = {InvalidateControl: function(id) { controls.push(id); }};
-ctx.window.EQNTIDE_UI_LANGUAGE = "en"; ctx.getEqnTideLanguage(true); ctx.refreshRibbonLanguage();
-assert.equal(controls.length, 6);
-assert.equal(new Set(controls).size, 6);
 for (const fixture of [
   {platform: "Linux", home: "/home/user", temp: "/tmp", path: "/home/user/.local/share/eqntide/ui.language"},
   {platform: "MacIntel", home: "/Users/user", temp: "/tmp", path: "/Users/user/Library/Application Support/com.eqntide.EqnTide/ui.language"},
@@ -313,28 +304,7 @@ for (const fixture of [
   assert.equal(ctx.getEqnTideLanguage(), "ru");
   language = "vi";
   assert.equal(ctx.getEqnTideLanguage(), "ru");
-  let called = 0;
-  ctx.refreshEqnTideLanguage(function() { called++; });
-  assert.equal(ctx.getEqnTideLanguage(), "vi");
-  assert.equal(called, 1);
-}
-for (const outcome of ["onload", "onerror"]) {
-  let removed = 0, called = 0;
-  ctx = context({window: {EQNTIDE_UI_LANGUAGE: "vi"}});
-  ctx.document = {
-    createElement: function() { return {}; },
-    head: {
-      appendChild: function(script) {
-        assert.ok(/^ui-language\.js\?t=\d+$/.test(script.src));
-        script.parentNode = {removeChild: function() { removed++; }};
-        if (outcome === "onload") ctx.window.EQNTIDE_UI_LANGUAGE = "ru";
-        script[outcome]();
-      }
-    }
-  };
-  ctx.refreshEqnTideLanguage(function() { called++; });
-  assert.equal(ctx.getEqnTideLanguage(), outcome === "onload" ? "ru" : "vi");
-  assert.equal(called, 1); assert.equal(removed, 1);
+  assert.equal(ctx.getEqnTideLanguage(true), "vi");
 }
 """
             result = subprocess.run(["node", "-e", harness, str(script)], capture_output=True, text=True, encoding="utf-8")

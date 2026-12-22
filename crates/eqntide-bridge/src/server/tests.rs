@@ -3020,16 +3020,9 @@ fn convert_snippet_and_snippets_http_routes_honor_render_only_symbol_notation() 
 }
 
 #[test]
-fn ui_language_sync_validates_codes_and_updates_existing_wps_directories_atomically() {
+fn ui_language_sync_validates_codes_and_writes_indicator_atomically() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
-    let mut wps_dirs = Vec::new();
-    auth::push_jsaddons_dirs(&directory.path().join("jsaddons"), &mut wps_dirs);
-    for target in &wps_dirs {
-        std::fs::create_dir_all(target).unwrap();
-    }
-    let missing_dir = directory.path().join("missing");
-    wps_dirs.push(missing_dir.clone());
     for (code, expected) in [
         ("en", "en"),
         ("vi", "vi"),
@@ -3047,20 +3040,12 @@ fn ui_language_sync_validates_codes_and_updates_existing_wps_directories_atomica
         ("vi\n", "en"),
         ("\";alert(1)//", "en"),
     ] {
-        sync_ui_language_in(&data_dir, &wps_dirs, code).unwrap();
+        sync_ui_language_in(&data_dir, code).unwrap();
         assert_eq!(
             std::fs::read_to_string(data_dir.join("ui.language")).unwrap(),
             format!("{expected}\n")
         );
         assert_eq!(std::fs::read_dir(&data_dir).unwrap().count(), 1);
-        for target in &wps_dirs[..4] {
-            assert_eq!(
-                std::fs::read_to_string(target.join("ui-language.js")).unwrap(),
-                format!("// Generated per-user EqnTide UI language\nwindow.EQNTIDE_UI_LANGUAGE = \"{expected}\";\n")
-            );
-            assert_eq!(std::fs::read_dir(target).unwrap().count(), 1);
-        }
-        assert!(!missing_dir.exists());
     }
     assert_eq!(ui_language_path(), eqntide::config::ui_language_path());
 }
@@ -3070,12 +3055,6 @@ fn ui_language_sync_propagates_write_errors_without_staged_files() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
     std::fs::create_dir_all(data_dir.join("ui.language")).unwrap();
-    assert!(sync_ui_language_in(&data_dir, &[], "vi").is_err());
+    assert!(sync_ui_language_in(&data_dir, "vi").is_err());
     assert_eq!(std::fs::read_dir(&data_dir).unwrap().count(), 1);
-
-    std::fs::remove_dir(data_dir.join("ui.language")).unwrap();
-    let wps_dir = directory.path().join("wps");
-    std::fs::create_dir_all(wps_dir.join("ui-language.js")).unwrap();
-    assert!(sync_ui_language_in(&data_dir, std::slice::from_ref(&wps_dir), "ru").is_err());
-    assert_eq!(std::fs::read_dir(&wps_dir).unwrap().count(), 1);
 }

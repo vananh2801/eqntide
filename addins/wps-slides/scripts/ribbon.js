@@ -25,7 +25,7 @@ function initAppEventListeners() {
 
 function hostOnAddinLoad(ribbonUI) {
   g_ribbonUI = ribbonUI;
-  refreshEqnTideLanguage(function () { refreshRibbonLanguage(); });
+  getEqnTideLanguage();
   initAppEventListeners();
   if (typeof console !== "undefined" && console && typeof console.log === "function") console.log("EqnTide WPS Slides JS Add-in loaded successfully.");
 }

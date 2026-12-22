@@ -70,44 +70,21 @@ function verifyRibbon(context, directory) {
   const listeners = new Map();
   context.g_eventListenerRegistered = false;
   context.wps.ApiEvent = { AddApiEventListener: (name, callback) => listeners.set(name, callback) };
-  for (const mode of ['all', 'controls', 'throws']) {
-    const invalidations = [];
-    const ribbon = { InvalidateControl: id => invalidations.push(id) };
-    if (mode === 'all') ribbon.Invalidate = () => invalidations.push('all');
-    if (mode === 'throws') ribbon.Invalidate = () => { throw Error('Unsupported'); };
-    setLanguage('en');
-    context.g_ribbonLanguage = null;
-    context.OnAddinLoad(ribbon);
-    const expected = mode === 'all' ? ['all'] : controls;
-    assert.deepEqual(invalidations, expected, mode + ': initial load invalidates');
-    // Language changes made after startup apply only on the next host restart.
-    invalidations.length = 0;
-    setLanguage('vi');
-    listeners.get('WindowActivate')();
-    assert.deepEqual(invalidations, [], mode + ': WindowActivate never invalidates mid-session');
-    assert.equal(context.GetLabel({ Id: 'GroupEquation' }), 'Equations');
-  }
-
-  // Hosts without file access load ui-language.js once during startup load.
-  delete context.wps.FileSystem;
-  context.window = { EQNTIDE_UI_LANGUAGE: 'en' };
-  const pendingScripts = [];
-  context.document = {
-    createElement: () => ({}),
-    head: { appendChild: script => pendingScripts.push(script) }
+  const invalidations = [];
+  const ribbon = {
+    Invalidate: () => invalidations.push('all'),
+    InvalidateControl: id => invalidations.push(id)
   };
-  let invalidations = 0;
-  context.g_ribbonLanguage = 'en';
-  context.OnAddinLoad({ Invalidate: () => { invalidations++; } });
-  assert.equal(invalidations, 0);
-  assert.match(pendingScripts[0].src, /^ui-language\.js\?t=/);
-  context.window.EQNTIDE_UI_LANGUAGE = 'ru';
-  pendingScripts[0].onload();
-  assert.equal(invalidations, 1);
-  assert.equal(context.GetLabel({ Id: 'GroupEquation' }), 'Формулы');
-  pendingScripts.length = 0;
+  setLanguage('en');
+  context.g_uiLanguage = null;
+  context.OnAddinLoad(ribbon);
+  assert.equal(context.GetLabel({ Id: 'GroupEquation' }), 'Equations');
+  assert.deepEqual(invalidations, [], 'load resolves language synchronously without invalidating Ribbon');
+  // Language changes made after startup apply only on the next host restart.
+  setLanguage('vi');
   listeners.get('WindowActivate')();
-  assert.equal(pendingScripts.length, 0, 'WindowActivate never reloads ui-language.js mid-session');
+  assert.deepEqual(invalidations, [], 'WindowActivate never invalidates mid-session');
+  assert.equal(context.GetLabel({ Id: 'GroupEquation' }), 'Equations');
 }
 
 function verifyOfflineNotices(context, isSlides = false) {

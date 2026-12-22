@@ -178,14 +178,11 @@ impl PaletteAtlas {
 
 /// Destination for offline language synchronization.
 pub(super) enum UiLanguageSyncTarget {
-    /// Platform per-user data and installed WPS directories.
+    /// Platform per-user data directory.
     User,
-    /// Explicit temporary destinations for isolated filesystem tests.
+    /// Explicit temporary data directory for isolated filesystem tests.
     #[cfg(test)]
-    Directories {
-        data_dir: PathBuf,
-        wps_dirs: Vec<PathBuf>,
-    },
+    Directory(PathBuf),
 }
 
 /// Top-level native desktop application state shared across editor, batch, and settings views.

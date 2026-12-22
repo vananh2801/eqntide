@@ -51,25 +51,7 @@ with open(path, "w", encoding="utf-8") as fh:
     fh.write("// Generated per-user EqnTide bridge token\nwindow.EQNTIDE_BRIDGE_TOKEN = " + json.dumps(token) + ";\n")
 os.chmod(path, 0o600)
 PY
-  local LANGUAGE_FILE="${XDG_DATA_HOME:-${HOME}/.local/share}/eqntide/ui.language"
-  if [[ -f "${LANGUAGE_FILE}" ]]; then
-    python3 - "${LANGUAGE_FILE}" "${DEST_DIR}/ui-language.js" <<'PYLANG'
-import os, sys, tempfile
-with open(sys.argv[1], encoding="utf-8") as indicator:
-    language = indicator.read().strip()
-if language in ("en", "vi", "ru"):
-    destination = sys.argv[2]
-    staged_path = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(destination), delete=False) as staged:
-            staged_path = staged.name
-            staged.write('// Generated per-user EqnTide UI language\nwindow.EQNTIDE_UI_LANGUAGE = "' + language + '";\n')
-        os.replace(staged_path, destination)
-    finally:
-        if staged_path and os.path.exists(staged_path):
-            os.unlink(staged_path)
-PYLANG
-  fi
+  rm -f "${DEST_DIR}/ui-language.js"
 }
 
 install_jsaddon_dir() {
