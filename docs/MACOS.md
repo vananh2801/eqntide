@@ -1,12 +1,12 @@
 # EqnTide on Apple Silicon
 
-This experimental build targets ARM64 Macs. Intel and Universal packages and Microsoft Office integration are outside this build. The deployment target is macOS 11.0. Native installation and the supported WPS edition still need confirmation on a tester's Mac. The package contains both WPS clients. Profile setup is experimental. Neither WPS distribution has passed real-device acceptance yet.
+Automated macOS CI and GitHub Release `.pkg` publishing are currently paused until a real-device Apple Silicon tester is available. Maintainers can still generate an experimental ARM64 candidate on demand with the manual `.github/workflows/macos-candidate.yml` workflow or build locally on an Apple Silicon Mac. Intel and Universal packages and Microsoft Office integration are outside this build. The deployment target is macOS 11.0. Native installation and the supported WPS edition still need confirmation on a tester's Mac. The package contains both WPS clients. Profile setup is experimental. Neither WPS distribution has passed real-device acceptance yet.
 
 ## Install a candidate
 
-GitHub may display `(Experimental)` after the installer name. The downloaded file and its entry in `SHA256SUMS.txt` both end in `.pkg`.
+While automated macOS CI and GitHub Release `.pkg` publishing are paused, maintainers can run `.github/workflows/macos-candidate.yml` from GitHub Actions using `workflow_dispatch`. It uses a single Apple Silicon runner to build and smoke-test `eqntide-<version>-macos-arm64.pkg`, prints its `shasum -a 256` digest in the workflow log, uploads the `.pkg` as a workflow artifact, and does not publish to GitHub Releases. Download the candidate and compare its digest against the same trusted workflow run, or build locally as described below.
 
-1. Obtain `eqntide-<version>-macos-arm64.pkg` and its expected SHA-256 from the trusted release or CI run. In Terminal, change to the download directory and run `shasum -a 256 ./eqntide-<version>-macos-arm64.pkg` with the actual filename. Compare the entire digest with the matching line. Stop on a mismatch or unknown origin.
+1. Obtain `eqntide-<version>-macos-arm64.pkg` and its expected SHA-256 from the trusted manual workflow run or local build. In Terminal, change to the download directory and run `shasum -a 256 ./eqntide-<version>-macos-arm64.pkg` with the actual filename. Compare the entire digest with the matching line. Stop on a mismatch or unknown origin.
 2. Close EqnTide and WPS. Open the package in Finder. The package is unsigned, application code is signed ad hoc and there is no Apple notarization. The checksum detects changed bytes but does not identify the publisher.
 3. If macOS cannot identify the developer, review [Apple's guidance](https://support.apple.com/en-us/102445). Only for a verified download you trust, use **System Settings → Privacy & Security → Open Anyway** if offered after trying to open the file. Respect managed-device restrictions. Stop on malware or damage alerts. Leave Gatekeeper enabled.
 4. Confirm installation in Installer. Administrator approval may be required. Open **Applications → EqnTide** once. The app can start its own local bridge. A per-login agent starts the bundled CLI in server mode on later graphical logins. Use `/usr/local/bin/eqntide-cli --version` to check the installed CLI.
@@ -45,7 +45,7 @@ If the ownership checks fail, inspect the conflicting installation before procee
 
 ## Build on a native Mac
 
-Use ARM64 Rust stable, Xcode Command Line Tools and Python 3.12. Run from the repository root. The workflow uses an ARM64 `macos-latest` runner. No Apple account or certificate is needed.
+Local builds on an Apple Silicon Mac remain available while automated macOS CI and GitHub Release `.pkg` publishing are paused. Use ARM64 Rust stable, Xcode Command Line Tools and Python 3.12. Run from the repository root. For an on-demand candidate, maintainers can trigger `.github/workflows/macos-candidate.yml` with `workflow_dispatch`; it uses a single Apple Silicon runner and does not publish to GitHub Releases. No Apple account or certificate is needed.
 
 ```sh
 test "$(uname -m)" = arm64

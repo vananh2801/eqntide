@@ -7,7 +7,7 @@ description: Prepare EqnTide releases and Windows/Linux packages, including Word
 
 Follow this workflow whenever preparing a stable release, a pre-release (`beta`/`rc`), a version bump, or local distribution packages.
 
-Start with `git status --short` and `git diff`; preserve existing user changes. Read `README.md`, `scripts/packaging/package_native.py`, `.github/workflows/build-native.yml`, and `.github/workflows/release.yml` as the current packaging contract. Official targets are Windows x64 and Linux x64; macOS packaging is suspended.
+Start with `git status --short` and `git diff`; preserve existing user changes. Read `README.md`, `scripts/packaging/package_native.py`, `.github/workflows/build-native.yml`, and `.github/workflows/release.yml` as the current packaging contract. Official targets are Windows x64 and Linux x64; automated macOS CI and release publication are paused (on-demand Apple Silicon candidate builds remain available via `.github/workflows/macos-candidate.yml` and `docs/MACOS.md`).
 
 ## Distribution Contents & Host Boundaries
 

@@ -29,7 +29,6 @@ def expected_assets(root, release):
     windows = root / "windows" / release
     assets = [linux / f"eqntide-{release}-linux-x64.{suffix}" for suffix in ("tar.gz", "deb", "rpm")]
     assets.append(windows / f"eqntide-{release}-windows-x64-setup.exe")
-    assets.append(root / "macos" / release / f"eqntide-{release}-macos-arm64.pkg")
     return sorted(assets, key=lambda path: path.name)
 
 

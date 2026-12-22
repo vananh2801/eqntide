@@ -17,7 +17,7 @@ A standalone, high-performance **bidirectional math equation converter and edito
 
 ## Installation & Office Integration
 
-> **Platform scope:** Official releases target **Windows (x64)** and **Linux (x64)** with an [experimental Apple Silicon candidate](docs/MACOS.md). Word and PowerPoint use VBA global add-ins (`.dotm` / `.ppam`); WPS Office uses JS add-ins for Writer (`wps`) and Presentation (`wpp`). All add-ins talk to the local bridge on `http://127.0.0.1:17890` — everything stays offline with no telemetry (only **About → Check for updates** queries GitHub Releases on demand).
+> **Platform scope:** Official releases target **Windows (x64)** and **Linux (x64)**. [macOS Apple Silicon binary releases are currently paused](docs/MACOS.md) pending real-device testing. Word and PowerPoint use VBA global add-ins (`.dotm` / `.ppam`); WPS Office uses JS add-ins for Writer (`wps`) and Presentation (`wpp`). All add-ins talk to the local bridge on `http://127.0.0.1:17890` — everything stays offline with no telemetry (only **About → Check for updates** queries GitHub Releases on demand).
 
 Update checks use stable releases by default. In **About**, enable **Include prerelease updates** to also receive newer prereleases; this choice is saved across restarts. Updates always require a strictly newer SemVer version. Changing the checkbox does not contact GitHub: click **Check for updates** or **Check again** to check. Downloads show MB counts and **Cancel** on the same row when space permits. Windows and Linux retain **Update & Restart** for eligible installations; macOS uses **Download & Open Installer** with manual approval.
 
@@ -42,9 +42,9 @@ Download and run **`eqntide-<version>-windows-x64-setup.exe`** from [GitHub Rele
   bash scripts/install-bridge-service.sh  # Optional systemd user bridge (--print-unit to preview)
   ```
 
-### macOS (Apple Silicon, Experimental)
+### macOS (Apple Silicon, Releases Paused)
 
-Download `eqntide-<version>-macos-arm64.pkg` and `SHA256SUMS.txt` from the same release. The installer is unsigned and includes Desktop, CLI, a per-login bridge and both WPS add-ins. WPS Writer and Presentation still need testing on a real Mac. Follow the [macOS guide](docs/MACOS.md) to verify the checksum before installing, update or roll back.
+Prebuilt `.pkg` releases are currently paused because no real-device Apple Silicon Mac tester is available. Maintainers and testers can follow the [macOS guide](docs/MACOS.md) to build locally or trigger the manual `.github/workflows/macos-candidate.yml` workflow for an experimental candidate. The workflow does not publish to GitHub Releases.
 
 ### Troubleshooting
 

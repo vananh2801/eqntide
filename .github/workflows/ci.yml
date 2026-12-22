@@ -62,8 +62,6 @@ jobs:
   test:
     name: Native workspace - ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    env:
-      MACOSX_DEPLOYMENT_TARGET: '11.0'
     defaults:
       run:
         shell: bash
@@ -73,8 +71,6 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - os: macos-latest
-            target: aarch64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
     steps:
@@ -91,9 +87,6 @@ jobs:
         with:
           components: rustfmt, clippy
           targets: ${{ matrix.target }}
-      - name: Require native Apple Silicon
-        if: runner.os == 'macOS'
-        run: test "$(uname -m)" = arm64
       - name: Install Linux native build dependencies (no WebKit)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxrandr-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev libfontconfig1-dev libfreetype-dev pkg-config

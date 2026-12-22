@@ -10,8 +10,6 @@ jobs:
   build:
     name: Native package - ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    env:
-      MACOSX_DEPLOYMENT_TARGET: '11.0'
     defaults:
       run:
         shell: bash
@@ -21,8 +19,6 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
-          - os: macos-latest
-            target: aarch64-apple-darwin
           - target: x86_64-pc-windows-msvc
             os: windows-latest
     steps:
@@ -33,9 +29,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
-      - name: Require native Apple Silicon
-        if: runner.os == 'macOS'
-        run: test "$(uname -m)" = arm64
       - name: Validate workspace version and release tag
         run: python scripts/packaging/check_release.py
       - name: Linux package dependencies
@@ -72,30 +65,6 @@ jobs:
       - name: Build native desktop and CLI (Windows)
         if: runner.os == 'Windows'
         run: cargo build --workspace --release --locked --target ${{ matrix.target }}
-      - name: Build and smoke test Apple Silicon package
-        if: runner.os == 'macOS'
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: |
-          cargo build --workspace --release --locked --target aarch64-apple-darwin
-          python scripts/packaging/package_native.py --target aarch64-apple-darwin
-          version=$(python scripts/packaging/package_native.py --print-version)
-          package="dist/macos/$version/eqntide-$version-macos-arm64.pkg"
-          shasum -a 256 "$package"
-          python scripts/checks/check_macos_install.py "$package"
-          app=/Applications/EqnTide.app
-          codesign --verify --deep --strict "$app"
-          "$app/Contents/MacOS/eqntide-desktop" --version | grep -F "$version"
-          /usr/local/bin/eqntide-cli --version | grep -F "$version"
-          python scripts/checks/check_native_conversion.py /usr/local/bin/eqntide-cli "$app/Contents/MacOS/eqntide-desktop"
-          for binary in "$app"/Contents/MacOS/eqntide-*; do
-            test "$(lipo -archs "$binary")" = arm64
-            xcrun vtool -show-build "$binary" | grep -E 'minos 11[.]0$'
-          done
-          sh "$app/Contents/Resources/uninstall-macos.sh"
-          test ! -e "$app"
-          test ! -L /usr/local/bin/eqntide-cli
-          test ! -e /Library/LaunchAgents/com.eqntide.EqnTide.bridge.plist
       - name: Linux executable smoke
         if: runner.os == 'Linux'
         run: |
@@ -171,4 +140,3 @@ jobs:
             dist/*/*/*.deb
             dist/*/*/*.rpm
             dist/*/*/*.exe
-            dist/*/*/*.pkg
