@@ -26,30 +26,21 @@
 //!    └── drain_before_close() / flush_settings()
 //! ```
 
-mod about_ui;
+mod about;
 mod background;
-mod batch_actions;
-mod batch_details;
-mod batch_drop;
-mod batch_footer;
-mod batch_rows;
-mod batch_state;
-mod batch_ui;
+mod batch;
 mod canvas;
 mod dialogs;
 mod events;
 mod gpu;
 mod keyboard;
 mod navigation;
-mod palette_ribbon;
-mod palette_ui;
-mod palette_wheel;
+mod palette;
 mod pins;
 mod placeholders;
+mod preferences;
 mod session;
-mod settings_ui;
 mod shell;
-mod shortcuts_ui;
 
 pub(crate) use gpu::{is_software_adapter_name, register_fonts, GpuProfile};
 pub(crate) use shell::MIN_WINDOW_SIZE;
@@ -62,9 +53,9 @@ pub(in crate::app) use shell::{
 
 use crate::EventSender as Sender;
 use crate::{
-    batch, commands,
+    commands,
     instance::Instance,
-    palette, runtime,
+    runtime,
     settings::{self, BackgroundMode, IconStyle, Settings, StartupFocus},
     shortcuts::{ShortcutChord, ShortcutConflict, ShortcutMap},
     theme::ThemeTokens,
@@ -347,10 +338,10 @@ pub struct App {
     /// Transient native file offers and pending accepted transfers.
     pub(super) file_drag: crate::file_drop::FileDrag,
     /// Queued `.docx` files and folder items in the Batch tab.
-    pub(super) batch_entries: Vec<batch::BatchEntry>,
+    pub(super) batch_entries: Vec<crate::batch::BatchEntry>,
     /// Set of collapsed directory keys in the batch tree.
     pub(super) batch_collapsed_dirs: HashSet<String>,
-    /// Index into `batch::TARGETS` selected in the Batch tab.
+    /// Index into `crate::batch::TARGETS` selected in the Batch tab.
     pub(super) batch_target: usize,
     /// Independent Auto or Fixed batch sizing.
     pub(super) batch_font_pt: Option<f32>,
@@ -361,7 +352,7 @@ pub struct App {
     /// Open row details and return-focus target.
     pub(super) batch_details: Option<(usize, egui::Id)>,
     /// Captured options and live progress of the current batch run.
-    pub(in crate::app) batch_run: batch_state::BatchRun,
+    pub(in crate::app) batch_run: batch::BatchRun,
     /// Correlated error report recorder for standalone and external-bridge editor failures.
     pub(super) error_recorder: eqntide::diagnostics::ErrorReportRecorder,
 
@@ -587,7 +578,7 @@ impl App {
             session_omml_disabled_reason: None,
             zoom: 2.0,
             tab: 0,
-            category: palette::DEFAULT_GROUP.into(),
+            category: crate::palette::DEFAULT_GROUP.into(),
             matrix_dialog: None,
             palette_atlas: None,
             previous_palette_atlas: None,
@@ -623,7 +614,7 @@ impl App {
             batch_font_pt: None,
             batch_fixed_font_pt: settings::DEFAULT_FONT_PT,
             batch_overwrite: false,
-            batch_run: batch_state::BatchRun::default(),
+            batch_run: batch::BatchRun::default(),
             batch_details: None,
             error_recorder,
             warning_cache: None,

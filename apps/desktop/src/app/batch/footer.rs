@@ -1,6 +1,6 @@
 //! Fixed batch options, conversion actions, and explicitly labeled run feedback.
 
-use super::App;
+use crate::app::App;
 use crate::i18n::TextKey;
 use crate::{batch, theme, ui};
 use eframe::egui::{self, Vec2};
@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 
 impl App {
     /// Draw batch-only options and the current run action in the fixed shell footer.
-    pub(super) fn draw_batch_footer(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::app) fn draw_batch_footer(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
         self.batch_run.language = self.language;
         let language = self.language;
@@ -38,7 +38,7 @@ impl App {
                                 for index in 0..batch::TARGETS.len() {
                                     let label = batch::target_label(language, index);
                                     let selected = self.batch_target == index;
-                                    ui::widgets::with_selectable_style(
+                                    ui::controls::with_selectable_style(
                                         ui,
                                         tokens,
                                         selected,
@@ -73,7 +73,7 @@ impl App {
                                     (false, self.tr(TextKey::BatchAuto)),
                                     (true, self.tr(TextKey::BatchFixed)),
                                 ] {
-                                    ui::widgets::with_selectable_style(
+                                    ui::controls::with_selectable_style(
                                         ui,
                                         tokens,
                                         fixed == choice,
@@ -95,7 +95,7 @@ impl App {
                             self.settings_dirty = true;
                         }
                         ui.add_space(theme::SPACE_MD);
-                        if ui::widgets::accent_checkbox(
+                        if ui::controls::accent_checkbox(
                             ui,
                             tokens,
                             &mut self.batch_overwrite,
@@ -128,7 +128,7 @@ impl App {
                             }
                         } else {
                             let selected = self.selected_batch_count();
-                            if ui::widgets::icon_primary_button(
+                            if ui::buttons::icon_primary_button(
                                 ui,
                                 &mut self.ui_icons,
                                 tokens,

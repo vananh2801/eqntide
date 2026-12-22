@@ -1,10 +1,13 @@
 //! Settings keyboard shortcuts card covering fixed system bindings and customizable palette keys.
 
-use super::{settings_ui::attach_tooltip, App, ShortcutCategoryFilter, ShortcutConflictDialog};
+use crate::{
+    app::{App, ShortcutCategoryFilter},
+    ui::tooltip::attach_tooltip,
+};
 use crate::{
     i18n::TextKey,
     palette,
-    shortcuts::{self, ShortcutChord, ShortcutKey, ShortcutMap},
+    shortcuts::{self, ShortcutMap},
     theme::{self, ThemeTokens},
     ui,
 };
@@ -20,19 +23,17 @@ const SHORTCUT_LIST_INNER_MARGIN: egui::Margin = egui::Margin::same(16);
 const SHORTCUT_SCROLL_HEIGHT: f32 = shortcuts::SYSTEM_SHORTCUTS.len() as f32
     * SHORTCUT_SYSTEM_ROW_HEIGHT
     + (shortcuts::SYSTEM_SHORTCUTS.len() - 1) as f32 * theme::SPACE_XS;
+
 const SHORTCUT_ICON_SIZE: Vec2 = Vec2::new(44.0, 28.6);
 
 impl App {
-    /// Persists active palette shortcut overrides and triggers an immediate settings flush.
-    pub(super) fn sync_shortcut_overrides(&mut self) {
-        self.persisted.palette_shortcuts = self.shortcuts.to_overrides();
-        self.settings_dirty = true;
-        self.flush_settings();
-    }
-
     /// Renders the two-column **Keyboard Shortcuts** card inside the Settings tab.
-    pub(super) fn draw_keyboard_shortcuts_card(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
-        ui::widgets::full_width_card(ui, tokens, |ui| {
+    pub(in crate::app) fn draw_keyboard_shortcuts_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        tokens: ThemeTokens,
+    ) {
+        ui::cards::full_width_card(ui, tokens, |ui| {
             let mut search_has_focus = false;
             let mut search_activated = false;
 
@@ -156,7 +157,7 @@ impl App {
             .show_ui(ui, |ui| {
                 let mut render_option = |value: ShortcutCategoryFilter, label: &str| {
                     let is_selected = self.shortcut_filter == value;
-                    ui::widgets::with_selectable_style(ui, tokens, is_selected, |ui| {
+                    ui::controls::with_selectable_style(ui, tokens, is_selected, |ui| {
                         attach_tooltip(
                             ui.selectable_value(&mut self.shortcut_filter, value, label),
                             label,
@@ -187,108 +188,6 @@ impl App {
         let search_has_focus = search_resp.has_focus();
         search_activated |= search_resp.gained_focus() || search_resp.changed();
         (search_has_focus, search_activated)
-    }
-
-    fn process_shortcut_capture(&mut self, ctx: &egui::Context) {
-        let Some(target_source) = self.shortcut_capture else {
-            return;
-        };
-
-        let outcome = ctx.input_mut(|input| {
-            let mut result = CaptureOutcome::None;
-            input.events.retain(|event| {
-                if !matches!(result, CaptureOutcome::None) {
-                    return true;
-                }
-                match event {
-                    egui::Event::Copy => {
-                        result = CaptureOutcome::Chord(ShortcutChord::cmd(ShortcutKey::C));
-                        false
-                    }
-                    egui::Event::Cut => {
-                        result = CaptureOutcome::Chord(ShortcutChord::cmd(ShortcutKey::X));
-                        false
-                    }
-                    egui::Event::Paste(_) => {
-                        result = CaptureOutcome::Chord(ShortcutChord::cmd(ShortcutKey::V));
-                        false
-                    }
-                    egui::Event::Key {
-                        key,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } => {
-                        if *key == egui::Key::Escape {
-                            result = CaptureOutcome::Cancel;
-                            return false;
-                        }
-                        if matches!(key, egui::Key::Backspace | egui::Key::Delete)
-                            && !modifiers.command
-                            && !modifiers.ctrl
-                            && !modifiers.alt
-                            && !modifiers.shift
-                        {
-                            result = CaptureOutcome::Clear;
-                            return false;
-                        }
-                        if let Some(chord) = ShortcutChord::from_egui_event(*key, *modifiers) {
-                            if chord.is_valid_palette_chord() {
-                                result = CaptureOutcome::Chord(chord);
-                            } else {
-                                result = CaptureOutcome::Invalid;
-                            }
-                        } else if is_reserved_editing_or_navigation_key(*key, *modifiers) {
-                            result = CaptureOutcome::Reserved;
-                        } else {
-                            result = CaptureOutcome::Invalid;
-                        }
-                        false
-                    }
-                    egui::Event::Text(_) => false,
-                    _ => true,
-                }
-            });
-            result
-        });
-
-        match outcome {
-            CaptureOutcome::None => {}
-            CaptureOutcome::Cancel => {
-                self.shortcut_capture = None;
-                self.shortcut_capture_error = None;
-            }
-            CaptureOutcome::Clear => {
-                self.shortcuts.clear_binding(target_source);
-                self.sync_shortcut_overrides();
-                self.shortcut_capture = None;
-                self.shortcut_capture_error = None;
-            }
-            CaptureOutcome::Invalid => {
-                self.shortcut_capture_error = Some(self.tr(TextKey::ShortcutsCaptureHint).into());
-            }
-            CaptureOutcome::Reserved => {
-                self.shortcut_capture_error = Some(self.tr(TextKey::ShortcutsReservedHint).into());
-            }
-            CaptureOutcome::Chord(chord) => {
-                self.shortcut_capture = None;
-                self.shortcut_capture_error = None;
-                match self.shortcuts.check_assignment(target_source, chord) {
-                    Ok(()) => {
-                        self.shortcuts.replace_binding(target_source, chord);
-                        self.sync_shortcut_overrides();
-                    }
-                    Err(conflict) => {
-                        self.shortcut_conflict = Some(ShortcutConflictDialog {
-                            target_source,
-                            attempted_chord: chord,
-                            target_previous: self.shortcuts.binding_for(target_source),
-                            conflict,
-                        });
-                    }
-                }
-            }
-        }
     }
 
     fn draw_palette_shortcuts_list(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
@@ -389,12 +288,12 @@ impl App {
                                                 egui::RichText::new(self.tr(TextKey::ShortcutsSet))
                                                     .color(tokens.text_muted)
                                             };
-                                            let capture_btn = ui::widgets::with_selectable_style(
+                                            let capture_btn = ui::controls::with_selectable_style(
                                                 ui,
                                                 tokens,
                                                 is_recording,
                                                 |ui| {
-                                                    ui::widgets::with_accent_border(
+                                                    ui::controls::with_accent_border(
                                                         ui,
                                                         tokens,
                                                         is_recording,
@@ -482,48 +381,7 @@ impl App {
             ui.ctx().request_repaint();
         }
     }
-
-    fn filtered_palette_rows(&self) -> Vec<PaletteShortcutRow> {
-        let query = self.shortcut_search.trim().to_lowercase();
-        let mut rows = Vec::new();
-        for group in palette::UI_GROUPS {
-            if let ShortcutCategoryFilter::Group(selected_group) = self.shortcut_filter {
-                if group.id != selected_group {
-                    continue;
-                }
-            }
-            for &(_, label, source) in palette::items_for_ui_group(group.id) {
-                let binding = self.shortcuts.binding_for(source);
-                if self.shortcut_filter == ShortcutCategoryFilter::AssignedOnly && binding.is_none()
-                {
-                    continue;
-                }
-                if !query.is_empty()
-                    && !matches_query(self.language, &query, label, source, binding)
-                {
-                    continue;
-                }
-                rows.push(PaletteShortcutRow { label, source });
-            }
-        }
-        rows
-    }
 }
-
-struct PaletteShortcutRow {
-    label: &'static str,
-    source: &'static str,
-}
-
-enum CaptureOutcome {
-    None,
-    Cancel,
-    Clear,
-    Invalid,
-    Reserved,
-    Chord(ShortcutChord),
-}
-
 fn draw_system_shortcuts_group(
     ui: &mut egui::Ui,
     tokens: ThemeTokens,
@@ -593,43 +451,4 @@ fn draw_system_shortcuts_group(
                 });
         },
     );
-}
-
-fn matches_query(
-    language: crate::i18n::Language,
-    query: &str,
-    label: &str,
-    source: &str,
-    binding: Option<ShortcutChord>,
-) -> bool {
-    if crate::i18n::palette_item_label(language, label)
-        .to_lowercase()
-        .contains(query)
-        || label.to_lowercase().contains(query)
-        || source.to_lowercase().contains(query)
-        || palette::tooltip_source(source)
-            .to_lowercase()
-            .contains(query)
-    {
-        return true;
-    }
-    binding.is_some_and(|chord| chord.to_canonical_string().to_lowercase().contains(query))
-}
-
-fn is_reserved_editing_or_navigation_key(key: egui::Key, modifiers: egui::Modifiers) -> bool {
-    let has_modifier = modifiers.command || modifiers.ctrl || modifiers.alt || modifiers.shift;
-    match key {
-        egui::Key::Tab
-        | egui::Key::Enter
-        | egui::Key::Space
-        | egui::Key::Home
-        | egui::Key::End
-        | egui::Key::Insert => true,
-        egui::Key::Backspace | egui::Key::Delete => has_modifier,
-        egui::Key::ArrowLeft
-        | egui::Key::ArrowRight
-        | egui::Key::ArrowUp
-        | egui::Key::ArrowDown => modifiers.command || modifiers.ctrl || modifiers.alt,
-        _ => false,
-    }
 }

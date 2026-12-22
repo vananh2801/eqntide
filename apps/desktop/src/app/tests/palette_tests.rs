@@ -1,4 +1,5 @@
 use super::{super::*, helpers::click_events};
+use crate::palette;
 use crate::theme;
 
 fn frame(

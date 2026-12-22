@@ -1,13 +1,13 @@
 //! Cancels blocked palette wheel smoothing before egui begins its next pass.
 
-use super::App;
+use crate::app::App;
 use eframe::egui::{self, Event, Rect, Vec2};
 
 const PALETTE_WHEEL_ID: &str = "palette-wheel-region";
 
 impl App {
     /// Records the completed layout and outward motion that reached a boundary.
-    pub(super) fn record_palette_wheel(
+    pub(in crate::app) fn record_palette_wheel(
         &self,
         ui: &egui::Ui,
         viewport: Rect,
@@ -98,7 +98,10 @@ impl App {
     }
 
     /// Returns the previous completed layout for opt-in native measurements.
-    pub(super) fn palette_wheel_diagnostics(&self, ctx: &egui::Context) -> serde_json::Value {
+    pub(in crate::app) fn palette_wheel_diagnostics(
+        &self,
+        ctx: &egui::Context,
+    ) -> serde_json::Value {
         let region = ctx
             .data(|data| data.get_temp::<PaletteWheelRegion>(egui::Id::unique(PALETTE_WHEEL_ID)));
         region.map_or(serde_json::Value::Null, |region| {

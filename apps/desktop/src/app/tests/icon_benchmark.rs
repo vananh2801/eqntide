@@ -1,6 +1,7 @@
 //! Opt-in release benchmark and software-rendered visual artifacts for desktop icons.
 
 use super::super::*;
+use crate::palette;
 use crate::theme::ThemeTokens;
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 use std::{path::Path, time::Instant};

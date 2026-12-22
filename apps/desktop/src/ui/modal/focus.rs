@@ -1,12 +1,6 @@
-//! Shared modal frame styling, action-row padding, Escape handling, and keyboard focus trapping.
+//! Modal focus tracking and keyboard navigation.
 
-use crate::theme;
-use eframe::egui::{self, Vec2};
-
-/// Four-side inner padding (DIP) shared by all centered desktop modals.
-pub(crate) const MODAL_INNER_MARGIN: i8 = 20;
-/// Internal padding applied to action buttons inside modal button rows.
-pub(crate) const MODAL_BUTTON_PADDING: Vec2 = Vec2::new(14.0, 6.0);
+use eframe::egui;
 
 /// Cached keyboard focus targets and layer identity for an open modal dialog.
 #[derive(Clone, Default)]
@@ -21,58 +15,65 @@ pub(crate) struct ModalFocusState {
     pub(crate) default_id: Option<egui::Id>,
 }
 
-/// Builds the uniform modal popup frame with [`MODAL_INNER_MARGIN`] inner spacing.
-pub(crate) fn modal_frame(style: &egui::Style) -> egui::Frame {
-    egui::Frame::popup(style).inner_margin(egui::Margin::same(MODAL_INNER_MARGIN))
+/// Keyboard input for one frame of a modal.
+pub(crate) struct ModalInput<'ctx> {
+    ctx: &'ctx egui::Context,
+    id: egui::Id,
+    just_opened: bool,
+    /// Whether this modal consumed Escape.
+    pub(crate) escape: bool,
 }
 
-/// Renders a fixed-height modal action button row with [`MODAL_BUTTON_PADDING`].
-pub(crate) fn button_row(
-    ui: &mut egui::Ui,
-    width: f32,
-    layout: egui::Layout,
-    add_buttons: impl FnOnce(&mut egui::Ui),
-) {
-    ui.allocate_ui_with_layout(Vec2::new(width, theme::BUTTON_HEIGHT), layout, |ui| {
-        ui.spacing_mut().button_padding = MODAL_BUTTON_PADDING;
-        add_buttons(ui);
-    });
-}
-
-/// Renders a horizontally centered modal action button row sized to fit `labels` within `max_width`.
-pub(crate) fn centered_button_row(
-    ui: &mut egui::Ui,
-    labels: &[&str],
-    max_width: f32,
-    add_buttons: impl FnOnce(&mut egui::Ui),
-) {
-    let button_font = egui::TextStyle::Button.resolve(ui.style());
-    let button_spacing = ui.spacing().item_spacing.x;
-    let gaps = labels.len().saturating_sub(1) as f32 * button_spacing;
-    let labels_width: f32 = labels
-        .iter()
-        .map(|label| {
-            ui.fonts_mut(|fonts| {
-                fonts
-                    .layout_no_wrap(
-                        (*label).to_owned(),
-                        button_font.clone(),
-                        egui::Color32::PLACEHOLDER,
-                    )
-                    .size()
-                    .x
-            }) + MODAL_BUTTON_PADDING.x * 2.0
-        })
-        .sum();
-    let row_width = (labels_width + gaps).min(max_width);
-    ui.vertical_centered(|ui| {
-        button_row(
-            ui,
-            row_width,
-            egui::Layout::left_to_right(egui::Align::Center),
-            add_buttons,
+impl<'ctx> ModalInput<'ctx> {
+    /// Routes navigation unless Escape immediately cancels the dialog.
+    pub(crate) fn begin(
+        ctx: &'ctx egui::Context,
+        id: egui::Id,
+        allow_escape: bool,
+    ) -> Option<Self> {
+        let input = Self::read(
+            ctx,
+            id,
+            if allow_escape {
+                EscapePolicy::Immediate
+            } else {
+                EscapePolicy::Disabled
+            },
         );
-    });
+        if input.escape {
+            clear_focus_state(ctx, id);
+            return None;
+        }
+        Some(input)
+    }
+
+    /// Routes navigation even on the final frame of a dialog that closes after drawing.
+    pub(crate) fn before_deferred_close(ctx: &'ctx egui::Context, id: egui::Id) -> Self {
+        Self::read(ctx, id, EscapePolicy::Deferred)
+    }
+
+    /// Retains the current frame's enabled controls for the next keyboard event.
+    pub(crate) fn store(self, state: ModalFocusState) {
+        store_focus_state(self.ctx, self.id, self.just_opened, state);
+    }
+
+    fn read(ctx: &'ctx egui::Context, id: egui::Id, policy: EscapePolicy) -> Self {
+        let previous = read_focus_state(ctx, id);
+        let escape = handle_escape(
+            ctx,
+            previous.as_ref(),
+            !matches!(policy, EscapePolicy::Disabled),
+        );
+        if !escape || matches!(policy, EscapePolicy::Deferred) {
+            apply_focus_navigation(ctx, previous.as_ref());
+        }
+        Self {
+            ctx,
+            id,
+            just_opened: previous.is_none(),
+            escape,
+        }
+    }
 }
 
 /// Reads the temporary [`ModalFocusState`] stored for `modal_id`, if any.
@@ -85,8 +86,14 @@ pub(crate) fn clear_focus_state(ctx: &egui::Context, modal_id: egui::Id) {
     ctx.data_mut(|data| data.remove::<ModalFocusState>(modal_id));
 }
 
+enum EscapePolicy {
+    Disabled,
+    Immediate,
+    Deferred,
+}
+
 /// Stores `state` for `modal_id` and focuses `default_id` on open or when focus escapes.
-pub(crate) fn store_focus_state(
+fn store_focus_state(
     ctx: &egui::Context,
     modal_id: egui::Id,
     just_opened: bool,
@@ -106,7 +113,7 @@ pub(crate) fn store_focus_state(
 }
 
 /// Consumes `Escape` when `previous_state` is the active top modal and `allow_escape` is true.
-pub(crate) fn handle_escape(
+fn handle_escape(
     ctx: &egui::Context,
     previous_state: Option<&ModalFocusState>,
     allow_escape: bool,
@@ -121,10 +128,7 @@ pub(crate) fn handle_escape(
 }
 
 /// Traps `Tab` / `Shift+Tab` inside `tab_ids` and routes `ArrowLeft` / `ArrowRight` across `button_ids`.
-pub(crate) fn apply_focus_navigation(
-    ctx: &egui::Context,
-    previous_state: Option<&ModalFocusState>,
-) {
+fn apply_focus_navigation(ctx: &egui::Context, previous_state: Option<&ModalFocusState>) {
     let Some(state) = previous_state else {
         return;
     };

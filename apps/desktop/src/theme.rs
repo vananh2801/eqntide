@@ -5,7 +5,10 @@
 //! color seeds, and global [`egui::Style`] setup. [`CanvasPalette`] maps Light mode
 //! (`Ayu light`) and Dark mode (`Ayu dark`) canvas surfaces to high-contrast equation colors.
 
+mod icons;
+
 use eframe::egui::{self, Color32, CornerRadius, Stroke, Vec2};
+pub(crate) use icons::IconStyle;
 
 pub(crate) const SPACE_XS: f32 = 4.0;
 pub(crate) const SPACE_SM: f32 = 6.0;

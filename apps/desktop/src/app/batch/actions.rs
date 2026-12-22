@@ -1,6 +1,6 @@
 //! Batch queue mutations, scheduling, and shared selection.
 
-use super::App;
+use crate::app::App;
 use crate::i18n::TextKey;
 use crate::{batch, settings};
 use std::{
@@ -10,7 +10,7 @@ use std::{
 
 impl App {
     /// Return the number of selected queue entries in the folder tree.
-    pub(super) fn selected_batch_count(&self) -> usize {
+    pub(in crate::app) fn selected_batch_count(&self) -> usize {
         self.batch_entries
             .iter()
             .filter(|entry| entry.state.selected)
@@ -18,7 +18,7 @@ impl App {
     }
 
     /// Queue each path once, retaining row state when folder context is added later.
-    pub(super) fn push_batch_item(&mut self, item: batch::BatchItem) -> bool {
+    pub(in crate::app) fn push_batch_item(&mut self, item: batch::BatchItem) -> bool {
         if let Some(entry) = self
             .batch_entries
             .iter_mut()
@@ -34,7 +34,7 @@ impl App {
     }
 
     /// Expand supplied `.docx` file and directory paths into the batch queue.
-    pub(super) fn add_files(&mut self, paths: Vec<PathBuf>) {
+    pub(in crate::app) fn add_files(&mut self, paths: Vec<PathBuf>) {
         if self.batch_run.running {
             return;
         }
@@ -78,7 +78,7 @@ impl App {
     }
 
     /// Clear transient queue and run feedback while retaining option preferences.
-    pub(super) fn clear_batch(&mut self) {
+    pub(in crate::app) fn clear_batch(&mut self) {
         if self.batch_run.running {
             return;
         }
@@ -90,7 +90,7 @@ impl App {
     }
 
     /// Select all queued documents, including collapsed descendants.
-    pub(super) fn select_batch(&mut self, selected: bool) {
+    pub(in crate::app) fn select_batch(&mut self, selected: bool) {
         if self.batch_run.running {
             return;
         }
@@ -100,7 +100,7 @@ impl App {
     }
 
     /// Capture the selected subset and start the existing isolated worker.
-    pub(super) fn start_batch(&mut self) {
+    pub(in crate::app) fn start_batch(&mut self) {
         if self.batch_run.running || self.selected_batch_count() == 0 {
             return;
         }
@@ -111,7 +111,7 @@ impl App {
             .filter(|(_, entry)| entry.state.selected)
             .map(|(index, entry)| (index, entry.item.clone()))
             .collect();
-        self.batch_run = super::batch_state::BatchRun {
+        self.batch_run = super::state::BatchRun {
             running: true,
             language: self.language,
             total: selected_items.len(),
@@ -144,7 +144,7 @@ impl App {
     }
 
     /// Request cooperative cancellation without unlocking queue mutations.
-    pub(super) fn stop_batch(&self) {
+    pub(in crate::app) fn stop_batch(&self) {
         if self.batch_run.running {
             self.batch_run.stop.store(true, Ordering::Relaxed);
         }

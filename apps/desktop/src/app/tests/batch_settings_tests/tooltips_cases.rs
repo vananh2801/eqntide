@@ -65,6 +65,12 @@ fn settings_option_controls_show_tooltips_while_card_headings_remain_tooltip_fre
     time += 0.1;
 
     let english = Language::En;
+    let active = find_text_center(&base_out, |text| text == "English");
+    time += 0.1;
+    let _ = run_settings_frame_tall(&ctx, &mut app, time, click_events(active));
+    assert!(!app.settings_dirty);
+    assert_eq!(app.language, english);
+    time += 0.1;
     let option_checks: &[(&str, String)] = &[
         (
             "Light",
@@ -223,8 +229,34 @@ fn settings_option_controls_show_tooltips_while_card_headings_remain_tooltip_fre
         }
     }
 
+    let _ = run_settings_frame_tall(&ctx, &mut app, time, vec![egui::Event::PointerGone]);
+    for _ in 0..5 {
+        time += 0.5;
+        let _ = run_settings_frame_tall(&ctx, &mut app, time, vec![]);
+    }
+    let idle = run_settings_frame_tall(&ctx, &mut app, time + 0.5, vec![]);
+    assert!(!idle.viewport_output[&egui::ViewportId::ROOT]
+        .repaint_delay
+        .is_zero());
+
     // Passive hovering must never mark settings dirty or rewrite settings.json.
     assert!(!app.settings_dirty);
     app.flush_settings();
     assert_eq!(std::fs::read(&settings_path).unwrap(), before_bytes);
+}
+
+#[test]
+fn language_options_wrap_in_narrow_cards() {
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ui.set_width(190.0);
+        app.draw_settings_tab(ui);
+    });
+    output.textures_delta.clear();
+    let first = find_text_center(&output, |text| text == "English");
+    let last = find_text_center(&output, |text| text == "Русский");
+    assert!(last.y > first.y);
+    assert!(!app.settings_dirty);
 }

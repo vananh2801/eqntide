@@ -249,27 +249,29 @@ impl App {
         let tokens = self.theme_tokens(ui);
         let mut accept = None;
         let mut popup_edited = false;
-        egui::Area::new(egui::Id::unique("canvas-command-popup"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(anchor)
-            .constrain(true)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_min_width(240.0);
-                    let Some(input) = &mut self.command_input else {
-                        return;
-                    };
-                    if input.sync_cursor {
-                        let mut state =
-                            egui::TextEdit::load_state(ui.ctx(), cmd_id).unwrap_or_default();
-                        let ccursor = egui::text::CCursor::new(input.cursor.min(input.char_len()));
-                        state
-                            .cursor
-                            .set_char_range(Some(egui::text::CCursorRange::one(ccursor)));
-                        state.store(ui.ctx(), cmd_id);
-                        input.sync_cursor = false;
-                    }
-                    let box_resp = egui::Frame::new()
+        crate::ui::popup::anchored_area(
+            egui::Id::unique("canvas-command-popup"),
+            anchor,
+            egui::Align2::LEFT_TOP,
+        )
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_min_width(240.0);
+                let Some(input) = &mut self.command_input else {
+                    return;
+                };
+                if input.sync_cursor {
+                    let mut state =
+                        egui::TextEdit::load_state(ui.ctx(), cmd_id).unwrap_or_default();
+                    let ccursor = egui::text::CCursor::new(input.cursor.min(input.char_len()));
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::one(ccursor)));
+                    state.store(ui.ctx(), cmd_id);
+                    input.sync_cursor = false;
+                }
+                let box_resp =
+                    egui::Frame::new()
                         .fill(tokens.control_bg)
                         .corner_radius(theme::CONTROL_CORNER_RADIUS)
                         .stroke(egui::Stroke::NONE)
@@ -308,75 +310,75 @@ impl App {
                             })
                             .inner
                         });
-                    let text_resp = box_resp.inner;
-                    if input.needs_focus {
-                        text_resp.request_focus();
-                        input.needs_focus = false;
+                let text_resp = box_resp.inner;
+                if input.needs_focus {
+                    text_resp.request_focus();
+                    input.needs_focus = false;
+                }
+                popup_edited = text_resp.changed();
+                if popup_edited {
+                    input.selected = 0;
+                    input.needs_scroll = true;
+                }
+                if let Some(state) = egui::TextEdit::load_state(ui.ctx(), cmd_id) {
+                    if let Some(range) = state.cursor.char_range() {
+                        input.cursor = usize::from(range.primary.index).min(input.char_len());
                     }
-                    popup_edited = text_resp.changed();
-                    if popup_edited {
-                        input.selected = 0;
-                        input.needs_scroll = true;
-                    }
-                    if let Some(state) = egui::TextEdit::load_state(ui.ctx(), cmd_id) {
-                        if let Some(range) = state.cursor.char_range() {
-                            input.cursor = usize::from(range.primary.index).min(input.char_len());
-                        }
-                    }
+                }
 
-                    let selected = input.selected;
-                    let scroll_to_selected = std::mem::take(&mut input.needs_scroll);
-                    let is_prefix = input.is_command_prefix();
-                    let candidates = if is_prefix {
-                        commands::suggestions(&input.name)
-                    } else {
-                        Vec::new()
-                    };
-                    if is_prefix && candidates.is_empty() {
-                        ui.label(self.tr(TextKey::CompletionNoMatches));
-                    }
-                    let mut render_candidates = |ui: &mut egui::Ui| {
-                        for (index, command) in candidates.iter().enumerate() {
-                            let is_selected = index == selected;
-                            let item_text = format!(
-                                "\\{}   {}",
-                                command.name,
-                                crate::i18n::palette_item_label(self.language, command.label)
-                            );
-                            let resp = crate::ui::widgets::with_selectable_style(
-                                ui,
-                                tokens,
-                                is_selected,
-                                |ui| ui.selectable_label(is_selected, item_text),
-                            );
-                            if is_selected && scroll_to_selected {
-                                resp.scroll_to_me(None);
-                            }
-                            if resp.clicked() {
-                                accept = Some(index);
-                            }
-                        }
-                    };
-                    if candidates.len() > 8 {
-                        crate::ui::scroll::show_styled_scroll_area(
+                let selected = input.selected;
+                let scroll_to_selected = std::mem::take(&mut input.needs_scroll);
+                let is_prefix = input.is_command_prefix();
+                let candidates = if is_prefix {
+                    commands::suggestions(&input.name)
+                } else {
+                    Vec::new()
+                };
+                if is_prefix && candidates.is_empty() {
+                    ui.label(self.tr(TextKey::CompletionNoMatches));
+                }
+                let mut render_candidates = |ui: &mut egui::Ui| {
+                    for (index, command) in candidates.iter().enumerate() {
+                        let is_selected = index == selected;
+                        let item_text = format!(
+                            "\\{}   {}",
+                            command.name,
+                            crate::i18n::palette_item_label(self.language, command.label)
+                        );
+                        let resp = crate::ui::controls::with_selectable_style(
                             ui,
                             tokens,
-                            egui::ScrollArea::vertical()
-                                .id_salt("canvas-command-suggestions")
-                                .max_height(220.0)
-                                .auto_shrink([false, true]),
-                            |ui| render_candidates(ui),
+                            is_selected,
+                            |ui| ui.selectable_label(is_selected, item_text),
                         );
-                    } else {
-                        render_candidates(ui);
+                        if is_selected && scroll_to_selected {
+                            resp.scroll_to_me(None);
+                        }
+                        if resp.clicked() {
+                            accept = Some(index);
+                        }
                     }
-                    if is_prefix {
-                        ui.weak(self.tr(TextKey::CompletionSelectHint));
-                    } else {
-                        ui.weak(self.tr(TextKey::CompletionInsertHint));
-                    }
-                });
+                };
+                if candidates.len() > 8 {
+                    crate::ui::scroll::show_styled_scroll_area(
+                        ui,
+                        tokens,
+                        egui::ScrollArea::vertical()
+                            .id_salt("canvas-command-suggestions")
+                            .max_height(220.0)
+                            .auto_shrink([false, true]),
+                        |ui| render_candidates(ui),
+                    );
+                } else {
+                    render_candidates(ui);
+                }
+                if is_prefix {
+                    ui.weak(self.tr(TextKey::CompletionSelectHint));
+                } else {
+                    ui.weak(self.tr(TextKey::CompletionInsertHint));
+                }
             });
+        });
         if popup_edited {
             self.clear_command_error();
         }

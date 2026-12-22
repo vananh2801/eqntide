@@ -1,6 +1,7 @@
 //! DPI, bounded-resource, and warm-rendering regressions for SVG-backed icons.
 
 use super::super::*;
+use crate::palette;
 use crate::{theme::ThemeTokens, ui::svg};
 
 #[test]

@@ -1,6 +1,6 @@
 //! Batch workspace geometry and transient native file drop guidance.
 
-use super::App;
+use crate::app::App;
 use crate::i18n::TextKey;
 use crate::theme;
 use eframe::egui::{self, emath::GuiRounding as _, Color32, Pos2, Rect, Stroke, Vec2};
@@ -9,7 +9,7 @@ const UPLOAD_ICON_SIZE: f32 = 20.0;
 
 impl App {
     /// Draw Back separately from one stable toolbar-and-queue drop destination.
-    pub(super) fn draw_batch_tab(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::app) fn draw_batch_tab(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 0.0;
         self.draw_back_to_editor_button(ui);
         ui.add_space(theme::SPACE_LG - theme::SPACE_MD);
@@ -60,7 +60,7 @@ impl App {
         } else {
             painter.rect_filled(workspace, theme::SURFACE_CORNER_RADIUS, fill);
             painter.extend(egui::Shape::dashed_line(
-                &rounded_outline(
+                &crate::ui::layout::rounded_outline(
                     workspace.round_to_pixels(ui.pixels_per_point()).shrink(0.5),
                     f32::from(theme::RADIUS_SURFACE) - 0.5,
                 ),
@@ -98,28 +98,4 @@ impl App {
             tokens.text_primary,
         );
     }
-}
-
-/// Builds the shared rounded dashed outline for desktop drop targets.
-pub(in crate::app) fn rounded_outline(rect: Rect, radius: f32) -> Vec<Pos2> {
-    let mut points = Vec::with_capacity(37);
-    for (center, start) in [
-        (
-            rect.right_top() + Vec2::new(-radius, radius),
-            -std::f32::consts::FRAC_PI_2,
-        ),
-        (rect.right_bottom() - Vec2::splat(radius), 0.0),
-        (
-            rect.left_bottom() + Vec2::new(radius, -radius),
-            std::f32::consts::FRAC_PI_2,
-        ),
-        (rect.left_top() + Vec2::splat(radius), std::f32::consts::PI),
-    ] {
-        for index in 0..=8 {
-            let angle = start + index as f32 * std::f32::consts::FRAC_PI_2 / 8.0;
-            points.push(center + radius * Vec2::angled(angle));
-        }
-    }
-    points.push(points[0]);
-    points
 }

@@ -1,6 +1,6 @@
 //! Batch workspace with a stationary input toolbar and one folder-tree queue.
 
-use super::App;
+use crate::app::App;
 use crate::i18n::TextKey;
 use crate::{batch, theme, ui};
 use eframe::egui::{self, Vec2};
@@ -11,10 +11,10 @@ impl App {
         let tokens = self.theme_tokens(ui);
         let add_files = self.tr(TextKey::BatchAddFiles);
         let add_folder = self.tr(TextKey::BatchAddFolder);
-        ui::widgets::full_width_card(ui, tokens, |ui| {
+        ui::cards::full_width_card(ui, tokens, |ui| {
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!self.batch_run.running, |ui| {
-                    if ui::widgets::icon_standard_button(
+                    if ui::buttons::icon_standard_button(
                         ui,
                         &mut self.ui_icons,
                         tokens,
@@ -34,7 +34,7 @@ impl App {
                             }
                         });
                     }
-                    if ui::widgets::icon_standard_button(
+                    if ui::buttons::icon_standard_button(
                         ui,
                         &mut self.ui_icons,
                         tokens,
@@ -55,17 +55,17 @@ impl App {
                     ui.add_enabled_ui(
                         !self.batch_run.running && !self.batch_entries.is_empty(),
                         |ui| {
-                            if ui::widgets::compact_button(ui, self.tr(TextKey::BatchClearAll))
+                            if ui::buttons::compact_button(ui, self.tr(TextKey::BatchClearAll))
                                 .clicked()
                             {
                                 self.clear_batch();
                             }
-                            if ui::widgets::compact_button(ui, self.tr(TextKey::BatchDeselectAll))
+                            if ui::buttons::compact_button(ui, self.tr(TextKey::BatchDeselectAll))
                                 .clicked()
                             {
                                 self.select_batch(false);
                             }
-                            if ui::widgets::compact_button(ui, self.tr(TextKey::BatchSelectAll))
+                            if ui::buttons::compact_button(ui, self.tr(TextKey::BatchSelectAll))
                                 .clicked()
                             {
                                 self.select_batch(true);

@@ -29,8 +29,13 @@ impl App {
 
     /// Resolves effective [`ThemeTokens`] for the active theme, background opacity, and accent seed.
     pub(super) fn theme_tokens(&self, ui: &egui::Ui) -> ThemeTokens {
+        self.theme_tokens_for_mode(ui.visuals().dark_mode)
+    }
+
+    /// Resolves the active palette before a modal has a child UI.
+    pub(super) fn theme_tokens_for_mode(&self, dark_mode: bool) -> ThemeTokens {
         ThemeTokens::for_mode_with_background_and_accent(
-            ui.visuals().dark_mode,
+            dark_mode,
             self.is_image_background_active(),
             self.background_opacity,
             self.active_accent_seed(),

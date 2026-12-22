@@ -76,68 +76,68 @@ impl App {
             .max(hint_width)
             .min(available);
         let (anchor, pivot) = self.pin_popup_position(ui, width);
-        let output = egui::Area::new(egui::Id::unique("pinned-formulas-picker"))
-            .order(egui::Order::Foreground)
-            .pivot(pivot)
-            .fixed_pos(anchor)
-            .constrain(true)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(width);
-                    if replacing {
-                        ui.label(self.tr(TextKey::PinsSlotsFull));
-                    }
-                    let mut destination = None;
-                    chrome::scroll::show_styled_scroll_area(
-                        ui,
-                        tokens,
-                        egui::ScrollArea::vertical()
-                            .id_salt("pinned-formula-suggestions")
-                            .max_height(PICKER_LIST_HEIGHT)
-                            .scroll_bar_visibility(
-                                egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                            )
-                            .auto_shrink([false, true]),
-                        |ui| {
-                            #[cfg(test)]
+        let output = crate::ui::popup::anchored_area(
+            egui::Id::unique("pinned-formulas-picker"),
+            anchor,
+            pivot,
+        )
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(width);
+                if replacing {
+                    ui.label(self.tr(TextKey::PinsSlotsFull));
+                }
+                let mut destination = None;
+                chrome::scroll::show_styled_scroll_area(
+                    ui,
+                    tokens,
+                    egui::ScrollArea::vertical()
+                        .id_salt("pinned-formula-suggestions")
+                        .max_height(PICKER_LIST_HEIGHT)
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                        )
+                        .auto_shrink([false, true]),
+                    |ui| {
+                        #[cfg(test)]
+                        {
+                            self.pins.scroll_viewport = Some(ui.clip_rect());
+                        }
+                        let row_width =
+                            ((width - (POPUP_OVERHEAD - ROW_OVERHEAD)) * scale).floor() / scale;
+                        for index in 0..10 {
+                            let row = self.draw_pin_row(ui, index, scale, row_width);
+                            if self.pins.selected == index && self.pins.needs_scroll {
+                                ui.scroll_to_rect(row, None);
+                            }
+                            if self.pins.dragging.is_some()
+                                && row.intersect(ui.clip_rect()).contains(
+                                    ui.input(|input| input.pointer.hover_pos())
+                                        .unwrap_or_default(),
+                                )
                             {
-                                self.pins.scroll_viewport = Some(ui.clip_rect());
+                                destination = Some(index);
+                                self.pins.selected = index;
+                                ui.painter().rect_stroke(
+                                    row,
+                                    theme::CONTROL_CORNER_RADIUS,
+                                    ui.visuals().selection.stroke,
+                                    egui::StrokeKind::Inside,
+                                );
                             }
-                            let row_width =
-                                ((width - (POPUP_OVERHEAD - ROW_OVERHEAD)) * scale).floor() / scale;
-                            for index in 0..10 {
-                                let row = self.draw_pin_row(ui, index, scale, row_width);
-                                if self.pins.selected == index && self.pins.needs_scroll {
-                                    ui.scroll_to_rect(row, None);
-                                }
-                                if self.pins.dragging.is_some()
-                                    && row.intersect(ui.clip_rect()).contains(
-                                        ui.input(|input| input.pointer.hover_pos())
-                                            .unwrap_or_default(),
-                                    )
-                                {
-                                    destination = Some(index);
-                                    self.pins.selected = index;
-                                    ui.painter().rect_stroke(
-                                        row,
-                                        theme::CONTROL_CORNER_RADIUS,
-                                        ui.visuals().selection.stroke,
-                                        egui::StrokeKind::Inside,
-                                    );
-                                }
-                            }
-                            self.scroll_pin_drag(ui);
-                        },
-                    );
-                    self.pins.needs_scroll = false;
-                    if self.pins.moving.is_some() && !replacing {
-                        ui.weak(self.tr(TextKey::PinsMoveHint));
-                    } else {
-                        ui.weak(hint);
-                    }
-                    self.draw_pin_drag(ui, destination, scale);
-                });
+                        }
+                        self.scroll_pin_drag(ui);
+                    },
+                );
+                self.pins.needs_scroll = false;
+                if self.pins.moving.is_some() && !replacing {
+                    ui.weak(self.tr(TextKey::PinsMoveHint));
+                } else {
+                    ui.weak(hint);
+                }
+                self.draw_pin_drag(ui, destination, scale);
             });
+        });
         if !self.has_pin_removal_confirmation()
             && self.pins.opening_frame != Some(ui.ctx().cumulative_frame_nr())
             && output.response.clicked_elsewhere()
@@ -251,7 +251,7 @@ impl App {
                 rect.bottom(),
             ),
         );
-        let response = chrome::widgets::with_selectable_style(ui, tokens, selected, |ui| {
+        let response = chrome::controls::with_selectable_style(ui, tokens, selected, |ui| {
             ui.put(
                 preview,
                 egui::Button::selectable(selected, "").corner_radius(theme::CONTROL_CORNER_RADIUS),

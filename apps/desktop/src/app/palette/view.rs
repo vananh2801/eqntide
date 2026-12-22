@@ -1,13 +1,13 @@
 //! Bounded DPI-aware SVG palette atlases and template insertion.
 
-use super::{App, PaletteAtlas, PaletteAtlasEntry};
+use crate::app::{App, PaletteAtlas, PaletteAtlasEntry};
 use crate::{palette, settings::IconStyle};
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use std::collections::HashMap;
 
 impl App {
     /// Parses a LaTeX template snippet and inserts it at the current caret/selection.
-    pub(super) fn insert_template(&mut self, source: &str) {
+    pub(in crate::app) fn insert_template(&mut self, source: &str) {
         match palette::template(source) {
             Ok(template) => {
                 self.editor.insert_template(&template);
@@ -18,7 +18,7 @@ impl App {
     }
 
     /// Clears old-scale artwork in all icon consumers, including inactive tabs.
-    pub(super) fn sync_icon_scale(&mut self, ctx: &egui::Context) {
+    pub(in crate::app) fn sync_icon_scale(&mut self, ctx: &egui::Context) {
         if self.ui_icons.sync_scale(ctx) {
             self.palette_atlas = None;
             self.previous_palette_atlas = None;
@@ -27,7 +27,7 @@ impl App {
     }
 
     /// Builds only the selected category and reuses a two-set current-scale LRU cache.
-    pub(super) fn ensure_palette_atlas(&mut self, ctx: &egui::Context) -> &PaletteAtlas {
+    pub(in crate::app) fn ensure_palette_atlas(&mut self, ctx: &egui::Context) -> &PaletteAtlas {
         let sources = palette::items_for_ui_group(&self.category)
             .iter()
             .map(|item| item.2)
@@ -36,7 +36,7 @@ impl App {
     }
 
     /// Reuses or builds atlas pages for a category or virtualized shortcut row batch.
-    pub(super) fn ensure_palette_sources(
+    pub(in crate::app) fn ensure_palette_sources(
         &mut self,
         ctx: &egui::Context,
         sources: Vec<&'static str>,
@@ -81,7 +81,7 @@ impl App {
 
     /// Returns active palette page IDs for rendering assertions.
     #[cfg(test)]
-    pub(super) fn palette_texture_ids(&self) -> std::collections::HashSet<egui::TextureId> {
+    pub(in crate::app) fn palette_texture_ids(&self) -> std::collections::HashSet<egui::TextureId> {
         self.palette_atlas
             .iter()
             .flat_map(|atlas| {
@@ -93,13 +93,13 @@ impl App {
 
     /// Returns the cached GPU texture ID for a Tabler UI icon in tests.
     #[cfg(test)]
-    pub(super) fn ui_icon_texture_id(&self, name: &str) -> Option<egui::TextureId> {
+    pub(in crate::app) fn ui_icon_texture_id(&self, name: &str) -> Option<egui::TextureId> {
         self.ui_icons.texture_id(name)
     }
 
     /// Returns the cached GPU texture ID for a sidebar category icon under the active style.
     #[cfg(test)]
-    pub(super) fn sidebar_icon_texture_id(&self, name: &str) -> Option<egui::TextureId> {
+    pub(in crate::app) fn sidebar_icon_texture_id(&self, name: &str) -> Option<egui::TextureId> {
         self.ui_icons.sidebar_texture_id(name, self.icon_style)
     }
 }

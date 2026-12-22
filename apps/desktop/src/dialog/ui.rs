@@ -4,7 +4,7 @@ use super::resolve::{severity_key, ResolvedDialogNotice};
 use crate::{
     i18n::{self, Language, TextKey},
     theme::{self, ThemeTokens},
-    ui::{modal, scroll, widgets},
+    ui::{buttons, cards, modal, scroll},
 };
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Margin, Pos2, Rect, RichText, Stroke, Vec2,
@@ -75,7 +75,7 @@ impl DialogUi {
                     ui.spacing_mut().item_spacing.x = theme::SPACE_MD;
                     ui.spacing_mut().button_padding = modal::MODAL_BUTTON_PADDING;
 
-                    let okay = widgets::primary_button_with(ui, tokens, true, |ui| {
+                    let okay = buttons::primary_button_with(ui, tokens, true, |ui| {
                         ui.add(
                             egui::Button::new(text(TextKey::AddinDialogOk))
                                 .min_size(Vec2::new(OK_BUTTON_MIN_WIDTH, theme::BUTTON_HEIGHT)),
@@ -240,7 +240,7 @@ fn draw_stats_card(
         tokens.text_primary
     };
 
-    let frame_response = widgets::full_width_card(ui, tokens, |ui| {
+    let frame_response = cards::full_width_card(ui, tokens, |ui| {
         ui.columns(3, |columns| {
             let entries = [
                 (TextKey::AddinDialogFound, stats.found, tokens.text_primary),
@@ -303,7 +303,7 @@ fn draw_detail_block(
         .clamp(DETAIL_MIN_HEIGHT, DETAIL_MAX_HEIGHT);
     let shortfall = (desired_scroll - target_height).max(0.0);
 
-    let frame_rect = widgets::full_width_card(ui, tokens, |ui| {
+    let frame_rect = cards::full_width_card(ui, tokens, |ui| {
         ui.label(
             RichText::new(text(TextKey::AddinDialogDetails))
                 .size(12.0)

@@ -1,16 +1,17 @@
 //! Three-row symbol and template palette with horizontal navigation.
 
-use super::{App, MatrixDialog, PALETTE_BUTTON_SIZE, PALETTE_GAP, PALETTE_ROWS};
+use crate::app::{App, MatrixDialog, PALETTE_BUTTON_SIZE, PALETTE_GAP, PALETTE_ROWS};
 use crate::i18n::TextKey;
 use crate::{palette, theme, ui};
 use eframe::egui::{self, Color32, Rect, Vec2};
 
 const PALETTE_COLUMN_STRIDE: f32 = PALETTE_BUTTON_SIZE.x + PALETTE_GAP;
 const PALETTE_SUBGROUP_GAP: f32 = theme::SPACE_LG;
-pub(super) const MATRIX_CUSTOM_BUTTON_HEIGHT: f32 = PALETTE_BUTTON_SIZE.y;
-pub(super) const MATRIX_ACTION_BUTTON_HEIGHT: f32 = PALETTE_BUTTON_SIZE.y;
+pub(in crate::app) const MATRIX_CUSTOM_BUTTON_HEIGHT: f32 = PALETTE_BUTTON_SIZE.y;
+pub(in crate::app) const MATRIX_ACTION_BUTTON_HEIGHT: f32 = PALETTE_BUTTON_SIZE.y;
 const MATRIX_ACTION_BUTTON_WIDTH: f32 = 50.0;
-pub(super) const MATRIX_TOOL_BLOCK_WIDTH: f32 = MATRIX_ACTION_BUTTON_WIDTH * 2.0 + PALETTE_GAP;
+pub(in crate::app) const MATRIX_TOOL_BLOCK_WIDTH: f32 =
+    MATRIX_ACTION_BUTTON_WIDTH * 2.0 + PALETTE_GAP;
 
 const MATRIX_ACTIONS: [(TextKey, bool, bool); 4] = [
     (TextKey::MatrixAddRow, false, true),
@@ -21,7 +22,7 @@ const MATRIX_ACTIONS: [(TextKey, bool, bool); 4] = [
 
 impl App {
     /// Renders the fixed-height, three-row palette ribbon inside the top chrome panel.
-    pub(super) fn draw_palette(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::app) fn draw_palette(&mut self, ui: &mut egui::Ui) {
         let subgroups = palette::subgroups_for_ui_group(&self.category);
         let has_matrix_tools = palette::group_contains(&self.category, "Matrices");
         ui.add_enabled_ui(!self.draft_dirty, |ui| {
@@ -105,7 +106,7 @@ impl App {
                 .icon_tint(false, ui.is_enabled())
                 .gamma_multiply(0.75);
             let active_offset = output.state.clamped_offset().x.clamp(0.0, max_offset);
-            ui::widgets::paint_horizontal_overflow_fades(
+            ui::scroll::paint_horizontal_overflow_fades(
                 &mut grid_ui,
                 scroll_id,
                 viewport,

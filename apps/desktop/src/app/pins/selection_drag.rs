@@ -176,7 +176,7 @@ impl App {
             );
         } else {
             painter.extend(egui::Shape::dashed_line(
-                &crate::app::batch_drop::rounded_outline(
+                &crate::ui::layout::rounded_outline(
                     rect.round_to_pixels(ui.pixels_per_point()).shrink(0.5),
                     f32::from(theme::RADIUS_CONTROL) - 0.5,
                 ),

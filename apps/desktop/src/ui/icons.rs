@@ -1,7 +1,7 @@
 //! Bundled Tabler and math SVG lookup and bounded, DPI-aware monochrome texture caching.
 
 use super::svg;
-use crate::settings::IconStyle;
+use crate::theme::IconStyle;
 use eframe::egui::{self, Color32, Vec2};
 use std::collections::HashMap;
 

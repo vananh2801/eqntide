@@ -1,6 +1,6 @@
 //! Virtualized batch row chrome, folder selection, and output actions.
 
-use super::App;
+use crate::app::App;
 use crate::i18n::TextKey;
 use crate::{
     batch, runtime,
@@ -245,7 +245,7 @@ impl App {
                     }
                     if outcome.has_details() {
                         let details =
-                            ui::widgets::compact_button(ui, self.tr(TextKey::BatchDetails));
+                            ui::buttons::compact_button(ui, self.tr(TextKey::BatchDetails));
                         if details.clicked() {
                             self.batch_details = Some((idx, details.id));
                         }
@@ -315,7 +315,7 @@ impl App {
         label: &str,
     ) -> egui::Response {
         let enabled = ui.is_enabled();
-        ui::widgets::without_double_dimming(ui, enabled, |_| {});
+        ui::controls::without_double_dimming(ui, enabled, |_| {});
         let (rect, mut response) = ui.allocate_exact_size(
             Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
             egui::Sense::click(),

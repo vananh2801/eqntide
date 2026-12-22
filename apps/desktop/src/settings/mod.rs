@@ -7,6 +7,7 @@
 
 mod background;
 mod schema;
+pub(crate) use crate::theme::IconStyle;
 pub(crate) use background::*;
 
 use crate::{palette, theme};
@@ -132,17 +133,6 @@ impl ThemeMode {
             egui::Theme::Dark => Self::Dark,
         }
     }
-}
-
-/// Visual icon style used for sidebar category icons and palette tiles.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum IconStyle {
-    /// Mathematical font-based icons using STIX Two Math and Nunito Bold.
-    #[default]
-    Math,
-    /// Monochrome geometric Tabler-style outline icons.
-    Outline,
 }
 
 /// Which editor pane receives initial keyboard focus when the desktop app starts.

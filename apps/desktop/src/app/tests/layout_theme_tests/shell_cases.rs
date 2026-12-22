@@ -279,21 +279,14 @@ fn button_height_tiers_align_footer_tabs_and_compact_controls() {
     // Matrix row/col controls sit in a 2x2 grid below Custom matrix at the shared palette tile height.
     for matrix_label in ["+ row", "− row", "+ col", "− col"] {
         let rect = button_rect_in(&dots_out, matrix_label);
-        assert!(
-            (rect.height() - crate::app::palette_ribbon::MATRIX_ACTION_BUTTON_HEIGHT).abs() <= 0.5
-        );
+        assert!((rect.height() - crate::app::palette::MATRIX_ACTION_BUTTON_HEIGHT).abs() <= 0.5);
         assert!((rect.height() - crate::app::PALETTE_BUTTON_SIZE.y).abs() <= 0.5);
     }
 
     // Custom Matrix button sits on top of the trailing tool block at the same row height and opens MatrixDialog.
     let custom_rect = button_rect_in(&dots_out, "Custom");
-    assert!(
-        (custom_rect.width() - crate::app::palette_ribbon::MATRIX_TOOL_BLOCK_WIDTH).abs() <= 0.5
-    );
-    assert!(
-        (custom_rect.height() - crate::app::palette_ribbon::MATRIX_CUSTOM_BUTTON_HEIGHT).abs()
-            <= 0.5
-    );
+    assert!((custom_rect.width() - crate::app::palette::MATRIX_TOOL_BLOCK_WIDTH).abs() <= 0.5);
+    assert!((custom_rect.height() - crate::app::palette::MATRIX_CUSTOM_BUTTON_HEIGHT).abs() <= 0.5);
     assert!((custom_rect.height() - crate::app::PALETTE_BUTTON_SIZE.y).abs() <= 0.5);
     assert!(app.matrix_dialog.is_none());
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(custom_rect.center()));
@@ -855,11 +848,11 @@ fn primary_and_standard_buttons_render_distinct_focus_borders_in_light_and_dark_
         let mut primary_id = egui::Id::NULL;
         let mut standard_id = egui::Id::NULL;
         let mut unfocused = ctx.run_ui(egui::RawInput::default(), |ui| {
-            primary_id = crate::ui::widgets::primary_button_with(ui, tokens, true, |ui| {
+            primary_id = crate::ui::buttons::primary_button_with(ui, tokens, true, |ui| {
                 ui.add(egui::Button::new("Save"))
             })
             .id;
-            standard_id = crate::ui::widgets::standard_button(ui, "Cancel").id;
+            standard_id = crate::ui::buttons::standard_button(ui, "Cancel").id;
         });
         unfocused.textures_delta.clear();
         assert!(unfocused.shapes.iter().any(|clipped| {
@@ -873,10 +866,10 @@ fn primary_and_standard_buttons_render_distinct_focus_borders_in_light_and_dark_
 
         ctx.memory_mut(|mem| mem.request_focus(primary_id));
         let mut focused_primary = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let _ = crate::ui::widgets::primary_button_with(ui, tokens, true, |ui| {
+            let _ = crate::ui::buttons::primary_button_with(ui, tokens, true, |ui| {
                 ui.add(egui::Button::new("Save"))
             });
-            let _ = crate::ui::widgets::standard_button(ui, "Cancel");
+            let _ = crate::ui::buttons::standard_button(ui, "Cancel");
         });
         focused_primary.textures_delta.clear();
         let expected_focus_border = if dark_mode {
@@ -896,10 +889,10 @@ fn primary_and_standard_buttons_render_distinct_focus_borders_in_light_and_dark_
 
         ctx.memory_mut(|mem| mem.request_focus(standard_id));
         let mut focused_standard = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let _ = crate::ui::widgets::primary_button_with(ui, tokens, true, |ui| {
+            let _ = crate::ui::buttons::primary_button_with(ui, tokens, true, |ui| {
                 ui.add(egui::Button::new("Save"))
             });
-            let _ = crate::ui::widgets::standard_button(ui, "Cancel");
+            let _ = crate::ui::buttons::standard_button(ui, "Cancel");
         });
         focused_standard.textures_delta.clear();
         assert!(focused_standard.shapes.iter().any(|clipped| {

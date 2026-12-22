@@ -1,0 +1,308 @@
+//! Background image selection and opacity controls.
+
+use crate::{
+    app::App,
+    i18n::TextKey,
+    theme::{self, ThemeTokens},
+    ui,
+};
+use crate::{
+    settings::{self, BackgroundMode},
+    ui::tooltip::attach_tooltip,
+};
+use eframe::egui;
+use eframe::egui::{Color32, Vec2};
+
+const OPACITY_CONTROL_WIDTH: f32 = 220.0;
+
+impl App {
+    /// Shows background controls and preview.
+    pub(super) fn draw_app_background_card(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
+        ui::cards::full_width_card(ui, tokens, |ui| {
+            let is_dark = ui.visuals().dark_mode;
+            ui.label(egui::RichText::new(self.tr(TextKey::SettingsBackgroundTitle)).strong());
+            ui.add_space(theme::SPACE_XS);
+            ui.horizontal(|ui| {
+                for (choice, label, tooltip) in [
+                    (
+                        BackgroundMode::Solid,
+                        self.tr(TextKey::SettingsBackgroundSolid),
+                        self.tr(TextKey::SettingsBackgroundSolidTooltip),
+                    ),
+                    (
+                        BackgroundMode::Image,
+                        self.tr(TextKey::SettingsBackgroundImage),
+                        self.tr(TextKey::SettingsBackgroundImageTooltip),
+                    ),
+                ] {
+                    let selected = self.background_mode == choice;
+                    if ui::controls::choice_button(ui, tokens, selected, label, tooltip) {
+                        match choice {
+                            BackgroundMode::Solid => {
+                                self.background_mode = BackgroundMode::Solid;
+                                self.persisted.background_mode = BackgroundMode::Solid;
+                                self.settings_dirty = true;
+                                self.sync_accent_style(ui.ctx());
+                            }
+                            BackgroundMode::Image => {
+                                if self.background_image.is_some() {
+                                    self.background_mode = BackgroundMode::Image;
+                                    self.persisted.background_mode = BackgroundMode::Image;
+                                    self.settings_dirty = true;
+                                    if self.background_texture.is_none() {
+                                        self.background_load_pending = true;
+                                    }
+                                    self.sync_accent_style(ui.ctx());
+                                } else if !self.background_importing {
+                                    self.spawn_background_picker();
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            if let Some(err) = &self.background_error {
+                ui.add_space(theme::SPACE_XS);
+                ui.label(egui::RichText::new(err).small().color(tokens.error_fg));
+            }
+            if self.background_mode == BackgroundMode::Image {
+                ui.add_space(theme::SPACE_XS);
+                let has_bg_setting =
+                    self.background_image.is_some() || self.background_texture.is_some();
+                let thumb_size = Vec2::new(72.0, 48.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_size_before_wrap().x, thumb_size.y),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        self.draw_background_thumbnail(ui, tokens, is_dark, thumb_size);
+                        let choose_image_label = self.tr(TextKey::SettingsBackgroundChooseImage);
+                        if ui
+                            .add_enabled_ui(!self.background_importing, |ui| {
+                                attach_tooltip(
+                                    ui::buttons::icon_standard_button(
+                                        ui,
+                                        &mut self.ui_icons,
+                                        tokens,
+                                        "folder-open",
+                                        choose_image_label,
+                                    ),
+                                    self.tr(TextKey::SettingsBackgroundChooseImageTooltip),
+                                )
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            self.spawn_background_picker();
+                        }
+                        if attach_tooltip(
+                            ui.add_enabled(
+                                has_bg_setting || self.background_importing,
+                                egui::Button::new(self.tr(TextKey::SettingsBackgroundClear))
+                                    .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
+                            ),
+                            self.tr(TextKey::SettingsBackgroundClearTooltip),
+                        )
+                        .clicked()
+                        {
+                            self.clear_background_image();
+                            self.sync_accent_style(ui.ctx());
+                        }
+                    },
+                );
+                let has_active_image_bg = self.is_image_background_active();
+                let tokens = self.theme_tokens(ui);
+                if self.background_error.is_none()
+                    && self.background_image.is_some()
+                    && self.background_texture.is_none()
+                    && !self.background_importing
+                {
+                    ui.add_space(theme::SPACE_XS);
+                    ui.label(
+                        egui::RichText::new(self.tr(TextKey::SettingsBackgroundMissing))
+                            .small()
+                            .color(tokens.error_fg),
+                    );
+                }
+                ui.add_space(theme::SPACE_XS);
+                ui.add_enabled_ui(has_active_image_bg, |ui| {
+                    let accent_label = self.tr(TextKey::SettingsBackgroundMatchAccent);
+                    let accent_checkbox = ui::controls::accent_checkbox(
+                        ui,
+                        tokens,
+                        &mut self.background_accent_enabled,
+                        false,
+                        accent_label,
+                    );
+                    if attach_tooltip(
+                        accent_checkbox,
+                        self.tr(TextKey::SettingsBackgroundMatchAccentTooltip),
+                    )
+                    .changed()
+                    {
+                        self.persisted.background_accent_enabled = self.background_accent_enabled;
+                        self.settings_dirty = true;
+                        self.sync_accent_style(ui.ctx());
+                    }
+                });
+                let tokens = self.theme_tokens(ui);
+                let overlay_label = self.tr(TextKey::SettingsBackgroundOverlayOpacity);
+                let canvas_label = self.tr(TextKey::SettingsBackgroundCanvasOpacity);
+                let opacity_label_width =
+                    measure_opacity_label_width(ui, [overlay_label, canvas_label]);
+                ui.add_space(theme::SPACE_XS);
+                if draw_opacity_slider_row(
+                    ui,
+                    tokens,
+                    has_active_image_bg,
+                    opacity_label_width,
+                    overlay_label,
+                    self.tr(TextKey::SettingsBackgroundOverlayOpacityTooltip),
+                    &mut self.background_opacity,
+                    settings::BACKGROUND_OPACITY_RANGE,
+                ) {
+                    self.persisted.background_opacity = self.background_opacity;
+                    self.settings_dirty = true;
+                }
+                ui.add_space(theme::SPACE_XS);
+                if draw_opacity_slider_row(
+                    ui,
+                    tokens,
+                    has_active_image_bg,
+                    opacity_label_width,
+                    canvas_label,
+                    self.tr(TextKey::SettingsBackgroundCanvasOpacityTooltip),
+                    &mut self.canvas_opacity,
+                    settings::CANVAS_OPACITY_RANGE,
+                ) {
+                    self.persisted.canvas_opacity = self.canvas_opacity;
+                    self.settings_dirty = true;
+                }
+            }
+        });
+    }
+
+    fn draw_background_thumbnail(
+        &self,
+        ui: &mut egui::Ui,
+        tokens: ThemeTokens,
+        is_dark: bool,
+        thumb_size: Vec2,
+    ) {
+        let (thumb_rect, _) = ui.allocate_exact_size(thumb_size, egui::Sense::hover());
+        if !ui.is_rect_visible(thumb_rect) {
+            return;
+        }
+        ui.painter().rect_filled(
+            thumb_rect,
+            theme::CONTROL_CORNER_RADIUS,
+            tokens.control_disabled_bg,
+        );
+        if let Some(tex) = &self.background_texture {
+            let (dest, uv) = Self::background_image_layout(thumb_rect, tex.size_vec2());
+            let thumb_tint = if self.background_mode == BackgroundMode::Image {
+                Color32::WHITE
+            } else {
+                Color32::from_white_alpha(140)
+            };
+            egui::Image::from_texture((tex.id(), dest.size()))
+                .uv(uv)
+                .tint(thumb_tint)
+                .corner_radius(theme::CONTROL_CORNER_RADIUS)
+                .paint_at(ui, dest);
+            if self.background_mode == BackgroundMode::Image {
+                let scrim = ThemeTokens::background_scrim(is_dark, self.background_opacity);
+                if scrim.a() > 0 {
+                    ui.painter()
+                        .rect_filled(thumb_rect, theme::CONTROL_CORNER_RADIUS, scrim);
+                }
+            }
+        }
+    }
+}
+
+fn measure_opacity_label_width(ui: &egui::Ui, labels: [&str; 2]) -> f32 {
+    let font_id = egui::TextStyle::Body.resolve(ui.style());
+    let measured = labels
+        .into_iter()
+        .map(|label| {
+            ui.fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap(label.to_owned(), font_id.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            })
+        })
+        .fold(0.0_f32, f32::max);
+    (measured.ceil() + theme::SPACE_MD).max(140.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_opacity_slider_row(
+    ui: &mut egui::Ui,
+    tokens: ThemeTokens,
+    enabled: bool,
+    label_width: f32,
+    label: &str,
+    tooltip: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+) -> bool {
+    let mut changed = false;
+    ui.add_enabled_ui(enabled, |ui| {
+        ui::controls::without_double_dimming(ui, enabled, |ui| {
+            let label_color = if enabled {
+                tokens.text_muted
+            } else {
+                tokens.text_disabled
+            };
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_size_before_wrap().x, theme::BUTTON_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(label_width, theme::BUTTON_HEIGHT),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.label(egui::RichText::new(label).color(label_color));
+                        },
+                    );
+                    let speed = f64::from((*range.end() - *range.start()) / OPACITY_CONTROL_WIDTH);
+                    let (drag_resp, wheel_changed) = ui::controls::level_drag_value(
+                        ui,
+                        tokens,
+                        label,
+                        speed,
+                        None,
+                        range.clone(),
+                        value,
+                        tooltip,
+                        |ui, current, drag_speed| {
+                            ui.add(
+                                egui::DragValue::from_get_set(|next| {
+                                    if let Some(next) = next {
+                                        *current = ((next * 100.0).round() / 100.0) as f32;
+                                    }
+                                    f64::from(*current)
+                                })
+                                .range(range)
+                                .min_size(Vec2::new(OPACITY_CONTROL_WIDTH, theme::BUTTON_HEIGHT))
+                                .speed(drag_speed)
+                                .custom_formatter(|val, _| format!("{:.0}%", (val * 100.0).round()))
+                                .custom_parser(|text| {
+                                    text.trim()
+                                        .trim_end_matches('%')
+                                        .trim()
+                                        .parse::<f64>()
+                                        .ok()
+                                        .map(|pct| pct / 100.0)
+                                }),
+                            )
+                        },
+                    );
+                    changed = attach_tooltip(drag_resp, tooltip).changed() || wheel_changed;
+                },
+            );
+        });
+    });
+    changed
+}

@@ -15,7 +15,7 @@ impl App {
     pub(super) fn draw_back_to_editor_button(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
         let back_label = self.tr(crate::i18n::TextKey::CommonBack);
-        if crate::ui::widgets::back_button(ui, &mut self.ui_icons, tokens, back_label).clicked() {
+        if crate::ui::buttons::back_button(ui, &mut self.ui_icons, tokens, back_label).clicked() {
             self.return_to_editor();
         }
     }

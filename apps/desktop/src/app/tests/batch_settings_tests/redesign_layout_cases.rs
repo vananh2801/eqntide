@@ -112,5 +112,9 @@ fn batch_details_bound_long_diagnostics_and_restore_keyboard_focus() {
     };
     run_ui_pass_frame(&ctx, &mut app, vec![escape]);
     assert!(app.batch_details.is_none());
+    assert!(
+        crate::ui::modal::read_focus_state(&ctx, egui::Id::unique("batch-outcome-details"))
+            .is_none()
+    );
     assert_eq!(ctx.memory(|memory| memory.focused()), Some(return_id));
 }

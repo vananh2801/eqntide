@@ -8,34 +8,34 @@ use std::{
 
 /// Transient run state, separate from persisted defaults and queued entries.
 #[derive(Default)]
-pub(super) struct BatchRun {
+pub(in crate::app) struct BatchRun {
     /// Active presentation language, refreshed when drawing batch controls.
-    pub(super) language: Language,
+    pub(in crate::app) language: Language,
     /// Aggregate batch counters `[found, converted, skipped, errors]`.
-    pub(super) totals: [usize; 4],
+    pub(in crate::app) totals: [usize; 4],
     /// Whole-document failures, separate from equation errors.
-    pub(super) document_failures: usize,
+    pub(in crate::app) document_failures: usize,
     /// Number of batch items completed in the current run.
-    pub(super) completed: usize,
+    pub(in crate::app) completed: usize,
     /// Total items scheduled in the current or most recent batch run.
-    pub(super) total: usize,
+    pub(in crate::app) total: usize,
     /// Conversion target string captured when the batch run started.
-    pub(super) target: String,
+    pub(in crate::app) target: String,
     /// Overwrite flag captured when the batch run started.
-    pub(super) overwrite: bool,
+    pub(in crate::app) overwrite: bool,
     /// Timestamp directory suffix captured when the batch run started.
-    pub(super) timestamp: String,
+    pub(in crate::app) timestamp: String,
     /// True while a background batch conversion job is executing.
-    pub(super) running: bool,
+    pub(in crate::app) running: bool,
     /// Cooperative cancellation flag shared with the batch worker.
-    pub(super) stop: Arc<AtomicBool>,
+    pub(in crate::app) stop: Arc<AtomicBool>,
     /// Saved error report bundle directory from the latest batch conversion run, if any.
-    pub(super) error_report_path: Option<PathBuf>,
+    pub(in crate::app) error_report_path: Option<PathBuf>,
 }
 
 impl BatchRun {
     /// Rebuild tab-local status text from retained counters, independent of transient app notices.
-    pub(super) fn summary(&self) -> Option<String> {
+    pub(in crate::app) fn summary(&self) -> Option<String> {
         (self.total > 0).then(|| {
             i18n::format_text(
                 self.language,

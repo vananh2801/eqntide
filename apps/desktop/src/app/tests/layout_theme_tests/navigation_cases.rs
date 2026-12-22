@@ -330,3 +330,24 @@ fn status_navigation_orders_controls_and_highlights_the_active_tab() {
         }
     }
 }
+
+#[test]
+fn localized_editor_zoom_stays_on_editor_at_minimum_width() {
+    use crate::i18n::{Language, TextKey};
+    for &language in Language::ALL {
+        let ctx = egui::Context::default();
+        ThemeTokens::apply_style(&ctx);
+        let mut app = crate::app::tests::helpers::app();
+        app.language = language;
+        app.persisted.language = language;
+        for tab in [0, 1, 2, 3, 0] {
+            app.tab = tab;
+            let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
+            assert_eq!(
+                has_rendered_text(&output, app.tr(TextKey::ShellZoom)),
+                tab == 0,
+                "{language:?}, tab {tab}"
+            );
+        }
+    }
+}

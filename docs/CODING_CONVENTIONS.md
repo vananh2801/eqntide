@@ -68,12 +68,16 @@ apps/desktop/src/                   # Native desktop application
 |-- events.rs                      # Crate-local payloads and repaint-aware sender
 |-- renderer.rs                    # Renderer selection and adapter probe
 |-- app/                           # Shared App state and subsystem methods
-|   |-- {shell,events,session,background,gpu,batch_state}.rs
+|   |-- {events,background,gpu,navigation}.rs
+|   |-- shell/                     # Active tab, sidebar, footer, status bar and sizing
+|   |-- dialogs/                   # Matrix, shortcut conflict and finish decisions
+|   |-- {batch,palette,about}/     # Feature views and actions
+|   |-- preferences/               # Settings views, persistence and shortcut handling
 |   |-- canvas/                    # Painting, geometry, hit testing, navigation, focus
 |   |-- keyboard/                  # Canvas keys/text and command completion
-|   |-- {palette_ui,palette_ribbon,batch_ui,batch_rows,batch_footer,batch_actions,batch_details,navigation,settings_ui,shortcuts_ui,about_ui,dialogs}.rs
+|   |-- {pins,session}/            # Pinned formulas and editor session lifecycle
 |   +-- tests/                     # Focused UI and session regressions
-|-- ui/                            # App-independent icons, modal, scroll, and widgets
+|-- ui/                            # Reusable controls, cards, layouts, tooltips, icons, scrolling, popups and modals
 |-- batch/                         # Queue model, tree/output, conversion and worker stages
 |-- settings/                      # Persisted schema/validation and managed-background I/O
 +-- {commands,instance,palette,runtime,shortcuts,software_painter,theme,update,version,wgpu_runner}.rs
@@ -86,6 +90,13 @@ dependencies. Wire-level tests live in the bridge rather than importing it from
 engine tests.
 
 OMML decoding separates structural traversal in `crates/eqntide/src/omml/decode.rs` from text-run handling in its private `decode/runs.rs` submodule. The text-classification helpers remain publicly re-exported through `decode.rs` and `omml/mod.rs`. Focused regression suites live under the corresponding `tests.rs` and `tests/` modules; see [TESTING.md](TESTING.md) for their locations and test commands.
+
+### Desktop UI boundaries
+
+- Keep reusable egui components in `ui/`. Pass localized labels, theme tokens, geometry and selection state. Return a response or changed selection so the caller can apply feature actions. Both `app/` and standalone `dialog/` can use these controls.
+- Keep display tokens and icon styles in `theme`. Keep preference serialization and validation in `settings/`. The preferences view delegates writes, window updates and cache invalidation to its own feature.
+- Use `ui::modal` for shared frames, action rows and keyboard routing. Each feature chooses its focus order, Escape policy and return target. Popup callers supply stable IDs, anchors and pivots and handle dismissal.
+- Qualify `crate::batch` and `crate::palette` where their names overlap with feature modules. The crate-level modules own conversion and palette data. The corresponding `app/` directories own presentation and user actions.
 
 ### Preserving `apps/desktop/src/app/` Structure
 

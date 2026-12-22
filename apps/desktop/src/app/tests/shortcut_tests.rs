@@ -1,5 +1,6 @@
 use super::super::*;
 use super::helpers::*;
+use crate::palette;
 use crate::shortcuts::{ShortcutChord, ShortcutConflict, ShortcutKey, DEFAULT_PALETTE_SHORTCUTS};
 use crate::theme;
 

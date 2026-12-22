@@ -2,6 +2,7 @@ use super::super::*;
 use crate::app::tests::helpers::*;
 use crate::settings::ThemeMode;
 use crate::theme;
+use crate::{batch, palette};
 use eframe::egui::Stroke;
 use std::time::Duration;
 
