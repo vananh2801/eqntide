@@ -12,8 +12,8 @@ use eframe::egui::{
 use eqntide_bridge::DialogLevel;
 
 const OUTER_PADDING: i8 = modal::MODAL_INNER_MARGIN;
-const FOOTER_PADDING_TOP: i8 = 12;
-const FOOTER_PADDING_BOTTOM: i8 = 12;
+const FOOTER_PADDING_TOP: i8 = 4;
+const FOOTER_PADDING_BOTTOM: i8 = 16;
 const CONTENT_BOTTOM_PADDING: i8 = 14;
 const BADGE_SIZE: f32 = 34.0;
 const BUTTON_ICON_SIZE: f32 = 14.0;
@@ -22,7 +22,7 @@ const DETAIL_MIN_HEIGHT: f32 = 24.0;
 const DETAIL_MAX_HEIGHT: f32 = 148.0;
 const DETAIL_LINE_HEIGHT: f32 = 17.0;
 const DETAIL_CHARS_PER_LINE: usize = 54;
-const MIN_WINDOW_HEIGHT: f32 = 152.0;
+const MIN_WINDOW_HEIGHT: f32 = 136.0;
 const MAX_WINDOW_HEIGHT: f32 = 460.0;
 
 /// Interaction state retained while the popup owns the clipboard.
@@ -56,11 +56,11 @@ impl DialogUi {
         let text = |key| i18n::text(language, key);
         let mut copy_focused = false;
 
-        // Dock actions cleanly at the bottom so padding stays balanced for every notice height.
+        // Dock actions cleanly at the bottom on the same background canvas as the dialog body.
         let footer_response = egui::Panel::bottom("dialog-footer")
             .frame(
                 egui::Frame::new()
-                    .fill(tokens.panel_bg)
+                    .fill(tokens.app_bg)
                     .inner_margin(Margin {
                         left: OUTER_PADDING,
                         right: OUTER_PADDING,
