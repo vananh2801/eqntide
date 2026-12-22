@@ -18,14 +18,14 @@ The desktop application SHALL store user preferences in a per-user versioned JSO
 - **THEN** it reads `settings.<V>.json` when present and otherwise falls back read-only to the highest SemVer existing `settings.<ver>.json` file (or legacy `settings.json` treated as `1.9.0`) without creating or renaming files
 
 ### Requirement: Persisted user settings scope and validation
-The desktop application SHALL persist and restore editor, appearance, icon style, background, palette, shortcut, and batch preferences, safely clamp finite out-of-range numbers or default invalid/unknown discrete choices and wrong-type fields independently per field, and drop unknown or legacy keys such as canvas preset and palette history keys.
+The desktop application SHALL persist and restore editor, appearance, icon style, background, palette, shortcut, standalone export format, and batch preferences, safely clamp finite out-of-range numbers or default invalid/unknown discrete choices and wrong-type fields independently per field, and drop unknown or legacy keys such as canvas preset and palette history keys.
 
 #### Scenario: Persisted preferences retain their complete scope and numeric constraints
 - **WHEN** the desktop application saves, migrates, or restores user preferences, including legacy, missing, invalid, wrong-type, or non-finite values
-- **THEN** the desktop application SHALL persist and restore canvas zoom (clamped to `1.5..=4.0` and snapped to `0.01` / `1%` increments), LaTeX source font size (`latex_font_pt`, clamped to `8.0..=32.0`, snapped to `0.5 pt` increments, and defaulting to `13.0` when omitted, wrong-type, or non-finite), appearance theme, icon style (`icon_style`, defaulting to `math` when omitted, wrong-type, or unknown), custom app background settings (`background_mode`, `background_image`, `background_opacity`, `canvas_opacity`, `background_accent_enabled`, `background_accent`), startup focus target, active region underline (`caret_underline`), font size, batch font size (`batch_font_pt`), equation output target, active palette category, sidebar label visibility (`sidebar_collapsed`, default `false`), customized palette shortcut overrides (`palette_shortcuts`), batch conversion target, batch overwrite option, and error report directory (`error_report_dir`), clamping finite numeric values or defaulting invalid/out-of-choice fields independently per field while dropping unknown or legacy keys (`recent_palette`, `canvas_light`, `canvas_dark`)
+- **THEN** the desktop application SHALL persist and restore canvas zoom (clamped to `1.5..=4.0` and snapped to `0.01` / `1%` increments), LaTeX source font size (`latex_font_pt`, clamped to `8.0..=32.0`, snapped to `0.5 pt` increments, and defaulting to `13.0` when omitted, wrong-type, or non-finite), appearance theme, icon style (`icon_style`, defaulting to `math` when omitted, wrong-type, or unknown), custom app background settings (`background_mode`, `background_image`, `background_opacity`, `canvas_opacity`, `background_accent_enabled`, `background_accent`), startup focus target, active region underline (`caret_underline`), font size, batch font size (`batch_font_pt`), equation output target, standalone save format (`save_format`, defaulting to `png` when omitted, wrong-type, or unknown), active palette category, sidebar label visibility (`sidebar_collapsed`, default `false`), customized palette shortcut overrides (`palette_shortcuts`), batch conversion target, batch overwrite option, and error report directory (`error_report_dir`), clamping finite numeric values or defaulting invalid/out-of-choice fields independently per field while dropping unknown or legacy keys (`recent_palette`, `canvas_light`, `canvas_dark`)
 
 #### Scenario: Valid persisted settings restore on launch
-- **WHEN** the preferences file contains valid values for zoom, LaTeX source font size, theme, icon style, custom app background settings, startup focus target, active region underline, font size, batch font size, output target, category, sidebar label visibility, palette shortcut overrides, batch target, batch overwrite, and error report directory
+- **WHEN** the preferences file contains valid values for zoom, LaTeX source font size, theme, icon style, custom app background settings, startup focus target, active region underline, font size, batch font size, output target, standalone save format, category, sidebar label visibility, palette shortcut overrides, batch target, batch overwrite, and error report directory
 - **THEN** the desktop application launches with those values applied
 
 #### Scenario: Corrupt or out-of-range preferences fall back without failing
@@ -69,10 +69,10 @@ The desktop application SHALL persist and restore editor, appearance, icon style
 - **THEN** the saved JSON omits `recent_palette` and retains the user's other valid settings
 
 ### Requirement: Immediate save on user changes
-The desktop application SHALL persist updated preferences atomically whenever the user changes a persisted setting (including zooming via `Ctrl+Wheel` on the Equation canvas or `LaTeX source` box, selecting, adjusting, or clearing the app background, or modifying, clearing, swapping, or resetting palette shortcuts).
+The desktop application SHALL persist updated preferences atomically whenever the user changes a persisted setting (including zooming via `Ctrl+Wheel` on the Equation canvas or `LaTeX source` box, selecting, adjusting, or clearing the app background, switching the standalone save format, or modifying, clearing, swapping, or resetting palette shortcuts).
 
 #### Scenario: User setting edits write safely to disk
-- **WHEN** the user adjusts footer zoom or font size (via drag, direct text entry, or mouse wheel), zooms the Equation canvas or `LaTeX source` box via `Ctrl+Wheel`, toggles theme, changes startup focus, modifies app background settings, modifies or resets palette shortcuts, changes output target, switches palette category, toggles sidebar labels, or changes batch options
+- **WHEN** the user adjusts footer zoom or font size (via drag, direct text entry, or mouse wheel), zooms the Equation canvas or `LaTeX source` box via `Ctrl+Wheel`, toggles theme, changes startup focus, modifies app background settings, modifies or resets palette shortcuts, changes output target, switches standalone save format, switches palette category, toggles sidebar labels, or changes batch options
 - **THEN** the updated preferences are written atomically to the preferences file without corrupting existing content on failure (with drag edits flushing on pointer release and discrete wheel or text-commit edits flushing cleanly)
 
 #### Scenario: Palette insertion changes the equation without writing preferences
@@ -280,3 +280,14 @@ The Settings view SHALL provide a `Language` control directly after `Appearance`
 #### Scenario: Version migration retains the selected language
 - **WHEN** first launch of a new application version migrates valid preferences from an older versioned settings file containing `"language": "vi"`
 - **THEN** the new settings file retains `"language": "vi"` while leaving the old file intact
+
+### Requirement: Persisted standalone save format preference
+The desktop application SHALL persist the selected standalone save format (`save_format` with valid values `png`, `emf`, and `mathml`, defaulting to `png`) across restarts and fall back safely to `png` when omitted, wrong-type, or unrecognized.
+
+#### Scenario: Selected standalone save format persists across restarts
+- **WHEN** the user selects `EMF` or `MathML` in the standalone Save format dropdown and restarts the desktop application
+- **THEN** `save_format` is saved to the active versioned settings file and the standalone split Save button restores `"Save EMF"` or `"Save MathML"` on launch
+
+#### Scenario: Missing or invalid standalone save format defaults to PNG
+- **WHEN** an existing or migrated settings file omits `save_format` or contains an invalid or wrong-type value
+- **THEN** the application defaults `save_format` to `png` (`"Save PNG"`) without failing or resetting other valid preferences

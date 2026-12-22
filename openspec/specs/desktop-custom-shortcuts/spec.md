@@ -102,7 +102,7 @@ While the **Equation canvas** has focus, pressing an active palette shortcut SHA
 
 #### Scenario: Save button omits shortcut from its label and shows Ctrl+S on hover
 - **WHEN** the editor footer renders the Save button in standalone or Office session mode
-- **THEN** the button label reads `"Save MathML"` or `"Save & Return to Document"` without `"(Ctrl+S)"` on the button face, and hovering over the button displays a tooltip containing `Ctrl+S`
+- **THEN** the primary button label reads `"Save PNG"`, `"Save EMF"`, or `"Save MathML"` (in standalone mode) or `"Save & Return to Document"` (in Office session mode) without `"(Ctrl+S)"` on the button face, and hovering over the primary Save button displays a tooltip containing `Ctrl+S`
 
 #### Scenario: Typing in LaTeX source does not trigger customizable palette template shortcuts
 - **WHEN** keyboard focus is inside the **LaTeX source** text box and the user presses a customized palette shortcut
