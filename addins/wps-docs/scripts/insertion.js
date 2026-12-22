@@ -654,7 +654,7 @@ function InsertOmmlToSelection(flatOpcXml, continuation) {
       stage: "dom_insert",
       message: errMsg
     });
-    alert("Failed to insert OMML equation: " + errMsg);
+    notifyEqnTide({ code: "insert_failed", level: "error", message: "Failed to insert equation.", detail: errMsg });
   }
 }
 

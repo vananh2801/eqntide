@@ -9,12 +9,19 @@ function reportSummary(summary) {
   g_lastToggleSummary = summary;
   wpsLog("Toggle LaTeX: found " + summary.found + ", converted " + summary.converted + ", skipped " + summary.skipped);
   if (summary.found === 0 && summary.errors.length === 0) {
-    alert("No EqnTide equations or LaTeX formulas found in the selection.");
+    notifyEqnTide({ code: "toggle_nothing_found", level: "info", message: "Place the cursor inside a delimited LaTeX formula or select an EqnTide equation." });
   } else if (summary.skipped > 0 || summary.errors.length > 0) {
-    alert(
-      "Toggle LaTeX summary: found " + summary.found + ", converted " + summary.converted + ", skipped " + summary.skipped + ".\n" +
-      ((summary.recoveryRequired || summary.sourceConflict) ? "Replacement stopped. Inspect the reported target before continuing.\n" : "Formulas that could not be converted were left unchanged.\n") + summary.errors.slice(0, 3).join("\n")
-    );
+    var stopped = summary.recoveryRequired || summary.sourceConflict;
+    notifyEqnTide({
+      code: stopped ? "toggle_recovery_stopped" : (summary.converted === 0 ? "toggle_failed" : "toggle_partial"),
+      level: stopped || summary.converted === 0 ? "error" : "warning",
+      message: stopped ? "Toggle LaTeX stopped because the slide changed or host recovery was required."
+        : (summary.converted === 0 ? "Toggle LaTeX could not convert any formulas."
+          : "Toggle LaTeX completed with skipped items or errors."),
+      stats: { found: summary.found, converted: summary.converted, skipped: summary.skipped },
+      detail: summary.errors.slice(0, 3).join("\n"),
+      operation: "toggle_tex"
+    });
   }
 }
 

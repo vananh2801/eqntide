@@ -156,7 +156,7 @@ test('ST01/ST05: a two-formula header batch uses story-local lengths and reverse
     { start: 0, end: 11, sourceRange: source, fontPt: 12 });
   assert.equal(story.text, '\u0001 and \u0001\r');
   assert.deepEqual(host.stories.get('body').snapshot(), bodyBefore);
-  assert.match(alerts.at(-1), /Converted: 2/);
+  assert.deepEqual(alerts, []);
   assert.equal(context.g_latexBatchActive, false);
 });
 

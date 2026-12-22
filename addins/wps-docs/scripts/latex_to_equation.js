@@ -75,7 +75,6 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
   var total = latexMatches.length;
   var lastNon422Error = "";
   var firstUnsupported = "";
-  var unsupportedCount = 0;
   var bridgeStarted = batchNow();
   var preparationMs = bridgeStarted - preparationStarted;
 
@@ -173,32 +172,17 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
       missing_shapes: timings.missingShapes
     }));
     wpsLog("batchLatexToMathType: converted " + convertedCount + "/" + total + " formulas" + (skippedCount > 0 ? " (" + skippedCount + " skipped)" : "") + ".");
-    if (recoveryError) {
-      alert(recoveryError + "\n\nFound: " + total + "\nConverted: " + convertedCount +
-        "\nSkipped/Errors: " + skippedCount);
-    } else if (convertedCount === 0 && lastNon422Error) {
-      alert("Failed to convert LaTeX to MathType:\n" + lastNon422Error +
-        "\n\nFound: " + total + "\nConverted: 0\nSkipped/Errors: " + skippedCount);
-    } else if (unsupportedCount === total) {
-      alert("No LaTeX formulas were converted.\n" +
-        "Found: " + total + "\nSkipped: " + unsupportedCount + "\n\n" + firstUnsupported +
-        "\n\nTo toggle existing equations to LaTeX in a mixed document, select a range without delimited LaTeX.");
-    } else if (skippedCount > 0) {
-      var partialReason = lastNon422Error || firstUnsupported;
-      alert(
-        "Toggle LaTeX completed with errors.\n\n" +
-        "Found: " + total + "\n" +
-        "Converted: " + convertedCount + "\n" +
-        "Skipped/Errors: " + skippedCount +
-        (partialReason ? "\n\n" + partialReason : "")
-      );
-    } else if (total > 1) {
-      alert(
-        "Toggle LaTeX Succeeded!\n\n" +
-        "Found: " + total + "\n" +
-        "Converted: " + convertedCount + "\n" +
-        "Skipped/Errors: " + skippedCount
-      );
+    if (recoveryError || skippedCount > 0 || convertedCount === 0) {
+      notifyEqnTide({
+        code: recoveryError ? "toggle_recovery_stopped" : (convertedCount === 0 ? "toggle_failed" : "toggle_partial"),
+        level: recoveryError || convertedCount === 0 ? "error" : "warning",
+        message: recoveryError ? "Toggle LaTeX stopped because the document changed or host recovery was required."
+          : (convertedCount === 0 ? "Toggle LaTeX could not convert any formulas." : "Toggle LaTeX completed with skipped items or errors."),
+        stats: { found: total, converted: convertedCount, skipped: skippedCount },
+        detail: recoveryError || lastNon422Error || firstUnsupported,
+        operation: "toggle_tex",
+        actionId: actionId
+      });
     }
   }
 
@@ -338,7 +322,6 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
             } else if (res) {
               var itemErr = res.error || ("HTTP " + res.status);
               if (res.status === 422) {
-                unsupportedCount++;
                 if (!firstUnsupported) firstUnsupported = itemErr;
               } else if (!lastNon422Error) {
                 lastNon422Error = itemErr;

@@ -267,6 +267,7 @@ function makeEnv(options = {}) {
     const pathName = url.replace('http://127.0.0.1:17890', '').split('?')[0];
     if (method === 'GET' && pathName === '/health') return { status: env.health, json: { status: 'ok' } };
     if (method === 'GET' && pathName === '/target') return { status: 200, json: { status: 'ok', target_mode: env.target } };
+    if (method === 'POST' && pathName === '/dialog/notify') return { status: 503, json: {} };
     if (method === 'POST' && pathName === '/analyze/latex') return env.analyzeLatex(body || {});
     if (method === 'POST' && pathName === '/diagnostics/client-error') return { status: 200, json: { status: 'ok' } };
     if (method === 'POST' && pathName === '/session/open') {
@@ -360,6 +361,12 @@ function setup(options = {}) {
   }
   loadEntry(context, ADDIN);
   context.wpsLog = () => {};
+  // Session lifecycle fixtures expect notices locally and control only session requests.
+  // Opt in to the real notice transport for notification delivery regressions.
+  if (!options.bridgeNotices) {
+    const notify = context.notifyEqnTide;
+    context.notifyEqnTide = notice => notify(Object.assign({}, notice, { allowBridge: false }));
+  }
   return { c: context, env, host };
 }
 
@@ -390,6 +397,81 @@ function requestsTo(env, method, pathName) {
 
 const tests = [];
 function test(name, fn) { tests.push([name, fn]); }
+
+test('notifyEqnTide posts structured notices and accepts HTTP 200 and 202', async () => {
+  for (const status of [200, 202]) {
+    const { c: controller, env } = setup({ bridgeNotices: true });
+    const originalRoute = env.route;
+    env.route = (method, url, body) => url.endsWith('/dialog/notify')
+      ? { status, json: {} } : originalRoute(method, url, body);
+    controller.notifyEqnTide({ code: 'toggle_partial', level: 'warning', message: 'Toggle LaTeX completed with skipped items or errors.',
+      detail: 'Unsupported command', stats: { found: 2, converted: 1, skipped: 1 }, operation: 'toggle_tex', actionId: 'notice-test' });
+    await settle(env);
+    const [request] = requestsTo(env, 'POST', '/dialog/notify');
+    assert.equal(request.headers['Content-Type'], 'application/json');
+    assert.equal(request.headers['X-EqnTide-Token'], 'secret-token-value');
+    assert.deepEqual(JSON.parse(JSON.stringify(request.body)), { source_app: 'wps_slides', code: 'toggle_partial', level: 'warning',
+      message: 'Toggle LaTeX completed with skipped items or errors.', detail: 'Unsupported command',
+      stats: { found: 2, converted: 1, skipped: 1 }, operation: 'toggle_tex', action_id: 'notice-test' });
+    assert.deepEqual(env.alerts, []);
+  }
+});
+
+test('notifyEqnTide falls back once for transport failures without launching desktop', () => {
+  for (const failure of ['status', 'error', 'timeout', 'abort', 'constructor', 'open', 'header', 'send']) {
+    const { c: controller, env } = setup({ bridgeNotices: true });
+    const transport = {};
+    controller.XMLHttpRequest = class {
+      constructor() { if (failure === 'constructor') throw new Error('offline'); }
+      open(method, url, asynchronous) {
+        Object.assign(transport, { method, url, asynchronous });
+        if (failure === 'open') throw new Error('offline');
+      }
+      setRequestHeader() { if (failure === 'header') throw new Error('offline'); }
+      send(payload) {
+        transport.timeout = this.timeout;
+        transport.body = JSON.parse(payload);
+        if (failure === 'send') throw new Error('offline');
+        if (failure === 'status') { this.readyState = 4; this.status = 401; this.onreadystatechange(); }
+        else this['on' + failure]();
+        this.onerror();
+        this.ontimeout();
+        this.readyState = 4; this.status = 500; this.onreadystatechange();
+      }
+    };
+    controller.notifyEqnTide({ code: 'insert_failed', message: 'Failed to insert equation.', detail: null, stats: undefined });
+    if (failure !== 'constructor') {
+      assert.equal(transport.method, 'POST');
+      assert.ok(transport.url.endsWith('/dialog/notify'));
+      assert.equal(transport.asynchronous, true);
+    }
+    if (!['constructor', 'open', 'header'].includes(failure)) {
+      assert.equal(transport.timeout, 500);
+      assert.deepEqual(transport.body, { source_app: 'wps_slides', code: 'insert_failed', level: 'info', message: 'Failed to insert equation.' });
+    }
+    assert.deepEqual(env.alerts, ['Failed to insert equation.']);
+    assert.deepEqual(env.shellExecuted, []);
+    assert.deepEqual(env.clickedUris, []);
+    assert.deepEqual(env.requests, []);
+  }
+});
+
+test('notifyEqnTide immediately uses English fallback without token, XHR, or bridge permission', () => {
+  for (const condition of ['token', 'xhr', 'permission']) {
+    const { c: controller, env } = setup({ bridgeNotices: true });
+    let tokenReads = 0;
+    if (condition === 'token') controller.window.EQNTIDE_BRIDGE_TOKEN = '';
+    if (condition === 'xhr') controller.XMLHttpRequest = undefined;
+    if (condition === 'permission') controller.getBridgeToken = () => { tokenReads++; throw new Error('must not read token'); };
+    controller.notifyEqnTide({ code: 'toggle_failed', level: 'error', message: 'Toggle LaTeX could not convert any formulas.',
+      stats: { found: 2, converted: 0, skipped: 2 }, detail: 'Unsupported formula', allowBridge: condition !== 'permission' });
+    assert.deepEqual(env.alerts, ['Toggle LaTeX could not convert any formulas.\n\nFound: 2\nConverted: 0\nSkipped / Errors: 2\n\nUnsupported formula']);
+    assert.equal(tokenReads, 0);
+    assert.deepEqual(env.requests, []);
+    assert.deepEqual(env.shellExecuted, []);
+    assert.deepEqual(env.clickedUris, []);
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Static assets: ribbon.xml, GetImage, token header
@@ -631,7 +713,7 @@ test('WPS Slides forces MathType and rejects OMML results without touching the d
   const open = requestsTo(env, 'POST', '/session/open')[0].body;
   assert.equal(open.source_app, 'wps_slides');
   assert.equal(open.target_mode, 'mathtype');
-  assert.match(env.alerts[0], /OMML insertion is not supported/);
+  assert.match(env.alerts[0], /Native OMML equations are not supported in WPS Slides\./);
   assert.equal(box.text, 'before after');
   assert.equal(host.slides.length, 1);
   assert.deepEqual(env.insertedFiles, []);
@@ -666,7 +748,8 @@ test('EditEquation rejects tagged and untagged native OMML before opening a sess
     c.EditEquation();
     await settle(env);
     assert.equal(requestsTo(env, 'POST', '/session/open').length, 0);
-    assert.match(env.alerts[0], /OMML.*not supported/);
+    assert.equal(env.alerts[0], tagged ? 'Native OMML equations are not supported in WPS Slides.'
+      : 'Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.');
     assert.equal(box.text, '\uFFFC');
     assert.equal(host.clip, null);
   }
@@ -694,7 +777,7 @@ test('EditEquation warns when multiple equations or shapes are selected', async 
   c.EditEquation();
   await settle(env);
   assert.equal(requestsTo(env, 'POST', '/session/open').length, 0);
-  assert.match(env.alerts[0], /Multiple equations are selected/);
+  assert.match(env.alerts[0], /Multiple objects are selected/);
 
   const plain = host.addShape(host.main, 'textbox', 120, 20, 80, 24);
   host.selection = host.shapeSelection([first, plain]);
@@ -783,7 +866,7 @@ test('ToggleLatex isolates HTTP 422 failures and reports found/converted/skipped
   assert.deepEqual({ found: c.g_lastToggleSummary.found, converted: c.g_lastToggleSummary.converted, skipped: c.g_lastToggleSummary.skipped },
     { found: 3, converted: 2, skipped: 1 });
   assert.equal(env.alerts.length, 1);
-  assert.match(env.alerts[0], /found 3, converted 2, skipped 1/);
+  assert.match(env.alerts[0], /^Toggle LaTeX completed with skipped items or errors\.\n\nFound: 3\nConverted: 2\nSkipped \/ Errors: 1/);
 });
 
 test('ToggleLatex skips escaped \\$ and implausibly long spans', async () => {
@@ -795,7 +878,7 @@ test('ToggleLatex skips escaped \\$ and implausibly long spans', async () => {
   await settle(env);
   assert.equal(requestsTo(env, 'POST', '/analyze/latex').length, 1);
   assert.equal(requestsTo(env, 'POST', '/convert/snippets').length, 0);
-  assert.equal(env.alerts.length, 1, 'reports nothing found');
+  assert.deepEqual(env.alerts, ['Place the cursor inside a delimited LaTeX formula or select an EqnTide equation.']);
 });
 
 test('hasDelimitedLatexCue skips lone $ and lone backslash for delimited/caret but never bare_check', async () => {
@@ -1008,7 +1091,7 @@ test('ToggleLatex shows non-error notice when selection contains only tagged or 
     await settle(env);
     assert.equal(untaggedOmml.text, 'x+y');
     assert.deepEqual(requestsTo(env, 'POST', '/diagnostics/client-error'), []);
-    assert.deepEqual(env.alerts, ['No EqnTide equations or LaTeX formulas found in the selection.']);
+    assert.deepEqual(env.alerts, ['Place the cursor inside a delimited LaTeX formula or select an EqnTide equation.']);
   }
 });
 
@@ -1136,7 +1219,7 @@ test('hostOnAction btnEditEquation preserves active slide for empty and multi-eq
   c.hostOnAction({ Id: 'btnEditEquation' });
   flushTimers(env);
   await settle(env);
-  assert.match(env.alerts.pop(), /Multiple equations are selected\. Select a single EqnTide equation to edit\./);
+  assert.match(env.alerts.pop(), /Multiple objects are selected\. Select a single EqnTide equation picture to edit\./);
 });
 
 module.exports = { setup, settle, flushTimers, tagEquation, MATHTYPE_READY };

@@ -5,6 +5,7 @@
 mod app;
 mod batch;
 mod commands;
+mod dialog;
 mod file_drop;
 mod i18n;
 mod idle_diagnostics;

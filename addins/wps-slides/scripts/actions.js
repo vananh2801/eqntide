@@ -77,7 +77,7 @@ function actionIsCurrent(context) {
 function beginOfficeAction(operation, captured) {
   if (captured && typeof captured.generation === "number" && captured !== g_currentAction) return null;
   if (captured && captured === g_currentAction && captured.operation === operation && actionIsCurrent(captured)) return captured;
-  if (officeActionIsBusy()) { alert("An equation conversion is already running. Wait for it to finish."); return null; }
+  if (officeActionIsBusy()) { notifyEqnTide({ code: "action_busy", level: "info", message: "An equation conversion is already running. Wait for it to finish." }); return null; }
   if (g_currentAction) finishOfficeAction(g_currentAction, "superseded", true);
   var context = captured || {};
   context.generation = ++g_actionGeneration;
@@ -91,7 +91,7 @@ function beginOfficeAction(operation, captured) {
   } catch (error) {
     context.phase = "failed";
     context.terminal = true;
-    alert(error.message || String(error));
+    notifyEqnTide({ code: "no_active_slide", level: "info", message: "Open a presentation slide before editing equations." });
     return null;
   }
   context.document = context.owner.document;
@@ -107,10 +107,14 @@ function failOfficeAction(context, message) {
   reportClientError({ action_id: context.actionId, session_id: context.sessionId,
     operation: context.operation, stage: "session_lifecycle", message: message });
   finishOfficeAction(context, "failed", true);
-  var prefix = context.operation === "insert" ? "Failed to insert EqnTide equation: "
-    : (context.operation === "edit" ? "Failed to edit EqnTide equation: "
-      : (context.operation === "toggle_tex" ? "Toggle LaTeX failed: " : "Could not complete equation editing: "));
-  alert(prefix + message);
+  var code = context.operation === "insert" ? "insert_failed"
+    : (context.operation === "edit" ? "edit_failed"
+      : (context.operation === "toggle_tex" ? "toggle_error" : "bridge_request_failed"));
+  var noticeMessage = context.operation === "insert" ? "Failed to insert equation."
+    : (context.operation === "edit" ? "Failed to edit equation."
+      : (context.operation === "toggle_tex" ? "Toggle LaTeX failed." : "EqnTide bridge request failed."));
+  notifyEqnTide({ code: code, level: "error", message: noticeMessage, detail: message,
+    operation: context.operation, actionId: context.actionId });
 }
 
 function cancelPendingSession() {

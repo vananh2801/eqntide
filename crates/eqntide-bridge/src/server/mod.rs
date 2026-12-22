@@ -10,6 +10,7 @@
 //!         ├─► `/host/capabilities` -> read-only host OLE capability probe
 //!         ├─► `/target` -> shared output mode (`omml` / `mathtype`)
 //!         ├─► `/session/*` -> `session_routes` (open / long-poll wait / update / cancel)
+//!         ├─► `/dialog/notify` -> replaceable desktop dialog process
 //!         ├─► `/window/show` -> `DesktopWindowRequest` callback or spawned UI
 //!         ├─► `/analyze/latex` -> `convert_routes` (`eqntide::latex::analyze_latex`)
 //!         ├─► `/convert/{snippet,snippets,flat-opc-batch}` -> `convert_routes` (`eqntide::service`)
@@ -20,6 +21,7 @@ mod addin_assets;
 mod auth;
 mod capabilities;
 mod convert_routes;
+mod dialog_routes;
 mod http;
 mod session_routes;
 
@@ -44,6 +46,7 @@ use convert_routes::{
     handle_analyze_latex, handle_client_error, handle_flat_opc_batch_conversion,
     handle_snippet_conversion, handle_snippets_conversion,
 };
+use dialog_routes::{handle_dialog_notify, DialogDispatcher};
 use http::{
     body_error_response, empty_cors_response, error_response, get_header, health_response,
     is_cors_preflight, json_response, read_body, respond,
@@ -77,6 +80,13 @@ const MAX_LOG_MESSAGE_CHARS: usize = 4_096;
 pub type WindowCallback =
     Arc<dyn Fn(&str, Option<&str>, Option<&str>, Option<f32>) + Send + Sync + 'static>;
 
+/// Callback receiving sanitized add-in dialog notices after HTTP acknowledgement.
+pub type DialogRequestCallback =
+    Arc<dyn Fn(crate::protocol::DialogNotifyRequest) + Send + Sync + 'static>;
+
+/// Structured callback invoked when an HTTP request asks to open or focus the desktop UI.
+pub type WindowRequestCallback = Arc<dyn Fn(DesktopWindowRequest) + Send + Sync + 'static>;
+
 /// Window activation payload delivered to the embedded desktop UI callback.
 #[derive(Clone, Debug)]
 pub struct DesktopWindowRequest {
@@ -94,9 +104,6 @@ pub struct DesktopWindowRequest {
     pub target_mode: Option<String>,
 }
 
-/// Structured callback invoked when an HTTP request asks to open or focus the desktop UI.
-pub type WindowRequestCallback = Arc<dyn Fn(DesktopWindowRequest) + Send + Sync + 'static>;
-
 /// Handle to a running bridge server instance.
 pub struct ServerHandle {
     server: Arc<Server>,
@@ -104,6 +111,7 @@ pub struct ServerHandle {
     running: Arc<AtomicBool>,
     active_requests: Arc<AtomicUsize>,
     thread: Option<JoinHandle<()>>,
+    dialog_dispatcher: Arc<DialogDispatcher>,
     addr: SocketAddr,
     auth_token: String,
 }
@@ -140,20 +148,13 @@ impl ServerHandle {
         if let Some(thread_handle) = self.thread.take() {
             let _ = thread_handle.join();
         }
+        self.dialog_dispatcher.shutdown();
     }
 }
 
 impl Drop for ServerHandle {
     fn drop(&mut self) {
         self.shutdown();
-    }
-}
-
-struct ActiveRequest(Arc<AtomicUsize>);
-
-impl Drop for ActiveRequest {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -185,18 +186,106 @@ pub fn start_bridge_server_with_window_requests(
     addr: &str,
     window_cb: Option<WindowRequestCallback>,
 ) -> eqntide::error::Result<ServerHandle> {
+    start_bridge_server_with_callbacks(addr, window_cb, None)
+}
+
+/// Start the bridge with optional structured window and dialog callbacks.
+pub fn start_bridge_server_with_callbacks(
+    addr: &str,
+    window_cb: Option<WindowRequestCallback>,
+    dialog_cb: Option<DialogRequestCallback>,
+) -> eqntide::error::Result<ServerHandle> {
     let auth_token = if cfg!(test) {
         generate_random_token()
     } else {
         load_or_create_bridge_token()?
     };
-    start_bridge_server_with_token(addr, window_cb, auth_token)
+    start_bridge_server_with_token_and_callbacks(addr, window_cb, dialog_cb, auth_token)
 }
 
 /// Start the local HTTP bridge server with an explicit authentication token.
 pub fn start_bridge_server_with_token(
     addr: &str,
     window_cb: Option<WindowRequestCallback>,
+    auth_token: String,
+) -> eqntide::error::Result<ServerHandle> {
+    start_bridge_server_with_token_and_callbacks(addr, window_cb, None, auth_token)
+}
+
+/// Launch the desktop equation editor binary for an existing bridge `session_id`.
+pub(crate) fn spawn_desktop_editor(session_id: &str) {
+    spawn_desktop_action(session_id, None);
+}
+
+pub(super) fn spawn_desktop_action(session_id: &str, tab: Option<&str>) {
+    // Library tests must never open an installed desktop application.
+    if cfg!(test) {
+        return;
+    }
+    let env_bin = std::env::var_os("EQNTIDE_DESKTOP_BIN");
+    let current_exe = std::env::current_exe().ok();
+    let local_app_data = std::env::var_os("LOCALAPPDATA");
+    let candidates = verified_desktop_binary_candidates(
+        env_bin.as_deref(),
+        current_exe.as_deref(),
+        local_app_data.as_deref(),
+    );
+
+    for path in &candidates {
+        let mut cmd = std::process::Command::new(path);
+        let action = super::uri::CustomUriAction {
+            command: "open".into(),
+            session_id: (!session_id.is_empty()).then(|| session_id.to_owned()),
+            tab: tab.map(str::to_owned),
+            data: None,
+            format: None,
+            target_mode: None,
+        };
+        cmd.arg(super::uri::format_custom_uri(&action));
+        match cmd.spawn() {
+            Ok(child) => {
+                log::info!(
+                    "Spawned desktop editor UI (PID {}) via {}",
+                    child.id(),
+                    path.display()
+                );
+                eprintln!(
+                    "Spawned desktop editor UI (PID {}) via {}",
+                    child.id(),
+                    path.display()
+                );
+                reap_desktop_child(child);
+                return;
+            }
+            Err(err) => {
+                log::debug!("Failed to spawn {}: {err}", path.display());
+            }
+        }
+    }
+    log::warn!("Could not find or launch EqnTide UI binary");
+}
+
+pub(super) fn reap_desktop_child(mut child: std::process::Child) -> JoinHandle<()> {
+    // Wait off the request thread so exited desktop processes never remain zombies.
+    std::thread::spawn(move || {
+        if let Err(error) = child.wait() {
+            log::warn!("Failed to reap desktop process {}: {error}", child.id());
+        }
+    })
+}
+
+struct ActiveRequest(Arc<AtomicUsize>);
+
+impl Drop for ActiveRequest {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn start_bridge_server_with_token_and_callbacks(
+    addr: &str,
+    window_cb: Option<WindowRequestCallback>,
+    dialog_cb: Option<DialogRequestCallback>,
     auth_token: String,
 ) -> eqntide::error::Result<ServerHandle> {
     if !is_valid_token_format(&auth_token) {
@@ -229,6 +318,8 @@ pub fn start_bridge_server_with_token(
     let session_clone = session_mgr.clone();
     let running_clone = Arc::clone(&running);
     let token_clone = auth_token.clone();
+    let dialog_dispatcher = Arc::new(DialogDispatcher::default());
+    let dialogs_for_server = Arc::clone(&dialog_dispatcher);
 
     let thread = std::thread::spawn(move || {
         while running_clone.load(Ordering::SeqCst) {
@@ -251,6 +342,8 @@ pub fn start_bridge_server_with_token(
 
             let session_for_worker = session_clone.clone();
             let window_cb_for_worker = window_cb.clone();
+            let dialog_cb_for_worker = dialog_cb.clone();
+            let dialogs_for_worker = Arc::clone(&dialogs_for_server);
             let active_for_worker = Arc::clone(&active_for_server);
             let token_for_worker = token_clone.clone();
             active_for_worker.fetch_add(1, Ordering::SeqCst);
@@ -261,6 +354,8 @@ pub fn start_bridge_server_with_token(
                     session_for_worker,
                     window_cb_for_worker,
                     &token_for_worker,
+                    &dialogs_for_worker,
+                    dialog_cb_for_worker.as_ref(),
                 );
             });
         }
@@ -272,6 +367,7 @@ pub fn start_bridge_server_with_token(
         running,
         active_requests,
         thread: Some(thread),
+        dialog_dispatcher,
         addr: bound_addr,
         auth_token,
     })
@@ -282,6 +378,8 @@ fn handle_http_request(
     session_mgr: SessionManager,
     window_cb: Option<WindowRequestCallback>,
     auth_token: &str,
+    dialog_dispatcher: &DialogDispatcher,
+    dialog_cb: Option<&DialogRequestCallback>,
 ) {
     let method = req.method().clone();
     let raw_url = req.url().to_owned();
@@ -374,6 +472,10 @@ fn handle_http_request(
             let _ = req.respond(resp);
         }
 
+        (Method::Post, "/dialog/notify") => {
+            handle_dialog_notify(req, dialog_dispatcher, dialog_cb, origin);
+        }
+
         (Method::Post, "/window/show") => {
             let response = handle_window_show(&mut req, &session_mgr, window_cb.as_ref(), origin);
             respond(req, response);
@@ -420,68 +522,6 @@ fn handle_http_request(
             let _ = req.respond(resp);
         }
     }
-}
-
-/// Launch the desktop equation editor binary for an existing bridge `session_id`.
-pub(crate) fn spawn_desktop_editor(session_id: &str) {
-    spawn_desktop_action(session_id, None);
-}
-
-pub(super) fn spawn_desktop_action(session_id: &str, tab: Option<&str>) {
-    // Library tests must never open an installed desktop application.
-    if cfg!(test) {
-        return;
-    }
-    let env_bin = std::env::var_os("EQNTIDE_DESKTOP_BIN");
-    let current_exe = std::env::current_exe().ok();
-    let local_app_data = std::env::var_os("LOCALAPPDATA");
-    let candidates = verified_desktop_binary_candidates(
-        env_bin.as_deref(),
-        current_exe.as_deref(),
-        local_app_data.as_deref(),
-    );
-
-    for path in &candidates {
-        let mut cmd = std::process::Command::new(path);
-        let action = super::uri::CustomUriAction {
-            command: "open".into(),
-            session_id: (!session_id.is_empty()).then(|| session_id.to_owned()),
-            tab: tab.map(str::to_owned),
-            data: None,
-            format: None,
-            target_mode: None,
-        };
-        cmd.arg(super::uri::format_custom_uri(&action));
-        match cmd.spawn() {
-            Ok(child) => {
-                log::info!(
-                    "Spawned desktop editor UI (PID {}) via {}",
-                    child.id(),
-                    path.display()
-                );
-                eprintln!(
-                    "Spawned desktop editor UI (PID {}) via {}",
-                    child.id(),
-                    path.display()
-                );
-                reap_desktop_child(child);
-                return;
-            }
-            Err(err) => {
-                log::debug!("Failed to spawn {}: {err}", path.display());
-            }
-        }
-    }
-    log::warn!("Could not find or launch EqnTide UI binary");
-}
-
-pub(super) fn reap_desktop_child(mut child: std::process::Child) -> JoinHandle<()> {
-    // Wait off the request thread so exited desktop processes never remain zombies.
-    std::thread::spawn(move || {
-        if let Err(error) = child.wait() {
-            log::warn!("Failed to reap desktop process {}: {error}", child.id());
-        }
-    })
 }
 
 fn validate_loopback_bind_addr(addr: &str) -> eqntide::error::Result<Vec<SocketAddr>> {

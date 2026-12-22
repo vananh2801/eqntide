@@ -282,7 +282,7 @@ class WordRibbon(unittest.TestCase):
         self.assertIn('snapshot.PrefixSpan', restore_word)
         self.assertIn('snapshot.SuffixSpan', restore_word)
         self.assertIn('On Error GoTo -1', toggle_macro)
-        self.assertIn('Toggle LaTeX completed with errors.', toggle_macro)
+        self.assertIn('Toggle LaTeX completed with skipped items or errors.', toggle_macro)
         self.assertIn('On Error GoTo -1', edit_macro)
         self.assertIn('Set cancelHttp = CreateObject(', edit_macro)
         self.assertIn('probeHttp.Open "GET", BRIDGE_ROOT & "/session/" & sessionId, False', edit_macro)
@@ -299,8 +299,8 @@ class WordRibbon(unittest.TestCase):
         self.assertIn('Private Const wdSelectionInlineShape As Long = 7', source)
         self.assertIn('FindWordClickedInlineShape(sel, scope)', toggle_macro)
         self.assertIn('FindWordClickedInlineShape(editSel, editRange)', edit_macro)
-        self.assertIn('Multiple equations are selected. Select a single MathType or Word equation to edit.', edit_macro)
-        self.assertIn('Select a single MathType or Word equation to edit. To convert LaTeX text, use Toggle LaTeX.', edit_macro)
+        self.assertIn('Multiple equations are selected. Select a single MathType or Office equation to edit.', edit_macro)
+        self.assertIn('Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX.', edit_macro)
         self.assertNotIn('StripDelimiters', source)
         self.assertNotIn('inputFormat = "latex"', edit_macro)
         self.assertIn('Private Const wdOMathDisplay As Long = 0', source)
@@ -310,11 +310,91 @@ class WordRibbon(unittest.TestCase):
         self.assertIn('verify.Font.Italic = False', replace_range)
         self.assertIn('verify.Collapse wdCollapseEnd', replace_range)
         self.assertIn('Open a document before editing equations.', source)
-        self.assertIn('Failed to edit equation: ', edit_macro)
-        self.assertIn('Failed to insert equation: ', edit_macro)
+        self.assertIn('Failed to edit equation.', edit_macro)
+        self.assertIn('Failed to insert equation.', edit_macro)
         ns = {'r': 'http://schemas.microsoft.com/office/2009/07/customui'}
         toggle_btn = self.ribbon.find('.//r:button[@id="btnToggleLatex"]', ns)
         self.assertEqual(toggle_btn.attrib.get('screentip'), 'Toggle LaTeX')
+
+    def test_notifications_use_short_authenticated_requests_and_local_fallback(self):
+        source = self.modules['EqnTideMacros']
+        helper_start = source.index('Private Sub NotifyEqnTide(')
+        helper_end = source.index('End Sub', helper_start) + len('End Sub')
+        helper = source[helper_start:helper_end]
+        self.assertNotRegex(source[:helper_start] + source[helper_end:], r'(?i)\bMsgBox\b')
+        self.assertEqual(helper.count('MsgBox '), 1)
+        self.assertIn('MsgBox fallbackText, fallbackStyle, "EqnTide"', helper)
+        for fragment in (
+            'If allowBridge Then', 'token = ReadBridgeToken()', 'If Len(token) > 0 Then',
+            'CreateObject("MSXML2.ServerXMLHTTP.6.0")', 'http.setTimeouts 250, 250, 400, 600',
+            'http.Open "POST", BRIDGE_ROOT & "/dialog/notify", False',
+            'http.setRequestHeader "Content-Type", "application/json"',
+            'http.setRequestHeader "X-EqnTide-Token", token', 'http.send payload',
+            'If http.Status = 202 Or http.Status = 200 Then Exit Sub',
+            'On Error GoTo Fallback', 'fallbackText = message',
+            'If foundCount >= 0 Then', 'vbCrLf & vbCrLf & "Found: " & foundCount',
+            '"Converted: " & convertedCount', '"Skipped / Errors: " & skippedCount',
+            'If Len(detail) > 0 Then fallbackText = fallbackText & vbCrLf & vbCrLf & detail',
+            'Case "warning": fallbackStyle = vbExclamation',
+            'Case "error": fallbackStyle = vbCritical', 'Case Else: fallbackStyle = vbInformation',
+        ):
+            self.assertIn(fragment, helper)
+        for field in ('code', 'level', 'message', 'actionId', 'operation', 'detail'):
+            self.assertIn(f'JsonEscape({field})', helper)
+        for field in ('source_app', 'word', 'action_id', 'stats', 'found', 'converted', 'skipped'):
+            self.assertIn(f'""{field}""', helper)
+        self.assertNotIn('eqntide://', helper)
+        self.assertNotIn('SendBridgePostJson', helper)
+        self.assertNotIn('WaitForWordBridgeReady', helper)
+        self.assertNotIn('m_SnippetHttp', helper)
+        self.assertIn('Optional ByVal allowBridge As Boolean = True', helper)
+        for count in ('foundCount', 'convertedCount', 'skippedCount'):
+            self.assertIn(f'Optional ByVal {count} As Long = -1', helper)
+        (ROOT / 'addins/word/EqnTide.bas').read_bytes().decode('ascii')
+
+    def test_notification_codes_and_standard_messages(self):
+        source = self.modules['EqnTideMacros']
+        notifications = {
+            'action_busy': ('info', 'An equation conversion is already running. Wait for it to finish.'),
+            'no_active_document': ('info', 'Open a document before editing equations.'),
+            'toggle_nothing_found': ('info', 'Place the cursor inside a delimited LaTeX formula or select an equation.'),
+            'toggle_partial': ('warning', 'Toggle LaTeX completed with skipped items or errors.'),
+            'toggle_failed': ('error', 'Toggle LaTeX could not convert any formulas.'),
+            'toggle_recovery_stopped': ('error', 'Toggle LaTeX stopped because the document changed or host recovery was required.'),
+            'toggle_unsupported_formula': ('warning', 'Skipped an unsupported formula or equation.'),
+            'edit_multiple_selected': ('info', 'Multiple equations are selected. Select a single MathType or Office equation to edit.'),
+            'edit_select_single_equation': ('info', 'Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX.'),
+            'insert_failed': ('error', 'Failed to insert equation.'),
+            'edit_failed': ('error', 'Failed to edit equation.'),
+            'toggle_error': ('error', 'Toggle LaTeX failed.'),
+            'bridge_request_failed': ('error', 'EqnTide bridge request failed.'),
+            'bridge_unavailable': ('error', 'EqnTide desktop is not running or could not be reached. Launch EqnTide and try again.'),
+            'uri_handler_missing': ('error', 'Please install EqnTide desktop and register its URI handler.'),
+        }
+        for code, (level, message) in notifications.items():
+            self.assertIn(f'NotifyEqnTide "{code}", "{level}", "{message}"', source)
+        for code in ('bridge_unavailable', 'uri_handler_missing'):
+            call = next(line for line in source.splitlines() if f'NotifyEqnTide "{code}"' in line)
+            self.assertIn('allowBridge:=False', call)
+        for obsolete in ('Toggle LaTeX Succeeded!', 'start-server.bat', '"EqnTide Bridge"'):
+            self.assertNotIn(obsolete, source)
+
+    def test_toggle_success_is_silent_and_failures_include_counts(self):
+        source = self.modules['EqnTideMacros']
+        toggle = source.split('Public Sub ToggleLatexMacro()', 1)[1].split('End Sub', 1)[0]
+        cleanup = toggle.split('Cleanup:', 1)[1].split('ErrorHandler:', 1)[0]
+        self.assertIn('If batchFound > 1 And batchConverted < batchFound Then', cleanup)
+        self.assertIn('If batchConverted = 0 Then', cleanup)
+        self.assertIn('ElseIf batchFound = 1 And batchConverted = 0 And Len(lastHttpErr) > 0 Then', cleanup)
+        self.assertIn('"HTTP 422:"', cleanup)
+        self.assertNotIn('batchConverted = batchFound Then', cleanup)
+        for line in cleanup.splitlines():
+            if 'NotifyEqnTide ' in line:
+                self.assertIn('lastHttpErr, batchFound, batchConverted, batchFound - batchConverted', line)
+        errors = toggle.split('ErrorHandler:', 1)[1]
+        self.assertIn('If errNum = WORD_RECOVERY_REQUIRED Or errNum = NATIVE_SOURCE_CONFLICT Then', errors)
+        self.assertIn('NotifyEqnTide "toggle_recovery_stopped"', errors)
+        self.assertIn('NotifyEqnTide "toggle_error"', errors)
 
     def test_word_memory_and_ack_contracts(self):
         source = self.modules['EqnTideMacros']

@@ -22,6 +22,13 @@ function setup(options = {}) {
     setRequestHeader(k, v) { this.headers[k] = v; }
     send(body) {
       requests.push({ method: this.method, url: this.url, headers: this.headers, body });
+      if (this.url.endsWith('/dialog/notify')) {
+        this.readyState = 4;
+        this.status = 202;
+        this.responseText = '{}';
+        if (typeof this.onreadystatechange === 'function') this.onreadystatechange();
+        return;
+      }
       if (this.url.endsWith('/host/capabilities') && capabilitiesResponse !== undefined) {
         this.readyState = 4;
         this.status = capabilitiesResponse.status;

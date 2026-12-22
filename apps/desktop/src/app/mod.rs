@@ -51,7 +51,7 @@ mod settings_ui;
 mod shell;
 mod shortcuts_ui;
 
-pub(crate) use gpu::{is_software_adapter_name, GpuProfile};
+pub(crate) use gpu::{is_software_adapter_name, register_fonts, GpuProfile};
 pub(crate) use shell::MIN_WINDOW_SIZE;
 pub(in crate::app) use shell::{CONTENT_PADDING, PALETTE_BUTTON_SIZE, PALETTE_GAP, PALETTE_ROWS};
 #[cfg(test)]

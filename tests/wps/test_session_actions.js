@@ -11,7 +11,15 @@ function sessionFixture(kind) {
   let host;
   if (kind === 'Writer') {
     host = writerHost();
-    controller = writerController(host, { XMLHttpRequest: transport.MockXhr,
+    controller = writerController(host, { XMLHttpRequest: class extends transport.MockXhr {
+        send(payload) {
+          if (this.url.endsWith('/dialog/notify')) {
+            this.respond(503, 'offline');
+            return;
+          }
+          super.send(payload);
+        }
+      },
       setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
       window: { EQNTIDE_BRIDGE_TOKEN: 'controlled-token' } }).context;
   } else {

@@ -12,7 +12,7 @@ function ToggleLatex(captured) {
     var activeSlide = currentSlide() || (click.text && click.text.slide) || (click.shapes && click.shapes.length > 0 && shapeSlide(click.shapes[0]));
     if (!activeSlide) {
       finishOfficeAction(action, "failed", false);
-      alert("Open a presentation slide before toggling equations.");
+      notifyEqnTide({ code: "no_active_slide", level: "info", message: "Open a presentation slide before editing equations." });
       return;
     }
     var type = click.type;
@@ -109,7 +109,7 @@ function ToggleLatex(captured) {
     if (equationShapes.length === 0 && pendingTextScans.length === 0) {
       if (skippedOmml > 0 && summary.errors.length === 0) {
         g_lastToggleSummary = summary;
-        alert("Native OMML equations are not supported in WPS Slides.");
+        notifyEqnTide({ code: "omml_unsupported_in_slides", level: "info", message: "Native OMML equations are not supported in WPS Slides." });
       } else {
         reportSummary(summary);
       }
@@ -374,10 +374,10 @@ function ToggleLatex(captured) {
         pendingTextScans.length = 0;
         if (equationShapes.length === 0 && textSources.length === 0) {
           if (summary.errors.length > 0) {
-            alert("Failed to analyze LaTeX in selection:\n" + summary.errors.slice(0, 3).join("\n"));
+            notifyEqnTide({ code: "toggle_unsupported_formula", level: "warning", message: "Skipped an unsupported formula or equation.", detail: summary.errors.slice(0, 3).join("\n") });
           } else if (skippedOmml > 0) {
             g_lastToggleSummary = summary;
-            alert("Native OMML equations are not supported in WPS Slides.");
+            notifyEqnTide({ code: "omml_unsupported_in_slides", level: "info", message: "Native OMML equations are not supported in WPS Slides." });
           } else {
             reportSummary(summary);
           }
@@ -396,7 +396,7 @@ function ToggleLatex(captured) {
       stage: "toggle_prepare",
       message: errMsg
     });
-    alert("Toggle LaTeX failed: " + errMsg);
+    notifyEqnTide({ code: "toggle_error", level: "error", message: "Toggle LaTeX failed.", detail: errMsg });
   } finally {
     settleToggleAction(action);
   }

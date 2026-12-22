@@ -216,7 +216,7 @@ test('RB07: a restored middle failure does not undo successful batch replacement
       raw: story.text.slice(start, start + 3), latex: story.text[start + 1] })),
     { start: 0, end: 11, sourceRange: source, fontPt: 12 });
   assert.equal(story.text, '\u0001 $y$ \u0001\r');
-  assert.match(alerts.at(-1), /Converted: 2[\s\S]*Skipped\/Errors: 1/);
+  assert.match(alerts.at(-1), /Converted: 2[\s\S]*Skipped \/ Errors: 1/);
   assert.equal(context.g_writerRecoveryRequired, null);
   assert.equal(context.g_latexBatchActive, false);
 });
@@ -371,7 +371,7 @@ test('RB07: batchEquationToLatex recovers a middle failure and converts remainin
   };
   context.batchEquationToLatex(host.doc, host.app.Selection, items, 'eq-batch-test');
   assert.equal(story.text, 'A $x$ B \u0001 C\r');
-  assert.match(alerts.at(-1), /Toggle LaTeX completed with errors\.[\s\S]*Converted: 1[\s\S]*Skipped\/Errors: 1/);
+  assert.match(alerts.at(-1), /Toggle LaTeX completed with skipped items or errors\.[\s\S]*Converted: 1[\s\S]*Skipped \/ Errors: 1/);
   assert.equal(context.g_writerRecoveryRequired, null);
 });
 

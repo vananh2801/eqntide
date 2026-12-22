@@ -116,7 +116,7 @@ function InsertEquation(captured) {
   var actionId = captured ? captured.actionId : newActionId();
   var continuation = captured || null;
   try {
-    if (!captured && officeActionIsBusy()) { alert("An equation conversion is already running. Wait for it to finish."); return; }
+    if (!captured && officeActionIsBusy()) { notifyEqnTide({ code: "action_busy", level: "info", message: "An equation conversion is already running. Wait for it to finish." }); return; }
     continuation = beginContinuationSession((captured && captured.clickRange) || wps.Application.Selection.Range, false, actionId, "insert", captured);
     if (!continuation) return;
     var docFontSize = isValidFontSizePt(continuation.font.Size) ? continuation.font.Size : getDocumentFontSize(continuation.range);
@@ -135,7 +135,7 @@ function InsertEquation(captured) {
       stage: "insert_prepare",
       message: errMsg
     });
-    alert("Failed to insert equation: " + errMsg);
+    notifyEqnTide({ code: "insert_failed", level: "error", message: "Failed to insert equation.", detail: errMsg });
   }
 }
 
@@ -262,11 +262,11 @@ function EditEquation(captured) {
     if (!selection) {
       wpsLog("EditEquation: selection is null");
       finishOfficeAction(action, "failed", false);
-      alert("Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX.");
+      notifyEqnTide({ code: "edit_select_single_equation", level: "info", message: "Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX." });
       return;
     }
 
-    if (!captured && officeActionIsBusy()) { alert("An equation conversion is already running. Wait for it to finish."); return; }
+    if (!captured && officeActionIsBusy()) { notifyEqnTide({ code: "action_busy", level: "info", message: "An equation conversion is already running. Wait for it to finish." }); return; }
     action = beginContinuationSession((captured && captured.clickRange) || selection.Range || selection, true, actionId, "edit", captured);
     if (!action) return;
 
@@ -278,14 +278,14 @@ function EditEquation(captured) {
     if (resolved.multiple) {
       wpsLog("EditEquation: multiple equations selected");
       finishOfficeAction(action, "failed", false);
-      alert("Multiple equations are selected. Select a single MathType or Office equation to edit.");
+      notifyEqnTide({ code: "edit_multiple_selected", level: "info", message: "Multiple equations are selected. Select a single MathType or Office equation to edit." });
       return;
     }
     var targetRange = resolved.target;
     if (!targetRange) {
       wpsLog("EditEquation: no OMML or MathType equation selected");
       finishOfficeAction(action, "failed", false);
-      alert("Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX.");
+      notifyEqnTide({ code: "edit_select_single_equation", level: "info", message: "Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX." });
       return;
     }
 
@@ -315,7 +315,7 @@ function EditEquation(captured) {
     if (!selData || selData.trim().length === 0) {
       wpsLog("EditEquation: target range did not yield equation XML");
       finishOfficeAction(action, "failed", false);
-      alert("Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX.");
+      notifyEqnTide({ code: "edit_select_single_equation", level: "info", message: "Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX." });
       return;
     }
 
@@ -365,7 +365,7 @@ function EditEquation(captured) {
         stage: "edit_prepare",
         message: openMsg
       });
-      alert("Failed to edit equation: " + openMsg);
+      notifyEqnTide({ code: "edit_failed", level: "error", message: "Failed to edit equation.", detail: openMsg });
     }
   } catch (err) {
     finishOfficeAction(action, "failed", true);
@@ -376,7 +376,7 @@ function EditEquation(captured) {
       stage: "edit_prepare",
       message: (err && err.message) ? err.message : String(err)
     });
-    alert("Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX.");
+    notifyEqnTide({ code: "edit_select_single_equation", level: "info", message: "Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX." });
   }
 }
 

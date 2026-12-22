@@ -54,7 +54,7 @@ test('RB03: a fully completed source Delete followed by an exception commits onc
   assert.equal(context.mutationPhase, 'committed');
 });
 
-test('RB06: failed stage cleanup reports the original target and recovery required', () => {
+test('RB06: failed stage cleanup reports the original target and recovery required', async () => {
   const { c: controller, env, host, source, context } = pictureFixture();
   env.faults.failNext('shape.Delete', 'before');
   env.faults.failNext('shape.Delete', 'before');
@@ -63,6 +63,8 @@ test('RB06: failed stage cleanup reports the original target and recovery requir
   assert.equal(context.mutationPhase, 'recovery_required');
   assert.equal(host.main.list.includes(source), true);
   assert.equal(host.main.list.length, 2);
+  await settle(env);
+  assert.match(env.alerts.at(-1), /^Failed to insert equation\.\n\n/);
   assert.match(env.alerts.at(-1), new RegExp('Shape ' + source.Id + ' on slide ' + host.main.SlideID));
 });
 
@@ -448,4 +450,38 @@ test('S2_CO02: single-line LaTeX span inside a multiline bulleted textbox is dec
     /Multiline bulleted text cannot be recovered safely/
   );
   assert.equal(bulleted.text, 'Item 1 $u_1$\rItem 2 $u_2$');
+});
+
+test('Toggle summaries retain logs and state while complete conversions stay silent', async () => {
+  const { c: controller, env } = setup({ bridgeNotices: true });
+  const logs = [];
+  controller.wpsLog = message => logs.push(message);
+  const summary = { found: 2, converted: 2, skipped: 0, errors: [] };
+  controller.reportSummary(summary);
+  await settle(env);
+  assert.equal(controller.g_lastToggleSummary, summary);
+  assert.deepEqual(logs, ['Toggle LaTeX: found 2, converted 2, skipped 0']);
+  assert.deepEqual(env.alerts, []);
+  assert.deepEqual(env.requests, []);
+});
+
+test('Toggle summary notices select canonical codes, counts, and at most three errors', async () => {
+  for (const [flags, converted, code, level, message] of [
+    [{}, 1, 'toggle_partial', 'warning', 'Toggle LaTeX completed with skipped items or errors.'],
+    [{}, 0, 'toggle_failed', 'error', 'Toggle LaTeX could not convert any formulas.'],
+    [{ recoveryRequired: true }, 0, 'toggle_recovery_stopped', 'error', 'Toggle LaTeX stopped because the slide changed or host recovery was required.'],
+    [{ sourceConflict: true }, 1, 'toggle_recovery_stopped', 'error', 'Toggle LaTeX stopped because the slide changed or host recovery was required.']
+  ]) {
+    const { c: controller, env } = setup({ bridgeNotices: true });
+    const summary = { found: 2, converted, skipped: 1, errors: ['first', 'second', 'third', 'fourth'], ...flags };
+    controller.reportSummary(summary);
+    await settle(env);
+    const request = env.requests.find(item => item.url.endsWith('/dialog/notify'));
+    assert.equal(request.body.code, code);
+    assert.equal(request.body.level, level);
+    assert.equal(request.body.message, message);
+    assert.equal(request.body.detail, 'first\nsecond\nthird');
+    assert.deepEqual(JSON.parse(JSON.stringify(request.body.stats)), { found: 2, converted, skipped: summary.skipped });
+    assert.equal(env.alerts[0], message + '\n\nFound: 2\nConverted: ' + converted + '\nSkipped / Errors: ' + summary.skipped + '\n\nfirst\nsecond\nthird');
+  }
 });

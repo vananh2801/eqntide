@@ -92,16 +92,17 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
       total_ms: Math.round(batchNow() - started),
       chunk_count: chunkCount
     }));
-    if (error || total > 1 || skippedCount > 0) {
-      var title = error || (convertedCount === 0 ? "Failed to convert equations to LaTeX." : (skippedCount > 0 ? "Toggle LaTeX completed with errors." : "Toggle LaTeX Succeeded!"));
-      var reason = lastNon422Error || firstUnsupported;
-      var detail = (convertedCount === 0 || skippedCount > 0) && reason ? "\n\n" + reason : "";
-      alert(
-        title + "\n\n" +
-        "Found: " + total + "\n" +
-        "Converted: " + convertedCount + "\n" +
-        "Skipped/Errors: " + skippedCount + detail
-      );
+    if (error || skippedCount > 0 || convertedCount === 0) {
+      notifyEqnTide({
+        code: error ? "toggle_recovery_stopped" : (convertedCount === 0 ? "toggle_failed" : "toggle_partial"),
+        level: error || convertedCount === 0 ? "error" : "warning",
+        message: error ? "Toggle LaTeX stopped because the document changed or host recovery was required."
+          : (convertedCount === 0 ? "Toggle LaTeX could not convert any formulas." : "Toggle LaTeX completed with skipped items or errors."),
+        stats: { found: total, converted: convertedCount, skipped: skippedCount },
+        detail: error || lastNon422Error || firstUnsupported,
+        operation: "toggle_tex",
+        actionId: actionId
+      });
     }
   }
 

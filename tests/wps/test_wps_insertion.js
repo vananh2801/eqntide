@@ -441,7 +441,7 @@ for (const branch of ['single', 'selected', 'batch']) {
   assert.equal(replaced.length, 1);
   assert.equal(replaced[0].text, '$\\frac{1}{2}$');
   assert.equal(alerts.length, 1);
-  assert.match(alerts[0], /Found: 2[\s\S]*Converted: 1[\s\S]*Skipped\/Errors: 1/);
+  assert.match(alerts[0], /Found: 2[\s\S]*Converted: 1[\s\S]*Skipped \/ Errors: 1/);
 }
 console.log('WPS toggle tests using bug_toggle_v1 XML fixture passed');
 
@@ -709,7 +709,7 @@ for (const markup of ['<w:drawing/>', '<o:OLEObject ProgID="Equation.DSMT4"/>'])
     const alerts = [];
     c.alert = message => alerts.push(message);
     c.ToggleLatex();
-    assert.match(alerts[0], /No equation or LaTeX code found at the cursor/);
+    assert.match(alerts[0], /Place the cursor inside a delimited LaTeX formula or select an equation/);
   }
 }
 
@@ -985,7 +985,7 @@ for (const platform of ['Linux x86_64', 'Win32']) {
   assert.ok(messages.some(message => /^Inserting \([1-9]/.test(message)));
   assert.equal(messages.at(-1), null);
   assert.equal(alerts.filter(message => /already running/.test(message)).length, 2);
-  assert.match(alerts.at(-1), /Found: 35[\s\S]*Converted: 35[\s\S]*Skipped\/Errors: 0/);
+  assert.equal(alerts.length, 2, "only the two busy notices are emitted");
 }
 console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift tests passed');
 
@@ -1049,7 +1049,7 @@ console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift test
   c.alert = message => alerts.push(message);
   c.batchEquationToLatex(doc, selection, c.findAllEquationTargetsInRange(selection.Range, doc));
   assert.deepEqual(written, [6, 2]);
-  assert.match(alerts[0], /Found: 2[\s\S]*Converted: 2/);
+  assert.deepEqual(alerts, []);
 }
 
 // Equation-to-LaTeX extracts XML lazily per chunk and writes in reverse order without retaining XML.
@@ -1122,7 +1122,7 @@ console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift test
   assert.equal(pane.Visible, false);
   assert.equal(c.g_latexBatchActive, false);
   assert.equal(text, '$x$ $y$ $w$');
-  assert.match(alerts[0], /document changed.*Converted: 0/s);
+  assert.match(alerts[0], /Converted: 0.*document changed/s);
 }
 
 // A partial Linux selection must import at a caret and preserve neighboring OLE markers.
@@ -1160,7 +1160,7 @@ for (const hostBehavior of ['insert', 'no-op import', 'no-op delete']) {
   c.ToggleLatex();
   if (hostBehavior === 'insert') {
     assert.equal(text, 'OLE# M and M #OLE');
-    assert.match(alerts[0], /Converted: 2/);
+    assert.deepEqual(alerts, []);
   } else {
     assert.equal(text, original);
     assert.match(alerts[0], /Converted: 0/);
@@ -1221,7 +1221,7 @@ for (const failure of ['unchanged', 'deleted', 'unrestorable', 'noop']) {
   const stopped = failure === 'unrestorable';
   assert.deepEqual(imports, stopped ? ['$c$'] : ['$c$', '$b$']);
   assert.equal(text, stopped ? '$a$ $b$ X $d$' : '$a$ # $c$ $d$');
-  assert.match(alerts[0], stopped ? /Recovery required at 8:.*Converted: 0/s : /Converted: 1/);
+  assert.match(alerts[0], stopped ? /Converted: 0.*Recovery required at 8:/s : /Converted: 1/);
   assert.equal(c.g_latexBatchActive, false);
   assert.equal(pane.Visible, false);
   assert.equal(messages.at(-1), null);
@@ -1378,7 +1378,7 @@ console.log('WPS Ctrl+A full-document prose vs equation priority tests passed');
   assert.equal(pane.Visible, false);
   assert.equal(messages[0], 'Replacing with LaTeX (0 / 2)…');
   assert.equal(messages.at(-1), null);
-  assert.match(alerts[0], /Found: 2[\s\S]*Converted: 1[\s\S]*Skipped\/Errors: 1/);
+  assert.match(alerts[0], /Found: 2[\s\S]*Converted: 1[\s\S]*Skipped \/ Errors: 1/);
 }
 console.log('WPS Flat OPC compaction tests passed');
 
@@ -1463,10 +1463,10 @@ console.log('WPS Flat OPC compaction tests passed');
   c.ToggleLatex();
   assert.equal(requested.length, 4);
   assert.deepEqual(replaced, [4, 3, 6]);
-  assert.match(alerts[0], /Found: 4\nConverted: 3\nSkipped\/Errors: 1/);
+  assert.match(alerts[0], /Found: 4\nConverted: 3\nSkipped \/ Errors: 1/);
 
   c.batchEquationToLatex(doc, selection, [targets[0]]);
-  assert.match(alerts[1], /Found: 1\nConverted: 0\nSkipped\/Errors: 1/);
+  assert.match(alerts[1], /Found: 1\nConverted: 0\nSkipped \/ Errors: 1/);
 }
 
 // 12. Post-insert refresh toggles View.ShowFieldCodes under ScreenUpdating=false (with
@@ -2019,7 +2019,7 @@ for (const failure of ['before', 'after', 'noop']) {
   context.ToggleLatex();
   assert.equal(host.fullText(), '$converted$ + OOOO + OOOO', failure);
   assert.equal(host.doc.Range(0, host.fullText().length).OMaths.Count, 2, failure);
-  assert.match(alerts.at(-1), /Found: 3[\s\S]*Converted: 1[\s\S]*Skipped\/Errors: 2/, failure);
+  assert.match(alerts.at(-1), /Found: 3[\s\S]*Converted: 1[\s\S]*Skipped \/ Errors: 2/, failure);
   assert.equal(context.g_writerRecoveryRequired, null, failure);
   assert.equal(context.g_latexBatchActive, false, failure);
   assert.equal(pane.Visible, false, failure);
@@ -2148,9 +2148,7 @@ for (const scenario of [
   assert.equal(actionIds.size, 1, scenario.name + ': one action_id');
   assert.equal(pane.Visible, false, scenario.name + ': progress hidden');
   assert.equal(messages.at(-1), null, scenario.name + ': progress cleared');
-  assert.equal(alerts.length, 1, scenario.name + ': one summary alert');
-  const totalCount = scenario.expectedOrder.length;
-  assert.match(alerts[0], new RegExp(`Found: ${totalCount}[\\s\\S]*Converted: ${totalCount}[\\s\\S]*Skipped\\/Errors: 0`), scenario.name);
+  assert.deepEqual(alerts, []);
 }
 
 // WPS Linux can expose equations only through Document collections for a prose selection.
@@ -2225,8 +2223,7 @@ for (const collectionMode of ['empty', 'missing', 'throws']) {
     context.ToggleLatex();
     assert.equal(host.fullText(), originalText.slice(0, selectionStart) + 'Tìm $x$, hãy $a$' + originalText.slice(selectionEnd), label + ': prose and outside equations preserved');
     assert.deepEqual(converted.slice().sort(), ['a', 'x'], label + ': only selected equations converted');
-    assert.equal(alerts.length, 1, label + ': one result');
-    assert.match(alerts[0], /Found: 2[\s\S]*Converted: 2[\s\S]*Skipped\/Errors: 0/, label);
+    assert.deepEqual(alerts, []);
   }
 }
 console.log('WPS document-collection selection fallback regressions passed');
@@ -2322,8 +2319,7 @@ for (const fieldMode of ['inlineShape', 'codeResult', 'hiddenDelimiters']) {
   assert.equal(host.fullText(), prefix + '$x$' + middle + '$a$. Sau.', label + ': prose preserved, no orphan field codes');
   assert.deepEqual(converted.slice().sort(), ['a', 'x'], label);
   assert.equal(fieldUpdates, 0, label + ': no field updates required');
-  assert.equal(alerts.length, 1, label);
-  assert.match(alerts[0], /Found: 2[\s\S]*Converted: 2[\s\S]*Skipped\/Errors: 0/, label);
+  assert.deepEqual(alerts, []);
 }
 console.log('WPS unsaved EMBED field selection regressions passed');
 
@@ -2602,9 +2598,7 @@ for (const scenario of [
   c.ToggleLatex();
   assert.equal(fullText(), scenario.expected.join('\r') + scenario.cellSuffix, scenario.name + ': clean replacement with no duplicated line');
   assert.equal(doc.Range(0, fullText().length).OMaths.Count, 0, scenario.name + ': no remaining OMML');
-  if (scenario.lines.length > 1) {
-    assert.match(alerts.at(-1), new RegExp(`Found: ${scenario.lines.length}[\\s\\S]*Converted: ${scenario.lines.length}[\\s\\S]*Skipped\\/Errors: 0`), scenario.name);
-  }
+  assert.deepEqual(alerts, []);
 }
 console.log('WPS table-cell and single-paragraph OMML Toggle LaTeX tests passed');
 
@@ -2871,7 +2865,7 @@ console.log('WPS MCE-aware OMML traversal and multi-oMathPara tests passed');
   assert.equal(docText, 'See $mt1$ + $om1$ outside OOOO', 'full field replaced, inside ZWNJ cleaned, outside om2 untouched');
   assert.equal(tokens.length, 1);
   assert.equal(tokens[0].id, 'om2');
-  assert.match(alerts.at(-1), /Found: 2[\s\S]*Converted: 2[\s\S]*Skipped\/Errors: 0/);
+  assert.deepEqual(alerts, []);
 }
 console.log('WPS deduplication, full sourceEnd, and Phase 2 reconciliation tests passed');
 

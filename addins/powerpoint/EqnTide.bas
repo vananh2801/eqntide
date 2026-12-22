@@ -116,7 +116,7 @@ Private Const NATIVE_SOURCE_CONFLICT As Long = vbObjectError + 151
 
 Private Function BeginNativeAction() As Boolean
     If m_ActionBusy Then
-        MsgBox "An equation conversion is already running. Wait for it to finish.", vbInformation, "EqnTide"
+        NotifyEqnTide "action_busy", "info", "An equation conversion is already running. Wait for it to finish."
         Exit Function
     End If
     m_ActionBusy = True
@@ -128,7 +128,7 @@ Private Function BeginNativeAction() As Boolean
 Unavailable:
     m_ActionBusy = False
     Set m_ActionOwner = Nothing
-    MsgBox "Open a presentation before editing equations.", vbInformation, "EqnTide"
+    NotifyEqnTide "no_active_slide", "info", "Open a presentation slide before editing equations."
 End Function
 
 Private Sub EndNativeAction()
@@ -302,7 +302,7 @@ Public Sub BatchConverterMacro()
     CreateObject("WScript.Shell").Run "eqntide://open?tab=batch", 1, False
     Exit Sub
 LaunchError:
-    MsgBox "Please install EqnTide desktop and register its URI handler.", vbExclamation, "EqnTide"
+    NotifyEqnTide "uri_handler_missing", "error", "Please install EqnTide desktop and register its URI handler.", allowBridge:=False
 End Sub
 
 Public Sub ToggleLatexMacro()
@@ -315,7 +315,7 @@ Public Sub ToggleLatexMacro()
     Dim slide As Object
     Set slide = GetActiveSlide()
     If slide Is Nothing Then
-        MsgBox "Open a presentation slide before toggling equations.", vbInformation, "EqnTide"
+        NotifyEqnTide "no_active_slide", "info", "Open a presentation slide before editing equations."
         GoTo ToggleActionCleanup
     End If
 
@@ -332,23 +332,22 @@ Public Sub ToggleLatexMacro()
     ElseIf selType = ppSelectionShapes Then
         ToggleSelectedShapes slide, sel, actionId, batchFound, batchConverted, bridgeAborted, lastHttpErr
     Else
-        MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
+        NotifyEqnTide "toggle_nothing_found", "info", "Place the cursor inside a delimited LaTeX formula or select an EqnTide equation."
         GoTo ToggleActionCleanup
     End If
 
     If Not bridgeAborted Then
         If batchFound > 1 And batchConverted < batchFound Then
-            Dim summaryDetail As String
-            summaryDetail = "Toggle LaTeX completed with errors." & vbCrLf & vbCrLf & _
-                            "Found: " & batchFound & vbCrLf & _
-                            "Converted: " & batchConverted & vbCrLf & _
-                            "Errors: " & (batchFound - batchConverted)
-            If Len(lastHttpErr) > 0 Then
-                summaryDetail = summaryDetail & vbCrLf & vbCrLf & lastHttpErr
+            If batchConverted = 0 Then
+                NotifyEqnTide "toggle_failed", "error", "Toggle LaTeX could not convert any formulas.", _
+                    lastHttpErr, batchFound, batchConverted, batchFound - batchConverted, "toggle_tex", actionId
+            Else
+                NotifyEqnTide "toggle_partial", "warning", "Toggle LaTeX completed with skipped items or errors.", _
+                    lastHttpErr, batchFound, batchConverted, batchFound - batchConverted, "toggle_tex", actionId
             End If
-            MsgBox summaryDetail, vbExclamation, "EqnTide"
         ElseIf batchFound = 1 And batchConverted = 0 And Len(lastHttpErr) > 0 Then
-            MsgBox lastHttpErr, vbExclamation, "EqnTide Bridge"
+            NotifyEqnTide "toggle_failed", "error", "Toggle LaTeX could not convert any formulas.", _
+                detail:=lastHttpErr, operation:="toggle_tex", actionId:=actionId
         End If
     End If
     GoTo ToggleActionCleanup
@@ -361,9 +360,13 @@ ToggleError:
     On Error Resume Next
     If Len(errDesc) = 0 Then errDesc = "VBA Error " & CStr(errNum)
     ReportClientError actionId, "", "toggle_tex", "toggle_latex_macro", errDesc, ""
-    MsgBox "Error in Toggle LaTeX: " & errDesc & vbCrLf & _
-        "Found: " & batchFound & vbCrLf & "Converted: " & batchConverted & vbCrLf & _
-        "Errors: " & (batchFound - batchConverted), vbExclamation, "EqnTide"
+    If errNum = PPT_RECOVERY_REQUIRED Or errNum = NATIVE_SOURCE_CONFLICT Then
+        NotifyEqnTide "toggle_recovery_stopped", "error", "Toggle LaTeX stopped because the slide changed or host recovery was required.", _
+            errDesc, batchFound, batchConverted, batchFound - batchConverted, "toggle_tex", actionId
+    Else
+        NotifyEqnTide "toggle_error", "error", "Toggle LaTeX failed.", _
+            errDesc, batchFound, batchConverted, batchFound - batchConverted, "toggle_tex", actionId
+    End If
     On Error GoTo 0
 ToggleActionCleanup:
     EndNativeAction
@@ -388,7 +391,7 @@ Private Sub ToggleSelectionText( _
     Dim parentShape As Object
     Set parentShape = ResolveParentShape(selTr)
     If parentShape Is Nothing Then
-        MsgBox "Place the cursor inside a textbox formula or select an equation.", vbInformation, "EqnTide"
+        NotifyEqnTide "toggle_nothing_found", "info", "Place the cursor inside a delimited LaTeX formula or select an EqnTide equation."
         Exit Sub
     End If
 
@@ -446,7 +449,7 @@ Private Sub ToggleSelectionText( _
         End If
     End If
     If hasOverlappingMathZone Then
-        MsgBox "Native OMML equations are not supported in PowerPoint.", vbInformation, "EqnTide"
+        NotifyEqnTide "omml_unsupported_in_slides", "info", "Native OMML equations are not supported in PowerPoint."
         Exit Sub
     End If
 
@@ -462,7 +465,8 @@ Private Sub ToggleSelectionText( _
                     bridgeAborted = True
                 ElseIf Len(lastHttpErr) > 0 Then
                     ReportClientError actionId, "", "toggle_tex", "analyze_latex_bare", lastHttpErr, Left$(selText, 200)
-                    MsgBox lastHttpErr, vbExclamation, "EqnTide Bridge"
+                    NotifyEqnTide "toggle_unsupported_formula", "warning", "Skipped an unsupported formula or equation.", _
+                        detail:=lastHttpErr, operation:="toggle_tex", actionId:=actionId
                     bridgeAborted = True
                 End If
                 Exit Sub
@@ -485,7 +489,7 @@ Private Sub ToggleSelectionText( _
         End If
     End If
 
-    MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
+    NotifyEqnTide "toggle_nothing_found", "info", "Place the cursor inside a delimited LaTeX formula or select an EqnTide equation."
 End Sub
 
 Private Sub ToggleSelectedShapes( _
@@ -502,7 +506,7 @@ Private Sub ToggleSelectedShapes( _
     Dim shpCount As Long
     shpCount = shpRange.Count
     If shpCount = 0 Then
-        MsgBox "Select an equation shape or delimited LaTeX textbox.", vbInformation, "EqnTide"
+        NotifyEqnTide "toggle_nothing_found", "info", "Place the cursor inside a delimited LaTeX formula or select an EqnTide equation."
         Exit Sub
     End If
 
@@ -629,9 +633,9 @@ Private Sub ToggleSelectedShapes( _
 
     If Not anyHandled Then
         If skippedOmml > 0 Then
-            MsgBox "Native OMML equations are not supported in PowerPoint.", vbInformation, "EqnTide"
+            NotifyEqnTide "omml_unsupported_in_slides", "info", "Native OMML equations are not supported in PowerPoint."
         Else
-            MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
+            NotifyEqnTide "toggle_nothing_found", "info", "Place the cursor inside a delimited LaTeX formula or select an EqnTide equation."
         End If
     End If
 End Sub
@@ -731,7 +735,8 @@ Private Function QueueDelimitedLatexInTextRange( _
             bridgeAborted = True
         ElseIf Len(lastHttpErr) > 0 Then
             ReportClientError actionId, "", "toggle_tex", "analyze_latex", lastHttpErr, Left$(scopeText, 200)
-            MsgBox lastHttpErr, vbExclamation, "EqnTide Bridge"
+            NotifyEqnTide "toggle_unsupported_formula", "warning", "Skipped an unsupported formula or equation.", _
+                detail:=lastHttpErr, operation:="toggle_tex", actionId:=actionId
             bridgeAborted = True
         End If
         Exit Function
@@ -1126,7 +1131,7 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
     Dim slide As Object
     Set slide = GetActiveSlide()
     If slide Is Nothing Then
-        MsgBox "Open a presentation slide before editing equations.", vbInformation, "EqnTide"
+        NotifyEqnTide "no_active_slide", "info", "Open a presentation slide before editing equations."
         GoTo EditorActionCleanup
     End If
 
@@ -1167,13 +1172,13 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
                     End If
                 Next multiIdx
                 If multiEqCount > 1 Then
-                    MsgBox "Multiple equations are selected. Select a single EqnTide equation to edit.", vbInformation, "EqnTide"
+                    NotifyEqnTide "edit_multiple_selected", "info", "Multiple objects are selected. Select a single EqnTide equation picture to edit."
                 Else
-                    MsgBox "Multiple objects are selected. Select a single EqnTide equation to edit.", vbInformation, "EqnTide"
+                    NotifyEqnTide "edit_multiple_selected", "info", "Multiple objects are selected. Select a single EqnTide equation picture to edit."
                 End If
                 GoTo EditorActionCleanup
             ElseIf sel.ShapeRange.Count = 0 Then
-                MsgBox "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.", vbInformation, "EqnTide"
+                NotifyEqnTide "edit_select_single_equation", "info", "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX."
                 GoTo EditorActionCleanup
             End If
             Set targetShape = sel.ShapeRange.Item(1)
@@ -1181,11 +1186,11 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
             If targetShape.Type = msoPicture Or targetShape.Type = msoLinkedPicture Then
                 Dim picDepth As Single, picMode As String, picLatex As String, picMathml As String
                 If Not TryReadEqnTidePictureMetadata(targetShape, picMathml, picLatex, fontPt, picDepth, picMode) Then
-                    MsgBox "Selected shape is not an EqnTide equation.", vbInformation, "EqnTide"
+                    NotifyEqnTide "edit_invalid_picture_metadata", "info", "The selected picture does not contain EqnTide equation metadata."
                     GoTo EditorActionCleanup
                 End If
                 If LCase$(picMode) = "omml" Then
-                    MsgBox "Editing native OMML equations is not supported in PowerPoint.", vbInformation, "EqnTide"
+                    NotifyEqnTide "omml_unsupported_in_slides", "info", "Native OMML equations are not supported in PowerPoint."
                     GoTo EditorActionCleanup
                 End If
                 If Len(picMathml) > 0 Then
@@ -1195,7 +1200,7 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
                     inputData = picLatex
                     inputFormat = "latex"
                 Else
-                    MsgBox "Selected picture does not contain EqnTide equation metadata.", vbInformation, "EqnTide"
+                    NotifyEqnTide "edit_invalid_picture_metadata", "info", "The selected picture does not contain EqnTide equation metadata."
                     GoTo EditorActionCleanup
                 End If
                 initialMode = "mathtype"
@@ -1210,16 +1215,16 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
                 On Error GoTo EditError
                 If Not shpZones Is Nothing Then
                     If shpZones.Count > 0 Then
-                        MsgBox "Editing native OMML equations is not supported in PowerPoint.", vbInformation, "EqnTide"
+                        NotifyEqnTide "omml_unsupported_in_slides", "info", "Native OMML equations are not supported in PowerPoint."
                         GoTo EditorActionCleanup
                     End If
                 End If
-                MsgBox "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.", vbInformation, "EqnTide"
+                NotifyEqnTide "edit_select_single_equation", "info", "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX."
                 GoTo EditorActionCleanup
             ElseIf targetShape.Type = msoGroup Or targetShape.Type = msoLinkedOLEObject Or targetShape.Type = msoLinkedGraphic Then
                 RequireReplaceablePptShape slide, targetShape
             Else
-                MsgBox "Selected shape is not an EqnTide equation.", vbInformation, "EqnTide"
+                NotifyEqnTide "edit_select_single_equation", "info", "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX."
                 GoTo EditorActionCleanup
             End If
         ElseIf selType = ppSelectionText Then
@@ -1235,14 +1240,14 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
                 If Not selTr2 Is Nothing Then Set targetMz = FindMathZoneAtTextRange(parentShape, selTr2)
                 If targetMz Is Nothing Then Set targetMz = FindMathZoneAtTextRange(parentShape, selTr)
                 If Not targetMz Is Nothing Then
-                    MsgBox "Editing native OMML equations is not supported in PowerPoint.", vbInformation, "EqnTide"
+                    NotifyEqnTide "omml_unsupported_in_slides", "info", "Native OMML equations are not supported in PowerPoint."
                     GoTo EditorActionCleanup
                 End If
             End If
-            MsgBox "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.", vbInformation, "EqnTide"
+            NotifyEqnTide "edit_select_single_equation", "info", "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX."
             GoTo EditorActionCleanup
         Else
-            MsgBox "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.", vbInformation, "EqnTide"
+            NotifyEqnTide "edit_select_single_equation", "info", "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX."
             GoTo EditorActionCleanup
         End If
     Else
@@ -1376,9 +1381,9 @@ EditError:
     End If
     ReportClientError actionId, sessionId, opName, "native_edit", message, Left$(inputData, 200)
     If editExisting Then
-        MsgBox "Failed to edit EqnTide equation: " & message, vbExclamation, "EqnTide"
+        NotifyEqnTide "edit_failed", "error", "Failed to edit equation.", detail:=message, operation:=opName, actionId:=actionId
     Else
-        MsgBox "Failed to insert EqnTide equation: " & message, vbExclamation, "EqnTide"
+        NotifyEqnTide "insert_failed", "error", "Failed to insert equation.", detail:=message, operation:=opName, actionId:=actionId
     End If
     On Error GoTo 0
 EditorActionCleanup:
@@ -1439,7 +1444,7 @@ Private Sub ApplySessionReadyResult( _
         DeleteTempFileQuietly emfPath
         DeleteTempFileQuietly pngPath
         DeleteTempFileQuietly pptxPath
-        MsgBox "OMML insertion is not supported in PowerPoint.", vbInformation, "EqnTide"
+        NotifyEqnTide "omml_unsupported_in_slides", "info", "Native OMML equations are not supported in PowerPoint."
     End If
 End Sub
 
@@ -2550,6 +2555,53 @@ End Function
 ' Bridge Token Auth, Target Sync, HTTP Client & JSON Helpers
 ' =========================================================================
 
+Private Sub NotifyEqnTide(ByVal code As String, ByVal level As String, ByVal message As String, Optional ByVal detail As String = "", Optional ByVal foundCount As Long = -1, Optional ByVal convertedCount As Long = -1, Optional ByVal skippedCount As Long = -1, Optional ByVal operation As String = "", Optional ByVal actionId As String = "", Optional ByVal allowBridge As Boolean = True)
+    On Error GoTo Fallback
+    If allowBridge Then
+        Dim token As String
+        token = ReadBridgeToken()
+        If Len(token) > 0 Then
+            Dim payload As String
+            payload = "{""source_app"":" & JsonEscape(SOURCE_APP) & _
+                ",""code"":" & JsonEscape(code) & ",""level"":" & JsonEscape(level) & _
+                ",""message"":" & JsonEscape(message)
+            If Len(actionId) > 0 Then payload = payload & ",""action_id"":" & JsonEscape(actionId)
+            If Len(operation) > 0 Then payload = payload & ",""operation"":" & JsonEscape(operation)
+            If Len(detail) > 0 Then payload = payload & ",""detail"":" & JsonEscape(detail)
+            If foundCount >= 0 Then
+                payload = payload & ",""stats"":{""found"":" & CStr(foundCount) & _
+                    ",""converted"":" & CStr(convertedCount) & ",""skipped"":" & CStr(skippedCount) & "}"
+            End If
+            payload = payload & "}"
+
+            Dim http As Object
+            Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+            http.setTimeouts 250, 250, 400, 600
+            http.Open "POST", BRIDGE_ROOT & "/dialog/notify", False
+            http.setRequestHeader "Content-Type", "application/json"
+            http.setRequestHeader "X-EqnTide-Token", token
+            http.send payload
+            If http.Status = 202 Or http.Status = 200 Then Exit Sub
+        End If
+    End If
+Fallback:
+    On Error GoTo -1
+    On Error GoTo 0
+    Dim fallbackText As String, icon As VbMsgBoxStyle
+    fallbackText = message
+    If foundCount >= 0 Then
+        fallbackText = fallbackText & vbCrLf & vbCrLf & "Found: " & foundCount & vbCrLf & _
+            "Converted: " & convertedCount & vbCrLf & "Skipped / Errors: " & skippedCount
+    End If
+    If Len(detail) > 0 Then fallbackText = fallbackText & vbCrLf & vbCrLf & detail
+    Select Case level
+        Case "warning": icon = vbExclamation
+        Case "error": icon = vbCritical
+        Case Else: icon = vbInformation
+    End Select
+    MsgBox fallbackText, icon, "EqnTide"
+End Sub
+
 Private Function ReadBridgeToken() As String
     If Len(m_CachedBridgeToken) > 0 Then
         ReadBridgeToken = m_CachedBridgeToken
@@ -2698,7 +2750,7 @@ Private Function SendBridgePostJson( _
             errKind = BRIDGE_ERR_HTTP
             errMsg = "Bridge Server returned HTTP " & m_SnippetHttp.Status & ": " & m_SnippetHttp.responseText
             If showHttpErrors Then
-                MsgBox errMsg, vbExclamation, "EqnTide Bridge"
+                NotifyEqnTide "bridge_request_failed", "error", "EqnTide bridge request failed.", detail:=errMsg
             End If
         End If
         Exit Function
@@ -2726,8 +2778,8 @@ RetryNext:
     errKind = BRIDGE_ERR_CONNECT
     errMsg = "Cannot connect to Bridge Server at " & targetUrl
     If showConnectErrors Then
-        MsgBox errMsg & vbCrLf & _
-               "Please ensure eqntide-desktop.exe (or start-server.bat) is running!", vbCritical, "EqnTide"
+        NotifyEqnTide "bridge_unavailable", "error", _
+            "EqnTide desktop is not running or could not be reached. Launch EqnTide and try again.", detail:=errMsg, allowBridge:=False
     End If
 End Function
 

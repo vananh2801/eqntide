@@ -202,7 +202,7 @@ test('SV06 Writer: duplicate response IDs stop the actual batch without applying
   assert.equal(story.text, '$x$ $y$\r');
   assert.equal(story.objects.length, 0);
   assert.equal(context.g_latexBatchActive, false);
-  assert.match(alerts.at(-1), /Duplicate.*Converted: 0.*Skipped\/Errors: 2/s);
+  assert.match(alerts.at(-1), /Converted: 0.*Skipped \/ Errors: 2.*Duplicate/s);
 });
 
 test('SV05 Writer: relationship renumbering preserves a pending equation but real math changes conflict', () => {
@@ -278,5 +278,5 @@ test('SV03/RB07 Writer: owner invalidation after one commit reports partial coun
   assert.equal(story.text.startsWith('$x$'), true);
   assert.equal(context.g_latexBatchActive, false);
   assert.equal(alerts.length, 1);
-  assert.match(alerts[0], /Found: 2.*Converted: 1.*Skipped\/Errors: 1/s);
+  assert.match(alerts[0], /Found: 2.*Converted: 1.*Skipped \/ Errors: 1/s);
 });

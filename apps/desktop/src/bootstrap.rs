@@ -162,6 +162,14 @@ pub(super) fn run_main() {
         return;
     }
 
+    if args.iter().any(|arg| arg == "--dialog") {
+        if let Err(error) = crate::dialog::run_stdio() {
+            eprintln!("EqnTide dialog failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     std::panic::set_hook(Box::new(|info| {
         let msg = format!("EqnTide crashed unexpectedly:\n\n{info}");
         if let Some(path) = log_file_path("desktop_panic.log") {

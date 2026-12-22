@@ -6,6 +6,7 @@ This verifies the PPAM's XML, Ribbon relationships, and VBA streams, not PowerPo
 
 from io import BytesIO
 from pathlib import Path
+import re
 import sys
 import unittest
 import xml.etree.ElementTree as ET
@@ -209,8 +210,7 @@ class PowerPointRibbonTests(unittest.TestCase):
         self.assertIn('Private Const SOURCE_APP As String = "powerpoint"', source)
         self.assertIn('""source_app"":" & JsonEscape(SOURCE_APP)', source)
         self.assertIn('initialMode = "mathtype"', source)
-        self.assertIn("OMML insertion is not supported in PowerPoint.", source)
-        self.assertIn("Editing native OMML equations is not supported in PowerPoint.", source)
+        self.assertIn("Native OMML equations are not supported in PowerPoint.", source)
         for removed in (
             "ReadPresentationMathZone", "ExtractSlideMath", "ReadMathZoneData",
             "PasteMathML", "InsertOmmlInNewTextbox", "OpenClipboard",
@@ -219,7 +219,7 @@ class PowerPointRibbonTests(unittest.TestCase):
         result_handler = source.split("Private Sub ApplySessionReadyResult(", 1)[1].split("End Sub", 1)[0]
         self.assertIn('If outMode = "mathtype" Then', result_handler)
         self.assertIn("InsertPictureEquation", result_handler)
-        self.assertIn("OMML insertion is not supported", result_handler)
+        self.assertIn("Native OMML equations are not supported in PowerPoint.", result_handler)
         self.assertIn('Declare PtrSafe Sub SleepMs', source)
 
     def test_vba_picture_bridge_contracts_and_guards(self):
@@ -350,13 +350,12 @@ class PowerPointRibbonTests(unittest.TestCase):
         call_batch = source.split("Private Function CallBridgeSnippets(", 1)[1].split("End Function", 1)[0]
 
         self.assertIn("On Error GoTo -1", toggle_macro)
-        self.assertIn("Toggle LaTeX completed with errors.", toggle_macro)
+        self.assertIn("Toggle LaTeX completed with skipped items or errors.", toggle_macro)
         self.assertIn("On Error GoTo -1", edit_macro)
         self.assertIn("Set cancelHttp = CreateObject(", edit_macro)
         self.assertIn('probeHttp.Open "GET", BRIDGE_ROOT & "/session/" & sessionId, False', edit_macro)
         self.assertIn("RequireReplaceablePptShape slide, targetShape", edit_macro)
-        self.assertIn("Multiple equations are selected. Select a single EqnTide equation to edit.", edit_macro)
-        self.assertIn("Multiple objects are selected. Select a single EqnTide equation to edit.", edit_macro)
+        self.assertIn("Multiple objects are selected. Select a single EqnTide equation picture to edit.", edit_macro)
         self.assertIn("Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.", edit_macro)
         self.assertNotIn("FindDelimitedLatexAtCaret", source)
         self.assertNotIn("StripDelimiters", source)
@@ -388,18 +387,118 @@ class PowerPointRibbonTests(unittest.TestCase):
         self.assertIn('eqntide://open', send_post)
         self.assertIn("CleanupBatchResultFiles results, 0, resultCount", call_batch)
         self.assertNotIn('Toggle LaTeX Succeeded!', toggle_macro)
-        self.assertIn('If Len(lastHttpErr) > 0 Then', toggle_macro)
         toggle_shapes = source.split('Private Sub ToggleSelectedShapes(', 1)[1].split('End Sub', 1)[0]
         self.assertIn('If LCase$(eqMode) = "omml" Then', toggle_shapes)
         self.assertIn('No LaTeX source stored for an equation shape.', toggle_shapes)
         get_slide = source.split('Private Function GetActiveSlide(', 1)[1].split('End Function', 1)[0]
         self.assertIn('win.Selection.SlideRange(1)', get_slide)
-        self.assertIn('Open a presentation before editing equations.', source)
-        self.assertIn('Failed to edit EqnTide equation: ', edit_macro)
-        self.assertIn('Failed to insert EqnTide equation: ', edit_macro)
+        self.assertIn('Open a presentation slide before editing equations.', source)
+        self.assertIn('Failed to edit equation.', edit_macro)
+        self.assertIn('Failed to insert equation.', edit_macro)
         ns = {'r': 'http://schemas.microsoft.com/office/2009/07/customui'}
         edit_btn = self.ribbon.find('.//r:button[@id="btnEditEquation"]', ns)
         self.assertNotIn('LaTeX', edit_btn.attrib.get('supertip', ''))
+
+    def test_notifications_use_short_authenticated_requests_and_local_fallback(self):
+        source = self.vba_module
+        helper = source.split("Private Sub NotifyEqnTide(", 1)[1].split("End Sub", 1)[0]
+        signature = (
+            'ByVal code As String, ByVal level As String, ByVal message As String, '
+            'Optional ByVal detail As String = "", Optional ByVal foundCount As Long = -1, '
+            'Optional ByVal convertedCount As Long = -1, Optional ByVal skippedCount As Long = -1, '
+            'Optional ByVal operation As String = "", Optional ByVal actionId As String = "", '
+            'Optional ByVal allowBridge As Boolean = True)'
+        )
+        self.assertTrue(helper.startswith(signature))
+        for expected in (
+            'On Error GoTo Fallback', 'If allowBridge Then',
+            'token = ReadBridgeToken()', 'If Len(token) > 0 Then',
+            'Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")',
+            'http.setTimeouts 250, 250, 400, 600',
+            'http.Open "POST", BRIDGE_ROOT & "/dialog/notify", False',
+            'http.setRequestHeader "Content-Type", "application/json"',
+            'http.setRequestHeader "X-EqnTide-Token", token', 'http.send payload',
+            'If http.Status = 202 Or http.Status = 200 Then Exit Sub',
+            'If foundCount >= 0 Then',
+            'Case "warning": icon = vbExclamation',
+            'Case "error": icon = vbCritical', 'Case Else: icon = vbInformation',
+            'fallbackText = message',
+            'fallbackText & vbCrLf & vbCrLf & "Found: " & foundCount & vbCrLf',
+            '"Converted: " & convertedCount & vbCrLf & "Skipped / Errors: " & skippedCount',
+            'If Len(detail) > 0 Then fallbackText = fallbackText & vbCrLf & vbCrLf & detail',
+            'MsgBox fallbackText, icon, "EqnTide"',
+        ):
+            self.assertIn(expected, helper)
+        for field, variable in (
+            ('source_app', 'SOURCE_APP'), ('code', 'code'), ('level', 'level'),
+            ('message', 'message'), ('action_id', 'actionId'),
+            ('operation', 'operation'), ('detail', 'detail'),
+        ):
+            self.assertIn(f'""{field}"":" & JsonEscape({variable})', helper)
+        for variable in ('actionId', 'operation', 'detail'):
+            self.assertIn(f'If Len({variable}) > 0 Then payload = payload &', helper)
+        self.assertIn('""stats"":{""found"":" & CStr(foundCount)', helper)
+        self.assertIn('""converted"":" & CStr(convertedCount)', helper)
+        self.assertIn('""skipped"":" & CStr(skippedCount)', helper)
+        self.assertLess(helper.index('If allowBridge Then'), helper.index('ReadBridgeToken()'))
+        self.assertLess(helper.index('If Len(token) > 0 Then'), helper.index('CreateObject('))
+        self.assertLess(helper.index('Then Exit Sub'), helper.index('Fallback:'))
+        for forbidden in ('eqntide://open', 'SendBridgePostJson', 'WaitForBridgeReady', 'm_SnippetHttp'):
+            self.assertNotIn(forbidden, helper)
+        outside_helper = source.replace('Private Sub NotifyEqnTide(' + helper + 'End Sub', '')
+        self.assertNotRegex(outside_helper, r'(?i)\bMsgBox\b')
+        self.assertEqual(source.count('MsgBox '), 1)
+        for obsolete in ('Toggle LaTeX Succeeded!', 'start-server.bat', 'EqnTide Bridge'):
+            self.assertNotIn(obsolete, source)
+        self.assertTrue((ROOT / 'addins/powerpoint/EqnTide.bas').read_bytes().isascii())
+
+    def test_notification_codes_use_standard_english_messages(self):
+        source = self.vba_module.replace(' _\r\n', '').replace(' _\n', '')
+        expected = {
+            'action_busy': ('info', 'An equation conversion is already running. Wait for it to finish.'),
+            'no_active_slide': ('info', 'Open a presentation slide before editing equations.'),
+            'toggle_nothing_found': ('info', 'Place the cursor inside a delimited LaTeX formula or select an EqnTide equation.'),
+            'toggle_partial': ('warning', 'Toggle LaTeX completed with skipped items or errors.'),
+            'toggle_failed': ('error', 'Toggle LaTeX could not convert any formulas.'),
+            'toggle_recovery_stopped': ('error', 'Toggle LaTeX stopped because the slide changed or host recovery was required.'),
+            'toggle_unsupported_formula': ('warning', 'Skipped an unsupported formula or equation.'),
+            'edit_multiple_selected': ('info', 'Multiple objects are selected. Select a single EqnTide equation picture to edit.'),
+            'edit_select_single_equation': ('info', 'Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.'),
+            'edit_invalid_picture_metadata': ('info', 'The selected picture does not contain EqnTide equation metadata.'),
+            'omml_unsupported_in_slides': ('info', 'Native OMML equations are not supported in PowerPoint.'),
+            'insert_failed': ('error', 'Failed to insert equation.'),
+            'edit_failed': ('error', 'Failed to edit equation.'),
+            'toggle_error': ('error', 'Toggle LaTeX failed.'),
+            'bridge_request_failed': ('error', 'EqnTide bridge request failed.'),
+            'bridge_unavailable': ('error', 'EqnTide desktop is not running or could not be reached. Launch EqnTide and try again.'),
+            'uri_handler_missing': ('error', 'Please install EqnTide desktop and register its URI handler.'),
+        }
+        calls = re.findall(r'NotifyEqnTide "([a-z_]+)", "([a-z]+)",\s*"([^"]*)"([^\r\n]*)', source)
+        self.assertEqual({code for code, *_ in calls}, set(expected))
+        for code, level, message, arguments in calls:
+            with self.subTest(code=code):
+                self.assertEqual((level, message), expected[code])
+                if code in ('bridge_unavailable', 'uri_handler_missing'):
+                    self.assertIn('allowBridge:=False', arguments)
+                if code in ('toggle_partial', 'toggle_recovery_stopped', 'toggle_error'):
+                    self.assertIn('batchFound, batchConverted, batchFound - batchConverted', arguments)
+
+    def test_toggle_success_is_silent_and_failures_include_details(self):
+        toggle = self.vba_module.split('Public Sub ToggleLatexMacro()', 1)[1].split('End Sub', 1)[0]
+        summary = toggle.split('If Not bridgeAborted Then', 1)[1].split('GoTo ToggleActionCleanup', 1)[0]
+        self.assertIn('If batchFound > 1 And batchConverted < batchFound Then', summary)
+        self.assertIn('If batchConverted = 0 Then', summary)
+        failed, partial = summary.split('            Else', 1)
+        self.assertIn('NotifyEqnTide "toggle_failed", "error"', failed)
+        self.assertIn('NotifyEqnTide "toggle_partial", "warning"', partial)
+        self.assertEqual(summary.count('lastHttpErr, batchFound, batchConverted, batchFound - batchConverted'), 2)
+        single = summary.split('ElseIf batchFound = 1 And batchConverted = 0 And Len(lastHttpErr) > 0 Then', 1)[1]
+        self.assertIn('NotifyEqnTide "toggle_failed", "error"', single)
+        self.assertIn('detail:=lastHttpErr', single)
+        self.assertEqual(summary.count('NotifyEqnTide '), 3)
+        self.assertNotIn('Else\r\n', single)
+        self.assertNotIn('Else\n', single)
+        self.assertIn('If errNum = PPT_RECOVERY_REQUIRED Or errNum = NATIVE_SOURCE_CONFLICT Then', toggle)
 
     def test_powerpoint_memory_and_run_snapshot_contracts(self):
         source = self.vba_module

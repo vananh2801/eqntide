@@ -32,7 +32,7 @@ pub(crate) fn is_software_adapter_name(name: &str) -> bool {
 }
 
 /// Registers the bundled Nunito, JetBrains Mono NL, and STIX Two fonts with `egui_ctx`.
-pub(super) fn register_fonts(egui_ctx: &egui::Context) {
+pub(crate) fn register_fonts(egui_ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
         "nunito".into(),

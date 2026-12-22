@@ -1,5 +1,51 @@
 // wps-slides: bridge responsibilities.
 
+function formatEqnTideFallbackNotice(options) {
+  var text = options.message;
+  if (options.stats) {
+    text += "\n\nFound: " + options.stats.found + "\nConverted: " + options.stats.converted +
+      "\nSkipped / Errors: " + options.stats.skipped;
+  }
+  if (typeof options.detail === "string" && options.detail.length > 0) text += "\n\n" + options.detail;
+  return text;
+}
+
+/** Show a notice through an authenticated running bridge, with a local fallback. */
+function notifyEqnTide(options) {
+  var fallbackText = formatEqnTideFallbackNotice(options);
+  var settled = false;
+  function fallback() {
+    if (settled) return;
+    settled = true;
+    alert(fallbackText);
+  }
+  if (options.allowBridge === false) { fallback(); return; }
+  try {
+    var token = getBridgeToken();
+    if (!token || typeof XMLHttpRequest === "undefined") { fallback(); return; }
+    var payload = { source_app: SOURCE_APP, code: options.code, level: options.level || "info", message: options.message };
+    ["detail", "stats", "operation", "actionId"].forEach(function (name) {
+      if (options[name] !== null && typeof options[name] !== "undefined") {
+        payload[name === "actionId" ? "action_id" : name] = options[name];
+      }
+    });
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", BRIDGE_URL + "/dialog/notify", true);
+    xhr.setRequestHeader("Content-Type", "application/json");
+    xhr.setRequestHeader("X-EqnTide-Token", token);
+    xhr.timeout = 500;
+    xhr.onreadystatechange = function () {
+      try {
+        if (settled || xhr.readyState !== 4) return;
+        if (xhr.status === 200 || xhr.status === 202) settled = true;
+        else fallback();
+      } catch (_) { fallback(); }
+    };
+    xhr.onerror = xhr.ontimeout = xhr.onabort = fallback;
+    xhr.send(JSON.stringify(payload));
+  } catch (_) { fallback(); }
+}
+
 function getBridgeToken() {
   if (g_bridgeToken) return g_bridgeToken;
   try {
@@ -225,8 +271,13 @@ function ensureBridgeRunning(callback, context) {
       }
       if (!launched) { launched = true; g_bridgeToken = null; ColdStartDesktopEditor(); }
       if (++attempts >= 30) {
-        if (context) failOfficeAction(context, "EqnTide did not start. Launch the desktop app and try again.");
-        else alert("EqnTide is currently not running. Launch EqnTide and try again.");
+        if (context) {
+          reportClientError({ action_id: context.actionId, session_id: context.sessionId,
+            operation: context.operation, stage: "session_lifecycle",
+            message: "EqnTide did not start. Launch the desktop app and try again." });
+          finishOfficeAction(context, "failed", true);
+        }
+        notifyEqnTide({ code: "bridge_unavailable", level: "error", message: "EqnTide desktop is not running or could not be reached. Launch EqnTide and try again.", allowBridge: false });
         return;
       }
       var timer = setTimeout(function () {

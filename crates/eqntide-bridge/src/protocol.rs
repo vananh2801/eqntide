@@ -2,6 +2,78 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Severity of an add-in dialog notice.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DialogLevel {
+    /// Informational notice.
+    #[default]
+    Info,
+    /// Recoverable issue requiring attention.
+    Warning,
+    /// Operation failure.
+    Error,
+}
+
+/// Conversion counts displayed with an add-in notice.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DialogNoticeStats {
+    /// Number of equations found.
+    pub found: u32,
+    /// Number of equations converted.
+    pub converted: u32,
+    /// Number of equations skipped.
+    pub skipped: u32,
+}
+
+/// Request payload for authenticated `POST /dialog/notify`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DialogNotifyRequest {
+    /// Add-in host identifier.
+    pub source_app: Option<String>,
+    /// Client action identifier for correlation.
+    pub action_id: Option<String>,
+    /// Operation that produced the notice.
+    pub operation: Option<String>,
+    /// Stable notice identifier, limited to 64 characters.
+    pub code: String,
+    /// Notice severity, defaulting to informational.
+    pub level: DialogLevel,
+    /// Optional dialog title, limited to 200 characters.
+    pub title: Option<String>,
+    /// Main notice text, limited to 4096 characters.
+    pub message: String,
+    /// Optional diagnostic text, limited to 16384 characters.
+    pub detail: Option<String>,
+    /// Optional conversion counts.
+    pub stats: Option<DialogNoticeStats>,
+}
+
+impl DialogNotifyRequest {
+    /// Strip terminal escapes and controls, trim whitespace, and bound text lengths.
+    pub fn sanitize(mut self) -> Self {
+        self.source_app = self
+            .source_app
+            .map(|value| sanitize_dialog_text(&value, 64, false));
+        self.action_id = self
+            .action_id
+            .map(|value| sanitize_dialog_text(&value, 64, false));
+        self.operation = self
+            .operation
+            .map(|value| sanitize_dialog_text(&value, 64, false));
+        self.code = sanitize_dialog_text(&self.code, 64, false);
+        self.title = self
+            .title
+            .map(|value| sanitize_dialog_text(&value, 200, false));
+        self.message = sanitize_dialog_text(&self.message, 4096, true);
+        self.detail = self
+            .detail
+            .map(|value| sanitize_dialog_text(&value, 16384, true));
+        self
+    }
+}
+
 /// Response returned by `GET /health`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HealthResponse {
@@ -396,3 +468,70 @@ fn default_font_pt() -> f32 {
 fn default_to_target() -> String {
     "omml".into()
 }
+
+// Consume complete ANSI CSI, string, and simple escape sequences before filtering text.
+fn sanitize_dialog_text(raw: &str, limit: usize, multiline: bool) -> String {
+    let mut cleaned = String::new();
+    let mut chars = raw.chars().peekable();
+    while let Some(character) = chars.next() {
+        match character {
+            '\x1b' => match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    skip_dialog_csi(&mut chars);
+                }
+                Some(']' | 'P' | 'X' | '^' | '_') => {
+                    chars.next();
+                    skip_dialog_control_string(&mut chars);
+                }
+                Some(_) => {
+                    for escaped in chars.by_ref() {
+                        if !(' '..='/').contains(&escaped) {
+                            break;
+                        }
+                    }
+                }
+                None => {}
+            },
+            '\u{009b}' => skip_dialog_csi(&mut chars),
+            '\u{0090}' | '\u{0098}' | '\u{009d}' | '\u{009e}' | '\u{009f}' => {
+                skip_dialog_control_string(&mut chars);
+            }
+            '\r' if !multiline && chars.peek() != Some(&'\n') => cleaned.push(' '),
+            '\n' if !multiline => cleaned.push(' '),
+            '\n' | '\t' => cleaned.push(character),
+            character if !character.is_control() => cleaned.push(character),
+            _ => {}
+        }
+    }
+    cleaned
+        .trim()
+        .chars()
+        .take(limit)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn skip_dialog_csi(chars: &mut impl Iterator<Item = char>) {
+    for character in chars.by_ref() {
+        if ('@'..='~').contains(&character) {
+            break;
+        }
+    }
+}
+
+fn skip_dialog_control_string(chars: &mut std::iter::Peekable<impl Iterator<Item = char>>) {
+    while let Some(character) = chars.next() {
+        if matches!(character, '\x07' | '\u{009c}') {
+            break;
+        }
+        if character == '\x1b' && chars.peek() == Some(&'\\') {
+            chars.next();
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod dialog_tests;

@@ -118,7 +118,11 @@ for (const content of ['See \r', 'See tiếp\r']) {
   assert.equal(selection.Font.Size, 24);
   const failure = context.beginContinuationSession(range, false);
   context.InsertMathTypeEquation = () => false;
-  assert.throws(() => context.HandleSessionResult(result, failure));
+  const alerts = [];
+  context.alert = message => alerts.push(message);
+  context.HandleSessionResult(result, failure);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0], /^Failed to insert equation\.\n\nFailed to insert MathType OLE/);
   assert.equal(context.g_currentAction, null);
   const cancellation = context.beginContinuationSession(range, false);
   context.HandleSessionResult({ status: 'cancelled' }, cancellation);

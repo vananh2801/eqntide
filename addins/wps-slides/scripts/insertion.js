@@ -113,7 +113,7 @@ function HandleSessionResult(waitData, ctx) {
         message: "EqnTide did not return an equation picture to insert.",
         context_preview: waitData.latex
       });
-      if (!ctx.suppressAlert) alert("EqnTide did not return an equation picture to insert.");
+      if (!ctx.suppressAlert) notifyEqnTide({ code: "insert_failed", level: "error", message: "Failed to insert equation.", detail: "EqnTide did not return an equation picture to insert." });
       return false;
     }
     if (waitData.target_mode === "omml") {
@@ -125,7 +125,7 @@ function HandleSessionResult(waitData, ctx) {
         message: "OMML insertion is not supported in WPS Slides.",
         context_preview: waitData.latex
       });
-      if (!ctx.suppressAlert) alert("OMML insertion is not supported in WPS Slides.");
+      if (!ctx.suppressAlert) notifyEqnTide({ code: "omml_unsupported_in_slides", level: "info", message: "Native OMML equations are not supported in WPS Slides." });
       cleanupTempFiles([waitData.pptx_path]);
       return false;
     }
@@ -157,8 +157,12 @@ function HandleSessionResult(waitData, ctx) {
       message: errMsg,
       context_preview: waitData.latex
     });
-    var opPrefix = ctx.operation === "edit" ? "Failed to edit EqnTide equation: " : "Failed to insert EqnTide equation: ";
-    if (!ctx.suppressAlert) alert(opPrefix + errMsg);
+    if (!ctx.suppressAlert) notifyEqnTide({
+      code: ctx.operation === "edit" ? "edit_failed" : "insert_failed",
+      level: "error",
+      message: ctx.operation === "edit" ? "Failed to edit equation." : "Failed to insert equation.",
+      detail: errMsg, operation: ctx.operation, actionId: ctx.actionId
+    });
     return false;
   } finally {
     cleanupTempFiles([waitData.emf_path, waitData.png_path, waitData.pptx_path]);

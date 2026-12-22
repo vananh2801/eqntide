@@ -55,7 +55,7 @@ function InsertEquation(ctx) {
     ctx.operation = "insert";
     if (!ctx.slide) {
       finishOfficeAction(ctx, "failed", false);
-      alert("Open a presentation slide before inserting equations.");
+      notifyEqnTide({ code: "no_active_slide", level: "info", message: "Open a presentation slide before editing equations." });
       return;
     }
     var fontPt = ctx.fontPt;
@@ -81,7 +81,7 @@ function InsertEquation(ctx) {
       stage: "insert_prepare",
       message: errMsg
     });
-    alert("Failed to insert EqnTide equation: " + errMsg);
+    notifyEqnTide({ code: "insert_failed", level: "error", message: "Failed to insert equation.", detail: errMsg });
   }
 }
 
@@ -307,19 +307,13 @@ function EditEquation(captured) {
     }
     if (!ctx.slide) {
       finishOfficeAction(ctx, "failed", false);
-      alert("Open a presentation slide before editing equations.");
+      notifyEqnTide({ code: "no_active_slide", level: "info", message: "Open a presentation slide before editing equations." });
       return;
     }
 
     if (shapes.length > 1) {
-      var equationShapeCount = 0;
-      for (var i = 0; i < shapes.length; i++) {
-        if (snapshots[i] && snapshots[i].meta) equationShapeCount++;
-      }
       finishOfficeAction(ctx, "failed", false);
-      alert(equationShapeCount > 1
-        ? "Multiple equations are selected. Select a single EqnTide equation to edit."
-        : "Multiple objects are selected. Select a single EqnTide equation to edit.");
+      notifyEqnTide({ code: "edit_multiple_selected", level: "info", message: "Multiple objects are selected. Select a single EqnTide equation picture to edit." });
       return;
     }
 
@@ -335,13 +329,13 @@ function EditEquation(captured) {
       var meta = ctx.sourceSnapshot.meta;
       if (meta.mode === "omml") {
         finishOfficeAction(ctx, "failed", false);
-        alert("Editing native OMML equations is not supported in WPS Slides.");
+        notifyEqnTide({ code: "omml_unsupported_in_slides", level: "info", message: "Native OMML equations are not supported in WPS Slides." });
         return;
       }
       var data = meta.mathml || meta.latex;
       if (!data) {
         finishOfficeAction(ctx, "failed", false);
-        alert("Selected picture does not contain EqnTide equation metadata.");
+        notifyEqnTide({ code: "edit_invalid_picture_metadata", level: "info", message: "The selected picture does not contain EqnTide equation metadata." });
         return;
       }
       var targetShape = shapes[0];
@@ -378,7 +372,7 @@ function EditEquation(captured) {
     }
 
     finishOfficeAction(ctx, "failed", false);
-    alert("Select a single EqnTide equation picture to edit. Editing native OMML is not supported in WPS Slides; to convert LaTeX text, use Toggle LaTeX.");
+    notifyEqnTide({ code: "edit_select_single_equation", level: "info", message: "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX." });
   } catch (err) {
     finishOfficeAction(ctx, "failed", true);
     var errMsg = err && err.message ? err.message : String(err);
@@ -389,7 +383,7 @@ function EditEquation(captured) {
       stage: "edit_prepare",
       message: errMsg
     });
-    alert("Failed to edit EqnTide equation: " + errMsg);
+    notifyEqnTide({ code: "edit_failed", level: "error", message: "Failed to edit equation.", detail: errMsg });
   }
 }
 

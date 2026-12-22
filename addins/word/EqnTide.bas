@@ -113,7 +113,7 @@ Private Const NATIVE_SOURCE_CONFLICT As Long = vbObjectError + 151
 
 Private Function BeginNativeAction() As Boolean
     If m_ActionBusy Then
-        MsgBox "An equation conversion is already running. Wait for it to finish.", vbInformation, "EqnTide"
+        NotifyEqnTide "action_busy", "info", "An equation conversion is already running. Wait for it to finish."
         Exit Function
     End If
     m_ActionBusy = True
@@ -125,7 +125,7 @@ Private Function BeginNativeAction() As Boolean
 Unavailable:
     m_ActionBusy = False
     Set m_ActionOwner = Nothing
-    MsgBox "Open a document before editing equations.", vbInformation, "EqnTide"
+    NotifyEqnTide "no_active_document", "info", "Open a document before editing equations."
 End Function
 
 Private Sub EndNativeAction()
@@ -754,7 +754,7 @@ Public Sub ToggleLatexMacro()
                     bridgeAborted = True
                 ElseIf Len(lastHttpErr) > 0 Then
                     ReportClientError actionId, "", "toggle_tex", "analyze_latex", lastHttpErr, Left$(txt, 200)
-                    MsgBox lastHttpErr, vbExclamation, "EqnTide Bridge"
+                    NotifyEqnTide "bridge_request_failed", "error", "EqnTide bridge request failed.", detail:=lastHttpErr, operation:="toggle_tex", actionId:=actionId
                     bridgeAborted = True
                 End If
             End If
@@ -943,7 +943,7 @@ Public Sub ToggleLatexMacro()
                             ElseIf Len(shpErrMsg) > 0 Then
                                 lastHttpErr = shpErrMsg
                                 ReportClientError actionId, "", "toggle_tex", "convert_flat_opc_shape", shpErrMsg, ""
-                                MsgBox shpErrMsg, vbExclamation, "EqnTide Bridge"
+                                NotifyEqnTide "bridge_request_failed", "error", "EqnTide bridge request failed.", detail:=shpErrMsg, operation:="toggle_tex", actionId:=actionId
                                 bridgeAborted = True
                             End If
                         End If
@@ -1165,7 +1165,7 @@ Public Sub ToggleLatexMacro()
                         ElseIf Len(omErrMsg) > 0 Then
                             lastHttpErr = omErrMsg
                             ReportClientError actionId, "", "toggle_tex", "convert_flat_opc_omml", omErrMsg, ""
-                            MsgBox omErrMsg, vbExclamation, "EqnTide Bridge"
+                            NotifyEqnTide "bridge_request_failed", "error", "EqnTide bridge request failed.", detail:=omErrMsg, operation:="toggle_tex", actionId:=actionId
                             bridgeAborted = True
                         End If
                     End If
@@ -1219,10 +1219,10 @@ Public Sub ToggleLatexMacro()
     Erase pass1Ends
     If bridgeAborted Or handled Then GoTo Cleanup
     If atCaret Then
-        MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
+        NotifyEqnTide "toggle_nothing_found", "info", "Place the cursor inside a delimited LaTeX formula or select an equation."
     Else
         If rawShapeCount > 0 Or omCount > 0 Or Len(Trim$(txt)) = 0 Then
-            MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
+            NotifyEqnTide "toggle_nothing_found", "info", "Place the cursor inside a delimited LaTeX formula or select an equation."
             GoTo Cleanup
         End If
         Dim bareMatches() As LatexMatchSpan
@@ -1232,12 +1232,12 @@ Public Sub ToggleLatexMacro()
                 bridgeAborted = True
             ElseIf Len(lastHttpErr) > 0 Then
                 ReportClientError actionId, "", "toggle_tex", "analyze_latex_bare", lastHttpErr, Left$(txt, 200)
-                MsgBox lastHttpErr, vbExclamation, "EqnTide Bridge"
+                NotifyEqnTide "bridge_request_failed", "error", "EqnTide bridge request failed.", detail:=lastHttpErr, operation:="toggle_tex", actionId:=actionId
             End If
             GoTo Cleanup
         End If
         If Not bareOk Then
-            MsgBox "Place the cursor inside a delimited LaTeX formula or select an equation.", vbInformation, "EqnTide"
+            NotifyEqnTide "toggle_nothing_found", "info", "Place the cursor inside a delimited LaTeX formula or select an equation."
             GoTo Cleanup
         End If
         Dim cleanLatex As String
@@ -1257,8 +1257,6 @@ Public Sub ToggleLatexMacro()
                 bridgeAborted = True
             ElseIf errKind = BRIDGE_ERR_HTTP Then
                 ReportClientError actionId, "", "toggle_tex", "convert_bare", lastHttpErr, Left$(cleanLatex, 200)
-                MsgBox lastHttpErr, vbExclamation, "EqnTide Bridge"
-                bridgeAborted = True
             ElseIf Len(opc) > 0 Then
                 Set bareTarget = ValidateWordSource(bareSource)
                 InsertFlatOpcInline bareTarget, opc, True
@@ -1275,21 +1273,18 @@ Cleanup:
     Application.StatusBar = False
     On Error GoTo 0
     If Not bridgeAborted Then
-        If batchFound > 1 Then
-            Dim summaryHeading As String, summaryStyle As Long
-            If batchConverted = batchFound Then
-                summaryHeading = "Toggle LaTeX Succeeded!"
-                summaryStyle = vbInformation
+        If batchFound > 1 And batchConverted < batchFound Then
+            If batchConverted = 0 Then
+                NotifyEqnTide "toggle_failed", "error", "Toggle LaTeX could not convert any formulas.", lastHttpErr, batchFound, batchConverted, batchFound - batchConverted, "toggle_tex", actionId
             Else
-                summaryHeading = "Toggle LaTeX completed with errors."
-                summaryStyle = vbExclamation
+                NotifyEqnTide "toggle_partial", "warning", "Toggle LaTeX completed with skipped items or errors.", lastHttpErr, batchFound, batchConverted, batchFound - batchConverted, "toggle_tex", actionId
             End If
-            MsgBox summaryHeading & vbCrLf & vbCrLf & _
-                   "Found: " & batchFound & vbCrLf & _
-                   "Converted: " & batchConverted & vbCrLf & _
-                   "Errors: " & (batchFound - batchConverted), summaryStyle, "EqnTide"
         ElseIf batchFound = 1 And batchConverted = 0 And Len(lastHttpErr) > 0 Then
-            MsgBox lastHttpErr, vbExclamation, "EqnTide Bridge"
+            If InStr(1, lastHttpErr, "HTTP 422:", vbBinaryCompare) > 0 Then
+                NotifyEqnTide "toggle_unsupported_formula", "warning", "Skipped an unsupported formula or equation.", lastHttpErr, batchFound, batchConverted, batchFound - batchConverted, "toggle_tex", actionId
+            Else
+                NotifyEqnTide "toggle_failed", "error", "Toggle LaTeX could not convert any formulas.", lastHttpErr, batchFound, batchConverted, batchFound - batchConverted, "toggle_tex", actionId
+            End If
         End If
     End If
     GoTo ToggleActionCleanup
@@ -1307,9 +1302,11 @@ ErrorHandler:
     Application.StatusBar = False
     On Error GoTo 0
     ReportClientError actionId, "", "toggle_tex", "toggle_latex_macro", errDesc, Left$(txt, 200)
-    MsgBox "Error in Toggle LaTeX: " & errDesc & vbCrLf & _
-        "Found: " & batchFound & vbCrLf & "Converted: " & batchConverted & vbCrLf & _
-        "Errors: " & (batchFound - batchConverted), vbExclamation, "EqnTide"
+    If errNum = WORD_RECOVERY_REQUIRED Or errNum = NATIVE_SOURCE_CONFLICT Then
+        NotifyEqnTide "toggle_recovery_stopped", "error", "Toggle LaTeX stopped because the document changed or host recovery was required.", errDesc, batchFound, batchConverted, batchFound - batchConverted, "toggle_tex", actionId
+    Else
+        NotifyEqnTide "toggle_error", "error", "Toggle LaTeX failed.", errDesc, batchFound, batchConverted, batchFound - batchConverted, "toggle_tex", actionId
+    End If
 ToggleActionCleanup:
     EndNativeAction
 
@@ -1903,7 +1900,7 @@ Public Sub BatchConverterMacro()
     CreateObject("WScript.Shell").Run "eqntide://open?tab=batch", 1, False
     Exit Sub
 LaunchError:
-    MsgBox "Please install EqnTide desktop and register its URI handler.", vbExclamation, "EqnTide"
+    NotifyEqnTide "uri_handler_missing", "error", "Please install EqnTide desktop and register its URI handler.", allowBridge:=False
 End Sub
 
 Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
@@ -1978,10 +1975,10 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
         Dim totalEditEquations As Long
         totalEditEquations = omEditCount + editEqShapeCount
         If totalEditEquations > 1 Then
-            MsgBox "Multiple equations are selected. Select a single MathType or Word equation to edit.", vbInformation, "EqnTide"
+            NotifyEqnTide "edit_multiple_selected", "info", "Multiple equations are selected. Select a single MathType or Office equation to edit."
             GoTo EditorActionCleanup
         ElseIf totalEditEquations = 0 Then
-            MsgBox "Select a single MathType or Word equation to edit. To convert LaTeX text, use Toggle LaTeX.", vbInformation, "EqnTide"
+            NotifyEqnTide "edit_select_single_equation", "info", "Select a single MathType or Office equation to edit. To convert LaTeX text, use Toggle LaTeX."
             GoTo EditorActionCleanup
         ElseIf omEditCount = 1 Then
             Set target = editNativeMath.Range.Duplicate
@@ -2107,9 +2104,9 @@ EditError:
     On Error GoTo 0
     ReportClientError actionId, sessionId, opName, "native_edit", message, Left$(inputData, 200)
     If editExisting Then
-        MsgBox "Failed to edit equation: " & message, vbExclamation, "EqnTide"
+        NotifyEqnTide "edit_failed", "error", "Failed to edit equation.", detail:=message, operation:=opName, actionId:=actionId
     Else
-        MsgBox "Failed to insert equation: " & message, vbExclamation, "EqnTide"
+        NotifyEqnTide "insert_failed", "error", "Failed to insert equation.", detail:=message, operation:=opName, actionId:=actionId
     End If
 EditorActionCleanup:
     EndNativeAction
@@ -3341,6 +3338,48 @@ Private Function HasDelimitedLatexCue(ByRef text As String) As Boolean
     End If
 End Function
 
+Private Sub NotifyEqnTide(ByVal code As String, ByVal level As String, ByVal message As String, Optional ByVal detail As String = "", Optional ByVal foundCount As Long = -1, Optional ByVal convertedCount As Long = -1, Optional ByVal skippedCount As Long = -1, Optional ByVal operation As String = "", Optional ByVal actionId As String = "", Optional ByVal allowBridge As Boolean = True)
+    Dim http As Object, token As String, payload As String
+    Dim fallbackText As String, fallbackStyle As Long
+    On Error GoTo Fallback
+    If allowBridge Then
+        token = ReadBridgeToken()
+        If Len(token) > 0 Then
+            payload = "{""source_app"":""word"",""code"":" & JsonEscape(code) & _
+                      ",""level"":" & JsonEscape(level) & ",""message"":" & JsonEscape(message)
+            If Len(actionId) > 0 Then payload = payload & ",""action_id"":" & JsonEscape(actionId)
+            If Len(operation) > 0 Then payload = payload & ",""operation"":" & JsonEscape(operation)
+            If Len(detail) > 0 Then payload = payload & ",""detail"":" & JsonEscape(detail)
+            If foundCount >= 0 Then
+                payload = payload & ",""stats"":{""found"":" & CStr(foundCount) & _
+                          ",""converted"":" & CStr(convertedCount) & ",""skipped"":" & CStr(skippedCount) & "}"
+            End If
+            payload = payload & "}"
+            Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+            http.setTimeouts 250, 250, 400, 600
+            http.Open "POST", BRIDGE_ROOT & "/dialog/notify", False
+            http.setRequestHeader "Content-Type", "application/json"
+            http.setRequestHeader "X-EqnTide-Token", token
+            http.send payload
+            If http.Status = 202 Or http.Status = 200 Then Exit Sub
+        End If
+    End If
+Fallback:
+    On Error GoTo 0
+    fallbackText = message
+    If foundCount >= 0 Then
+        fallbackText = fallbackText & vbCrLf & vbCrLf & "Found: " & foundCount & vbCrLf & _
+                       "Converted: " & convertedCount & vbCrLf & "Skipped / Errors: " & skippedCount
+    End If
+    If Len(detail) > 0 Then fallbackText = fallbackText & vbCrLf & vbCrLf & detail
+    Select Case level
+        Case "warning": fallbackStyle = vbExclamation
+        Case "error": fallbackStyle = vbCritical
+        Case Else: fallbackStyle = vbInformation
+    End Select
+    MsgBox fallbackText, fallbackStyle, "EqnTide"
+End Sub
+
 Private Function ReadBridgeToken() As String
     If Len(m_CachedBridgeToken) > 0 Then
         ReadBridgeToken = m_CachedBridgeToken
@@ -3505,7 +3544,7 @@ Private Function SendBridgePostJson( _
             errKind = BRIDGE_ERR_HTTP
             errMsg = "Bridge Server returned HTTP " & m_SnippetHttp.Status & ": " & m_SnippetHttp.responseText
             If showHttpErrors Then
-                MsgBox errMsg, vbExclamation, "EqnTide Bridge"
+                NotifyEqnTide "bridge_request_failed", "error", "EqnTide bridge request failed.", detail:=errMsg
             End If
             Exit Function
         End If
@@ -3533,8 +3572,7 @@ RetryNext:
 
     errKind = BRIDGE_ERR_CONNECT
     errMsg = "Cannot connect to Bridge Server at " & targetUrl
-    MsgBox errMsg & vbCrLf & _
-           "Please ensure eqntide-desktop.exe (or start-server.bat) is running!", vbCritical, "EqnTide"
+    NotifyEqnTide "bridge_unavailable", "error", "EqnTide desktop is not running or could not be reached. Launch EqnTide and try again.", detail:=errMsg, allowBridge:=False
 End Function
 
 Private Function CallAnalyzeLatex( _

@@ -4,7 +4,7 @@ function ToggleLatex(captured) {
   var actionId = captured ? captured.actionId : newActionId();
   var action = captured || null;
   try {
-    if (!captured && officeActionIsBusy()) { alert("An equation conversion is already running. Wait for it to finish."); return; }
+    if (!captured && officeActionIsBusy()) { notifyEqnTide({ code: "action_busy", level: "info", message: "An equation conversion is already running. Wait for it to finish." }); return; }
     wpsLog("ToggleLatex clicked");
     var app = wps.Application;
     var selection = captured && captured.clickRange ? captured.clickRange : (app ? app.Selection : null);
@@ -53,7 +53,7 @@ function ToggleLatex(captured) {
                 message: err,
                 context_preview: selText
               });
-              alert("Failed to analyze LaTeX in selection: " + err);
+              notifyEqnTide({ code: "toggle_error", level: "error", message: "Toggle LaTeX failed.", detail: err });
               return;
             }
 
@@ -139,7 +139,7 @@ function ToggleLatex(captured) {
               });
               wpsLog("ToggleLatex: equation collection counts " + JSON.stringify(inventory));
               logMathTypeFieldDiagnostics(doc);
-              alert("No equation or LaTeX code found in the selection!\n\nSelect text containing LaTeX ($...$) or an equation to convert.");
+              notifyEqnTide({ code: "toggle_nothing_found", level: "info", message: "Place the cursor inside a delimited LaTeX formula or select an equation." });
             }
 
             if (analysis.is_bare_latex) {
@@ -159,7 +159,7 @@ function ToggleLatex(captured) {
                       message: bareErr,
                       context_preview: selText
                     });
-                    alert("Failed to analyze LaTeX in selection: " + bareErr);
+                    notifyEqnTide({ code: "toggle_error", level: "error", message: "Toggle LaTeX failed.", detail: bareErr });
                     return;
                   }
                   finishRangeWithBareCheck(Boolean(bareAnalysis && bareAnalysis.is_bare_latex));
@@ -171,7 +171,7 @@ function ToggleLatex(captured) {
                     stage: "toggle_range",
                     message: bareMsg
                   });
-                  alert("Toggle LaTeX failed: " + bareMsg);
+                  notifyEqnTide({ code: "toggle_error", level: "error", message: "Toggle LaTeX failed.", detail: bareMsg });
                 }
               }));
               return;
@@ -185,7 +185,7 @@ function ToggleLatex(captured) {
               stage: "toggle_range",
               message: rangeMsg
             });
-            alert("Toggle LaTeX failed: " + rangeMsg);
+            notifyEqnTide({ code: "toggle_error", level: "error", message: "Toggle LaTeX failed.", detail: rangeMsg });
           }
         }));
       }), action);
@@ -207,7 +207,7 @@ function ToggleLatex(captured) {
               stage: "analyze_latex",
               message: detectErr
             });
-            alert("Failed to analyze LaTeX at cursor: " + detectErr);
+            notifyEqnTide({ code: "toggle_error", level: "error", message: "Toggle LaTeX failed.", detail: detectErr });
             return;
           }
 
@@ -286,7 +286,7 @@ function ToggleLatex(captured) {
                       stage: "dom_replace",
                       message: domMsg
                     });
-                    alert("Failed to replace equation with LaTeX: " + domMsg);
+                    notifyEqnTide({ code: "toggle_error", level: "error", message: "Toggle LaTeX failed.", detail: domMsg });
                   }
                 } else {
                   var errMsg = responseText;
@@ -303,7 +303,7 @@ function ToggleLatex(captured) {
                       message: "HTTP " + status + ": " + errMsg
                     });
                   }
-                  alert((status === 422 ? "Skipped unsupported equation: " : "Failed to convert equation to LaTeX: ") + errMsg);
+                  notifyEqnTide({ code: status === 422 ? "toggle_unsupported_formula" : "toggle_error", level: status === 422 ? "warning" : "error", message: status === 422 ? "Skipped an unsupported formula or equation." : "Toggle LaTeX failed.", detail: errMsg, operation: "toggle_tex", actionId: actionId });
                 }
               }),
               60000
@@ -322,7 +322,7 @@ function ToggleLatex(captured) {
 
           if (!targetLatexRange || !rawLatexText) {
             wpsLog("ToggleLatex: no equation or LaTeX found at cursor");
-            alert("No equation or LaTeX code found at the cursor!\n\nPlace the cursor inside a $...$ LaTeX expression or select the text to convert.");
+            notifyEqnTide({ code: "toggle_nothing_found", level: "info", message: "Place the cursor inside a delimited LaTeX formula or select an equation." });
             return;
           }
 
@@ -375,7 +375,7 @@ function ToggleLatex(captured) {
                     message: insMsg,
                     context_preview: cleanLatex
                   });
-                  alert("Failed to insert MathType equation: " + insMsg);
+                  notifyEqnTide({ code: "toggle_error", level: "error", message: "Toggle LaTeX failed.", detail: insMsg });
                 }
               } else {
                 var errMsg = responseText;
@@ -393,7 +393,7 @@ function ToggleLatex(captured) {
                     context_preview: cleanLatex
                   });
                 }
-                alert((status === 422 ? "Skipped unsupported formula:\n" : "Failed to convert LaTeX to an equation:\n") + errMsg);
+                notifyEqnTide({ code: status === 422 ? "toggle_unsupported_formula" : "toggle_error", level: status === 422 ? "warning" : "error", message: status === 422 ? "Skipped an unsupported formula or equation." : "Toggle LaTeX failed.", detail: errMsg, operation: "toggle_tex", actionId: actionId });
               }
             }),
             60000
@@ -406,7 +406,7 @@ function ToggleLatex(captured) {
             stage: "toggle_cursor",
             message: cursorMsg
           });
-          alert("Toggle LaTeX failed: " + cursorMsg);
+          notifyEqnTide({ code: "toggle_error", level: "error", message: "Toggle LaTeX failed.", detail: cursorMsg });
         }
       }));
     }), action);
@@ -421,7 +421,7 @@ function ToggleLatex(captured) {
       stage: "toggle_prepare",
       message: errMsg
     });
-    alert("Toggle LaTeX failed: " + errMsg);
+    notifyEqnTide({ code: "toggle_error", level: "error", message: "Toggle LaTeX failed.", detail: errMsg });
   } finally {
     settleToggleAction(action);
   }

@@ -51,14 +51,15 @@ function HandleSessionResult(waitData, continuation) {
     reportClientError({ action_id: continuation && continuation.actionId,
       session_id: continuation && continuation.sessionId, operation: continuation && continuation.operation,
       stage: "handle_session_result", message: message });
-    var opLabel = (continuation && continuation.operation === "edit") ? "Failed to edit equation: " : "Failed to insert equation: ";
-    alert(opLabel + message);
+    var editing = continuation && continuation.operation === "edit";
+    notifyEqnTide({ code: editing ? "edit_failed" : "insert_failed", level: "error", message: editing ? "Failed to edit equation." : "Failed to insert equation.", detail: message });
   } finally {
     if (continuation) finishOfficeAction(continuation, continuation.phase === "applied" ? "applied" : "failed", false);
   }
 }
 
 function applySessionResult(waitData, continuation) {
+  var editing = continuation && continuation.operation === "edit";
   if (!waitData || waitData.status !== "ready") return;
   if (continuation) continuation.range = validateWriterSource(continuation.sourceSnapshot, continuation.document);
 
@@ -71,7 +72,7 @@ function applySessionResult(waitData, continuation) {
       message: "EqnTide did not return an equation package to insert.",
       context_preview: waitData.latex
     });
-    alert("EqnTide did not return an equation package to insert.");
+    notifyEqnTide({ code: editing ? "edit_failed" : "insert_failed", level: "error", message: editing ? "Failed to edit equation." : "Failed to insert equation.", detail: "EqnTide did not return an equation package to insert." });
     return;
   }
   if (/ProgID=["']Equation\./i.test(waitData.flat_opc)) {
@@ -85,7 +86,7 @@ function applySessionResult(waitData, continuation) {
         message: errText,
         context_preview: waitData.latex
       });
-      alert(errText);
+      notifyEqnTide({ code: editing ? "edit_failed" : "insert_failed", level: "error", message: editing ? "Failed to edit equation." : "Failed to insert equation.", detail: errText });
     } else {
       return true;
     }
