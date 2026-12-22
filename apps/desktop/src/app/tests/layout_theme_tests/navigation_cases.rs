@@ -1,6 +1,56 @@
 use super::*;
 
 #[test]
+fn office_editor_footer_hides_in_settings_and_about_and_returns_with_the_session() {
+    for operation in ["insert", "edit"] {
+        let ctx = egui::Context::default();
+        ThemeTokens::apply_style(&ctx);
+        ctx.enable_accesskit();
+        let mut app = crate::app::tests::helpers::app();
+        app.loading_session = Some("office".into());
+        app.tx
+            .send(Event::Session(
+                "office".into(),
+                Ok(serde_json::json!({
+                    "state": "waiting",
+                    "operation": operation,
+                    "latex": "x",
+                })),
+            ))
+            .unwrap();
+        let mut output = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        app.editor.insert_text("y");
+        app.mark_canvas_changed();
+        let math = app.editor.math();
+        let latex = app.latex.clone();
+
+        for (label, tab) in [("Settings", 2), ("About", 3)] {
+            assert!(has_rendered_text(&output, "Save & Return to Document"));
+            assert!(has_rendered_text(&output, "Zoom"));
+            let button = accessible_button_rect(&output, label);
+            output = run_ui_pass_frame(&ctx, &mut app, click_events(button.center()));
+            assert_eq!(app.tab, tab);
+            for control in ["Save & Return to Document", "Zoom"] {
+                assert!(
+                    !has_rendered_text(&output, control),
+                    "{operation}: {control} rendered in {label}"
+                );
+            }
+
+            let back = find_text_center(&output, |text| text == "Back");
+            let _ = run_ui_pass_frame(&ctx, &mut app, click_events(back));
+            output = run_ui_pass_frame(&ctx, &mut app, vec![]);
+            assert_eq!(app.tab, 0);
+            assert_eq!(app.session.as_deref(), Some("office"));
+            assert_eq!(app.session_operation.as_deref(), Some(operation));
+            assert_eq!(app.editor.math(), math);
+            assert_eq!(app.latex, latex);
+        }
+        assert!(has_rendered_text(&output, "Save & Return to Document"));
+    }
+}
+
+#[test]
 fn sidebar_category_tooltips_follow_label_visibility_and_preserve_accessible_names() {
     for mode in [egui::Theme::Light, egui::Theme::Dark] {
         let ctx = egui::Context::default();

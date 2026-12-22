@@ -112,7 +112,7 @@ impl App {
         } else {
             None
         };
-        let footer_rect = if self.tab == 1 || self.tab == 0 || self.session.is_some() {
+        let footer_rect = if matches!(self.tab, 0 | 1) {
             Some(
                 egui::Panel::bottom("app-footer")
                     .exact_size(56.0)
@@ -124,7 +124,7 @@ impl App {
                         if self.tab == 1 {
                             self.draw_batch_footer(ui);
                         } else {
-                            self.draw_footer(ui);
+                            self.draw_editor_footer(ui);
                         }
                     })
                     .response
@@ -278,8 +278,8 @@ impl App {
             });
     }
 
-    /// Renders the footer with output controls, history, and save.
-    fn draw_footer(&mut self, ui: &mut egui::Ui) {
+    /// Renders the editor footer with output, zoom, pin, and save controls.
+    fn draw_editor_footer(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
         ui.add_enabled_ui(
             !self.busy
