@@ -11,6 +11,66 @@ use std::ops::RangeInclusive;
 const HORIZONTAL_OVERFLOW_STRIP_WIDTH: f32 = 12.0;
 const HORIZONTAL_OVERFLOW_FADE_WIDTH: f32 = 14.0;
 
+/// Renders a right-aligned primary action and chevron as adjacent buttons.
+pub(crate) fn primary_split_button(
+    ui: &mut egui::Ui,
+    icons: &mut IconCache,
+    tokens: ThemeTokens,
+    enabled: bool,
+    label: &str,
+    menu_label: &str,
+) -> (egui::Response, egui::Response) {
+    let enabled = enabled && ui.is_enabled();
+    let foreground = if enabled {
+        tokens.primary_fg
+    } else {
+        tokens.text_primary
+    };
+    let chevron = icons.image(ui.ctx(), "chevron-down", UI_ICON_SIZE, foreground);
+    let radius = theme::RADIUS_CONTROL;
+    primary_button_with(ui, tokens, enabled, |ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let menu = ui
+                .scope(|ui| {
+                    ui.spacing_mut().button_padding.x = 0.0;
+                    ui.add(
+                        egui::Button::new(chevron)
+                            .min_size(Vec2::splat(theme::BUTTON_HEIGHT))
+                            .corner_radius(egui::CornerRadius {
+                                ne: radius,
+                                se: radius,
+                                ..egui::CornerRadius::ZERO
+                            }),
+                    )
+                })
+                .inner;
+            menu.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, menu_label));
+            let primary = ui.add(
+                egui::Button::new(label)
+                    .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT))
+                    .corner_radius(egui::CornerRadius {
+                        nw: radius,
+                        sw: radius,
+                        ..egui::CornerRadius::ZERO
+                    }),
+            );
+            let divider = if enabled {
+                foreground.gamma_multiply(0.3)
+            } else {
+                tokens.border
+            };
+            ui.painter().vline(
+                menu.rect.left(),
+                menu.rect.y_range(),
+                Stroke::new(1.0, divider),
+            );
+            (primary, menu.on_hover_text(menu_label))
+        })
+        .inner
+    })
+}
+
 /// Styles and enables a primary action widget using the supplied [`ThemeTokens`].
 pub(crate) fn primary_button_with<R>(
     ui: &mut egui::Ui,

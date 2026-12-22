@@ -333,7 +333,7 @@ fn multiline_latex_scrolls_within_bounds_without_canvas_overlap() {
     assert!(canvas_multi.bottom() + CONTENT_PADDING as f32 <= latex_multi.top() + 1.0);
 
     assert!(!has_rendered_text(&out, "Type LaTeX here…"));
-    let save_center = find_text_center(&out, |text| text == "Save MathML");
+    let save_center = find_text_center(&out, |text| text == "Save PNG");
     assert!(latex_multi.bottom() < save_center.y);
 
     // Rendered LaTeX lines stay clipped inside the bounded ScrollArea, never leaking out.

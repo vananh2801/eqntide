@@ -145,7 +145,7 @@ fn adaptive_background_accent_propagates_to_controls_and_global_style() {
         );
         assert_eq!(style.visuals.selection.bg_fill, adaptive_tokens.selected_bg);
 
-        let save_pos = find_text_center(&out, |text| text == "Save MathML");
+        let save_pos = find_text_center(&out, |text| text == "Save PNG");
         assert!(out.shapes.iter().any(|clipped| matches!(
             &clipped.shape,
             egui::Shape::Rect(rect_shape)
@@ -635,7 +635,7 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
             ],
         );
         assert_eq!(app.zoom, 2.7);
-        let save_pos = find_text_center(&dirty_zoom_out, |text| text == "Save MathML");
+        let save_pos = find_text_center(&dirty_zoom_out, |text| text == "Save PNG");
         let _ = run_ui_pass_frame(&ctx, &mut app, click_events(save_pos));
         assert!(!app.save_clicked);
         assert_eq!(app.editor.math().to_latex(), "x");

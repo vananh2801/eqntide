@@ -1,10 +1,10 @@
 //! Declarative single-source-of-truth schema, per-field merge, and versioned migration.
 
 use super::{
-    sanitize_error_report_dir, BackgroundMode, IconStyle, Settings, StartupFocus, ThemeMode,
-    BACKGROUND_OPACITY_RANGE, CANVAS_OPACITY_RANGE, DEFAULT_BACKGROUND_OPACITY,
-    DEFAULT_CANVAS_OPACITY, DEFAULT_FONT_PT, DEFAULT_LATEX_FONT_PT, DEFAULT_TARGET, DEFAULT_ZOOM,
-    FONT_PT_RANGE, LATEX_FONT_PT_RANGE, ZOOM_RANGE,
+    sanitize_error_report_dir, BackgroundMode, IconStyle, Settings, StandaloneSaveFormat,
+    StartupFocus, ThemeMode, BACKGROUND_OPACITY_RANGE, CANVAS_OPACITY_RANGE,
+    DEFAULT_BACKGROUND_OPACITY, DEFAULT_CANVAS_OPACITY, DEFAULT_FONT_PT, DEFAULT_LATEX_FONT_PT,
+    DEFAULT_TARGET, DEFAULT_ZOOM, FONT_PT_RANGE, LATEX_FONT_PT_RANGE, ZOOM_RANGE,
 };
 use crate::{batch, palette, shortcuts};
 use serde::de::DeserializeOwned;
@@ -131,6 +131,11 @@ const SETTINGS_SCHEMA: &[SettingSpec] = &[
         |settings| {
             settings.target = normalize_target(Some(settings.target.as_str()));
         },
+    ),
+    SettingSpec::custom(
+        "save_format",
+        |settings, value| settings.save_format = parse_or_default::<StandaloneSaveFormat>(value),
+        noop_sanitize,
     ),
     SettingSpec::custom(
         "category",

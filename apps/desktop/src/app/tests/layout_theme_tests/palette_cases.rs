@@ -658,7 +658,7 @@ fn modern_theme_applies_zero_hover_expansion_radii_and_tinted_sidebar_selection(
                 && shape.fill == tokens.control_hover_bg)));
 
         // Primary Save button uses primary_bg at rest, primary_hover_bg on hover without growing, and disabled fill when disabled.
-        let save_pos = find_text_center(&out, |text| text == "Save MathML");
+        let save_pos = find_text_center(&out, |text| text == "Save PNG");
         let save_rest = out
             .shapes
             .iter()
@@ -672,7 +672,14 @@ fn modern_theme_applies_zero_hover_expansion_radii_and_tinted_sidebar_selection(
                 _ => None,
             })
             .expect("Save button rest rect");
-        assert_eq!(save_rest.1, theme::CONTROL_CORNER_RADIUS);
+        assert_eq!(
+            save_rest.1,
+            egui::CornerRadius {
+                nw: theme::RADIUS_CONTROL,
+                sw: theme::RADIUS_CONTROL,
+                ..egui::CornerRadius::ZERO
+            }
+        );
 
         let hover_out =
             run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(save_pos)]);

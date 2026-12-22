@@ -9,6 +9,7 @@ mod native_icon_capture;
 mod palette_tests;
 mod session_tests;
 mod shortcut_tests;
+mod standalone_save_tests;
 mod svg_icon_tests;
 mod svg_paint_tests;
 mod update_tests;

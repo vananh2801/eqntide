@@ -1,8 +1,11 @@
 //! Launch/URI dispatch, Office add-in session lifecycle, save/cancel submission, and close draining.
 
+mod save_controls;
+mod standalone_export;
+
 use super::{App, Intent};
 use crate::i18n::TextKey;
-use crate::{runtime, settings, Event};
+use crate::{runtime, settings, settings::StandaloneSaveFormat, Event};
 use eframe::egui;
 use eqntide::MathNode;
 use eqntide_bridge::DesktopWindowRequest;
@@ -316,6 +319,7 @@ impl App {
                     Ok(editor) => {
                         self.editor = editor;
                         self.mode_popup.reset();
+                        self.dismiss_save_format_menu();
                         self.matrix_dialog = None;
                         self.command_input = None;
                         self.latex_groups.clear();
@@ -480,8 +484,21 @@ impl App {
             })
     }
 
-    /// Saves or cancels the active Office session (or writes standalone MathML to disk).
+    /// Saves or cancels the active Office session, or exports a standalone equation.
     pub(super) fn finish_session(&mut self, save: bool) {
+        self.finish_session_with_dialog(save, |filter, extension, filename| {
+            rfd::FileDialog::new()
+                .add_filter(filter, &[extension])
+                .set_file_name(filename)
+                .save_file()
+        });
+    }
+
+    fn finish_session_with_dialog(
+        &mut self,
+        save: bool,
+        save_file: impl FnOnce(&str, &str, &str) -> Option<PathBuf>,
+    ) {
         if self.busy {
             return;
         }
@@ -520,18 +537,25 @@ impl App {
             }
         }
         if self.session.is_none() && save {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter(self.tr(TextKey::SessionMathmlFilter), &["mathml"])
-                .set_file_name("equation.mathml")
-                .save_file()
-            {
+            self.dismiss_save_format_menu();
+            let format = self.persisted.save_format;
+            let filter = self.tr(match format {
+                StandaloneSaveFormat::Png => TextKey::SessionPngFilter,
+                StandaloneSaveFormat::Emf => TextKey::SessionEmfFilter,
+                StandaloneSaveFormat::Mathml => TextKey::SessionMathmlFilter,
+            });
+            let extension = format.extension();
+            if let Some(path) = save_file(filter, extension, &format!("equation.{extension}")) {
                 self.busy = true;
-                let xml = self.editor.math().to_xml();
+                let math = self.editor.math();
+                let font_pt = self.font_pt;
+                let notation = self.symbol_notation;
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
-                    let _ = tx.send(Event::Finished(
-                        std::fs::write(path, xml).map_err(|err| err.to_string()),
-                    ));
+                    let result = standalone_export::export_standalone(
+                        path, &math, font_pt, notation, format,
+                    );
+                    let _ = tx.send(Event::Finished(result));
                 });
             }
             return;
@@ -615,29 +639,6 @@ impl App {
         }
     }
 
-    /// Renders the Save action button in the footer and records clicks for post-widget handling.
-    pub(super) fn draw_save_button(&mut self, ui: &mut egui::Ui) {
-        let (label, tooltip) = if self.session.is_some() {
-            (
-                self.tr(TextKey::SessionSaveReturn),
-                self.tr(TextKey::SessionSaveReturnTooltip),
-            )
-        } else {
-            (
-                self.tr(TextKey::SessionSaveMathml),
-                self.tr(TextKey::SessionSaveMathmlTooltip),
-            )
-        };
-        let enabled = self.can_save() && !self.draft_dirty && self.command_input.is_none();
-        let tokens = self.theme_tokens(ui);
-        if crate::ui::widgets::primary_button(ui, tokens, enabled, label)
-            .on_hover_text(tooltip)
-            .clicked()
-        {
-            self.save_clicked = true;
-        }
-    }
-
     /// Returns `true` when saving is permitted (no in-flight session post, batch job, or modal).
     pub(super) fn can_save(&self) -> bool {
         !self.busy
@@ -689,63 +690,4 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::i18n::Language;
-
-    fn session_app() -> App {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        App::from_parts(None, crate::EventSender::new(sender), receiver, vec![])
-    }
-
-    #[test]
-    fn standard_bridge_status_tracks_language_changes() {
-        let mut app = session_app();
-        app.language = Language::Vi;
-        app.refresh_bridge_status_language();
-        assert_eq!(app.bridge_status, app.tr(TextKey::SessionBridgeConnecting));
-        app.bridge_ready = true;
-        app.refresh_bridge_status_language();
-        assert_eq!(app.bridge_status, app.tr(TextKey::SessionBridgeExternal));
-        app.language = Language::En;
-        app.refresh_bridge_status_language();
-        assert_eq!(app.bridge_status, app.tr(TextKey::SessionBridgeExternal));
-        app.bridge_ready = false;
-        app.bridge_status = "Custom bridge failure".into();
-        app.refresh_bridge_status_language();
-        assert_eq!(app.bridge_status, "Custom bridge failure");
-    }
-
-    #[test]
-    fn worker_messages_translate_known_wrappers_and_preserve_details() {
-        let mut app = session_app();
-        app.language = Language::Vi;
-        assert_eq!(
-            app.localize_status_message("Cannot pin selection: Select a non-empty LaTeX formula."),
-            app.tr_fmt(
-                TextKey::PinsCannotPin,
-                &[("error", app.tr(TextKey::PinsEmptySelection))]
-            ),
-        );
-        assert_eq!(
-            app.localize_status_message("Could not open background image: missing.png"),
-            app.tr_fmt(
-                TextKey::SettingsBackgroundOpenError,
-                &[("err", "missing.png")]
-            ),
-        );
-        assert_eq!(
-            app.localize_status_message(
-                "Failed to read bridge token '/tmp/token': permission denied"
-            ),
-            app.tr_fmt(
-                TextKey::BridgeTokenReadError,
-                &[("path", "/tmp/token"), ("err", "permission denied")]
-            ),
-        );
-        assert_eq!(
-            app.localize_status_message("Unknown worker failure"),
-            "Unknown worker failure"
-        );
-    }
-}
+mod session_tests;

@@ -33,8 +33,7 @@ pub(super) const SIDEBAR_CATEGORY_ICON_SIZE: f32 = 20.0;
 pub(super) const PALETTE_HEIGHT: f32 = PALETTE_ROWS as f32 * PALETTE_BUTTON_SIZE.y
     + (PALETTE_ROWS - 1) as f32 * PALETTE_GAP
     + 2.0 * CONTENT_PADDING as f32;
-const FONT_SIZE_CONTROL_WIDTH: f32 = 96.0;
-const ZOOM_CONTROL_WIDTH: f32 = 96.0;
+const FOOTER_NUMERIC_CONTROL_WIDTH: f32 = 76.0;
 const FOOTER_CONTROL_HEIGHT: f32 = theme::BUTTON_HEIGHT;
 const STATUS_NAV_BUTTON_SIZE: f32 = 28.0;
 const STATUS_SEPARATOR_HEIGHT: f32 = 20.0;
@@ -43,13 +42,15 @@ impl App {
     /// Renders the window chrome (status bar, sidebar, palette ribbon, footer) and active tab content.
     pub(super) fn draw_shell(&mut self, ui: &mut egui::Ui) {
         self.sync_selection_pin_drag(ui);
+        self.keyboard_handled = self.save_format_menu_open;
+        self.sync_save_format_menu(ui);
         self.route_menu_navigation(ui);
         self.sync_icon_scale(ui.ctx());
         self.save_clicked = false;
-        self.keyboard_handled = false;
         self.route_source_paste(ui);
         self.reset_mode_popup_if_inactive(ui);
         if self.tab == 0
+            && !self.keyboard_handled
             && !self.draft_dirty
             && !self.busy
             && self.pending.is_none()
@@ -186,6 +187,7 @@ impl App {
                 );
             });
         self.finish_selection_pin_drag(ui);
+        self.sync_save_format_menu(ui);
         self.reset_mode_popup_if_inactive(ui);
         let divider_stroke = Stroke::new(1.0, tokens.border);
         ui.painter().hline(
@@ -326,7 +328,7 @@ impl App {
                         ui,
                         tokens,
                         "footer-font-size",
-                        f64::from(4.0 / FONT_SIZE_CONTROL_WIDTH),
+                        f64::from(4.0 / FOOTER_NUMERIC_CONTROL_WIDTH),
                         Some(1.0),
                         settings::FONT_PT_RANGE,
                         &mut self.font_pt,
@@ -340,7 +342,10 @@ impl App {
                                     f64::from(*font_pt)
                                 })
                                 .range(settings::FONT_PT_RANGE)
-                                .min_size(Vec2::new(FONT_SIZE_CONTROL_WIDTH, FOOTER_CONTROL_HEIGHT))
+                                .min_size(Vec2::new(
+                                    FOOTER_NUMERIC_CONTROL_WIDTH,
+                                    FOOTER_CONTROL_HEIGHT,
+                                ))
                                 .speed(speed)
                                 .max_decimals(1)
                                 .suffix(point_suffix),
@@ -360,7 +365,7 @@ impl App {
                         ui,
                         tokens,
                         "footer-zoom",
-                        f64::from(1.0 / ZOOM_CONTROL_WIDTH),
+                        f64::from(1.0 / FOOTER_NUMERIC_CONTROL_WIDTH),
                         Some(10.0),
                         settings::ZOOM_RANGE,
                         &mut self.zoom,
@@ -374,7 +379,10 @@ impl App {
                                     f64::from(*zoom)
                                 })
                                 .range(settings::ZOOM_RANGE)
-                                .min_size(Vec2::new(ZOOM_CONTROL_WIDTH, FOOTER_CONTROL_HEIGHT))
+                                .min_size(Vec2::new(
+                                    FOOTER_NUMERIC_CONTROL_WIDTH,
+                                    FOOTER_CONTROL_HEIGHT,
+                                ))
                                 .speed(speed)
                                 .custom_formatter(|value, _| {
                                     format!("{:.0}%", (value * 100.0).round())

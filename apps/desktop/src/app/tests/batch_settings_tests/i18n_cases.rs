@@ -86,7 +86,7 @@ fn language_card_sits_after_appearance_switches_live_and_persists() {
         .any(|text| text == i18n::text(Language::Vi, TextKey::ShellFontSize)));
     assert!(vi_editor_texts
         .iter()
-        .any(|text| text == i18n::text(Language::Vi, TextKey::SessionSaveMathml)));
+        .any(|text| text == i18n::text(Language::Vi, TextKey::SessionSavePng)));
     assert!(vi_editor_texts
         .iter()
         .any(|text| text == i18n::text(Language::Vi, TextKey::CanvasLatexPlaceholder)));

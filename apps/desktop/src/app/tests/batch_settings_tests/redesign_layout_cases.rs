@@ -61,7 +61,7 @@ fn batch_footer_and_queue_fit_minimum_window_in_all_run_states_and_office() {
                             );
                             assert!(center.y < MIN_WINDOW_SIZE[1] - STATUS_BAR_HEIGHT);
                         }
-                        assert!(!has_rendered_text(&output, "Save MathML"));
+                        assert!(!has_rendered_text(&output, "Save PNG"));
                         assert!(!has_rendered_text(&output, "Save & Return to Document"));
                         assert!(!has_rendered_text(&output, "Zoom"));
                         assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,

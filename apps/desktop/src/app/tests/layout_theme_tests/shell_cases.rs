@@ -39,7 +39,7 @@ fn fixed_layout_keeps_save_and_source_visible_across_sizes_and_themes() {
                     let label = if office {
                         "Save & Return to Document"
                     } else {
-                        "Save MathML"
+                        "Save PNG"
                     };
                     for text in [
                         label,
@@ -125,22 +125,29 @@ fn fixed_layout_keeps_save_and_source_visible_across_sizes_and_themes() {
                             shape.clip_rect
                         );
                     }
-                    let save_center = find_text_center(&output, |text| text == label);
-                    let save_rect = output
-                        .shapes
-                        .iter()
-                        .find_map(|clipped| match &clipped.shape {
-                            egui::Shape::Rect(shape)
-                                if shape.brush.is_none()
-                                    && shape.rect.contains(save_center)
-                                    && (shape.rect.height() - theme::BUTTON_HEIGHT).abs()
-                                        <= 0.5 =>
-                            {
-                                Some(shape.rect)
-                            }
-                            _ => None,
-                        })
-                        .expect("Save button");
+                    let segment = |center| {
+                        output
+                            .shapes
+                            .iter()
+                            .find_map(|clipped| match &clipped.shape {
+                                egui::Shape::Rect(shape)
+                                    if shape.brush.is_none()
+                                        && shape.rect.contains(center)
+                                        && (shape.rect.height() - theme::BUTTON_HEIGHT).abs()
+                                            <= 0.5 =>
+                                {
+                                    Some(shape.rect)
+                                }
+                                _ => None,
+                            })
+                            .expect("Save segment")
+                    };
+                    let primary = segment(find_text_center(&output, |text| text == label));
+                    let save_rect = if office {
+                        primary
+                    } else {
+                        primary.union(segment(find_icon_center(&output, &app, "chevron-down")))
+                    };
                     for icon in ["arrow-back-up", "arrow-forward-up"] {
                         assert!(
                             app.ui_icons.get(icon).is_none(),
@@ -241,7 +248,7 @@ fn button_height_tiers_align_footer_tabs_and_compact_controls() {
     // Footer standard buttons and DragValue share BUTTON_HEIGHT (30px) and vertical centerline.
     let mt_rect = button_rect_in(&out, "MathType");
     let omml_rect = button_rect_in(&out, "OMML");
-    let save_rect = button_rect_in(&out, "Save MathML");
+    let save_rect = button_rect_in(&out, "Save PNG");
     assert!((mt_rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5);
     assert!((omml_rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5);
     assert!((omml_rect.left() - mt_rect.right() - theme::SPACE_MD).abs() <= 0.5);

@@ -154,6 +154,19 @@ pub(crate) enum StartupFocus {
     Latex,
 }
 
+/// File format used when saving outside an Office session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum StandaloneSaveFormat {
+    /// Transparent PNG image.
+    #[default]
+    Png,
+    /// Vector EMF image.
+    Emf,
+    /// MathML XML document.
+    Mathml,
+}
+
 /// Persisted user preferences and workspace defaults for the desktop application.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Settings {
@@ -184,6 +197,8 @@ pub(crate) struct Settings {
     /// Monospace font size (pt) used inside the `LaTeX source` editor box.
     pub(crate) latex_font_pt: f32,
     pub(crate) target: String,
+    /// Active standalone export format.
+    pub(crate) save_format: StandaloneSaveFormat,
     pub(crate) category: String,
     /// Whether category labels are hidden in the compact sidebar.
     pub(crate) sidebar_collapsed: bool,
@@ -219,6 +234,7 @@ impl Default for Settings {
             batch_font_pt: None,
             latex_font_pt: DEFAULT_LATEX_FONT_PT,
             target: DEFAULT_TARGET.into(),
+            save_format: StandaloneSaveFormat::default(),
             category: palette::DEFAULT_GROUP.into(),
             sidebar_collapsed: false,
             palette_shortcuts: BTreeMap::new(),

@@ -218,6 +218,8 @@ pub struct App {
     pub(super) busy: bool,
     /// Set by clicking Save; processed after widgets update in `draw_ui()`.
     pub(super) save_clicked: bool,
+    /// Whether the standalone footer's format selector is open.
+    save_format_menu_open: bool,
     /// Pending transition (`Close` or `Next`) awaiting unsaved-changes confirmation.
     pub(super) pending: Option<Intent>,
     /// Set once clean/drained so the viewport may close without prompting again.
@@ -576,6 +578,7 @@ impl App {
             startup: args,
             busy: false,
             save_clicked: false,
+            save_format_menu_open: false,
             pending: None,
             allow_close: false,
             close_deadline: None,

@@ -59,6 +59,7 @@ fn sanitize_clamps_values_and_falls_back_safely() {
         batch_font_pt: Some(999.0),
         latex_font_pt: 60.0,
         target: "latex".into(),
+        save_format: StandaloneSaveFormat::Png,
         category: "DoesNotExist".into(),
         sidebar_collapsed: false,
         palette_shortcuts,
@@ -253,6 +254,7 @@ fn atomic_round_trip_saves_and_reloads_all_fields() {
         batch_font_pt: Some(14.0),
         latex_font_pt: 19.5,
         target: "mathtype".into(),
+        save_format: StandaloneSaveFormat::Emf,
         category: "Scripts".into(),
         sidebar_collapsed: true,
         palette_shortcuts: BTreeMap::from([
@@ -816,6 +818,40 @@ fn same_version_drift_reconciles_once_and_matching_file_performs_zero_disk_write
     let (recovered, _) = Settings::load_or_migrate_in_dir(dir.path(), "1.10.0");
     assert_eq!(recovered, Settings::default());
     assert_eq!(Settings::load_from_path(&path), Settings::default());
+}
+
+#[test]
+fn standalone_save_format_round_trips_and_defaults_per_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    for (format, name) in [
+        (StandaloneSaveFormat::Png, "png"),
+        (StandaloneSaveFormat::Emf, "emf"),
+        (StandaloneSaveFormat::Mathml, "mathml"),
+    ] {
+        Settings {
+            save_format: format,
+            ..Settings::default()
+        }
+        .save_to_path(&path)
+        .unwrap();
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(stored["save_format"], name);
+        assert_eq!(Settings::load_from_path(&path).save_format, format);
+    }
+
+    for raw in [
+        r#"{"zoom": 3.25}"#,
+        r#"{"zoom": 3.25, "save_format": "svg"}"#,
+        r#"{"zoom": 3.25, "save_format": 3}"#,
+        r#"{"zoom": 3.25, "save_format": null}"#,
+    ] {
+        std::fs::write(&path, raw).unwrap();
+        let loaded = Settings::load_from_path(&path);
+        assert_eq!(loaded.save_format, StandaloneSaveFormat::Png);
+        assert_eq!(loaded.zoom, 3.25);
+    }
 }
 
 #[test]

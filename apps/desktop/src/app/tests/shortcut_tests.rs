@@ -244,7 +244,7 @@ fn save_and_palette_buttons_show_shortcuts_only_in_tooltips() {
         let expected_label = if office_mode {
             "Save & Return to Document"
         } else {
-            "Save MathML"
+            "Save PNG"
         };
         assert!(!has_rendered_text(&out, "(Ctrl+S)"));
         let save_pos = find_text_center(&out, |text| text == expected_label);
