@@ -87,7 +87,8 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
   var insertionFinished = null;
   var recoveryError = "";
 
-  report("Inserting", 0);
+  var progressPhase = typeof tAddin === "function" ? tAddin("progress.inserting", "Inserting") : "Inserting";
+  report(progressPhase, 0);
   latexMatches.sort(function (a, b) { return b.docStart - a.docStart; });
 
   var chunks = [];
@@ -308,7 +309,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
               message: "HTTP " + status + ": " + errMsg
             });
             processedCount += chunk.length;
-            report("Inserting", processedCount);
+            report(progressPhase, processedCount);
             scheduleNextChunk();
             return;
           }
@@ -334,7 +335,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
             chunk,
             applyMatchEntry,
             function (doneInChunk) {
-              report("Inserting", chunkBase + doneInChunk);
+              report(progressPhase, chunkBase + doneInChunk);
             },
             function (domErr) {
               for (var rIdx = 0; rIdx < chunk.length; rIdx++) releaseChunkEntry(chunk[rIdx]);
@@ -360,7 +361,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
         message: submitMsg
       });
       processedCount += chunk.length;
-      report("Inserting", processedCount);
+      report(progressPhase, processedCount);
       scheduleNextChunk();
     }
   }

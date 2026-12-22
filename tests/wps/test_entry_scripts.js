@@ -8,7 +8,7 @@ for (const host of ['wps-docs', 'wps-slides']) {
   const scripts = entryScripts(directory);
   const context = vm.createContext({ console });
   loadEntry(context, directory);
-  for (const callback of ['OnAddinLoad', 'OnAction', 'GetImage', 'InsertEquation', 'EditEquation', 'ToggleLatex']) {
+  for (const callback of ['OnAddinLoad', 'OnAction', 'GetImage', 'GetLabel', 'GetScreentip', 'GetSupertip', 'InsertEquation', 'EditEquation', 'ToggleLatex']) {
     assert.equal(typeof context[callback], 'function', `${host}: ${callback}`);
   }
   const launches = [];
@@ -26,6 +26,8 @@ for (const host of ['wps-docs', 'wps-slides']) {
   assert.equal(context.getBridgeToken(), token);
   context.ColdStartDesktopEditor();
   assert.deepEqual(launches, [['/usr/bin/open', 'eqntide://open']]);
+  const withoutI18n = scripts.filter(script => script !== 'scripts/i18n.js');
+  assert.throws(() => loadScripts(vm.createContext({ console }), directory, withoutI18n), /EqnTide script order/);
   const missing = scripts.filter((_script, index) => index !== 2);
   assert.throws(() => loadScripts(vm.createContext({ console }), directory, missing), /EqnTide script order/);
   const reordered = scripts.slice();

@@ -268,8 +268,10 @@ const toggle = Array.from(xml.getElementsByTagName('toggleButton')).find(n => n.
 assert.equal(toggle, undefined);
 assert.equal(setup().c.OnAutoEquationTab, undefined);
 const toggleLatex = Array.from(xml.getElementsByTagName('button')).find(n => n.getAttribute('id') === 'btnToggleLatex');
-assert.equal(toggleLatex.getAttribute('label'), 'Toggle LaTeX');
-assert.equal(toggleLatex.hasAttribute('getLabel'), false);
+assert.equal(toggleLatex.hasAttribute('label'), false);
+assert.equal(toggleLatex.getAttribute('getLabel'), 'GetLabel');
+assert.equal(toggleLatex.getAttribute('getScreentip'), 'GetScreentip');
+assert.equal(toggleLatex.getAttribute('getSupertip'), 'GetSupertip');
 
 // Ribbon GetImage resolves distinct PNG assets per control ID; legacy upgrade & taskpane are removed.
 {
@@ -405,3 +407,5 @@ console.log('WPS equation tab regression tests passed');
   headChildren[0].onload();
   assert.equal(headChildren.length, 0, 'token <script> node is removed after onload');
 }
+
+require("./helpers/i18n").verifyRibbon(setup().c, path.join(__dirname, "../../addins/wps-docs"));

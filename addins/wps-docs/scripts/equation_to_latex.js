@@ -48,7 +48,8 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
   var writeMs = 0;
   var chunkCount = 0;
 
-  report("Replacing with LaTeX", 0);
+  var progressPhase = typeof tAddin === "function" ? tAddin("progress.replacing_with_latex", "Replacing with LaTeX") : "Replacing with LaTeX";
+  report(progressPhase, 0);
 
   function releaseTarget(item) {
     if (!item) return;
@@ -530,7 +531,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
     }
 
     if (chunkEntries.length === 0) {
-      report("Replacing with LaTeX", processedCount);
+      report(progressPhase, processedCount);
       scheduleNextChunk();
       return;
     }
@@ -564,7 +565,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
               message: "HTTP " + status + ": " + errMsg
             });
             processedCount += chunkEntries.length;
-            report("Replacing with LaTeX", processedCount);
+            report(progressPhase, processedCount);
             scheduleNextChunk();
             return;
           }
@@ -592,7 +593,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
               return err;
             },
             function () {
-              report("Replacing with LaTeX", chunkBase + doneEqs);
+              report(progressPhase, chunkBase + doneEqs);
             },
             function (domErr) {
               for (var ceIdx = 0; ceIdx < chunkEntries.length; ceIdx++) {
@@ -622,7 +623,7 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
         message: submitMsg
       });
       processedCount += chunkEntries.length;
-      report("Replacing with LaTeX", processedCount);
+      report(progressPhase, processedCount);
       scheduleNextChunk();
     }
   }

@@ -395,6 +395,9 @@ function requestsTo(env, method, pathName) {
   return env.requests.filter(request => request.method === method && request.url.includes(pathName));
 }
 
+require('./helpers/i18n').verifyRibbon(setup().c, ADDIN);
+require('./helpers/i18n').verifyOfflineNotices(setup({ bridgeNotices: true }).c, true);
+
 const tests = [];
 function test(name, fn) { tests.push([name, fn]); }
 
@@ -577,8 +580,10 @@ test('ribbon.xml defines TabEqnTide with four equation and converter controls', 
   const buttons = Array.from(xml.getElementsByTagName('button'));
   assert.deepEqual(buttons.map(node => node.getAttribute('id')),
     ['btnInsertEquation', 'btnEditEquation', 'btnToggleLatex', 'btnBatchConverter']);
-  assert.deepEqual(buttons.map(node => node.getAttribute('label')),
-    ['Insert Equation', 'Edit Equation', 'Toggle LaTeX', 'Batch Converter']);
+  assert.ok(buttons.every(node => !node.hasAttribute('label')));
+  assert.ok(buttons.every(node => node.getAttribute('getLabel') === 'GetLabel'));
+  assert.ok(buttons.every(node => node.getAttribute('getScreentip') === 'GetScreentip'));
+  assert.ok(buttons.every(node => node.getAttribute('getSupertip') === 'GetSupertip'));
   for (const button of buttons) {
     assert.equal(button.getAttribute('onAction'), 'OnAction');
     assert.equal(button.getAttribute('getImage'), 'GetImage');

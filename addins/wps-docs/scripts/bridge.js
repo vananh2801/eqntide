@@ -1,22 +1,22 @@
 // wps-docs: bridge responsibilities.
 
 function formatEqnTideFallbackNotice(options) {
-  var text = options.message;
+  var text = options.code ? tAddin("dialog." + options.code, options.message) : options.message;
   if (options.stats) {
-    text += "\n\nFound: " + options.stats.found + "\nConverted: " + options.stats.converted +
-      "\nSkipped / Errors: " + options.stats.skipped;
+    text += "\n\n" + tAddin("dialog.found", "Found") + ": " + options.stats.found +
+      "\n" + tAddin("dialog.converted", "Converted") + ": " + options.stats.converted +
+      "\n" + tAddin("dialog.skipped", "Skipped / Errors") + ": " + options.stats.skipped;
   }
   if (typeof options.detail === "string" && options.detail) text += "\n\n" + options.detail;
   return text;
 }
 
 function notifyEqnTide(options) {
-  var fallbackText = formatEqnTideFallbackNotice(options);
   var settled = false;
   function fallback() {
     if (settled) return;
     settled = true;
-    alert(fallbackText);
+    alert(formatEqnTideFallbackNotice(options));
   }
   if (options.allowBridge === false) { fallback(); return; }
   try {
@@ -466,4 +466,4 @@ function ColdStartDesktopEditor() {
  * Helper: Long-poll wait for session result
  */
 
-EqnTideModules.register("bridge", "state");
+EqnTideModules.register("bridge", "i18n");

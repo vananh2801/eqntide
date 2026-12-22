@@ -2,13 +2,13 @@
   <ribbon>
     <tabs>
       <tab id="TabEqnTide" label="EqnTide">
-        <group id="GroupEquation" label="Equations">
-          <button id="btnInsertEquation" label="Insert Equation" size="large" onAction="OnAction" getImage="GetImage" screentip="Insert Equation" supertip="Opens the fast popup EqnTide to insert a new equation as a MathType-compatible picture on the current slide."/>
-          <button id="btnEditEquation" label="Edit Equation" size="large" onAction="OnAction" getImage="GetImage" screentip="Edit Equation" supertip="Opens the selected EqnTide equation picture in the editor. Native OMML editing is unavailable."/>
-          <button id="btnToggleLatex" label="Toggle LaTeX" size="large" onAction="OnAction" getImage="GetImage" screentip="Toggle LaTeX" supertip="Converts selected $...$ or \[...\] text into an equation, or selected equations into LaTeX text."/>
+        <group id="GroupEquation" getLabel="GetLabel">
+          <button id="btnInsertEquation" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
+          <button id="btnEditEquation" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
+          <button id="btnToggleLatex" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
         </group>
-        <group id="GroupConvert" label="Tools">
-          <button id="btnBatchConverter" label="Batch Converter" size="large" onAction="OnAction" getImage="GetImage" screentip="Batch Converter" supertip="Launches the desktop batch document converter."/>
+        <group id="GroupConvert" getLabel="GetLabel">
+          <button id="btnBatchConverter" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
         </group>
       </tab>
     </tabs>

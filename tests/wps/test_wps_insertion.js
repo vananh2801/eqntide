@@ -872,7 +872,9 @@ console.log('WPS MathType OLE range, fallback, and error-diagnostic tests passed
 
 // 9. Large multi-page ToggleLatex batch must bound concurrent HTTP requests (<= 8, avoiding bridge 503),
 //    yield DOM replacements across chunks via setTimeout, and use cumShift so OLE offsets stay O(1).
-for (const platform of ['Linux x86_64', 'Win32']) {
+for (const { platform, language } of ['Linux x86_64', 'Win32'].flatMap(platform =>
+  ['en', 'vi', 'ru'].map(language => ({ platform, language })))) {
+  const phase = { en: 'Inserting', vi: 'Đang chèn công thức', ru: 'Вставка формул' }[language];
   const timers = [];
   const alerts = [];
   const c = vm.createContext({
@@ -885,6 +887,8 @@ for (const platform of ['Linux x86_64', 'Win32']) {
   });
   loadEntry(c, path.join(__dirname, '../../addins/wps-docs'));
   c.wpsLog = () => {};
+
+  c.window = { EQNTIDE_UI_LANGUAGE: language };
 
   const ole26 = '<' + 'OLE_26_CHARS_PLACEHOLDER' + '>';
   const formulaCount = 35;
@@ -981,10 +985,11 @@ for (const platform of ['Linux x86_64', 'Win32']) {
   assert.equal(collapses, 0, 'LaTeX batch must leave the selection alone');
   assert.equal(c.g_latexBatchActive, false);
   assert.equal(pane.Visible, false);
-  assert.equal(messages[0], 'Inserting (0 / 35)…');
-  assert.ok(messages.some(message => /^Inserting \([1-9]/.test(message)));
+  assert.equal(messages[0], phase + ' (0 / 35)…');
+  assert.ok(messages.some(message => message && message.startsWith(phase + ' (8 / 35)')));
+  assert.ok(messages.filter(Boolean).every(message => message.startsWith(phase + ' (')));
   assert.equal(messages.at(-1), null);
-  assert.equal(alerts.filter(message => /already running/.test(message)).length, 2);
+  assert.ok(alerts.every(message => message === c.EQNTIDE_I18N_CATALOG[language]['dialog.action_busy']));
   assert.equal(alerts.length, 2, "only the two busy notices are emitted");
 }
 console.log('WPS large-batch bounded concurrency, chunked DOM, and cumShift tests passed');
@@ -2106,8 +2111,10 @@ for (const scenario of [
     expectedTextOps: 2,
     expectedOrder: ['mt2', 'mt1']
   }
-]) {
+].flatMap(scenario => ['en', 'vi', 'ru'].map(language => ({ ...scenario, language })))) {
   const c = controller();
+  c.window = { EQNTIDE_UI_LANGUAGE: scenario.language };
+  const phase = { en: 'Replacing with LaTeX', vi: 'Đang chuyển sang LaTeX', ru: 'Замена на LaTeX' }[scenario.language];
   const host = makeMixedParagraphHost(scenario.paras);
   const alerts = [];
   const sentFroms = [];
@@ -2147,6 +2154,8 @@ for (const scenario of [
   }
   assert.equal(actionIds.size, 1, scenario.name + ': one action_id');
   assert.equal(pane.Visible, false, scenario.name + ': progress hidden');
+  assert.ok(messages.some(message => message && message.startsWith(phase + ' (0 / ')));
+  assert.ok(messages.filter(Boolean).every(message => message.startsWith(phase + ' (')));
   assert.equal(messages.at(-1), null, scenario.name + ': progress cleared');
   assert.deepEqual(alerts, []);
 }
@@ -2968,3 +2977,5 @@ console.log('WPS atomic \\r\\u0007 cell-end marker and 32-unit suffix tests pass
   assert.match(alerts[0], /Found: 1\nConverted: 0\nSkipped \/ Errors: 1/);
 }
 console.log('WPS collapsed-cursor Toggle LaTeX single-failure stats parity test passed');
+
+require("./helpers/i18n").verifyOfflineNotices(controller());

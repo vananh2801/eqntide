@@ -2,13 +2,13 @@
   <ribbon>
     <tabs>
       <tab id="TabEqnTide" label="EqnTide">
-        <group id="GroupEquation" label="Equations">
-          <button id="btnInsertEquation" label="Insert Equation" size="large" onAction="OnAction" getImage="GetImage" screentip="Insert Equation" supertip="Opens EqnTide desktop to insert a new equation at the current cursor position."/>
-          <button id="btnEditEquation" label="Edit Equation" size="large" onAction="OnAction" getImage="GetImage" screentip="Edit Equation" supertip="Opens the selected equation (OMML or MathType) in EqnTide desktop."/>
-          <button id="btnToggleLatex" label="Toggle LaTeX" size="large" onAction="OnAction" getImage="GetImage" screentip="Toggle LaTeX" supertip="Converts selected $...$ or \[...\] text into a native equation, or selected equation into LaTeX text."/>
+        <group id="GroupEquation" getLabel="GetLabel">
+          <button id="btnInsertEquation" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
+          <button id="btnEditEquation" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
+          <button id="btnToggleLatex" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
         </group>
-        <group id="GroupConvert" label="Tools">
-          <button id="btnBatchConverter" label="Batch Converter" size="large" onAction="OnAction" getImage="GetImage" screentip="Batch Converter" supertip="Launches the desktop batch document converter for bulk .docx processing."/>
+        <group id="GroupConvert" getLabel="GetLabel">
+          <button id="btnBatchConverter" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
         </group>
       </tab>
     </tabs>
