@@ -14,7 +14,7 @@ The Word VBA template and WPS Office add-in SHALL strip non-equation Flat OPC pa
 - **THEN** those non-equation parts are stripped while `/word/document.xml`, relationships, OLE embeddings, and equation media remain intact
 
 ### Requirement: Bounded-concurrency batch conversion and responsive DOM replacement
-The Word VBA template and WPS Office add-in SHALL bound concurrent `/convert/snippet` requests (`<= 8` in WPS), release request XML payloads promptly, apply batch DOM replacements in chunks with UI yields, and report aggregate batch counts while isolating HTTP `422` unsupported formulas.
+The Word VBA template and WPS Office add-in SHALL bound concurrent `/convert/snippet` requests (`<= 8` in WPS), release request XML payloads promptly, apply batch DOM replacements in chunks with UI yields, stay silent when all eligible items convert without errors, and report aggregate batch counts via the unified dialog only when items are skipped or fail while isolating HTTP `422` unsupported formulas.
 
 #### Scenario: Large multi-equation batch in WPS caps HTTP concurrency and yields DOM updates
 - **WHEN** a user runs batch `Toggle LaTeX` over a selection or document containing dozens of formulas or equations in WPS
@@ -22,7 +22,8 @@ The Word VBA template and WPS Office add-in SHALL bound concurrent `/convert/sni
 
 #### Scenario: Batch conversion reports summary counts and isolates unsupported formulas
 - **WHEN** a batch conversion encounters formulas rejected by the bridge with HTTP `422` alongside valid formulas
-- **THEN** valid formulas still convert, the user receives a summary with `Found`, `Converted`, and `Skipped/Errors` counts, and a fatal non-422 failure when zero items convert surfaces an explicit error alert
+- **THEN** valid formulas still convert, the user receives a unified notice with `Found`, `Converted`, and `Skipped / Errors` counts, and a fatal non-422 failure when zero items convert surfaces an explicit error notice
+- **AND** when all eligible formulas convert with zero skipped items and zero errors, no modal popup is shown
 
 #### Scenario: WPS starts replacing before all conversions finish
 - **WHEN** a ribbon Toggle TeX batch in WPS contains more than eight formulas and bridge responses arrive in either conversion direction
