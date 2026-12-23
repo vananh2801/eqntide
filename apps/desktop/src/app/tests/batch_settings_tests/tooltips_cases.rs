@@ -179,17 +179,29 @@ fn settings_option_controls_show_tooltips_while_card_headings_remain_tooltip_fre
         );
     }
 
-    // Hovering opacity drag controls shows each control's specific tooltip.
-    let overlay_pct_pos = find_text_center(&base_out, |text| text == "81%");
-    let overlay_texts = hover_and_collect_texts(&ctx, &mut app, &mut time, overlay_pct_pos);
-    assert!(overlay_texts
-        .iter()
-        .any(|text| text == i18n::text(english, TextKey::SettingsBackgroundOverlayOpacityTooltip)));
-    let canvas_pct_pos = find_text_center(&base_out, |text| text == "100%");
-    let canvas_texts = hover_and_collect_texts(&ctx, &mut app, &mut time, canvas_pct_pos);
-    assert!(canvas_texts
-        .iter()
-        .any(|text| text == i18n::text(english, TextKey::SettingsBackgroundCanvasOpacityTooltip)));
+    let texture = app.background_texture.take().unwrap();
+    for background in [None, Some(texture)] {
+        app.background_texture = background;
+        let enabled = app.is_image_background_active();
+        let frame = run_settings_frame_tall(&ctx, &mut app, time, vec![]);
+        time += 0.1;
+        for (percentage, key) in [
+            ("81%", TextKey::SettingsBackgroundOverlayOpacityTooltip),
+            ("100%", TextKey::SettingsBackgroundCanvasOpacityTooltip),
+        ] {
+            let pos = find_text_center(&frame, |text| text == percentage);
+            let texts = hover_and_collect_texts(&ctx, &mut app, &mut time, pos);
+            let expected = i18n::text(english, key);
+            assert_eq!(
+                texts
+                    .iter()
+                    .filter(|text| text.as_str() == expected)
+                    .count(),
+                1,
+                "expected exactly one tooltip when hovering {percentage} (enabled={enabled})"
+            );
+        }
+    }
 
     // Card headings must NOT display any tooltip on hover.
     let heading_labels = [

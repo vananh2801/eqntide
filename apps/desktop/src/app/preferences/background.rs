@@ -299,7 +299,7 @@ fn draw_opacity_slider_row(
                             )
                         },
                     );
-                    changed = attach_tooltip(drag_resp, tooltip).changed() || wheel_changed;
+                    changed = drag_resp.changed() || wheel_changed;
                 },
             );
         });

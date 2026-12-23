@@ -205,7 +205,7 @@ pub(crate) fn level_drag_value(
                 visuals.extreme_bg_color = tokens.control_bg;
             }
 
-            let drag_resp = add_drag(ui, value, speed).on_hover_text(hover_text);
+            let drag_resp = super::tooltip::attach_tooltip(add_drag(ui, value, speed), hover_text);
             let rect = drag_resp.rect;
             let hovered = enabled && drag_resp.hovered();
             let fraction = if *range.end() > *range.start() {
