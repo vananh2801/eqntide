@@ -50,6 +50,9 @@ SIDEBAR_CATEGORY_ICONS = (
 
 DESKTOP_ICONS = (
     *SIDEBAR_CATEGORY_ICONS,
+    # Dropdown indicators
+    "caret-down",
+    "caret-up",
     # Status bar navigation
     "pencil",
     "layout-sidebar-left-expand",

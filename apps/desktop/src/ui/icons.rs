@@ -164,6 +164,8 @@ pub(crate) fn tabler_icon_source(name: &str) -> &'static str {
         "brand-github" => {
             include_str!("../../../../assets/icons/sources/tabler/brand-github.svg")
         }
+        "caret-down" => include_str!("../../../../assets/icons/sources/tabler/caret-down.svg"),
+        "caret-up" => include_str!("../../../../assets/icons/sources/tabler/caret-up.svg"),
         "chevron-down" => {
             include_str!("../../../../assets/icons/sources/tabler/chevron-down.svg")
         }
@@ -299,4 +301,22 @@ fn load_tabler_texture(
         svg::rasterize(source.as_bytes(), dimensions),
         egui::TextureOptions::LINEAR,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropdown_carets_are_visible_and_distinct_at_both_scales() {
+        for size in [16, 32] {
+            let render = |name| {
+                let source = tabler_icon_source(name).replace("currentColor", "#FFFFFF");
+                let image = svg::rasterize(source.as_bytes(), [size, size]);
+                assert!(image.pixels.iter().any(|pixel| pixel.a() > 0));
+                image.pixels
+            };
+            assert_ne!(render("caret-down"), render("caret-up"));
+        }
+    }
 }
