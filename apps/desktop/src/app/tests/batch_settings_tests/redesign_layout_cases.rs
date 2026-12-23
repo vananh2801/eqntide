@@ -118,3 +118,48 @@ fn batch_details_bound_long_diagnostics_and_restore_keyboard_focus() {
     );
     assert_eq!(ctx.memory(|memory| memory.focused()), Some(return_id));
 }
+
+#[test]
+fn batch_details_actions_move_accent_from_close_to_open_folder() {
+    use crate::ui::modal::tests::assert_action;
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    ctx.global_style_mut(|style| style.animation_time = 0.001);
+    let mut app = crate::app::tests::helpers::app();
+    app.tab = 1;
+    app.push_batch_item(batch::BatchItem::file(PathBuf::from("source.docx")));
+    app.batch_entries[0].outcome = batch::BatchOutcome::Completed {
+        counts: [1, 1, 0, 0],
+        output_path: PathBuf::from("output/source.docx"),
+    };
+    app.batch_details = Some((0, egui::Id::NULL));
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let tokens = app.theme_tokens_for_mode(ctx.theme() == egui::Theme::Dark);
+    let close = assert_action(&output, "Close", tokens.selected_bg, tokens.selected_fg);
+    let open = assert_action(
+        &output,
+        "Open folder",
+        tokens.control_bg,
+        tokens.text_primary,
+    );
+    assert_eq!(close.left() - open.right(), 12.0);
+    let output = run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Key {
+            key: egui::Key::ArrowLeft,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_action(&output, "Close", tokens.control_bg, tokens.text_primary);
+    assert_action(
+        &output,
+        "Open folder",
+        tokens.selected_bg,
+        tokens.selected_fg,
+    );
+}

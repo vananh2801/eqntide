@@ -1,11 +1,6 @@
 //! Matrix dialog actions and layout.
 
-use crate::{
-    app::App,
-    i18n::TextKey,
-    theme,
-    ui::{buttons, modal},
-};
+use crate::{app::App, i18n::TextKey, ui::modal};
 use crate::{app::MatrixDialog, ui::dropdown};
 use eframe::egui;
 
@@ -55,7 +50,7 @@ impl App {
             ui.vertical_centered(|ui| {
                 ui.heading(self.tr(TextKey::MatrixTitle));
             });
-            ui.add_space(theme::SPACE_LG);
+            modal::add_vertical_gap(ui, modal::MODAL_HEADING_SPACING);
             let grid_resp = egui::Grid::new("matrix-settings")
                 .spacing([32.0, 10.0])
                 .show(ui, |ui| {
@@ -108,19 +103,20 @@ impl App {
                     .id;
                     ui.end_row();
                 });
-            ui.add_space(theme::SPACE_LG);
+            modal::add_vertical_gap(ui, modal::MODAL_ACTIONS_TOP_SPACE);
             let button_row_width = grid_resp.response.rect.width().max(MATRIX_MIN_INNER_WIDTH);
             modal::button_row(
                 ui,
                 button_row_width,
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
-                    let cancel_resp = buttons::standard_button(ui, self.tr(TextKey::CommonCancel));
+                    let cancel_resp =
+                        modal::action_button(ui, tokens, self.tr(TextKey::CommonCancel));
                     cancel_id = cancel_resp.id;
                     cancel = cancel_resp.clicked();
 
                     let insert_resp =
-                        buttons::primary_button(ui, tokens, true, self.tr(TextKey::CommonSave));
+                        modal::action_button(ui, tokens, self.tr(TextKey::CommonSave));
                     insert_id = insert_resp.id;
                     insert = insert_resp.clicked();
                 },

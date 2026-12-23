@@ -1,11 +1,6 @@
 //! Finish dialog actions and layout.
 
-use crate::{
-    app::App,
-    i18n::TextKey,
-    theme,
-    ui::{buttons, modal},
-};
+use crate::{app::App, i18n::TextKey, ui::modal};
 use eframe::egui;
 use std::sync::atomic::Ordering;
 
@@ -54,23 +49,24 @@ impl App {
                 ui.heading(self.tr(TextKey::SessionFinishTitle));
             });
             if self.batch_run.running {
-                ui.add_space(theme::SPACE_SM);
+                modal::add_vertical_gap(ui, modal::MODAL_HEADING_SPACING);
                 ui.label(self.tr(TextKey::SessionBatchActive));
-                ui.scope(|ui| {
-                    ui.spacing_mut().button_padding = modal::MODAL_BUTTON_PADDING;
-                    let stop_resp =
-                        buttons::standard_button(ui, self.tr(TextKey::SessionStopBatch));
-                    tab_ids.push(stop_resp.id);
-                    button_ids.push(stop_resp.id);
-                    default_id = Some(stop_resp.id);
-                    if stop_resp.clicked() {
-                        self.batch_run.stop.store(true, Ordering::Relaxed);
-                    }
-                });
+                modal::add_vertical_gap(ui, modal::MODAL_ACTIONS_TOP_SPACE);
+                let stop_resp =
+                    modal::action_button(ui, tokens, self.tr(TextKey::SessionStopBatch));
+                tab_ids.push(stop_resp.id);
+                button_ids.push(stop_resp.id);
+                default_id = Some(stop_resp.id);
+                if stop_resp.clicked() {
+                    self.batch_run.stop.store(true, Ordering::Relaxed);
+                }
             }
-            ui.add_space(theme::SPACE_LG);
+            modal::add_vertical_gap(ui, modal::MODAL_ACTIONS_TOP_SPACE);
             let actions_enabled = !self.busy && !self.batch_run.running;
+            let opacity = ui.opacity();
             ui.add_enabled_ui(actions_enabled, |ui| {
+                // Disabled buttons already use muted tokens.
+                ui.set_opacity(opacity);
                 modal::centered_button_row(
                     ui,
                     &[
@@ -78,14 +74,13 @@ impl App {
                         self.tr(TextKey::SessionDiscard),
                         self.tr(TextKey::CommonCancel),
                     ],
-                    320.0,
                     |ui| {
                         let save_resp =
-                            buttons::primary_button(ui, tokens, true, self.tr(TextKey::CommonSave));
+                            modal::action_button(ui, tokens, self.tr(TextKey::CommonSave));
                         let discard_resp =
-                            buttons::standard_button(ui, self.tr(TextKey::SessionDiscard));
+                            modal::action_button(ui, tokens, self.tr(TextKey::SessionDiscard));
                         let cancel_resp =
-                            buttons::standard_button(ui, self.tr(TextKey::CommonCancel));
+                            modal::action_button(ui, tokens, self.tr(TextKey::CommonCancel));
 
                         if actions_enabled {
                             tab_ids.extend([save_resp.id, discard_resp.id, cancel_resp.id]);

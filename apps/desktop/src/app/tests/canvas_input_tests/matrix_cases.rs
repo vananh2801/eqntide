@@ -124,6 +124,8 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
     {
         let ctx = egui::Context::default();
         ThemeTokens::apply_style(&ctx);
+        ctx.global_style_mut(|style| style.animation_time = 0.001);
+        use crate::ui::modal::tests::assert_action;
         let mut app = crate::app::tests::helpers::app();
         app.editor.insert_text("x");
         app.mark_canvas_changed();
@@ -188,35 +190,15 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
             matrix_rect.center().x,
             heading_center.x
         );
-        fn find_matrix_button_rect(shape: &egui::Shape, point: Pos2) -> Option<Rect> {
-            match shape {
-                egui::Shape::Rect(rect_shape)
-                    if rect_shape.rect.height() < 45.0
-                        && rect_shape.rect.width() < 200.0
-                        && rect_shape.rect.contains(point) =>
-                {
-                    Some(rect_shape.rect)
-                }
-                egui::Shape::Vec(inner) => inner
-                    .iter()
-                    .find_map(|child| find_matrix_button_rect(child, point)),
-                _ => None,
-            }
-        }
-        let save_rect = matrix_out
-            .shapes
-            .iter()
-            .find_map(|clipped| find_matrix_button_rect(&clipped.shape, save_center))
-            .expect("Save button rect");
-        let cancel_rect = matrix_out
-            .shapes
-            .iter()
-            .find_map(|clipped| find_matrix_button_rect(&clipped.shape, cancel_center))
-            .expect("Cancel button rect");
-        assert_eq!(
-            (save_rect.height(), cancel_rect.height()),
-            (theme::BUTTON_HEIGHT, theme::BUTTON_HEIGHT)
+        let tokens = app.theme_tokens_for_mode(ctx.theme() == egui::Theme::Dark);
+        let save_rect = assert_action(&matrix_out, "Save", tokens.selected_bg, tokens.selected_fg);
+        let cancel_rect = assert_action(
+            &matrix_out,
+            "Cancel",
+            tokens.control_bg,
+            tokens.text_primary,
         );
+        assert_eq!(cancel_rect.left() - save_rect.right(), 12.0);
         assert_eq!(save_rect.min.y, cancel_rect.min.y);
         assert!(
             matrix_rect.width() >= 270.0 && matrix_rect.width() < 330.0,

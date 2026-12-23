@@ -1,12 +1,7 @@
 //! Shortcut conflict dialog actions and layout.
 
 use crate::shortcuts::{self, ShortcutConflict};
-use crate::{
-    app::App,
-    i18n::TextKey,
-    theme,
-    ui::{buttons, modal},
-};
+use crate::{app::App, i18n::TextKey, theme, ui::modal};
 use eframe::egui;
 
 const CONFLICT_MIN_INNER_WIDTH: f32 = 340.0;
@@ -47,7 +42,7 @@ impl App {
             ui.vertical_centered(|ui| {
                 ui.heading(heading);
             });
-            ui.add_space(theme::SPACE_MD);
+            modal::add_vertical_gap(ui, modal::MODAL_HEADING_SPACING);
 
             let target_label = crate::i18n::palette_item_label(
                 self.language,
@@ -100,7 +95,7 @@ impl App {
                 }
             }
 
-            ui.add_space(theme::SPACE_LG);
+            modal::add_vertical_gap(ui, modal::MODAL_ACTIONS_TOP_SPACE);
             let available_width = ui.available_width();
             modal::button_row(
                 ui,
@@ -108,12 +103,8 @@ impl App {
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| match dialog.conflict {
                     ShortcutConflict::System(_) => {
-                        let cancel_resp = buttons::primary_button(
-                            ui,
-                            tokens,
-                            true,
-                            self.tr(TextKey::CommonCancel),
-                        );
+                        let cancel_resp =
+                            modal::action_button(ui, tokens, self.tr(TextKey::CommonCancel));
                         let cancel_id = cancel_resp.id;
                         tab_ids.push(cancel_id);
                         button_ids.push(cancel_id);
@@ -124,16 +115,12 @@ impl App {
                     }
                     ShortcutConflict::Palette(existing_source) => {
                         let cancel_resp =
-                            buttons::standard_button(ui, self.tr(TextKey::CommonCancel));
-                        let replace_resp = buttons::primary_button(
-                            ui,
-                            tokens,
-                            true,
-                            self.tr(TextKey::ShortcutsReplace),
-                        );
+                            modal::action_button(ui, tokens, self.tr(TextKey::CommonCancel));
+                        let replace_resp =
+                            modal::action_button(ui, tokens, self.tr(TextKey::ShortcutsReplace));
                         let swap_id = if dialog.target_previous.is_some() {
                             let swap_resp =
-                                buttons::standard_button(ui, self.tr(TextKey::ShortcutsSwap));
+                                modal::action_button(ui, tokens, self.tr(TextKey::ShortcutsSwap));
                             if swap_resp.clicked() {
                                 chosen_action = Some(ConflictAction::Swap(existing_source));
                             }

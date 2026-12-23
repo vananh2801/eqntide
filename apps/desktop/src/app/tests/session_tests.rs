@@ -802,6 +802,8 @@ fn modal_key_event(key: egui::Key, shift: bool) -> egui::Event {
 fn finish_equation_modal_centers_over_backdrop_and_ignores_outside_clicks() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
+    ctx.global_style_mut(|style| style.animation_time = 0.001);
+    use crate::ui::modal::tests::assert_action;
     let mut app = super::helpers::app();
     app.editor.insert_text("x");
     app.mark_canvas_changed();
@@ -812,52 +814,13 @@ fn finish_equation_modal_centers_over_backdrop_and_ignores_outside_clicks() {
     let window_size = Vec2::from(MIN_WINDOW_SIZE);
     let window_center = Pos2::new(window_size.x / 2.0, window_size.y / 2.0);
     let heading_center = find_text_center(&out, |text| text == "Finish current equation");
-    let save_center = find_text_center(&out, |text| text == "Save");
-    let discard_center = find_text_center(&out, |text| text == "Discard");
-    let cancel_center = find_text_center(&out, |text| text == "Cancel");
-    fn find_button_rect(shape: &egui::Shape, point: Pos2) -> Option<Rect> {
-        match shape {
-            egui::Shape::Rect(rect_shape)
-                if rect_shape.rect.height() < 45.0
-                    && rect_shape.rect.width() < 240.0
-                    && rect_shape.rect.contains(point) =>
-            {
-                Some(rect_shape.rect)
-            }
-            egui::Shape::Vec(inner) => inner
-                .iter()
-                .find_map(|child| find_button_rect(child, point)),
-            _ => None,
-        }
-    }
-    let save_rect = out
-        .shapes
-        .iter()
-        .find_map(|clipped| find_button_rect(&clipped.shape, save_center))
-        .expect("Save button rect");
-    let discard_rect = out
-        .shapes
-        .iter()
-        .find_map(|clipped| find_button_rect(&clipped.shape, discard_center))
-        .expect("Discard button rect");
-    let cancel_rect = out
-        .shapes
-        .iter()
-        .find_map(|clipped| find_button_rect(&clipped.shape, cancel_center))
-        .expect("Cancel button rect");
-    assert_eq!(
-        (
-            save_rect.height(),
-            discard_rect.height(),
-            cancel_rect.height()
-        ),
-        (
-            theme::BUTTON_HEIGHT,
-            theme::BUTTON_HEIGHT,
-            theme::BUTTON_HEIGHT
-        ),
-        "save={save_rect:?}, discard={discard_rect:?}, cancel={cancel_rect:?}"
-    );
+    let tokens = app.theme_tokens_for_mode(ctx.theme() == egui::Theme::Dark);
+    let save_rect = assert_action(&out, "Save", tokens.selected_bg, tokens.selected_fg);
+    let discard_rect = assert_action(&out, "Discard", tokens.control_bg, tokens.text_primary);
+    let cancel_rect = assert_action(&out, "Cancel", tokens.control_bg, tokens.text_primary);
+    let cancel_center = cancel_rect.center();
+    assert_eq!(discard_rect.left() - save_rect.right(), 12.0);
+    assert_eq!(cancel_rect.left() - discard_rect.right(), 12.0);
     assert_eq!(save_rect.min.y, discard_rect.min.y);
     assert_eq!(save_rect.max.y, discard_rect.max.y);
     assert_eq!(cancel_rect.min.y, discard_rect.min.y);
@@ -1074,6 +1037,24 @@ fn finish_equation_modal_keyboard_navigation_and_enter_activation() {
 
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        ctx.global_style_mut(|style| style.animation_time = 0.001);
+        let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        let tokens = app.theme_tokens_for_mode(ctx.theme() == egui::Theme::Dark);
+        use crate::ui::modal::tests::assert_action;
+        assert_action(
+            &output,
+            "Stop batch",
+            tokens.selected_bg,
+            tokens.selected_fg,
+        );
+        for label in ["Save", "Discard", "Cancel"] {
+            assert_action(
+                &output,
+                label,
+                tokens.control_disabled_bg,
+                tokens.text_disabled,
+            );
+        }
         let stop_id = ctx
             .memory(|mem| mem.focused())
             .expect("Stop batch initial focus");

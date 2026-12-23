@@ -5,7 +5,7 @@ use crate::i18n::TextKey;
 use crate::{
     batch::BatchOutcome,
     runtime, theme,
-    ui::{buttons, modal, scroll},
+    ui::{modal, scroll},
 };
 use eframe::egui;
 
@@ -34,7 +34,7 @@ impl App {
             ui.set_width(width);
             let tokens = self.theme_tokens(ui);
             ui.heading(self.tr(TextKey::BatchDetailsTitle));
-            ui.add_space(theme::SPACE_MD);
+            modal::add_vertical_gap(ui, modal::MODAL_HEADING_SPACING);
             scroll::show_styled_scroll_area(
                 ui,
                 tokens,
@@ -92,29 +92,38 @@ impl App {
                     }
                 },
             );
-            ui.add_space(theme::SPACE_MD);
-            ui.horizontal_wrapped(|ui| {
-                if let BatchOutcome::Completed { output_path, .. } = &outcome {
-                    if let Some(directory) = output_path
-                        .parent()
-                        .filter(|path| !path.as_os_str().is_empty())
-                    {
-                        let button =
-                            buttons::standard_button(ui, self.tr(TextKey::CommonOpenFolder))
-                                .on_hover_text(directory.display().to_string());
-                        button_ids.push(button.id);
-                        if button.clicked() {
-                            if let Err(error) = runtime::open_folder(directory) {
-                                self.status = error;
+            modal::add_vertical_gap(ui, modal::MODAL_ACTIONS_TOP_SPACE);
+            let row_width = ui.available_width();
+            modal::button_row(
+                ui,
+                row_width,
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    if let BatchOutcome::Completed { output_path, .. } = &outcome {
+                        if let Some(directory) = output_path
+                            .parent()
+                            .filter(|path| !path.as_os_str().is_empty())
+                        {
+                            let button = modal::action_button(
+                                ui,
+                                tokens,
+                                self.tr(TextKey::CommonOpenFolder),
+                            )
+                            .on_hover_text(directory.display().to_string());
+                            button_ids.push(button.id);
+                            if button.clicked() {
+                                if let Err(error) = runtime::open_folder(directory) {
+                                    self.status = error;
+                                }
                             }
                         }
                     }
-                }
-                let button = buttons::standard_button(ui, self.tr(TextKey::CommonClose));
-                close_id = Some(button.id);
-                button_ids.push(button.id);
-                close |= button.clicked();
-            });
+                    let button = modal::action_button(ui, tokens, self.tr(TextKey::CommonClose));
+                    close_id = Some(button.id);
+                    button_ids.push(button.id);
+                    close |= button.clicked();
+                },
+            );
         });
         if close || response.should_close() {
             self.batch_details = None;

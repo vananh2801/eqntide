@@ -701,6 +701,8 @@ fn shortcut_conflict_modal_supports_system_cancel_replace_swap_and_keyboard_navi
     {
         let ctx = egui::Context::default();
         ThemeTokens::apply_style(&ctx);
+        ctx.global_style_mut(|style| style.animation_time = 0.001);
+        use crate::ui::modal::tests::assert_action;
         let mut app = super::helpers::app().with_settings_path(settings_path.clone(), Some(&ctx));
         app.tab = 2;
         app.shortcut_search = "Binomial".into();
@@ -718,6 +720,8 @@ fn shortcut_conflict_modal_supports_system_cancel_replace_swap_and_keyboard_navi
         assert!(!has_rendered_text(&modal_out, "Replace"));
         assert!(!has_rendered_text(&modal_out, "Swap"));
 
+        let tokens = app.theme_tokens_for_mode(ctx.theme() == egui::Theme::Dark);
+        assert_action(&modal_out, "Cancel", tokens.selected_bg, tokens.selected_fg);
         // Backdrop click outside modal keeps it open.
         let _ = run_settings_frame(&ctx, &mut app, click_events(Pos2::new(8.0, 8.0)));
         assert!(app.shortcut_conflict.is_some());

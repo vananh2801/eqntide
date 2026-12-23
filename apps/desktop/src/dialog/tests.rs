@@ -576,3 +576,58 @@ fn dialog_theme_uses_ayu_default_and_image_accent_only_when_image_background_is_
         None
     );
 }
+
+#[test]
+fn notice_actions_move_accent_and_icon_tint_with_keyboard_focus() {
+    use crate::ui::modal::tests::assert_action;
+    let ctx = egui::Context::default();
+    let mut state = ui::DialogUi::default();
+    let tokens = ThemeTokens::for_mode(false);
+    frame(&ctx, &mut state, vec![]);
+    let output = frame(&ctx, &mut state, vec![]);
+    let okay = assert_action(&output, "OK", tokens.selected_bg, tokens.selected_fg);
+    let copy = assert_action(
+        &output,
+        "Copy details",
+        tokens.control_bg,
+        tokens.text_primary,
+    );
+    assert_eq!(okay.left() - copy.right(), 12.0);
+    assert_eq!(okay.right(), 500.0);
+    let hovered = frame(
+        &ctx,
+        &mut state,
+        vec![egui::Event::PointerMoved(copy.center())],
+    );
+    assert_action(
+        &hovered,
+        "Copy details",
+        tokens.control_hover_bg,
+        tokens.text_primary,
+    );
+    assert_action(&hovered, "OK", tokens.selected_bg, tokens.selected_fg);
+    frame(
+        &ctx,
+        &mut state,
+        vec![
+            egui::Event::PointerGone,
+            egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let focused = frame(&ctx, &mut state, vec![]);
+    assert_action(&focused, "OK", tokens.control_bg, tokens.text_primary);
+    assert_action(
+        &focused,
+        "Copy details",
+        tokens.selected_bg,
+        tokens.selected_fg,
+    );
+    assert!(focused.shapes.iter().any(|item| matches!(&item.shape,
+        egui::Shape::Rect(shape) if copy.contains_rect(shape.rect) && shape.stroke == egui::Stroke::new(1.5, tokens.selected_fg))));
+}

@@ -4,7 +4,7 @@ use super::resolve::{severity_key, ResolvedDialogNotice};
 use crate::{
     i18n::{self, Language, TextKey},
     theme::{self, ThemeTokens},
-    ui::{buttons, cards, modal, scroll},
+    ui::{cards, modal, scroll},
 };
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Margin, Pos2, Rect, RichText, Stroke, Vec2,
@@ -17,7 +17,6 @@ const FOOTER_PADDING_BOTTOM: i8 = 16;
 const CONTENT_BOTTOM_PADDING: i8 = 14;
 const BADGE_SIZE: f32 = 34.0;
 const BUTTON_ICON_SIZE: f32 = 14.0;
-const OK_BUTTON_MIN_WIDTH: f32 = 76.0;
 const DETAIL_MIN_HEIGHT: f32 = 24.0;
 const DETAIL_MAX_HEIGHT: f32 = 148.0;
 const DETAIL_LINE_HEIGHT: f32 = 17.0;
@@ -72,15 +71,9 @@ impl DialogUi {
             .show_separator_line(false)
             .show(root, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = theme::SPACE_MD;
-                    ui.spacing_mut().button_padding = modal::MODAL_BUTTON_PADDING;
+                    ui.spacing_mut().item_spacing.x = modal::MODAL_BUTTON_GAP;
 
-                    let okay = buttons::primary_button_with(ui, tokens, true, |ui| {
-                        ui.add(
-                            egui::Button::new(text(TextKey::AddinDialogOk))
-                                .min_size(Vec2::new(OK_BUTTON_MIN_WIDTH, theme::BUTTON_HEIGHT)),
-                        )
-                    });
+                    let okay = modal::action_button(ui, tokens, text(TextKey::AddinDialogOk));
                     if !self.focused {
                         okay.request_focus();
                         self.focused = true;
@@ -408,33 +401,30 @@ fn draw_copy_button(
     let font_id = egui::TextStyle::Button.resolve(ui.style());
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), font_id, tokens.text_primary);
+        .layout_no_wrap(label.to_owned(), font_id, Color32::PLACEHOLDER);
     let icon_gap = theme::SPACE_SM;
     let padding = modal::MODAL_BUTTON_PADDING;
-    let total_width = padding.x * 2.0 + BUTTON_ICON_SIZE + icon_gap + galley.size().x;
+    let total_width = (padding.x * 2.0 + BUTTON_ICON_SIZE + icon_gap + galley.size().x)
+        .max(modal::MODAL_BUTTON_MIN_WIDTH);
     let desired = Vec2::new(total_width, theme::BUTTON_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(desired, egui::Sense::click());
-    let visuals = ui.style().interact(&response);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    let content_width = BUTTON_ICON_SIZE + icon_gap + galley.size().x;
+    let content_left = rect.center().x - content_width * 0.5;
+    let modal::DialogButtonColors { fill, foreground } = modal::DialogButtonColors::resolve(
+        tokens,
+        ui.is_enabled(),
+        response.has_focus(),
+        response.hovered(),
+        response.is_pointer_button_down_on(),
+    );
 
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        painter.rect(
-            rect,
-            CornerRadius::same(theme::RADIUS_CONTROL),
-            visuals.weak_bg_fill,
-            visuals.bg_stroke,
-            egui::StrokeKind::Inside,
-        );
-        let icon_color = if copied {
-            tokens.accent
-        } else {
-            visuals.fg_stroke.color
-        };
+        painter.rect_filled(rect, CornerRadius::same(theme::RADIUS_CONTROL), fill);
+        let icon_color = foreground;
         let icon_rect = Rect::from_center_size(
-            Pos2::new(
-                rect.left() + padding.x + BUTTON_ICON_SIZE * 0.5,
-                rect.center().y,
-            ),
+            Pos2::new(content_left + BUTTON_ICON_SIZE * 0.5, rect.center().y),
             Vec2::splat(BUTTON_ICON_SIZE),
         );
         paint_copy_or_check_icon(painter, icon_rect, icon_color, copied);
@@ -442,7 +432,7 @@ fn draw_copy_button(
             icon_rect.right() + icon_gap,
             rect.center().y - galley.size().y * 0.5,
         );
-        painter.galley(text_pos, galley, visuals.fg_stroke.color);
+        painter.galley(text_pos, galley, foreground);
     }
 
     response
