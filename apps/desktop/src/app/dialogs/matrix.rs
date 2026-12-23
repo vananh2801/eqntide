@@ -6,7 +6,7 @@ use crate::{
     theme,
     ui::{buttons, modal},
 };
-use crate::{app::MatrixDialog, ui::controls};
+use crate::{app::MatrixDialog, ui::dropdown};
 use eframe::egui;
 
 const MATRIX_MIN_INNER_WIDTH: f32 = 260.0;
@@ -80,27 +80,32 @@ impl App {
                         ("left-brace", TextKey::MatrixLeftBrace),
                         ("left-bracket", TextKey::MatrixLeftBracket),
                     ];
-                    fence_id = egui::ComboBox::from_id_salt("matrix-fence")
-                        .width(MATRIX_COMBO_WIDTH)
-                        .selected_text(
-                            FENCES
-                                .iter()
-                                .find(|(value, _)| *value == settings.fence)
-                                .map_or(self.tr(TextKey::MatrixParentheses), |&(_, key)| {
-                                    self.tr(key)
-                                }),
-                        )
-                        .popup_style(tokens.combo_popup_style())
-                        .show_ui(ui, |ui| {
-                            for &(value, key) in FENCES {
-                                let selected = settings.fence == value;
-                                controls::with_selectable_style(ui, tokens, selected, |ui| {
-                                    ui.selectable_value(&mut settings.fence, value, self.tr(key))
-                                });
-                            }
-                        })
-                        .response
-                        .id;
+                    let fence_label = FENCES
+                        .iter()
+                        .find(|(value, _)| *value == settings.fence)
+                        .map_or(self.tr(TextKey::MatrixParentheses), |&(_, key)| {
+                            self.tr(key)
+                        });
+                    fence_id = dropdown::Selector::new(
+                        ui,
+                        &mut self.ui_icons,
+                        tokens,
+                        "matrix-fence",
+                        MATRIX_COMBO_WIDTH,
+                        fence_label,
+                    )
+                    .show(egui::RectAlign::BOTTOM_START, |ui| {
+                        for &(value, key) in FENCES {
+                            dropdown::select_value(
+                                ui,
+                                tokens,
+                                &mut settings.fence,
+                                value,
+                                self.tr(key),
+                            );
+                        }
+                    })
+                    .id;
                     ui.end_row();
                 });
             ui.add_space(theme::SPACE_LG);

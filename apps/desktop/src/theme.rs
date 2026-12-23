@@ -279,7 +279,7 @@ impl ThemeTokens {
         ScrollbarColors::from_tokens(self)
     }
 
-    /// Build a `StyleModifier` for `ComboBox` popups so dropdown menus contrast cleanly against cards.
+    /// Build a `StyleModifier` for selector popups so dropdown menus contrast cleanly against cards.
     pub(crate) fn combo_popup_style(self) -> egui::style::StyleModifier {
         let popup_fill = self.control_bg;
         egui::style::StyleModifier::new(move |style| {

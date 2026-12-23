@@ -850,10 +850,13 @@ fn single_wide_pin_has_centered_artwork_and_no_dropdown_icon() {
             button.left() - points[0].x < 24.0 &&
             (points[1].y - points[0].y).abs() >= 20.0)));
 
-    let chevron = app.ui_icons.get("chevron-down").unwrap().id();
-    assert!(!output.shapes.iter().any(|clipped| matches!(&clipped.shape,
-        egui::Shape::Rect(shape) if shape.rect.intersects(button)
-            && shape.brush.as_ref().is_some_and(|brush| brush.fill_texture_id == chevron))));
+    for name in ["chevron-down", "caret-down", "caret-up"] {
+        if let Some(icon) = app.ui_icons.get(name) {
+            assert!(!output.shapes.iter().any(|clipped| matches!(&clipped.shape,
+                egui::Shape::Rect(shape) if shape.rect.intersects(button)
+                    && shape.brush.as_ref().is_some_and(|brush| brush.fill_texture_id == icon.id()))));
+        }
+    }
     let texture = app.ui_icons.get("pin").unwrap().id();
     let icon = output
         .shapes

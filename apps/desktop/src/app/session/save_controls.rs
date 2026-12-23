@@ -3,9 +3,9 @@
 use super::{App, StandaloneSaveFormat, TextKey};
 use crate::{
     theme,
-    ui::{buttons, controls},
+    ui::{buttons, dropdown},
 };
-use eframe::egui::{self, class::HasClasses as _};
+use eframe::egui;
 
 impl App {
     /// Renders the Save action in the footer and records clicks for post-widget handling.
@@ -37,6 +37,7 @@ impl App {
                 enabled,
                 label,
                 menu_label,
+                self.save_format_menu_open,
             );
             if menu.clicked() {
                 if self.save_format_menu_open {
@@ -91,7 +92,7 @@ impl App {
     ) {
         let popup = crate::ui::popup::anchored_area(
             egui::Id::unique("standalone-save-format-popup"),
-            menu.rect.right_top() - egui::vec2(0.0, 6.0),
+            menu.rect.right_top() - egui::vec2(0.0, theme::SPACE_SM),
             egui::Align2::RIGHT_BOTTOM,
         )
         .show(ui.ctx(), |ui| {
@@ -108,16 +109,7 @@ impl App {
                         ),
                     ] {
                         let selected = self.persisted.save_format == format;
-                        let row = controls::with_selectable_style(ui, tokens, selected, |ui| {
-                            let mut option = egui::Button::selectable(selected, self.tr(key))
-                                .corner_radius(theme::CONTROL_CORNER_RADIUS);
-                            // Keep the selected state accessible and use theme colors for hover.
-                            option.set_class(egui::Button::CLASS_SELECTED, false);
-                            ui.add_sized(
-                                [ui.available_width(), theme::COMPACT_BUTTON_HEIGHT],
-                                option,
-                            )
-                        });
+                        let row = dropdown::option(ui, tokens, selected, self.tr(key));
                         if row.clicked() {
                             next_format = Some(format);
                         }

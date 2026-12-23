@@ -110,7 +110,7 @@ fn run_settings_frame(
     run_ui_pass_sized_events(ctx, app, Vec2::new(MIN_WINDOW_SIZE[0], 1400.0), events)
 }
 
-fn run_wheel_and_settle(
+pub(super) fn run_wheel_and_settle(
     ctx: &egui::Context,
     app: &mut App,
     screen_rect: Rect,

@@ -146,7 +146,7 @@ fn fixed_layout_keeps_save_and_source_visible_across_sizes_and_themes() {
                     let save_rect = if office {
                         primary
                     } else {
-                        primary.union(segment(find_icon_center(&output, &app, "chevron-down")))
+                        primary.union(segment(find_icon_center(&output, &app, "caret-down")))
                     };
                     for icon in ["arrow-back-up", "arrow-forward-up"] {
                         assert!(

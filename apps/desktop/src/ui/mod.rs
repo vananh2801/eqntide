@@ -4,6 +4,7 @@
 pub(crate) mod buttons;
 pub(crate) mod cards;
 pub(crate) mod controls;
+pub(crate) mod dropdown;
 pub(crate) mod icons;
 pub(crate) mod layout;
 pub(crate) mod modal;

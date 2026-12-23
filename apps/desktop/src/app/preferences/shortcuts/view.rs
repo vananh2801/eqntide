@@ -150,33 +150,31 @@ impl App {
         let assigned_only = self.tr(TextKey::ShortcutsAssignedOnly);
         let language = self.language;
         let before_filter = self.shortcut_filter;
-        let combo_resp = egui::ComboBox::from_id_salt("shortcut-category-filter")
-            .width(196.0)
-            .selected_text(selected_text)
-            .popup_style(tokens.combo_popup_style())
-            .show_ui(ui, |ui| {
-                let mut render_option = |value: ShortcutCategoryFilter, label: &str| {
-                    let is_selected = self.shortcut_filter == value;
-                    ui::controls::with_selectable_style(ui, tokens, is_selected, |ui| {
-                        attach_tooltip(
-                            ui.selectable_value(&mut self.shortcut_filter, value, label),
-                            label,
-                        )
-                    });
-                };
-                render_option(ShortcutCategoryFilter::All, all_categories);
-                render_option(ShortcutCategoryFilter::AssignedOnly, assigned_only);
-                for group in palette::UI_GROUPS {
-                    render_option(
-                        ShortcutCategoryFilter::Group(group.id),
-                        crate::i18n::palette_group_label(language, group.id, group.label),
-                    );
-                }
-            });
-        attach_tooltip(
-            combo_resp.response,
-            self.tr(TextKey::ShortcutsCategoryFilterTooltip),
-        );
+        let combo_resp = ui::dropdown::Selector::new(
+            ui,
+            &mut self.ui_icons,
+            tokens,
+            "shortcut-category-filter",
+            196.0,
+            selected_text,
+        )
+        .show(egui::RectAlign::BOTTOM_START, |ui| {
+            let mut render_option = |value: ShortcutCategoryFilter, label: &str| {
+                attach_tooltip(
+                    ui::dropdown::select_value(ui, tokens, &mut self.shortcut_filter, value, label),
+                    label,
+                );
+            };
+            render_option(ShortcutCategoryFilter::All, all_categories);
+            render_option(ShortcutCategoryFilter::AssignedOnly, assigned_only);
+            for group in palette::UI_GROUPS {
+                render_option(
+                    ShortcutCategoryFilter::Group(group.id),
+                    crate::i18n::palette_group_label(language, group.id, group.label),
+                );
+            }
+        });
+        attach_tooltip(combo_resp, self.tr(TextKey::ShortcutsCategoryFilterTooltip));
         let mut search_activated = self.shortcut_filter != before_filter;
 
         let search_hint = self.tr(TextKey::ShortcutsSearch);

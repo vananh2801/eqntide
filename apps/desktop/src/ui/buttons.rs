@@ -6,7 +6,7 @@ use eframe::egui::{self, Stroke, Vec2};
 
 const STATUS_NAV_BUTTON_SIZE: f32 = 28.0;
 
-/// Renders a right-aligned primary action and chevron as adjacent buttons.
+/// Renders a right-aligned primary action and caret as adjacent buttons.
 pub(crate) fn primary_split_button(
     ui: &mut egui::Ui,
     icons: &mut IconCache,
@@ -14,6 +14,7 @@ pub(crate) fn primary_split_button(
     enabled: bool,
     label: &str,
     menu_label: &str,
+    menu_open: bool,
 ) -> (egui::Response, egui::Response) {
     let enabled = enabled && ui.is_enabled();
     let foreground = if enabled {
@@ -21,7 +22,12 @@ pub(crate) fn primary_split_button(
     } else {
         tokens.text_primary
     };
-    let chevron = icons.image(ui.ctx(), "chevron-down", UI_ICON_SIZE, foreground);
+    let indicator = icons.image(
+        ui.ctx(),
+        super::dropdown::caret(menu_open),
+        UI_ICON_SIZE,
+        foreground,
+    );
     let radius = theme::RADIUS_CONTROL;
     primary_button_with(ui, tokens, enabled, |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -30,7 +36,7 @@ pub(crate) fn primary_split_button(
                 .scope(|ui| {
                     ui.spacing_mut().button_padding.x = 0.0;
                     ui.add(
-                        egui::Button::new(chevron)
+                        egui::Button::new(indicator)
                             .min_size(Vec2::splat(theme::BUTTON_HEIGHT))
                             .corner_radius(egui::CornerRadius {
                                 ne: radius,

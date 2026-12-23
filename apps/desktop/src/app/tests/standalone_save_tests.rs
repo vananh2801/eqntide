@@ -13,6 +13,11 @@ fn all_save_formats_and_office_fit_the_minimum_footer_in_each_language() {
         let ctx = test_context();
         let mut app = crate::app::tests::helpers::app();
         app.language = language;
+        ctx.set_theme(if language == Language::Vi {
+            egui::Theme::Light
+        } else {
+            egui::Theme::Dark
+        });
 
         for (format, key) in [
             (StandaloneSaveFormat::Png, TextKey::SessionSavePng),
@@ -29,11 +34,16 @@ fn all_save_formats_and_office_fit_the_minimum_footer_in_each_language() {
             assert_eq!(label_rect.height(), theme::BUTTON_HEIGHT);
             assert_eq!(menu_rect.height(), theme::BUTTON_HEIGHT);
             assert_eq!(menu_rect.width(), theme::BUTTON_HEIGHT);
-            let menu_icon = find_icon_center(&output, &app, "chevron-down");
+            let menu_icon = find_icon_center(&output, &app, "caret-down");
             assert!(menu_rect.contains(menu_icon));
             let text_pos = find_text_center(&output, |text| text == label);
             assert!(label_rect.contains(text_pos));
             assert_footer_fit(&output, &app, label_rect.union(menu_rect));
+            let popup = open_menu(&ctx, &mut app, menu_rect.center());
+            assert!(menu_rect.contains(find_icon_center(&popup, &app, "caret-up")));
+            run_ui_pass_frame(&ctx, &mut app, click_events(Pos2::new(2.0, 2.0)));
+            let closed = run_ui_pass_frame(&ctx, &mut app, vec![]);
+            assert!(menu_rect.contains(find_icon_center(&closed, &app, "caret-down")));
         }
 
         app.session = Some("office".into());
@@ -109,6 +119,7 @@ fn split_segments_and_popup_use_theme_geometry_and_hover_colors() {
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![release]);
         assert!(app.save_format_menu_open);
         let popup = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        assert!(menu.contains(find_icon_center(&popup, &app, "caret-up")));
         let selected = find_text_center(&popup, |text| text == "PNG");
         let frame = popup
             .shapes
@@ -174,6 +185,7 @@ fn choosing_a_format_updates_and_persists_without_saving_the_equation() {
         assert_eq!(Settings::load_from_path(&path).save_format, format);
         let updated = run_ui_pass_frame(&ctx, &mut app, vec![]);
         assert!(has_rendered_text(&updated, label));
+        assert!(find_icon_center(&updated, &app, "caret-down").distance(menu) < 1.0);
     }
 
     let saved_file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
