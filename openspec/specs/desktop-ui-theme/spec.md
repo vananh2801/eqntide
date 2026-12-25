@@ -29,12 +29,27 @@ The desktop application SHALL use layered Zed Editor–inspired Ayu neutral surf
 - **WHEN** interactive controls render across **Editor**, **Batch DOCX**, and **Settings** in enabled, disabled, hovered, or focused states
 - **THEN** checked/indeterminate checkboxes outside the Batch tree tint their box indicators with the active accent when enabled and opaque `control_disabled_bg` + `disabled_accent()` when disabled while keeping labels neutral; Batch tree selection SVGs use the active accent when marked and enabled, `disabled_accent()` when marked and disabled, and muted neutral tint when unmarked, preserving transparent SVG backgrounds; selected footer target buttons (`MathType` / `OMML`) use `selected_bg` and `selected_fg`; hovered buttons transition to `control_hover_bg` without a border stroke; focused `DragValue` edits indicate active focus without adding idle borders; and Batch folder tree guides use neutral `border_hover` at reduced intensity
 
-### Requirement: Technical corner radii and harmonized spacing
-The desktop application SHALL use two consistent corner-radius tiers (`6px` for interactive controls and inputs, `8px` for canvas, cards, modals, and popups) and a `4px`-based spacing and margin scale while keeping all sidebar controls visible and the palette within three rows at the supported minimum window size.
+### Requirement: Multi-weight Nunito UI typography hierarchy
+The desktop application SHALL use static **Nunito** fonts (`Regular` and `Medium`) with `STIXTwoText-Regular` and `STIXTwoMath-Regular` fallbacks for proportional UI text, retaining `JetBrains Mono NL` for monospace text and `Nunito-Bold` for offline SVG icon generation, with `Medium` (`500`) as the highest UI font weight. Headings, section titles, and emphasized labels SHALL stand out visually above buttons, body copy, and captions across `en`, `vi`, and `ru`.
 
-#### Scenario: Controls and surfaces follow the two-tier radius scale
-- **WHEN** buttons, sliders, text inputs, palette tiles, sidebar items, cards, and the equation canvas are displayed
-- **THEN** controls share the `6px` corner radius and surface containers share the `8px` corner radius without ad-hoc radius overrides
+#### Scenario: Headings, section titles, and emphasized labels use Medium weight above Regular buttons and body copy
+- **WHEN** the desktop application renders the **Editor**, **Batch DOCX**, **Settings**, **About**, or any centered modal or standalone dialog in Light or Dark mode
+- **THEN** modal and About headings (`TextStyle::Heading`) render in `Nunito Medium` (`18px`), card section headings and emphasized labels (such as Batch folder names and dialog emphasis labels) render in `Nunito Medium` (`13.5px` for card section titles, `13px` for inline emphasized labels), buttons, dropdowns, sidebar items, drag controls, and body copy (`TextStyle::Button` and `TextStyle::Body`) render in `Nunito Regular` (`13px`), secondary captions and hints (`TextStyle::Small`) render in `Nunito Regular` (`11.5px`), and monospace code/LaTeX text (`TextStyle::Monospace`) renders in `JetBrains Mono NL` (`13px` or synchronized `latex_font_pt`)
+
+#### Scenario: Multi-language UI strings and mathematical fallback glyphs stay crisp across shipped locales
+- **WHEN** the user switches the desktop interface between English (`en`), Vietnamese (`vi`), and Russian (`ru`), or views labels and tooltips containing mathematical symbols
+- **THEN** Vietnamese diacritics and Cyrillic characters render natively in the active `Nunito` weight without clipping or layout overflow at `1058 x 570`, and mathematical glyphs not present in `Nunito` fall back cleanly to `STIXTwoText-Regular` / `STIXTwoMath-Regular`
+
+#### Scenario: Bundled font assets contain required Nunito weights, JetBrains Mono, and STIX files
+- **WHEN** the desktop application and native packages are built or staged
+- **THEN** `assets/fonts/Nunito/` contains only `Nunito-Regular.ttf`, `Nunito-Medium.ttf`, `Nunito-Bold.ttf`, and `OFL.txt` (SIL OFL 1.1), and `NOTICE` credits the bundled Nunito weights
+
+### Requirement: Five-tier technical corner radii and harmonized spacing
+The desktop application SHALL use a five-tier concentric corner-radius scale (`2px` micro, `4px` compact/nested, `6px` standard control, `8px` surface/card/popup, and `10px` modal) paired with a `4px`-based spacing and margin scale while keeping all sidebar controls visible and the palette within three rows at the supported minimum window size.
+
+#### Scenario: Controls, nested containers, surfaces, and modals follow the five-tier concentric radius scale
+- **WHEN** checkboxes, compact buttons, popup lists, standard buttons, inputs, palette tiles, sidebar items, cards, the Equation canvas, the LaTeX source box, and centered modals are displayed
+- **THEN** Equation canvas overlays and custom icon strokes use `2px`; checkboxes, `24px` compact buttons, Batch `24px` icon hover squares, shortcut keycap badges, the caret `Math`/`Text` mode pill, and popup list items use `4px` (nesting concentrically inside `8px` popup frames); standard `28–34px` controls, inputs, palette tiles, sidebar rows, thumbnails, Batch row hover fills, and nested Shortcuts list containers use `6px`; the Equation canvas, LaTeX source box, cards, anchored popup frames, Batch drop overlay, and About logo share `8px`; and centered modals use `10px` without ad-hoc radius overrides
 
 #### Scenario: Minimum window layout preserves full sidebar and three-row palette visibility
 - **WHEN** the application is rendered at the supported minimum window size
@@ -434,7 +449,7 @@ The desktop application SHALL reuse rasterized icon resources for unchanged artw
 - **THEN** retained icon resources remain within the documented cache limits and obsolete scale variants do not accumulate
 
 ### Requirement: Batch workspace and footer follow desktop shell geometry
-Batch DOCX SHALL use existing Ayu surface and accent roles, Tabler icons, 6px control and 8px surface radii, 4px spacing increments, and 30px standard / 24px compact controls. Its fixed footer SHALL show only batch configuration and conversion actions, including during Office sessions. The supported minimum viewport SHALL keep toolbar, queue actions, status text, and footer accessible.
+Batch DOCX SHALL use existing Ayu surface and accent roles, Tabler icons, the shared five-tier corner-radius scale, `4px` spacing increments, and `30px` standard / `24px` compact controls. Its fixed footer SHALL show only batch configuration and conversion actions, including during Office sessions, while keeping toolbar, queue actions, status text, and footer accessible at the minimum viewport.
 
 #### Scenario: Minimum window retains the batch workspace and controls
 - **WHEN** Batch DOCX renders at 1058 x 570 logical pixels with either target and Auto or Fixed font sizing without an active external drag
@@ -453,7 +468,7 @@ Batch DOCX SHALL use existing Ayu surface and accent roles, Tabler icons, 6px co
 #### Scenario: Shared visual roles work with theme and background choices
 - **WHEN** Batch DOCX renders in Light or Dark mode with Solid or Image backgrounds and default or adaptive accent
 - **THEN** toolbar, queue, footer, selection indicators, status text, and disabled controls use the corresponding shared surface, opacity, foreground, and accent roles
-- **AND** Clear all uses a secondary neutral style, consistent with the adjacent selection actions
+- **AND** `24px` compact actions and `24px` icon hover squares use `4px` rounding, `30px` controls and row hover fills use `6px` rounding, cards and the drag overlay use `8px` rounding, and Clear all uses a secondary neutral style consistent with adjacent selection actions
 
 #### Scenario: Input actions share one aligned card
 - **WHEN** Batch DOCX renders at the supported minimum size or larger without an active external drag
@@ -522,7 +537,7 @@ Batch checkboxes SHALL render the supplied Tabler `square` and `square-check` ic
 - **AND** group actions include collapsed descendants and preserve recorded outcomes
 
 ### Requirement: Inset Batch icons with uniform hover squares
-Batch tree rows SHALL reserve an 8px left inset before the icon grid, with tree guides aligned to that grid. Chevron, checkbox, and folder/file icon hover backgrounds SHALL be 24px square with the shared control corner radius. Decorative icons SHALL retain their existing non-clickable behavior.
+Batch tree rows SHALL reserve an 8px left inset before the icon grid, with tree guides aligned to that grid. Chevron, checkbox, and folder/file icon hover backgrounds SHALL be 24px square with the shared `4px` compact corner radius. Decorative icons SHALL retain their existing non-clickable behavior.
 
 #### Scenario: Hovering the first icon leaves a visible left inset
 - **WHEN** the pointer hovers over a root disclosure icon
@@ -531,7 +546,7 @@ Batch tree rows SHALL reserve an 8px left inset before the icon grid, with tree 
 
 #### Scenario: All leading icons use equal hover squares
 - **WHEN** the pointer moves between a row's chevron, checkbox, and folder/file icon
-- **THEN** each uses the same 24px square hover background without shifting artwork or names
+- **THEN** each uses the same 24px square hover background with `4px` corner rounding without shifting artwork or names
 - **AND** decorative-icon activation does not change selection or expansion
 
 ### Requirement: Compact two-state Batch workspace overlay
@@ -606,7 +621,7 @@ The standalone footer split Save button and its upward format popup SHALL follow
 #### Scenario: Format popup matches Pinned Formulas and command completion styling
 - **WHEN** the standalone save format popup opens above the split button
 - **THEN** it renders in a standard `8px`-rounded themed popup frame positioned `6px` above and right-aligned with the split button
-- **AND** each format option row uses `6px` rounded selectable corners, uniform popup row spacing, tinted-accent selection fill (`selected_bg` / `selected_hover_bg` / `selected_fg`) for the active format, and borderless neutral hover feedback (`control_hover_bg`) with a pointing-hand cursor for inactive formats
+- **AND** each format option row uses concentric `4px` rounded selectable corners, uniform popup row spacing, tinted-accent selection fill (`selected_bg` / `selected_hover_bg` / `selected_fg`) for the active format, and borderless neutral hover feedback (`control_hover_bg`) with a pointing-hand cursor for inactive formats
 
 ### Requirement: Consistent desktop dropdown indicators and spacing
 The desktop app SHALL use the supplied Tabler carets and shared spacing for Batch DOCX Target and Size, the Keyboard Shortcuts category filter, the Matrix fence selector and the standalone Save format menu. Each control SHALL retain its width and theme colors.
@@ -619,7 +634,7 @@ The desktop app SHALL use the supplied Tabler carets and shared spacing for Batc
 #### Scenario: Opening a dropdown
 - **WHEN** a user opens any of the five lists
 - **THEN** the 16px caret points toward the visible list using `caret-up.svg` above the button and `caret-down.svg` below it, without moving the text or resizing the button
-- **AND** the popup has an 8px corner radius, 6px option corners and the same row spacing as Save, with a 6px gap from the trigger
+- **AND** the popup has an `8px` corner radius, concentric `4px` option corners and the same row spacing as Save, with a `6px` gap from the trigger
 - **AND** Batch and Save open upward while the shortcut and matrix lists can adapt to available space
 
 #### Scenario: A dropdown changes direction to fit the window
