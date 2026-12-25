@@ -220,6 +220,55 @@ When visual inspection is needed after changes to `crates/eqntide/src/render/`, 
    - **Accents, bars & enclosures (`enclose`)**: Widths must fit the content underneath or inside, with no clipped strokes.
    - **Round-trip parity**: The `[Orig]`, `[via OMML]`, and `[via OLE/MTEF]` columns in `14_roundtrip_p1.png` & `14_roundtrip_p2.png` must show equivalent mathematical structures.
 
+### Literal MTEF text cases
+
+[`mtef/encode/text_tests.rs`](../crates/eqntide/src/mtef/encode/text_tests.rs) embeds cases taken from the local sample documents, so the suite never reads `.docx` files. The sources are `text1_mathtype.docx` (14 MathType Toggle TeX objects), `text1.docx` (14 EqnTide EMF objects) and `text2_mathtype.docx` (4 edited objects). The MathType ASCII text runs are copied as CHAR record hex and compared byte for byte with the encoder.
+
+Expected differences between the two writers, compared body-only:
+
+| Case | MathType sample | EqnTide body |
+| --- | --- | --- |
+| ASCII text, digits, `( ) . , ! + = -` | `TF_TEXT` with original codes | Same records |
+| `50%` | `%` stored under the function typeface | `TF_TEXT` `%`; decodes as text |
+| Vietnamese letters | Degraded to `?` in body and TeX comment | `TF_TEXT` with the original code points |
+| Bold text (`\mathbf`) | Letters as vector, punctuation as function | Letters as vector, punctuation as `TF_TEXT` |
+| Source comment | `TeX Input Language` present in OLE and WMF, absent in the edited `text2` objects | Not covered by these body tests |
+
+### TeX Input Language comment (record 102)
+
+[`mtef/comment/tests.rs`](../crates/eqntide/src/mtef/comment/tests.rs) checks the writer against hand-assembled bytes: tag `102`, an MTEF unsigned length covering `TeX Input Language\0<source>\0`, inline for payloads up to 254 bytes and `0xFF` plus a little-endian `u16` from 255 bytes. The comment sits directly after the 12-byte stream header, before font definitions, for both notations.
+
+Unicode handling is deliberately conservative. Real MathType replaces non-ASCII characters with `?` in both its body and its comment (for example `\text{Bu?c 1}`), and its accepted encoding for other characters has not been verified against the application. Until the integration matrix (task 4.1) confirms a representation, EqnTide stores only ASCII sources. A non-ASCII, empty, NUL-containing or oversized source is omitted entirely, never rewritten, and the body still carries the exact text. The reader accepts UTF-8 losslessly, so a verified representation can be enabled later without a format change. Record in the matrix whether MathType opens, displays and re-saves a UTF-8 comment before relaxing the ASCII rule.
+
+### Source Selection & Fallback Behavior
+
+Every generated MTEF export — Desktop Insert/Edit/standalone EMF, Bridge Flat OPC + preview updates, snippet conversions, and batch DOCX/CLI `convert-mathtype` pipelines — builds one MTEF v5 stream via [`select_tex_source`](../crates/eqntide/src/mtef/comment.rs) and [`build_mtef_with_source`](../crates/eqntide/src/mtef/mod.rs), sharing those exact bytes between the OLE object (`Equation Native`) and any MTEF-bearing preview (`EMR_COMMENT` / WMF):
+
+1. **Write precedence (`select_tex_source`)**:
+   - **Committed/verified source first**: If a committed LaTeX source is present, fits MTEF record 102 limits, contains ASCII-only characters without NUL bytes, and parses within limits to a tree matching the encoded body, that committed source is embedded verbatim (preserving explicit group and style boundaries).
+   - **Generated fallback**: When no committed source exists (e.g., canvas/palette-only input, OMML-to-MathType conversion, or reopening a previously comment-free object) or when a stale client draft disagrees with the body, `mathml_to_latex` is synthesized, verified against the body, and embedded when ASCII-storable.
+   - **Safe omission**: Non-ASCII (including Vietnamese text), empty, oversized (`> 65535` comment payload bytes), or unverified generated strings omit record 102 altogether instead of substituting `?` or corrupting the source; the MTEF body still preserves exact Unicode code points.
+   - **Draft isolation**: Pending or invalid desktop LaTeX drafts remain in the draft buffer only and are never serialized or written to MTEF comments.
+2. **Read recovery (`try_mtef_to_decoded` / `try_ole_to_decoded` / `flat_opc_to_decoded`)**:
+   - **Preview-first + legacy repair + OLE fallback**: Flat OPC and DOCX batch pipelines decode the preview metafile (`EMF`/`WMF`, repairing legacy headerless streams against the paired OLE object when applicable) before falling back to the OLE `Equation Native` stream if the preview lacks or fails MTEF decoding.
+   - **Independent source verification**: Any `TeX Input Language` comment is parsed and checked semantically against the chosen MTEF body. Missing, malformed, truncated, oversized, or stale comments yield `verified_source = None` and fall back cleanly to `mathml_to_latex` without blocking reopen, Edit Equation, or Toggle LaTeX.
+
+### Fidelity Matrix Verification Results (Task 4.1)
+
+Executed on Linux across `eqntide`, `eqntide-editor`, `eqntide-bridge`, `eqntide-cli`, and `eqntide-desktop` using automated end-to-end integration tests ([`apps/desktop/src/app/tests/matrix_tests.rs`](../apps/desktop/src/app/tests/matrix_tests.rs), [`crates/eqntide/tests/source_fidelity_matrix.rs`](../crates/eqntide/tests/source_fidelity_matrix.rs)) and captured real MathType v5 binary samples (`text1_mathtype.docx` bytes embedded without runtime `.docx` file reads). Live Windows MathType GUI entry of UTF-8 `TeX Input Language` comments was not executed in this Linux environment, so conservative ASCII-only record 102 emission remains active while MTEF bodies preserve full Vietnamese Unicode.
+
+| Scenario / Input | Observed Source (record 102) | Observed Body (MTEF) | Observed Preview (EMF / WMF) |
+| --- | --- | --- | --- |
+| Insert explicit ASCII scopes (`\mathit{ABC}`, `\mathrm{kg/m}`, `\mathbf{(c.g.c)}`, `\mathbf{x^2-2x+1=0}`, `\mathbf{a}\mathbf{b}`, `\mathbf{a+b}`, `\mathbf{a}+\mathbf{b}`, `\mathbf{a\mathit{b}c}`, `\triangle ABC \backsim \triangle DEF\text{ (c.g.c)}`) | Preserved verbatim in OLE and returned on Edit reopen & Toggle LaTeX | Canonical MTEF v5 body matching parsed MathML | Vector EMF embeds byte-identical MTEF (`ole_mtef == emf_mtef`) |
+| Insert from canvas & palette (`\frac{#?}{#?}` -> `1`, `2`) | Synthesized `\frac{1}{2}` via `select_tex_source` | Canonical fraction body `\frac{1}{2}` | Vector EMF embeds identical MTEF with `\frac{1}{2}` |
+| Insert Vietnamese non-ASCII text (`x\text{ (điều kiện 1)}`, `x\text{ Bước 1}`) | Safely omitted (`verified_source = None`); Toggle LaTeX derives equivalent body LaTeX | Exact UTF-16 `TF_TEXT` characters preserved (`điều kiện 1`, `Bước 1`) without `?` loss | Vector EMF carries identical MTEF body and valid geometry |
+| Edit Equation + partial canvas edit (`+3`) + undo + invalid draft (`\left(`) | Unaffected `\mathit{ABC}` / `\mathbf{x^2-2x+1=0}` kept; invalid draft excluded & save blocked | Only edited subtree updated; undo restores prior tree | EMF regenerated from updated single MTEF stream |
+| Reopen & resave previously comment-free object (`build_mtef` without record 102) | Reopens cleanly (`None` on read); writes verified LaTeX on resave | Existing MTEF body preserved across edit/resave | Resaved EMF and OLE share identical MTEF with record 102 |
+| External MathType sample (`text1_mathtype.docx` `\text{(c.g.c)}`) | `read_tex_source` / `try_mtef_to_decoded` recovers `\text{(c.g.c)}` | Literal `TF_TEXT` runs decoded as `\text{(c.g.c)}` | EMF roundtrip embeds identical MTEF bytes |
+| External MathType edit (`1 -> 3` comment dropped, stale preview comment) | `verified_source = None`; Toggle LaTeX falls back cleanly to `mathml_to_latex` | Updated `3` body preserved without error | Preview MTEF takes precedence over paired OLE |
+| Broken OLE link (preview `\mathbf{B}+3` paired with OLE `\mathit{A}+1`) | Preview verified source `\mathbf{B}+3` wins; stale OLE source never leaks | Preview body `\mathbf{B}+3` wins over OLE body | Preview MTEF decoded first when readable |
+| Batch DOCX & CLI (`convert-mathtype`) | Verified existing ASCII comments preserved; OMML ASCII gets generated comment; Vietnamese omits comment | Every object retains canonical/Unicode body | Every EMF carries byte-identical MTEF (`ole_mtef == emf_mtef`) |
+
 ## Manual performance workloads
 
 Engine and CLI performance coverage have separate owners:

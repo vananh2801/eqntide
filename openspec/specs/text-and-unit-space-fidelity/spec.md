@@ -71,3 +71,15 @@ When decoding a non-normal-text OMML `<m:r>` math run whose text combines operat
 - **WHEN** an OMML equation contains non-normal-text runs such as `3.14`, `=3`, `+2x`, or plain-styled `sin`
 - **THEN** `3.14` remains a single `<mn>3.14</mn>`, `sin` remains an upright `<mi mathvariant="normal">sin</mi>` serializing to `\sin`, and mixed runs like `+2x` split into `<mo>+</mo>`, `<mn>2</mn>`, and `<mi>x</mi>`
 - **AND** explicit normal-text runs (`<m:nor/>`), standalone spaces, and plain-style runs containing spaces or non-ASCII Latin/Vietnamese letters continue decoding as `<mtext>`
+
+### Requirement: Literal text in the MTEF body
+EqnTide SHALL preserve ordinary literal text in MTEF independently of source comments, including Vietnamese letters, digits, punctuation, delimiters, spaces and ASCII operators. Adjacent mathematical content SHALL retain its own semantics.
+
+#### Scenario: Mixed literal runs
+- **WHEN** a single text run containing "(c.g.c)", "a, b!", "2026", "a+b=c", "50%", "10 cm" or "2025-2026" is encoded and decoded without source comments
+- **THEN** the entire run remains text with the same literal characters, including the ASCII hyphen and percent sign
+
+#### Scenario: Vietnamese text after math
+- **WHEN** an equation ending in \text{ (điều kiện 1)} or \text{ Bước 1} is saved to MTEF and reopened in EqnTide without source comments
+- **THEN** the leading space, accents, inner spaces, digits and punctuation survive inside a single text group
+- **AND** the preceding math remains outside the text group
