@@ -801,6 +801,7 @@ fn modal_key_event(key: egui::Key, shift: bool) -> egui::Event {
 #[test]
 fn finish_equation_modal_centers_over_backdrop_and_ignores_outside_clicks() {
     let ctx = egui::Context::default();
+    crate::app::register_fonts(&ctx);
     ThemeTokens::apply_style(&ctx);
     ctx.global_style_mut(|style| style.animation_time = 0.001);
     use crate::ui::modal::tests::assert_action;
@@ -837,7 +838,7 @@ fn finish_equation_modal_centers_over_backdrop_and_ignores_outside_clicks() {
                 if rect_shape.rect.width() < max_width
                     && rect_shape.rect.width() < 500.0
                     && rect_shape.blur_width == 0.0
-                    && rect_shape.corner_radius == theme::SURFACE_CORNER_RADIUS
+                    && rect_shape.corner_radius == theme::MODAL_CORNER_RADIUS
                     && rect_shape.stroke == Stroke::NONE
                     && rect_shape.rect.contains(heading)
                     && rect_shape.rect.contains(button) =>

@@ -120,7 +120,7 @@ impl App {
                                 self.pins.selected = index;
                                 ui.painter().rect_stroke(
                                     row,
-                                    theme::CONTROL_CORNER_RADIUS,
+                                    theme::COMPACT_CORNER_RADIUS,
                                     ui.visuals().selection.stroke,
                                     egui::StrokeKind::Inside,
                                 );
@@ -220,8 +220,9 @@ impl App {
                     .get(&preview_cache_key(math, scale, self.symbol_notation))
             })
             .cloned();
-        let compact_height =
-            ui.text_style_height(&egui::TextStyle::Button) + ui.spacing().button_padding.y * 2.0;
+        let compact_height = (ui.text_style_height(&egui::TextStyle::Button)
+            + ui.spacing().button_padding.y * 2.0)
+            .ceil();
         let height = cached_preview
             .as_ref()
             .map_or(compact_height, |cached_preview| {
@@ -250,7 +251,7 @@ impl App {
         let response = chrome::controls::with_selectable_style(ui, tokens, selected, |ui| {
             ui.put(
                 preview,
-                egui::Button::selectable(selected, "").corner_radius(theme::CONTROL_CORNER_RADIUS),
+                egui::Button::selectable(selected, "").corner_radius(theme::COMPACT_CORNER_RADIUS),
             )
         });
         let color = tokens.text_muted;

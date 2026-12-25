@@ -12,7 +12,9 @@ impl App {
     /// Draws theme and language cards.
     pub(super) fn draw_appearance_cards(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
         ui::cards::full_width_card(ui, tokens, |ui| {
-            ui.label(egui::RichText::new(self.tr(TextKey::SettingsAppearanceTitle)).strong());
+            ui.label(theme::section_heading_text(
+                self.tr(TextKey::SettingsAppearanceTitle),
+            ));
             ui.add_space(theme::SPACE_XS);
             let is_dark = ui.visuals().dark_mode;
             ui.horizontal(|ui| {
@@ -37,7 +39,9 @@ impl App {
         });
         ui.add_space(theme::SPACE_MD);
         ui::cards::full_width_card(ui, tokens, |ui| {
-            ui.label(egui::RichText::new(self.tr(TextKey::SettingsLanguageTitle)).strong());
+            ui.label(theme::section_heading_text(
+                self.tr(TextKey::SettingsLanguageTitle),
+            ));
             ui.add_space(theme::SPACE_XS);
             ui.horizontal_wrapped(|ui| {
                 for &lang in crate::i18n::Language::ALL {

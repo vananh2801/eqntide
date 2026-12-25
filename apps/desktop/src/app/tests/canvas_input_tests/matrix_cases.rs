@@ -159,7 +159,7 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
                     if rect_shape.rect.width() < max_width
                         && rect_shape.rect.width() < 500.0
                         && rect_shape.blur_width == 0.0
-                        && rect_shape.corner_radius == theme::SURFACE_CORNER_RADIUS
+                        && rect_shape.corner_radius == theme::MODAL_CORNER_RADIUS
                         && rect_shape.stroke == Stroke::NONE
                         && rect_shape.rect.contains(heading)
                         && rect_shape.rect.contains(button) =>

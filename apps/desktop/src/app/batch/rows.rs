@@ -164,8 +164,7 @@ impl App {
                         self.draw_batch_output_action(ui, tokens, dir_path);
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        let lbl = ui
-                            .add(egui::Label::new(egui::RichText::new(label).strong()).truncate());
+                        let lbl = ui.add(egui::Label::new(theme::strong_text(label)).truncate());
                         if let Some(hover) = hover_path {
                             lbl.on_hover_text(hover);
                         }
@@ -467,14 +466,14 @@ fn paint_batch_control_feedback(ui: &egui::Ui, tokens: ThemeTokens, response: &e
     if response.hovered() || response.has_focus() {
         ui.painter().rect_filled(
             response.rect,
-            theme::CONTROL_CORNER_RADIUS,
+            theme::COMPACT_CORNER_RADIUS,
             tokens.control_hover_bg,
         );
     }
     if response.has_focus() {
         ui.painter().rect_stroke(
             response.rect,
-            theme::CONTROL_CORNER_RADIUS,
+            theme::COMPACT_CORNER_RADIUS,
             Stroke::new(1.0, tokens.accent),
             egui::StrokeKind::Inside,
         );

@@ -424,6 +424,7 @@ fn clipped_rows_cannot_receive_a_drop_over_footer_hints() {
     app.pins.store.slots[0] = Some(formula("x"));
     app.open_pins();
     let context = egui::Context::default();
+    crate::app::register_fonts(&context);
     crate::theme::ThemeTokens::apply_style(&context);
     frame(&mut app, &context, vec![]);
     frame(&mut app, &context, vec![]);
@@ -543,6 +544,7 @@ fn headerless_rows_reserve_number_gutter_and_clear_action_spacing() {
     app.pins.store.slots[0] = Some(formula("a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t"));
     app.open_pins();
     let context = egui::Context::default();
+    crate::app::register_fonts(&context);
     crate::theme::ThemeTokens::apply_style(&context);
     frame(&mut app, &context, vec![]);
     let mut output = context.run_ui(
@@ -636,6 +638,7 @@ fn delete_confirmation_matches_modal_layout_and_requires_explicit_approval() {
     app.pins.store.slots[0] = Some(formula("x"));
     app.open_pins();
     let context = egui::Context::default();
+    crate::app::register_fonts(&context);
     crate::theme::ThemeTokens::apply_style(&context);
     full_frame(&mut app, &context, vec![]);
     app.handle_pin_key(egui::Key::Delete, egui::Modifiers::NONE);
@@ -792,6 +795,7 @@ fn row_gaps_and_empty_height_match_latex_suggestion_rows() {
     app.pins.store.slots[0] = Some(formula("x"));
     app.open_pins();
     let context = egui::Context::default();
+    crate::app::register_fonts(&context);
     crate::theme::ThemeTokens::apply_style(&context);
     let mut expected_height = 0.0;
     let mut output = context.run_ui(egui::RawInput::default(), |ui| {
@@ -1157,6 +1161,7 @@ fn source_hover_keeps_pin_command_recall_enabled() {
 fn fixed_pin_shortcut_is_read_only_in_taller_system_shortcuts_column() {
     let mut app = app();
     let context = egui::Context::default();
+    crate::app::register_fonts(&context);
     crate::theme::ThemeTokens::apply_style(&context);
     let tokens = crate::theme::ThemeTokens::for_mode(false);
     let mut output = context.run_ui(

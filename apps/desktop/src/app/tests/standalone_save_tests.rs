@@ -142,14 +142,14 @@ fn split_segments_and_popup_use_theme_geometry_and_hover_colors() {
         assert!((frame.rect.right() - menu.right()).abs() <= 1.0);
         assert_eq!(
             rect_with_fill(&popup, selected, tokens.selected_bg).corner_radius,
-            theme::CONTROL_CORNER_RADIUS
+            theme::COMPACT_CORNER_RADIUS
         );
 
         let emf = find_text_center(&popup, |text| text == "EMF");
         let hover = run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(emf)]);
         let row = rect_with_fill(&hover, emf, tokens.control_hover_bg);
         assert_eq!(row.stroke, Stroke::NONE);
-        assert_eq!(row.corner_radius, theme::CONTROL_CORNER_RADIUS);
+        assert_eq!(row.corner_radius, theme::COMPACT_CORNER_RADIUS);
         assert_eq!(
             hover.platform_output.cursor_icon,
             egui::CursorIcon::PointingHand
@@ -158,7 +158,7 @@ fn split_segments_and_popup_use_theme_geometry_and_hover_colors() {
         let hover = run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(selected)]);
         assert_eq!(
             rect_with_fill(&hover, selected, tokens.selected_hover_bg).corner_radius,
-            theme::CONTROL_CORNER_RADIUS
+            theme::COMPACT_CORNER_RADIUS
         );
     }
 }

@@ -15,7 +15,7 @@ use std::sync::atomic::Ordering;
 impl App {
     /// Renders available update actions.
     pub(super) fn draw_about_updates(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
-        ui.strong(self.tr(TextKey::AboutUpdates));
+        ui.label(theme::section_heading_text(self.tr(TextKey::AboutUpdates)));
         ui.add_space(theme::SPACE_XS);
         match self.update_state.clone() {
             UpdateState::Idle => {
@@ -50,11 +50,10 @@ impl App {
             }
             UpdateState::Available(release) => {
                 ui.label(
-                    egui::RichText::new(self.tr_fmt(
+                    theme::strong_text(self.tr_fmt(
                         TextKey::AboutUpdateAvailable,
                         &[("version", &release.version)],
                     ))
-                    .strong()
                     .color(tokens.accent),
                 );
                 if release.can_self_update()
@@ -138,11 +137,10 @@ impl App {
             }
             UpdateState::ConfirmRestart(release) => {
                 ui.label(
-                    egui::RichText::new(self.tr_fmt(
+                    theme::strong_text(self.tr_fmt(
                         TextKey::AboutUpdateAvailable,
                         &[("version", &release.version)],
                     ))
-                    .strong()
                     .color(tokens.accent),
                 );
                 ui.add_space(theme::SPACE_XS);

@@ -228,7 +228,8 @@ fn multiline_latex_scrolls_within_bounds_without_canvas_overlap() {
                 egui::Shape::Rect(rect_shape)
                     if rect_shape.fill == pal.bg
                         && rect_shape.corner_radius == theme::SURFACE_CORNER_RADIUS
-                        && rect_shape.rect.width() > 100.0 =>
+                        && rect_shape.rect.width() > 100.0
+                        && rect_shape.rect.height() > LATEX_INPUT_HEIGHT + 1.0 =>
                 {
                     Some(rect_shape.rect)
                 }
@@ -241,7 +242,7 @@ fn multiline_latex_scrolls_within_bounds_without_canvas_overlap() {
             .find_map(|clipped| match &clipped.shape {
                 egui::Shape::Rect(rect_shape)
                     if rect_shape.fill == pal.bg
-                        && rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
+                        && rect_shape.corner_radius == theme::SURFACE_CORNER_RADIUS
                         && rect_shape.stroke == Stroke::NONE
                         && rect_shape.rect.width() > 300.0 =>
                 {
@@ -699,7 +700,8 @@ fn equation_canvas_ctrl_wheel_zooms_syncs_footer_persists_and_respects_disable_g
             egui::Shape::Rect(rect_shape)
                 if rect_shape.fill == pal.bg
                     && rect_shape.corner_radius == theme::SURFACE_CORNER_RADIUS
-                    && rect_shape.rect.width() > 100.0 =>
+                    && rect_shape.rect.width() > 100.0
+                    && rect_shape.rect.height() > LATEX_INPUT_HEIGHT + 1.0 =>
             {
                 Some(rect_shape.rect)
             }
@@ -842,7 +844,8 @@ fn equation_canvas_ctrl_wheel_anchors_zoom_at_pointer_and_avoids_plain_scroll() 
             egui::Shape::Rect(rect_shape)
                 if rect_shape.fill == pal.bg
                     && rect_shape.corner_radius == theme::SURFACE_CORNER_RADIUS
-                    && rect_shape.rect.width() > 100.0 =>
+                    && rect_shape.rect.width() > 100.0
+                    && rect_shape.rect.height() > LATEX_INPUT_HEIGHT + 1.0 =>
             {
                 Some(rect_shape.rect)
             }

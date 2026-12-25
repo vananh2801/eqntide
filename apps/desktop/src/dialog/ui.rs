@@ -195,9 +195,8 @@ fn draw_header(
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = theme::SPACE_XS;
             ui.label(
-                RichText::new(heading)
+                theme::strong_text(heading)
                     .size(16.0)
-                    .strong()
                     .color(tokens.text_primary),
             );
             egui::ScrollArea::vertical()
@@ -256,9 +255,8 @@ fn draw_stats_card(
                         .wrap(),
                     );
                     ui.label(
-                        RichText::new(count.to_string())
+                        theme::strong_text(count.to_string())
                             .size(18.0)
-                            .strong()
                             .color(value_color),
                     );
                 });
@@ -298,9 +296,8 @@ fn draw_detail_block(
 
     let frame_rect = cards::full_width_card(ui, tokens, |ui| {
         ui.label(
-            RichText::new(text(TextKey::AddinDialogDetails))
+            theme::strong_text(text(TextKey::AddinDialogDetails))
                 .size(12.0)
-                .strong()
                 .color(tokens.text_muted),
         );
         ui.add_space(theme::SPACE_XS);
@@ -453,7 +450,7 @@ fn paint_copy_or_check_icon(painter: &egui::Painter, rect: Rect, color: Color32,
         );
         painter.rect_stroke(
             front,
-            CornerRadius::same(2),
+            theme::MICRO_CORNER_RADIUS,
             stroke,
             egui::StrokeKind::Middle,
         );

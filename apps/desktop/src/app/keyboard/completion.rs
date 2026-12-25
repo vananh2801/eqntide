@@ -349,7 +349,12 @@ impl App {
                             ui,
                             tokens,
                             is_selected,
-                            |ui| ui.selectable_label(is_selected, item_text),
+                            |ui| {
+                                ui.add(
+                                    egui::Button::selectable(is_selected, item_text)
+                                        .corner_radius(theme::COMPACT_CORNER_RADIUS),
+                                )
+                            },
                         );
                         if is_selected && scroll_to_selected {
                             resp.scroll_to_me(None);

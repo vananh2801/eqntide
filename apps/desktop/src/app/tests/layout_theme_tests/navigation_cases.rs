@@ -378,7 +378,8 @@ fn secondary_views_align_back_button_and_margins_while_preserving_editor_padding
                         if frame.fill == canvas_palette.bg
                             && frame.stroke == Stroke::NONE
                             && frame.corner_radius == theme::SURFACE_CORNER_RADIUS
-                            && frame.rect.width() > 100.0 =>
+                            && frame.rect.width() > 100.0
+                            && frame.rect.height() > LATEX_INPUT_HEIGHT + 1.0 =>
                     {
                         Some(frame.rect)
                     }

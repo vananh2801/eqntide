@@ -470,7 +470,7 @@ fn latex_font_pt_ctrl_wheel_persists_and_restores_across_restart() {
         .find_map(|clipped| match &clipped.shape {
             egui::Shape::Rect(rect_shape)
                 if rect_shape.fill == pal.bg
-                    && rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
+                    && rect_shape.corner_radius == theme::SURFACE_CORNER_RADIUS
                     && rect_shape.stroke == Stroke::NONE
                     && rect_shape.rect.width() > 300.0 =>
             {

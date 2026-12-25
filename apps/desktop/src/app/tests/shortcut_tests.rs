@@ -499,8 +499,10 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
         matches!(
             &clipped.shape,
             egui::Shape::Rect(rect_shape)
-                if (rect_shape.fill == tokens.panel_bg || rect_shape.fill == tokens.control_bg)
+                if (rect_shape.fill == tokens.panel_bg
                     && rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
+                    || rect_shape.fill == tokens.control_bg
+                        && rect_shape.corner_radius == theme::COMPACT_CORNER_RADIUS)
                     && rect_shape.stroke.width > 0.0
                     && (rect_shape.rect == left_frame_rect
                         || rect_shape.rect == list_frame_rect
@@ -532,6 +534,13 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
                 && (label_pos.y - key_pos.y).abs() < 4.0,
             "expected `{left_label}` left-aligned and `{shortcut_text}` right-aligned in left box: label={label_pos:?}, key={key_pos:?}, left_box={left_frame_rect:?}"
         );
+        assert!(out.shapes.iter().any(|clipped| matches!(
+            &clipped.shape,
+            egui::Shape::Rect(rect_shape)
+                if rect_shape.fill == tokens.control_bg
+                    && rect_shape.corner_radius == theme::COMPACT_CORNER_RADIUS
+                    && rect_shape.rect.contains(key_pos)
+        )));
     }
 
     for expected in [

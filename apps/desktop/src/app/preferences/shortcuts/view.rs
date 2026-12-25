@@ -41,7 +41,9 @@ impl App {
                 Vec2::new(ui.available_width(), theme::BUTTON_HEIGHT),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    ui.label(egui::RichText::new(self.tr(TextKey::ShortcutsTitle)).strong());
+                    ui.label(theme::section_heading_text(
+                        self.tr(TextKey::ShortcutsTitle),
+                    ));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         (search_has_focus, search_activated) =
                             self.draw_palette_shortcut_filters(ui, tokens);
@@ -411,7 +413,7 @@ fn draw_system_shortcuts_group(
                                     |ui| {
                                         egui::Frame::new()
                                             .fill(tokens.control_bg)
-                                            .corner_radius(theme::CONTROL_CORNER_RADIUS)
+                                            .corner_radius(theme::COMPACT_CORNER_RADIUS)
                                             .inner_margin(egui::Margin::symmetric(8, 2))
                                             .show(ui, |ui| {
                                                 ui.label(

@@ -132,8 +132,8 @@ impl App {
             spread: 0,
             color: egui::Color32::from_black_alpha(if ui.visuals().dark_mode { 60 } else { 24 }),
         };
-        painter.add(shadow.as_shape(rect, theme::SURFACE_CORNER_RADIUS));
-        painter.rect_filled(rect, theme::SURFACE_CORNER_RADIUS, tokens.control_bg);
+        painter.add(shadow.as_shape(rect, theme::COMPACT_CORNER_RADIUS));
+        painter.rect_filled(rect, theme::COMPACT_CORNER_RADIUS, tokens.control_bg);
         painter.galley(rect.min + padding, galley, tokens.text_primary);
     }
 

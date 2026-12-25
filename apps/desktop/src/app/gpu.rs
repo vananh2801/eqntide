@@ -31,13 +31,19 @@ pub(crate) fn is_software_adapter_name(name: &str) -> bool {
     .any(|keyword| lower_name.contains(keyword))
 }
 
-/// Registers the bundled Nunito, JetBrains Mono NL, and STIX Two fonts with `egui_ctx`.
-pub(crate) fn register_fonts(egui_ctx: &egui::Context) {
+/// Builds the [`egui::FontDefinitions`] with Nunito weights, JetBrains Mono NL, and STIX Two fallbacks.
+pub(crate) fn font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
-        "nunito".into(),
+        "nunito-regular".into(),
         Arc::new(egui::FontData::from_static(include_bytes!(
             "../../../../assets/fonts/Nunito/Nunito-Regular.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
+        "nunito-medium".into(),
+        Arc::new(egui::FontData::from_static(include_bytes!(
+            "../../../../assets/fonts/Nunito/Nunito-Medium.ttf"
         ))),
     );
     fonts.font_data.insert(
@@ -46,11 +52,16 @@ pub(crate) fn register_fonts(egui_ctx: &egui::Context) {
             "../../../../assets/fonts/JetBrainsMono-2.304/JetBrainsMonoNL-Regular.ttf"
         ))),
     );
-    fonts
+    let proportional = fonts
         .families
         .entry(egui::FontFamily::Proportional)
-        .or_default()
-        .insert(0, "nunito".into());
+        .or_default();
+    proportional.insert(0, "nunito-regular".into());
+    let mut medium_chain = proportional.clone();
+    medium_chain.insert(0, "nunito-medium".into());
+    fonts
+        .families
+        .insert(crate::theme::ui_medium_family(), medium_chain);
     fonts
         .families
         .entry(egui::FontFamily::Monospace)
@@ -72,7 +83,12 @@ pub(crate) fn register_fonts(egui_ctx: &egui::Context) {
         family.push("stix-text".into());
         family.push("stix-math".into());
     }
-    egui_ctx.set_fonts(fonts);
+    fonts
+}
+
+/// Registers the bundled Nunito (Regular, Medium), JetBrains Mono NL, and STIX Two fonts with `egui_ctx`.
+pub(crate) fn register_fonts(egui_ctx: &egui::Context) {
+    egui_ctx.set_fonts(font_definitions());
 }
 
 /// Detects the active [`GpuProfile`] and applies matching animation, shadow, and DPI tweaks.

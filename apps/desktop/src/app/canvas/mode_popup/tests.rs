@@ -260,7 +260,7 @@ fn mode_popup_painting_is_passive_fixed_size_and_uses_current_geometry() {
                 egui::Shape::Rect(shape)
                     if shape.rect.contains_rect(bounds)
                         && shape.rect.width() < 100.0
-                        && shape.corner_radius == theme::SURFACE_CORNER_RADIUS
+                        && shape.corner_radius == theme::COMPACT_CORNER_RADIUS
                         && shape.blur_width == 0.0 =>
                 {
                     Some(shape)

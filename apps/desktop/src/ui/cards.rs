@@ -25,7 +25,7 @@ pub(crate) fn draw_binary_choice_card<T: Copy + Eq>(
 ) -> bool {
     let mut changed = false;
     full_width_card(ui, tokens, |ui| {
-        ui.label(egui::RichText::new(title).strong());
+        ui.label(theme::section_heading_text(title));
         ui.add_space(theme::SPACE_XS);
         ui.horizontal(|ui| {
             for (choice, label, tooltip) in choices {

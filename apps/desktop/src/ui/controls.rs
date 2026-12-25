@@ -85,6 +85,15 @@ pub(crate) fn accent_checkbox(
     };
     let is_marked = *checked || indeterminate;
     ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        for widget_visuals in [
+            &mut widgets.noninteractive,
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+        ] {
+            widget_visuals.corner_radius = theme::COMPACT_CORNER_RADIUS;
+        }
         if !enabled {
             without_double_dimming(ui, enabled, |ui| {
                 let widgets = &mut ui.visuals_mut().widgets;

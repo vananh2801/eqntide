@@ -235,7 +235,7 @@ impl App {
                     if let Some(selection_rect) = self.selection_rect(origin, scale) {
                         ui.painter().rect_filled(
                             selection_rect,
-                            theme::CANVAS_OVERLAY_CORNER_RADIUS,
+                            theme::MICRO_CORNER_RADIUS,
                             pal.selection_bg,
                         );
                     }
@@ -363,7 +363,7 @@ impl App {
         }
         let frame_resp = egui::Frame::new()
             .fill(pal.bg)
-            .corner_radius(theme::CONTROL_CORNER_RADIUS)
+            .corner_radius(theme::SURFACE_CORNER_RADIUS)
             .show(ui, |ui| {
                 Self::configure_canvas_scroll_style(ui, pal);
                 ui.spacing_mut().scroll.bar_outer_margin = 4.0;
@@ -437,8 +437,7 @@ impl App {
             return;
         }
         let inner_side = rect.width().min(rect.height());
-        let radius =
-            (inner_side * 0.11).clamp(0.8, f32::from(theme::CANVAS_OVERLAY_CORNER_RADIUS.nw));
+        let radius = (inner_side * 0.11).clamp(0.8, f32::from(theme::MICRO_CORNER_RADIUS.nw));
         if pal.placeholder_bg.a() > 0 {
             painter.rect_filled(rect, radius, pal.placeholder_bg);
         }

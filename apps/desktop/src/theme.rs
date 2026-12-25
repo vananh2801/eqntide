@@ -17,15 +17,21 @@ pub(crate) const SPACE_LG: f32 = 12.0;
 #[allow(dead_code)]
 pub(crate) const SPACE_XL: f32 = 16.0;
 
-pub(crate) const RADIUS_CANVAS_OVERLAY: u8 = 2;
+pub(crate) const RADIUS_MICRO: u8 = 2;
+pub(crate) const RADIUS_COMPACT: u8 = 4;
 pub(crate) const RADIUS_CONTROL: u8 = 6;
 pub(crate) const RADIUS_SURFACE: u8 = 8;
-pub(crate) const CANVAS_OVERLAY_CORNER_RADIUS: CornerRadius =
-    CornerRadius::same(RADIUS_CANVAS_OVERLAY);
+pub(crate) const RADIUS_MODAL: u8 = 10;
+pub(crate) const MICRO_CORNER_RADIUS: CornerRadius = CornerRadius::same(RADIUS_MICRO);
+pub(crate) const COMPACT_CORNER_RADIUS: CornerRadius = CornerRadius::same(RADIUS_COMPACT);
 pub(crate) const CONTROL_CORNER_RADIUS: CornerRadius = CornerRadius::same(RADIUS_CONTROL);
 pub(crate) const SURFACE_CORNER_RADIUS: CornerRadius = CornerRadius::same(RADIUS_SURFACE);
+pub(crate) const MODAL_CORNER_RADIUS: CornerRadius = CornerRadius::same(RADIUS_MODAL);
 
 pub(crate) const UI_FONT_SIZE: f32 = 13.0;
+pub(crate) const UI_SMALL_FONT_SIZE: f32 = 11.5;
+pub(crate) const SECTION_HEADING_FONT_SIZE: f32 = 13.5;
+pub(crate) const UI_HEADING_FONT_SIZE: f32 = 18.0;
 pub(crate) const BUTTON_HEIGHT: f32 = 30.0;
 pub(crate) const COMPACT_BUTTON_HEIGHT: f32 = 24.0;
 
@@ -83,6 +89,24 @@ pub(crate) fn apply_scrollbar_spacing(spacing: &mut egui::Spacing) {
     spacing.scroll.bar_width = EDITOR_SCROLLBAR_WIDTH;
     spacing.scroll.bar_inner_margin = CONTENT_SCROLLBAR_GAP;
     spacing.scroll.foreground_color = true;
+}
+
+/// Returns the `Nunito Medium` font family used for headings, section titles, and strong labels.
+pub(crate) fn ui_medium_family() -> egui::FontFamily {
+    egui::FontFamily::Name("ui-medium".into())
+}
+
+/// Builds a card section heading using `Nunito Medium` at `13.5px`.
+pub(crate) fn section_heading_text(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text).font(egui::FontId::new(
+        SECTION_HEADING_FONT_SIZE,
+        ui_medium_family(),
+    ))
+}
+
+/// Builds an inline emphasized label using `Nunito Medium` at `13.0px`.
+pub(crate) fn strong_text(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text).font(egui::FontId::new(UI_FONT_SIZE, ui_medium_family()))
 }
 
 /// Semantic UI color tokens for chrome, panels, controls, selection, and errors.
@@ -336,7 +360,10 @@ impl ThemeTokens {
             let tokens = Self::for_mode_with_accent(theme == egui::Theme::Dark, accent_seed);
             egui_ctx.style_mut_of(theme, |style| {
                 style.text_styles = [
-                    (egui::TextStyle::Small, egui::FontId::proportional(11.0)),
+                    (
+                        egui::TextStyle::Small,
+                        egui::FontId::proportional(UI_SMALL_FONT_SIZE),
+                    ),
                     (
                         egui::TextStyle::Body,
                         egui::FontId::proportional(UI_FONT_SIZE),
@@ -345,7 +372,10 @@ impl ThemeTokens {
                         egui::TextStyle::Button,
                         egui::FontId::proportional(UI_FONT_SIZE),
                     ),
-                    (egui::TextStyle::Heading, egui::FontId::proportional(18.0)),
+                    (
+                        egui::TextStyle::Heading,
+                        egui::FontId::new(UI_HEADING_FONT_SIZE, ui_medium_family()),
+                    ),
                     (
                         egui::TextStyle::Monospace,
                         egui::FontId::monospace(UI_FONT_SIZE),
@@ -900,12 +930,24 @@ mod tests {
                 ThemeTokens::for_mode_with_accent(theme == egui::Theme::Dark, Some([56, 189, 248]));
             let style = ctx.style_of(theme);
             assert_eq!(
+                style.text_styles.get(&egui::TextStyle::Small),
+                Some(&egui::FontId::proportional(UI_SMALL_FONT_SIZE))
+            );
+            assert_eq!(
                 style.text_styles.get(&egui::TextStyle::Button),
                 Some(&egui::FontId::proportional(UI_FONT_SIZE))
             );
             assert_eq!(
                 style.text_styles.get(&egui::TextStyle::Body),
                 Some(&egui::FontId::proportional(UI_FONT_SIZE))
+            );
+            assert_eq!(
+                style.text_styles.get(&egui::TextStyle::Heading),
+                Some(&egui::FontId::new(UI_HEADING_FONT_SIZE, ui_medium_family()))
+            );
+            assert_eq!(
+                style.text_styles.get(&egui::TextStyle::Monospace),
+                Some(&egui::FontId::monospace(UI_FONT_SIZE))
             );
             assert_eq!(style.drag_value_text_style, egui::TextStyle::Button);
             assert_eq!(style.interaction.tooltip_delay, 0.2);
@@ -916,6 +958,16 @@ mod tests {
             assert!(contrast_ratio(expected.text_primary, expected.extreme_bg) >= 3.0);
             assert_eq!(style.visuals.window_corner_radius, SURFACE_CORNER_RADIUS);
             assert_eq!(style.visuals.menu_corner_radius, SURFACE_CORNER_RADIUS);
+            assert_eq!(RADIUS_MICRO, 2);
+            assert_eq!(RADIUS_COMPACT, 4);
+            assert_eq!(RADIUS_CONTROL, 6);
+            assert_eq!(RADIUS_SURFACE, 8);
+            assert_eq!(RADIUS_MODAL, 10);
+            assert_eq!(MICRO_CORNER_RADIUS, CornerRadius::same(2));
+            assert_eq!(COMPACT_CORNER_RADIUS, CornerRadius::same(4));
+            assert_eq!(CONTROL_CORNER_RADIUS, CornerRadius::same(6));
+            assert_eq!(SURFACE_CORNER_RADIUS, CornerRadius::same(8));
+            assert_eq!(MODAL_CORNER_RADIUS, CornerRadius::same(10));
             assert_eq!(style.visuals.window_stroke, Stroke::NONE);
             assert_eq!(style.visuals.hyperlink_color, expected.accent);
             assert_eq!(style.visuals.selection.bg_fill, expected.selected_bg);
@@ -1022,5 +1074,86 @@ mod tests {
                 CanvasPalette::for_mode_with_background_and_accent(dark, true, 0.0, None);
             assert_eq!(clamped_zero.bg.a(), expected_floor);
         }
+    }
+
+    #[test]
+    fn register_fonts_configures_nunito_weights_and_stix_fallbacks() {
+        let defs = crate::app::font_definitions();
+        for key in [
+            "nunito-regular",
+            "nunito-medium",
+            "jetbrains-mono",
+            "stix-text",
+            "stix-math",
+        ] {
+            assert!(defs.font_data.contains_key(key), "missing font data {key}");
+        }
+        assert!(!defs.font_data.contains_key("nunito-semibold"));
+
+        let proportional = defs
+            .families
+            .get(&egui::FontFamily::Proportional)
+            .expect("Proportional family");
+        assert_eq!(
+            proportional.first().map(String::as_str),
+            Some("nunito-regular")
+        );
+        assert_eq!(
+            &proportional[proportional.len() - 2..],
+            ["stix-text", "stix-math"]
+        );
+
+        let medium = defs
+            .families
+            .get(&ui_medium_family())
+            .expect("ui-medium family");
+        assert_eq!(medium[0], "nunito-medium");
+        assert_eq!(medium[1], "nunito-regular");
+        assert_eq!(&medium[medium.len() - 2..], ["stix-text", "stix-math"]);
+
+        assert!(!defs
+            .families
+            .contains_key(&egui::FontFamily::Name("ui-semibold".into())));
+
+        let monospace = defs
+            .families
+            .get(&egui::FontFamily::Monospace)
+            .expect("Monospace family");
+        assert_eq!(
+            monospace.first().map(String::as_str),
+            Some("jetbrains-mono")
+        );
+        assert_eq!(
+            &monospace[monospace.len() - 2..],
+            ["stix-text", "stix-math"]
+        );
+
+        let ctx = egui::Context::default();
+        crate::app::register_fonts(&ctx);
+        ThemeTokens::apply_style(&ctx);
+        let style = ctx.style_of(ctx.theme());
+        let mut job = egui::text::LayoutJob::default();
+        section_heading_text("Appearance").append_to(
+            &mut job,
+            &style,
+            egui::FontSelection::Default,
+            egui::Align::Min,
+        );
+        assert_eq!(
+            job.sections[0].format.font_id,
+            egui::FontId::new(SECTION_HEADING_FONT_SIZE, ui_medium_family())
+        );
+
+        let mut strong_job = egui::text::LayoutJob::default();
+        strong_text("Heading").size(16.0).append_to(
+            &mut strong_job,
+            &style,
+            egui::FontSelection::Default,
+            egui::Align::Min,
+        );
+        assert_eq!(
+            strong_job.sections[0].format.font_id,
+            egui::FontId::new(16.0, ui_medium_family())
+        );
     }
 }

@@ -16,6 +16,7 @@ pub(crate) fn centered_modal(ctx: &egui::Context, id: egui::Id, outer_width: f32
 fn modal_frame(style: &egui::Style) -> egui::Frame {
     egui::Frame::popup(style)
         .fill(style.visuals.panel_fill)
+        .corner_radius(crate::theme::MODAL_CORNER_RADIUS)
         .stroke(egui::Stroke::NONE)
         .inner_margin(MODAL_INNER_MARGIN)
 }
@@ -33,6 +34,7 @@ mod tests {
             let tokens = ThemeTokens::for_mode(theme == egui::Theme::Dark);
             let frame = modal_frame(&ctx.style_of(theme));
             assert_eq!(frame.fill, tokens.panel_bg);
+            assert_eq!(frame.corner_radius, crate::theme::MODAL_CORNER_RADIUS);
             assert_eq!(frame.stroke, egui::Stroke::NONE);
             assert_eq!(frame.inner_margin, egui::Margin::same(MODAL_INNER_MARGIN));
         }

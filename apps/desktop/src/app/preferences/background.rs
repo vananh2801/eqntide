@@ -20,7 +20,9 @@ impl App {
     pub(super) fn draw_app_background_card(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
         ui::cards::full_width_card(ui, tokens, |ui| {
             let is_dark = ui.visuals().dark_mode;
-            ui.label(egui::RichText::new(self.tr(TextKey::SettingsBackgroundTitle)).strong());
+            ui.label(theme::section_heading_text(
+                self.tr(TextKey::SettingsBackgroundTitle),
+            ));
             ui.add_space(theme::SPACE_XS);
             ui.horizontal(|ui| {
                 for (choice, label, tooltip) in [

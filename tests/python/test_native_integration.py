@@ -273,8 +273,22 @@ class NativeIntegration(unittest.TestCase):
             self.assertEqual(list(fonts_dir.rglob("*.pdf")), [])
             self.assertTrue((fonts_dir / "stixfonts-2.13b171/STIXTwoMath-Regular.ttf").is_file())
             self.assertTrue((fonts_dir / "stixfonts-2.13b171/OFL.txt").is_file())
-            self.assertTrue((fonts_dir / "Nunito/Nunito-Regular.ttf").is_file())
-            self.assertTrue((fonts_dir / "Nunito/OFL.txt").is_file())
+            for filename in (
+                "Nunito-Regular.ttf",
+                "Nunito-Medium.ttf",
+                "Nunito-Bold.ttf",
+                "OFL.txt",
+            ):
+                self.assertTrue((fonts_dir / "Nunito" / filename).is_file())
+            self.assertEqual(
+                sorted(path.name for path in (fonts_dir / "Nunito").iterdir()),
+                [
+                    "Nunito-Bold.ttf",
+                    "Nunito-Medium.ttf",
+                    "Nunito-Regular.ttf",
+                    "OFL.txt",
+                ],
+            )
             self.assertTrue((fonts_dir / "JetBrainsMono-2.304/JetBrainsMonoNL-Regular.ttf").is_file())
             self.assertFalse((fonts_dir / "JetBrainsMono-2.304/JetBrainsMono-Regular.ttf").exists())
             self.assertTrue((fonts_dir / "JetBrainsMono-2.304/OFL.txt").is_file())

@@ -42,6 +42,8 @@ mod preferences;
 mod session;
 mod shell;
 
+#[cfg(test)]
+pub(crate) use gpu::font_definitions;
 pub(crate) use gpu::{is_software_adapter_name, register_fonts, GpuProfile};
 pub(crate) use shell::MIN_WINDOW_SIZE;
 pub(in crate::app) use shell::{CONTENT_PADDING, PALETTE_BUTTON_SIZE, PALETTE_GAP, PALETTE_ROWS};

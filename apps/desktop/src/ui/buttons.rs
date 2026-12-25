@@ -170,7 +170,11 @@ pub(crate) fn icon_standard_button(
 pub(crate) fn compact_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = Vec2::new(theme::SPACE_MD, 3.0);
-        ui.add(egui::Button::new(label).min_size(Vec2::new(0.0, theme::COMPACT_BUTTON_HEIGHT)))
+        ui.add(
+            egui::Button::new(label)
+                .corner_radius(theme::COMPACT_CORNER_RADIUS)
+                .min_size(Vec2::new(0.0, theme::COMPACT_BUTTON_HEIGHT)),
+        )
     })
     .inner
 }

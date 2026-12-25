@@ -92,7 +92,7 @@ impl App {
                 });
                 ui.add_space(theme::SPACE_MD);
                 ui::cards::full_width_card(ui, tokens, |ui| {
-                    ui.strong(self.tr(TextKey::AboutSupport));
+                    ui.label(theme::section_heading_text(self.tr(TextKey::AboutSupport)));
                     ui.add_space(theme::SPACE_XS);
                     self.draw_about_error_reports(ui, tokens);
                     ui.add_space(theme::SPACE_MD);

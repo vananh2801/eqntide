@@ -126,6 +126,7 @@ fn all_sidebar_categories_share_one_column_and_fit_without_scrolling() {
     for dpi in [1.0, 1.25, 1.5, 2.0] {
         let ctx = egui::Context::default();
         gpu::register_fonts(&ctx);
+        ThemeTokens::apply_style(&ctx);
         ctx.enable_accesskit();
         let mut app = crate::app::tests::helpers::app();
         let mut input = egui::RawInput {
@@ -846,7 +847,8 @@ fn palette_panel_uses_panel_bg_with_overlay_opacity_and_bottom_divider() {
                 egui::Shape::Rect(rect_shape)
                     if rect_shape.fill == pal.bg
                         && rect_shape.corner_radius == theme::SURFACE_CORNER_RADIUS
-                        && rect_shape.rect.width() > 500.0 =>
+                        && rect_shape.rect.width() > 500.0
+                        && rect_shape.rect.height() > LATEX_INPUT_HEIGHT + 1.0 =>
                 {
                     Some(rect_shape.rect)
                 }
@@ -863,7 +865,7 @@ fn palette_panel_uses_panel_bg_with_overlay_opacity_and_bottom_divider() {
             .find_map(|clipped| match &clipped.shape {
                 egui::Shape::Rect(rect_shape)
                     if rect_shape.fill == pal.bg
-                        && rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
+                        && rect_shape.corner_radius == theme::SURFACE_CORNER_RADIUS
                         && (rect_shape.rect.height() - LATEX_INPUT_HEIGHT).abs() <= 1.0 =>
                 {
                     Some(rect_shape.rect)

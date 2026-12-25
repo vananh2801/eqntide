@@ -27,7 +27,7 @@ pub(crate) fn option(
         ui.spacing_mut().button_padding = egui::vec2(theme::SPACE_MD, 3.0);
         ui.spacing_mut().interact_size.y = theme::COMPACT_BUTTON_HEIGHT;
         let mut button = egui::Button::selectable(selected, label)
-            .corner_radius(theme::CONTROL_CORNER_RADIUS)
+            .corner_radius(theme::COMPACT_CORNER_RADIUS)
             .min_size(egui::vec2(
                 ui.available_width(),
                 theme::COMPACT_BUTTON_HEIGHT,

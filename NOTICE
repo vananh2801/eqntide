@@ -65,10 +65,10 @@ third-party open-source projects and standards:
    License: SIL Open Font License, Version 1.1
    License Location: assets/fonts/Nunito/OFL.txt
    Description:
-     Embedded regular font (`assets/fonts/Nunito/Nunito-Regular.ttf`) used for
-     the native desktop interface.
+     Embedded static fonts (`assets/fonts/Nunito/Nunito-Regular.ttf` and
+     `Nunito-Medium.ttf`) used for the native desktop interface.
      The palette icon generator converts `assets/fonts/Nunito/Nunito-Bold.ttf`
-     to outlines for mathematical function labels.
+     to outlines for mathematical function labels and sidebar icons.
 
 7. JetBrains Mono
    Official Project: https://github.com/JetBrains/JetBrainsMono

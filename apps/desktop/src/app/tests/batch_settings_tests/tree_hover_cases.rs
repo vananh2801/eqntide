@@ -34,8 +34,9 @@ fn batch_tree_icon_hover_squares_are_uniform_and_inset_from_row_edges() {
                     output.shapes.iter().any(|shape| matches!(&shape.shape,
                         egui::Shape::Rect(rect) if rect.rect == target
                             && rect.fill == tokens.control_hover_bg
+                            && rect.corner_radius == theme::COMPACT_CORNER_RADIUS
                     )),
-                    "missing 24px hover surface at {target:?} in {mode:?}/{scale}"
+                    "missing 24px compact hover surface at {target:?} in {mode:?}/{scale}"
                 );
                 let row = output
                     .shapes

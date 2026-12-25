@@ -82,6 +82,7 @@ fn fixed_layout_keeps_save_and_source_visible_across_sizes_and_themes() {
                                         && frame.stroke == Stroke::NONE
                                         && frame.corner_radius == theme::SURFACE_CORNER_RADIUS
                                         && frame.rect.width() > 100.0
+                                        && frame.rect.height() > LATEX_INPUT_HEIGHT + 1.0
                                     {
                                         assert!(
                                             (frame.rect.top()
@@ -925,7 +926,7 @@ fn latex_box_ctrl_wheel_scales_font_size_independently_across_bounds() {
         .find_map(|clipped| match &clipped.shape {
             egui::Shape::Rect(rect_shape)
                 if rect_shape.fill == pal.bg
-                    && rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
+                    && rect_shape.corner_radius == theme::SURFACE_CORNER_RADIUS
                     && rect_shape.stroke == Stroke::NONE
                     && rect_shape.rect.width() > 300.0 =>
             {

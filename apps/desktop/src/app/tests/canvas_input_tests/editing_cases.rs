@@ -505,10 +505,7 @@ fn canvas_selection_renders_contiguous_lightly_rounded_highlight() {
         })
         .collect();
     assert_eq!(sel_rects.len(), 1, "expected 1 contiguous selection rect");
-    assert_eq!(
-        sel_rects[0].corner_radius,
-        theme::CANVAS_OVERLAY_CORNER_RADIUS
-    );
+    assert_eq!(sel_rects[0].corner_radius, theme::MICRO_CORNER_RADIUS);
 
     // 2) Selecting `-` alone spans x-height above baseline instead of hanging downward.
     let minus_id = app.editor.root().children[5].id;
