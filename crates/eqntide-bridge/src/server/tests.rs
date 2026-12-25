@@ -3058,3 +3058,232 @@ fn ui_language_sync_propagates_write_errors_without_staged_files() {
     assert!(sync_ui_language_in(&data_dir, "vi").is_err());
     assert_eq!(std::fs::read_dir(&data_dir).unwrap().count(), 1);
 }
+
+#[test]
+fn session_open_and_update_preserve_committed_latex_and_reuse_single_mtef_stream() {
+    let server_handle = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let addr = server_handle.addr();
+    let token = server_handle.auth_token().to_owned();
+
+    let source = r"\mathit{ABC}+\mathrm{kg/m}";
+    let mathml = eqntide::latex::parse_latex_to_mathml(source)
+        .unwrap()
+        .to_xml();
+
+    let open_payload = serde_json::json!({
+        "data": "",
+        "format": "latex",
+        "target_mode": "mathtype",
+        "font_pt": 12.0,
+        "operation": "insert"
+    })
+    .to_string();
+    let open_req = format!(
+        "POST /session/open HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        open_payload.len(),
+        open_payload
+    );
+    let open_resp = send_raw_http(addr, &open_req);
+    assert_eq!(open_resp.status, 200);
+    let open_res: SessionOpenResponse = serde_json::from_str(&open_resp.body).unwrap();
+    let session_id = open_res.session_id;
+
+    let update_payload = serde_json::json!({
+        "mathml": mathml,
+        "latex": source,
+        "target_mode": "mathtype",
+        "font_pt": 12.0
+    })
+    .to_string();
+    let update_req = format!(
+        "POST /session/{session_id}/update HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        update_payload.len(),
+        update_payload
+    );
+    let update_resp = send_raw_http(addr, &update_req);
+    assert_eq!(update_resp.status, 200);
+
+    let wait_req = format!(
+        "GET /session/{session_id}/wait?timeout=1 HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nConnection: close\r\n\r\n"
+    );
+    let wait_resp = send_raw_http(addr, &wait_req);
+    assert_eq!(wait_resp.status, 200);
+    let result: SessionWaitResponse = serde_json::from_str(&wait_resp.body).unwrap();
+    assert_eq!(result.status, "ready");
+    assert_eq!(result.latex.as_deref(), Some(source));
+
+    let flat_opc = result.flat_opc.expect("saved flat opc");
+    let emf_path = result.emf_path.expect("saved emf path");
+    let standalone_emf = std::fs::read(&emf_path).unwrap();
+    std::fs::remove_file(&emf_path).unwrap();
+
+    let decoded_flat_opc = eqntide::flat_opc_to_decoded(&flat_opc).unwrap();
+    assert_eq!(decoded_flat_opc.verified_source.as_deref(), Some(source));
+
+    let standalone_mtef = eqntide::extract_mtef_from_emf(&standalone_emf).unwrap();
+    let root = eqntide::xml::parse(flat_opc.as_bytes()).unwrap();
+    let ole_part = root
+        .iter()
+        .into_iter()
+        .find(|el| {
+            el.local == "part"
+                && el.attr(
+                    Some("http://schemas.microsoft.com/office/2006/xmlPackage"),
+                    "contentType",
+                ) == Some("application/vnd.openxmlformats-officedocument.oleObject")
+        })
+        .unwrap();
+    let ole_b64: String = ole_part
+        .iter()
+        .into_iter()
+        .find(|el| el.local == "binaryData")
+        .unwrap()
+        .text()
+        .split_whitespace()
+        .collect();
+    let ole_bytes = eqntide::base64_decode(&ole_b64).unwrap();
+    let ole_mtef = eqntide::extract_mtef_from_ole(&ole_bytes).unwrap();
+    assert_eq!(ole_mtef, standalone_mtef);
+
+    // Edit Equation: /session/open on the saved Flat OPC restores the verified source,
+    // and stale/mismatched client `latex` on update is ignored without breaking MTEF.
+    let edit_open_payload = serde_json::json!({
+        "data": flat_opc,
+        "format": "flat_opc_mathtype",
+        "target_mode": "mathtype",
+        "font_pt": 12.0,
+        "operation": "edit"
+    })
+    .to_string();
+    let edit_open_req = format!(
+        "POST /session/open HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        edit_open_payload.len(),
+        edit_open_payload
+    );
+    let edit_open_resp = send_raw_http(addr, &edit_open_req);
+    assert_eq!(edit_open_resp.status, 200);
+    let edit_open_res: SessionOpenResponse = serde_json::from_str(&edit_open_resp.body).unwrap();
+    assert_eq!(edit_open_res.latex.as_deref(), Some(source));
+    let edit_id = edit_open_res.session_id;
+
+    let stale_update_payload = serde_json::json!({
+        "mathml": mathml,
+        "latex": r"\frac{1}{2}",
+        "target_mode": "mathtype",
+        "font_pt": 12.0
+    })
+    .to_string();
+    let stale_update_req = format!(
+        "POST /session/{edit_id}/update HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        stale_update_payload.len(),
+        stale_update_payload
+    );
+    assert_eq!(send_raw_http(addr, &stale_update_req).status, 200);
+
+    let edit_wait_req = format!(
+        "GET /session/{edit_id}/wait?timeout=1 HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nConnection: close\r\n\r\n"
+    );
+    let edit_wait_res: SessionWaitResponse =
+        serde_json::from_str(&send_raw_http(addr, &edit_wait_req).body).unwrap();
+    let edit_flat_opc = edit_wait_res.flat_opc.unwrap();
+    let edit_emf = edit_wait_res.emf_path.unwrap();
+    let _ = std::fs::remove_file(edit_emf);
+    let fallback_decoded = eqntide::flat_opc_to_decoded(&edit_flat_opc).unwrap();
+    assert_ne!(
+        fallback_decoded.verified_source.as_deref(),
+        Some(r"\frac{1}{2}")
+    );
+    assert!(eqntide::latex::is_verified_latex(
+        source,
+        &fallback_decoded.math
+    ));
+
+    // Legacy MathML-only update payload without `latex` stays compatible and reopens comment-free.
+    let raw_math = eqntide::latex::parse_latex_to_mathml("x+1").unwrap();
+    let raw_mtef = eqntide::mtef::build_mtef(&eqntide::mathml_to_mtef_bytes(&raw_math).unwrap());
+    let raw_ole = eqntide::make_ole(&eqntide::mtef::wrap_equation_native(&raw_mtef)).unwrap();
+    let comment_free_open = serde_json::json!({
+        "data": eqntide::base64_encode(&raw_ole),
+        "format": "ole_base64",
+        "target_mode": "mathtype",
+        "font_pt": 12.0,
+        "operation": "edit"
+    })
+    .to_string();
+    let cf_open_req = format!(
+        "POST /session/open HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        comment_free_open.len(),
+        comment_free_open
+    );
+    let cf_open_res: SessionOpenResponse =
+        serde_json::from_str(&send_raw_http(addr, &cf_open_req).body).unwrap();
+    let cf_id = cf_open_res.session_id;
+    let cf_update = serde_json::json!({
+        "mathml": raw_math.to_xml(),
+        "target_mode": "mathtype",
+        "font_pt": 12.0
+    })
+    .to_string();
+    let cf_update_req = format!(
+        "POST /session/{cf_id}/update HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        cf_update.len(),
+        cf_update
+    );
+    assert_eq!(send_raw_http(addr, &cf_update_req).status, 200);
+    let cf_wait_req = format!(
+        "GET /session/{cf_id}/wait?timeout=1 HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nConnection: close\r\n\r\n"
+    );
+    let cf_wait_res: SessionWaitResponse =
+        serde_json::from_str(&send_raw_http(addr, &cf_wait_req).body).unwrap();
+    let cf_emf = cf_wait_res.emf_path.unwrap();
+    let _ = std::fs::remove_file(cf_emf);
+    let cf_resaved =
+        eqntide::flat_opc_to_decoded(cf_wait_res.flat_opc.as_deref().unwrap()).unwrap();
+    assert_eq!(cf_resaved.verified_source.as_deref(), Some("x+1"));
+
+    // Delimited `latex` on update strips outer `$...$` delimiters before storing record 102.
+    let delim_source = r"\mathit{ABC}";
+    let delim_mathml = eqntide::latex::parse_latex_to_mathml(delim_source)
+        .unwrap()
+        .to_xml();
+    let delim_open_payload = serde_json::json!({
+        "data": "",
+        "format": "latex",
+        "target_mode": "mathtype",
+        "font_pt": 12.0,
+        "operation": "insert"
+    })
+    .to_string();
+    let delim_open_req = format!(
+        "POST /session/open HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        delim_open_payload.len(),
+        delim_open_payload
+    );
+    let delim_open_res: SessionOpenResponse =
+        serde_json::from_str(&send_raw_http(addr, &delim_open_req).body).unwrap();
+    let delim_id = delim_open_res.session_id;
+    let delim_update = serde_json::json!({
+        "mathml": delim_mathml,
+        "latex": format!("${delim_source}$"),
+        "target_mode": "mathtype",
+        "font_pt": 12.0
+    })
+    .to_string();
+    let delim_update_req = format!(
+        "POST /session/{delim_id}/update HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        delim_update.len(),
+        delim_update
+    );
+    assert_eq!(send_raw_http(addr, &delim_update_req).status, 200);
+    let delim_wait_req = format!(
+        "GET /session/{delim_id}/wait?timeout=1 HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nConnection: close\r\n\r\n"
+    );
+    let delim_wait_res: SessionWaitResponse =
+        serde_json::from_str(&send_raw_http(addr, &delim_wait_req).body).unwrap();
+    assert_eq!(delim_wait_res.latex.as_deref(), Some(delim_source));
+    let delim_emf = delim_wait_res.emf_path.unwrap();
+    let _ = std::fs::remove_file(delim_emf);
+    let delim_decoded =
+        eqntide::flat_opc_to_decoded(delim_wait_res.flat_opc.as_deref().unwrap()).unwrap();
+    assert_eq!(delim_decoded.verified_source.as_deref(), Some(delim_source));
+}

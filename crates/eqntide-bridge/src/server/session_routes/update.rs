@@ -1,8 +1,9 @@
 //! Apply equation updates and publish the resulting session artifacts.
 
 use eqntide::{
-    apply_symbol_notation, mathml_to_flat_opc_with_notation, mathml_to_mtef_bytes,
-    mathml_to_omml_xml, render_emf_with_mtef, render_preview, FlatOpcMode, MathNode,
+    apply_symbol_notation,
+    latex::{is_verified_latex, parse_latex_with_scopes},
+    mathml_to_flat_opc_with_source, mathml_to_omml_xml, render_preview, FlatOpcMode, MathNode,
 };
 use tiny_http::Request;
 
@@ -206,8 +207,22 @@ pub(super) fn handle_session_update(
     } else {
         FlatOpcMode::ModernOmml
     };
-    let flat_opc = match mathml_to_flat_opc_with_notation(&math, mode, update.font_pt, notation) {
-        Ok(flat_opc) => flat_opc,
+    let committed_source = update
+        .latex
+        .as_deref()
+        .map(str::trim)
+        .filter(|source| !source.is_empty())
+        .and_then(|source| parse_latex_with_scopes(source).ok())
+        .map(|parsed| parsed.source)
+        .filter(|source| !source.is_empty() && is_verified_latex(source, &math));
+    let packaged = match mathml_to_flat_opc_with_source(
+        &math,
+        mode,
+        update.font_pt,
+        notation,
+        committed_source.as_deref(),
+    ) {
+        Ok(packaged) => packaged,
         Err(error) => {
             let msg = format!("failed to package Flat OPC: {error}");
             record_session_error(
@@ -227,6 +242,7 @@ pub(super) fn handle_session_update(
             return error_response(500, &msg, origin);
         }
     };
+    let flat_opc = packaged.xml;
     let omml = match mathml_to_omml_xml(&math) {
         Ok(omml) => omml,
         Err(error) => {
@@ -248,7 +264,7 @@ pub(super) fn handle_session_update(
             return error_response(500, &msg, origin);
         }
     };
-    let latex = Some(math.to_latex());
+    let latex = Some(committed_source.unwrap_or_else(|| math.to_latex()));
     let target_mode = if is_mathtype {
         "mathtype".to_owned()
     } else {
@@ -256,29 +272,23 @@ pub(super) fn handle_session_update(
     };
 
     let (emf_path, png_path, pptx_path, width_pt, height_pt, depth_pt) = if is_mathtype {
-        let mtef = mathml_to_mtef_bytes(&math)
-            .ok()
-            .map(|records| eqntide::mtef::build_mtef_with_notation(&records, notation));
-        let picture = match render_emf_with_mtef(&display_math, update.font_pt, mtef.as_deref()) {
-            Ok(pic) => pic,
-            Err(error) => {
-                let msg = format!("failed to render EMF: {error}");
-                record_session_error(
-                    session_mgr,
-                    "session_update",
-                    Some(session_id),
-                    action_id.as_deref(),
-                    source_app.as_deref(),
-                    operation.as_deref(),
-                    Some(&target_mode),
-                    Some(update.font_pt),
-                    500,
-                    &msg,
-                    Some(("mathml", &update.mathml)),
-                    None,
-                );
-                return error_response(500, &msg, origin);
-            }
+        let Some(emf_bytes) = packaged.emf else {
+            let msg = "failed to render EMF: Flat OPC packager returned no EMF preview".to_owned();
+            record_session_error(
+                session_mgr,
+                "session_update",
+                Some(session_id),
+                action_id.as_deref(),
+                source_app.as_deref(),
+                operation.as_deref(),
+                Some(&target_mode),
+                Some(update.font_pt),
+                500,
+                &msg,
+                Some(("mathml", &update.mathml)),
+                None,
+            );
+            return error_response(500, &msg, origin);
         };
         let png_preview = if is_presentation {
             match render_preview(&display_math, update.font_pt) {
@@ -328,7 +338,7 @@ pub(super) fn handle_session_update(
         };
         let emf_file = preview_dir.join(format!("eqntide_{session_id}.emf"));
         let png_file = preview_dir.join(format!("eqntide_{session_id}.png"));
-        if let Err(error) = crate::artifacts::write_atomic(&emf_file, &picture.emf) {
+        if let Err(error) = crate::artifacts::write_atomic(&emf_file, &emf_bytes) {
             let msg = format!("failed to write EMF: {error}");
             record_session_error(
                 session_mgr,
@@ -342,7 +352,7 @@ pub(super) fn handle_session_update(
                 500,
                 &msg,
                 Some(("mathml", &update.mathml)),
-                Some(("equation.emf".to_owned(), picture.emf)),
+                Some(("equation.emf".to_owned(), emf_bytes)),
             );
             return error_response(500, &msg, origin);
         }
@@ -374,9 +384,9 @@ pub(super) fn handle_session_update(
             Some(emf_file.to_string_lossy().into_owned()),
             png_path,
             None,
-            Some(picture.width_pt),
-            Some(picture.height_pt),
-            Some(picture.depth_pt),
+            packaged.width_pt,
+            packaged.height_pt,
+            packaged.depth_pt,
         )
     } else {
         (None, None, None, None, None, None)

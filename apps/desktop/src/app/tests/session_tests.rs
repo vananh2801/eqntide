@@ -1235,3 +1235,236 @@ fn unsafe_uri_session_ids_and_missing_state_payloads_are_rejected() {
     assert!(app.loading_session.is_none());
     assert!(!app.busy);
 }
+
+#[test]
+fn desktop_bridge_roundtrip_preserves_source_handles_canvas_palette_invalid_draft_and_comment_free_reopen(
+) {
+    let server = eqntide_bridge::start_bridge_server_with_window_requests(
+        "127.0.0.1:0",
+        Some(std::sync::Arc::new(|_| {})),
+    )
+    .expect("start test bridge");
+    let base_url = format!("http://{}", server.addr());
+    let token = server.auth_token().to_owned();
+
+    // 1. Typed LaTeX input with explicit scopes + bridge Insert/Edit Equation + Toggle LaTeX.
+    let mut app = super::helpers::app();
+    app.target = "mathtype".into();
+    let initial_source = r"\mathit{ABC}+\mathbf{x^2-2x+1=0}";
+    let (generation, _) = source_request(&mut app, initial_source, Instant::now());
+    parsed(
+        &mut app,
+        generation,
+        App::parse_desktop_latex(initial_source),
+    );
+    assert_eq!(app.editor.committed_source(), Some(initial_source));
+    assert_eq!(app.latex, initial_source);
+
+    // Invalid draft stays excluded from committed source and blocks save until cleared.
+    let (bad_gen, bad_source) = source_request(&mut app, r"\frac{", Instant::now());
+    assert!(app.draft_dirty);
+    assert_eq!(app.editor.committed_source(), Some(initial_source));
+    parsed(&mut app, bad_gen, App::parse_desktop_latex(&bad_source));
+    assert!(app.draft_dirty);
+    assert_eq!(app.editor.committed_source(), Some(initial_source));
+    app.session = Some("blocked-sess".into());
+    app.finish_session(true);
+    assert!(!app.busy);
+    assert!(app.status.contains("valid LaTeX"));
+
+    // Canvas edit clears the invalid draft while keeping unaffected explicit `\mathit{ABC}`.
+    super::helpers::canvas_key(&mut app, egui::Key::End);
+    super::helpers::canvas_key(&mut app, egui::Key::Backspace);
+    super::helpers::type_canvas(&mut app, "3");
+    assert!(!app.draft_dirty);
+    assert!(app.latex.contains(r"\mathit{ABC}"));
+    assert!(app.latex.ends_with('3'));
+
+    // Palette insertion appends a structured template while preserving `\mathit{ABC}`.
+    super::helpers::type_canvas(&mut app, "+");
+    app.insert_template(r"\alpha");
+    assert!(app.latex.contains(r"\mathit{ABC}"));
+    assert!(app.latex.contains(r"\alpha"));
+    let expected_after_palette = app.editor.committed_source().unwrap().to_owned();
+    assert_eq!(app.latex, expected_after_palette);
+
+    let open_insert = crate::runtime::post_with_base(
+        &base_url,
+        "/session/open",
+        &serde_json::json!({
+            "data": "",
+            "format": "latex",
+            "target_mode": "mathtype",
+            "font_pt": 12.0,
+            "operation": "insert"
+        }),
+        &token,
+    )
+    .unwrap();
+    let insert_id = open_insert["session_id"].as_str().unwrap();
+    crate::runtime::post_with_base(
+        &base_url,
+        &format!("/session/{insert_id}/update"),
+        &serde_json::json!({
+            "mathml": app.editor.math().to_xml(),
+            "latex": app.editor.committed_source(),
+            "target_mode": app.target,
+            "font_pt": app.font_pt,
+            "symbol_notation": app.symbol_notation,
+        }),
+        &token,
+    )
+    .unwrap();
+    let insert_wait = crate::runtime::get_with_base(
+        &base_url,
+        &format!("/session/{insert_id}/wait?timeout=1"),
+        &token,
+    )
+    .unwrap();
+    let saved_flat_opc = insert_wait["flat_opc"].as_str().unwrap().to_owned();
+    if let Some(emf_path) = insert_wait["emf_path"].as_str() {
+        let _ = std::fs::remove_file(emf_path);
+    }
+
+    // 2. Edit Equation reopen restores verified scopes even when MathML is supplied.
+    let reopen_res = crate::runtime::post_with_base(
+        &base_url,
+        "/session/open",
+        &serde_json::json!({
+            "data": saved_flat_opc,
+            "format": "flat_opc_mathtype",
+            "target_mode": "mathtype",
+            "font_pt": 12.0,
+            "operation": "edit"
+        }),
+        &token,
+    )
+    .unwrap();
+    let edit_id = reopen_res["session_id"].as_str().unwrap();
+    let edit_state =
+        crate::runtime::get_with_base(&base_url, &format!("/session/{edit_id}"), &token).unwrap();
+    let mut reopened_app = super::helpers::app();
+    assert!(reopened_app.load_math(
+        edit_state["mathml"].as_str().unwrap(),
+        edit_state["latex"].as_str(),
+        edit_state["font_pt"].as_f64().map(|value| value as f32),
+    ));
+    assert_eq!(
+        reopened_app.editor.committed_source(),
+        Some(expected_after_palette.as_str())
+    );
+    assert_eq!(reopened_app.latex, expected_after_palette);
+
+    // 3. Reopening and resaving a previously comment-free object produces a verified MTEF comment.
+    let raw_math = eqntide::latex::parse_latex_to_mathml("a+b").unwrap();
+    let raw_mtef = eqntide::mtef::build_mtef(&eqntide::mathml_to_mtef_bytes(&raw_math).unwrap());
+    let raw_ole = eqntide::make_ole(&eqntide::mtef::wrap_equation_native(&raw_mtef)).unwrap();
+    let cf_open = crate::runtime::post_with_base(
+        &base_url,
+        "/session/open",
+        &serde_json::json!({
+            "data": eqntide::base64_encode(&raw_ole),
+            "format": "ole_base64",
+            "target_mode": "mathtype",
+            "font_pt": 12.0,
+            "operation": "edit"
+        }),
+        &token,
+    )
+    .unwrap();
+    let cf_id = cf_open["session_id"].as_str().unwrap();
+    let cf_state =
+        crate::runtime::get_with_base(&base_url, &format!("/session/{cf_id}"), &token).unwrap();
+    let mut cf_app = super::helpers::app();
+    assert!(cf_app.load_math(
+        cf_state["mathml"].as_str().unwrap(),
+        cf_state["latex"].as_str(),
+        Some(12.0),
+    ));
+    super::helpers::canvas_key(&mut cf_app, egui::Key::End);
+    super::helpers::type_canvas(&mut cf_app, "+c");
+    crate::runtime::post_with_base(
+        &base_url,
+        &format!("/session/{cf_id}/update"),
+        &serde_json::json!({
+            "mathml": cf_app.editor.math().to_xml(),
+            "latex": cf_app.editor.committed_source(),
+            "target_mode": "mathtype",
+            "font_pt": 12.0,
+        }),
+        &token,
+    )
+    .unwrap();
+    let cf_wait = crate::runtime::get_with_base(
+        &base_url,
+        &format!("/session/{cf_id}/wait?timeout=1"),
+        &token,
+    )
+    .unwrap();
+    if let Some(emf_path) = cf_wait["emf_path"].as_str() {
+        let _ = std::fs::remove_file(emf_path);
+    }
+    let decoded_cf = eqntide::flat_opc_to_decoded(cf_wait["flat_opc"].as_str().unwrap()).unwrap();
+    assert_eq!(decoded_cf.verified_source.as_deref(), Some("a+b+c"));
+
+    // 4. Insert Equation purely from canvas + palette without typing in the LaTeX box.
+    let mut canvas_app = super::helpers::app();
+    canvas_app.target = "mathtype".into();
+    canvas_app.insert_template(r"\frac{#?}{#?}");
+    super::helpers::type_canvas(&mut canvas_app, "1");
+    super::helpers::canvas_key(&mut canvas_app, egui::Key::Tab);
+    super::helpers::type_canvas(&mut canvas_app, "2");
+    assert_eq!(canvas_app.latex, r"\frac{1}{2}");
+    assert_eq!(canvas_app.editor.committed_source(), None);
+
+    let canvas_open = crate::runtime::post_with_base(
+        &base_url,
+        "/session/open",
+        &serde_json::json!({
+            "data": "",
+            "format": "latex",
+            "target_mode": "mathtype",
+            "font_pt": 12.0,
+            "operation": "insert"
+        }),
+        &token,
+    )
+    .unwrap();
+    let canvas_id = canvas_open["session_id"].as_str().unwrap();
+    crate::runtime::post_with_base(
+        &base_url,
+        &format!("/session/{canvas_id}/update"),
+        &serde_json::json!({
+            "mathml": canvas_app.editor.math().to_xml(),
+            "latex": canvas_app.editor.committed_source(),
+            "target_mode": canvas_app.target,
+            "font_pt": canvas_app.font_pt,
+            "symbol_notation": canvas_app.symbol_notation,
+        }),
+        &token,
+    )
+    .unwrap();
+    let canvas_wait = crate::runtime::get_with_base(
+        &base_url,
+        &format!("/session/{canvas_id}/wait?timeout=1"),
+        &token,
+    )
+    .unwrap();
+    let canvas_flat_opc = canvas_wait["flat_opc"].as_str().unwrap();
+    let canvas_decoded = eqntide::flat_opc_to_decoded(canvas_flat_opc).unwrap();
+    assert_eq!(
+        canvas_decoded.verified_source.as_deref(),
+        Some(r"\frac{1}{2}")
+    );
+    let canvas_emf_bytes = std::fs::read(canvas_wait["emf_path"].as_str().unwrap()).unwrap();
+    let _ = std::fs::remove_file(canvas_wait["emf_path"].as_str().unwrap());
+    let canvas_emf_mtef = eqntide::extract_mtef_from_emf(&canvas_emf_bytes).unwrap();
+    assert_eq!(
+        eqntide::try_mtef_to_decoded(&canvas_emf_mtef)
+            .unwrap()
+            .unwrap()
+            .verified_source
+            .as_deref(),
+        Some(r"\frac{1}{2}")
+    );
+}

@@ -22,17 +22,19 @@ impl StandaloneSaveFormat {
 pub(super) fn export_standalone(
     path: PathBuf,
     math: &MathNode,
+    committed_source: Option<&str>,
     font_pt: f32,
     notation: SymbolNotation,
     format: StandaloneSaveFormat,
 ) -> Result<(), String> {
     let path = ensure_export_extension(path, format);
-    let bytes = encode_standalone_export(math, font_pt, notation, format)?;
+    let bytes = encode_standalone_export(math, committed_source, font_pt, notation, format)?;
     write_export_atomically(&path, &bytes).map_err(|err| err.to_string())
 }
 
 fn encode_standalone_export(
     math: &MathNode,
+    committed_source: Option<&str>,
     font_pt: f32,
     notation: SymbolNotation,
     format: StandaloneSaveFormat,
@@ -45,8 +47,7 @@ fn encode_standalone_export(
                 .map_err(|err| err.to_string())
         }
         StandaloneSaveFormat::Emf => {
-            let display_math = eqntide::apply_symbol_notation(math, notation);
-            eqntide::render_emf(&display_math, font_pt)
+            eqntide::render_emf_with_source(math, font_pt, notation, committed_source)
                 .map(|preview| preview.emf)
                 .map_err(|err| err.to_string())
         }

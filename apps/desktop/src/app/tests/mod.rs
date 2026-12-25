@@ -6,6 +6,7 @@ mod dropdown_tests;
 mod helpers;
 mod icon_benchmark;
 mod layout_theme_tests;
+mod matrix_tests;
 mod native_icon_capture;
 mod palette_tests;
 mod session_tests;

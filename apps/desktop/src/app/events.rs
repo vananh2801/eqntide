@@ -86,15 +86,16 @@ impl App {
                     }
                     match result {
                         Ok(math) => {
-                            if self.editor.math() != math {
-                                self.editor.replace(&math);
-                                self.render_key += 1;
-                            }
+                            self.apply_parsed_latex_event(&math);
                             // Keep the user's source, spacing and cursor position while typing.
                             self.draft_dirty = false;
                             self.latex_error = None;
                         }
-                        Err(error) => self.latex_error = Some(error),
+                        Err(error) => {
+                            self.editor
+                                .set_invalid_draft(self.latex.clone(), error.clone());
+                            self.latex_error = Some(error);
+                        }
                     }
                 }
                 Event::Render(key, result) => {
@@ -543,6 +544,7 @@ impl App {
         self.dismiss_command_input();
         self.latex_groups.clear();
         self.expects_latex_group = false;
+        self.editor.set_draft(self.latex.clone());
         self.draft_dirty = true;
         self.latex_generation += 1;
         self.latex_deadline = Some(now + Duration::from_millis(180));
@@ -554,7 +556,8 @@ impl App {
     pub(super) fn mark_canvas_changed(&mut self) {
         self.clear_source_pin_error();
         self.render_key += 1;
-        self.latex = self.editor.math().to_latex();
+        self.editor.clear_draft();
+        self.latex = self.editor.to_latex();
         self.draft_dirty = false;
         self.latex_generation += 1;
         self.latex_deadline = None;
@@ -694,5 +697,37 @@ impl App {
             self.request_render(ctx);
             self.process_events(ctx);
         }
+    }
+
+    fn apply_parsed_latex_event(&mut self, math: &MathNode) {
+        if self.latex.trim().is_empty() {
+            if self.editor.math() != *math {
+                self.editor.replace(math);
+                self.render_key += 1;
+            }
+            self.editor.clear_draft();
+            return;
+        }
+        if let Ok(parsed) = eqntide::latex::parse_latex_with_scopes(&self.latex) {
+            if parsed.math == *math {
+                if self.editor.math() != *math {
+                    if self.editor.replace_from_parsed(&parsed).is_err() {
+                        self.editor.replace(math);
+                        let _ = self.editor.try_commit_source(&self.latex);
+                    }
+                    self.render_key += 1;
+                } else if self.editor.try_commit_source(&self.latex).is_err() {
+                    let _ = self.editor.try_commit_source(&parsed.source);
+                }
+                self.editor.clear_draft();
+                return;
+            }
+        }
+        if self.editor.math() != *math {
+            self.editor.replace(math);
+            self.render_key += 1;
+        }
+        let _ = self.editor.try_commit_source(&self.latex);
+        self.editor.clear_draft();
     }
 }

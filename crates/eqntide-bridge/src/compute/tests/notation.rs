@@ -30,9 +30,12 @@ fn snippet_and_batch_render_textbook_previews_and_keep_canonical_omml_and_mtef()
         let mut picture_png = Vec::new();
         let mut invariant_results = std::collections::BTreeMap::new();
         for notation in [SymbolNotation::Ams, SymbolNotation::Textbook] {
-            let canonical_mtef = eqntide::mtef::build_mtef_with_notation(
-                &eqntide::mathml_to_mtef_bytes(&canonical).unwrap(),
+            let mtef_body = eqntide::mathml_to_mtef_bytes(&canonical).unwrap();
+            let verified_source = eqntide::mtef::select_tex_source(Some(formula), &canonical);
+            let canonical_mtef = eqntide::mtef::build_mtef_with_source(
+                &mtef_body,
                 notation,
+                verified_source.as_deref(),
             );
             for target in [
                 "omml",
@@ -64,7 +67,7 @@ fn snippet_and_batch_render_textbook_previews_and_keep_canonical_omml_and_mtef()
                     }
                 }
                 if let Some(latex) = &response.latex {
-                    assert_eq!(*latex, canonical.to_latex(), "{target}");
+                    assert_eq!(*latex, formula, "{target}");
                 }
                 if let Some(mathml) = &response.mathml {
                     assert_eq!(*mathml, canonical.to_xml(), "{target}");
@@ -221,6 +224,11 @@ fn toggle_tex_round_trip_decodes_textbook_symbols_under_both_notations() {
             "flat_opc"
         };
         for payload in [exported.result.clone(), exported.result.replace('∥', "⫽")] {
+            let expected_toggled = if source_target == "flat_opc_mathtype" {
+                formula.to_owned()
+            } else {
+                canonical.to_latex()
+            };
             for active_notation in [SymbolNotation::Ams, SymbolNotation::Textbook] {
                 let toggled = convert_snippet(&ConvertSnippetRequest {
                     data: payload.clone(),
@@ -232,8 +240,7 @@ fn toggle_tex_round_trip_decodes_textbook_symbols_under_both_notations() {
                 })
                 .unwrap();
                 assert_eq!(
-                    toggled.result,
-                    canonical.to_latex(),
+                    toggled.result, expected_toggled,
                     "{source_target} under {active_notation:?}"
                 );
             }
@@ -290,8 +297,13 @@ fn read_only_versioned_settings_discovery_applies_textbook_preview_without_mutat
     let emf_bytes = eqntide::base64_decode(batch.results[1].result.as_deref().unwrap()).unwrap();
     let canonical_math =
         eqntide::latex::parse_latex_to_mathml(r"AB \parallel CD \backsim EF").unwrap();
-    let canonical_mtef =
-        eqntide::mtef::build_mtef(&eqntide::mathml_to_mtef_bytes(&canonical_math).unwrap());
+    let verified_source =
+        eqntide::mtef::select_tex_source(Some(r"AB \parallel CD \backsim EF"), &canonical_math);
+    let canonical_mtef = eqntide::mtef::build_mtef_with_source(
+        &eqntide::mathml_to_mtef_bytes(&canonical_math).unwrap(),
+        SymbolNotation::Textbook,
+        verified_source.as_deref(),
+    );
     let expected_vn = eqntide::render_emf_with_mtef(
         &eqntide::apply_symbol_notation(&canonical_math, SymbolNotation::Textbook),
         12.0,
@@ -341,9 +353,11 @@ fn settings_fallback_and_aliases_drive_toggle_tex_snippet_and_batch_previews() {
         assert_eq!(fallback, expected);
         for formula in [r"A \backsim B \parallel C", r"a \sim b"] {
             let math = eqntide::latex::parse_latex_to_mathml(formula).unwrap();
-            let mtef = eqntide::mtef::build_mtef_with_notation(
+            let verified_source = eqntide::mtef::select_tex_source(Some(formula), &math);
+            let mtef = eqntide::mtef::build_mtef_with_source(
                 &eqntide::mathml_to_mtef_bytes(&math).unwrap(),
                 expected,
+                verified_source.as_deref(),
             );
             let expected_emf = eqntide::render_emf_with_mtef(
                 &eqntide::apply_symbol_notation(&math, expected),
@@ -407,9 +421,11 @@ fn toggle_tex_decodes_mathtype_plain_malgun_gothic_backsim_and_renders_active_no
         .emf;
     let mut previews = Vec::new();
     for notation in [SymbolNotation::Textbook, SymbolNotation::Ams] {
-        let canonical_mtef = eqntide::mtef::build_mtef_with_notation(
+        let verified_source = eqntide::mtef::select_tex_source(None, &math);
+        let canonical_mtef = eqntide::mtef::build_mtef_with_source(
             &eqntide::mathml_to_mtef_bytes(&math).unwrap(),
             notation,
+            verified_source.as_deref(),
         );
         let mut request = ConvertSnippetRequest {
             data: eqntide::base64_encode(&source_emf),

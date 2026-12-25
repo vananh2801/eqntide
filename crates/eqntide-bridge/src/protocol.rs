@@ -162,6 +162,8 @@ pub struct SessionWaitResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionUpdateRequest {
     pub mathml: String,
+    #[serde(default)]
+    pub latex: Option<String>,
     #[serde(default = "default_target_mode")]
     pub target_mode: String,
     #[serde(default = "default_font_pt")]

@@ -796,3 +796,100 @@ fn batch_conversion_renders_textbook_mathtype_preview_and_keeps_canonical_omml_m
         assert_eq!(omml_documents[0], omml_documents[1]);
     }
 }
+
+#[test]
+fn desktop_batch_mathtype_embeds_verified_ascii_source_and_omits_non_ascii_comment() {
+    use std::io::{Cursor, Read as _, Write as _};
+
+    let work_dir = tempfile::tempdir().unwrap();
+    let input_docx = work_dir.path().join("batch_input.docx");
+    let omml_ascii = eqntide::mathml_to_omml_xml(
+        &eqntide::latex::parse_latex_to_mathml(r"\frac{x+1}{2}").unwrap(),
+    )
+    .unwrap();
+    let omml_vi = eqntide::mathml_to_omml_xml(
+        &eqntide::latex::parse_latex_to_mathml(r"\text{Bước 1}").unwrap(),
+    )
+    .unwrap();
+    let doc_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+  <w:body>
+    <w:p>{omml_ascii}{omml_vi}</w:p>
+  </w:body>
+</w:document>"#
+    );
+    let ct_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="xml" ContentType="application/xml"/>
+</Types>"#;
+    {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&input_docx).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("[Content_Types].xml", opts).unwrap();
+        zip.write_all(ct_xml.as_bytes()).unwrap();
+        zip.start_file("word/document.xml", opts).unwrap();
+        zip.write_all(doc_xml.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+
+    let req = WorkerRequest {
+        items: vec![(1, BatchItem::file(input_docx.clone()))],
+        target: "mathtype".into(),
+        font_pt: Some(12.0),
+        symbol_notation: eqntide::SymbolNotation::Textbook,
+        overwrite: false,
+        timestamp: String::new(),
+    };
+    let mut stdin_bytes = serde_json::to_vec(&req).unwrap();
+    stdin_bytes.push(b'\n');
+    let mut stdout_bytes = Vec::new();
+    run_worker_lines(
+        Cursor::new(stdin_bytes),
+        &mut stdout_bytes,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+
+    let out_path = output_path(&input_docx, "mathtype");
+    let out_bytes = std::fs::read(&out_path).unwrap();
+    let mut archive = zip::ZipArchive::new(Cursor::new(out_bytes)).unwrap();
+    let mut decoded_sources = Vec::new();
+    for index in 1..=2 {
+        let mut ole = Vec::new();
+        archive
+            .by_name(&format!("word/embeddings/oleObject{index}.bin"))
+            .unwrap()
+            .read_to_end(&mut ole)
+            .unwrap();
+        let mut emf = Vec::new();
+        archive
+            .by_name(&format!("word/media/equation{index}.emf"))
+            .unwrap()
+            .read_to_end(&mut emf)
+            .unwrap();
+
+        let ole_mtef = eqntide::extract_mtef_from_ole(&ole).unwrap();
+        let emf_mtef = eqntide::extract_mtef_from_emf(&emf).unwrap();
+        assert_eq!(ole_mtef, emf_mtef, "equation #{index}");
+
+        let ole_decoded = eqntide::try_ole_to_decoded(&ole).unwrap().unwrap();
+        let emf_decoded = eqntide::try_mtef_to_decoded(&emf_mtef).unwrap().unwrap();
+        assert_eq!(ole_decoded, emf_decoded);
+        if index == 2 {
+            assert_eq!(ole_decoded.math.to_latex(), r"\text{Bước 1}");
+        }
+        decoded_sources.push(ole_decoded.verified_source);
+    }
+    assert_eq!(
+        decoded_sources[0].as_deref(),
+        Some(
+            eqntide::latex::parse_latex_to_mathml(r"\frac{x+1}{2}")
+                .unwrap()
+                .to_latex()
+                .as_str()
+        )
+    );
+    assert_eq!(decoded_sources[1], None);
+}

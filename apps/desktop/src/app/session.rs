@@ -157,15 +157,15 @@ impl App {
                                 });
                             }
                         } else if let Some(data) = action.data {
-                            match eqntide::service::decode_input_to_mathml(
+                            match eqntide::service::decode_input_with_source(
                                 &data,
                                 action.format.as_deref().unwrap_or("auto"),
                             ) {
-                                Ok(math) => {
+                                Ok(decoded) => {
                                     self.handle_window_request(DesktopWindowRequest {
                                         session_id: String::new(),
-                                        mathml: Some(math.to_xml()),
-                                        latex: None,
+                                        mathml: Some(decoded.math.to_xml()),
+                                        latex: decoded.verified_source,
                                         font_pt: None,
                                         tab: None,
                                         target_mode: action.target_mode.clone(),
@@ -306,16 +306,17 @@ impl App {
         } else {
             (None, None)
         };
+        let clean_latex = latex.filter(|src| !src.trim().is_empty());
         let result = if !xml.trim().is_empty() {
             MathNode::parse(xml)
-        } else if let Some(latex_src) = latex.filter(|src| !src.trim().is_empty()) {
+        } else if let Some(latex_src) = clean_latex {
             eqntide::latex::parse_latex_to_mathml(latex_src)
         } else {
             Ok(MathNode::new("math"))
         };
         match result {
             Ok(math) => {
-                match Editor::try_new(&math) {
+                match Editor::try_new_with_source(&math, clean_latex) {
                     Ok(editor) => {
                         self.editor = editor;
                         self.mode_popup.reset();
@@ -548,12 +549,18 @@ impl App {
             if let Some(path) = save_file(filter, extension, &format!("equation.{extension}")) {
                 self.busy = true;
                 let math = self.editor.math();
+                let committed_source = self.editor.committed_source().map(str::to_owned);
                 let font_pt = self.font_pt;
                 let notation = self.symbol_notation;
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
                     let result = standalone_export::export_standalone(
-                        path, &math, font_pt, notation, format,
+                        path,
+                        &math,
+                        committed_source.as_deref(),
+                        font_pt,
+                        notation,
+                        format,
                     );
                     let _ = tx.send(Event::Finished(result));
                 });
@@ -566,6 +573,7 @@ impl App {
         self.busy = true;
         let session = self.session.clone();
         let mathml = self.editor.math().to_xml();
+        let committed_latex = self.editor.committed_source().map(str::to_owned);
         let font = self.font_pt;
         let mode = self.target.clone();
         let symbol_notation = self.symbol_notation;
@@ -586,6 +594,7 @@ impl App {
                         let path = format!("/session/{id}/update");
                         let body = serde_json::json!({
                             "mathml": mathml,
+                            "latex": committed_latex,
                             "target_mode": mode,
                             "font_pt": font,
                             "symbol_notation": symbol_notation,

@@ -8,8 +8,8 @@ use update::handle_session_update;
 use tiny_http::{Method, Request};
 
 use eqntide::diagnostics::{ReportContext, ReportEntry};
-use eqntide::latex::parse_latex_to_mathml;
-use eqntide::service::decode_input_to_mathml;
+use eqntide::latex::parse_latex_with_scopes;
+use eqntide::service::decode_input_with_source;
 
 use super::super::protocol::{
     SessionActionResponse, SessionOpenRequest, SessionOpenResponse, SessionWaitResponse,
@@ -221,10 +221,10 @@ fn handle_session_open(
         || trimmed_data.contains("\\frac")
         || trimmed_data.contains("\\sqrt");
     let (mathml, latex) = if is_latex {
-        let clean = trimmed_data.trim_matches('$').trim().to_string();
-        let mathml = match parse_latex_to_mathml(trimmed_data) {
-            Ok(math) => math.to_xml(),
+        match parse_latex_with_scopes(trimmed_data) {
+            Ok(parsed) => (parsed.math.to_xml(), Some(parsed.source)),
             Err(error) => {
+                let clean = trimmed_data.trim_matches('$').trim().to_string();
                 let msg = format!("could not parse LaTeX equation data: {error}");
                 record_session_error(
                     session_mgr,
@@ -240,21 +240,22 @@ fn handle_session_open(
                     Some(("latex", trimmed_data)),
                     None,
                 );
-                String::new()
+                (String::new(), Some(clean))
             }
-        };
-        (mathml, Some(clean))
+        }
     } else if trimmed_data.is_empty() {
         (String::new(), None)
     } else {
-        match decode_input_to_mathml(trimmed_data, &open_req.format) {
-            Ok(math) => {
-                let latex = math.to_latex();
+        match decode_input_with_source(trimmed_data, &open_req.format) {
+            Ok(decoded) => {
+                let latex = decoded
+                    .verified_source
+                    .unwrap_or_else(|| decoded.math.to_latex());
                 eprintln!(
                     "POST /session/open decoded equation (latex_len={})",
                     latex.len()
                 );
-                (math.to_xml(), Some(latex))
+                (decoded.math.to_xml(), Some(latex))
             }
             Err(error) => {
                 eprintln!("POST /session/open could not parse equation data: {error}");
