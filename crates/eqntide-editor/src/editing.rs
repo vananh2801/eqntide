@@ -9,6 +9,7 @@ use crate::node::{
     clear_as_tag, import_math_node, is_effectively_empty, is_empty_fence_gap, is_fence_mrow,
     is_style_wrapper_tag, is_variable_arity_container, Node, NodeId,
 };
+use crate::source::{CommittedSourceState, LatexDraft};
 use crate::structures::{adjacent_table_row_caret, cell_edge_caret};
 
 /// Structural MathML editor managing tree state, caret/selection, and undo history.
@@ -20,6 +21,8 @@ pub struct Editor {
     redo: Vec<Snapshot>,
     /// Monotonic counter incremented whenever the root tree or undo/redo state changes.
     pub(crate) revision: u64,
+    /// Pending or invalid LaTeX source draft excluded from committed source.
+    pub(crate) draft: Option<LatexDraft>,
 }
 
 /// Immutable point-in-time editor state captured before and restored by undo/redo transactions.
@@ -28,6 +31,7 @@ pub(crate) struct Snapshot {
     pub(crate) root: Node,
     pub(crate) caret: Caret,
     pub(crate) anchor: Option<Caret>,
+    pub(crate) source: Option<CommittedSourceState>,
 }
 
 impl Default for Editor {
@@ -39,15 +43,7 @@ impl Default for Editor {
 impl Editor {
     /// Checks untrusted [`MathNode`] imports against depth and node-count limits before creating an editor.
     pub fn try_new(math: &MathNode) -> Result<Self, &'static str> {
-        let mut stack = vec![(math, 0usize)];
-        let mut node_count = 0;
-        while let Some((node, depth)) = stack.pop() {
-            node_count += 1;
-            if depth >= 256 || node_count > 100_000 {
-                return Err("Equation exceeds editor depth or node limit");
-            }
-            stack.extend(node.children.iter().map(|child| (child, depth + 1)));
-        }
+        validate_math_limits(math)?;
         Ok(Self::new(math))
     }
 
@@ -66,11 +62,13 @@ impl Editor {
                 root,
                 caret,
                 anchor: None,
+                source: None,
             },
             next_id,
             undo: vec![],
             redo: vec![],
             revision: 0,
+            draft: None,
         }
     }
 
@@ -143,6 +141,7 @@ impl Editor {
         if let Some(state) = self.undo.pop() {
             self.redo.push(std::mem::replace(&mut self.state, state));
             self.revision += 1;
+            self.sync_restored_source_revision();
         }
     }
 
@@ -151,6 +150,7 @@ impl Editor {
         if let Some(state) = self.redo.pop() {
             self.undo.push(std::mem::replace(&mut self.state, state));
             self.revision += 1;
+            self.sync_restored_source_revision();
         }
     }
 
@@ -164,7 +164,9 @@ impl Editor {
             };
             editor.state.caret = editor.canonicalize_caret(raw_end).unwrap_or(raw_end);
             editor.state.anchor = None;
+            editor.state.source = None;
         });
+        self.draft = None;
     }
 
     /// Inserts `text` at the caret, extending compatible tokens or splicing new token nodes.
@@ -234,6 +236,7 @@ impl Editor {
             }
             self.redo.clear();
             self.revision += 1;
+            self.refresh_source_for_revision();
         }
     }
 
@@ -590,6 +593,20 @@ impl Editor {
             }
         }
     }
+}
+
+/// Validates untrusted [`MathNode`] imports against editor depth and node-count limits.
+pub(crate) fn validate_math_limits(math: &MathNode) -> Result<(), &'static str> {
+    let mut stack = vec![(math, 0usize)];
+    let mut node_count = 0;
+    while let Some((node, depth)) = stack.pop() {
+        node_count += 1;
+        if depth >= 256 || node_count > 100_000 {
+            return Err("Equation exceeds editor depth or node limit");
+        }
+        stack.extend(node.children.iter().map(|child| (child, depth + 1)));
+    }
+    Ok(())
 }
 
 /// Converts a character index into a UTF-8 byte offset within `text`.
