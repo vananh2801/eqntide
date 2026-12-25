@@ -662,3 +662,141 @@ fn bug8_sumop_intop_bold_digits_and_single_mi_bigop_bodies_roundtrip() {
     assert!(ole_latex.contains("ahasdasd"), "{ole_latex}");
     assert!(ole_latex.contains("aasdasd"), "{ole_latex}");
 }
+
+#[test]
+fn braced_ordinary_operators_roundtrip_across_all_formats() {
+    use eqntide::mtef::{build_mtef_with_source, select_tex_source};
+    use eqntide::render::measure;
+    use eqntide::{try_mtef_to_decoded, SymbolNotation};
+
+    // 1. LaTeX -> MathML -> OMML (<m:box>) -> MathML -> LaTeX + layout/PNG checks.
+    for (latex, expected_latex, expected_box_count) in [
+        ("3{,}14", "3{,}14", 1),
+        ("1{.}000", "1{.}000", 1),
+        ("a{;}b", "a{;}b", 1),
+        ("2{:}3", "2{:}3", 1),
+        ("a{+}b", "a{+}b", 1),
+        ("a{-}b", "a{-}b", 1),
+        ("a{=}b", "a{=}b", 1),
+        (r"a{\times}b", r"a{\times}b", 1),
+        ("{]}-1; 1{[}", "{]}-1;1{[}", 2),
+        (r"\mathord{,}", "{,}", 1),
+        (r"\mathord{.}", "{.}", 1),
+    ] {
+        let math = parse_latex_to_mathml(latex).expect("parse braced ordinary latex");
+        let omml_xml = mathml_to_omml_xml(&math).expect("encode to OMML");
+        let omml_el = xml::parse(omml_xml.as_bytes()).expect("valid OMML XML");
+        assert_eq!(
+            count_omml(&omml_el, "box"),
+            expected_box_count,
+            "{latex} -> {omml_xml}"
+        );
+        assert!(
+            !omml_xml.contains("<m:nor/>"),
+            "{latex} should use math styling inside <m:box>: {omml_xml}"
+        );
+        let decoded = decode_omml_str(&omml_xml);
+        assert_eq!(
+            mathml_to_latex(&decoded),
+            expected_latex,
+            "{latex} -> {omml_xml}"
+        );
+
+        let png = render_preview(&math, 12.0).expect("render PNG");
+        assert!(png.png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(png.width_pt > 0.0 && png.height_pt > 0.0);
+    }
+
+    // Verify zero horizontal gap in layout around `{,}`, `{:}`, and `{+}` vs unbraced spacing.
+    for (braced, unbraced, left, op, right) in [
+        ("3{,}14", "3,14", "3", "{,}", "14"),
+        ("2{:}3", "2:3", "2", "{:}", "3"),
+        ("a{+}b", "a+b", "a", "{+}", "b"),
+    ] {
+        let braced_math = parse_latex_to_mathml(braced).unwrap();
+        let unbraced_math = parse_latex_to_mathml(unbraced).unwrap();
+        let left_w = measure(&parse_latex_to_mathml(left).unwrap(), 12.0)
+            .unwrap()
+            .0;
+        let op_w = measure(&parse_latex_to_mathml(op).unwrap(), 12.0)
+            .unwrap()
+            .0;
+        let right_w = measure(&parse_latex_to_mathml(right).unwrap(), 12.0)
+            .unwrap()
+            .0;
+        let braced_w = measure(&braced_math, 12.0).unwrap().0;
+        let unbraced_w = measure(&unbraced_math, 12.0).unwrap().0;
+        assert!(
+            (braced_w - (left_w + op_w + right_w)).abs() < 1e-3,
+            "{braced}: braced_w={braced_w}, sum={}",
+            left_w + op_w + right_w
+        );
+        assert!(
+            braced_w < unbraced_w,
+            "{braced} ({braced_w}) should be narrower than {unbraced} ({unbraced_w})"
+        );
+    }
+
+    // 2. Body-only MTEF (no `TeX Input Language` comment) roundtrips for isolated TF_TEXT punctuation.
+    for latex in [
+        "3{,}14",
+        "1{.}000",
+        "a{;}b",
+        "2{:}3",
+        r"\text{giá trị }3{,}14",
+    ] {
+        let math = parse_latex_to_mathml(latex).unwrap();
+        let records = mathml_to_mtef_bytes(&math).unwrap();
+        let body_only_mtef = build_mtef(&records);
+        let decoded = mtef_to_mathml(&body_only_mtef).unwrap();
+        assert!(
+            decoded
+                .find_all("mo")
+                .iter()
+                .any(|node| node.is_ordinary_mo()),
+            "{latex} decoded without ordinary <mo>: {}",
+            decoded.to_xml()
+        );
+        assert_eq!(mathml_to_latex(&decoded), latex);
+
+        let omml_xml = mathml_to_omml_xml(&decoded).unwrap();
+        let omml_el = xml::parse(omml_xml.as_bytes()).unwrap();
+        assert_eq!(
+            count_omml(&omml_el, "box"),
+            1,
+            "{latex} OMML after MTEF decode: {omml_xml}"
+        );
+        let back_from_omml = decode_omml_str(&omml_xml);
+        assert_eq!(mathml_to_latex(&back_from_omml), latex);
+    }
+
+    // Text-run punctuation stays `\text{...}` without turning commas into `{,}`.
+    for text_latex in [r"\text{a, b!}", r"\text{, }", r"\text{(c.g.c)}"] {
+        let math = parse_latex_to_mathml(text_latex).unwrap();
+        let records = mathml_to_mtef_bytes(&math).unwrap();
+        let decoded = mtef_to_mathml(&build_mtef(&records)).unwrap();
+        assert!(
+            decoded
+                .find_all("mo")
+                .into_iter()
+                .all(|node| !node.is_ordinary_mo()),
+            "{text_latex} leaked ordinary <mo>: {}",
+            decoded.to_xml()
+        );
+        assert_eq!(mathml_to_latex(&decoded), text_latex);
+    }
+
+    // 3. Full MTEF with `TeX Input Language` comment preserves `{+}`, `{=}`, and `{\times}`.
+    for latex in ["a{+}b", "a{=}b", r"a{\times}b"] {
+        let math = parse_latex_to_mathml(latex).unwrap();
+        let records = mathml_to_mtef_bytes(&math).unwrap();
+        let source = select_tex_source(Some(latex), &math);
+        assert_eq!(source.as_deref(), Some(latex));
+        let full_mtef =
+            build_mtef_with_source(&records, SymbolNotation::default(), source.as_deref());
+        let decoded = try_mtef_to_decoded(&full_mtef)
+            .expect("decode full MTEF")
+            .expect("valid MTEF payload");
+        assert_eq!(decoded.verified_source.as_deref(), Some(latex));
+    }
+}

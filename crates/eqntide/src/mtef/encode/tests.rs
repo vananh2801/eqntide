@@ -536,3 +536,56 @@ fn mathtype_7_inline_malgun_gothic_plain_backsim_decodes_canonically() {
         .is_none());
     assert_eq!(ams.as_ref(), &math);
 }
+
+#[test]
+fn ordinary_punctuation_encodes_as_tf_text_while_plain_and_other_ordinary_ops_keep_math_tf() {
+    use crate::mtef::{char_record, TF_NUMBER, TF_SYMBOL, TF_TEXT};
+
+    for ch in [',', ';', ':', '.'] {
+        let mut text = String::new();
+        text.push(ch);
+
+        let ordinary = MathNode::with_children("math", vec![MathNode::ordinary_mo(&text)]);
+        assert_eq!(
+            mathml_to_mtef_bytes(&ordinary).unwrap(),
+            char_record(TF_TEXT, ch as u32),
+            "ordinary {ch}"
+        );
+
+        let plain = MathNode::with_children("math", vec![MathNode::leaf("mo", &text)]);
+        assert_eq!(
+            mathml_to_mtef_bytes(&plain).unwrap(),
+            char_record(TF_SYMBOL, ch as u32),
+            "plain {ch}"
+        );
+    }
+
+    for ch in ['+', '='] {
+        let mut text = String::new();
+        text.push(ch);
+        let ordinary = MathNode::with_children("math", vec![MathNode::ordinary_mo(&text)]);
+        assert_eq!(
+            mathml_to_mtef_bytes(&ordinary).unwrap(),
+            char_record(TF_SYMBOL, ch as u32),
+            "ordinary {ch}"
+        );
+    }
+
+    let decimal = MathNode::with_children(
+        "math",
+        vec![
+            MathNode::leaf("mn", "3"),
+            MathNode::ordinary_mo(","),
+            MathNode::leaf("mn", "14"),
+        ],
+    );
+    let mut expected = char_record(TF_NUMBER, '3' as u32);
+    expected.extend(char_record(TF_TEXT, ',' as u32));
+    expected.extend(char_record(TF_NUMBER, '1' as u32));
+    expected.extend(char_record(TF_NUMBER, '4' as u32));
+    assert_eq!(mathml_to_mtef_bytes(&decimal).unwrap(), expected);
+
+    // Decimal comma inside a single `<mn>` run (from Word OMML `3,14`) also encodes under `TF_TEXT`.
+    let omml_decimal = MathNode::with_children("math", vec![MathNode::leaf("mn", "3,14")]);
+    assert_eq!(mathml_to_mtef_bytes(&omml_decimal).unwrap(), expected);
+}

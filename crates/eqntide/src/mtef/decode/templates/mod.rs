@@ -92,7 +92,9 @@ pub(super) fn convert_objs(objs: &[MtefObj]) -> Vec<MathNode> {
                 continue;
             }
         }
-        if let Some(node) = convert_obj(&objs[idx]) {
+        if let Some(node) =
+            isolated_ordinary_punctuation(objs, idx).or_else(|| convert_obj(&objs[idx]))
+        {
             nodes.push(node);
         }
         idx += 1;
@@ -210,4 +212,45 @@ fn convert_tmpl(selector: &str, variations: &[&str], subobjects: &[MtefObj]) -> 
             Some(MathNode::with_children("mrow", children))
         }
     }
+}
+
+/// Recover an isolated text-mode `,`, `;`, `:`, or `.` (with no adjacent text-mode character)
+/// as an ordinary-class `<mo>` token instead of `<mtext>`.
+fn isolated_ordinary_punctuation(objs: &[MtefObj], idx: usize) -> Option<MathNode> {
+    let MtefObj::Char {
+        mt_code,
+        is_textmode: true,
+        embells,
+        ..
+    } = &objs[idx]
+    else {
+        return None;
+    };
+    if !embells.is_empty() || !matches!(*mt_code, 0x002C | 0x003B | 0x003A | 0x002E) {
+        return None;
+    }
+    let prev = objs[..idx]
+        .iter()
+        .rev()
+        .find(|obj| !matches!(obj, MtefObj::SizeMarker | MtefObj::Meta));
+    let next = objs[idx + 1..]
+        .iter()
+        .find(|obj| !matches!(obj, MtefObj::SizeMarker | MtefObj::Meta));
+    if matches!(
+        prev,
+        Some(MtefObj::Char {
+            is_textmode: true,
+            ..
+        })
+    ) || matches!(
+        next,
+        Some(MtefObj::Char {
+            is_textmode: true,
+            ..
+        })
+    ) {
+        return None;
+    }
+    let ch = char::from_u32(*mt_code as u32)?;
+    Some(MathNode::ordinary_mo(&ch.to_string()))
 }

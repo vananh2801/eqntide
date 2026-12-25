@@ -364,3 +364,108 @@ fn flat_relocation_chain_stays_bounded() {
 
 mod tex_source_tests;
 mod verify_tests;
+
+#[test]
+fn isolated_tf_text_punctuation_decodes_to_ordinary_mo_without_source_comments() {
+    use super::super::{char_record, TF_NUMBER, TF_TEXT};
+
+    for (left_tf, left_ch, punct, right_tf, right_ch) in [
+        (TF_NUMBER, '3', ',', TF_NUMBER, '1'),
+        (TF_NUMBER, '1', '.', TF_NUMBER, '0'),
+        (TF_VARIABLE, 'x', ',', TF_VARIABLE, 'y'),
+        (TF_VARIABLE, 'a', ';', TF_VARIABLE, 'b'),
+        (TF_NUMBER, '2', ':', TF_NUMBER, '3'),
+    ] {
+        let mut records = char_record(left_tf, left_ch as u32);
+        // Include REC_SIZE / REC_FULL markers around the TF_TEXT punctuation to ensure markers are ignored.
+        records.extend([0x09, 0x00, 0x00]); // REC_SIZE
+        records.extend(char_record(TF_TEXT, punct as u32));
+        records.push(0x0A); // REC_FULL (SizeMarker)
+        records.extend(char_record(right_tf, right_ch as u32));
+
+        let decoded = mtef_to_mathml(&build_mtef(&records)).unwrap();
+        let mos = decoded.find_all("mo");
+        assert_eq!(mos.len(), 1, "punct={punct}, xml={}", decoded.to_xml());
+        assert!(mos[0].is_ordinary_mo(), "xml={}", decoded.to_xml());
+        assert_eq!(mos[0].text, punct.to_string());
+        assert!(
+            decoded.find_all("mtext").is_empty(),
+            "xml={}",
+            decoded.to_xml()
+        );
+    }
+}
+
+#[test]
+fn vietnamese_text_before_decimal_comma_recovers_ordinary_comma_without_comments() {
+    let math = MathNode::with_children(
+        "math",
+        vec![
+            MathNode::leaf("mtext", "giá trị "),
+            MathNode::leaf("mn", "3"),
+            MathNode::ordinary_mo(","),
+            MathNode::leaf("mn", "14"),
+        ],
+    );
+    let records = mathml_to_mtef_bytes(&math).unwrap();
+    let decoded = mtef_to_mathml(&build_mtef(&records)).unwrap();
+    let text_runs: String = decoded
+        .find_all("mtext")
+        .iter()
+        .map(|node| node.text.replace('\u{00A0}', " "))
+        .collect();
+    assert_eq!(text_runs, "giá trị ");
+    let ordinary_commas: Vec<&MathNode> = decoded
+        .find_all("mo")
+        .into_iter()
+        .filter(|node| node.is_ordinary_mo())
+        .collect();
+    assert_eq!(ordinary_commas.len(), 1, "xml={}", decoded.to_xml());
+    assert_eq!(ordinary_commas[0].text, ",");
+}
+
+#[test]
+fn text_run_punctuation_with_adjacent_text_chars_remains_mtext() {
+    use super::super::{char_record, TF_TEXT};
+
+    for literal in ["a, b!", ", ", " ,", "(c.g.c)", "a; b", "a: b"] {
+        let mut records = Vec::new();
+        for ch in literal.chars() {
+            records.extend(char_record(TF_TEXT, ch as u32));
+        }
+        let decoded = mtef_to_mathml(&build_mtef(&records)).unwrap();
+        assert!(
+            decoded.find_all("mo").is_empty(),
+            "literal={literal:?}, xml={}",
+            decoded.to_xml()
+        );
+        let text_runs: String = decoded
+            .find_all("mtext")
+            .iter()
+            .map(|node| node.text.replace('\u{00A0}', " "))
+            .collect();
+        assert_eq!(text_runs, literal, "xml={}", decoded.to_xml());
+    }
+
+    // Embellished TF_TEXT comma also stays `<mtext>`.
+    let embellished_comma = [
+        0x02,
+        OPT_CHAR_EMBELL,
+        TF_TEXT | 0x80,
+        b',',
+        0x00,
+        0x06,
+        0x00,
+        0x02,
+        0x00,
+    ];
+    let decoded = mtef_to_mathml(&build_mtef(&embellished_comma)).unwrap();
+    assert!(
+        decoded
+            .find_all("mo")
+            .into_iter()
+            .all(|node| !node.is_ordinary_mo()),
+        "xml={}",
+        decoded.to_xml()
+    );
+}

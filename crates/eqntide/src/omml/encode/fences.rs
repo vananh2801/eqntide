@@ -186,6 +186,7 @@ pub(super) fn classify_fence_char(value: &str) -> Option<FenceKind> {
 /// Return whether `node` is an `<mo>` delimiter that participates in `<m:d>` grouping.
 pub(super) fn is_stretchy_fence_mo(node: &MathNode) -> bool {
     node.tag == "mo"
+        && !node.is_ordinary_mo()
         && node.attr("stretchy") != Some("false")
         // Parallelism is a relation unless explicitly marked as a norm fence.
         && (node.text.trim() != "∥"

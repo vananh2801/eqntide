@@ -683,3 +683,51 @@ fn flat_consecutive_nary_and_stretchy_fences_return_too_deep_without_overflow() 
         Err(crate::error::Error::TooDeep)
     ));
 }
+
+#[test]
+fn ordinary_operators_encode_as_math_styled_omml_box() {
+    for op in [",", ";", ":", "+", "−", "=", "×"] {
+        let math = MathNode::with_children(
+            "math",
+            vec![
+                MathNode::leaf("mn", "3"),
+                MathNode::ordinary_mo(op),
+                MathNode::leaf("mn", "14"),
+            ],
+        );
+        let omml = mathml_to_omml(&math).unwrap();
+        let xml = crate::xml::to_string(&omml);
+        let expected_box = format!(
+            r#"<m:box><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>{op}</m:t></m:r></m:e></m:box>"#
+        );
+        assert!(xml.contains(&expected_box), "op={op}, xml={xml}");
+        assert!(!xml.contains("<m:nor/>"), "op={op}, xml={xml}");
+    }
+
+    // Ordinary interval delimiters `]` / `[` stay `<m:box>`, never `<m:d>`.
+    let interval = MathNode::with_children(
+        "math",
+        vec![
+            MathNode::ordinary_mo("]"),
+            MathNode::leaf("mo", "−"),
+            MathNode::leaf("mn", "1"),
+            MathNode::leaf("mo", ";"),
+            MathNode::leaf("mn", "1"),
+            MathNode::ordinary_mo("["),
+        ],
+    );
+    let interval_xml = mathml_to_omml_xml(&interval).unwrap();
+    assert!(!interval_xml.contains("<m:d>"), "xml={interval_xml}");
+    assert!(
+        interval_xml.contains(
+            r#"<m:box><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>]</m:t></m:r></m:e></m:box>"#
+        ),
+        "xml={interval_xml}"
+    );
+    assert!(
+        interval_xml.contains(
+            r#"<m:box><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>[</m:t></m:r></m:e></m:box>"#
+        ),
+        "xml={interval_xml}"
+    );
+}

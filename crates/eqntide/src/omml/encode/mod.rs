@@ -101,7 +101,20 @@ impl MathmlEncoder {
     fn encode_node_inner(&mut self, node: &MathNode) -> Result<Vec<Element>> {
         match node.tag.as_str() {
             "math" | "mrow" | "mstyle" | "mpadded" => self.encode_row_slice(&node.children),
-            "mi" | "mn" | "mo" | "mtext" | "ms" => Ok(self.encode_run(node).into_iter().collect()),
+            "mi" | "mn" | "mo" | "mtext" | "ms" => {
+                if node.is_ordinary_mo() {
+                    return Ok(self
+                        .encode_run(node)
+                        .map(|run| {
+                            let mut box_el = m_el("box");
+                            box_el.push(m_el_children("e", vec![run]));
+                            box_el
+                        })
+                        .into_iter()
+                        .collect());
+                }
+                Ok(self.encode_run(node).into_iter().collect())
+            }
             "mspace" => {
                 let width = crate::symbols::misc::space_width_em(node.attr("width").unwrap_or("0"));
                 let text = match width {

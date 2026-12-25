@@ -230,3 +230,66 @@ fn mixed_math_runs_tokenize_while_preserving_decimals_functions_and_mtext() {
         omml_to_mathml(&xml::parse(leading_dec_xml.as_bytes()).unwrap()).unwrap();
     assert_eq!(leading_dec_math.to_latex(), "=.5");
 }
+
+#[test]
+fn ordinary_operators_roundtrip_through_omml_box() {
+    for op in [",", ";", ":", "+", "−", "=", "×"] {
+        let math = MathNode::with_children(
+            "math",
+            vec![
+                MathNode::leaf("mi", "a"),
+                MathNode::ordinary_mo(op),
+                MathNode::leaf("mi", "b"),
+            ],
+        );
+        let omml = crate::omml::mathml_to_omml(&math).unwrap();
+        let decoded = omml_to_mathml(&omml).unwrap();
+        let ordinary_nodes: Vec<&MathNode> = decoded
+            .find_all("mo")
+            .into_iter()
+            .filter(|node| node.is_ordinary_mo())
+            .collect();
+        assert_eq!(ordinary_nodes.len(), 1, "op={op}, xml={}", decoded.to_xml());
+        assert_eq!(ordinary_nodes[0].text, op);
+        assert_eq!(ordinary_nodes[0].attr("lspace"), Some("0em"));
+        assert_eq!(ordinary_nodes[0].attr("rspace"), Some("0em"));
+    }
+}
+
+#[test]
+fn omml_box_op_emu_multi_token_and_ordinary_atoms_keep_existing_behavior() {
+    let op_emu_xml = format!(
+        r#"<m:oMath xmlns:m="{NS_M}"><m:box><m:boxPr><m:opEmu m:val="1"/></m:boxPr><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>+</m:t></m:r></m:e></m:box></m:oMath>"#
+    );
+    let op_emu_math = omml_to_mathml(&xml::parse(op_emu_xml.as_bytes()).unwrap()).unwrap();
+    assert!(
+        op_emu_math
+            .find_all("mo")
+            .into_iter()
+            .all(|node| !node.is_ordinary_mo()),
+        "xml={}",
+        op_emu_math.to_xml()
+    );
+
+    let multi_token_xml = format!(
+        r#"<m:oMath xmlns:m="{NS_M}"><m:box><m:e><m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>+</m:t></m:r><m:r><m:t>b</m:t></m:r></m:e></m:box></m:oMath>"#
+    );
+    let multi_math = omml_to_mathml(&xml::parse(multi_token_xml.as_bytes()).unwrap()).unwrap();
+    assert!(
+        multi_math
+            .find_all("mo")
+            .into_iter()
+            .all(|node| !node.is_ordinary_mo()),
+        "xml={}",
+        multi_math.to_xml()
+    );
+
+    let ord_xml = format!(
+        r#"<m:oMath xmlns:m="{NS_M}"><m:box><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>1</m:t></m:r></m:e></m:box></m:oMath>"#
+    );
+    let ord_math = omml_to_mathml(&xml::parse(ord_xml.as_bytes()).unwrap()).unwrap();
+    let num = &ord_math.find_all("mn")[0];
+    assert_eq!(num.text, "1");
+    assert!(num.attr("lspace").is_none());
+    assert!(num.attr("rspace").is_none());
+}

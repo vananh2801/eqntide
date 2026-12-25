@@ -98,8 +98,10 @@ pub(super) fn encode_mn(node: &MathNode) -> Vec<u8> {
             idx += 1;
             continue;
         }
-        let (typeface, mt_code) = if ch == '.' || ch == ',' {
+        let (typeface, mt_code) = if ch == '.' {
             (TF_SYMBOL, ch as u32)
+        } else if ch == ',' {
+            (TF_TEXT, ch as u32)
         } else {
             map_char_with_variant(ch, variant, TF_NUMBER)
         };
@@ -116,6 +118,14 @@ pub(super) fn encode_mo(node: &MathNode) -> Vec<u8> {
     let text = node.text.trim();
     if text.is_empty() || text == "\u{2061}" {
         return Vec::new();
+    }
+    if node.is_ordinary_mo() {
+        let mut chars = text.chars();
+        if let (Some(ch), None) = (chars.next(), chars.next()) {
+            if matches!(ch, ',' | ';' | ':' | '.') {
+                return char_record(TF_TEXT, ch as u32);
+            }
+        }
     }
     if let Some(codepoint) = ascii_operator_spelling(text) {
         let (typeface, mt_code) =

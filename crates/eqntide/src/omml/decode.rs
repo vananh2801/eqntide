@@ -121,10 +121,7 @@ impl OmmlConverter {
             "eqArr" => self.handle_eq_arr(node).map(Some),
             "phant" => self.handle_phant(node),
             "borderBox" => self.handle_border_box(node),
-            "box" => match node.find(NS_M, "e") {
-                Some(e) => Ok(Some(self.children_to_mrow(e)?)),
-                None => Ok(None),
-            },
+            "box" => self.handle_box(node),
             _ => Ok(None),
         }
     }
@@ -618,7 +615,23 @@ impl OmmlConverter {
         Ok(table)
     }
 
-    // ── Phantom ───────────────────────────────────────────────────────────
+    // ── Phantom & Box ─────────────────────────────────────────────────────
+
+    fn handle_box(&mut self, node: &Element) -> Result<Option<MathNode>> {
+        let Some(e_node) = node.find(NS_M, "e") else {
+            return Ok(None);
+        };
+        let inner = self.children_to_mrow(e_node)?;
+        let box_pr = node.find(NS_M, "boxPr");
+        if !m_bool(box_pr, "opEmu") {
+            let mut unwrapped = unwrap_mrow(inner);
+            if unwrapped.is_non_ordinary_single_mo() {
+                unwrapped.make_ordinary_mo();
+            }
+            return Ok(Some(unwrapped));
+        }
+        Ok(Some(inner))
+    }
 
     fn handle_phant(&mut self, node: &Element) -> Result<Option<MathNode>> {
         match node.find(NS_M, "e") {

@@ -144,6 +144,9 @@ fn word_on_off(properties: Option<&Element>, local: &str) -> Option<bool> {
 fn is_operator_char(ch: char) -> bool {
     OPS.contains(ch)
         || OP_ALIASES.contains(&ch)
+        || crate::symbols::fences::is_open(ch)
+        || crate::symbols::fences::is_close(ch)
+        || crate::symbols::fences::is_bar(ch)
         || crate::symbols::sets::is_relation(ch)
         || crate::symbols::sets::is_operator(ch)
         || crate::symbols::logic::contains(ch)

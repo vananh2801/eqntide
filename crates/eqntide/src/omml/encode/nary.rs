@@ -91,7 +91,7 @@ pub(super) fn as_nary_op(
 ) -> Option<(&str, &'static str, Option<&MathNode>, Option<&MathNode>)> {
     if let Some((mo, big_style)) = unwrap_single_mo(node) {
         let text = mo.text.trim();
-        if mo.attr("stretchy") != Some("false") {
+        if !mo.is_ordinary_mo() && mo.attr("stretchy") != Some("false") {
             if let Some(chr) = normalize_nary_chr(text, big_style) {
                 return Some((chr, "subSup", None, None));
             }
