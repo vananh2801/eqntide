@@ -518,6 +518,7 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
                     .find_map(|clipped| match &clipped.shape {
                         egui::Shape::Rect(rect_shape)
                             if rect_shape.fill == track_color
+                                && rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
                                 && rect_shape.rect.contains(pos)
                                 && (rect_shape.rect.height() - theme::BUTTON_HEIGHT).abs()
                                     <= 0.5 =>
@@ -533,11 +534,12 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
                     .find_map(|clipped| match &clipped.shape {
                         egui::Shape::Rect(rect_shape)
                             if rect_shape.fill == fill_color
+                                && rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
                                 && (rect_shape.rect.left() - track.left()).abs() <= 0.5
                                 && (rect_shape.rect.center().y - track.center().y).abs() <= 0.5
                                 && (rect_shape.rect.height() - track.height()).abs() <= 0.5 =>
                         {
-                            Some(rect_shape.rect)
+                            Some(rect_shape.rect.intersect(clipped.clip_rect))
                         }
                         _ => None,
                     })
@@ -681,5 +683,108 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
             disabled_fill_color,
         );
         app.matrix_dialog = None;
+    }
+}
+
+#[test]
+fn footer_level_fills_preserve_rounded_corners_across_narrow_and_near_full_values() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dark_mode = theme == egui::Theme::Dark;
+        let tokens = ThemeTokens::for_mode(dark_mode);
+        let ctx = egui::Context::default();
+        ThemeTokens::apply_style(&ctx);
+        ctx.set_theme(theme);
+        let mut app = crate::app::tests::helpers::app();
+        let fill_color = tokens.soft_accent_fill(false, true);
+
+        let inspect_control = |frame: &egui::FullOutput, label: &str, expected_fraction: f32| {
+            let pos = find_text_center(frame, |text| text == label);
+            let (track_rect, track_clip) = frame
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect_shape)
+                        if rect_shape.fill == tokens.control_bg
+                            && rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
+                            && rect_shape.rect.contains(pos)
+                            && (rect_shape.rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5 =>
+                    {
+                        Some((rect_shape.rect, clipped.clip_rect))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing track for {label} in {theme:?}"));
+            let fill_match = frame
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect_shape)
+                        if rect_shape.fill == fill_color
+                            && (rect_shape.rect.left() - track_rect.left()).abs() <= 0.5
+                            && (rect_shape.rect.center().y - track_rect.center().y).abs()
+                                <= 0.5 =>
+                    {
+                        Some((rect_shape.rect, rect_shape.corner_radius, clipped.clip_rect))
+                    }
+                    _ => None,
+                });
+
+            if expected_fraction <= 0.0 {
+                assert!(
+                    fill_match.is_none(),
+                    "minimum value {label} should not paint a fill sliver"
+                );
+                return;
+            }
+
+            let (fill_rect, fill_radius, fill_clip) =
+                fill_match.unwrap_or_else(|| panic!("missing fill for {label} in {theme:?}"));
+            assert_eq!(
+                fill_rect, track_rect,
+                "fill shape for {label} must match full track bounds so epaint never clamps corners"
+            );
+            assert_eq!(fill_radius, theme::CONTROL_CORNER_RADIUS);
+            assert_eq!(fill_clip.min, track_clip.min);
+            assert_eq!(fill_clip.max.y, track_clip.max.y);
+
+            if expected_fraction >= 0.999 {
+                assert_eq!(fill_clip, track_clip);
+            } else {
+                let expected_right = track_rect.left() + track_rect.width() * expected_fraction;
+                assert!(
+                    (fill_clip.max.x - expected_right).abs() <= 0.5,
+                    "fill right clip {} should match expected {} for {label}",
+                    fill_clip.max.x,
+                    expected_right
+                );
+                let visible = fill_rect.intersect(fill_clip);
+                assert!(
+                    (visible.width() - track_rect.width() * expected_fraction).abs() <= 0.5,
+                    "visible fill width {} should match proportional width for {label}",
+                    visible.width()
+                );
+            }
+        };
+
+        let cases = [
+            (6.0_f32, "6.0", 1.5_f32, "150%"),
+            (7.0, "7.0", 1.6, "160%"),
+            (12.0, "12.0", 1.7, "170%"),
+            (71.0, "71.0", 3.9, "390%"),
+            (72.0, "72.0", 4.0, "400%"),
+        ];
+        for (font_pt, font_label, zoom, zoom_label) in cases {
+            app.font_pt = font_pt;
+            app.zoom = zoom;
+            let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
+            let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
+
+            let font_fraction = (font_pt - *settings::FONT_PT_RANGE.start())
+                / (*settings::FONT_PT_RANGE.end() - *settings::FONT_PT_RANGE.start());
+            let zoom_fraction = (zoom - *settings::ZOOM_RANGE.start())
+                / (*settings::ZOOM_RANGE.end() - *settings::ZOOM_RANGE.start());
+            inspect_control(&out, font_label, font_fraction);
+            inspect_control(&out, zoom_label, zoom_fraction);
+        }
     }
 }

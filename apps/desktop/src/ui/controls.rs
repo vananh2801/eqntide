@@ -2,7 +2,7 @@
 
 use super::scroll;
 use crate::theme::{self, ThemeTokens};
-use eframe::egui::{self, Pos2, Rect, Stroke};
+use eframe::egui::{self, Rect, Stroke};
 use std::ops::RangeInclusive;
 
 /// Applies tinted-accent selection styling around a selectable option widget.
@@ -235,36 +235,20 @@ pub(crate) fn level_drag_value(
             );
             let fill_width = rect.width() * fraction;
             if fill_width > 0.5 {
-                let radius = theme::RADIUS_CONTROL;
-                let radius_f = f32::from(radius);
-                let vertical_inset = if fill_width < radius_f {
-                    let dx = radius_f - fill_width;
-                    radius_f - (radius_f * radius_f - dx * dx).max(0.0).sqrt()
-                } else {
-                    0.0
-                };
-                let fill_rect = Rect::from_min_max(
-                    Pos2::new(rect.left(), rect.top() + vertical_inset),
-                    Pos2::new(rect.left() + fill_width, rect.bottom() - vertical_inset),
+                let fill_shape = egui::Shape::rect_filled(
+                    rect,
+                    theme::CONTROL_CORNER_RADIUS,
+                    tokens.soft_accent_fill(hovered, enabled),
                 );
-                let corner_radius = if fraction >= 0.999 {
-                    theme::CONTROL_CORNER_RADIUS
+                if fraction >= 0.999 {
+                    ui.painter().set(fill_idx, fill_shape);
                 } else {
-                    egui::CornerRadius {
-                        nw: radius,
-                        sw: radius,
-                        ne: 0,
-                        se: 0,
-                    }
-                };
-                ui.painter().set(
-                    fill_idx,
-                    egui::Shape::rect_filled(
-                        fill_rect,
-                        corner_radius,
-                        tokens.soft_accent_fill(hovered, enabled),
-                    ),
-                );
+                    let mut fill_clip = ui.clip_rect();
+                    fill_clip.max.x = fill_clip.max.x.min(rect.left() + fill_width);
+                    ui.painter()
+                        .with_clip_rect(fill_clip)
+                        .set(fill_idx, fill_shape);
+                }
             }
             ui.ctx()
                 .data_mut(|data| data.insert_temp(meta_id, (drag_resp.id, rect)));

@@ -66,11 +66,15 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
                 .find_map(|clipped| match &clipped.shape {
                     egui::Shape::Rect(rect_shape)
                         if rect_shape.fill == expected_fill
+                            && rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
                             && (rect_shape.rect.left() - track.0.left()).abs() <= 0.5
                             && rect_shape.rect.top() >= track.0.top() - 0.5
                             && rect_shape.rect.bottom() <= track.0.bottom() + 0.5 =>
                     {
-                        Some((rect_shape.rect, rect_shape.stroke))
+                        Some((
+                            rect_shape.rect.intersect(clipped.clip_rect),
+                            rect_shape.stroke,
+                        ))
                     }
                     _ => None,
                 })
@@ -1010,6 +1014,111 @@ fn batch_status_combobox_and_checkboxes_use_active_accent() {
             } else {
                 assert!(!has_rendered_text(&settings_out, cb_label));
             }
+        }
+    }
+}
+
+#[test]
+fn settings_opacity_level_fills_preserve_rounded_corners_at_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let bg_png = dir.path().join("bg.png");
+    let img = image::RgbaImage::from_pixel(32, 32, image::Rgba([120, 120, 120, 255]));
+    image::DynamicImage::ImageRgba8(img)
+        .save_with_format(&bg_png, image::ImageFormat::Png)
+        .unwrap();
+
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dark_mode = theme == egui::Theme::Dark;
+        let tokens = ThemeTokens::for_mode(dark_mode);
+        let ctx = egui::Context::default();
+        ThemeTokens::apply_style(&ctx);
+        ctx.set_theme(theme);
+        let mut app = crate::app::tests::helpers::app();
+        app.set_background_image_from_path(&bg_png, &ctx);
+        app.background_accent_enabled = false;
+        app.tab = 2;
+        let fill_color = tokens.soft_accent_fill(false, true);
+
+        let run_tall_frame = |ctx: &egui::Context, app: &mut App| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        Pos2::ZERO,
+                        Vec2::new(MIN_WINDOW_SIZE[0], 720.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.draw_ui(ui),
+            );
+            output.textures_delta.clear();
+            output
+        };
+
+        let inspect_row = |frame: &egui::FullOutput, label: &str, expected_fraction: f32| {
+            let row_y = find_text_center(frame, |text| text == label).y;
+            let (track_rect, track_clip) = frame
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect_shape)
+                        if rect_shape.fill == tokens.control_bg
+                            && (rect_shape.rect.width() - 220.0).abs() <= 0.5
+                            && (rect_shape.rect.height() - theme::BUTTON_HEIGHT).abs() <= 0.5
+                            && rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
+                            && (rect_shape.rect.center().y - row_y).abs() <= 2.0 =>
+                    {
+                        Some((rect_shape.rect, clipped.clip_rect))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing track for {label} in {theme:?}"));
+            let fill_match = frame
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect_shape)
+                        if rect_shape.fill == fill_color
+                            && (rect_shape.rect.left() - track_rect.left()).abs() <= 0.5
+                            && (rect_shape.rect.center().y - track_rect.center().y).abs()
+                                <= 0.5 =>
+                    {
+                        Some((rect_shape.rect, rect_shape.corner_radius, clipped.clip_rect))
+                    }
+                    _ => None,
+                });
+
+            if expected_fraction <= 0.0 {
+                assert!(
+                    fill_match.is_none(),
+                    "minimum opacity for {label} should not paint a fill sliver"
+                );
+                return;
+            }
+
+            let (fill_rect, fill_radius, fill_clip) =
+                fill_match.unwrap_or_else(|| panic!("missing fill for {label} in {theme:?}"));
+            assert_eq!(fill_rect, track_rect);
+            assert_eq!(fill_radius, theme::CONTROL_CORNER_RADIUS);
+            assert_eq!(fill_clip.min, track_clip.min);
+            assert_eq!(fill_clip.max.y, track_clip.max.y);
+            if expected_fraction >= 0.999 {
+                assert_eq!(fill_clip, track_clip);
+            } else {
+                let expected_right = track_rect.left() + track_rect.width() * expected_fraction;
+                assert!((fill_clip.max.x - expected_right).abs() <= 0.5);
+                let visible = fill_rect.intersect(fill_clip);
+                assert!((visible.width() - track_rect.width() * expected_fraction).abs() <= 0.5);
+            }
+        };
+
+        for opacity in [0.38_f32, 0.39, 0.99, 1.0] {
+            app.background_opacity = opacity;
+            app.canvas_opacity = opacity;
+            let _ = run_tall_frame(&ctx, &mut app);
+            let out = run_tall_frame(&ctx, &mut app);
+            let fraction = (opacity - 0.38) / 0.62;
+            inspect_row(&out, "Overlay opacity", fraction);
+            inspect_row(&out, "Canvas opacity", fraction);
         }
     }
 }
