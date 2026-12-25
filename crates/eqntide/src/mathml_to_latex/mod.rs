@@ -173,7 +173,20 @@ impl Serializer<'_> {
                 }
             }
             "mi" => format_identifier(node, active_variant, out),
-            "mn" => out.push_str(node.text.trim()),
+            "mn" => {
+                let text = node.text.trim();
+                if text.contains(',') {
+                    for ch in text.chars() {
+                        if ch == ',' {
+                            out.push_str("{,}");
+                        } else {
+                            out.push(ch);
+                        }
+                    }
+                } else {
+                    out.push_str(text);
+                }
+            }
             "mo" => format_operator(node, out),
             "mtext" => format_text(&node.text, out),
             "mfrac" => self.format_fraction(node, active_variant, out),

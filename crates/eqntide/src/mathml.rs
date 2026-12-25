@@ -38,6 +38,43 @@ impl MathNode {
         }
     }
 
+    /// An ordinary-class `<mo>` element with zero horizontal spacing.
+    pub fn ordinary_mo(text: &str) -> Self {
+        let mut node = Self::leaf("mo", text);
+        node.make_ordinary_mo();
+        node
+    }
+
+    /// Whether this node is an `<mo>` whose `lspace` and `rspace` both parse to zero.
+    pub fn is_ordinary_mo(&self) -> bool {
+        self.tag == "mo"
+            && self.attr("lspace").is_some_and(is_zero_length)
+            && self.attr("rspace").is_some_and(is_zero_length)
+    }
+
+    /// Whether this node is a single non-stretchy `<mo>` atom eligible for `{...}`/`\mathord`
+    /// (any non-`Ord` symbol plus explicit ordinary `.`).
+    pub fn is_non_ordinary_single_mo(&self) -> bool {
+        if self.tag != "mo"
+            || !self.children.is_empty()
+            || self.attr("stretchy") == Some("true")
+            || matches!(self.attr("form"), Some("prefix" | "postfix"))
+        {
+            return false;
+        }
+        let mut chars = self.text.trim().chars();
+        matches!(
+            (chars.next(), chars.next()),
+            (Some(ch), None) if ch == '.' || crate::symbols::class_of(ch) != crate::symbols::Class::Ord
+        )
+    }
+
+    /// Mark this `<mo>` node as an ordinary-class atom by setting zero `lspace` and `rspace`.
+    pub fn make_ordinary_mo(&mut self) {
+        self.set_attr("lspace", "0em");
+        self.set_attr("rspace", "0em");
+    }
+
     /// An element with the given children.
     pub fn with_children(tag: &str, children: Vec<MathNode>) -> Self {
         MathNode {
@@ -128,5 +165,86 @@ impl MathNode {
     /// Serialise this [`MathNode`] tree to a LaTeX mathematical formula.
     pub fn to_latex(&self) -> String {
         crate::mathml_to_latex::mathml_to_latex(self)
+    }
+}
+
+fn is_zero_length(value: &str) -> bool {
+    let trimmed = value.trim();
+    let numeric = ["em", "pt", "px", "mu"]
+        .iter()
+        .find_map(|unit| trimmed.strip_suffix(unit))
+        .unwrap_or(trimmed)
+        .trim();
+    !numeric.is_empty() && numeric.parse::<f64>().is_ok_and(|num| num == 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_mo_parses_zero_lengths_and_rejects_nonzero() {
+        let constructed = MathNode::ordinary_mo(",");
+        assert_eq!(constructed.tag, "mo");
+        assert_eq!(constructed.text, ",");
+        assert_eq!(constructed.attr("lspace"), Some("0em"));
+        assert_eq!(constructed.attr("rspace"), Some("0em"));
+        assert!(constructed.is_ordinary_mo());
+
+        for zero in ["0", "0em", "0pt", "0px", "0mu", "0.0em", "0.0", " 0em "] {
+            let mut node = MathNode::leaf("mo", "+");
+            node.set_attr("lspace", zero);
+            node.set_attr("rspace", "0em");
+            assert!(node.is_ordinary_mo(), "expected zero length for {zero:?}");
+        }
+
+        for nonzero in ["0.1em", "1pt", "2px", "3mu", "0.1", "", "abc", "0rem", "em"] {
+            let mut node = MathNode::leaf("mo", "+");
+            node.set_attr("lspace", nonzero);
+            node.set_attr("rspace", "0em");
+            assert!(
+                !node.is_ordinary_mo(),
+                "expected non-zero rejection for {nonzero:?}"
+            );
+        }
+
+        let missing_rspace = MathNode::parse(r#"<mo lspace="0em">+</mo>"#).unwrap();
+        assert!(!missing_rspace.is_ordinary_mo());
+
+        let non_mo = MathNode::parse(r#"<mi lspace="0em" rspace="0em">x</mi>"#).unwrap();
+        assert!(!non_mo.is_ordinary_mo());
+    }
+
+    #[test]
+    fn non_ordinary_single_mo_excludes_ord_and_fences() {
+        for sym in [",", ";", ":", ".", "+", "-", "−", "=", "×", "]", "["] {
+            assert!(
+                MathNode::leaf("mo", sym).is_non_ordinary_single_mo(),
+                "expected {sym:?} to be non-ordinary single <mo>"
+            );
+        }
+
+        for ord_like in ["a", "1", ""] {
+            assert!(
+                !MathNode::leaf("mo", ord_like).is_non_ordinary_single_mo(),
+                "expected {ord_like:?} to be excluded"
+            );
+        }
+
+        assert!(!MathNode::leaf("mi", "a").is_non_ordinary_single_mo());
+        assert!(!MathNode::leaf("mn", "1").is_non_ordinary_single_mo());
+        assert!(!MathNode::leaf("mo", "+=").is_non_ordinary_single_mo());
+
+        let mut stretchy = MathNode::leaf("mo", "(");
+        stretchy.set_attr("stretchy", "true");
+        assert!(!stretchy.is_non_ordinary_single_mo());
+
+        let mut prefix = MathNode::leaf("mo", "(");
+        prefix.set_attr("form", "prefix");
+        assert!(!prefix.is_non_ordinary_single_mo());
+
+        let mut postfix = MathNode::leaf("mo", ")");
+        postfix.set_attr("form", "postfix");
+        assert!(!postfix.is_non_ordinary_single_mo());
     }
 }

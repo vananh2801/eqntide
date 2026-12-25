@@ -262,6 +262,13 @@ impl Scanner<'_> {
                 styled.scope.is_style_command = true;
                 styled
             }
+            "mathord" => {
+                let mut arg = self.math_argument()?;
+                if arg.math.is_non_ordinary_single_mo() {
+                    arg.math.make_ordinary_mo();
+                }
+                arg
+            }
             "overset" | "underset" => {
                 let mark = self.math_argument()?;
                 let mut base = self.math_argument()?;

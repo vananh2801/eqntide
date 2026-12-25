@@ -938,3 +938,112 @@ fn unbraced_display_style_and_scriptless_nolimits_are_not_self_contained_scopes(
         .iter()
         .all(|scope| !scope.self_contained));
 }
+
+#[test]
+fn braced_ordinary_operators_and_mathord_parse_without_hijacking_arguments() {
+    for (latex, expected_glyph) in [
+        ("3{,}14", ","),
+        ("3{ , }14", ","),
+        ("3{{,}}14", ","),
+        (r"\alpha{,}x", ","),
+        (r"\pi{,}14", ","),
+        (r"\Delta{:}2", ":"),
+        (r"\sin{+}x", "+"),
+        (r"x\leq{,}1", ","),
+        ("x^{3{,}14}", ","),
+        ("1{.}000", "."),
+        ("a{;}b", ";"),
+        ("2{:}3", ":"),
+        ("a{+}b", "+"),
+        ("a{-}b", "-"),
+        ("a{=}b", "="),
+        (r"a{\times}b", "×"),
+        (r"\mathord{,}", ","),
+        (r"\mathord{.}", "."),
+        (r"\mathord{\times}", "×"),
+    ] {
+        let math = parse_latex_to_mathml(latex).unwrap();
+        let ordinary: Vec<_> = math
+            .iter()
+            .into_iter()
+            .filter(|node| node.is_ordinary_mo())
+            .collect();
+        assert_eq!(
+            ordinary,
+            [&MathNode::ordinary_mo(expected_glyph)],
+            "{latex}: {}",
+            math.to_xml()
+        );
+    }
+
+    let interval = parse_latex_to_mathml("{]}-1; 1{[}").unwrap();
+    let interval_ordinary: Vec<_> = interval
+        .iter()
+        .into_iter()
+        .filter(|node| node.is_ordinary_mo())
+        .map(|node| node.text.as_str())
+        .collect();
+    assert_eq!(interval_ordinary, ["]", "["]);
+
+    for argument_braced in [
+        r"x_{+}",
+        r"x_{,}",
+        r"x^{,}",
+        r"\frac{+}{2}",
+        r"\sqrt{+}",
+        r"\sqrt[3]{+}",
+        r"\mathbf{+}",
+        r"\text{,}",
+    ] {
+        let math = parse_latex_to_mathml(argument_braced).unwrap();
+        assert!(
+            !math.iter().into_iter().any(|node| node.is_ordinary_mo()),
+            "{argument_braced} should not produce ordinary <mo>: {}",
+            math.to_xml()
+        );
+    }
+
+    for (nested_latex, expected_glyph) in [(r"x^{{+}}", "+"), (r"x_{{,}}", ",")] {
+        let math = parse_latex_to_mathml(nested_latex).unwrap();
+        let ordinary: Vec<_> = math
+            .iter()
+            .into_iter()
+            .filter(|node| node.is_ordinary_mo())
+            .collect();
+        assert_eq!(
+            ordinary,
+            [&MathNode::ordinary_mo(expected_glyph)],
+            "{nested_latex}: {}",
+            math.to_xml()
+        );
+    }
+
+    for already_ordinary in ["{a}", "{1}"] {
+        let math = parse_latex_to_mathml(already_ordinary).unwrap();
+        assert!(
+            !math.iter().into_iter().any(|node| node.is_ordinary_mo()),
+            "{already_ordinary} should not gain ordinary attributes: {}",
+            math.to_xml()
+        );
+        assert!(
+            math.iter()
+                .into_iter()
+                .all(|node| node.attr("lspace").is_none() && node.attr("rspace").is_none()),
+            "{already_ordinary}: {}",
+            math.to_xml()
+        );
+    }
+
+    let grouped = parse_latex_to_mathml("{a+b}").unwrap();
+    assert!(
+        !grouped.iter().into_iter().any(|node| node.is_ordinary_mo()),
+        "{{a+b}}: {}",
+        grouped.to_xml()
+    );
+
+    let set_with_ordinary = parse_latex_to_mathml(r"\{ {,} \}").unwrap();
+    assert!(set_with_ordinary
+        .iter()
+        .into_iter()
+        .any(|node| *node == MathNode::ordinary_mo(",")));
+}

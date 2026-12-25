@@ -401,3 +401,78 @@ fn overrides_keep_adjacent_and_nested_scopes_separate_during_partial_regeneratio
         r"\mathbf{a}\mathbf{b}\mathbf{c}"
     );
 }
+
+#[test]
+fn serializes_ordinary_operators_and_comma_bearing_numbers_compactly() {
+    for (mathml, expected_latex) in [
+        (
+            r#"<math><mo lspace="0em" rspace="0em">,</mo></math>"#,
+            "{,}",
+        ),
+        (
+            r#"<math><mo lspace="0em" rspace="0em">;</mo></math>"#,
+            "{;}",
+        ),
+        (
+            r#"<math><mo lspace="0em" rspace="0em">:</mo></math>"#,
+            "{:}",
+        ),
+        (
+            r#"<math><mo lspace="0em" rspace="0em">+</mo></math>"#,
+            "{+}",
+        ),
+        (
+            r#"<math><mo lspace="0em" rspace="0em">-</mo></math>"#,
+            "{-}",
+        ),
+        (
+            r#"<math><mo lspace="0em" rspace="0em">−</mo></math>"#,
+            "{-}",
+        ),
+        (
+            r#"<math><mo lspace="0em" rspace="0em">=</mo></math>"#,
+            "{=}",
+        ),
+        (
+            r#"<math><mo lspace="0em" rspace="0em">×</mo></math>"#,
+            r"{\times}",
+        ),
+        (
+            r#"<math><mo lspace="0em" rspace="0em">]</mo></math>"#,
+            "{]}",
+        ),
+        (
+            r#"<math><mo lspace="0em" rspace="0em">[</mo></math>"#,
+            "{[}",
+        ),
+        (
+            r#"<math><mn>3</mn><mo lspace="0" rspace="0pt">,</mo><mn>14</mn></math>"#,
+            "3{,}14",
+        ),
+        (r"<math><mn>3,14</mn></math>", "3{,}14"),
+        (r"<math><mn>3.14</mn></math>", "3.14"),
+        (r"<math><mn>1,234,567</mn></math>", "1{,}234{,}567"),
+    ] {
+        assert_eq!(serialize(mathml), expected_latex, "mathml: {mathml}");
+    }
+
+    for (latex, expected) in [
+        ("3{,}14", "3{,}14"),
+        ("a{;}b", "a{;}b"),
+        ("2{:}3", "2{:}3"),
+        ("a{+}b", "a{+}b"),
+        ("a{-}b", "a{-}b"),
+        ("a{=}b", "a{=}b"),
+        (r"a{\times}b", r"a{\times}b"),
+        ("x^{{+}}", "x^{{+}}"),
+        ("x_{{,}}", "x_{{,}}"),
+        ("{a}", "a"),
+        ("{1}", "1"),
+        ("{.}", "{.}"),
+        ("1{.}000", "1{.}000"),
+        (r"\mathord{.}", "{.}"),
+    ] {
+        let parsed = crate::latex::parse_latex_to_mathml(latex).unwrap();
+        assert_eq!(parsed.to_latex(), expected, "roundtrip: {latex}");
+    }
+}

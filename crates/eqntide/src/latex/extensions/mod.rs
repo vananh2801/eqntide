@@ -132,6 +132,8 @@ struct Scanner<'a> {
     span_offset: SpanOffset,
     depth: usize,
     nodes: Vec<NativeEntry>,
+    expects_argument: bool,
+    bracket_arg_stack: Vec<bool>,
 }
 
 impl<'a> Scanner<'a> {
@@ -255,6 +257,18 @@ impl<'a> Scanner<'a> {
                 math: frac,
                 scope: ScopeNode::with_children(vec![num.scope, den.scope]),
             }));
+        }
+        if !self.expects_argument {
+            if let Ok(mut body) = parse_fragment_at(
+                inner,
+                self.child_offset(inner_offset, inner.len()),
+                self.depth + 1,
+            ) {
+                if body.math.is_non_ordinary_single_mo() {
+                    body.math.make_ordinary_mo();
+                    return Ok(Some(body));
+                }
+            }
         }
         self.pos = save;
         Ok(None)
@@ -476,6 +490,8 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
         span_offset,
         depth,
         nodes: Vec::new(),
+        expects_argument: false,
+        bracket_arg_stack: Vec::new(),
     };
     let mut output = String::new();
     // Pick a marker absent from user text rather than reserving a user-visible name.
@@ -488,6 +504,7 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
             if source[scanner.pos..].starts_with('{') {
                 let start = scanner.pos;
                 if let Some(mut entry) = scanner.try_braced_extension()? {
+                    scanner.expects_argument = false;
                     entry.scope.span = scanner.span(start, scanner.pos);
                     entry.scope.self_contained =
                         !entry.scope.block_self_contained && entry.scope.span.is_some();
@@ -500,6 +517,7 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
                 }
             }
             if source[scanner.pos..].starts_with('^') && scanner.consume_degree_superscript() {
+                scanner.expects_argument = false;
                 output.push_str(&format!(
                     "\\text{{{marker}{}}}",
                     encode_marker_index(scanner.nodes.len())
@@ -512,6 +530,20 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
             let Some(ch) = scanner.next() else {
                 break;
             };
+            if ch == '[' {
+                if scanner.expects_argument {
+                    scanner.expects_argument = false;
+                    scanner.bracket_arg_stack.push(true);
+                } else if !scanner.bracket_arg_stack.is_empty() {
+                    scanner.bracket_arg_stack.push(false);
+                }
+            } else if ch == ']' && !scanner.bracket_arg_stack.is_empty() {
+                scanner.expects_argument = scanner.bracket_arg_stack.pop().unwrap_or(false);
+            } else if matches!(ch, '_' | '^') {
+                scanner.expects_argument = true;
+            } else if !ch.is_whitespace() {
+                scanner.expects_argument = false;
+            }
             if ch == '°' {
                 output.push_str(&format!(
                     "\\text{{{marker}{}}}",
@@ -537,6 +569,7 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
                     delimiter.as_str(),
                     "Vert" | "lVert" | "rVert" | "vert" | "lvert" | "rvert"
                 ) {
+                    scanner.expects_argument = false;
                     output.push_str(&source[start..delimiter_start]);
                     output.push_str(if delimiter.contains("Vert") {
                         r"\|"
@@ -548,15 +581,18 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
             } else if scanner.next().is_none() {
                 return Err(error("missing delimiter"));
             }
+            scanner.expects_argument = false;
             output.push_str(&source[start..scanner.pos]);
             continue;
         }
         if name == "operatorname" {
             scanner.argument()?;
+            scanner.expects_argument = false;
             output.push_str(&source[start..scanner.pos]);
             continue;
         }
         if let Some(mut entry) = scanner.native(&name)? {
+            scanner.expects_argument = false;
             entry.scope.span = scanner.span(start, scanner.pos);
             entry.scope.self_contained =
                 !entry.scope.block_self_contained && entry.scope.span.is_some();
@@ -566,6 +602,7 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
             ));
             scanner.nodes.push(entry);
         } else {
+            scanner.expects_argument = unhandled_command_takes_arg(&name);
             output.push_str(&source[start..scanner.pos]);
         }
     }
@@ -593,4 +630,41 @@ fn parse_fragment_at(arg: &str, span_offset: SpanOffset, depth: usize) -> Result
 
 fn error(message: impl Into<String>) -> Error {
     Error::Xml(format!("LaTeX parsing error: {}", message.into()))
+}
+
+fn unhandled_command_takes_arg(name: &str) -> bool {
+    matches!(
+        name,
+        "sqrt"
+            | "root"
+            | "phantom"
+            | "hphantom"
+            | "vphantom"
+            | "color"
+            | "textcolor"
+            | "colorbox"
+            | "fcolorbox"
+            | "mathsf"
+            | "mathtt"
+            | "textsf"
+            | "texttt"
+            | "textrm"
+            | "textbf"
+            | "textit"
+            | "mbox"
+            | "hbox"
+            | "pmb"
+            | "stackrel"
+            | "sideset"
+            | "mathbin"
+            | "mathrel"
+            | "mathpunct"
+            | "mathopen"
+            | "mathclose"
+            | "mathop"
+            | "mathinner"
+            | "not"
+            | "accent"
+            | "end"
+    )
 }

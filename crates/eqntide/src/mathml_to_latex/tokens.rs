@@ -49,6 +49,22 @@ pub(super) fn format_operator(node: &MathNode, out: &mut String) {
         // Invisible times/comma/plus/apply are structural MathML markers.
         return;
     }
+    if node.is_ordinary_mo() {
+        let mut buf = String::new();
+        if text == "−" {
+            buf.push('-');
+        } else {
+            format_mapped_operator(text, &mut buf);
+        }
+        out.push('{');
+        out.push_str(buf.trim());
+        out.push('}');
+        return;
+    }
+    format_mapped_operator(text, out);
+}
+
+fn format_mapped_operator(text: &str, out: &mut String) {
     if let Some(operator) = map_operator(text) {
         out.push_str(operator);
     } else if let Some(symbol) = crate::catalog::SYMBOLS

@@ -132,6 +132,7 @@ impl Layout {
                     kid.attr("form"),
                     kid.attr("stretchy"),
                     kid.attr(crate::notation::TEXTBOOK_BACKSIM_ATTR) == Some("true"),
+                    kid.is_ordinary_mo(),
                     em,
                     &mut atoms,
                     ssty,
@@ -159,40 +160,36 @@ impl Layout {
                 "mtext" => {
                     let text = &kid.text;
                     let digits = text.chars().all(|ch| ch.is_ascii_digit());
-                    if !digits && text.chars().count() == 1 && !text_clean.is_empty() {
-                        self.atoms_mo(text, None, None, false, em, &mut atoms, ssty);
+                    let face = if kid.attr("mathvariant") == Some("bold") {
+                        Face::VectorMatrix
+                    } else if digits {
+                        Face::Number
                     } else {
-                        let face = if kid.attr("mathvariant") == Some("bold") {
-                            Face::VectorMatrix
-                        } else if digits {
-                            Face::Number
-                        } else {
-                            Face::Text
-                        };
-                        let mut layout_box = self.text_styled(text, face, em, ssty);
-                        let mut x = 0.0;
-                        let mut carets = vec![x];
-                        for ch in text.chars() {
-                            x += self.font_set.advance_styled(face, ch, em, ssty);
-                            carets.push(x);
-                        }
-                        layout_box.mark_with_carets(kid, carets);
-                        if layout_box.asc == 0.0 && layout_box.desc == 0.0 {
-                            if let Some(hit) = layout_box.hits.last_mut() {
-                                hit.asc = 0.72 * em;
-                                hit.desc = 0.22 * em;
-                            }
-                        }
-                        atoms.push(Atom {
-                            class: Class::Ord,
-                            layout_box,
-                            delim: None,
-                            fence_role: FenceRole::Neutral,
-                            stretch: StretchPolicy::None,
-                            is_table: false,
-                            is_large_op: false,
-                        });
+                        Face::Text
+                    };
+                    let mut layout_box = self.text_styled(text, face, em, ssty);
+                    let mut x = 0.0;
+                    let mut carets = vec![x];
+                    for ch in text.chars() {
+                        x += self.font_set.advance_styled(face, ch, em, ssty);
+                        carets.push(x);
                     }
+                    layout_box.mark_with_carets(kid, carets);
+                    if layout_box.asc == 0.0 && layout_box.desc == 0.0 {
+                        if let Some(hit) = layout_box.hits.last_mut() {
+                            hit.asc = 0.72 * em;
+                            hit.desc = 0.22 * em;
+                        }
+                    }
+                    atoms.push(Atom {
+                        class: Class::Ord,
+                        layout_box,
+                        delim: None,
+                        fence_role: FenceRole::Neutral,
+                        stretch: StretchPolicy::None,
+                        is_table: false,
+                        is_large_op: false,
+                    });
                 }
                 _ => {
                     let layout_box = if matches!(kid.tag.as_str(), "msub" | "msup" | "msubsup")
@@ -336,6 +333,7 @@ impl Layout {
         form: Option<&str>,
         stretchy: Option<&str>,
         textbook_backsim: bool,
+        ordinary: bool,
         em: f32,
         out: &mut Vec<Atom>,
         ssty: u8,
@@ -344,12 +342,16 @@ impl Layout {
             if ch == '\u{2061}' || ch.is_whitespace() {
                 continue;
             }
-            let delim = if is_open(ch) || is_close(ch) || is_bar(ch) {
+            let delim = if ordinary {
+                None
+            } else if is_open(ch) || is_close(ch) || is_bar(ch) {
                 Some(ch)
             } else {
                 None
             };
-            let (fence_role, class) = if delim.is_some() {
+            let (fence_role, class) = if ordinary {
+                (FenceRole::Neutral, Class::Ord)
+            } else if delim.is_some() {
                 match form {
                     Some("prefix") => (FenceRole::Prefix, Class::Open),
                     Some("postfix") => (FenceRole::Postfix, Class::Close),
@@ -358,7 +360,7 @@ impl Layout {
             } else {
                 (FenceRole::Neutral, class_of(ch))
             };
-            let stretch = if delim.is_none() || stretchy == Some("false") {
+            let stretch = if ordinary || delim.is_none() || stretchy == Some("false") {
                 StretchPolicy::None
             } else if stretchy == Some("true") || matches!(form, Some("prefix" | "postfix")) {
                 StretchPolicy::Fence
@@ -527,13 +529,16 @@ impl Layout {
                     is_large_op: false,
                 });
             } else {
-                self.atoms_mo(&ch.to_string(), None, None, false, em, out, ssty);
+                self.atoms_mo(&ch.to_string(), None, None, false, false, em, out, ssty);
             }
         }
     }
 
     fn class_of_node(&self, node: &MathNode) -> Class {
         if node.tag == "mo" {
+            if node.is_ordinary_mo() {
+                return Class::Ord;
+            }
             if let Some(ch) = node.text.trim().chars().next() {
                 return class_of(ch);
             }
@@ -972,6 +977,7 @@ mod wrapped_table_tests {
             Some("prefix"),
             Some("true"),
             false,
+            false,
             18.0,
             &mut atoms,
             0,
@@ -980,6 +986,7 @@ mod wrapped_table_tests {
             "∥",
             Some("postfix"),
             Some("true"),
+            false,
             false,
             18.0,
             &mut atoms,
@@ -1013,5 +1020,192 @@ mod wrapped_table_tests {
             left_gap < 0.05 && right_gap < 0.05,
             "unexpected gap inside norm fences: left={left_gap}, right={right_gap}"
         );
+    }
+
+    #[test]
+    fn ordinary_mo_removes_inter_atom_spacing_and_stretching() {
+        let mut layout = Layout {
+            font_set: fonts(),
+            depth: 0,
+        };
+        let em = 18.0;
+        let thin = 3.0 / 18.0 * em;
+        let med = 4.0 / 18.0 * em;
+        let thick = 5.0 / 18.0 * em;
+
+        let ordinary_comma = MathNode::ordinary_mo(",");
+        assert_eq!(layout.class_of_node(&ordinary_comma), Class::Ord);
+
+        let mut ordinary_atoms = Vec::new();
+        layout.atoms_mo("]", None, None, false, true, em, &mut ordinary_atoms, 0);
+        assert_eq!(ordinary_atoms[0].class, Class::Ord);
+        assert_eq!(ordinary_atoms[0].delim, None);
+        assert_eq!(ordinary_atoms[0].fence_role, FenceRole::Neutral);
+        assert_eq!(ordinary_atoms[0].stretch, StretchPolicy::None);
+
+        for ctx in [MathContext::DISPLAY, MathContext::TEXT] {
+            for (left, sym, right, expected_unbraced_gap) in [
+                ("3", ",", "14", thin),
+                ("a", ";", "b", thin),
+                ("2", ":", "3", 2.0 * thick),
+                ("a", "+", "b", 2.0 * med),
+                ("a", "=", "b", 2.0 * thick),
+            ] {
+                let left_node = MathNode::leaf("mi", left);
+                let right_node = MathNode::leaf("mi", right);
+                let plain_op = MathNode::leaf("mo", sym);
+                let ord_op = MathNode::ordinary_mo(sym);
+
+                let left_w = layout
+                    .row(std::slice::from_ref(&left_node), em, ctx)
+                    .unwrap()
+                    .w;
+                let op_w = layout
+                    .row(std::slice::from_ref(&ord_op), em, ctx)
+                    .unwrap()
+                    .w;
+                let right_w = layout
+                    .row(std::slice::from_ref(&right_node), em, ctx)
+                    .unwrap()
+                    .w;
+                let sum_w = left_w + op_w + right_w;
+
+                let ord_row = layout
+                    .row(&[left_node.clone(), ord_op, right_node.clone()], em, ctx)
+                    .unwrap();
+                assert!(
+                    (ord_row.w - sum_w).abs() < 1e-4,
+                    "ordinary {sym} should have zero spacing in {ctx:?}: got {}, expected {sum_w}",
+                    ord_row.w
+                );
+
+                let plain_row = layout
+                    .row(&[left_node, plain_op, right_node], em, ctx)
+                    .unwrap();
+                assert!(
+                    (plain_row.w - (sum_w + expected_unbraced_gap)).abs() < 1e-4,
+                    "unbraced {sym} should keep TeX spacing in {ctx:?}: got {}, expected {}",
+                    plain_row.w,
+                    sum_w + expected_unbraced_gap
+                );
+            }
+        }
+
+        fn row_kids(math: &MathNode) -> &[MathNode] {
+            if math.children.len() == 1 && math.children[0].tag == "mrow" {
+                &math.children[0].children
+            } else {
+                &math.children
+            }
+        }
+        fn hit_for_node<'a>(lbox: &'a LBox, node: &MathNode) -> &'a boxes::RawHit {
+            let key = node as *const _ as usize;
+            lbox.hits
+                .iter()
+                .find(|hit| hit.key == key)
+                .expect("hit for ordinary bracket")
+        }
+
+        let natural_close = layout_math(
+            &MathNode::with_children("math", vec![MathNode::leaf("mo", "]")]),
+            em,
+        )
+        .unwrap()
+        .0;
+        let natural_open = layout_math(
+            &MathNode::with_children("math", vec![MathNode::leaf("mo", "[")]),
+            em,
+        )
+        .unwrap()
+        .0;
+        let interval = parse_latex_to_mathml("{]}-1; 1{[}").unwrap();
+        let (interval_box, _) = layout_math(&interval, em).unwrap();
+        let interval_kids = row_kids(&interval);
+        let interval_left_hit = hit_for_node(&interval_box, &interval_kids[0]);
+        let interval_right_hit =
+            hit_for_node(&interval_box, interval_kids.last().expect("closing ["));
+        assert!(
+            (interval_left_hit.asc - natural_close.asc).abs() < 1e-3
+                && (interval_left_hit.desc - natural_close.desc).abs() < 1e-3
+                && (interval_right_hit.asc - natural_open.asc).abs() < 1e-3
+                && (interval_right_hit.desc - natural_open.desc).abs() < 1e-3,
+            "ordinary brackets must keep natural height"
+        );
+
+        let tall_ordinary = parse_latex_to_mathml(r"{]}\frac{1}{2}{[}").unwrap();
+        let (tall_ord_box, _) = layout_math(&tall_ordinary, em).unwrap();
+        let tall_kids = row_kids(&tall_ordinary);
+        let left_ord_hit = hit_for_node(&tall_ord_box, &tall_kids[0]);
+        let right_ord_hit = hit_for_node(&tall_ord_box, tall_kids.last().expect("closing ["));
+        assert!(
+            (left_ord_hit.asc - natural_close.asc).abs() < 1e-3
+                && (left_ord_hit.desc - natural_close.desc).abs() < 1e-3
+                && (right_ord_hit.asc - natural_open.asc).abs() < 1e-3
+                && (right_ord_hit.desc - natural_open.desc).abs() < 1e-3,
+            "ordinary {{]}} and {{[}} must not stretch around tall fraction"
+        );
+    }
+
+    #[test]
+    fn single_char_mtext_punctuation_uses_ord_spacing_without_operator_gaps() {
+        let mut layout = Layout {
+            font_set: fonts(),
+            depth: 0,
+        };
+        let font_pt = 18.0;
+
+        for (latex, unbraced_latex, left_latex, punct_text, right_latex) in [
+            (r"1\text{,}21", "1,21", "1", ",", "21"),
+            (r"2\text{:}3", "2:3", "2", ":", "3"),
+            (r"a\text{;}b", "a;b", "a", ";", "b"),
+            (r"a\text{+}b", "a+b", "a", "+", "b"),
+        ] {
+            let math = parse_latex_to_mathml(latex).unwrap();
+            let (whole, em_px) = layout_math(&math, font_pt).unwrap();
+            let unbraced = layout_math(&parse_latex_to_mathml(unbraced_latex).unwrap(), font_pt)
+                .unwrap()
+                .0;
+            let left_w = layout_math(&parse_latex_to_mathml(left_latex).unwrap(), font_pt)
+                .unwrap()
+                .0
+                .w;
+            let punct_node = MathNode::leaf("mtext", punct_text);
+            let punct_box = layout
+                .row(
+                    std::slice::from_ref(&punct_node),
+                    em_px,
+                    MathContext::DISPLAY,
+                )
+                .unwrap();
+            let right_w = layout_math(&parse_latex_to_mathml(right_latex).unwrap(), font_pt)
+                .unwrap()
+                .0
+                .w;
+
+            assert!(
+                (whole.w - (left_w + punct_box.w + right_w)).abs() < 1e-3,
+                "{latex}: expected tight Ord layout {}, got {}",
+                left_w + punct_box.w + right_w,
+                whole.w
+            );
+            assert!(
+                whole.w < unbraced.w,
+                "{latex} ({}) must be narrower than {unbraced_latex} ({})",
+                whole.w,
+                unbraced.w
+            );
+            assert!(matches!(
+                punct_box.items.first(),
+                Some(Item::Glyph {
+                    face: Face::Text,
+                    ..
+                })
+            ));
+            assert_eq!(
+                punct_box.hits.last().map(|hit| hit.carets.len()),
+                Some(2),
+                "{latex}: single-char <mtext> must keep caret stops"
+            );
+        }
     }
 }
