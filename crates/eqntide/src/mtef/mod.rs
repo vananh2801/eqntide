@@ -34,6 +34,7 @@
 //! | `decode`     | MTEF → MathML decoder                            |
 
 pub mod charmap;
+mod comment;
 mod records;
 mod templates;
 mod typeface;
@@ -43,7 +44,10 @@ pub mod encode;
 
 pub use crate::symbols::greek::{greek, is_greek_codepoint, GREEK};
 pub use charmap::*;
-pub use decode::{mtef_to_mathml, ole_to_mathml};
+pub use comment::{select_tex_source, TEX_INPUT_LANGUAGE_KEY};
+pub use decode::{
+    mtef_to_mathml, ole_to_mathml, try_mtef_to_decoded, try_ole_to_decoded, DecodedMtef,
+};
 pub use records::*;
 pub use templates::*;
 pub use typeface::*;
@@ -220,6 +224,19 @@ pub fn build_mtef(equation_bytes: &[u8]) -> Vec<u8> {
 
 /// Wrap equation records in MTEF 5.0 with notation-specific geometry font definitions.
 pub fn build_mtef_with_notation(equation_bytes: &[u8], notation: crate::SymbolNotation) -> Vec<u8> {
+    build_mtef_with_source(equation_bytes, notation, None)
+}
+
+/// Wrap equation records in MTEF 5.0 and, when `source` is representable, store it as a
+/// `TeX Input Language` comment right after the stream header.
+///
+/// Callers should obtain `source` from [`select_tex_source`]. A source that cannot be
+/// stored losslessly (non-ASCII, NUL, oversized) is omitted rather than altered.
+pub fn build_mtef_with_source(
+    equation_bytes: &[u8],
+    notation: crate::SymbolNotation,
+    source: Option<&str>,
+) -> Vec<u8> {
     let header: [u8; 12] = [
         0x05, // MTEF version 5
         0x00, // platform: 0 = Windows
@@ -258,6 +275,9 @@ pub fn build_mtef_with_notation(equation_bytes: &[u8], notation: crate::SymbolNo
     };
     let mut out = Vec::with_capacity(header.len() + font_defs.len() + body_bytes.len() + 12);
     out.extend_from_slice(&header);
+    if let Some(comment) = source.and_then(comment::tex_comment_record) {
+        out.extend(comment);
+    }
     out.extend_from_slice(font_defs);
     // main line: FULL + LINE + content + END
     out.extend_from_slice(FULL);
@@ -278,7 +298,14 @@ pub fn make_equation_native_with_notation(
     equation_bytes: &[u8],
     notation: crate::SymbolNotation,
 ) -> Vec<u8> {
-    let mtef_data = build_mtef_with_notation(equation_bytes, notation);
+    wrap_equation_native(&build_mtef_with_notation(equation_bytes, notation))
+}
+
+/// Prefix a complete MTEF stream with the 28-byte `EQNOLEFILEHDR`.
+///
+/// Producers build the MTEF once and hand the same bytes to this wrapper and to the
+/// preview renderer, so the OLE object and its preview can never diverge.
+pub fn wrap_equation_native(mtef_data: &[u8]) -> Vec<u8> {
     // EQNOLEFILEHDR: cbHdr(WORD) + version(DWORD) + cf(WORD) + cbObject(DWORD) + reserved(16)
     let mut out = Vec::with_capacity(28 + mtef_data.len());
     out.extend_from_slice(&28u16.to_le_bytes());
@@ -286,7 +313,7 @@ pub fn make_equation_native_with_notation(
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(&(mtef_data.len() as u32).to_le_bytes());
     out.extend_from_slice(&[0u8; 16]);
-    out.extend(mtef_data);
+    out.extend_from_slice(mtef_data);
     out
 }
 

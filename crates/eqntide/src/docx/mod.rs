@@ -42,13 +42,12 @@ mod to_omml;
 pub use discovery::{collect_docx_files_recursive, is_docx_file};
 
 pub use flat_opc::{
-    base64_decode, base64_encode, extract_flat_opc_equations_in_order, flat_opc_to_mathml,
-    mathml_to_flat_opc, mathml_to_flat_opc_with_notation, FlatOpcBatchExtractOutcome,
-    FlatOpcDiagnosticPayload, FlatOpcExtractedItem, FlatOpcMode, FlatOpcTargetKind,
+    base64_decode, base64_encode, extract_flat_opc_equations_in_order, flat_opc_to_decoded,
+    flat_opc_to_mathml, mathml_to_flat_opc, mathml_to_flat_opc_with_notation,
+    mathml_to_flat_opc_with_source, FlatOpcBatchExtractOutcome, FlatOpcDiagnosticPayload,
+    FlatOpcExtractedItem, FlatOpcMode, FlatOpcPackageOutput, FlatOpcTargetKind,
 };
-pub(crate) use flat_opc::{
-    flat_opc_to_mathml_with_kind, mathml_to_flat_opc_with_metrics, FlatOpcInputKind,
-};
+pub(crate) use flat_opc::{flat_opc_to_decoded_with_kind, FlatOpcInputKind};
 pub use ole_xml::{make_object_run, make_ole_xml, make_reset_run, sanitize_document_baselines};
 pub use options::{
     ConversionSummary, EmbedMode, EquationDiagnostic, Options, PreviewFormat, ToOmmlOptions,

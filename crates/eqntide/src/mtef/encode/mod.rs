@@ -36,6 +36,8 @@ mod tokens;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_tests;
 
 use dispatch::unwrap_leaf_text;
 use fences::{

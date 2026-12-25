@@ -3,31 +3,45 @@
 use super::*;
 
 /// Extension marker and token helper.
-pub(super) fn parse_fragment(fragment: &str, marker: &str, nodes: &[MathNode]) -> Result<MathNode> {
+pub(super) fn parse_fragment(
+    fragment: &str,
+    marker: &str,
+    nodes: &[NativeEntry],
+) -> Result<NativeEntry> {
     let mut math = crate::latex::parse_standard(fragment)?;
-    replace_markers(&mut math, marker, nodes);
-    flatten_prime_superscripts(&mut math);
-    Ok(if math.children.len() == 1 {
-        math.children.remove(0)
+    let mut scope = ScopeNode::blank(&math);
+    replace_markers(&mut math, &mut scope, marker, nodes);
+    flatten_prime_superscripts(&mut math, &mut scope);
+    if math.children.len() == 1 {
+        Ok(NativeEntry {
+            math: math.children.remove(0),
+            scope: scope.children.remove(0),
+        })
     } else {
         math.tag = "mrow".into();
         math.attrs.clear();
-        math
-    })
+        Ok(NativeEntry { math, scope })
+    }
 }
 
 /// Extension marker and token helper.
-pub(super) fn replace_markers(node: &mut MathNode, marker: &str, nodes: &[MathNode]) {
+pub(super) fn replace_markers(
+    node: &mut MathNode,
+    scope: &mut ScopeNode,
+    marker: &str,
+    nodes: &[NativeEntry],
+) {
     if node.tag == "mtext" {
         if let Some(index) = node.text.strip_prefix(marker).and_then(decode_marker_index) {
             if let Some(native) = nodes.get(index) {
-                *node = native.clone();
+                *node = native.math.clone();
+                *scope = native.scope.clone();
                 return;
             }
         }
     }
-    for child in &mut node.children {
-        replace_markers(child, marker, nodes);
+    for (child, child_scope) in node.children.iter_mut().zip(scope.children.iter_mut()) {
+        replace_markers(child, child_scope, marker, nodes);
     }
 }
 
@@ -100,14 +114,14 @@ pub(super) fn command_end(source: &str, pos: usize) -> bool {
 }
 
 /// Extension marker and token helper.
-pub(super) fn split_top_level_atop(src: &str) -> Option<(&str, &str)> {
+pub(super) fn split_top_level_atop(src: &str) -> Option<(&str, &str, usize)> {
     let bytes = src.as_bytes();
     let mut idx = 0usize;
     let mut level = 0usize;
     while idx < bytes.len() {
         if bytes[idx] == b'\\' {
             if level == 0 && src[idx..].starts_with("\\atop") && command_end(src, idx + 5) {
-                return Some((&src[..idx], &src[idx + 5..]));
+                return Some((&src[..idx], &src[idx + 5..], idx + 5));
             }
             idx += 1;
             if idx < bytes.len() && bytes[idx].is_ascii_alphabetic() {

@@ -7,13 +7,123 @@ mod contracts;
 mod extensions;
 mod scan;
 
+use crate::mtef::decode::{
+    collect_tokens_and_spans, source_matches_body, trees_match, NodeTokenSpan,
+};
 use crate::MathNode;
 
 pub use contracts::{AnalyzeLatexRequest, AnalyzeLatexResponse, LatexMatch};
 pub use scan::{analyze_latex, is_bare_latex, scan_delimited_latex, DEFAULT_MAX_MATCH_LEN};
 
+/// Source byte span `(start, end)` attached to an explicit command or group in [`ParsedLatex`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatexScope {
+    /// Child-index path from the `<math>` root to the scoped [`MathNode`].
+    pub path: Vec<usize>,
+    /// Inclusive UTF-8 start byte offset in [`ParsedLatex::source`].
+    pub start: usize,
+    /// Exclusive UTF-8 end byte offset in [`ParsedLatex::source`].
+    pub end: usize,
+    /// True when this scope is self-contained in math mode without inheriting an ancestor style.
+    pub self_contained: bool,
+}
+
+/// Parsed LaTeX equation pairing the clean source body, [`MathNode`] AST, and explicit scopes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedLatex {
+    /// Trimmed LaTeX math body with outer delimiters removed.
+    pub source: String,
+    /// Parsed MathML AST.
+    pub math: MathNode,
+    /// Explicit command and group scopes extracted during parsing.
+    pub scopes: Vec<LatexScope>,
+}
+
+/// Resolved source override bound to a contiguous child slice inside `target` MathML.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlignedScope {
+    /// Child-index path from the `<math>` root to the parent container.
+    pub parent_path: Vec<usize>,
+    /// Inclusive starting child index in the parent container.
+    pub start_child: usize,
+    /// Exclusive ending child index in the parent container.
+    pub end_child: usize,
+    /// Original LaTeX source for that subtree or sibling range.
+    pub source: String,
+}
+
 /// Parse a LaTeX math string into a [`MathNode`] via `latex_extensions` and `latex2mathml`.
 pub fn parse_latex_to_mathml(latex_str: &str) -> crate::error::Result<MathNode> {
+    let clean = strip_math_delimiters(latex_str);
+    let mut math = extensions::parse(clean)?;
+    normalize_latex_integrals(&mut math);
+    Ok(math)
+}
+
+/// Parse a LaTeX math string while retaining explicit self-contained command and group scopes.
+pub fn parse_latex_with_scopes(latex_str: &str) -> crate::error::Result<ParsedLatex> {
+    let clean = strip_math_delimiters(latex_str);
+    let (mut math, scopes) = extensions::parse_with_scopes(clean)?;
+    normalize_latex_integrals(&mut math);
+    Ok(ParsedLatex {
+        source: clean.to_owned(),
+        math,
+        scopes,
+    })
+}
+
+/// Returns `true` when `source` parses within limits and semantically matches `math`.
+pub fn is_verified_latex(source: &str, math: &MathNode) -> bool {
+    source_matches_body(source, math)
+}
+
+/// Align verified [`ParsedLatex`] scopes onto `target` (which may come from MTEF/OMML decoding),
+/// returning `None` when `parsed` does not match `target` within verification limits.
+pub fn align_scopes_to_math(parsed: &ParsedLatex, target: &MathNode) -> Option<Vec<AlignedScope>> {
+    if parsed.source.len() > u16::MAX as usize || !trees_match(&parsed.math, target) {
+        return None;
+    }
+    let mut aligned = Vec::new();
+    if &parsed.math == target {
+        for scope in parsed.scopes.iter().filter(|scope| scope.self_contained) {
+            if let Some((&last_idx, parent_path)) = scope.path.split_last() {
+                if let Some(snippet) = parsed.source.get(scope.start..scope.end) {
+                    aligned.push(AlignedScope {
+                        parent_path: parent_path.to_vec(),
+                        start_child: last_idx,
+                        end_child: last_idx + 1,
+                        source: snippet.to_owned(),
+                    });
+                }
+            }
+        }
+        return Some(aligned);
+    }
+    let (_, parsed_spans) = collect_tokens_and_spans(&parsed.math)?;
+    let (_, target_spans) = collect_tokens_and_spans(target)?;
+    for scope in parsed.scopes.iter().filter(|scope| scope.self_contained) {
+        let Some(snippet) = parsed.source.get(scope.start..scope.end) else {
+            continue;
+        };
+        let Some(scope_span) = span_at_path(&parsed_spans, &scope.path) else {
+            continue;
+        };
+        if scope_span.range.0 >= scope_span.range.1 {
+            continue;
+        }
+        let mut path = Vec::new();
+        collect_matching_ranges(
+            &target_spans,
+            scope_span.range,
+            snippet,
+            &mut path,
+            &mut aligned,
+        );
+    }
+    Some(aligned)
+}
+
+fn strip_math_delimiters(latex_str: &str) -> &str {
     let mut clean = latex_str.trim();
     if clean.starts_with("$$") && clean.ends_with("$$") && clean.len() >= 4 {
         clean = clean[2..clean.len() - 2].trim();
@@ -25,9 +135,54 @@ pub fn parse_latex_to_mathml(latex_str: &str) -> crate::error::Result<MathNode> 
     {
         clean = clean[2..clean.len() - 2].trim();
     }
-    let mut math = extensions::parse(clean)?;
-    normalize_latex_integrals(&mut math);
-    Ok(math)
+    clean
+}
+
+fn span_at_path<'a>(root: &'a NodeTokenSpan, path: &[usize]) -> Option<&'a NodeTokenSpan> {
+    let mut current = root;
+    for &index in path {
+        current = current.children.get(index)?;
+    }
+    Some(current)
+}
+
+fn collect_matching_ranges(
+    parent: &NodeTokenSpan,
+    target_range: (usize, usize),
+    snippet: &str,
+    path: &mut Vec<usize>,
+    out: &mut Vec<AlignedScope>,
+) {
+    let children = &parent.children;
+    for start_idx in 0..children.len() {
+        let first = &children[start_idx];
+        if first.range.0 > target_range.0 {
+            break;
+        }
+        if first.range.0 == target_range.0 && first.range.0 < first.range.1 {
+            for (offset, last) in children[start_idx..].iter().enumerate() {
+                if last.range.1 > target_range.1 {
+                    break;
+                }
+                if last.range.1 == target_range.1 && last.range.0 < last.range.1 {
+                    out.push(AlignedScope {
+                        parent_path: path.clone(),
+                        start_child: start_idx,
+                        end_child: start_idx + offset + 1,
+                        source: snippet.to_owned(),
+                    });
+                    break;
+                }
+            }
+        }
+    }
+    for (idx, child) in children.iter().enumerate() {
+        if child.range.0 <= target_range.0 && child.range.1 >= target_range.1 {
+            path.push(idx);
+            collect_matching_ranges(child, target_range, snippet, path, out);
+            path.pop();
+        }
+    }
 }
 
 /// Normalize environments and run `latex2mathml` with XML fixups for `latex_extensions`.

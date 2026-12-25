@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::mathml::MathNode;
+use crate::mtef::make_equation_native;
 use crate::mtef::mtef_to_mathml;
 
 mod omml;
@@ -85,7 +86,12 @@ fn ole_and_emf_embed_identical_independently_readable_mtef() {
         "<math><mtable><mtr><mtd><mi>x</mi></mtd><mtd><mn>2</mn></mtd></mtr></mtable></math>",
     ] {
         let math = MathNode::parse(source).unwrap();
-        let expected = crate::mtef::build_mtef(&mathml_to_mtef_bytes(&math).unwrap());
+        let selected = crate::mtef::select_tex_source(None, &math);
+        let expected = crate::mtef::build_mtef_with_source(
+            &mathml_to_mtef_bytes(&math).unwrap(),
+            crate::SymbolNotation::default(),
+            selected.as_deref(),
+        );
         let package = mathml_to_flat_opc(&math, FlatOpcMode::ModernMathtypeOleEmf, 12.0).unwrap();
         let root = xml::parse(package.as_bytes()).unwrap();
         let mut ole_mtef = None;
@@ -126,7 +132,15 @@ fn legacy_headerless_preview_is_recovered_only_when_ole_matches() {
         crate::ole::repair_legacy_metafile_mtef(raw.clone(), None),
         raw
     );
-    let package = mathml_to_flat_opc(&math, FlatOpcMode::ModernMathtypeOleEmf, 12.0).unwrap();
+    let package = mathml_to_flat_opc_with_metrics_and_source(
+        &math,
+        FlatOpcMode::ModernMathtypeOleEmf,
+        12.0,
+        crate::SymbolNotation::default(),
+        None,
+    )
+    .unwrap()
+    .xml;
     let root = xml::parse(package.as_bytes()).unwrap();
     let preview = root
         .elements()
@@ -155,6 +169,150 @@ fn prefer_emf_mtef_and_fall_back_to_ole_when_preview_is_unreadable() {
     assert_eq!(flat_opc_to_mathml(&updated).unwrap().to_latex(), "y");
     let damaged = package.replace(&original, &base64_encode(b"damaged EMF"));
     assert_eq!(flat_opc_to_mathml(&damaged).unwrap().to_latex(), "x");
+}
+
+#[test]
+fn ole_and_emf_reuse_identical_mtef_bytes_including_source_comment() {
+    let source = r"\mathit{ABC}+\mathbf{x^2-2x+1=0}";
+    let math = crate::latex::parse_latex_to_mathml(source).unwrap();
+    let expected = crate::mtef::build_mtef_with_source(
+        &mathml_to_mtef_bytes(&math).unwrap(),
+        crate::SymbolNotation::Textbook,
+        Some(source),
+    );
+    let packaged = mathml_to_flat_opc_with_metrics_and_source(
+        &math,
+        FlatOpcMode::ModernMathtypeOleEmf,
+        12.0,
+        crate::SymbolNotation::Textbook,
+        Some(source),
+    )
+    .unwrap();
+    let root = xml::parse(packaged.xml.as_bytes()).unwrap();
+    let mut ole_mtef = None;
+    let mut emf_mtef = None;
+    let mut emf_bytes = None;
+    for part in root.elements() {
+        let Some(binary) = part.find(NS_PKG, "binaryData") else {
+            continue;
+        };
+        let bytes = base64_decode(&binary.text()).unwrap();
+        match part.attr(Some(NS_PKG), "contentType") {
+            Some(CT_OLEOBJECT) => ole_mtef = crate::ole::extract_mtef_from_ole(&bytes),
+            Some(CT_EMF) => {
+                emf_mtef = extract_mtef_from_emf(&bytes);
+                emf_bytes = Some(bytes);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(ole_mtef.as_deref(), Some(expected.as_slice()));
+    assert_eq!(emf_mtef.as_deref(), Some(expected.as_slice()));
+    assert_eq!(packaged.emf, emf_bytes);
+
+    let decoded = flat_opc_to_decoded_with_kind(&packaged.xml, FlatOpcInputKind::Auto).unwrap();
+    assert_eq!(decoded.verified_source.as_deref(), Some(source));
+}
+
+#[test]
+fn conflicting_ole_and_preview_preserve_preview_precedence_and_verified_source_rules() {
+    let ole_source = r"\mathit{A}+1";
+    let preview_source = r"\mathbf{B}+3";
+    let ole_math = crate::latex::parse_latex_to_mathml(ole_source).unwrap();
+    let preview_math = crate::latex::parse_latex_to_mathml(preview_source).unwrap();
+
+    // Base package carries OLE (`\mathit{A}+1` with verified source).
+    let base = mathml_to_flat_opc_with_metrics_and_source(
+        &ole_math,
+        FlatOpcMode::ModernMathtypeOleEmf,
+        12.0,
+        crate::SymbolNotation::Textbook,
+        Some(ole_source),
+    )
+    .unwrap();
+    let root = xml::parse(base.xml.as_bytes()).unwrap();
+    let original_emf_b64 = root
+        .elements()
+        .find(|part| part.attr(Some(NS_PKG), "contentType") == Some(CT_EMF))
+        .unwrap()
+        .find(NS_PKG, "binaryData")
+        .unwrap()
+        .text();
+
+    // 1. Broken OLE link: preview has `\mathbf{B}+3` with verified source, OLE has `\mathit{A}+1`.
+    let preview_with_source_mtef = crate::mtef::build_mtef_with_source(
+        &mathml_to_mtef_bytes(&preview_math).unwrap(),
+        crate::SymbolNotation::Textbook,
+        Some(preview_source),
+    );
+    let preview_with_source_emf =
+        render_emf_with_mtef(&preview_math, 12.0, Some(&preview_with_source_mtef)).unwrap();
+    let broken_link = base.xml.replace(
+        &original_emf_b64,
+        &base64_encode(&preview_with_source_emf.emf),
+    );
+    let decoded = flat_opc_to_decoded_with_kind(&broken_link, FlatOpcInputKind::Auto).unwrap();
+    assert_eq!(decoded.math.to_latex(), r"\mathbf{B}+3");
+    assert_eq!(decoded.verified_source.as_deref(), Some(preview_source));
+
+    // 2. Broken OLE link where preview has no comment: preview body wins and OLE source never leaks.
+    let preview_no_source_mtef =
+        crate::mtef::build_mtef(&mathml_to_mtef_bytes(&preview_math).unwrap());
+    let preview_no_source_emf =
+        render_emf_with_mtef(&preview_math, 12.0, Some(&preview_no_source_mtef)).unwrap();
+    let broken_link_no_comment = base.xml.replace(
+        &original_emf_b64,
+        &base64_encode(&preview_no_source_emf.emf),
+    );
+    let decoded =
+        flat_opc_to_decoded_with_kind(&broken_link_no_comment, FlatOpcInputKind::Auto).unwrap();
+    assert_eq!(decoded.math.to_latex(), r"\mathbf{B}+3");
+    assert_eq!(decoded.verified_source, None);
+
+    // 3. Stale comment on preview (`\mathbf{B}+1` on body `\mathbf{B}+3`): body wins, comment rejected.
+    let stale_preview_mtef = crate::mtef::build_mtef_with_source(
+        &mathml_to_mtef_bytes(&preview_math).unwrap(),
+        crate::SymbolNotation::Textbook,
+        Some(r"\mathbf{B}+1"),
+    );
+    let stale_preview_emf =
+        render_emf_with_mtef(&preview_math, 12.0, Some(&stale_preview_mtef)).unwrap();
+    let stale_comment_pkg = base
+        .xml
+        .replace(&original_emf_b64, &base64_encode(&stale_preview_emf.emf));
+    let decoded =
+        flat_opc_to_decoded_with_kind(&stale_comment_pkg, FlatOpcInputKind::Auto).unwrap();
+    assert_eq!(decoded.math.to_latex(), r"\mathbf{B}+3");
+    assert_eq!(decoded.verified_source, None);
+
+    // 4. Unreadable preview falls back to OLE body and OLE's verified source.
+    let damaged_preview = base
+        .xml
+        .replace(&original_emf_b64, &base64_encode(b"damaged EMF"));
+    let decoded = flat_opc_to_decoded_with_kind(&damaged_preview, FlatOpcInputKind::Auto).unwrap();
+    assert_eq!(decoded.math.to_latex(), "A+1");
+    assert_eq!(decoded.verified_source.as_deref(), Some(ole_source));
+
+    // 5. Unreadable preview with stale OLE comment falls back to OLE body and rejects stale source.
+    let stale_ole_mtef = crate::mtef::build_mtef_with_source(
+        &mathml_to_mtef_bytes(&ole_math).unwrap(),
+        crate::SymbolNotation::Textbook,
+        Some(r"\mathit{A}+9"),
+    );
+    let stale_ole = make_ole(&crate::mtef::wrap_equation_native(&stale_ole_mtef)).unwrap();
+    let original_ole_b64 = root
+        .elements()
+        .find(|part| part.attr(Some(NS_PKG), "contentType") == Some(CT_OLEOBJECT))
+        .unwrap()
+        .find(NS_PKG, "binaryData")
+        .unwrap()
+        .text();
+    let damaged_preview_stale_ole =
+        damaged_preview.replace(&original_ole_b64, &base64_encode(&stale_ole));
+    let decoded =
+        flat_opc_to_decoded_with_kind(&damaged_preview_stale_ole, FlatOpcInputKind::Auto).unwrap();
+    assert_eq!(decoded.math.to_latex(), "A+1");
+    assert_eq!(decoded.verified_source, None);
 }
 
 #[test]

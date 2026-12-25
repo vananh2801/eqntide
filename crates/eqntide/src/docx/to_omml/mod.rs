@@ -27,7 +27,7 @@ use cleanup::*;
 pub(crate) use cleanup::{cleanup_unreferenced_files, collect_referenced_rids};
 use decode::*;
 pub(crate) use decode::{
-    collect_imagedata_rids, find_mathtype_ole_in_subtree, get_r_attr, preferred_metafile_math,
+    collect_imagedata_rids, find_mathtype_ole_in_subtree, get_r_attr, preferred_metafile_decoded,
 };
 use diagnostics::*;
 use prepare::*;
@@ -44,7 +44,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rayon::prelude::*;
 
 use crate::error::{Error, Result};
-use crate::mtef::decode::{try_mtef_to_mathml, try_ole_to_mathml};
+use crate::mtef::decode::{
+    try_mtef_to_decoded, try_mtef_to_mathml, try_ole_to_mathml, DecodedMtef,
+};
 use crate::ole::{extract_mtef_from_emf, extract_mtef_from_wmf};
 use crate::omml::decode::NS_M;
 use crate::omml::encode::{apply_math_font, apply_math_font_size, mathml_to_omml};

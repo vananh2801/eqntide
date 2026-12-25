@@ -22,7 +22,7 @@ pub use contracts::{
 pub use document::{
     convert_document, convert_document_with_cancel, convert_document_with_cancel_and_diagnostics,
 };
-pub use input::decode_input_to_mathml;
+pub use input::{decode_input_to_mathml, decode_input_with_source};
 pub use snippet::convert_snippet;
 
 /// Maximum snippets accepted in one bridge batch.

@@ -156,12 +156,23 @@ pub(super) fn encode_mtext(node: &MathNode) -> Vec<u8> {
     for ch in node.text.chars() {
         if ch == ' ' || ch == '\u{00A0}' {
             out.extend(char_record(TF_TEXT, 0x20));
+        } else if is_literal_text_char(ch, variant) {
+            out.extend(char_record(TF_TEXT, ch as u32));
         } else if !ch.is_whitespace() {
             let (typeface, mt_code) = map_char_with_variant(ch, variant, default_tf);
             out.extend(char_record(typeface, mt_code));
         }
     }
     out
+}
+
+/// Whether an `<mtext>` character is ordinary literal text kept under `TF_TEXT`.
+fn is_literal_text_char(ch: char, variant: Option<&str>) -> bool {
+    if !ch.is_ascii_graphic() || ch.is_ascii_alphabetic() || ch == '\\' {
+        return false;
+    }
+    // Styled digits keep their dedicated typefaces.
+    !(ch.is_ascii_digit() && matches!(variant, Some("bold" | "bold-italic" | "double-struck")))
 }
 
 /// Encode an `<mspace>` node using MT Extra space glyph codes.

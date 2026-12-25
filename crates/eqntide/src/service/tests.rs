@@ -2,6 +2,7 @@ use super::*;
 
 mod contracts;
 mod notation;
+mod source_fidelity;
 
 #[test]
 fn document_conversion_rejects_every_obsolete_alias_with_400() {

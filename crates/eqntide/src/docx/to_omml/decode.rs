@@ -58,6 +58,17 @@ pub(crate) fn preferred_metafile_math(
     lookup: &PartLookup<'_>,
     rel_map: &HashMap<String, String>,
 ) -> Result<Option<MathNode>> {
+    Ok(preferred_metafile_decoded(image_ids, ole_id, lookup, rel_map)?.map(|decoded| decoded.math))
+}
+
+/// Decode MTEF embedded inside an equation's preview metafile together with any independently
+/// verified `TeX Input Language` source, repairing legacy streams if needed.
+pub(crate) fn preferred_metafile_decoded(
+    image_ids: &[String],
+    ole_id: &str,
+    lookup: &PartLookup<'_>,
+    rel_map: &HashMap<String, String>,
+) -> Result<Option<DecodedMtef>> {
     image_ids
         .iter()
         .find_map(|id| {
@@ -69,7 +80,7 @@ pub(crate) fn preferred_metafile_math(
                 mtef_from_metafile(path, lookup.get(path)?)?,
                 ole,
             );
-            try_mtef_to_mathml(&mtef).transpose()
+            try_mtef_to_decoded(&mtef).transpose()
         })
         .transpose()
 }

@@ -361,3 +361,6 @@ fn flat_relocation_chain_stays_bounded() {
     let decoded_chain = mtef_to_mathml(&build_mtef(&chain_inner)).expect("decode bounded chain");
     assert!(!decoded_chain.children.is_empty());
 }
+
+mod tex_source_tests;
+mod verify_tests;

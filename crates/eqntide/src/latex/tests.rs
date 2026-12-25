@@ -848,3 +848,93 @@ fn latex_extensions_enforce_max_depth_and_linear_rewriting() {
     let nested_left = format!("{}x{}", r"\left(".repeat(12), r"\right)".repeat(12));
     assert!(parse_latex_to_mathml(&nested_left).is_ok());
 }
+
+#[test]
+fn parse_latex_with_scopes_preserves_explicit_boundaries_and_nested_styles() {
+    let nested = parse_latex_with_scopes(r"\mathbf{a\mathit{b}c}").unwrap();
+    let row = &nested.math.children[0];
+    assert_eq!(row.children[0].attr("mathvariant"), Some("bold"));
+    assert_eq!(row.children[1].attr("mathvariant"), Some("italic"));
+    assert_eq!(row.children[2].attr("mathvariant"), Some("bold"));
+    let snippets: Vec<_> = nested
+        .scopes
+        .iter()
+        .filter(|scope| scope.self_contained)
+        .map(|scope| &nested.source[scope.start..scope.end])
+        .collect();
+    assert_eq!(snippets, [r"\mathbf{a\mathit{b}c}", r"\mathit{b}"]);
+
+    let adjacent = parse_latex_with_scopes(r"\mathbf{a}\mathbf{b}").unwrap();
+    let adj_snippets: Vec<_> = adjacent
+        .scopes
+        .iter()
+        .map(|scope| (&scope.path, &adjacent.source[scope.start..scope.end]))
+        .collect();
+    assert_eq!(
+        adj_snippets,
+        [(&vec![0], r"\mathbf{a}"), (&vec![1], r"\mathbf{b}")]
+    );
+
+    let braced = parse_latex_with_scopes(r"  $\mathbf{\frac{\mathit{AB}}{2}}$  ").unwrap();
+    assert_eq!(braced.source, r"\mathbf{\frac{\mathit{AB}}{2}}");
+    let braced_snippets: Vec<_> = braced
+        .scopes
+        .iter()
+        .filter(|scope| scope.self_contained)
+        .map(|scope| &braced.source[scope.start..scope.end])
+        .collect();
+    assert_eq!(
+        braced_snippets,
+        [r"\mathbf{\frac{\mathit{AB}}{2}}", r"\mathit{AB}"]
+    );
+
+    let cases_parsed =
+        parse_latex_with_scopes(r"\begin{cases}\mathbf{a}\mathbf{b} & x>0\end{cases}").unwrap();
+    assert!(cases_parsed
+        .scopes
+        .iter()
+        .any(|scope| &cases_parsed.source[scope.start..scope.end] == r"\mathbf{a}"));
+    assert!(cases_parsed
+        .scopes
+        .iter()
+        .any(|scope| &cases_parsed.source[scope.start..scope.end] == r"\mathbf{b}"));
+}
+
+#[test]
+fn align_scopes_to_math_matches_mtef_body_and_rejects_mismatch() {
+    let source = r"\mathit{ABC}+\mathbf{x^2-2x+1=0}";
+    let parsed = parse_latex_with_scopes(source).unwrap();
+    let records = crate::mtef::encode::mathml_to_mtef_bytes(&parsed.math).unwrap();
+    let mtef_bytes = crate::mtef::build_mtef(&records);
+    let decoded = crate::mtef::mtef_to_mathml(&mtef_bytes).unwrap();
+
+    let aligned = align_scopes_to_math(&parsed, &decoded).unwrap();
+    let aligned_sources: Vec<_> = aligned.iter().map(|item| item.source.as_str()).collect();
+    assert!(aligned_sources.contains(&r"\mathit{ABC}"));
+    assert!(aligned_sources.contains(&r"\mathbf{x^2-2x+1=0}"));
+
+    let mismatched = parse_latex_to_mathml(r"\mathit{ABD}+\mathbf{x^2-2x+1=0}").unwrap();
+    assert_eq!(align_scopes_to_math(&parsed, &mismatched), None);
+}
+
+#[test]
+fn unbraced_display_style_and_scriptless_nolimits_are_not_self_contained_scopes() {
+    let unbraced_display = parse_latex_with_scopes(r"\displaystyle a+b").unwrap();
+    assert!(unbraced_display
+        .scopes
+        .iter()
+        .all(|scope| !scope.self_contained));
+
+    let braced_display = parse_latex_with_scopes(r"{\displaystyle a+b}").unwrap();
+    assert!(braced_display
+        .scopes
+        .iter()
+        .any(|scope| scope.self_contained
+            && &braced_display.source[scope.start..scope.end] == r"{\displaystyle a+b}"));
+
+    let scriptless_nolimits = parse_latex_with_scopes(r"\sum\nolimits").unwrap();
+    assert!(scriptless_nolimits
+        .scopes
+        .iter()
+        .all(|scope| !scope.self_contained));
+}

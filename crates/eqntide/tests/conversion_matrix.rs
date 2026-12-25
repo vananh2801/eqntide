@@ -279,6 +279,34 @@ fn matrix_full_format_roundtrip_across_palette_categories() {
                 case.expected_tokens,
                 &format!("{}:flat_opc_mathtype", case.name),
             );
+
+            // Generated Flat OPC & standalone `render_emf` route through the shared source builder
+            let decoded_mt = eqntide::flat_opc_to_decoded(&flat_mt).unwrap_or_else(|error| {
+                panic!("[{}] flat_opc_to_decoded failed: {error}", case.name)
+            });
+            let generated_emf = eqntide::render_emf(&math, 12.0)
+                .unwrap_or_else(|error| panic!("[{}] render_emf failed: {error}", case.name));
+            let generated_emf_mtef = extract_mtef_from_emf(&generated_emf.emf)
+                .unwrap_or_else(|| panic!("[{}] generated EMF missing MTEF comment", case.name));
+            let decoded_gen_emf = eqntide::try_mtef_to_decoded(&generated_emf_mtef)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                decoded_mt.verified_source, decoded_gen_emf.verified_source,
+                "[{}] Flat OPC and render_emf source mismatch",
+                case.name
+            );
+            let generated_src = math.to_latex();
+            if generated_src.is_ascii()
+                && eqntide::latex::is_verified_latex(&generated_src, &decoded_mt.math)
+            {
+                assert_eq!(
+                    decoded_mt.verified_source.as_deref(),
+                    Some(generated_src.as_str()),
+                    "[{}] expected verified generated LaTeX",
+                    case.name
+                );
+            }
         }
 
         // 5. Visual raster (PNG) and vector (SVG) outputs

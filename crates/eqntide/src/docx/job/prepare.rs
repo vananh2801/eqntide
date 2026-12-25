@@ -4,12 +4,12 @@ use super::super::consts::*;
 use super::super::options::*;
 use super::super::package::PartLookup;
 use super::super::to_omml::{
-    collect_imagedata_rids, find_mathtype_ole_in_subtree, get_r_attr, preferred_metafile_math,
+    collect_imagedata_rids, find_mathtype_ole_in_subtree, get_r_attr, preferred_metafile_decoded,
 };
 use super::sources::{WorkItem, WorkKind};
 use super::Picture;
 use crate::error::{Error, Result};
-use crate::mtef::decode::{try_mtef_to_mathml, try_ole_to_mathml};
+use crate::mtef::decode::{try_mtef_to_decoded, try_ole_to_decoded, DecodedMtef};
 use crate::ole::{extract_mtef_from_emf, extract_mtef_from_wmf};
 use crate::omml::decode::{omml_to_mathml, NS_M};
 use crate::xml::Element;
@@ -68,8 +68,14 @@ pub(super) fn prepare_item(
             .find(NS_MC, "Fallback")
             .and_then(|branch| branch.find(NS_M, "oMath"))
     };
-    let (mathml, decode_stage) = match item.kind {
-        WorkKind::Omml => (omml_to_mathml(element), "omml_to_mathml"),
+    let (decoded, decode_stage) = match item.kind {
+        WorkKind::Omml => (
+            omml_to_mathml(element).map(|math| DecodedMtef {
+                math,
+                verified_source: None,
+            }),
+            "omml_to_mathml",
+        ),
         WorkKind::AlternateContent | WorkKind::OleRun => {
             let oles = find_mathtype_ole_in_subtree(element);
             let ole = oles[0];
@@ -83,13 +89,16 @@ pub(super) fn prepare_item(
             let decoded = if let Some(rid) = get_r_attr(ole, "id") {
                 rids.push(rid.to_owned());
                 capture_binary(&mut diagnostic, rid, lookup, rel_map);
-                decode_ole(rid, &image_ids, lookup, rel_map)
+                decode_ole_decoded(rid, &image_ids, lookup, rel_map)
             } else {
                 Err(Error::InvalidOle("OLEObject missing r:id".into()))
             };
             let decoded = decoded.or_else(|error| {
                 if let Some(omath) = fallback {
-                    omml_to_mathml(omath)
+                    omml_to_mathml(omath).map(|math| DecodedMtef {
+                        math,
+                        verified_source: None,
+                    })
                 } else {
                     Err(error)
                 }
@@ -109,8 +118,8 @@ pub(super) fn prepare_item(
                     continue;
                 };
                 capture_binary(&mut diagnostic, rid, lookup, rel_map);
-                decoded = Some(try_mtef_to_mathml(&mtef).and_then(|math| {
-                    math.ok_or_else(|| {
+                decoded = Some(try_mtef_to_decoded(&mtef).and_then(|decoded| {
+                    decoded.ok_or_else(|| {
                         Error::InvalidMtef(format!("failed to decode MTEF from {path}"))
                     })
                 }));
@@ -122,8 +131,11 @@ pub(super) fn prepare_item(
             (decoded, "metafile_decode")
         }
     };
-    let mathml = match mathml {
-        Ok(mathml) => mathml,
+    let DecodedMtef {
+        math: mathml,
+        verified_source,
+    } = match decoded {
+        Ok(decoded) => decoded,
         Err(error) => return failure(diagnostic, decode_stage, error),
     };
     check_cancel(cancel)?;
@@ -137,9 +149,14 @@ pub(super) fn prepare_item(
     if eq_bytes.is_empty() {
         return Ok(PreparedOutcome::Skipped("empty content"));
     }
-    let native =
-        crate::mtef::make_equation_native_with_notation(&eq_bytes, options.symbol_notation);
-    let ole_bin = match crate::ole::make_ole(&native) {
+    let selected_source = crate::mtef::select_tex_source(verified_source.as_deref(), &mathml);
+    // One MTEF stream feeds both the OLE object and the EMF preview.
+    let complete_mtef = crate::mtef::build_mtef_with_source(
+        &eq_bytes,
+        options.symbol_notation,
+        selected_source.as_deref(),
+    );
+    let ole_bin = match crate::ole::make_ole(&crate::mtef::wrap_equation_native(&complete_mtef)) {
         Ok(bytes) => bytes,
         Err(error) => return failure(diagnostic, "ole_build", error),
     };
@@ -152,7 +169,7 @@ pub(super) fn prepare_item(
     };
     let preview = if options.mode == EmbedMode::Preview {
         let display_math = crate::apply_symbol_notation(&mathml, options.symbol_notation);
-        match render_picture(&display_math, &eq_bytes, options, effective_font_pt) {
+        match render_picture(&display_math, &complete_mtef, options, effective_font_pt) {
             Ok(picture) => Some(picture),
             Err(error) => return failure(diagnostic, "render_preview", error),
         }
@@ -216,14 +233,14 @@ fn capture_binary(
     }
 }
 
-fn decode_ole(
+fn decode_ole_decoded(
     rid: &str,
     images: &[String],
     lookup: &PartLookup<'_>,
     rel_map: &HashMap<String, String>,
-) -> Result<MathNode> {
-    if let Some(mathml) = preferred_metafile_math(images, rid, lookup, rel_map)? {
-        return Ok(mathml);
+) -> Result<DecodedMtef> {
+    if let Some(decoded) = preferred_metafile_decoded(images, rid, lookup, rel_map)? {
+        return Ok(decoded);
     }
     let path = rel_map
         .get(rid)
@@ -231,7 +248,7 @@ fn decode_ole(
     let bytes = lookup
         .get(path)
         .ok_or_else(|| Error::MissingPart(path.clone()))?;
-    try_ole_to_mathml(bytes)?
+    try_ole_to_decoded(bytes)?
         .ok_or_else(|| Error::InvalidMtef(format!("failed to decode MTEF from {path}")))
 }
 
@@ -248,7 +265,7 @@ fn metafile_mtef(path: &str, bytes: &[u8]) -> Option<Vec<u8>> {
 
 fn render_picture(
     mathml: &MathNode,
-    eq_bytes: &[u8],
+    complete_mtef: &[u8],
     options: Options,
     font_pt: f32,
 ) -> Result<Picture> {
@@ -265,8 +282,8 @@ fn render_picture(
             })
         }
         PreviewFormat::Emf => {
-            let mtef = crate::mtef::build_mtef_with_notation(eq_bytes, options.symbol_notation);
-            let preview = crate::render::emf::render_emf_with_mtef(mathml, font_pt, Some(&mtef))?;
+            let preview =
+                crate::render::emf::render_emf_with_mtef(mathml, font_pt, Some(complete_mtef))?;
             Ok(Picture {
                 data: preview.emf,
                 ext: "emf",

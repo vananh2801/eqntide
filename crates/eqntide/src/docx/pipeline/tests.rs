@@ -346,3 +346,165 @@ fn extreme_part_indices_preserve_existing_parts_and_allow_conversion() {
     }
     assert!(result.contains("word/embeddings/oleObject2.bin"));
 }
+
+#[test]
+fn converted_ole_and_emf_preview_share_identical_mtef_bytes() {
+    use crate::docx::test_support::source_package;
+    use crate::ole::{extract_mtef_from_emf, extract_mtef_from_ole};
+
+    let math = crate::latex::parse_latex_to_mathml(r"\frac{a}{b}+\text{(c.g.c)}").unwrap();
+    let omml = crate::xml::to_string(&crate::mathml_to_omml(&math).unwrap());
+    let selected = crate::mtef::select_tex_source(None, &math);
+    let expected = crate::mtef::build_mtef_with_source(
+        &crate::mathml_to_mtef_bytes(&math).unwrap(),
+        crate::SymbolNotation::default(),
+        selected.as_deref(),
+    );
+    let (output, summary) =
+        convert_bytes_with(&source_package(&omml), &Options::default()).unwrap();
+    assert_eq!(summary.errors, 0);
+    let package = Package::read(&output).unwrap();
+    let mut from_ole = Vec::new();
+    let mut from_emf = Vec::new();
+    for entry in &package.entries {
+        let Some(bytes) = package.get(&entry.name) else {
+            continue;
+        };
+        if entry.name.ends_with(".bin") {
+            from_ole.extend(extract_mtef_from_ole(bytes));
+        } else if entry.name.ends_with(".emf") {
+            from_emf.extend(extract_mtef_from_emf(bytes));
+        }
+    }
+    assert!(
+        from_ole.contains(&expected),
+        "OLE carries the generated MTEF"
+    );
+    assert!(from_emf.contains(&expected), "EMF carries the same bytes");
+}
+
+#[test]
+fn batch_conversion_preserves_verified_source_generates_omml_fallback_and_omits_non_ascii_comment()
+{
+    use crate::docx::test_support::source_package;
+    use crate::mtef::decode::{try_mtef_to_decoded, try_ole_to_decoded};
+    use crate::ole::{extract_mtef_from_emf, make_ole};
+
+    let verified_source = r"\mathit{ABC}+\mathrm{kg/m}";
+    let verified_math = crate::latex::parse_latex_to_mathml(verified_source).unwrap();
+    let verified_mtef = crate::mtef::build_mtef_with_source(
+        &crate::mathml_to_mtef_bytes(&verified_math).unwrap(),
+        crate::SymbolNotation::Textbook,
+        Some(verified_source),
+    );
+    let verified_ole = make_ole(&crate::mtef::wrap_equation_native(&verified_mtef)).unwrap();
+    let verified_emf =
+        crate::render::emf::render_emf_with_mtef(&verified_math, 12.0, Some(&verified_mtef))
+            .unwrap()
+            .emf;
+
+    let stale_math = crate::latex::parse_latex_to_mathml("a+b").unwrap();
+    let stale_mtef = crate::mtef::build_mtef_with_source(
+        &crate::mathml_to_mtef_bytes(&stale_math).unwrap(),
+        crate::SymbolNotation::Textbook,
+        Some("x+y"),
+    );
+    let stale_ole = make_ole(&crate::mtef::wrap_equation_native(&stale_mtef)).unwrap();
+    let stale_emf = crate::render::emf::render_emf_with_mtef(&stale_math, 12.0, Some(&stale_mtef))
+        .unwrap()
+        .emf;
+
+    let vi_math = crate::latex::parse_latex_to_mathml(r"\text{Bước 1}").unwrap();
+    let vi_omml = crate::xml::to_string(&crate::mathml_to_omml(&vi_math).unwrap());
+    let ascii_math = crate::latex::parse_latex_to_mathml(r"\frac{x}{2}").unwrap();
+    let ascii_omml = crate::xml::to_string(&crate::mathml_to_omml(&ascii_math).unwrap());
+
+    let doc_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            xmlns:v="urn:schemas-microsoft-com:vml"
+            xmlns:o="urn:schemas-microsoft-com:office:office">
+  <w:body>
+    <w:p>
+      <w:r><w:object><v:shape id="s1" o:ole="" style="width:10pt;height:10pt"><v:imagedata r:id="rId10"/></v:shape><o:OLEObject Type="Embed" ProgID="Equation.DSMT4" ObjectID="_1" r:id="rId11"/></w:object></w:r>
+      <w:r><w:object><v:shape id="s2" o:ole="" style="width:10pt;height:10pt"><v:imagedata r:id="rId12"/></v:shape><o:OLEObject Type="Embed" ProgID="Equation.DSMT4" ObjectID="_2" r:id="rId13"/></w:object></w:r>
+      {vi_omml}
+      {ascii_omml}
+    </w:p>
+  </w:body>
+</w:document>"#
+    );
+    let rels_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId10" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/src1.emf"/>
+  <Relationship Id="rId11" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/src1.bin"/>
+  <Relationship Id="rId12" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/src2.emf"/>
+  <Relationship Id="rId13" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/src2.bin"/>
+</Relationships>"#;
+    let ct_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/>
+  <Default Extension="emf" ContentType="image/x-emf"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+
+    let mut zip_writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let file_opts = zip::write::SimpleFileOptions::default();
+    for (name, bytes) in [
+        ("[Content_Types].xml", ct_xml.as_bytes()),
+        ("word/_rels/document.xml.rels", rels_xml.as_bytes()),
+        ("word/document.xml", doc_xml.as_bytes()),
+        ("word/embeddings/src1.bin", &verified_ole),
+        ("word/media/src1.emf", &verified_emf),
+        ("word/embeddings/src2.bin", &stale_ole),
+        ("word/media/src2.emf", &stale_emf),
+    ] {
+        zip_writer.start_file(name, file_opts).unwrap();
+        zip_writer.write_all(bytes).unwrap();
+    }
+    let src_docx = zip_writer.finish().unwrap().into_inner();
+    let _ = source_package;
+
+    let opts = Options {
+        retypeset_modern: true,
+        ..Options::default()
+    };
+    let (out_docx, summary) = convert_bytes_with(&src_docx, &opts).unwrap();
+    assert_eq!(summary.found, 4);
+    assert_eq!(summary.converted, 4);
+    assert_eq!(summary.errors, 0);
+
+    let package = Package::read(&out_docx).unwrap();
+    let mut ole_sources = Vec::new();
+    let mut emf_sources = Vec::new();
+    for index in 1..=4 {
+        let ole = package
+            .get(&format!("word/embeddings/oleObject{index}.bin"))
+            .unwrap();
+        let emf = package
+            .get(&format!("word/media/equation{index}.emf"))
+            .unwrap();
+        let ole_mtef = crate::ole::extract_mtef_from_ole(ole).unwrap();
+        let emf_mtef = extract_mtef_from_emf(emf).unwrap();
+        assert_eq!(ole_mtef, emf_mtef, "eq #{index}");
+        ole_sources.push(try_ole_to_decoded(ole).unwrap().unwrap().verified_source);
+        emf_sources.push(
+            try_mtef_to_decoded(&emf_mtef)
+                .unwrap()
+                .unwrap()
+                .verified_source,
+        );
+    }
+    assert_eq!(ole_sources, emf_sources);
+    assert_eq!(ole_sources[0].as_deref(), Some(verified_source));
+    assert_eq!(ole_sources[1].as_deref(), Some("a+b"));
+    assert_eq!(ole_sources[2], None);
+    assert_eq!(
+        ole_sources[3].as_deref(),
+        Some(ascii_math.to_latex().as_str())
+    );
+}

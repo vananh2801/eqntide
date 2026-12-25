@@ -68,14 +68,17 @@ pub use docx::{
     base64_decode, base64_encode, convert, convert_bytes, convert_bytes_to_omml,
     convert_bytes_to_omml_with, convert_bytes_to_omml_with_diagnostics, convert_bytes_with,
     convert_bytes_with_diagnostics, convert_to_omml, convert_to_omml_with,
-    convert_to_omml_with_diagnostics, convert_with, convert_with_diagnostics, flat_opc_to_mathml,
-    mathml_to_flat_opc, mathml_to_flat_opc_with_notation, ConversionSummary, EmbedMode,
-    EquationDiagnostic, FlatOpcMode, Options, PreviewFormat, ToOmmlOptions,
+    convert_to_omml_with_diagnostics, convert_with, convert_with_diagnostics, flat_opc_to_decoded,
+    flat_opc_to_mathml, mathml_to_flat_opc, mathml_to_flat_opc_with_notation,
+    mathml_to_flat_opc_with_source, ConversionSummary, EmbedMode, EquationDiagnostic, FlatOpcMode,
+    FlatOpcPackageOutput, Options, PreviewFormat, ToOmmlOptions,
 };
 pub use error::{Error, Result};
 pub use mathml::MathNode;
 pub use mathml_to_latex::mathml_to_latex;
-pub use mtef::decode::{mtef_to_mathml, ole_to_mathml};
+pub use mtef::decode::{
+    mtef_to_mathml, ole_to_mathml, try_mtef_to_decoded, try_ole_to_decoded, DecodedMtef,
+};
 pub use mtef::encode::mathml_to_mtef_bytes;
 pub use mtef::{
     check_mathtype_unsupported, check_mathtype_unsupported_latex, make_equation_native,
@@ -85,7 +88,7 @@ pub use ole::{extract_mtef_from_emf, extract_mtef_from_ole, extract_mtef_from_wm
 pub use omml::decode::omml_to_mathml;
 pub use omml::encode::{apply_math_font, apply_math_font_size, mathml_to_omml, mathml_to_omml_xml};
 pub use omml::{check_omml_unsupported, check_omml_unsupported_latex};
-pub use render::emf::{render_emf, render_emf_with_mtef};
+pub use render::emf::{render_emf, render_emf_with_mtef, render_emf_with_source};
 pub use render::svg::{render_svg, SvgPreview};
 pub use render::{render_alpha_at, render_alpha_fit, render_preview, AlphaMask, Preview};
 

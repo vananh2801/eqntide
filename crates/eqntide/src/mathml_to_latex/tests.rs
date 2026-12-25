@@ -333,3 +333,71 @@ fn plain_styled_omml_operator_and_number_runs_omit_spurious_mathrm() {
             .unwrap();
     assert_eq!(mathml_to_latex(&arith_math), "1+2=3");
 }
+
+#[test]
+fn overrides_keep_adjacent_and_nested_scopes_separate_during_partial_regeneration() {
+    let adjacent = MathNode::parse(
+        r#"<math><mi mathvariant="bold">a</mi><mi mathvariant="bold">b</mi><mo>+</mo><mn>3</mn></math>"#,
+    )
+    .unwrap();
+    let overrides = LatexOverrides {
+        slices: vec![
+            (vec![], 0, 1, r"\mathbf{a}".into()),
+            (vec![], 1, 2, r"\mathbf{b}".into()),
+        ],
+    };
+    assert_eq!(
+        mathml_to_latex_with_overrides(&adjacent, &overrides),
+        r"\mathbf{a}\mathbf{b}+3"
+    );
+
+    let frac = MathNode::parse(
+        r#"<math><mfrac><mrow><mi mathvariant="bold">a</mi><mi mathvariant="bold">b</mi></mrow><mn mathvariant="bold">3</mn></mfrac></math>"#,
+    )
+    .unwrap();
+    let frac_overrides = LatexOverrides {
+        slices: vec![
+            (vec![0, 0], 0, 1, r"\mathbf{a}".into()),
+            (vec![0, 0], 1, 2, r"\mathbf{b}".into()),
+        ],
+    };
+    assert_eq!(
+        mathml_to_latex_with_overrides(&frac, &frac_overrides),
+        r"\frac{\mathbf{a}\mathbf{b}}{\mathbf{3}}"
+    );
+
+    let mtef_slice = MathNode::parse(
+        r#"<math><mrow><mi>A</mi><mi>B</mi><mi>C</mi><mo>+</mo><mn>3</mn></mrow></math>"#,
+    )
+    .unwrap();
+    let slice_overrides = LatexOverrides {
+        slices: vec![(vec![0], 0, 3, r"\mathit{ABC}".into())],
+    };
+    assert_eq!(
+        mathml_to_latex_with_overrides(&mtef_slice, &slice_overrides),
+        r"\mathit{ABC}+3"
+    );
+
+    let control_word =
+        MathNode::parse(r#"<math><mo>≤</mo><mi mathvariant="normal">x</mi></math>"#).unwrap();
+    let cw_overrides = LatexOverrides {
+        slices: vec![(vec![], 0, 1, r"\le".into())],
+    };
+    assert_eq!(
+        mathml_to_latex_with_overrides(&control_word, &cw_overrides),
+        r"\le\mathrm{x}"
+    );
+
+    // Multi-child slice interior indices must also block uniform style merging across boundaries.
+    let slice_and_bold = MathNode::parse(
+        r#"<math><mrow><mi mathvariant="bold">a</mi><mi mathvariant="bold">b</mi><mi mathvariant="bold">c</mi></mrow></math>"#,
+    )
+    .unwrap();
+    let multi_slice = LatexOverrides {
+        slices: vec![(vec![0], 0, 2, r"\mathbf{a}\mathbf{b}".into())],
+    };
+    assert_eq!(
+        mathml_to_latex_with_overrides(&slice_and_bold, &multi_slice),
+        r"\mathbf{a}\mathbf{b}\mathbf{c}"
+    );
+}

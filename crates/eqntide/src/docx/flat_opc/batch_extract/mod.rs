@@ -17,7 +17,6 @@ use quick_xml::Reader;
 use rayon::prelude::*;
 
 use crate::error::{Error, Result};
-use crate::mtef::decode::{try_mtef_to_mathml, try_ole_to_mathml};
 use crate::ole::{extract_mtef_from_emf, extract_mtef_from_wmf};
 use crate::omml::decode::{omml_to_mathml, NS_M};
 use crate::xml::{self, intern_ns, intern_prefix, Attr, Element, Node, XML_NS};

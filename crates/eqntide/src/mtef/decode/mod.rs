@@ -28,10 +28,30 @@ mod consts;
 mod embellishment;
 mod entry;
 mod parse;
+mod source;
 mod stream;
 mod templates;
 mod v3;
 mod v5;
+mod verify;
+
+#[cfg(test)]
+pub(crate) use source::{read_tex_source, TexSource};
+#[cfg(test)]
+pub(crate) use verify::verified_tex_source;
+pub(crate) use verify::{
+    collect_tokens_and_spans, source_matches_body, trees_match, verified_source_for_body,
+    NodeTokenSpan,
+};
+
+/// Decoded equation body paired with any independently verified `TeX Input Language` source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedMtef {
+    /// Decoded intermediate MathML tree for the equation body.
+    pub math: MathNode,
+    /// Verified `TeX Input Language` comment attached to the stream, if present and valid.
+    pub verified_source: Option<String>,
+}
 
 /// Intermediate AST node decoded from MTEF v3/v5 binary records before
 /// sub/superscript base relocation and MathML conversion.
@@ -86,6 +106,27 @@ pub(crate) fn try_mtef_to_mathml(data: &[u8]) -> crate::Result<Option<MathNode>>
 pub(crate) fn try_ole_to_mathml(data: &[u8]) -> crate::Result<Option<MathNode>> {
     match extract_mtef_from_ole(data) {
         Some(bytes) => try_mtef_to_mathml(&bytes),
+        None => Ok(None),
+    }
+}
+
+/// Decode an MTEF stream and attach its `TeX Input Language` source only if it verifies
+/// against the decoded body.
+pub fn try_mtef_to_decoded(data: &[u8]) -> crate::Result<Option<DecodedMtef>> {
+    let Some(math) = try_mtef_to_mathml(data)? else {
+        return Ok(None);
+    };
+    let verified_source = verified_source_for_body(data, &math);
+    Ok(Some(DecodedMtef {
+        math,
+        verified_source,
+    }))
+}
+
+/// Extract MTEF from an OLE payload, decode its body, and verify any embedded source comment.
+pub fn try_ole_to_decoded(data: &[u8]) -> crate::Result<Option<DecodedMtef>> {
+    match extract_mtef_from_ole(data) {
+        Some(bytes) => try_mtef_to_decoded(&bytes),
         None => Ok(None),
     }
 }

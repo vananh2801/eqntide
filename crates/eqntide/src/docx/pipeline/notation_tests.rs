@@ -34,9 +34,11 @@ fn document_notation_renders_textbook_previews_and_keeps_canonical_ole_and_omml(
             let mut omml_outputs = Vec::new();
             let mut invariant_parts = std::collections::BTreeMap::new();
             for notation in [SymbolNotation::Ams, SymbolNotation::Textbook] {
-                let canonical_mtef = crate::mtef::build_mtef_with_notation(
+                let selected_source = crate::mtef::select_tex_source(None, &canonical);
+                let canonical_mtef = crate::mtef::build_mtef_with_source(
                     &crate::mathml_to_mtef_bytes(&canonical).unwrap(),
                     notation,
+                    selected_source.as_deref(),
                 );
                 let (output, summary) = convert_bytes_with(
                     &source,
@@ -276,15 +278,23 @@ fn batch_docx_converts_bidirectionally_between_textbook_and_ams() {
     assert!(!ams_ole_mtef.windows(9).any(|win| win == b"MS Gothic"));
 
     // Direction 1 (Textbook -> AMS):
-    // 1a. Legacy OMML containing `⫽` (`U+2AFD`) converts to full AMS (vertical `∥` preview + Malgun Gothic MTEF).
+    // 1a. Legacy OMML containing `⫽` (`U+2AFD`) converts to full AMS (vertical `∥` body + Malgun Gothic MTEF;
+    //     non-ASCII pre-normalization `⫽` omits the comment safely rather than storing non-ASCII).
     let (legacy_to_ams_docx, sum_legacy_ams) =
         convert_bytes_with(&legacy_textbook_source, &ams_opts).unwrap();
     assert_eq!((sum_legacy_ams.converted, sum_legacy_ams.errors), (1, 0));
-    let (legacy_ams_ole, legacy_ams_emf_mtef, legacy_ams_emf) =
+    let (legacy_ams_ole, legacy_ams_emf_mtef, _legacy_ams_emf) =
         extract_single_equation(&legacy_to_ams_docx);
-    assert_eq!(legacy_ams_ole, ams_ole_mtef);
-    assert_eq!(legacy_ams_emf_mtef, ams_emf_mtef);
-    assert_eq!(legacy_ams_emf, ams_emf);
+    let legacy_ams_expected = crate::mtef::build_mtef_with_notation(
+        &crate::mathml_to_mtef_bytes(&canonical).unwrap(),
+        SymbolNotation::Ams,
+    );
+    assert_eq!(legacy_ams_ole, legacy_ams_expected);
+    assert_eq!(legacy_ams_emf_mtef, legacy_ams_expected);
+    assert_eq!(
+        crate::mtef_to_mathml(&legacy_ams_ole).unwrap().to_latex(),
+        crate::mtef_to_mathml(&ams_ole_mtef).unwrap().to_latex()
+    );
 
     // 1b. Existing Textbook MathType OLE re-typesets cleanly to AMS (Malgun Gothic MTEF + AMS EMF).
     let (ole_tb_to_ams_docx, sum_tb_to_ams) =
@@ -305,15 +315,22 @@ fn batch_docx_converts_bidirectionally_between_textbook_and_ams() {
     assert_eq!(re_tb_emf_mtef, tb_emf_mtef);
     assert_eq!(re_tb_emf, tb_emf);
 
-    // 2b. Legacy OMML containing `⫽` (`U+2AFD`) also normalizes MTEF to canonical `0x2225` and matches baseline Textbook.
+    // 2b. Legacy OMML containing `⫽` (`U+2AFD`) also normalizes MTEF to canonical `0x2225` and matches baseline Textbook body.
     let (legacy_to_tb_docx, sum_legacy_tb) =
         convert_bytes_with(&legacy_textbook_source, &textbook_opts).unwrap();
     assert_eq!((sum_legacy_tb.converted, sum_legacy_tb.errors), (1, 0));
-    let (legacy_tb_ole, legacy_tb_emf_mtef, legacy_tb_emf) =
+    let (legacy_tb_ole, legacy_tb_emf_mtef, _legacy_tb_emf) =
         extract_single_equation(&legacy_to_tb_docx);
-    assert_eq!(legacy_tb_ole, tb_ole_mtef);
-    assert_eq!(legacy_tb_emf_mtef, tb_emf_mtef);
-    assert_eq!(legacy_tb_emf, tb_emf);
+    let legacy_tb_expected = crate::mtef::build_mtef_with_notation(
+        &crate::mathml_to_mtef_bytes(&canonical).unwrap(),
+        SymbolNotation::Textbook,
+    );
+    assert_eq!(legacy_tb_ole, legacy_tb_expected);
+    assert_eq!(legacy_tb_emf_mtef, legacy_tb_expected);
+    assert_eq!(
+        crate::mtef_to_mathml(&legacy_tb_ole).unwrap().to_latex(),
+        crate::mtef_to_mathml(&tb_ole_mtef).unwrap().to_latex()
+    );
 
     // Both Textbook and AMS MathType OLE documents convert to identical canonical OMML.
     for (label, docx_bytes) in [

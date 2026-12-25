@@ -3,9 +3,9 @@
 use super::*;
 
 impl Scanner<'_> {
-    pub(super) fn native(&mut self, name: &str) -> Result<Option<MathNode>> {
+    pub(super) fn native(&mut self, name: &str) -> Result<Option<NativeEntry>> {
         if let Some((glyph, tag)) = big_operator(name) {
-            let mut node = MathNode::leaf(tag, glyph);
+            let node = MathNode::leaf(tag, glyph);
             let before = self.pos;
             self.whitespace();
             let mut side = false;
@@ -32,33 +32,59 @@ impl Scanner<'_> {
                     break;
                 }
             }
-            node = match (sub, sup) {
-                (Some(lower), Some(upper)) => MathNode::with_children(
-                    if side { "msubsup" } else { "munderover" },
-                    vec![node, lower, upper],
-                ),
+            let mut entry = match (sub, sup) {
+                (Some(lower), Some(upper)) => {
+                    let base_scope = ScopeNode::blank(&node);
+                    NativeEntry {
+                        math: MathNode::with_children(
+                            if side { "msubsup" } else { "munderover" },
+                            vec![node, lower.math, upper.math],
+                        ),
+                        scope: ScopeNode::with_children(vec![base_scope, lower.scope, upper.scope]),
+                    }
+                }
                 (Some(lower), None) => {
-                    MathNode::with_children(if side { "msub" } else { "munder" }, vec![node, lower])
+                    let base_scope = ScopeNode::blank(&node);
+                    NativeEntry {
+                        math: MathNode::with_children(
+                            if side { "msub" } else { "munder" },
+                            vec![node, lower.math],
+                        ),
+                        scope: ScopeNode::with_children(vec![base_scope, lower.scope]),
+                    }
                 }
                 (None, Some(upper)) => {
-                    MathNode::with_children(if side { "msup" } else { "mover" }, vec![node, upper])
+                    let base_scope = ScopeNode::blank(&node);
+                    NativeEntry {
+                        math: MathNode::with_children(
+                            if side { "msup" } else { "mover" },
+                            vec![node, upper.math],
+                        ),
+                        scope: ScopeNode::with_children(vec![base_scope, upper.scope]),
+                    }
                 }
                 _ => {
                     self.pos = if side { self.pos } else { before };
-                    node
+                    let mut entry = NativeEntry::unscoped(node);
+                    if side {
+                        entry.scope.block_self_contained = true;
+                    }
+                    entry
                 }
             };
             if side {
-                node.set_attr("data-limloc", "subSup");
+                entry.math.set_attr("data-limloc", "subSup");
             }
-            return Ok(Some(node));
+            return Ok(Some(entry));
         }
-        let node = match name {
-            "text" => MathNode::leaf("mtext", &unescape_text(self.argument()?)),
+        let entry = match name {
+            "text" => {
+                NativeEntry::unscoped(MathNode::leaf("mtext", &unescape_text(self.argument()?)))
+            }
             "frac" | "dfrac" | "tfrac" | "sfrac" | "tsfrac" | "atopfrac" => {
                 let num = self.math_argument()?;
                 let den = self.math_argument()?;
-                let mut frac = MathNode::with_children("mfrac", vec![num, den]);
+                let mut frac = MathNode::with_children("mfrac", vec![num.math, den.math]);
                 match name {
                     "dfrac" => frac.set_attr("displaystyle", "true"),
                     "tfrac" => frac.set_attr("displaystyle", "false"),
@@ -70,19 +96,29 @@ impl Scanner<'_> {
                     "atopfrac" => frac.set_attr("linethickness", "0"),
                     _ => {}
                 }
-                frac
+                NativeEntry {
+                    math: frac,
+                    scope: ScopeNode::with_children(vec![num.scope, den.scope]),
+                }
             }
             "binom" | "dbinom" | "tbinom" => {
                 let num = self.math_argument()?;
                 let den = self.math_argument()?;
-                let mut frac = MathNode::with_children("mfrac", vec![num, den]);
+                let mut frac = MathNode::with_children("mfrac", vec![num.math, den.math]);
                 frac.set_attr("linethickness", "0");
                 match name {
                     "dbinom" => frac.set_attr("displaystyle", "true"),
                     "tbinom" => frac.set_attr("displaystyle", "false"),
                     _ => {}
                 }
-                wrap_fenced_frac("(", ")", frac)
+                wrap_fenced_frac(
+                    "(",
+                    ")",
+                    NativeEntry {
+                        math: frac,
+                        scope: ScopeNode::with_children(vec![num.scope, den.scope]),
+                    },
+                )
             }
             "genfrac" => {
                 let left = self.argument()?.trim();
@@ -91,7 +127,7 @@ impl Scanner<'_> {
                 let style = self.argument()?.trim();
                 let num = self.math_argument()?;
                 let den = self.math_argument()?;
-                let mut frac = MathNode::with_children("mfrac", vec![num, den]);
+                let mut frac = MathNode::with_children("mfrac", vec![num.math, den.math]);
                 if matches!(thickness, "0" | "0pt" | "0px" | "none") {
                     frac.set_attr("linethickness", "0");
                 }
@@ -100,13 +136,17 @@ impl Scanner<'_> {
                     "1" => frac.set_attr("displaystyle", "false"),
                     _ => {}
                 }
+                let frac_entry = NativeEntry {
+                    math: frac,
+                    scope: ScopeNode::with_children(vec![num.scope, den.scope]),
+                };
                 if left.is_empty() && right.is_empty() {
-                    frac
+                    frac_entry
                 } else {
                     wrap_fenced_frac(
                         normalize_genfrac_delim(left),
                         normalize_genfrac_delim(right),
-                        frac,
+                        frac_entry,
                     )
                 }
             }
@@ -114,34 +154,59 @@ impl Scanner<'_> {
                 self.whitespace();
                 let body = if self.source[self.pos..].starts_with('{') {
                     let save = self.pos;
-                    let arg = self.argument()?;
+                    let (arg, arg_offset) = self.argument_with_offset()?;
                     if self.source[self.pos..].trim().is_empty() {
-                        parse_fragment_at(arg, self.depth + 1)?
+                        parse_fragment_at(
+                            arg,
+                            self.child_offset(arg_offset, arg.len()),
+                            self.depth + 1,
+                        )?
                     } else {
                         let tail = &self.source[save..];
                         self.pos = self.source.len();
-                        parse_fragment_at(tail, self.depth + 1)?
+                        parse_fragment_at(
+                            tail,
+                            self.child_offset(save, tail.len()),
+                            self.depth + 1,
+                        )?
                     }
                 } else {
-                    let tail = &self.source[self.pos..];
+                    let tail_start = self.pos;
+                    let tail = &self.source[tail_start..];
                     self.pos = self.source.len();
-                    parse_fragment_at(tail, self.depth + 1)?
+                    parse_fragment_at(
+                        tail,
+                        self.child_offset(tail_start, tail.len()),
+                        self.depth + 1,
+                    )?
                 };
-                let mut style = MathNode::with_children("mstyle", vec![body]);
+                let mut style = MathNode::with_children("mstyle", vec![body.math]);
                 style.set_attr(
                     "displaystyle",
                     if name == "textstyle" { "false" } else { "true" },
                 );
-                style
+                let mut scope = ScopeNode::with_children(vec![body.scope]);
+                scope.block_self_contained = true;
+                NativeEntry { math: style, scope }
             }
             "prescript" => {
                 let sup = self.prescript_argument()?;
                 let sub = self.prescript_argument()?;
                 let base = self.math_argument()?;
-                MathNode::with_children(
-                    "mmultiscripts",
-                    vec![base, MathNode::new("mprescripts"), sub, sup],
-                )
+                let prescripts = MathNode::new("mprescripts");
+                let prescripts_scope = ScopeNode::blank(&prescripts);
+                NativeEntry {
+                    math: MathNode::with_children(
+                        "mmultiscripts",
+                        vec![base.math, prescripts, sub.math, sup.math],
+                    ),
+                    scope: ScopeNode::with_children(vec![
+                        base.scope,
+                        prescripts_scope,
+                        sub.scope,
+                        sup.scope,
+                    ]),
+                }
             }
             "enclose" | "boxed" | "cancel" | "bcancel" | "xcancel" => {
                 let notation = match name {
@@ -174,13 +239,16 @@ impl Scanner<'_> {
                     return Err(error("unsupported enclosure notation"));
                 }
                 let body = self.math_argument()?;
-                let mut enclose = MathNode::with_children("menclose", vec![body]);
+                let mut enclose = MathNode::with_children("menclose", vec![body.math]);
                 enclose.set_attr("notation", &notation);
-                enclose
+                NativeEntry {
+                    math: enclose,
+                    scope: ScopeNode::with_children(vec![body.scope]),
+                }
             }
             "mathbb" | "mathfrak" | "mathcal" | "mathscr" | "mathrm" | "mathbf" | "mathit"
             | "boldsymbol" => {
-                let mut node = self.math_argument()?;
+                let mut styled = self.math_argument()?;
                 let style = match name {
                     "mathbb" => "double-struck",
                     "mathfrak" => "fraktur",
@@ -190,68 +258,112 @@ impl Scanner<'_> {
                     "boldsymbol" => "bold-italic",
                     _ => "italic",
                 };
-                fn apply(target: &mut MathNode, value: &str) {
-                    if matches!(target.tag.as_str(), "mi" | "mo" | "mn") {
-                        target.set_attr("mathvariant", value);
-                    }
-                    for child in &mut target.children {
-                        apply(child, value);
-                    }
-                }
-                apply(&mut node, style);
-                node
+                apply_style(&mut styled.math, &mut styled.scope, style);
+                styled.scope.is_style_command = true;
+                styled
             }
             "overset" | "underset" => {
                 let mark = self.math_argument()?;
-                let base = self.math_argument()?;
-                if name == "overset" && base.tag == "munder" {
-                    let mut children = base.children;
-                    children.push(mark);
-                    MathNode::with_children("munderover", children)
-                } else if name == "underset" && base.tag == "mover" {
-                    MathNode::with_children(
-                        "munderover",
-                        vec![base.children[0].clone(), mark, base.children[1].clone()],
-                    )
+                let mut base = self.math_argument()?;
+                if name == "overset" && base.math.tag == "munder" {
+                    base.math.children.push(mark.math);
+                    base.scope.children.push(mark.scope);
+                    NativeEntry {
+                        math: MathNode::with_children("munderover", base.math.children),
+                        scope: ScopeNode::with_children(base.scope.children),
+                    }
+                } else if name == "underset" && base.math.tag == "mover" {
+                    let base_math = base.math.children.remove(0);
+                    let over_math = base.math.children.remove(0);
+                    let base_scope = base.scope.children.remove(0);
+                    let over_scope = base.scope.children.remove(0);
+                    NativeEntry {
+                        math: MathNode::with_children(
+                            "munderover",
+                            vec![base_math, mark.math, over_math],
+                        ),
+                        scope: ScopeNode::with_children(vec![base_scope, mark.scope, over_scope]),
+                    }
                 } else {
-                    MathNode::with_children(
-                        if name == "overset" { "mover" } else { "munder" },
-                        vec![base, mark],
-                    )
+                    NativeEntry {
+                        math: MathNode::with_children(
+                            if name == "overset" { "mover" } else { "munder" },
+                            vec![base.math, mark.math],
+                        ),
+                        scope: ScopeNode::with_children(vec![base.scope, mark.scope]),
+                    }
                 }
             }
             "xrightarrow" | "xleftarrow" => {
-                let below_raw = self.optional_bracket_argument()?;
-                let above_raw = self.argument()?;
+                let below_raw = self.optional_bracket_argument_with_offset()?;
+                let (above_raw, above_offset) = self.argument_with_offset()?;
                 let arrow = MathNode::leaf("mo", if name == "xrightarrow" { "→" } else { "←" });
-                if let Some(below_src) = below_raw.filter(|text| !text.trim().is_empty()) {
-                    let below = parse_fragment_at(below_src, self.depth + 1)?;
+                let arrow_scope = ScopeNode::blank(&arrow);
+                if let Some((below_src, below_offset)) =
+                    below_raw.filter(|(text, _)| !text.trim().is_empty())
+                {
+                    let below = parse_fragment_at(
+                        below_src,
+                        self.child_offset(below_offset, below_src.len()),
+                        self.depth + 1,
+                    )?;
                     if above_raw.trim().is_empty() {
-                        MathNode::with_children("munder", vec![arrow, below])
+                        NativeEntry {
+                            math: MathNode::with_children("munder", vec![arrow, below.math]),
+                            scope: ScopeNode::with_children(vec![arrow_scope, below.scope]),
+                        }
                     } else {
-                        let above = parse_fragment_at(above_raw, self.depth + 1)?;
-                        MathNode::with_children("munderover", vec![arrow, below, above])
+                        let above = parse_fragment_at(
+                            above_raw,
+                            self.child_offset(above_offset, above_raw.len()),
+                            self.depth + 1,
+                        )?;
+                        NativeEntry {
+                            math: MathNode::with_children(
+                                "munderover",
+                                vec![arrow, below.math, above.math],
+                            ),
+                            scope: ScopeNode::with_children(vec![
+                                arrow_scope,
+                                below.scope,
+                                above.scope,
+                            ]),
+                        }
                     }
                 } else {
-                    let above = parse_fragment_at(above_raw, self.depth + 1)?;
-                    MathNode::with_children("mover", vec![arrow, above])
+                    let above = parse_fragment_at(
+                        above_raw,
+                        self.child_offset(above_offset, above_raw.len()),
+                        self.depth + 1,
+                    )?;
+                    NativeEntry {
+                        math: MathNode::with_children("mover", vec![arrow, above.math]),
+                        scope: ScopeNode::with_children(vec![arrow_scope, above.scope]),
+                    }
                 }
             }
             "overaccent" | "underaccent" => {
-                let raw_mark = self.argument()?;
+                let (raw_mark, mark_offset) = self.argument_with_offset()?;
                 let mut mark = if raw_mark.chars().count() == 1 {
-                    MathNode::leaf("mo", raw_mark)
+                    NativeEntry::unscoped(MathNode::leaf("mo", raw_mark))
                 } else {
-                    let mut parsed = parse_at(raw_mark, self.depth + 1)?;
-                    if parsed.children.len() == 1 {
-                        parsed.children.remove(0)
+                    let mut parsed = parse_at(
+                        raw_mark,
+                        self.child_offset(mark_offset, raw_mark.len()),
+                        self.depth + 1,
+                    )?;
+                    if parsed.math.children.len() == 1 {
+                        NativeEntry {
+                            math: parsed.math.children.remove(0),
+                            scope: parsed.scope.children.remove(0),
+                        }
                     } else {
-                        parsed.tag = "mrow".into();
-                        parsed.attrs.clear();
+                        parsed.math.tag = "mrow".into();
+                        parsed.math.attrs.clear();
                         parsed
                     }
                 };
-                mark.set_attr("stretchy", "true");
+                mark.math.set_attr("stretchy", "true");
                 let base = self.math_argument()?;
                 let mut scripted = MathNode::with_children(
                     if name == "overaccent" {
@@ -259,7 +371,7 @@ impl Scanner<'_> {
                     } else {
                         "munder"
                     },
-                    vec![base, mark],
+                    vec![base.math, mark.math],
                 );
                 scripted.set_attr(
                     if name == "overaccent" {
@@ -269,7 +381,10 @@ impl Scanner<'_> {
                     },
                     "true",
                 );
-                scripted
+                NativeEntry {
+                    math: scripted,
+                    scope: ScopeNode::with_children(vec![base.scope, mark.scope]),
+                }
             }
             "doubleoverline" | "doubleunderline" => {
                 let body = self.math_argument()?;
@@ -278,8 +393,8 @@ impl Scanner<'_> {
                 } else {
                     "munder"
                 };
-                let inner = accent(tag, body, "¯");
-                accent(tag, inner, "¯")
+                let inner = accent_entry(tag, body, "¯");
+                accent_entry(tag, inner, "¯")
             }
             "hspace" => {
                 let width = self.argument()?.trim();
@@ -293,7 +408,7 @@ impl Scanner<'_> {
                 }
                 let mut space = MathNode::new("mspace");
                 space.set_attr("width", width);
-                space
+                NativeEntry::unscoped(space)
             }
             "," | ":" | ";" | "!" | " " | "quad" | "qquad" | "enspace" | "thinspace"
             | "medspace" | "thickspace" | "negthinspace" => {
@@ -308,23 +423,27 @@ impl Scanner<'_> {
                 };
                 let mut space = MathNode::new("mspace");
                 space.set_attr("width", width);
-                space
+                NativeEntry::unscoped(space)
             }
             "begin" => {
                 let start = self.pos;
                 let environment = self.argument()?;
                 if matches!(environment, "Bmatrix" | "Vmatrix" | "cases") {
-                    let body = self.environment_body(environment)?;
+                    let (body, body_offset) = self.environment_body_with_offset(environment)?;
                     let matrix = format!("\\begin{{matrix}}{body}\\end{{matrix}}");
-                    let mut parsed = parse_at(&matrix, self.depth + 1)?;
+                    let body_span = self.matrix_body_offset(body_offset, body.len());
+                    let mut parsed = parse_at(&matrix, body_span, self.depth + 1)?;
                     if environment == "cases" {
-                        set_table_alignment(&mut parsed, "left");
+                        set_table_alignment(&mut parsed.math, "left");
                     }
-                    let table = if parsed.children.len() == 1 {
-                        parsed.children.remove(0)
+                    let table = if parsed.math.children.len() == 1 {
+                        NativeEntry {
+                            math: parsed.math.children.remove(0),
+                            scope: parsed.scope.children.remove(0),
+                        }
                     } else {
-                        parsed.tag = "mrow".into();
-                        parsed.attrs.clear();
+                        parsed.math.tag = "mrow".into();
+                        parsed.math.attrs.clear();
                         parsed
                     };
                     let (open, close) = match environment {
@@ -335,20 +454,29 @@ impl Scanner<'_> {
                     let mut left = MathNode::leaf("mo", open);
                     left.set_attr("stretchy", "true");
                     left.set_attr("form", "prefix");
+                    let left_scope = ScopeNode::blank(&left);
                     let mut right = MathNode::leaf("mo", close);
                     right.set_attr("stretchy", "true");
                     right.set_attr("form", "postfix");
-                    MathNode::with_children("mrow", vec![left, table, right])
+                    let right_scope = ScopeNode::blank(&right);
+                    NativeEntry {
+                        math: MathNode::with_children("mrow", vec![left, table.math, right]),
+                        scope: ScopeNode::with_children(vec![left_scope, table.scope, right_scope]),
+                    }
                 } else if environment == "aligned" {
-                    let body = self.environment_body("aligned")?;
+                    let (body, body_offset) = self.environment_body_with_offset("aligned")?;
                     let matrix = format!("\\begin{{matrix}}{body}\\end{{matrix}}");
-                    let mut parsed = parse_at(&matrix, self.depth + 1)?;
-                    set_table_alignment(&mut parsed, "left");
-                    if parsed.children.len() == 1 {
-                        parsed.children.remove(0)
+                    let body_span = self.matrix_body_offset(body_offset, body.len());
+                    let mut parsed = parse_at(&matrix, body_span, self.depth + 1)?;
+                    set_table_alignment(&mut parsed.math, "left");
+                    if parsed.math.children.len() == 1 {
+                        NativeEntry {
+                            math: parsed.math.children.remove(0),
+                            scope: parsed.scope.children.remove(0),
+                        }
                     } else {
-                        parsed.tag = "mrow".into();
-                        parsed.attrs.clear();
+                        parsed.math.tag = "mrow".into();
+                        parsed.math.attrs.clear();
                         parsed
                     }
                 } else if environment != "array" {
@@ -361,9 +489,10 @@ impl Scanner<'_> {
                     {
                         return Err(error("array columns must contain l, c or r"));
                     }
-                    let body = self.environment_body("array")?;
+                    let (body, body_offset) = self.environment_body_with_offset("array")?;
                     let matrix = format!("\\begin{{matrix}}{body}\\end{{matrix}}");
-                    let mut parsed = parse_at(&matrix, self.depth + 1)?;
+                    let body_span = self.matrix_body_offset(body_offset, body.len());
+                    let mut parsed = parse_at(&matrix, body_span, self.depth + 1)?;
                     let aligns = columns
                         .chars()
                         .map(|ch| match ch {
@@ -373,12 +502,15 @@ impl Scanner<'_> {
                         })
                         .collect::<Vec<_>>()
                         .join(" ");
-                    set_table_alignment(&mut parsed, &aligns);
-                    if parsed.children.len() == 1 {
-                        parsed.children.remove(0)
+                    set_table_alignment(&mut parsed.math, &aligns);
+                    if parsed.math.children.len() == 1 {
+                        NativeEntry {
+                            math: parsed.math.children.remove(0),
+                            scope: parsed.scope.children.remove(0),
+                        }
                     } else {
-                        parsed.tag = "mrow".into();
-                        parsed.attrs.clear();
+                        parsed.math.tag = "mrow".into();
+                        parsed.math.attrs.clear();
                         parsed
                     }
                 }
@@ -387,7 +519,7 @@ impl Scanner<'_> {
             _ => {
                 if let Some((tag, glyph)) = accent_spec(name) {
                     let body = self.math_argument()?;
-                    let mut result = accent(tag, body, glyph);
+                    let mut result = accent_entry(tag, body, glyph);
                     // Brace labels are stacked above/below the brace, not side scripts.
                     if matches!(
                         name,
@@ -406,25 +538,46 @@ impl Scanner<'_> {
                         if self.source[self.pos..].starts_with(script) {
                             self.next();
                             let label = self.math_argument()?;
-                            result = MathNode::with_children(tag, vec![result, label]);
+                            result = NativeEntry {
+                                math: MathNode::with_children(tag, vec![result.math, label.math]),
+                                scope: ScopeNode::with_children(vec![result.scope, label.scope]),
+                            };
                         } else {
                             self.pos = before;
                         }
                     }
                     result
                 } else if name == "dots" {
-                    MathNode::leaf("mo", "…")
+                    NativeEntry::unscoped(MathNode::leaf("mo", "…"))
                 } else if let Some(symbol) = symbol_or_alias(name) {
-                    symbol
+                    NativeEntry::unscoped(symbol)
                 } else if let Some(symbol) = crate::catalog::lookup::symbol(name) {
-                    symbol
+                    NativeEntry::unscoped(symbol)
                 } else {
                     return Ok(None);
                 }
             }
         };
-        Ok(Some(node))
+        Ok(Some(entry))
     }
+}
+
+/// Apply `mathvariant` to leaves lacking an explicit inner style, preserving nested style scopes.
+fn apply_style(target: &mut MathNode, scope: &mut ScopeNode, value: &str) -> bool {
+    let mut applied = false;
+    if matches!(target.tag.as_str(), "mi" | "mo" | "mn") && target.attr("mathvariant").is_none() {
+        target.set_attr("mathvariant", value);
+        applied = true;
+    }
+    for (child, child_scope) in target.children.iter_mut().zip(scope.children.iter_mut()) {
+        if apply_style(child, child_scope, value) {
+            applied = true;
+        }
+    }
+    if applied && !scope.is_style_command {
+        scope.self_contained = false;
+    }
+    applied
 }
 
 fn normalize_genfrac_delim(delim: &str) -> &str {
@@ -455,20 +608,26 @@ fn set_table_alignment(target: &mut MathNode, value: &str) {
     }
 }
 
-fn wrap_fenced_frac(open_delim: &str, close_delim: &str, frac: MathNode) -> MathNode {
+fn wrap_fenced_frac(open_delim: &str, close_delim: &str, frac: NativeEntry) -> NativeEntry {
     let mut open = MathNode::leaf("mo", open_delim);
     open.set_attr("stretchy", "true");
     open.set_attr("form", "prefix");
+    let open_scope = ScopeNode::blank(&open);
     let mut close = MathNode::leaf("mo", close_delim);
     close.set_attr("stretchy", "true");
     close.set_attr("form", "postfix");
-    MathNode::with_children("mrow", vec![open, frac, close])
+    let close_scope = ScopeNode::blank(&close);
+    NativeEntry {
+        math: MathNode::with_children("mrow", vec![open, frac.math, close]),
+        scope: ScopeNode::with_children(vec![open_scope, frac.scope, close_scope]),
+    }
 }
 
-fn accent(tag: &str, base: MathNode, glyph: &str) -> MathNode {
+fn accent_entry(tag: &str, base: NativeEntry, glyph: &str) -> NativeEntry {
     let mut mark = MathNode::leaf("mo", glyph);
     mark.set_attr("stretchy", "true");
-    let mut node = MathNode::with_children(tag, vec![base, mark]);
+    let mark_scope = ScopeNode::blank(&mark);
+    let mut node = MathNode::with_children(tag, vec![base.math, mark]);
     node.set_attr(
         if tag == "mover" {
             "accent"
@@ -477,7 +636,10 @@ fn accent(tag: &str, base: MathNode, glyph: &str) -> MathNode {
         },
         "true",
     );
-    node
+    NativeEntry {
+        math: node,
+        scope: ScopeNode::with_children(vec![base.scope, mark_scope]),
+    }
 }
 
 fn accent_spec(name: &str) -> Option<(&'static str, &'static str)> {

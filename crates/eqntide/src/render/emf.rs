@@ -127,13 +127,40 @@ impl Writer {
 }
 
 /// Draw `math` (a `<math>` tree) at `font_pt` points per em, as EMF.
-/// Automatically encodes `math` to MTEF 5.0 and embeds it inside an `EMR_COMMENT` record.
+/// Automatically encodes `math` to MTEF 5.0 via the shared builder and embeds it
+/// inside an `EMR_COMMENT` record with any verified generated `TeX Input Language` comment.
 pub fn render_emf(math: &MathNode, font_pt: f32) -> Result<EmfPreview> {
+    let selected = crate::mtef::select_tex_source(None, math);
     let mtef = crate::mtef::encode::mathml_to_mtef_bytes(math)
         .ok()
-        .filter(|b| !b.is_empty())
-        .map(|b| crate::mtef::build_mtef(&b));
+        .filter(|bytes| !bytes.is_empty())
+        .map(|bytes| {
+            crate::mtef::build_mtef_with_source(
+                &bytes,
+                crate::SymbolNotation::default(),
+                selected.as_deref(),
+            )
+        });
     render_emf_with_mtef(math, font_pt, mtef.as_deref())
+}
+
+/// Draw canonical `math` at `font_pt` using `symbol_notation` for display glyphs while
+/// encoding canonical MTEF 5.0 with `committed_source` (or verified generated LaTeX fallback).
+pub fn render_emf_with_source(
+    math: &MathNode,
+    font_pt: f32,
+    symbol_notation: crate::SymbolNotation,
+    committed_source: Option<&str>,
+) -> Result<EmfPreview> {
+    let selected = crate::mtef::select_tex_source(committed_source, math);
+    let mtef = crate::mtef::encode::mathml_to_mtef_bytes(math)
+        .ok()
+        .filter(|bytes| !bytes.is_empty())
+        .map(|bytes| {
+            crate::mtef::build_mtef_with_source(&bytes, symbol_notation, selected.as_deref())
+        });
+    let display_math = crate::apply_symbol_notation(math, symbol_notation);
+    render_emf_with_mtef(&display_math, font_pt, mtef.as_deref())
 }
 
 /// Draw `math` (a `<math>` tree) at `font_pt` points per em, as EMF.

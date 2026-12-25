@@ -21,18 +21,40 @@ pub fn mathml_to_flat_opc_with_notation(
     font_pt: f32,
     symbol_notation: crate::SymbolNotation,
 ) -> Result<String> {
-    mathml_to_flat_opc_with_metrics(math, mode, font_pt, symbol_notation).map(|output| output.xml)
+    mathml_to_flat_opc_with_source(math, mode, font_pt, symbol_notation, None)
+        .map(|output| output.xml)
 }
 
-/// Package a single equation (`MathNode`) into Flat OPC XML and return any rendered EMF metrics.
-///
-/// `symbol_notation` affects the backsim font and rendered EMF preview of [`FlatOpcMode::ModernMathtypeOleEmf`];
-/// embedded OMML and MTEF payloads always remain canonical.
-pub(crate) fn mathml_to_flat_opc_with_metrics(
+/// Package a single equation (`MathNode`) into Flat OPC XML, embedding `committed_source`
+/// as an MTEF `TeX Input Language` comment when verified and supported in `ModernMathtypeOleEmf` mode.
+pub fn mathml_to_flat_opc_with_source(
     math: &MathNode,
     mode: FlatOpcMode,
     font_pt: f32,
     symbol_notation: crate::SymbolNotation,
+    committed_source: Option<&str>,
+) -> Result<FlatOpcPackageOutput> {
+    let verified_source = match mode {
+        FlatOpcMode::ModernOmml => None,
+        FlatOpcMode::ModernMathtypeOleEmf => crate::mtef::select_tex_source(committed_source, math),
+    };
+    mathml_to_flat_opc_with_metrics_and_source(
+        math,
+        mode,
+        font_pt,
+        symbol_notation,
+        verified_source.as_deref(),
+    )
+}
+
+/// Package a single equation (`MathNode`) into Flat OPC XML, optionally embedding a verified
+/// `TeX Input Language` source comment into the single MTEF stream shared by OLE and EMF.
+pub(crate) fn mathml_to_flat_opc_with_metrics_and_source(
+    math: &MathNode,
+    mode: FlatOpcMode,
+    font_pt: f32,
+    symbol_notation: crate::SymbolNotation,
+    source: Option<&str>,
 ) -> Result<FlatOpcPackageOutput> {
     let mut pkg =
         Element::new(Some(NS_PKG), Some("pkg"), "package").with_nsdecl(Some("pkg"), NS_PKG);
@@ -44,6 +66,7 @@ pub(crate) fn mathml_to_flat_opc_with_metrics(
         build_root_rels(),
     ));
 
+    let mut emf = None;
     let mut width_pt = None;
     let mut height_pt = None;
     let mut depth_pt = None;
@@ -79,15 +102,12 @@ pub(crate) fn mathml_to_flat_opc_with_metrics(
             if mtef_bytes.is_empty() {
                 return Err(Error::InvalidMtef("empty MTEF stream generated".into()));
             }
-            let native_stream = if symbol_notation == crate::SymbolNotation::default() {
-                make_equation_native(&mtef_bytes)
-            } else {
-                crate::mtef::make_equation_native_with_notation(&mtef_bytes, symbol_notation)
-            };
-            let ole_bin = make_ole(&native_stream)?;
-            // Template record tags (3/5) overlap MTEF version bytes.
-            // Pass a complete stream, never let the renderer guess from raw records.
-            let complete_mtef = crate::mtef::build_mtef_with_notation(&mtef_bytes, symbol_notation);
+            // One MTEF stream feeds both the OLE object and the EMF preview.
+            // Template record tags (3/5) overlap MTEF version bytes, so the renderer
+            // always receives the complete stream and never guesses from raw records.
+            let complete_mtef =
+                crate::mtef::build_mtef_with_source(&mtef_bytes, symbol_notation, source);
+            let ole_bin = make_ole(&crate::mtef::wrap_equation_native(&complete_mtef))?;
             let display_math = crate::apply_symbol_notation(math, symbol_notation);
             let emf_pic = render_emf_with_mtef(&display_math, font_pt, Some(&complete_mtef))?;
             width_pt = Some(emf_pic.width_pt);
@@ -108,11 +128,13 @@ pub(crate) fn mathml_to_flat_opc_with_metrics(
 
             pkg.push(make_binary_part(&bin_part_name, CT_OLEOBJECT, &ole_bin));
             pkg.push(make_binary_part(&img_part_name, CT_EMF, &emf_pic.emf));
+            emf = Some(emf_pic.emf);
         }
     }
 
     Ok(FlatOpcPackageOutput {
         xml: serialize_flat_opc_package(&pkg),
+        emf,
         width_pt,
         height_pt,
         depth_pt,

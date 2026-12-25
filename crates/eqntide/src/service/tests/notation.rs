@@ -42,11 +42,17 @@ fn snippet_notation_renders_textbook_previews_and_keeps_canonical_omml_and_mtef(
         let canonical = parse_latex_to_mathml(latex).unwrap();
         let ams_math = apply_symbol_notation(&canonical, SymbolNotation::Ams);
         let textbook_math = apply_symbol_notation(&canonical, SymbolNotation::Textbook);
-        let canonical_mtef =
-            crate::mtef::build_mtef(&crate::mathml_to_mtef_bytes(&canonical).unwrap());
-        let ams_mtef = crate::mtef::build_mtef_with_notation(
-            &crate::mathml_to_mtef_bytes(&canonical).unwrap(),
+        let mtef_body = crate::mathml_to_mtef_bytes(&canonical).unwrap();
+        let verified_source = crate::mtef::select_tex_source(Some(latex), &canonical);
+        let canonical_mtef = crate::mtef::build_mtef_with_source(
+            &mtef_body,
+            SymbolNotation::Textbook,
+            verified_source.as_deref(),
+        );
+        let ams_mtef = crate::mtef::build_mtef_with_source(
+            &mtef_body,
             SymbolNotation::Ams,
+            verified_source.as_deref(),
         );
         let ams_emf_with_mtef = crate::render_emf_with_mtef(&ams_math, 12.0, Some(&ams_mtef))
             .unwrap()
@@ -113,8 +119,8 @@ fn snippet_notation_renders_textbook_previews_and_keeps_canonical_omml_and_mtef(
                         assert_eq!(&content, invariant_results.get(target).unwrap(), "{target}");
                     }
                 }
-                if let Some(latex) = &response.latex {
-                    assert_eq!(*latex, canonical.to_latex());
+                if let Some(response_latex) = &response.latex {
+                    assert_eq!(response_latex, latex);
                 }
                 if let Some(mathml) = &response.mathml {
                     assert_eq!(*mathml, canonical.to_xml());
@@ -161,7 +167,7 @@ fn snippet_notation_renders_textbook_previews_and_keeps_canonical_omml_and_mtef(
                         assert_eq!(mtef_decoded.to_xml().contains('∥'), has_parallel);
                         assert_eq!(mtef_decoded.to_latex(), canonical.to_latex());
                     }
-                    "latex" => assert_eq!(response.result, canonical.to_latex()),
+                    "latex" => assert_eq!(response.result, latex),
                     "mathml" => assert_eq!(response.result, canonical.to_xml()),
                     "emf" | "emf_base64" => {
                         let emf_bytes = crate::base64_decode(&response.result).unwrap();

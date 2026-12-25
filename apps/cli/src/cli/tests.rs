@@ -1065,3 +1065,110 @@ fn symbol_notation_cli_renders_textbook_mathtype_previews_and_keeps_canonical_om
             .all(|outputs| outputs[0] == outputs[1]));
     }
 }
+
+#[test]
+fn cli_convert_mathtype_embeds_equivalent_latex_in_every_object_and_preview() {
+    use std::io::Read;
+
+    let temp_dir = tempfile::tempdir().unwrap();
+    let src_file = temp_dir.path().join("input.docx");
+    let dst_file = temp_dir.path().join("output.docx");
+
+    let omml_one = eqntide::mathml_to_omml_xml(
+        &eqntide::latex::parse_latex_to_mathml(r"\frac{x+1}{2}").unwrap(),
+    )
+    .unwrap();
+    let omml_two = eqntide::mathml_to_omml_xml(
+        &eqntide::latex::parse_latex_to_mathml(r"\alpha+\beta").unwrap(),
+    )
+    .unwrap();
+    let omml_vi = eqntide::mathml_to_omml_xml(
+        &eqntide::latex::parse_latex_to_mathml(r"\text{Bước 1}").unwrap(),
+    )
+    .unwrap();
+    let doc_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+  <w:body>
+    <w:p>{omml_one}{omml_two}{omml_vi}</w:p>
+  </w:body>
+</w:document>"#
+    );
+    let ct_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+    {
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(&src_file).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("[Content_Types].xml", options).unwrap();
+        writer.write_all(ct_xml.as_bytes()).unwrap();
+        writer.start_file("word/document.xml", options).unwrap();
+        writer.write_all(doc_xml.as_bytes()).unwrap();
+        writer.finish().unwrap();
+    }
+
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = run_with_io(
+        [
+            "eqntide-cli",
+            "--to",
+            "mathtype",
+            src_file.to_str().unwrap(),
+            "-o",
+            dst_file.to_str().unwrap(),
+        ],
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(code, 0, "stderr: {}", String::from_utf8_lossy(&err));
+
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(&dst_file).unwrap()).unwrap();
+    let mut sources = Vec::new();
+    for index in 1..=3 {
+        let mut ole = Vec::new();
+        archive
+            .by_name(&format!("word/embeddings/oleObject{index}.bin"))
+            .unwrap()
+            .read_to_end(&mut ole)
+            .unwrap();
+        let mut emf = Vec::new();
+        archive
+            .by_name(&format!("word/media/equation{index}.emf"))
+            .unwrap()
+            .read_to_end(&mut emf)
+            .unwrap();
+
+        let ole_mtef = eqntide::extract_mtef_from_ole(&ole).unwrap();
+        let emf_mtef = eqntide::extract_mtef_from_emf(&emf).unwrap();
+        assert_eq!(ole_mtef, emf_mtef, "equation #{index}");
+
+        let ole_decoded = eqntide::try_ole_to_decoded(&ole).unwrap().unwrap();
+        let emf_decoded = eqntide::try_mtef_to_decoded(&emf_mtef).unwrap().unwrap();
+        assert_eq!(ole_decoded.verified_source, emf_decoded.verified_source);
+        sources.push(ole_decoded.verified_source);
+    }
+    assert_eq!(
+        sources[0].as_deref(),
+        Some(
+            eqntide::latex::parse_latex_to_mathml(r"\frac{x+1}{2}")
+                .unwrap()
+                .to_latex()
+                .as_str()
+        )
+    );
+    assert_eq!(
+        sources[1].as_deref(),
+        Some(
+            eqntide::latex::parse_latex_to_mathml(r"\alpha+\beta")
+                .unwrap()
+                .to_latex()
+                .as_str()
+        )
+    );
+    assert_eq!(sources[2], None);
+}

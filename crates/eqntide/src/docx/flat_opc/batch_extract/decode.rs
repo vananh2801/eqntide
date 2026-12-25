@@ -119,7 +119,7 @@ pub(super) fn decode_inline_shape_container(
         };
         saw_metafile_mtef = true;
         let repaired_mtef = crate::ole::repair_legacy_metafile_mtef(raw_mtef, ole_bytes);
-        if let Some(result) = try_mtef_to_mathml(&repaired_mtef).transpose() {
+        if let Some(result) = crate::mtef::decode::try_mtef_to_decoded(&repaired_mtef).transpose() {
             return decoded_binary(result, || {
                 FlatOpcDiagnosticPayload::Binary(
                     metafile_filename(part_name, &part.content_type, img_bytes),
@@ -137,7 +137,7 @@ pub(super) fn decode_inline_shape_container(
     }
 
     if let Some(bytes) = ole_bytes {
-        if let Some(result) = try_ole_to_mathml(bytes).transpose() {
+        if let Some(result) = crate::mtef::decode::try_ole_to_decoded(bytes).transpose() {
             return decoded_binary(result, || {
                 FlatOpcDiagnosticPayload::Binary("ole.bin".to_owned(), bytes.to_vec())
             });
@@ -183,14 +183,18 @@ pub(super) fn decode_inline_shape_container(
 }
 
 fn decoded_binary(
-    result: crate::Result<crate::MathNode>,
+    result: crate::Result<crate::mtef::decode::DecodedMtef>,
     payload: impl FnOnce() -> FlatOpcDiagnosticPayload,
 ) -> FlatOpcExtractedItem {
     match result {
-        Ok(math) => FlatOpcExtractedItem {
+        Ok(decoded) => FlatOpcExtractedItem {
             is_equation: true,
             ok: true,
-            latex: Some(math.to_latex()),
+            latex: Some(
+                decoded
+                    .verified_source
+                    .unwrap_or_else(|| decoded.math.to_latex()),
+            ),
             error: None,
             diagnostic_payload: None,
         },

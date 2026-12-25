@@ -65,22 +65,26 @@ fn parse_package_part(child: &Element) -> Option<(String, PartData)> {
 }
 
 /// Internal conversion stage helper.
-fn mathml_from_metafile(data: &[u8]) -> Option<Result<MathNode>> {
+fn decoded_from_metafile(data: &[u8]) -> Option<Result<DecodedMtef>> {
     let mtef = extract_mtef_from_emf(data).or_else(|| extract_mtef_from_wmf(data))?;
-    try_mtef_to_mathml(&mtef).transpose()
+    try_mtef_to_decoded(&mtef).transpose()
 }
 
 /// Internal conversion stage helper.
-fn mathml_from_binary(data: &[u8]) -> Option<Result<MathNode>> {
-    mathml_from_metafile(data).or_else(|| try_ole_to_mathml(data).transpose())
+fn decoded_from_binary(data: &[u8]) -> Option<Result<DecodedMtef>> {
+    decoded_from_metafile(data).or_else(|| try_ole_to_decoded(data).transpose())
 }
 
 /// Internal conversion stage helper.
-fn first_omml_math(root: &Element) -> Option<MathNode> {
+fn first_omml_math(root: &Element) -> Option<DecodedMtef> {
     root.iter().into_iter().find_map(|element| {
         (element.is(NS_M, "oMath") || element.local == "oMath")
             .then(|| omml_to_mathml(element).ok())
             .flatten()
+            .map(|math| DecodedMtef {
+                math,
+                verified_source: None,
+            })
     })
 }
 
@@ -89,7 +93,7 @@ fn ole_math_in_document(
     document: &Element,
     parts: &HashMap<String, PartData>,
     relationships: &HashMap<String, String>,
-) -> Option<Result<MathNode>> {
+) -> Option<Result<DecodedMtef>> {
     document.iter().into_iter().find_map(|element| {
         let is_candidate = element.is(NS_O, "OLEObject")
             || element.local == "OLEObject"
@@ -108,7 +112,7 @@ fn ole_math_in_document(
                     .map(|attr| attr.value.as_str())
             })
             .or_else(|| element.attr(None, "id"))?;
-        try_ole_to_mathml(related_binary(parts, relationships, relationship_id)?).transpose()
+        try_ole_to_decoded(related_binary(parts, relationships, relationship_id)?).transpose()
     })
 }
 
@@ -117,7 +121,7 @@ fn metafile_math_in_document(
     document: &Element,
     parts: &HashMap<String, PartData>,
     relationships: &HashMap<String, String>,
-) -> Option<Result<MathNode>> {
+) -> Option<Result<DecodedMtef>> {
     let ole = document.iter().into_iter().find_map(|element| {
         if element.local != "OLEObject" {
             return None;
@@ -133,7 +137,7 @@ fn metafile_math_in_document(
             let data = related_binary(parts, relationships, &relationship_id)?;
             let mtef = extract_mtef_from_emf(data).or_else(|| extract_mtef_from_wmf(data))?;
             let mtef = crate::ole::repair_legacy_metafile_mtef(mtef, ole);
-            try_mtef_to_mathml(&mtef).transpose()
+            try_mtef_to_decoded(&mtef).transpose()
         })
 }
 
@@ -141,30 +145,30 @@ fn metafile_math_in_document(
 fn document_mathtype_math(
     document: &Element,
     parts: &HashMap<String, PartData>,
-) -> Option<Result<MathNode>> {
+) -> Option<Result<DecodedMtef>> {
     let relationships = document_relationships(parts);
     metafile_math_in_document(document, parts, &relationships)
         .or_else(|| ole_math_in_document(document, parts, &relationships))
 }
 
 /// Internal conversion stage helper.
-fn fallback_binary_math(parts: &HashMap<String, PartData>) -> Option<Result<MathNode>> {
+fn fallback_binary_math(parts: &HashMap<String, PartData>) -> Option<Result<DecodedMtef>> {
     let binaries: Vec<_> = parts
         .values()
         .filter_map(|part| part.binary_data.as_deref())
         .collect();
     binaries
         .iter()
-        .find_map(|data| mathml_from_metafile(data))
+        .find_map(|data| decoded_from_metafile(data))
         .or_else(|| {
             binaries
                 .iter()
-                .find_map(|data| try_ole_to_mathml(data).transpose())
+                .find_map(|data| try_ole_to_decoded(data).transpose())
         })
 }
 
 /// Internal conversion stage helper.
-fn fallback_xml_math(parts: &HashMap<String, PartData>) -> Option<MathNode> {
+fn fallback_xml_math(parts: &HashMap<String, PartData>) -> Option<DecodedMtef> {
     parts
         .values()
         .filter_map(|part| part.xml_data.as_ref())
@@ -172,7 +176,10 @@ fn fallback_xml_math(parts: &HashMap<String, PartData>) -> Option<MathNode> {
 }
 
 /// Internal conversion stage helper.
-pub(super) fn extract_from_package(pkg_el: &Element, kind: FlatOpcInputKind) -> Result<MathNode> {
+pub(super) fn extract_from_package(
+    pkg_el: &Element,
+    kind: FlatOpcInputKind,
+) -> Result<DecodedMtef> {
     let mut parts: HashMap<String, PartData> = HashMap::new();
 
     for child in pkg_el.elements() {
@@ -217,7 +224,7 @@ pub(super) fn extract_from_package(pkg_el: &Element, kind: FlatOpcInputKind) -> 
 }
 
 /// Internal conversion stage helper.
-fn raw_snippet_binary_math(root: &Element) -> Option<Result<MathNode>> {
+fn raw_snippet_binary_math(root: &Element) -> Option<Result<DecodedMtef>> {
     let mut binaries = Vec::new();
     for el in root.iter() {
         if el.local == "binData" || el.local == "binaryData" {
@@ -239,12 +246,15 @@ fn raw_snippet_binary_math(root: &Element) -> Option<Result<MathNode>> {
     // The order of binary parts in a selection must not decide which copy wins.
     binaries
         .iter()
-        .find_map(|data| mathml_from_metafile(data))
-        .or_else(|| binaries.iter().find_map(|data| mathml_from_binary(data)))
+        .find_map(|data| decoded_from_metafile(data))
+        .or_else(|| binaries.iter().find_map(|data| decoded_from_binary(data)))
 }
 
 /// Internal conversion stage helper.
-pub(super) fn extract_from_raw_snippet(root: &Element, kind: FlatOpcInputKind) -> Result<MathNode> {
+pub(super) fn extract_from_raw_snippet(
+    root: &Element,
+    kind: FlatOpcInputKind,
+) -> Result<DecodedMtef> {
     let math = match kind {
         FlatOpcInputKind::Auto => first_omml_math(root)
             .map(Ok)

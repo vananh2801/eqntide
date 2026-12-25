@@ -6,7 +6,7 @@ use super::*;
 pub(super) fn rewrite_script_pairs(
     src: &str,
     marker: &str,
-    nodes: &mut Vec<MathNode>,
+    nodes: &mut Vec<NativeEntry>,
     depth: usize,
 ) -> Result<String> {
     if depth > MAX_DEPTH {
@@ -23,9 +23,9 @@ pub(super) fn rewrite_script_pairs(
 }
 
 /// Normalize consecutive and nested prime superscripts into single prime glyphs.
-pub(super) fn flatten_prime_superscripts(node: &mut MathNode) {
-    for child in &mut node.children {
-        flatten_prime_superscripts(child);
+pub(super) fn flatten_prime_superscripts(node: &mut MathNode, scope: &mut ScopeNode) {
+    for (child, child_scope) in node.children.iter_mut().zip(scope.children.iter_mut()) {
+        flatten_prime_superscripts(child, child_scope);
     }
     let mut idx = 0;
     while idx + 1 < node.children.len() {
@@ -38,8 +38,11 @@ pub(super) fn flatten_prime_superscripts(node: &mut MathNode) {
                 let sum = left_count.saturating_add(right_count);
                 if sum <= 3 {
                     node.children.remove(idx + 1);
+                    scope.children.remove(idx + 1);
                     node.children[idx].children[1] =
                         MathNode::leaf("mo", prime_glyph_for_count(sum));
+                    scope.children[idx].children[1] =
+                        ScopeNode::blank(&node.children[idx].children[1]);
                     continue;
                 }
             }
@@ -55,6 +58,8 @@ pub(super) fn flatten_prime_superscripts(node: &mut MathNode) {
                     if sum <= 3 {
                         let inner_base = node.children[0].children.remove(0);
                         node.children[0] = inner_base;
+                        let inner_scope = scope.children[0].children.remove(0);
+                        scope.children[0] = inner_scope;
                         Some(sum)
                     } else {
                         None
@@ -69,6 +74,7 @@ pub(super) fn flatten_prime_superscripts(node: &mut MathNode) {
             };
             if let Some(total) = combined {
                 node.children[1] = MathNode::leaf("mo", prime_glyph_for_count(total));
+                scope.children[1] = ScopeNode::blank(&node.children[1]);
             }
         }
     }
@@ -87,7 +93,7 @@ struct ScriptRewriter<'a> {
     src: &'a str,
     pos: usize,
     marker: &'a str,
-    nodes: &'a mut Vec<MathNode>,
+    nodes: &'a mut Vec<NativeEntry>,
     depth: usize,
 }
 
@@ -458,15 +464,25 @@ impl<'a> ScriptRewriter<'a> {
                             } else {
                                 (arg2, arg1)
                             };
-                            let base_node = parse_fragment(&atom, self.marker, self.nodes)?;
-                            let sub_node = parse_fragment(&sub_src, self.marker, self.nodes)?;
-                            let sup_node = parse_fragment(&sup_src, self.marker, self.nodes)?;
+                            let base_entry = parse_fragment(&atom, self.marker, self.nodes)?;
+                            let sub_entry = parse_fragment(&sub_src, self.marker, self.nodes)?;
+                            let sup_entry = parse_fragment(&sup_src, self.marker, self.nodes)?;
                             let msubsup = MathNode::with_children(
                                 "msubsup",
-                                vec![base_node, sub_node, sup_node],
+                                vec![base_entry.math, sub_entry.math, sup_entry.math],
                             );
+                            let msubsup_scope = ScopeNode {
+                                span: None,
+                                self_contained: false,
+                                is_style_command: false,
+                                block_self_contained: false,
+                                children: vec![base_entry.scope, sub_entry.scope, sup_entry.scope],
+                            };
                             let idx = self.nodes.len();
-                            self.nodes.push(msubsup);
+                            self.nodes.push(NativeEntry {
+                                math: msubsup,
+                                scope: msubsup_scope,
+                            });
                             atom = format!("\\text{{{}{}}}", self.marker, encode_marker_index(idx));
                             continue;
                         }

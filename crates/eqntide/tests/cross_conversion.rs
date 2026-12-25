@@ -44,7 +44,12 @@ fn roundtrip_text_through_mathtype(math: &MathNode, expected: &str) -> MathNode 
     assert_eq!(spaces, expected.matches(' ').count());
 
     let emf = render_emf(math, 12.0).unwrap();
-    assert_eq!(extract_mtef_from_emf(&emf.emf).unwrap(), mtef);
+    let expected_emf_mtef = eqntide::mtef::build_mtef_with_source(
+        &records,
+        eqntide::SymbolNotation::default(),
+        eqntide::mtef::select_tex_source(None, math).as_deref(),
+    );
+    assert_eq!(extract_mtef_from_emf(&emf.emf).unwrap(), expected_emf_mtef);
     assert!(!render_preview(math, 12.0).unwrap().png.is_empty());
     decoded
 }

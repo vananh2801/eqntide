@@ -37,7 +37,7 @@ fn parse_with_version(data: &[u8], version: u8) -> Result<Vec<MtefObj>> {
     Ok(objects)
 }
 
-fn skip_stream_header(stream: &mut ByteStream<'_>, version: u8) {
+pub(super) fn skip_stream_header(stream: &mut ByteStream<'_>, version: u8) {
     let _ = stream.uint8();
     let _ = stream.uint8();
     let _ = stream.uint8();

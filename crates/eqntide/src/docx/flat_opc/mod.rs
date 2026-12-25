@@ -31,8 +31,11 @@ mod package;
 pub use base64::{base64_decode, base64_encode};
 use builders::*;
 use decode::*;
-pub(crate) use package::mathml_to_flat_opc_with_metrics;
-pub use package::{mathml_to_flat_opc, mathml_to_flat_opc_with_notation};
+#[cfg(test)]
+pub(crate) use package::mathml_to_flat_opc_with_metrics_and_source;
+pub use package::{
+    mathml_to_flat_opc, mathml_to_flat_opc_with_notation, mathml_to_flat_opc_with_source,
+};
 
 mod batch_extract;
 
@@ -40,9 +43,8 @@ use std::collections::HashMap;
 
 use crate::error::{Error, Result};
 use crate::mathml::MathNode;
-use crate::mtef::decode::{try_mtef_to_mathml, try_ole_to_mathml};
+use crate::mtef::decode::{try_mtef_to_decoded, try_ole_to_decoded, DecodedMtef};
 use crate::mtef::encode::mathml_to_mtef_bytes;
-use crate::mtef::make_equation_native;
 use crate::ole::{extract_mtef_from_emf, extract_mtef_from_wmf, make_ole};
 use crate::omml::decode::{omml_to_mathml, NS_M};
 use crate::omml::encode::{apply_math_font, mathml_to_omml};
@@ -153,12 +155,18 @@ pub enum FlatOpcBatchExtractOutcome {
     },
 }
 
-/// Packaged Flat OPC XML paired with rendered equation dimensions when available.
+/// Packaged Flat OPC XML paired with rendered EMF preview bytes and dimensions when available.
 #[derive(Debug, Clone)]
-pub(crate) struct FlatOpcPackageOutput {
+pub struct FlatOpcPackageOutput {
+    /// Serialized Flat OPC XML package.
     pub xml: String,
+    /// Rendered EMF preview bytes when packaged for Modern MathType.
+    pub emf: Option<Vec<u8>>,
+    /// Rendered equation width in points.
     pub width_pt: Option<f32>,
+    /// Rendered equation height in points.
     pub height_pt: Option<f32>,
+    /// Rendered equation baseline depth in points.
     pub depth_pt: Option<f32>,
 }
 
@@ -181,12 +189,27 @@ pub fn flat_opc_to_mathml(xml_str: &str) -> Result<MathNode> {
     flat_opc_to_mathml_with_kind(xml_str, FlatOpcInputKind::Auto)
 }
 
+/// Parse a Flat OPC (`pkg:package`) XML string or raw Word XML selection snippet into a
+/// decoded equation body paired with any independently verified `TeX Input Language` source.
+pub fn flat_opc_to_decoded(xml_str: &str) -> Result<DecodedMtef> {
+    flat_opc_to_decoded_with_kind(xml_str, FlatOpcInputKind::Auto)
+}
+
 /// Parse a Flat OPC (`pkg:package`) XML string or raw Word XML selection snippet into MathML
 /// ([`MathNode`]), using `kind` to disambiguate mixed packages containing both OMML and MathType.
 pub(crate) fn flat_opc_to_mathml_with_kind(
     xml_str: &str,
     kind: FlatOpcInputKind,
 ) -> Result<MathNode> {
+    flat_opc_to_decoded_with_kind(xml_str, kind).map(|decoded| decoded.math)
+}
+
+/// Parse a Flat OPC (`pkg:package`) XML string or raw Word XML selection snippet into a
+/// decoded equation body paired with any independently verified `TeX Input Language` source.
+pub(crate) fn flat_opc_to_decoded_with_kind(
+    xml_str: &str,
+    kind: FlatOpcInputKind,
+) -> Result<DecodedMtef> {
     let root = xml::parse(xml_str.as_bytes())?;
 
     if root.is(NS_PKG, "package") || root.is(NS_PKG_LEGACY, "package") || root.local == "package" {
