@@ -168,3 +168,202 @@ fn empty_row_highlights_fill_unused_actions_across_themes_and_scales() {
         println!("Pin captures: {}", directory.keep().display());
     }
 }
+
+fn click_footer_pin_button(app: &mut App, context: &egui::Context) -> u64 {
+    let toolbar = app.pins.toolbar.unwrap().center();
+    full_frame(
+        app,
+        context,
+        vec![egui::Event::PointerMoved(toolbar), pointer(toolbar, true)],
+    );
+    let release_frame = context.cumulative_frame_nr();
+    full_frame(app, context, vec![pointer(toolbar, false)]);
+    release_frame
+}
+
+#[test]
+fn footer_pin_button_toggles_open_footer_picker_and_restores_focus() {
+    for source_focus in [false, true] {
+        let mut app = app();
+        app.pins.store.slots[0] = Some(formula("x"));
+        app.editor.replace(&formula("y"));
+        let equation = app.editor.math();
+        let snapshot = app.pins.store.slots.clone();
+        let context = egui::Context::default();
+        if source_focus {
+            prepare_source(&mut app, &context, "y", 1, 1);
+            app.active_editor_focus = crate::settings::StartupFocus::Latex;
+        } else {
+            full_frame(&mut app, &context, vec![]);
+            context.memory_mut(|memory| memory.request_focus(egui::Id::unique("equation-canvas")));
+            full_frame(&mut app, &context, vec![]);
+        }
+        let latex_before = app.latex.clone();
+
+        click_footer_pin_button(&mut app, &context);
+        assert!(app.pins.open);
+        assert!(app.pins.placement == Placement::Footer);
+        assert!(app.pins.popup.is_some());
+
+        let dismiss_frame = click_footer_pin_button(&mut app, &context);
+        assert!(!app.pins.open);
+        assert_eq!(app.pins.dismissed_frame, Some(dismiss_frame));
+        assert_eq!(app.pins.store.slots, snapshot);
+        assert_eq!(app.editor.math(), equation);
+        assert_eq!(app.latex, latex_before);
+
+        full_frame(&mut app, &context, vec![]);
+        assert!(!app.pins.open);
+        let expected_focus = if source_focus {
+            egui::Id::unique("latex-source")
+        } else {
+            egui::Id::unique("equation-canvas")
+        };
+        assert!(context.memory(|memory| memory.has_focus(expected_focus)));
+    }
+}
+
+#[test]
+fn footer_pin_button_dismisses_canvas_and_source_caret_pickers_without_repositioning() {
+    for typed in [true, false] {
+        // Canvas caret-anchored picker (\pin or Ctrl+D).
+        let mut canvas_app = app();
+        canvas_app.pins.store.slots[0] = Some(formula("x"));
+        canvas_app.editor.replace(&formula("z"));
+        canvas_app
+            .editor
+            .move_caret(eqntide_editor::Move::End, false);
+        let equation = canvas_app.editor.math();
+        let snapshot = canvas_app.pins.store.slots.clone();
+        let canvas_ctx = egui::Context::default();
+        full_frame(&mut canvas_app, &canvas_ctx, vec![]);
+        canvas_ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("equation-canvas")));
+        full_frame(&mut canvas_app, &canvas_ctx, vec![]);
+        let open_event = if typed {
+            egui::Event::Text(r"\pin".into())
+        } else {
+            pin_shortcut_event()
+        };
+        full_frame(&mut canvas_app, &canvas_ctx, vec![open_event]);
+        assert!(canvas_app.pins.open);
+        assert!(canvas_app.pins.placement == Placement::Canvas);
+
+        let canvas_dismiss_frame = click_footer_pin_button(&mut canvas_app, &canvas_ctx);
+        assert!(!canvas_app.pins.open);
+        assert!(canvas_app.pins.placement == Placement::Canvas);
+        assert!(canvas_app.command_input.is_none());
+        assert_eq!(canvas_app.pins.dismissed_frame, Some(canvas_dismiss_frame));
+        assert_eq!(canvas_app.pins.store.slots, snapshot);
+        assert_eq!(canvas_app.editor.math(), equation);
+
+        full_frame(&mut canvas_app, &canvas_ctx, vec![]);
+        assert!(canvas_ctx.memory(|memory| memory.has_focus(egui::Id::unique("equation-canvas"))));
+
+        // Source caret-anchored picker (\pin or Ctrl+D).
+        let mut source_app = app();
+        source_app.pins.store.slots[0] = Some(formula("x"));
+        let source_equation = source_app.editor.math();
+        let source_snapshot = source_app.pins.store.slots.clone();
+        let source_ctx = egui::Context::default();
+        prepare_source(&mut source_app, &source_ctx, "α+", 2, 2);
+        let source_event = if typed {
+            egui::Event::Text(r"\pin".into())
+        } else {
+            pin_shortcut_event()
+        };
+        full_frame(&mut source_app, &source_ctx, vec![source_event]);
+        assert!(source_app.pins.open);
+        assert!(source_app.pins.placement == Placement::Source);
+        assert!(source_app.pins.source.is_some());
+
+        let source_dismiss_frame = click_footer_pin_button(&mut source_app, &source_ctx);
+        assert!(!source_app.pins.open);
+        assert!(source_app.pins.placement == Placement::Source);
+        assert!(source_app.pins.source.is_none());
+        assert_eq!(source_app.latex, "α+");
+        assert_eq!(source_app.pins.dismissed_frame, Some(source_dismiss_frame));
+        assert_eq!(source_app.pins.store.slots, source_snapshot);
+        assert_eq!(source_app.editor.math(), source_equation);
+
+        full_frame(&mut source_app, &source_ctx, vec![]);
+        assert!(source_ctx.memory(|memory| memory.has_focus(egui::Id::unique("latex-source"))));
+    }
+}
+
+#[test]
+fn footer_pin_button_cancels_replacement_and_move_modes_and_respects_removal_modal() {
+    // Full-collection replacement mode.
+    let mut replace_app = app();
+    for (slot_index, slot) in replace_app.pins.store.slots.iter_mut().enumerate() {
+        *slot = Some(formula(&format!("x_{{{slot_index}}}")));
+    }
+    replace_app.editor.replace(&formula("y"));
+    replace_app.editor.select_all();
+    let replace_equation = replace_app.editor.math();
+    let replace_snapshot = replace_app.pins.store.slots.clone();
+    let replace_ctx = egui::Context::default();
+    full_frame(&mut replace_app, &replace_ctx, vec![]);
+    replace_ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("equation-canvas")));
+    full_frame(&mut replace_app, &replace_ctx, vec![]);
+    click_footer_pin_button(&mut replace_app, &replace_ctx);
+    assert!(replace_app.pins.open);
+    assert_eq!(replace_app.pins.pending, Some(formula("y")));
+
+    click_footer_pin_button(&mut replace_app, &replace_ctx);
+    assert!(!replace_app.pins.open);
+    assert!(replace_app.pins.pending.is_none());
+    assert_eq!(replace_app.pins.store.slots, replace_snapshot);
+    assert_eq!(replace_app.editor.math(), replace_equation);
+    full_frame(&mut replace_app, &replace_ctx, vec![]);
+    assert!(replace_ctx.memory(|memory| memory.has_focus(egui::Id::unique("equation-canvas"))));
+
+    // Keyboard move mode.
+    let mut move_app = app();
+    move_app.pins.store.slots[0] = Some(formula("x"));
+    move_app.pins.store.slots[1] = Some(formula("z"));
+    let move_equation = move_app.editor.math();
+    let move_snapshot = move_app.pins.store.slots.clone();
+    let move_ctx = egui::Context::default();
+    full_frame(&mut move_app, &move_ctx, vec![]);
+    click_footer_pin_button(&mut move_app, &move_ctx);
+    assert!(move_app.pins.open);
+    full_frame(
+        &mut move_app,
+        &move_ctx,
+        vec![egui::Event::Key {
+            key: egui::Key::M,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::CTRL,
+        }],
+    );
+    assert_eq!(move_app.pins.moving, Some(0));
+
+    click_footer_pin_button(&mut move_app, &move_ctx);
+    assert!(!move_app.pins.open);
+    assert!(move_app.pins.moving.is_none());
+    assert_eq!(move_app.pins.store.slots, move_snapshot);
+    assert_eq!(move_app.editor.math(), move_equation);
+    full_frame(&mut move_app, &move_ctx, vec![]);
+    assert!(move_ctx.memory(|memory| memory.has_focus(egui::Id::unique("equation-canvas"))));
+
+    // Active removal confirmation dialog blocks footer toggle dismissal.
+    let mut confirm_app = app();
+    confirm_app.pins.store.slots[0] = Some(formula("x"));
+    let confirm_ctx = egui::Context::default();
+    full_frame(&mut confirm_app, &confirm_ctx, vec![]);
+    click_footer_pin_button(&mut confirm_app, &confirm_ctx);
+    full_frame(
+        &mut confirm_app,
+        &confirm_ctx,
+        vec![key_event(egui::Key::Delete)],
+    );
+    assert!(confirm_app.pins.open);
+    assert!(confirm_app.has_pin_removal_confirmation());
+
+    click_footer_pin_button(&mut confirm_app, &confirm_ctx);
+    assert!(confirm_app.pins.open);
+    assert!(confirm_app.has_pin_removal_confirmation());
+    assert!(confirm_app.pins.store.slots[0].is_some());
+}

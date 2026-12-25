@@ -110,6 +110,15 @@ impl App {
         self.pins.dragging = None;
     }
 
+    /// Dismisses the open picker, clears any active trigger, and restores invoking focus.
+    pub(super) fn dismiss_pin_picker(&mut self, context: &egui::Context) {
+        let target = self.pin_focus_target();
+        self.dismiss_pin_navigation();
+        self.pins.dismissed_frame = Some(context.cumulative_frame_nr());
+        self.dismiss_command_input();
+        self.pending_focus_restore = Some(target);
+    }
+
     /// Opens stable-slot navigation with the first occupied position selected.
     pub(super) fn open_pins(&mut self) {
         if self.pins.disabled {

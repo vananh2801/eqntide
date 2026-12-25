@@ -78,8 +78,14 @@ impl App {
             .inner
             .on_hover_text(hint);
         if response.clicked() && self.pins.selection_drag.is_none() {
-            self.pins.placement = Placement::Footer;
-            self.pin_selection();
+            if self.pins.open {
+                if !self.has_pin_removal_confirmation() {
+                    self.dismiss_pin_picker(ui.ctx());
+                }
+            } else {
+                self.pins.placement = Placement::Footer;
+                self.pin_selection();
+            }
         }
         if !enabled
             && self.active_editor_focus == crate::settings::StartupFocus::Latex

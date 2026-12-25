@@ -150,11 +150,7 @@ impl App {
                         .is_some_and(|rect| rect.contains(position))
                 })
         {
-            let target = self.pin_focus_target();
-            self.dismiss_pin_navigation();
-            self.pins.dismissed_frame = Some(ui.ctx().cumulative_frame_nr());
-            self.dismiss_command_input();
-            self.pending_focus_restore = Some(target);
+            self.dismiss_pin_picker(ui.ctx());
         }
         #[cfg(test)]
         {
