@@ -225,6 +225,80 @@ impl Editor {
         });
     }
 
+    /// Collapses an immediately preceding literal `<mo>{</mo>` and single non-`Ord` `<mo>`
+    /// into one ordinary `<mo lspace="0em" rspace="0em">` token in a single undoable edit.
+    pub fn try_collapse_braced_ordinary_operator(&mut self) -> bool {
+        if self.anchor().is_some() {
+            return false;
+        }
+        let Some((row_id, first_idx, collapsed_math)) = self.braced_ordinary_collapse_target()
+        else {
+            return false;
+        };
+        self.transact(|editor| {
+            let collapsed_node = import_math_node(&collapsed_math, &mut editor.next_id);
+            if let Some(row) = editor.state.root.find_mut(row_id) {
+                row.children
+                    .splice(first_idx..=first_idx + 1, [collapsed_node]);
+            }
+            let raw_caret = Caret {
+                node: row_id,
+                offset: first_idx + 1,
+            };
+            editor.state.caret = editor.canonicalize_caret(raw_caret).unwrap_or(raw_caret);
+            editor.state.anchor = None;
+        });
+        true
+    }
+
+    /// Resolves `(row_id, first_idx, collapsed_mo)` when the two nodes before the caret
+    /// are a plain literal `<mo>{</mo>` and a single non-`Ord`, non-ordinary `<mo>`.
+    fn braced_ordinary_collapse_target(&self) -> Option<(NodeId, usize, MathNode)> {
+        let caret = self.caret();
+        let node = self.node(caret.node)?;
+        let (row, end_idx) = if node.is_token() {
+            let char_len = node.text.chars().count();
+            let mut path = self.path(caret.node)?;
+            let child_idx = path.pop()?;
+            let parent = self.state.root.at(&path);
+            if !is_variable_arity_container(parent) {
+                return None;
+            }
+            if caret.offset == char_len && char_len > 0 {
+                (parent, child_idx + 1)
+            } else if caret.offset == 0 {
+                (parent, child_idx)
+            } else {
+                return None;
+            }
+        } else if is_variable_arity_container(node) {
+            if caret.offset > node.children.len() {
+                return None;
+            }
+            (node, caret.offset)
+        } else {
+            return None;
+        };
+        if end_idx < 2 {
+            return None;
+        }
+        let first_idx = end_idx - 2;
+        let first = &row.children[first_idx];
+        let second = &row.children[end_idx - 1];
+        if !is_plain_literal_open_brace(first) {
+            return None;
+        }
+        let mut collapsed = second.to_math_node();
+        if !collapsed.is_non_ordinary_single_mo() || collapsed.is_ordinary_mo() {
+            return None;
+        }
+        collapsed
+            .attrs
+            .retain(|(key, _)| key != "stretchy" && key != "form");
+        collapsed.make_ordinary_mo();
+        Some((row.id, first_idx, collapsed))
+    }
+
     /// Executes `action` against a cloned [`Snapshot`], recording an undo entry only if the tree changed.
     pub(crate) fn transact(&mut self, action: impl FnOnce(&mut Self)) {
         let before = self.state.clone();
@@ -607,6 +681,17 @@ pub(crate) fn validate_math_limits(math: &MathNode) -> Result<(), &'static str> 
         stack.extend(node.children.iter().map(|child| (child, depth + 1)));
     }
     Ok(())
+}
+
+/// Returns `true` if `node` is a plain literal `<mo>{</mo>` (not a stretchy/edge fence or ordinary `<mo>`).
+fn is_plain_literal_open_brace(node: &Node) -> bool {
+    node.tag == "mo"
+        && node.children.is_empty()
+        && node.text.trim() == "{"
+        && !node.is_fence_delimiter()
+        && node.attr("stretchy") != Some("true")
+        && !matches!(node.attr("form"), Some("prefix" | "postfix"))
+        && !node.to_math_node().is_ordinary_mo()
 }
 
 /// Converts a character index into a UTF-8 byte offset within `text`.

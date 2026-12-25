@@ -899,3 +899,165 @@ fn ime_window_blur_and_tab_switch_clear_preedit_without_locking_out_input() {
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(app.ime.is_empty());
 }
+
+#[test]
+fn canvas_typing_braced_ordinary_operators_collapses_and_supports_undo() {
+    for (typed, expected_latex, expected_glyph) in [
+        ("3{,}14", "3{,}14", ","),
+        ("1{.}000", "1{.}000", "."),
+        ("2{:}3", "2{:}3", ":"),
+        ("a{+}b", "a{+}b", "+"),
+        ("x^{3{,}14}", "{x}^{3{,}14}", ","),
+        ("x^{{,}}", "{x}^{{,}}", ","),
+    ] {
+        let mut app = crate::app::tests::helpers::app();
+        type_canvas(&mut app, typed);
+        let math = app.editor.math();
+        let ordinary: Vec<_> = math
+            .iter()
+            .into_iter()
+            .filter(|node| node.is_ordinary_mo())
+            .collect();
+        assert_eq!(
+            ordinary,
+            [&MathNode::ordinary_mo(expected_glyph)],
+            "{typed}"
+        );
+        assert_eq!(app.latex, expected_latex, "{typed}");
+        assert!(eqntide::render::render_interactive(&math, 12.0).is_ok());
+    }
+
+    // Typing `a{` + `\times` + Enter + `}b` collapses `\times` into ordinary `<mo>`.
+    let mut times_app = crate::app::tests::helpers::app();
+    type_canvas(&mut times_app, r"a{\times");
+    assert!(times_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
+    type_canvas(&mut times_app, "}b");
+    let times_math = times_app.editor.math();
+    assert!(times_math
+        .children
+        .iter()
+        .any(|node| node == &MathNode::ordinary_mo("×")));
+    assert_eq!(times_app.latex, r"a{\times}b");
+    assert!(eqntide::render::render_interactive(&times_math, 12.0).is_ok());
+
+    // Ctrl+Z immediately after collapsing `3{,}14`'s `}` restores `{,` cleanly.
+    let mut undo_app = crate::app::tests::helpers::app();
+    type_canvas(&mut undo_app, "3{,}");
+    assert_eq!(undo_app.latex, "3{,}");
+    let ctx = egui::Context::default();
+    ctx.run_ui(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Z,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+            ..Default::default()
+        },
+        |ui| undo_app.handle_canvas_keyboard(ui),
+    )
+    .textures_delta
+    .clear();
+    let restored = undo_app.editor.math();
+    assert_eq!(restored.children.len(), 3);
+    assert_eq!(restored.children[1].text, "{");
+    assert_eq!(restored.children[2].text, ",");
+    assert!(!restored.children[2].is_ordinary_mo());
+
+    // Literal set braces like `{y}` and `{1, 2}` remain literal braces.
+    let mut set_app = crate::app::tests::helpers::app();
+    type_canvas(&mut set_app, "{1, 2}");
+    let set_math = set_app.editor.math();
+    assert!(!set_math
+        .iter()
+        .into_iter()
+        .any(|node| node.is_ordinary_mo()));
+    assert!(set_math.to_xml().contains("<mo>{</mo>"));
+    assert!(set_math.to_xml().contains("<mo>}</mo>"));
+}
+
+#[test]
+fn canvas_paste_parses_braced_latex_without_backslash_and_falls_back_on_unmatched() {
+    let ctx = egui::Context::default();
+    let paste = |app: &mut App, text: &str| {
+        ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Paste(text.into())],
+                ..Default::default()
+            },
+            |ui| app.handle_canvas_keyboard(ui),
+        )
+        .textures_delta
+        .clear();
+    };
+
+    let mut app = crate::app::tests::helpers::app();
+    paste(&mut app, "3{,}14");
+    assert_eq!(
+        app.editor.math().children,
+        vec![
+            MathNode::leaf("mn", "3"),
+            MathNode::ordinary_mo(","),
+            MathNode::leaf("mn", "14"),
+        ]
+    );
+    assert_eq!(app.latex, "3{,}14");
+    assert!(app.status.is_empty());
+
+    let mut dot_app = crate::app::tests::helpers::app();
+    paste(&mut dot_app, "1{.}000");
+    assert_eq!(
+        dot_app.editor.math().children,
+        vec![
+            MathNode::leaf("mn", "1"),
+            MathNode::ordinary_mo("."),
+            MathNode::leaf("mn", "000"),
+        ]
+    );
+    assert_eq!(dot_app.latex, "1{.}000");
+    assert!(dot_app.status.is_empty());
+
+    let mut unmatched_app = crate::app::tests::helpers::app();
+    paste(&mut unmatched_app, "{a");
+    assert_eq!(
+        unmatched_app.editor.math().children,
+        vec![MathNode::leaf("mo", "{"), MathNode::leaf("mi", "a")]
+    );
+    assert!(unmatched_app.status.is_empty());
+
+    let mut bad_braces_app = crate::app::tests::helpers::app();
+    paste(&mut bad_braces_app, "}a{");
+    assert_eq!(
+        bad_braces_app.editor.math().children,
+        vec![
+            MathNode::leaf("mo", "}"),
+            MathNode::leaf("mi", "a"),
+            MathNode::leaf("mo", "{"),
+        ]
+    );
+    assert!(bad_braces_app.status.is_empty());
+}
+
+#[test]
+fn canvas_command_popup_accepts_mathord_on_enter() {
+    let mut app = crate::app::tests::helpers::app();
+    type_canvas(&mut app, r"\mathord{,}");
+    assert!(app.command_input.is_some());
+    assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
+    assert!(app.command_input.is_none());
+    assert!(app.status.is_empty());
+    assert_eq!(app.editor.math().children, vec![MathNode::ordinary_mo(",")]);
+    assert_eq!(app.latex, "{,}");
+
+    let mut times_app = crate::app::tests::helpers::app();
+    type_canvas(&mut times_app, r"\mathord{\times}");
+    assert!(times_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
+    assert!(times_app.command_input.is_none());
+    assert_eq!(
+        times_app.editor.math().children,
+        vec![MathNode::ordinary_mo("×")]
+    );
+    assert_eq!(times_app.latex, r"{\times}");
+}

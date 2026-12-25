@@ -106,6 +106,11 @@ impl App {
                             Ok(math) => self.editor.insert_math(&math),
                             Err(err) => self.status = err.to_string(),
                         }
+                    } else if text.contains('{') && text.contains('}') {
+                        match eqntide::latex::parse_latex_to_mathml(&text) {
+                            Ok(math) => self.editor.insert_math(&math),
+                            Err(_) => self.editor.insert_text(&text),
+                        }
                     } else {
                         self.editor.insert_text(&text);
                     }
@@ -244,8 +249,11 @@ impl App {
                     self.status.clear();
                     self.command_input = Some(commands::Input::opened());
                 }
-                '{' if self.expects_latex_group || !self.latex_groups.is_empty() => {
+                '{' if self.expects_latex_group => {
                     self.latex_groups.push(self.editor.caret().node);
+                    self.expects_latex_group = false;
+                }
+                '}' if self.editor.try_collapse_braced_ordinary_operator() => {
                     self.expects_latex_group = false;
                 }
                 '}' if !self.latex_groups.is_empty() => self.close_latex_group(),

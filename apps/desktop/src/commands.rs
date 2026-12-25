@@ -170,6 +170,7 @@ pub fn is_argument_requiring_command(name: &str) -> bool {
             | "mathit"
             | "boldsymbol"
             | "operatorname"
+            | "mathord"
             | "hspace"
             | "textstyle"
             | "displaystyle"
@@ -515,7 +516,7 @@ fn validate_desktop_latex_depth(source: &str, depth: usize) -> Result<(), String
                     validate_specialized_alphabet(cmd, trimmed)?;
                 }
                 "mathrm" | "mathbf" | "mathit" | "boldsymbol" | "operatorname" | "textstyle"
-                | "displaystyle" => {
+                | "displaystyle" | "mathord" => {
                     scanner.skip_ws();
                     let Some(inner) = scanner.read_braced(atom_base_depth)? else {
                         return Err(bare_command_error(cmd));

@@ -2448,4 +2448,172 @@ mod regression_tests {
         assert_eq!(adj.math().children.len(), 1);
         assert_eq!(adj.math().children[0].text, "y");
     }
+
+    #[test]
+    fn collapsing_braced_ordinary_operators_handles_row_and_token_carets_with_undo() {
+        for sym in [",", ";", ":", "+", "-", "=", "]", "[", "×"] {
+            // Row-end caret immediately after `{` + `<mo>sym</mo>`.
+            let mut row_editor = Editor::default();
+            row_editor.insert_text("3");
+            row_editor.insert_text("{");
+            row_editor.insert_math(&MathNode::leaf("mo", sym));
+            assert!(row_editor.try_collapse_braced_ordinary_operator(), "{sym}");
+            let math = row_editor.math();
+            assert_eq!(math.children.len(), 2, "{sym}");
+            assert_eq!(math.children[1], MathNode::ordinary_mo(sym), "{sym}");
+            let collapsed_id = row_editor.root().children[1].id;
+            assert_eq!(
+                row_editor.caret(),
+                Caret {
+                    node: collapsed_id,
+                    offset: 1,
+                },
+                "{sym}"
+            );
+
+            // Undo restores `{` and `<mo>sym</mo>` in one step; redo re-collapses.
+            row_editor.undo();
+            assert_eq!(row_editor.math().children.len(), 3, "{sym}");
+            assert_eq!(row_editor.math().children[1].text, "{", "{sym}");
+            assert_eq!(row_editor.math().children[2].text, sym, "{sym}");
+            row_editor.redo();
+            assert_eq!(row_editor.math().children.len(), 2, "{sym}");
+            assert_eq!(
+                row_editor.math().children[1],
+                MathNode::ordinary_mo(sym),
+                "{sym}"
+            );
+
+            // Token-end caret on `<mo>sym</mo>` also collapses and preserves non-conflicting attrs.
+            let mut op = MathNode::leaf("mo", sym);
+            op.set_attr("stretchy", "false");
+            op.set_attr("form", "infix");
+            op.set_attr("mathcolor", "red");
+            let mut token_editor = Editor::new(&MathNode::with_children(
+                "math",
+                vec![MathNode::leaf("mo", "{"), op, MathNode::leaf("mn", "1")],
+            ));
+            let op_id = token_editor.root().children[1].id;
+            token_editor.set_caret(
+                Caret {
+                    node: op_id,
+                    offset: 1,
+                },
+                false,
+            );
+            assert!(
+                token_editor.try_collapse_braced_ordinary_operator(),
+                "{sym}"
+            );
+            let collapsed = &token_editor.math().children[0];
+            assert!(collapsed.is_ordinary_mo(), "{sym}");
+            assert_eq!(collapsed.text, sym, "{sym}");
+            assert_eq!(collapsed.attr("stretchy"), None, "{sym}");
+            assert_eq!(collapsed.attr("form"), None, "{sym}");
+            assert_eq!(collapsed.attr("mathcolor"), Some("red"), "{sym}");
+            let new_op_id = token_editor.root().children[0].id;
+            assert_eq!(
+                token_editor.caret(),
+                Caret {
+                    node: new_op_id,
+                    offset: 1,
+                },
+                "{sym}"
+            );
+        }
+
+        // Token-start caret on the following sibling also resolves the preceding pair.
+        let mut next_start = Editor::new(&MathNode::with_children(
+            "math",
+            vec![
+                MathNode::leaf("mo", "{"),
+                MathNode::leaf("mo", ","),
+                MathNode::leaf("mn", "14"),
+            ],
+        ));
+        let num_id = next_start.root().children[2].id;
+        next_start.set_caret(
+            Caret {
+                node: num_id,
+                offset: 0,
+            },
+            false,
+        );
+        assert!(next_start.try_collapse_braced_ordinary_operator());
+        assert_eq!(
+            next_start.math().children,
+            vec![MathNode::ordinary_mo(","), MathNode::leaf("mn", "14")]
+        );
+    }
+
+    #[test]
+    fn collapsing_braced_ordinary_operators_ignores_invalid_and_literal_cases() {
+        // Active selection disables collapse.
+        let mut selected = Editor::new(&MathNode::with_children(
+            "math",
+            vec![MathNode::leaf("mo", "{"), MathNode::leaf("mo", ",")],
+        ));
+        selected.select_all();
+        assert!(!selected.try_collapse_braced_ordinary_operator());
+
+        // Explicit `{.` also collapses into ordinary `<mo>`.
+        let mut dot_editor = Editor::new(&MathNode::with_children(
+            "math",
+            vec![MathNode::leaf("mo", "{"), MathNode::leaf("mo", ".")],
+        ));
+        let dot_root = dot_editor.root().id;
+        dot_editor.set_caret(
+            Caret {
+                node: dot_root,
+                offset: 2,
+            },
+            false,
+        );
+        assert!(dot_editor.try_collapse_braced_ordinary_operator());
+        assert_eq!(dot_editor.math().children, vec![MathNode::ordinary_mo(".")]);
+
+        // Non-operator, other Ord operator, multi-char operator, and already-ordinary `<mo>` stay untouched.
+        for second in [
+            MathNode::leaf("mi", "y"),
+            MathNode::leaf("mn", "2"),
+            MathNode::leaf("mo", "!"),
+            MathNode::leaf("mo", "+="),
+            MathNode::ordinary_mo(","),
+        ] {
+            let mut editor = Editor::new(&MathNode::with_children(
+                "math",
+                vec![MathNode::leaf("mo", "{"), second],
+            ));
+            let root_id = editor.root().id;
+            editor.set_caret(
+                Caret {
+                    node: root_id,
+                    offset: 2,
+                },
+                false,
+            );
+            assert!(!editor.try_collapse_braced_ordinary_operator());
+        }
+
+        // Stretchy/prefix `{` fence must not collapse.
+        let mut fence_open = MathNode::leaf("mo", "{");
+        fence_open.set_attr("stretchy", "true");
+        fence_open.set_attr("form", "prefix");
+        let mut fence_editor = Editor::new(&MathNode::with_children(
+            "math",
+            vec![MathNode::with_children(
+                "mrow",
+                vec![fence_open, MathNode::leaf("mo", ",")],
+            )],
+        ));
+        let row_id = fence_editor.root().children[0].id;
+        fence_editor.set_caret(
+            Caret {
+                node: row_id,
+                offset: 2,
+            },
+            false,
+        );
+        assert!(!fence_editor.try_collapse_braced_ordinary_operator());
+    }
 }
