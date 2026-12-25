@@ -351,3 +351,151 @@ fn localized_editor_zoom_stays_on_editor_at_minimum_width() {
         }
     }
 }
+
+#[test]
+fn secondary_views_align_back_button_and_margins_while_preserving_editor_padding() {
+    let about_title = format!("EqnTide {}", crate::version::app_version());
+    for mode in [egui::Theme::Light, egui::Theme::Dark] {
+        let dark = mode == egui::Theme::Dark;
+        let tokens = ThemeTokens::for_mode(dark);
+        let canvas_palette = crate::theme::CanvasPalette::for_mode(dark);
+        for size in [Vec2::from(MIN_WINDOW_SIZE), Vec2::new(1360.0, 820.0)] {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            ThemeTokens::apply_style(&ctx);
+            ctx.set_theme(mode);
+            let mut app = crate::app::tests::helpers::app();
+
+            // Editor preserves 8px (CONTENT_PADDING) vertical margin on top and bottom.
+            app.tab = 0;
+            let _ = run_ui_pass_sized(&ctx, &mut app, size);
+            let editor_out = run_ui_pass_sized(&ctx, &mut app, size);
+            let canvas_rect = editor_out
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(frame)
+                        if frame.fill == canvas_palette.bg
+                            && frame.stroke == Stroke::NONE
+                            && frame.corner_radius == theme::SURFACE_CORNER_RADIUS
+                            && frame.rect.width() > 100.0 =>
+                    {
+                        Some(frame.rect)
+                    }
+                    _ => None,
+                })
+                .expect("editor canvas surface");
+            assert!(
+                (canvas_rect.top() - (PALETTE_HEIGHT + CONTENT_PADDING as f32)).abs() <= 0.5,
+                "{mode:?} {size:?}: canvas top {} != {}",
+                canvas_rect.top(),
+                PALETTE_HEIGHT + CONTENT_PADDING as f32
+            );
+            let source_rect = ctx
+                .read_response(egui::Id::unique("latex-source"))
+                .expect("latex source rect")
+                .rect;
+            let expected_editor_bottom = size.y - STATUS_BAR_HEIGHT - 56.0 - CONTENT_PADDING as f32;
+            assert!(
+                (source_rect.bottom() - expected_editor_bottom).abs() <= 0.5,
+                "{mode:?} {size:?}: source bottom {} != {expected_editor_bottom}",
+                source_rect.bottom()
+            );
+
+            // Secondary views share Back at (12, 12..42), first content at top = 54, and 12px bottom margin.
+            for (tab, first_card_title) in [
+                (1, "Add files…"),
+                (2, "Appearance"),
+                (3, about_title.as_str()),
+            ] {
+                app.tab = tab;
+                let _ = run_ui_pass_sized(&ctx, &mut app, size);
+                let out = run_ui_pass_sized(&ctx, &mut app, size);
+                let back_rect = accessible_button_rect(&out, "Back");
+                assert!(
+                    (back_rect.left() - theme::SPACE_LG).abs() <= 0.5,
+                    "{mode:?} tab {tab} {size:?}: back left {:?}",
+                    back_rect
+                );
+                assert!(
+                    (back_rect.top() - theme::SPACE_LG).abs() <= 0.5,
+                    "{mode:?} tab {tab} {size:?}: back top {:?}",
+                    back_rect
+                );
+                assert!(
+                    (back_rect.bottom() - (theme::SPACE_LG + theme::BUTTON_HEIGHT)).abs() <= 0.5,
+                    "{mode:?} tab {tab} {size:?}: back bottom {:?}",
+                    back_rect
+                );
+
+                let card_pos = find_text_center(&out, |text| text == first_card_title);
+                let (card_rect, card_clip) = out
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::Shape::Rect(rect_shape)
+                            if rect_shape.fill == tokens.card_bg
+                                && rect_shape.corner_radius == theme::SURFACE_CORNER_RADIUS
+                                && rect_shape.rect.contains(card_pos) =>
+                        {
+                            Some((rect_shape.rect, clipped.clip_rect))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing first card for tab {tab}"));
+                assert!(
+                    (card_rect.left() - theme::SPACE_LG).abs() <= 0.5,
+                    "{mode:?} tab {tab} {size:?}: card left {:?}",
+                    card_rect
+                );
+                assert!(
+                    (card_rect.top() - 54.0).abs() <= 0.5,
+                    "{mode:?} tab {tab} {size:?}: card top {:?} (expected 54.0)",
+                    card_rect
+                );
+
+                if tab == 1 {
+                    let workspace = app.file_drag.target.expect("batch workspace target");
+                    assert!(
+                        (workspace.top() - 54.0).abs() <= 0.5,
+                        "{mode:?} {size:?}: batch workspace top {:?}",
+                        workspace
+                    );
+                    assert!(
+                        (workspace.left() - theme::SPACE_LG).abs() <= 0.5,
+                        "{mode:?} {size:?}: batch workspace left {:?}",
+                        workspace
+                    );
+                    assert!(
+                        ((size.x - theme::SPACE_LG) - workspace.right()).abs() <= 0.5,
+                        "{mode:?} {size:?}: batch workspace right {:?}",
+                        workspace
+                    );
+                    let expected_bottom = size.y - STATUS_BAR_HEIGHT - 56.0 - theme::SPACE_LG;
+                    assert!(
+                        (workspace.bottom() - expected_bottom).abs() <= 0.5,
+                        "{mode:?} {size:?}: batch workspace bottom {:?} != {expected_bottom}",
+                        workspace
+                    );
+                } else {
+                    let expected_bottom = size.y - STATUS_BAR_HEIGHT - theme::SPACE_LG;
+                    assert!(
+                        card_rect.right() <= size.x - theme::SPACE_LG + 0.5,
+                        "{mode:?} tab {tab} {size:?}: card right {:?}",
+                        card_rect
+                    );
+                    assert!(
+                        (card_clip.top() - 54.0).abs() <= 0.5,
+                        "{mode:?} tab {tab} {size:?}: scroll viewport top {:?}",
+                        card_clip
+                    );
+                    assert!(
+                        (card_clip.bottom() - expected_bottom).abs() <= 0.5,
+                        "{mode:?} tab {tab} {size:?}: scroll viewport bottom {:?} != {expected_bottom}",
+                        card_clip
+                    );
+                }
+            }
+        }
+    }
+}

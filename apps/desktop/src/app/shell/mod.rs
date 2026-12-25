@@ -168,7 +168,7 @@ impl App {
                     .fill(tokens.app_bg)
                     .inner_margin(egui::Margin::symmetric(
                         theme::SPACE_LG as i8,
-                        if self.tab == 1 {
+                        if self.tab != 0 {
                             theme::SPACE_LG as i8
                         } else {
                             CONTENT_PADDING

@@ -12,7 +12,6 @@ impl App {
     pub(in crate::app) fn draw_batch_tab(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 0.0;
         self.draw_back_to_editor_button(ui);
-        ui.add_space(theme::SPACE_LG - theme::SPACE_MD);
         let workspace = ui.available_rect_before_wrap();
         self.file_drag.target = Some(workspace);
         let enabled = ui.is_enabled() && self.tab == 1 && !self.batch_run.running;
