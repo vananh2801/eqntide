@@ -285,8 +285,7 @@ impl RunningState {
         raw_input.viewports =
             std::iter::once((egui::ViewportId::ROOT, self.viewport_info.clone())).collect();
 
-        self.app
-            .prepare_palette_input(&self.egui_ctx, &mut raw_input);
+        self.app.prepare_wheel_input(&self.egui_ctx, &mut raw_input);
         let close_requested = raw_input.viewport().close_requested();
         let full_output = self.egui_ctx.run_ui(raw_input, |ui| self.app.draw_ui(ui));
         if crate::idle_diagnostics::enabled() {

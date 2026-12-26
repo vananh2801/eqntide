@@ -7,6 +7,21 @@ use std::ops::{Range, RangeInclusive};
 const HORIZONTAL_OVERFLOW_STRIP_WIDTH: f32 = 12.0;
 const HORIZONTAL_OVERFLOW_FADE_WIDTH: f32 = 14.0;
 
+const CONSUMED_WHEEL: &str = "consumed-wheel-motion";
+
+/// Discrete controls already applied raw wheel input, including steps at their limits.
+pub(super) fn mark_wheel_consumed(ctx: &egui::Context) {
+    if ctx.input(|input| input.is_scrolling()) {
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique(CONSUMED_WHEEL), true));
+    }
+}
+
+/// Ends residual smoothing once, before processing any new input in this batch.
+pub(crate) fn take_consumed_wheel(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(CONSUMED_WHEEL)))
+        .unwrap_or(false)
+}
+
 /// Clears `smooth_scroll_delta.y` so inner controls or scroll boxes do not chain to outer scroll areas.
 pub(crate) fn suppress_scroll_delta_y(ctx: &egui::Context) {
     ctx.input_mut(|input| {
@@ -138,6 +153,7 @@ pub(crate) fn ctrl_wheel_steps(ui: &egui::Ui, accum_id: egui::Id) -> i32 {
     if !has_ctrl_wheel {
         return 0;
     }
+    mark_wheel_consumed(ui.ctx());
     ui.ctx().input_mut(|input| {
         input.smooth_scroll_delta = Vec2::ZERO;
     });

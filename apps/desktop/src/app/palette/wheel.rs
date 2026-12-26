@@ -1,4 +1,4 @@
-//! Cancels blocked palette wheel smoothing before egui begins its next pass.
+//! Stops consumed wheel motion and blocked palette smoothing before the next pass.
 
 use crate::app::App;
 use eframe::egui::{self, Event, Rect, Vec2};
@@ -32,8 +32,11 @@ impl App {
         });
     }
 
-    /// Cancels only blocked palette motion, preserving new input for other controls.
-    pub(crate) fn prepare_palette_input(&self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+    /// Cancels consumed steps and blocked palette motion before fresh wheel input.
+    pub(crate) fn prepare_wheel_input(&self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if crate::ui::scroll::take_consumed_wheel(ctx) {
+            raw.events.insert(0, cancel_wheel());
+        }
         let Some(region) = ctx
             .data(|data| data.get_temp::<PaletteWheelRegion>(egui::Id::unique(PALETTE_WHEEL_ID)))
         else {

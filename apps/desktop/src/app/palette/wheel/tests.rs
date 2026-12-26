@@ -23,7 +23,7 @@ fn frame(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<Event>) {
         events,
         ..Default::default()
     };
-    app.prepare_palette_input(ctx, &mut raw);
+    app.prepare_wheel_input(ctx, &mut raw);
     ctx.run_ui(raw, |ui| app.draw_shell(ui))
         .textures_delta
         .clear();
@@ -66,7 +66,7 @@ fn fitting_and_boundary_wheels_stop_smoothing_without_moving_the_pointer() {
                         ],
                         ..Default::default()
                     };
-                    app.prepare_palette_input(&ctx, &mut raw);
+                    app.prepare_wheel_input(&ctx, &mut raw);
                     assert!(matches!(
                         raw.events[1],
                         Event::MouseWheel {
@@ -112,7 +112,7 @@ fn reaching_an_edge_cancels_old_motion_before_accepting_the_first_inward_event()
                 ],
                 ..Default::default()
             };
-            app.prepare_palette_input(&ctx, &mut raw);
+            app.prepare_wheel_input(&ctx, &mut raw);
             assert!(matches!(
                 raw.events[0],
                 Event::MouseWheel {
@@ -158,7 +158,7 @@ fn unrelated_input_and_stale_or_disabled_palette_geometry_are_preserved() {
                 ],
                 ..Default::default()
             };
-            app.prepare_palette_input(&ctx, &mut raw);
+            app.prepare_wheel_input(&ctx, &mut raw);
             assert_eq!(raw.events[2], event);
         }
     }
@@ -174,7 +174,7 @@ fn unrelated_input_and_stale_or_disabled_palette_geometry_are_preserved() {
             3 => app.busy = true,
             _ => raw.focused = false,
         }
-        app.prepare_palette_input(&ctx, &mut raw);
+        app.prepare_wheel_input(&ctx, &mut raw);
         assert_eq!(raw.events[1], event);
         app.category = "Fractions".into();
         app.draft_dirty = false;
@@ -232,7 +232,7 @@ fn overlay_disabled_region_and_terminal_phases_keep_their_original_events() {
         events: vec![Event::PointerMoved(position), event.clone()],
         ..Default::default()
     };
-    app.prepare_palette_input(&ctx, &mut raw);
+    app.prepare_wheel_input(&ctx, &mut raw);
     assert_eq!(raw.events[1], event);
     layout.enabled = true;
     ctx.data_mut(|data| data.insert_temp(egui::Id::unique(PALETTE_WHEEL_ID), layout));
@@ -248,7 +248,7 @@ fn overlay_disabled_region_and_terminal_phases_keep_their_original_events() {
             events: vec![Event::PointerMoved(position), terminal.clone()],
             ..Default::default()
         };
-        app.prepare_palette_input(&ctx, &mut raw);
+        app.prepare_wheel_input(&ctx, &mut raw);
         assert_eq!(raw.events[1], terminal);
     }
     for _ in 0..3 {
@@ -279,7 +279,7 @@ fn overlay_disabled_region_and_terminal_phases_keep_their_original_events() {
         events: vec![Event::PointerMoved(position), event.clone()],
         ..Default::default()
     };
-    app.prepare_palette_input(&ctx, &mut raw);
+    app.prepare_wheel_input(&ctx, &mut raw);
     assert_eq!(raw.events[1], event);
 }
 
@@ -305,7 +305,7 @@ fn wheel_motion_started_outside_the_palette_is_never_cancelled_by_a_fitting_cate
     );
     assert_eq!(region(&ctx).wheel_delta, 0.0);
     let mut raw = egui::RawInput::default();
-    app.prepare_palette_input(&ctx, &mut raw);
+    app.prepare_wheel_input(&ctx, &mut raw);
     assert!(raw.events.is_empty());
 }
 
@@ -340,7 +340,7 @@ fn tooltip_resumes_after_a_blocked_wheel_without_pointer_motion() {
             time: Some(time),
             ..Default::default()
         };
-        app.prepare_palette_input(&ctx, &mut raw);
+        app.prepare_wheel_input(&ctx, &mut raw);
         let mut output = ctx.run_ui(raw, |ui| app.draw_shell(ui));
         found |= output.shapes.iter().any(|clipped| {
             matches!(
@@ -381,7 +381,56 @@ fn a_batch_can_reverse_motion_accepted_away_from_a_boundary() {
         ],
         ..Default::default()
     };
-    app.prepare_palette_input(&ctx, &mut raw);
+    app.prepare_wheel_input(&ctx, &mut raw);
     assert_eq!(raw.events[1], inward);
     assert_eq!(raw.events[2], outward);
+}
+
+#[test]
+fn consumed_zoom_stops_smoothing_once_and_preserves_new_scroll() {
+    let ctx = egui::Context::default();
+    let app = new_app();
+    for reverse in [false, true] {
+        let mut zoom = wheel(
+            Vec2::new(0.0, 1.0),
+            MouseWheelUnit::Line,
+            MouseWheelSource::Unknown,
+        );
+        if let Event::MouseWheel { modifiers, .. } = &mut zoom {
+            *modifiers = Modifiers::CTRL;
+        }
+        ctx.run_ui(
+            egui::RawInput {
+                events: vec![zoom],
+                ..Default::default()
+            },
+            |ui| {
+                assert_eq!(
+                    crate::ui::scroll::ctrl_wheel_steps(ui, egui::Id::unique("zoom-test")),
+                    1
+                );
+            },
+        )
+        .textures_delta
+        .clear();
+        let mut raw = egui::RawInput::default();
+        if reverse {
+            raw.events.push(wheel(
+                Vec2::new(0.0, -1.0),
+                MouseWheelUnit::Line,
+                MouseWheelSource::Unknown,
+            ));
+        }
+        app.prepare_wheel_input(&ctx, &mut raw);
+        assert_eq!(raw.events[0], cancel_wheel());
+        ctx.run_ui(raw, |_| {}).textures_delta.clear();
+        if reverse {
+            assert!(ctx.input(|input| input.smooth_scroll_delta().y < 0.0));
+        } else {
+            assert!(!ctx.input(|input| input.is_scrolling()));
+        }
+        let mut idle = egui::RawInput::default();
+        app.prepare_wheel_input(&ctx, &mut idle);
+        assert!(idle.events.is_empty());
+    }
 }

@@ -183,13 +183,15 @@ pub(crate) fn level_drag_value(
                                     .sum()
                             });
                             if wheel_y.abs() > f32::EPSILON {
+                                let previous = *value;
                                 *value = scroll::step_snapped_wheel_delta(
                                     *value,
                                     wheel_y,
                                     steps_per_unit,
                                     range.clone(),
                                 );
-                                wheel_changed = true;
+                                wheel_changed = *value != previous;
+                                scroll::mark_wheel_consumed(ui.ctx());
                                 scroll::suppress_scroll_delta_y(ui.ctx());
                             }
                         }
