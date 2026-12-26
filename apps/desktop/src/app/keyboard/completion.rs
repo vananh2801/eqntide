@@ -25,6 +25,12 @@ impl App {
             }
             return true;
         }
+        if let Some(direction) = super::placeholder_nav_direction(key, modifiers) {
+            if let Some(input) = &mut self.command_input {
+                Self::jump_command_placeholder(input, direction.is_previous());
+                return true;
+            }
+        }
         if modifiers.command {
             if key == Key::Z && self.command_input.is_some() {
                 self.dismiss_command_input();
@@ -69,12 +75,7 @@ impl App {
                 }
                 true
             }
-            Key::Tab => {
-                if !modifiers.alt && !modifiers.ctrl {
-                    Self::jump_command_placeholder(input, modifiers.shift);
-                }
-                true
-            }
+            Key::Tab => true,
             Key::Enter => {
                 if !self.apply_selected_command_suggestion(None) {
                     self.commit_command(false);
@@ -289,21 +290,25 @@ impl App {
                 ui.memory_mut(|mem| mem.request_focus(canvas_id));
                 return;
             }
-            let (shift_tab, plain_tab) = ui.input_mut(|input| {
+            let swallowed_tab = ui.input_mut(|input| {
                 // Match Shift+Tab before Tab because egui ignores extra Shift in NONE.
                 let shift_tab = input.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab);
                 let plain_tab = input.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
-                if shift_tab || plain_tab {
-                    input
-                        .events
-                        .retain(|event| !matches!(event, egui::Event::Text(text) if text == "\t"));
-                }
-                (shift_tab, plain_tab)
+                input
+                    .events
+                    .retain(|event| !matches!(event, egui::Event::Text(text) if text == "\t"));
+                shift_tab || plain_tab
             });
-            if shift_tab || plain_tab {
+            if swallowed_tab {
+                ui.memory_mut(|mem| mem.request_focus(cmd_id));
+                ui.ctx().request_repaint();
+            }
+            if let Some(direction) = super::consume_placeholder_nav_key(ui) {
                 let mut cursor_moved = false;
                 if let Some(input) = &mut self.command_input {
-                    if let Some(slot_chars) = Self::jump_command_placeholder(input, shift_tab) {
+                    if let Some(slot_chars) =
+                        Self::jump_command_placeholder(input, direction.is_previous())
+                    {
                         let mut state =
                             egui::TextEdit::load_state(ui.ctx(), cmd_id).unwrap_or_default();
                         state

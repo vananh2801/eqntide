@@ -1,5 +1,7 @@
 use super::super::*;
-use super::helpers::{app, canvas_key, parsed, source_request, type_canvas};
+use super::helpers::{
+    app, canvas_key, canvas_key_with_modifiers, parsed, source_request, type_canvas,
+};
 
 fn start_test_bridge() -> (eqntide_bridge::ServerHandle, String, String) {
     let server = eqntide_bridge::start_bridge_server_with_window_requests(
@@ -159,7 +161,11 @@ fn task_4_1_desktop_bridge_integration_matrix() {
     canvas_app.target = "mathtype".into();
     canvas_app.insert_template(r"\frac{#?}{#?}");
     type_canvas(&mut canvas_app, "1");
-    canvas_key(&mut canvas_app, egui::Key::Tab);
+    canvas_key_with_modifiers(
+        &mut canvas_app,
+        egui::Key::ArrowRight,
+        egui::Modifiers::CTRL,
+    );
     type_canvas(&mut canvas_app, "2");
     let (_, canvas_ole, canvas_emf, _) = save_via_bridge(&base_url, &token, &canvas_app);
     assert_eq!(

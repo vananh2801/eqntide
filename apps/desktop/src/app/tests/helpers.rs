@@ -61,6 +61,10 @@ pub(super) fn type_canvas(app: &mut App, text: &str) {
 }
 
 pub(super) fn canvas_key(app: &mut App, key: egui::Key) {
+    canvas_key_with_modifiers(app, key, egui::Modifiers::NONE);
+}
+
+pub(super) fn canvas_key_with_modifiers(app: &mut App, key: egui::Key, modifiers: egui::Modifiers) {
     egui::Context::default()
         .run_ui(
             egui::RawInput {
@@ -69,7 +73,7 @@ pub(super) fn canvas_key(app: &mut App, key: egui::Key) {
                     physical_key: None,
                     pressed: true,
                     repeat: false,
-                    modifiers: egui::Modifiers::NONE,
+                    modifiers,
                 }],
                 ..Default::default()
             },

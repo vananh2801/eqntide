@@ -1413,7 +1413,11 @@ fn desktop_bridge_roundtrip_preserves_source_handles_canvas_palette_invalid_draf
     canvas_app.target = "mathtype".into();
     canvas_app.insert_template(r"\frac{#?}{#?}");
     super::helpers::type_canvas(&mut canvas_app, "1");
-    super::helpers::canvas_key(&mut canvas_app, egui::Key::Tab);
+    super::helpers::canvas_key_with_modifiers(
+        &mut canvas_app,
+        egui::Key::ArrowRight,
+        egui::Modifiers::CTRL,
+    );
     super::helpers::type_canvas(&mut canvas_app, "2");
     assert_eq!(canvas_app.latex, r"\frac{1}{2}");
     assert_eq!(canvas_app.editor.committed_source(), None);
@@ -1468,4 +1472,81 @@ fn desktop_bridge_roundtrip_preserves_source_handles_canvas_palette_invalid_draf
             .as_deref(),
         Some(r"\frac{1}{2}")
     );
+}
+
+#[test]
+fn equation_canvas_navigates_placeholders_with_ctrl_arrow_and_locks_tab_as_noop() {
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = super::helpers::app();
+    let canvas_id = App::editor_focus_id(StartupFocus::Canvas);
+    app.insert_template(r"\frac{#?}{#?}");
+    let _ = super::helpers::run_ui_pass_frame(&ctx, &mut app, vec![]);
+    ctx.memory_mut(|mem| mem.request_focus(canvas_id));
+    let _ = super::helpers::run_ui_pass_frame(&ctx, &mut app, vec![]);
+    assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
+
+    let numerator_caret = app.editor.caret();
+    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
+        let _ = super::helpers::run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+                egui::Event::Text("\t".into()),
+            ],
+        );
+        assert_eq!(app.editor.caret(), numerator_caret);
+        assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
+    }
+
+    // Ctrl+Shift+ArrowRight must not trigger placeholder navigation.
+    let _ = super::helpers::run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Key {
+            key: egui::Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::CTRL | egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        }],
+    );
+    assert_eq!(app.editor.caret(), numerator_caret);
+
+    // Ctrl+ArrowRight moves to denominator; Ctrl+ArrowLeft returns to numerator.
+    let _ = super::helpers::run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Key {
+            key: egui::Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::CTRL,
+        }],
+    );
+    let denominator_caret = app.editor.caret();
+    assert_ne!(denominator_caret, numerator_caret);
+    assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
+
+    let _ = super::helpers::run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Key {
+            key: egui::Key::ArrowLeft,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::CTRL,
+        }],
+    );
+    assert_eq!(app.editor.caret(), numerator_caret);
+    assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
 }

@@ -2102,47 +2102,59 @@ fn empty_structural_template_snippets_commit_with_placeholders_and_wrap_selectio
 }
 
 #[test]
-fn canvas_command_popup_tab_and_shift_tab_cycle_empty_placeholders_without_accepting_suggestions() {
+fn canvas_command_popup_ctrl_arrow_cycles_empty_placeholders_and_locks_tab_as_noop() {
     use egui::Key;
 
     let cmd_id = egui::Id::unique("canvas-command-input");
-    let tab_event = |modifiers: egui::Modifiers| egui::Event::Key {
-        key: Key::Tab,
+    let key_with = |key: Key, modifiers: egui::Modifiers| egui::Event::Key {
+        key,
         physical_key: None,
         pressed: true,
         repeat: false,
         modifiers,
     };
 
-    // 1. Unit key handler: Tab / Shift+Tab cycle across `sqrt[|]{} + \frac{1}{}` with wraparound.
+    // 1. Unit key handler: Ctrl+ArrowRight / Ctrl+ArrowLeft cycle across `sqrt[|]{} + \frac{1}{}`
+    // with wraparound and never dismiss the popup.
     let mut app = crate::app::tests::helpers::app();
     type_canvas(&mut app, r"\sqrt[]{} + \frac{1}{}");
     let input = app.command_input.as_mut().unwrap();
     input.cursor = 5; // `sqrt[|]{} + \frac{1}{}`
     input.sync_cursor = true;
 
-    assert!(app.handle_command_key(Key::Tab, egui::Modifiers::NONE));
+    assert!(app.handle_command_key(Key::ArrowRight, egui::Modifiers::CTRL));
     assert_eq!(app.command_input.as_ref().unwrap().cursor, 7); // `sqrt[]{|}`
-    assert!(app.handle_command_key(Key::Tab, egui::Modifiers::NONE));
+    assert!(app.handle_command_key(Key::ArrowRight, egui::Modifiers::CTRL));
     assert_eq!(app.command_input.as_ref().unwrap().cursor, 20); // `\frac{1}{|}`
-    assert!(app.handle_command_key(Key::Tab, egui::Modifiers::NONE));
+    assert!(app.handle_command_key(Key::ArrowRight, egui::Modifiers::CTRL));
     assert_eq!(app.command_input.as_ref().unwrap().cursor, 5); // wraps back to `sqrt[|]{}`
-    assert!(app.handle_command_key(Key::Tab, egui::Modifiers::SHIFT));
-    assert_eq!(app.command_input.as_ref().unwrap().cursor, 20); // Shift+Tab wraps to `\frac{1}{|}`
+    assert!(app.handle_command_key(Key::ArrowLeft, egui::Modifiers::CTRL));
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 20); // wraps to `\frac{1}{|}`
 
-    // Unit key handler: escaped delimiters and `\text{ }` are skipped without inserting `\t`.
+    // Unit key handler: Tab / Shift+Tab are locked no-ops even when empty slots exist.
+    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
+        assert!(app.handle_command_key(Key::Tab, modifiers));
+        assert_eq!(app.command_input.as_ref().unwrap().cursor, 20);
+    }
+
+    // Unit key handler: escaped delimiters and `\text{ }` stay put on Ctrl+Arrow* and Tab/Shift+Tab.
     let mut no_slots_app = crate::app::tests::helpers::app();
     type_canvas(&mut no_slots_app, r"\{\} + \[\] + \text{ } + \frac{1}{2}");
     no_slots_app.command_input.as_mut().unwrap().cursor = 4;
-    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
-        assert!(no_slots_app.handle_command_key(Key::Tab, modifiers));
+    for (key, modifiers) in [
+        (Key::ArrowRight, egui::Modifiers::CTRL),
+        (Key::ArrowLeft, egui::Modifiers::CTRL),
+        (Key::Tab, egui::Modifiers::NONE),
+        (Key::Tab, egui::Modifiers::SHIFT),
+    ] {
+        assert!(no_slots_app.handle_command_key(key, modifiers));
         let cmd = no_slots_app.command_input.as_ref().unwrap();
         assert_eq!(cmd.cursor, 4);
         assert!(!cmd.name.contains('\t'));
     }
 
-    // 2. Full UI popup flow: Tab jumps forward/backward across empty slots, strips `\t`,
-    // keeps focus in `cmd_id`, and never accepts suggestions.
+    // 2. Full UI popup flow: Ctrl+ArrowRight/Left jump forward/backward across empty slots,
+    // keep focus in `cmd_id`, and Tab/Shift+Tab stay locked no-ops without inserting `\t`.
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut ui_app = crate::app::tests::helpers::app();
@@ -2165,53 +2177,98 @@ fn canvas_command_popup_tab_and_shift_tab_cycle_empty_placeholders_without_accep
             .expect("canvas-command-input cursor range")
     };
 
-    // Tab -> `sqrt[]{|}` (index 7)
+    // Tab / Shift+Tab are locked no-ops even with empty slots present.
+    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
+        let _ = step_popup_frame(
+            &ctx,
+            &mut ui_app,
+            &mut time,
+            vec![
+                key_with(Key::Tab, modifiers),
+                egui::Event::Text("\t".into()),
+            ],
+        );
+        assert_eq!(ui_app.command_input.as_ref().unwrap().cursor, 5);
+        assert_eq!(text_cursor(&ctx), 5);
+        assert!(!ui_app.command_input.as_ref().unwrap().name.contains('\t'));
+        assert!(ctx.memory(|mem| mem.has_focus(cmd_id)));
+    }
+
+    // Ctrl+ArrowRight -> `sqrt[]{|}` (index 7)
     let _ = step_popup_frame(
         &ctx,
         &mut ui_app,
         &mut time,
-        vec![
-            tab_event(egui::Modifiers::NONE),
-            egui::Event::Text("\t".into()),
-        ],
+        vec![key_with(Key::ArrowRight, egui::Modifiers::CTRL)],
     );
     assert_eq!(ui_app.command_input.as_ref().unwrap().cursor, 7);
     assert_eq!(text_cursor(&ctx), 7);
-    assert!(!ui_app.command_input.as_ref().unwrap().name.contains('\t'));
     assert!(ctx.memory(|mem| mem.has_focus(cmd_id)));
 
-    // Tab -> `\frac{1}{|}` (index 20)
+    // Ctrl+ArrowRight -> `\frac{1}{|}` (index 20)
     let _ = step_popup_frame(
         &ctx,
         &mut ui_app,
         &mut time,
-        vec![tab_event(egui::Modifiers::NONE)],
+        vec![key_with(Key::ArrowRight, egui::Modifiers::CTRL)],
     );
     assert_eq!(ui_app.command_input.as_ref().unwrap().cursor, 20);
     assert_eq!(text_cursor(&ctx), 20);
 
-    // Tab -> wraps back to `sqrt[|]{}` (index 5)
+    // Ctrl+ArrowRight -> wraps back to `sqrt[|]{}` (index 5)
     let _ = step_popup_frame(
         &ctx,
         &mut ui_app,
         &mut time,
-        vec![tab_event(egui::Modifiers::NONE)],
+        vec![key_with(Key::ArrowRight, egui::Modifiers::CTRL)],
     );
     assert_eq!(ui_app.command_input.as_ref().unwrap().cursor, 5);
     assert_eq!(text_cursor(&ctx), 5);
 
-    // Shift+Tab -> wraps back to `\frac{1}{|}` (index 20)
+    // Ctrl+ArrowLeft -> wraps back to `\frac{1}{|}` (index 20)
     let _ = step_popup_frame(
         &ctx,
         &mut ui_app,
         &mut time,
-        vec![tab_event(egui::Modifiers::SHIFT)],
+        vec![key_with(Key::ArrowLeft, egui::Modifiers::CTRL)],
     );
     assert_eq!(ui_app.command_input.as_ref().unwrap().cursor, 20);
     assert_eq!(text_cursor(&ctx), 20);
     assert!(ctx.memory(|mem| mem.has_focus(cmd_id)));
 
-    // When suggestions are open on a prefix with no empty slots, Tab does not accept or lose focus.
+    // Jumping off an open `\token` (`\frac{\al|}{}`) closes suggestions and lands in `{}`.
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    assert!(ui_app.command_input.is_none());
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![egui::Event::Text(r"\frac{\al}{}".into())],
+    );
+    ui_app.command_input.as_mut().unwrap().cursor = 8; // `frac{\al|}{}`
+    ui_app.command_input.as_mut().unwrap().sync_cursor = true;
+    ui_app.command_input.as_mut().unwrap().suggestions_open = true;
+    let _ = settle_popup_frames(&ctx, &mut ui_app, &mut time, 2);
+    assert!(ui_app.command_input.as_ref().unwrap().suggestions_open);
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![key_with(Key::ArrowRight, egui::Modifiers::CTRL)],
+    );
+    let jumped_cmd = ui_app.command_input.as_ref().unwrap();
+    assert_eq!(jumped_cmd.cursor, 10);
+    assert_eq!(text_cursor(&ctx), 10);
+    assert!(!jumped_cmd.suggestions_open);
+    assert!(ctx.memory(|mem| mem.has_focus(cmd_id)));
+
+    // When suggestions are open on a prefix with no empty slots, Tab/Shift+Tab and Ctrl+Arrow*
+    // do not accept, word-jump, dismiss the popup, or lose focus.
     let _ = step_popup_frame(
         &ctx,
         &mut ui_app,
@@ -2227,21 +2284,41 @@ fn canvas_command_popup_tab_and_shift_tab_cycle_empty_placeholders_without_accep
     );
     let _ = settle_popup_frames(&ctx, &mut ui_app, &mut time, 2);
     assert!(ui_app.command_input.as_ref().unwrap().suggestions_open);
-    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
-        let _ = step_popup_frame(
-            &ctx,
-            &mut ui_app,
-            &mut time,
-            vec![tab_event(modifiers), egui::Event::Text("\t".into())],
-        );
+    for (key, modifiers, extra_text) in [
+        (Key::Tab, egui::Modifiers::NONE, Some("\t")),
+        (Key::Tab, egui::Modifiers::SHIFT, Some("\t")),
+        (Key::ArrowLeft, egui::Modifiers::CTRL, None),
+        (Key::ArrowRight, egui::Modifiers::CTRL, None),
+    ] {
+        let mut events = vec![key_with(key, modifiers)];
+        if let Some(tab_text) = extra_text {
+            events.push(egui::Event::Text(tab_text.into()));
+        }
+        let _ = step_popup_frame(&ctx, &mut ui_app, &mut time, events);
         let cmd = ui_app.command_input.as_ref().unwrap();
         assert_eq!(cmd.name, "alp");
         assert_eq!(cmd.cursor, 3);
+        assert_eq!(text_cursor(&ctx), 3);
         assert!(cmd.suggestions_open);
         assert!(ctx.memory(|mem| mem.has_focus(cmd_id)));
     }
 
-    // Escaped delimiters and `\text{ }` in UI popup stay put without `\t` or focus loss.
+    // Ctrl+Shift+ArrowLeft selects the word normally rather than being swallowed.
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![key_with(
+            Key::ArrowLeft,
+            egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+        )],
+    );
+    let sel_range = egui::TextEdit::load_state(&ctx, cmd_id)
+        .and_then(|state| state.cursor.char_range())
+        .expect("selection range");
+    assert_ne!(sel_range.primary.index, sel_range.secondary.index);
+
+    // Escaped delimiters and `\text{ }` in UI popup stay put without word-jumping, `\t`, or focus loss.
     let _ = step_popup_frame(
         &ctx,
         &mut ui_app,
@@ -2264,13 +2341,17 @@ fn canvas_command_popup_tab_and_shift_tab_cycle_empty_placeholders_without_accep
     ui_app.command_input.as_mut().unwrap().cursor = 4;
     ui_app.command_input.as_mut().unwrap().sync_cursor = true;
     let _ = settle_popup_frames(&ctx, &mut ui_app, &mut time, 2);
-    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
-        let _ = step_popup_frame(
-            &ctx,
-            &mut ui_app,
-            &mut time,
-            vec![tab_event(modifiers), egui::Event::Text("\t".into())],
-        );
+    for (key, modifiers, extra_text) in [
+        (Key::Tab, egui::Modifiers::NONE, Some("\t")),
+        (Key::Tab, egui::Modifiers::SHIFT, Some("\t")),
+        (Key::ArrowRight, egui::Modifiers::CTRL, None),
+        (Key::ArrowLeft, egui::Modifiers::CTRL, None),
+    ] {
+        let mut events = vec![key_with(key, modifiers)];
+        if let Some(tab_text) = extra_text {
+            events.push(egui::Event::Text(tab_text.into()));
+        }
+        let _ = step_popup_frame(&ctx, &mut ui_app, &mut time, events);
         let cmd = ui_app.command_input.as_ref().unwrap();
         assert_eq!(cmd.name, &escaped_expr[1..]);
         assert_eq!(cmd.cursor, 4);
@@ -2758,7 +2839,7 @@ fn canvas_popup_claims_full_height_on_frame_zero_after_frac_and_wraps_scroll_cle
 }
 
 #[test]
-fn canvas_popup_invalidates_cached_token_on_tab_jump_and_cursor_exit() {
+fn canvas_popup_invalidates_cached_token_on_ctrl_arrow_jump_and_cursor_exit() {
     use egui::Key;
 
     let ctx = egui::Context::default();
@@ -2791,10 +2872,26 @@ fn canvas_popup_invalidates_cached_token_on_tab_jump_and_cursor_exit() {
     assert!(app.command_input.as_ref().unwrap().suggestions_open);
     assert!(suggestion_visible_y(&open_out, r"\alpha   ").is_some());
 
-    // Tab jumps to the second empty `{}` slot, invalidates cached token, and closes suggestions.
+    // Tab stays a no-op and keeps suggestions open.
     let after_tab = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Tab)]);
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(suggestion_visible_y(&after_tab, r"\alpha   ").is_some());
+
+    // Ctrl+ArrowRight jumps to the second empty `{}` slot, invalidates cached token, and closes suggestions.
+    let after_jump = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Key {
+            key: Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::CTRL,
+        }],
+    );
     assert!(!app.command_input.as_ref().unwrap().suggestions_open);
-    assert!(suggestion_visible_y(&after_tab, r"\alpha   ").is_none());
+    assert!(suggestion_visible_y(&after_jump, r"\alpha   ").is_none());
 
     // Type `\al` in the second slot, then move `End` past `}` to exit the token.
     let _ = step_popup_frame(

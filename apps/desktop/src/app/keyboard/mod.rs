@@ -10,6 +10,74 @@ mod menu_navigation;
 
 pub(in crate::app) use menu_navigation::MenuNavigation;
 
+/// Direction for placeholder navigation across Equation canvas, `\command` popup, and `LaTeX source`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum PlaceholderNavDirection {
+    /// Advance forward to the next placeholder (`Ctrl+ArrowRight`).
+    Next,
+    /// Move backward to the previous placeholder (`Ctrl+ArrowLeft`).
+    Previous,
+}
+
+impl PlaceholderNavDirection {
+    /// Maps this direction to the corresponding canvas editor movement.
+    pub(in crate::app) const fn into_move(self) -> Move {
+        match self {
+            Self::Next => Move::NextPlaceholder,
+            Self::Previous => Move::PreviousPlaceholder,
+        }
+    }
+
+    /// Returns `true` when moving backward (`Ctrl+ArrowLeft`).
+    pub(in crate::app) const fn is_previous(self) -> bool {
+        matches!(self, Self::Previous)
+    }
+}
+
+/// Returns the placeholder navigation direction for an exact `Ctrl+ArrowRight` or
+/// `Ctrl+ArrowLeft` key press, excluding `Shift`, `Alt`, and macOS `Cmd`.
+pub(in crate::app) const fn placeholder_nav_direction(
+    key: egui::Key,
+    modifiers: egui::Modifiers,
+) -> Option<PlaceholderNavDirection> {
+    let ctrl = modifiers.ctrl || (!cfg!(target_os = "macos") && modifiers.command);
+    if !ctrl || modifiers.alt || modifiers.shift || modifiers.mac_cmd {
+        return None;
+    }
+    match key {
+        egui::Key::ArrowRight => Some(PlaceholderNavDirection::Next),
+        egui::Key::ArrowLeft => Some(PlaceholderNavDirection::Previous),
+        _ => None,
+    }
+}
+
+/// Consumes matching `Ctrl+ArrowLeft` / `Ctrl+ArrowRight` key-press events from `ui` before
+/// `egui::TextEdit` runs and returns the last direction, preserving `Ctrl+Shift+Arrow*` and
+/// macOS `Cmd+Arrow*`.
+pub(in crate::app) fn consume_placeholder_nav_key(
+    ui: &mut egui::Ui,
+) -> Option<PlaceholderNavDirection> {
+    ui.input_mut(|input| {
+        let mut matched = None;
+        input.events.retain(|event| {
+            if let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = *event
+            {
+                if let Some(direction) = placeholder_nav_direction(key, modifiers) {
+                    matched = Some(direction);
+                    return false;
+                }
+            }
+            true
+        });
+        matched
+    })
+}
+
 impl App {
     /// Strips `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` key presses before `egui::TextEdit`
     /// handles them as Emacs/Readline deletions when focus is outside the Equation Canvas.
@@ -172,6 +240,10 @@ impl App {
                         self.latex_groups.clear();
                         self.expects_latex_group = false;
                         self.insert_template(source);
+                    } else if let Some(direction) =
+                        placeholder_nav_direction(key, modifiers).filter(|_| self.ime.is_empty())
+                    {
+                        self.editor.move_caret(direction.into_move(), false);
                     } else if !modifiers.command && self.ime.is_empty() {
                         match key {
                             Key::ArrowLeft => self.editor.move_caret(Move::Left, modifiers.shift),
@@ -180,14 +252,6 @@ impl App {
                             Key::ArrowDown => self.move_caret_vertically(true, modifiers.shift),
                             Key::Home => self.editor.move_caret(Move::Home, modifiers.shift),
                             Key::End => self.editor.move_caret(Move::End, modifiers.shift),
-                            Key::Tab => self.editor.move_caret(
-                                if modifiers.shift {
-                                    Move::PreviousPlaceholder
-                                } else {
-                                    Move::NextPlaceholder
-                                },
-                                false,
-                            ),
                             Key::Enter if !modifiers.alt => {
                                 if !self.exit_text_run(self.editor.caret().node)
                                     && self.editor.insert_row_or_promote_fence()
