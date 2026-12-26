@@ -37,6 +37,7 @@ impl App {
         while let Ok(event) = self.rx.try_recv() {
             crate::idle_diagnostics::count("background-event");
             match event {
+                Event::SettingsSaveError(path, error) => self.report_settings_error(&path, &error),
                 Event::Launch(args) => {
                     if args == ["--idle-report"] && crate::idle_diagnostics::enabled() {
                         crate::idle_diagnostics::finish();
@@ -690,7 +691,8 @@ impl App {
     /// Triggers an immediate render and drains the resulting local texture event if stale.
     pub(super) fn sync_render(&mut self, ctx: &egui::Context) {
         let pass_nr = ctx.cumulative_pass_nr();
-        if self.last_zoom_poll_pass != Some(pass_nr) {
+        // A changed equation already rasterizes at the target density.
+        if self.requested_key == self.render_key && self.last_zoom_poll_pass != Some(pass_nr) {
             self.last_zoom_poll_pass = Some(pass_nr);
             self.poll_zoom_reraster(ctx, Instant::now());
         }

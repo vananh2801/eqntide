@@ -83,8 +83,35 @@ impl App {
         }
     }
 
+    /// Queues wheel changes immediately while preserving other pending preference edits.
+    pub(in crate::app) fn save_wheel_zoom(&mut self) {
+        if self.settings_dirty {
+            return;
+        }
+        let Some(path) = self.settings_path.as_ref() else {
+            return;
+        };
+        if self.zoom_writer.is_none() {
+            self.zoom_writer = super::ZoomWriter::start(path.clone(), self.tx.clone()).ok();
+        }
+        if !self
+            .zoom_writer
+            .as_ref()
+            .is_some_and(|writer| writer.submit(&self.persisted))
+        {
+            self.settings_dirty = true;
+            self.flush_settings();
+        }
+    }
+
+    /// Waits for prior wheel saves before an explicit write or shutdown.
+    pub(in crate::app) fn finish_zoom_saves(&mut self) {
+        self.zoom_writer.take();
+    }
+
     /// Persists dirty settings atomically to `settings_path` if configured.
     pub(in crate::app) fn flush_settings(&mut self) {
+        self.finish_zoom_saves();
         if !self.settings_dirty {
             return;
         }
@@ -96,17 +123,26 @@ impl App {
         crate::idle_diagnostics::count("preference-flush");
         let to_save = self.persisted.clone().sanitized();
         if let Err(err) = to_save.save_to_path(path) {
-            eprintln!(
-                "{}",
-                self.tr_fmt(
-                    TextKey::SettingsSaveError,
-                    &[
-                        ("path", &path.display().to_string()),
-                        ("err", &err.to_string())
-                    ]
-                )
-            );
+            self.report_settings_error(path, &err);
         }
+    }
+
+    /// Uses the same localized diagnostic for both save paths.
+    pub(in crate::app) fn report_settings_error(
+        &self,
+        path: &std::path::Path,
+        error: &std::io::Error,
+    ) {
+        eprintln!(
+            "{}",
+            self.tr_fmt(
+                TextKey::SettingsSaveError,
+                &[
+                    ("path", &path.display().to_string()),
+                    ("err", &error.to_string())
+                ]
+            )
+        );
     }
 
     /// Updates sidebar icons and invalidates cached palette textures.

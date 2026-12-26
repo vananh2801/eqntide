@@ -114,6 +114,8 @@ pub(crate) enum Event {
     UpdateInstalling(u64),
     UpdateInstallFinished(u64, Result<update::UpdateInstallOutcome, String>),
     ErrorReportDir(std::path::PathBuf),
+    /// An interactive zoom preference write failed.
+    SettingsSaveError(std::path::PathBuf, std::io::Error),
 }
 
 #[cfg(test)]

@@ -982,6 +982,7 @@ fn latex_box_ctrl_wheel_scales_font_size_independently_across_bounds() {
     assert_eq!(app.latex_font_pt, 13.5);
     assert_eq!(app.zoom, settings::DEFAULT_ZOOM);
     assert_eq!(app.font_pt, settings::DEFAULT_FONT_PT);
+    app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).latex_font_pt, 13.5);
     assert_eq!(
         rendered_latex_font(&zoomed_out),
@@ -1018,6 +1019,7 @@ fn latex_box_ctrl_wheel_scales_font_size_independently_across_bounds() {
     let max_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert_eq!(app.latex_font_pt, 32.0);
     assert_eq!(rendered_latex_font(&max_out), egui::FontId::monospace(32.0));
+    app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).latex_font_pt, 32.0);
 
     // Modals suppress LaTeX box Ctrl+Wheel.
@@ -1050,6 +1052,7 @@ fn latex_box_ctrl_wheel_scales_font_size_independently_across_bounds() {
     assert_eq!(app.font_pt, 13.0);
     assert_eq!(app.zoom, 2.1);
     assert_eq!(app.latex_font_pt, 32.0);
+    app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).latex_font_pt, 32.0);
 
     // Inline \command popup keeps TextStyle::Monospace (UI_FONT_SIZE), isolated from latex_font_pt.

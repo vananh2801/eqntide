@@ -342,6 +342,7 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
     );
     let expected_wheel_zoom = ((dragged_zoom + 0.1) * 10.0).round() / 10.0;
     assert_eq!(reloaded.zoom, expected_wheel_zoom);
+    reloaded.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).zoom, expected_wheel_zoom);
 }
 
@@ -497,6 +498,7 @@ fn latex_font_pt_ctrl_wheel_persists_and_restores_across_restart() {
         );
     }
     assert_eq!(app.latex_font_pt, 14.5);
+    app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).latex_font_pt, 14.5);
 
     let fresh_ctx = egui::Context::default();
@@ -916,4 +918,29 @@ fn icon_style_setting_persists_and_hot_swaps_sidebar_palette_and_shortcuts() {
         app.palette_atlas.as_ref().unwrap().icon_style,
         IconStyle::Math
     );
+}
+
+#[test]
+fn shutdown_drains_the_last_snapshot_and_explicit_saves_win() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    for explicit in [false, true] {
+        let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), None);
+        for step in 0..=100 {
+            app.persisted.zoom = 2.0 + step as f32 / 100.0;
+            app.save_wheel_zoom();
+        }
+        assert!(app.zoom_writer.is_some());
+        assert!(!app.settings_dirty);
+        if explicit {
+            app.persisted.zoom = 1.5;
+            app.settings_dirty = true;
+            app.flush_settings();
+        }
+        drop(app);
+        assert_eq!(
+            Settings::load_from_path(&path).zoom,
+            if explicit { 1.5 } else { 3.0 }
+        );
+    }
 }

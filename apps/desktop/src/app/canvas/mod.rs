@@ -20,9 +20,11 @@ mod painting;
 mod selection;
 mod source_completion;
 mod structural;
+mod zoom;
 
 pub(in crate::app) use mode_popup::ModePopupState;
 pub(in crate::app) use source_completion::SourceCompletionState;
+pub(in crate::app) use zoom::CanvasWheel;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CaretMathStyle {

@@ -181,6 +181,8 @@ pub(super) enum UiLanguageSyncTarget {
 /// Top-level native desktop application state shared across editor, batch, and settings views.
 pub struct App {
     // ── Instance & Event Channel ─────────────────────────────────────────────
+    /// Drains zoom saves before releasing the instance lock on drop.
+    zoom_writer: Option<preferences::ZoomWriter>,
     /// Single-instance lock and IPC listener handle.
     pub(super) _instance: Option<Instance>,
     /// Sender used by background workers and UI actions to queue [`Event`] messages.
@@ -333,6 +335,8 @@ pub struct App {
     pub(super) rendered_raster_scale: Option<f32>,
     /// Debounce deadline before re-rasterizing at an updated zoom or DPI.
     pub(super) zoom_reraster_deadline: Option<Instant>,
+    /// Previous hit area and zoom for same-frame footer layout.
+    canvas_wheel: canvas::CanvasWheel,
     /// Last `egui` pass number in which `poll_zoom_reraster` ran from `sync_render`.
     pub(super) last_zoom_poll_pass: Option<u64>,
     /// True while an equation render pass is active.
@@ -546,6 +550,7 @@ impl App {
             error_recorder.register_secret(inst.ipc_secret());
         }
         Self {
+            zoom_writer: None,
             _instance: instance,
             tx,
             rx,
@@ -604,6 +609,7 @@ impl App {
             requested_raster_scale: 1.0,
             rendered_raster_scale: None,
             zoom_reraster_deadline: None,
+            canvas_wheel: Default::default(),
             last_zoom_poll_pass: None,
             render_busy: false,
             ime: String::new(),
@@ -713,7 +719,11 @@ impl App {
                 self.pending = Some(Intent::Close);
             }
         }
-        self.sync_render(&ctx);
+        // Refresh changed geometry before navigation. A zoom-only refresh can wait
+        // until draw_shell has applied keyboard edits to this same frame.
+        if self.requested_key != self.render_key {
+            self.sync_render(&ctx);
+        }
         ui.add_enabled_ui(!self.has_pin_removal_confirmation(), |ui| {
             self.draw_shell(ui)
         });

@@ -59,31 +59,18 @@ impl App {
                 let canvas_hit_rect =
                     Rect::from_min_size(viewport_min, viewport_size).expand(theme::SPACE_LG);
                 let scroll_id = ui.make_persistent_id(egui::IdSalt::new("formula-scroll"));
-                let mut anchored_zoom = None;
-                if ui.is_enabled() && ui.rect_contains_pointer(canvas_hit_rect) {
-                    let steps = ctrl_wheel_steps(ui, scroll_id.with("ctrl-wheel-accum"));
-                    if steps != 0 {
-                        let old_zoom = self.zoom;
-                        let new_zoom =
-                            step_snapped_value(old_zoom, steps, 10.0, crate::settings::ZOOM_RANGE);
-                        if (new_zoom - old_zoom).abs() > f32::EPSILON {
+                let anchored_zoom =
+                    self.canvas_zoom_anchor(ui, canvas_hit_rect, scroll_id)
+                        .map(|old_zoom| {
                             let old_offset = egui::scroll_area::State::load(ui.ctx(), scroll_id)
                                 .map_or(Vec2::ZERO, |state| state.clamped_offset());
                             let pointer_pos = ui
-                                .ctx()
                                 .input(|input| input.pointer.interact_pos())
                                 .unwrap_or(viewport_min);
-                            let cursor_in_viewport =
+                            let cursor =
                                 (pointer_pos - viewport_min).clamp(Vec2::ZERO, viewport_size);
-                            anchored_zoom = Some((old_zoom, old_offset, cursor_in_viewport));
-                            self.zoom = new_zoom;
-                            self.persisted.zoom = new_zoom;
-                            self.settings_dirty = true;
-                            self.schedule_zoom_reraster(ui.ctx(), Instant::now());
-                            ui.ctx().request_repaint();
-                        }
-                    }
-                }
+                            (old_zoom, old_offset, cursor)
+                        });
 
                 let scale = self.zoom * 96.0 / 72.0;
                 let size = self
@@ -363,7 +350,7 @@ impl App {
                 if (next_font - self.latex_font_pt).abs() > f32::EPSILON {
                     self.latex_font_pt = next_font;
                     self.persisted.latex_font_pt = next_font;
-                    self.settings_dirty = true;
+                    self.save_wheel_zoom();
                 }
             }
         }

@@ -597,6 +597,7 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
         );
         // 2.75 stepped down by 10% (0.1) snaps onto the 10% grid at 2.7 (270%).
         assert_eq!(app.zoom, 2.7);
+        app.finish_zoom_saves();
         assert_eq!(Settings::load_from_path(&path).zoom, 2.7);
         let _ = run_ui_pass_frame(
             &ctx,
@@ -613,6 +614,7 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
             ],
         );
         assert_eq!(app.zoom, 2.6);
+        app.finish_zoom_saves();
         assert_eq!(Settings::load_from_path(&path).zoom, 2.6);
 
         // Editor focus remains on Equation canvas after wheeling without clicking.

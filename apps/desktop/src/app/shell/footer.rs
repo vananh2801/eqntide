@@ -129,7 +129,11 @@ impl App {
                     );
                     if zoom_resp.changed() || zoom_wheel_changed {
                         self.persisted.zoom = self.zoom;
-                        self.settings_dirty = true;
+                        if zoom_wheel_changed {
+                            self.save_wheel_zoom();
+                        } else {
+                            self.settings_dirty = true;
+                        }
                         self.schedule_zoom_reraster(ui.ctx(), Instant::now());
                     }
                     if crate::idle_diagnostics::enabled() {

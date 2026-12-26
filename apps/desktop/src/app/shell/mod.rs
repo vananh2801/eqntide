@@ -73,6 +73,7 @@ impl App {
             self.handle_canvas_keyboard(ui);
             self.keyboard_handled = true;
         }
+        self.prepare_canvas_zoom(ui);
         self.sync_render(ui.ctx());
         self.ensure_background_texture(ui.ctx());
         self.sync_accent_style(ui.ctx());

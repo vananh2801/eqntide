@@ -740,13 +740,16 @@ fn equation_canvas_ctrl_wheel_zooms_syncs_footer_persists_and_respects_disable_g
     assert_eq!(app.zoom, 2.0);
 
     // Ctrl+Wheel up steps by +10% (200% -> 210%), persists, and syncs footer without changing latex_font_pt.
-    let _ = run_ui_pass_frame(
+    let zoomed = run_ui_pass_frame(
         &ctx,
         &mut app,
         ctrl_wheel(canvas_rect.center(), egui::MouseWheelUnit::Line, 1.0),
     );
+    assert!(has_rendered_text(&zoomed, "210%"));
+    assert_eq!(zoomed.platform_output.num_completed_passes, 1);
     assert_eq!(app.zoom, 2.1);
     assert_eq!(app.latex_font_pt, settings::DEFAULT_LATEX_FONT_PT);
+    app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).zoom, 2.1);
     let settled = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(has_rendered_text(&settled, "210%"));
@@ -774,6 +777,7 @@ fn equation_canvas_ctrl_wheel_zooms_syncs_footer_persists_and_respects_disable_g
         );
     }
     assert_eq!(app.zoom, 1.5);
+    app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).zoom, 1.5);
 
     for _ in 0..30 {
@@ -784,6 +788,7 @@ fn equation_canvas_ctrl_wheel_zooms_syncs_footer_persists_and_respects_disable_g
         );
     }
     assert_eq!(app.zoom, 4.0);
+    app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).zoom, 4.0);
 
     // Dirty draft and active modal suppress Equation Canvas Ctrl+Wheel.
@@ -1192,4 +1197,83 @@ fn oversized_equation_clamps_to_max_texture_side_without_reraster_loop() {
     run_bounded(&mut app, 1.2);
     assert_eq!(app.render_key, key_after);
     assert!(app.zoom_reraster_deadline.is_none());
+}
+
+#[test]
+fn canvas_edit_at_zoom_deadline_rasterizes_only_the_edited_equation() {
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    app.bridge_ready = true;
+    assert!(app.load_math("<math><mi>x</mi></math>", None, None));
+    for _ in 0..3 {
+        run_ui_pass_frame(&ctx, &mut app, vec![]);
+    }
+    let previous_key = app.render_key;
+    let previous_width = app.rendered.as_ref().unwrap().preview.preview.width_pt;
+    let texture_id = app.texture.as_ref().unwrap().id();
+    app.zoom = 4.0;
+    app.zoom_reraster_deadline = Some(Instant::now());
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
+            events: vec![egui::Event::Text("y".into())],
+            ..Default::default()
+        },
+        |ui| app.draw_ui(ui),
+    );
+    let uploads = output
+        .textures_delta
+        .set
+        .get(&texture_id)
+        .map_or(0, |deltas| deltas.len());
+    output.textures_delta.clear();
+    assert!(app.latex.contains('y'));
+    assert_eq!(app.render_key, previous_key + 1);
+    assert_eq!(app.requested_key, app.render_key);
+    assert_eq!(uploads, 1);
+    assert!(app.zoom_reraster_deadline.is_none());
+    assert_eq!(
+        app.rendered_raster_scale,
+        Some(app.target_canvas_raster_scale(&ctx))
+    );
+    assert!(app.rendered.as_ref().unwrap().preview.preview.width_pt > previous_width);
+}
+
+#[test]
+fn canvas_zoom_uses_current_hit_area_after_resize() {
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    app.bridge_ready = true;
+    let render = |app: &mut App, height: f32, events: Vec<egui::Event>| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, height))),
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        output.textures_delta.clear();
+        output
+    };
+    let wheel = || {
+        vec![
+            egui::Event::PointerMoved(Pos2::new(400.0, 520.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: Vec2::new(0.0, 1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::CTRL,
+            },
+        ]
+    };
+    render(&mut app, 900.0, vec![]);
+    render(&mut app, 570.0, wheel());
+    assert_eq!(app.zoom, 2.0);
+    let enlarged = render(&mut app, 900.0, wheel());
+    assert_eq!(app.zoom, 2.1);
+    assert!(has_rendered_text(&enlarged, "210%"));
 }
