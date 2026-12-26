@@ -34,6 +34,8 @@ pub(crate) fn trace(kind: &str, duration_us: u64, detail: serde_json::Value) {
                     duration_us,
                     detail,
                 });
+            } else {
+                recorder.count("trace-truncated");
             }
         }
     }

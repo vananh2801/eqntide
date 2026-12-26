@@ -238,3 +238,59 @@ canvas zoom check. The short 20 Hz fitting probe changes CPU from 98.70% to 6.94
 With diagnostics disabled, the short fitting/left/right checks change CPU from
 98.44/98.65/98.66% to 3.17/5.35/5.53%. These supplementary runs are smoke checks,
 not substitutes for the complete matrix. All retain the original preferences.
+
+## Interactive frame pacing
+
+Use matched release binaries, identical display scale, window size, GPU profile,
+equation and input timing. Record the active refresh rate and compositor. Run
+each case three times, alternating build order. Test the default wgpu path,
+wgpu with `EQNTIDE_PRESENT_MODE=vsync`, software and Glow. The existing
+`desktop_idle.py` driver accepts `--renderer wgpu`, `--renderer software` and
+`--renderer glow`. Set the environment override only for the vsync case.
+
+For an interactive check, start a separate test instance with disposable
+settings and `EQNTIDE_IDLE_REPORT` set to an absolute output filename.
+Focus the canvas, type twelve x characters and send 48 Ctrl+wheel notches
+at 25 ms intervals, reversing every six. Wait for the final sharp texture,
+verify the source and zoom, and take a checkpoint with the same binary and
+profile using `--idle-report`. Verify received wheel counts match across builds.
+Use plain scroll immediately after zoom to check that cancelling residual
+smoothing preserves fresh input. Check the zoom percentage and canvas scale
+together. Repeat with a long expression, then cover, restore and minimize the
+window. Use only synthetic documents because the diagnostic state includes
+the equation source.
+
+Analyze each report separately. For example, after recording a wgpu run under
+`target/frame-pacing`, run the following command.
+
+```bash
+python3 scripts/benchmarks/frame_pacing.py target/frame-pacing/final-wgpu-0.json --renderer wgpu --workload typing-and-zoom
+```
+
+Use `--start` and `--end` for half-open ranges of whole seconds. Exclude
+partially recorded buckets for steady-state rates. Retain the full report
+for total work and input counts. Reject truncated traces or unmatched input
+when comparing response times. Compare these measurements separately.
+
+- `ui-work` measures an editor UI pass on every renderer. A layout pass
+  may be discarded before painting. This is the common metric for Glow.
+- `frame-work` measures the custom runner from input preparation through
+  platform output and any painting. It excludes cached exposures and includes
+  unchanged UI frames. `paint-present` measures backend calls, including
+  exposure handling. These metrics are unavailable for eframe-managed Glow.
+- `wheel-to-next-paint` is the time from event delivery to completion of
+  the next paint call. Multiple events can share a paint. This is a proxy
+  for response time and cannot identify the physical scanout or prove which
+  pixels changed. A paint may also be caused by a caret or exposure.
+- `over_budget` counts samples longer than one period at 60, 120 and 144 Hz.
+  Use actual displays and compositor timestamps to confirm missed refreshes.
+  Idle gaps between presentations are intentional.
+
+The editor consumes raw zoom and numeric steps and cancels leftover wheel
+smoothing before the next input batch. Canvas zoom uses the previous pass's
+hit region when the window, scale, sidebar, layer and editor state allow it.
+A changed layout uses current geometry and can request a layout retry to
+include the updated footer in the same presentation. Wheel saves start
+immediately on a serial worker with one replaceable pending snapshot.
+Explicit preference writes and shutdown drain it first. Software exposures
+can reuse buffers whose age falls within the run of identical presentations.

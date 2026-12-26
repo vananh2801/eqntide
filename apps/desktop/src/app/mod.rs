@@ -671,6 +671,7 @@ impl App {
     /// Executes one full desktop frame: drains events, guards window close, paints the UI, and flushes state.
     pub(crate) fn draw_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        let started = crate::idle_diagnostics::enabled().then(Instant::now);
         crate::idle_diagnostics::count("ui-pass");
         if crate::idle_diagnostics::enabled() {
             crate::idle_diagnostics::state(serde_json::json!({
@@ -751,6 +752,13 @@ impl App {
         self.drain_before_close(&ctx);
         if self.settings_dirty && !ctx.input(|input| input.pointer.any_down()) {
             self.flush_settings();
+        }
+        if let Some(started) = started {
+            crate::idle_diagnostics::trace(
+                "ui-work",
+                started.elapsed().as_micros() as u64,
+                serde_json::Value::Null,
+            );
         }
     }
 }
