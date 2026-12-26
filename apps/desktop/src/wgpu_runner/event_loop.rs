@@ -40,6 +40,10 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
         };
         match event {
             RunnerUserEvent::BackgroundWake => {
+                if !running.app.tx.has_native_wake() {
+                    crate::idle_diagnostics::count("background-already-drained");
+                    return;
+                }
                 running.service_background(event_loop, true);
                 if event_loop.exiting() {
                     return;
@@ -58,7 +62,7 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
                 }
                 crate::idle_diagnostics::count("repaint-delivery");
                 if repaint::is_current(running.egui_ctx.cumulative_pass_nr(), pass_nr) {
-                    running.schedule_repaint_at(when);
+                    running.schedule.request(when);
                 } else {
                     crate::idle_diagnostics::count("stale-repaint-discarded");
                 }
@@ -225,34 +229,33 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
         };
         let now = Instant::now();
 
-        if let Some(when) = running.next_repaint_time {
-            if when <= now {
-                crate::idle_diagnostics::count("deadline-wakeup");
-                running.app_requested_redraw = true;
-                running.next_repaint_time = None;
-                // Delayed logic runs at its deadline, not when its request is delivered.
-                running.service_background(event_loop, false);
+        if running.schedule.take_due(now) {
+            crate::idle_diagnostics::count("deadline-wakeup");
+            // Delayed logic runs at its deadline, not when its request is delivered.
+            running.service_background(event_loop, false);
+            if event_loop.exiting() {
+                return;
+            }
+            // On Windows, invisible or minimized windows never receive `RedrawRequested` from
+            // `window.request_redraw()`. Render directly so the initial frame calls `set_visible(true)`
+            // and background events can un-minimize the window.
+            let invisible_or_minimized = !running.shown
+                || running.window.is_visible() == Some(false)
+                || running.window.is_minimized() == Some(true);
+            let queue = running.schedule.queue_redraw(running.viewport_dirty);
+            if invisible_or_minimized {
+                running.render_frame(event_loop);
                 if event_loop.exiting() {
                     return;
                 }
-                // On Windows, invisible or minimized windows never receive `RedrawRequested` from
-                // `window.request_redraw()`. Render directly so the initial frame calls `set_visible(true)`
-                // and background events can un-minimize the window.
-                let invisible_or_minimized = !running.shown
-                    || running.window.is_visible() == Some(false)
-                    || running.window.is_minimized() == Some(true);
-                if invisible_or_minimized {
-                    running.render_frame(event_loop);
-                    if event_loop.exiting() {
-                        return;
-                    }
-                } else {
-                    running.window.request_redraw();
-                }
+            } else if queue {
+                running.window.request_redraw();
+            } else {
+                crate::idle_diagnostics::count("redraw-coalesced");
             }
         }
 
-        event_loop.set_control_flow(match running.next_repaint_time {
+        event_loop.set_control_flow(match running.schedule.deadline() {
             Some(deadline) => ControlFlow::WaitUntil(deadline),
             None => ControlFlow::Wait,
         });

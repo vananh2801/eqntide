@@ -58,6 +58,11 @@ impl<T> EventSender<T> {
         self.channel.send(event)
     }
 
+    /// A UI pass may already have drained the batch before the wake reaches winit.
+    pub(crate) fn has_native_wake(&self) -> bool {
+        self.native_pending.load(Ordering::Acquire)
+    }
+
     /// Acknowledges a native notification before draining the corresponding event batch.
     pub(crate) fn clear_native_wake(&self) {
         self.native_pending.store(false, Ordering::Release);
@@ -131,7 +136,9 @@ mod tests {
         sender.send(1).unwrap();
         sender.clone().send(2).unwrap();
         assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert!(sender.has_native_wake());
         sender.clear_native_wake();
+        assert!(!sender.has_native_wake());
         sender.send(4).unwrap();
         assert_eq!(wakes.load(Ordering::SeqCst), 2);
         assert_eq!(receiver.recv().unwrap(), 1);

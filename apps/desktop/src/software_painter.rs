@@ -45,6 +45,7 @@ pub(crate) struct SoftwarePainter {
     dims: Option<[NonZeroU32; 2]>,
     background: Option<SoftwareBackgroundLayer>,
     cached_bg: Option<CachedBackground>,
+    identical_frames: u8,
 }
 
 impl SoftwarePainter {
@@ -61,6 +62,7 @@ impl SoftwarePainter {
             dims: None,
             background: None,
             cached_bg: None,
+            identical_frames: 0,
         })
     }
 
@@ -71,6 +73,11 @@ impl SoftwarePainter {
 
     /// Updates or clears the background layer composited behind each frame.
     pub(crate) fn set_background(&mut self, background: Option<SoftwareBackgroundLayer>) {
+        let key =
+            |layer: &SoftwareBackgroundLayer| (layer.image.revision, layer.scrim, layer.base_bg);
+        if self.background.as_ref().map(key) != background.as_ref().map(key) {
+            self.identical_frames = 0;
+        }
         if background.is_none() {
             self.cached_bg = None;
         }
@@ -82,6 +89,7 @@ impl SoftwarePainter {
         if self.dims == Some([width, height]) {
             return;
         }
+        self.identical_frames = 0;
         if let Err(err) = self.surface.resize(width, height) {
             eprintln!("Failed to resize software surface: {err}");
             self.dims = None;
@@ -98,7 +106,11 @@ impl SoftwarePainter {
         clipped_primitives: &[egui::ClippedPrimitive],
         textures_delta: &mut egui::TexturesDelta,
         window: &Window,
+        unchanged: bool,
     ) {
+        if !unchanged || !textures_delta.is_empty() {
+            self.identical_frames = 0;
+        }
         let size = window.inner_size();
         let (Some(nz_width), Some(nz_height)) =
             (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
@@ -112,6 +124,8 @@ impl SoftwarePainter {
             }
         }
 
+        // Every early return invalidates the history, including failed presents.
+        let history = std::mem::take(&mut self.identical_frames);
         let mut buffer = match self.surface.buffer_mut() {
             Ok(buffer) => buffer,
             Err(err) => {
@@ -129,52 +143,58 @@ impl SoftwarePainter {
             return;
         }
 
-        let slice = &mut buffer[..pixel_count];
-        if let Some(layer) = self.background.as_ref() {
-            if layer.image.width > 0 && layer.image.height > 0 {
-                let key = CachedBackgroundKey {
-                    width,
-                    height,
-                    revision: layer.image.revision,
-                    scrim: layer.scrim.to_array(),
-                    base_bg: layer.base_bg.to_array(),
-                };
-                let needs_rebuild = self
-                    .cached_bg
-                    .as_ref()
-                    .is_none_or(|cached| cached.key != key);
-                if needs_rebuild {
-                    let mut pixels_0rgb = self
+        if can_reuse_pixels(buffer.age(), history) {
+            crate::idle_diagnostics::count("software-buffer-reused");
+        } else {
+            crate::idle_diagnostics::count("software-raster");
+            let slice = &mut buffer[..pixel_count];
+            if let Some(layer) = self.background.as_ref() {
+                if layer.image.width > 0 && layer.image.height > 0 {
+                    let key = CachedBackgroundKey {
+                        width,
+                        height,
+                        revision: layer.image.revision,
+                        scrim: layer.scrim.to_array(),
+                        base_bg: layer.base_bg.to_array(),
+                    };
+                    let needs_rebuild = self
                         .cached_bg
-                        .take()
-                        .map(|cached| cached.pixels_0rgb)
-                        .unwrap_or_default();
-                    rasterize_cover_background(layer, width, height, &mut pixels_0rgb);
-                    self.cached_bg = Some(CachedBackground { key, pixels_0rgb });
-                }
-                if let Some(cached) = &self.cached_bg {
-                    slice.copy_from_slice(&cached.pixels_0rgb);
+                        .as_ref()
+                        .is_none_or(|cached| cached.key != key);
+                    if needs_rebuild {
+                        let mut pixels_0rgb = self
+                            .cached_bg
+                            .take()
+                            .map(|cached| cached.pixels_0rgb)
+                            .unwrap_or_default();
+                        rasterize_cover_background(layer, width, height, &mut pixels_0rgb);
+                        self.cached_bg = Some(CachedBackground { key, pixels_0rgb });
+                    }
+                    if let Some(cached) = &self.cached_bg {
+                        slice.copy_from_slice(&cached.pixels_0rgb);
+                    }
+                } else {
+                    slice.fill(clear_color_to_0rgb(clear_color));
                 }
             } else {
                 slice.fill(clear_color_to_0rgb(clear_color));
             }
-        } else {
-            slice.fill(clear_color_to_0rgb(clear_color));
+
+            let pixels: &mut [[u8; 4]] = bytemuck::cast_slice_mut(slice);
+            let mut buf_ref = BufferMutRef::new(pixels, width, height);
+            self.renderer.render(
+                &mut buf_ref,
+                clipped_primitives,
+                textures_delta,
+                pixels_per_point.max(0.5),
+            );
+            textures_delta.clear();
         }
-
-        let pixels: &mut [[u8; 4]] = bytemuck::cast_slice_mut(slice);
-        let mut buf_ref = BufferMutRef::new(pixels, width, height);
-        self.renderer.render(
-            &mut buf_ref,
-            clipped_primitives,
-            textures_delta,
-            pixels_per_point.max(0.5),
-        );
-        textures_delta.clear();
-
         window.pre_present_notify();
         if let Err(err) = buffer.present() {
             eprintln!("Failed to present software backbuffer: {err}");
+        } else {
+            self.identical_frames = history.saturating_add(1);
         }
     }
 }
@@ -272,6 +292,11 @@ struct CachedBackground {
     pixels_0rgb: Vec<u32>,
 }
 
+// An age of zero denotes undefined contents, even after many identical frames.
+fn can_reuse_pixels(age: u8, identical_frames: u8) -> bool {
+    age != 0 && age <= identical_frames
+}
+
 fn cover_crop_axis(dst_len: usize, uv_start: f32, uv_span: f32, src_len: usize) -> Vec<usize> {
     if dst_len == 0 || src_len == 0 {
         return Vec::new();
@@ -296,6 +321,15 @@ fn clear_color_to_0rgb(clear_color: [f32; 4]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn software_reuse_requires_a_known_buffer_from_the_current_picture() {
+        assert!(!can_reuse_pixels(0, u8::MAX));
+        assert!(!can_reuse_pixels(1, 0));
+        assert!(can_reuse_pixels(1, 1));
+        assert!(!can_reuse_pixels(2, 1));
+        assert!(can_reuse_pixels(2, 2));
+    }
 
     #[test]
     fn clear_color_packs_into_0rgb() {

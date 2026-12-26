@@ -109,6 +109,7 @@ impl RunnerPainter {
         clipped_primitives: &[egui::ClippedPrimitive],
         textures_delta: &mut egui::TexturesDelta,
         window: &Arc<Window>,
+        unchanged: bool,
     ) {
         crate::idle_diagnostics::count("paint-present");
         let diagnostics_enabled = crate::idle_diagnostics::enabled();
@@ -142,6 +143,7 @@ impl RunnerPainter {
                     clipped_primitives,
                     textures_delta,
                     window,
+                    unchanged,
                 );
             }
         }
@@ -172,8 +174,7 @@ struct RunningState {
     beginning: Instant,
     last_cursor_phys: Option<[f64; 2]>,
     cursor_in_window: bool,
-    next_repaint_time: Option<Instant>,
-    app_requested_redraw: bool,
+    schedule: repaint::Schedule,
     viewport_dirty: bool,
     pending_deltas: egui::TexturesDelta,
     last_shapes: Option<Vec<egui::epaint::ClippedShape>>,
@@ -194,21 +195,13 @@ impl Drop for RunningState {
 }
 
 impl RunningState {
-    fn schedule_repaint_at(&mut self, when: Instant) {
-        self.next_repaint_time = Some(match self.next_repaint_time {
-            Some(existing) => existing.min(when),
-            None => when,
-        });
-    }
-
     fn schedule_repaint_now(&mut self) {
-        self.schedule_repaint_at(Instant::now());
+        self.schedule.request(Instant::now());
     }
 
     fn render_frame(&mut self, event_loop: &ActiveEventLoop) {
         crate::idle_diagnostics::count("redraw");
-        let os_exposure = !std::mem::take(&mut self.app_requested_redraw);
-        self.next_repaint_time = None;
+        let os_exposure = self.schedule.begin_redraw(Instant::now());
 
         let inner_size = self.window.inner_size();
         let surface_dims = [inner_size.width, inner_size.height];
@@ -228,6 +221,7 @@ impl RunningState {
             && self.last_primitives.is_some();
 
         if can_reuse_primitives {
+            crate::idle_diagnostics::count("cached-exposure");
             let is_minimized = self.window.is_minimized().unwrap_or(false)
                 || inner_size.width == 0
                 || inner_size.height == 0;
@@ -254,6 +248,7 @@ impl RunningState {
                         primitives,
                         &mut self.pending_deltas,
                         &self.window,
+                        true,
                     );
                 }
                 return;
@@ -280,6 +275,8 @@ impl RunningState {
         let is_occluded = self.viewport_info.occluded == Some(true);
         let skip_paint = self.shown && (is_minimized || is_occluded);
 
+        let started = crate::idle_diagnostics::enabled().then(Instant::now);
+        self.schedule.begin_ui();
         let mut raw_input = self.egui_winit.take_egui_input(&self.window);
         raw_input.time = Some(self.beginning.elapsed().as_secs_f64());
         if is_minimized || is_occluded {
@@ -392,15 +389,14 @@ impl RunningState {
         if !skip_paint {
             let clear_color = self.app.clear_color(&self.egui_ctx.global_style().visuals);
 
-            let needs_paint = !self.shown
-                || self.force_paint
-                || !self.pending_deltas.is_empty()
-                || self.last_surface_dims != Some(surface_dims)
-                || self.last_ppp != Some(pixels_per_point)
-                || self.last_clear_color != Some(clear_color)
-                || self.last_shapes.as_ref() != Some(&shapes);
+            let unchanged = self.shown
+                && self.pending_deltas.is_empty()
+                && self.last_surface_dims == Some(surface_dims)
+                && self.last_ppp == Some(pixels_per_point)
+                && self.last_clear_color == Some(clear_color)
+                && self.last_shapes.as_ref() == Some(&shapes);
 
-            if needs_paint {
+            if !unchanged || self.force_paint {
                 show_first_frame(
                     &mut self.shown,
                     || self.window.set_visible(true),
@@ -409,8 +405,16 @@ impl RunningState {
                         self.window.focus_window();
                     },
                 );
-                crate::idle_diagnostics::count("tessellate");
-                let clipped_primitives = self.egui_ctx.tessellate(shapes.clone(), pixels_per_point);
+                let primitives =
+                    if let Some(cached) = self.last_primitives.as_ref().filter(|_| unchanged) {
+                        crate::idle_diagnostics::count("geometry-reused");
+                        cached
+                    } else {
+                        crate::idle_diagnostics::count("tessellate");
+                        self.last_shapes.get_or_insert_default().clone_from(&shapes);
+                        self.last_primitives
+                            .insert(self.egui_ctx.tessellate(shapes, pixels_per_point))
+                    };
                 self.painter.set_background(
                     self.app
                         .software_background(&self.egui_ctx.global_style().visuals),
@@ -418,19 +422,27 @@ impl RunningState {
                 self.painter.paint_and_update_textures(
                     pixels_per_point,
                     clear_color,
-                    &clipped_primitives,
+                    primitives,
                     &mut self.pending_deltas,
                     &self.window,
+                    unchanged,
                 );
-                self.last_shapes = Some(shapes);
-                self.last_primitives = Some(clipped_primitives);
                 self.last_surface_dims = Some(surface_dims);
                 self.last_ppp = Some(pixels_per_point);
                 self.last_clear_color = Some(clear_color);
                 self.force_paint = false;
+            } else {
+                crate::idle_diagnostics::count("unchanged-ui");
             }
         }
 
+        if let Some(started) = started {
+            crate::idle_diagnostics::trace(
+                "frame-work",
+                started.elapsed().as_micros() as u64,
+                serde_json::Value::Null,
+            );
+        }
         if self.should_close {
             self.egui_ctx.on_exit();
             self.painter.destroy();
@@ -567,6 +579,8 @@ impl DesktopRunner {
         );
 
         let now = Instant::now();
+        let mut schedule = repaint::Schedule::default();
+        schedule.request(now);
         self.running = Some(Box::new(RunningState {
             egui_ctx,
             window,
@@ -578,8 +592,7 @@ impl DesktopRunner {
             beginning: now,
             last_cursor_phys: None,
             cursor_in_window: false,
-            next_repaint_time: Some(now),
-            app_requested_redraw: false,
+            schedule,
             viewport_dirty: true,
             pending_deltas: egui::TexturesDelta::default(),
             last_shapes: None,

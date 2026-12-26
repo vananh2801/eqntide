@@ -200,6 +200,7 @@ impl RunningDialog {
             &primitives,
             &mut self.pending_deltas,
             &self.window,
+            false,
         );
         if !self.shown {
             self.shown = true;

@@ -11,9 +11,13 @@ impl RunningState {
         if focused && !force {
             return;
         }
-        let mut input = self.egui_winit.egui_input().clone();
-        input.viewports =
-            std::iter::once((egui::ViewportId::ROOT, self.viewport_info.clone())).collect();
+        // Logic observes focus and viewport state only. Keep queued input for run_ui.
+        let input = egui::RawInput {
+            focused: self.egui_winit.egui_input().focused,
+            viewports: std::iter::once((egui::ViewportId::ROOT, self.viewport_info.clone()))
+                .collect(),
+            ..Default::default()
+        };
         let ctx = self.egui_ctx.clone();
         let output = ctx.run_logic(&input, |ctx| self.app.process_background(ctx));
         // No UI ran, so preserve the existing cursor and IME output. Forward any
