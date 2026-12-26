@@ -8,6 +8,7 @@ fn canvas_inserts_text_only_when_enter_confirms_a_complete_argument() {
     let before = app.editor.math();
 
     type_canvas(&mut app, r"\text ");
+    canvas_key(&mut app, Key::Escape);
     canvas_key(&mut app, Key::Enter);
     assert!(app.status.contains("Invalid LaTeX command"));
     assert_eq!(app.editor.math(), before);
@@ -148,6 +149,7 @@ fn standardized_latex_roundtrip_on_desktop_editor() {
 
     let mut second_app = crate::app::tests::helpers::app();
     type_canvas(&mut second_app, r"90\degree");
+    assert!(second_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
     assert!(second_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
     assert_eq!(second_app.latex, r"90^\circ");
 }
@@ -812,6 +814,7 @@ fn explicit_template_wrapping_across_palette_commands_and_shorthands() {
         type_canvas(&mut app, "x");
         type_canvas(&mut app, typed_cmd);
         assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
+        assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
         let math = app.editor.math();
         assert_eq!(math.children.len(), 2, "{typed_cmd}");
         assert_eq!(app.latex, expected_latex, "{typed_cmd}");
@@ -927,6 +930,7 @@ fn canvas_typing_braced_ordinary_operators_collapses_and_supports_undo() {
     // Typing `a{` + `\times` + Enter + `}b` collapses `\times` into ordinary `<mo>`.
     let mut times_app = crate::app::tests::helpers::app();
     type_canvas(&mut times_app, r"a{\times");
+    assert!(times_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
     assert!(times_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
     type_canvas(&mut times_app, "}b");
     let times_math = times_app.editor.math();

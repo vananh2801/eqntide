@@ -72,6 +72,7 @@ impl App {
                         for character in pasted.chars() {
                             input.insert_char(character);
                         }
+                        input.suggestions_open = false;
                     }
                     self.clear_command_error();
                     self.resolve_pin_command();
@@ -229,10 +230,11 @@ impl App {
         }
         for ch in text.chars() {
             if let Some(input) = &mut self.command_input {
-                if ch.is_whitespace() && input.is_alphabetic_prefix() {
+                if ch.is_whitespace() && input.suggestions_open && input.is_alphabetic_prefix() {
                     continue;
                 }
                 input.insert_char(ch);
+                Self::sync_command_suggestions_on_edit(input);
                 self.clear_command_error();
                 self.resolve_pin_command();
                 continue;

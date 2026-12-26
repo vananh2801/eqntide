@@ -54,6 +54,29 @@ pub(crate) fn show_styled_scroll_rows<Out>(
     .inner
 }
 
+/// Returns the uniform single-line height of a selectable button row without `item_spacing.y`.
+pub(crate) fn button_row_height(ui: &egui::Ui) -> f32 {
+    (ui.text_style_height(&egui::TextStyle::Button) + ui.spacing().button_padding.y * 2.0)
+        .max(ui.spacing().interact_size.y)
+}
+
+/// Scrolls a `show_rows` viewport so virtual row `selected` is visible even when off-screen.
+pub(crate) fn scroll_to_virtual_row(
+    ui: &mut egui::Ui,
+    row_start: usize,
+    selected: usize,
+    row_height_sans_spacing: f32,
+) {
+    let row_stride = row_height_sans_spacing + ui.spacing().item_spacing.y;
+    let selected_top =
+        ui.max_rect().top() + (selected as isize - row_start as isize) as f32 * row_stride;
+    let selected_rect = Rect::from_min_size(
+        Pos2::new(ui.max_rect().left(), selected_top),
+        Vec2::new(ui.max_rect().width().max(1.0), row_height_sans_spacing),
+    );
+    ui.scroll_to_rect(selected_rect, None);
+}
+
 /// Applies discrete `steps` to `current`, snapping to `steps_per_unit` within `range`.
 pub(crate) fn step_snapped_value(
     current: f32,

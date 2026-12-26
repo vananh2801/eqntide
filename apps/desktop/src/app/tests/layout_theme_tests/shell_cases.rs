@@ -786,9 +786,11 @@ fn status_bar_is_quiet_when_idle_or_busy_and_clears_stale_messages_on_edit() {
     // Routine LaTeX command commit, Escape cancel, and custom matrix insert leave status empty.
     type_canvas(&mut app, r"\alpha");
     canvas_key(&mut app, Key::Enter);
+    canvas_key(&mut app, Key::Enter);
     assert!(app.status.is_empty());
 
     type_canvas(&mut app, r"\be");
+    canvas_key(&mut app, Key::Escape);
     canvas_key(&mut app, Key::Escape);
     assert!(app.command_input.is_none());
     assert!(app.status.is_empty());
@@ -813,6 +815,7 @@ fn status_bar_is_quiet_when_idle_or_busy_and_clears_stale_messages_on_edit() {
     type_canvas(&mut app, r"\");
     assert!(app.command_input.is_some());
     assert!(app.status.is_empty());
+    canvas_key(&mut app, Key::Escape);
     canvas_key(&mut app, Key::Escape);
 
     // Office session sets the concise notice after load and clears on the next edit.

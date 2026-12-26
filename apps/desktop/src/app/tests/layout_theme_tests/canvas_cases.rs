@@ -811,7 +811,7 @@ fn equation_canvas_ctrl_wheel_zooms_syncs_footer_persists_and_respects_disable_g
     app.handle_canvas_text("\\");
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let popup_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    let popup_pos = find_text_center(&popup_out, |text| text.contains("Enter insert"));
+    let popup_pos = find_text_center(&popup_out, |text| text.contains("Esc hide"));
     let _ = run_ui_pass_frame(
         &ctx,
         &mut app,

@@ -1427,6 +1427,30 @@ fn source_full_capacity_replacement_preserves_selected_source() {
 }
 
 #[test]
+fn escaped_backslash_before_pin_does_not_open_source_pin_picker() {
+    let mut app = app();
+    app.pins.store.slots[0] = Some(formula("xy"));
+    let context = egui::Context::default();
+
+    for escaped in [r"a \\pin", r"a \\\\pin", r"a \\pin1"] {
+        prepare_source(&mut app, &context, "a ", 2, 2);
+        let suffix = &escaped[2..];
+        full_frame(&mut app, &context, vec![egui::Event::Text(suffix.into())]);
+        assert!(
+            !app.pins.open && app.pins.source.is_none(),
+            "escaped `{escaped}` must not open pin picker"
+        );
+        assert_eq!(app.latex, escaped);
+    }
+
+    // Even preceding backslashes (`\\` row break + `\pin`) still open the pin picker.
+    prepare_source(&mut app, &context, r"a \\", 4, 4);
+    full_frame(&mut app, &context, vec![egui::Event::Text(r"\pin".into())]);
+    assert!(app.pins.open);
+    assert!(app.pins.source.is_some());
+}
+
+#[test]
 fn source_and_canvas_selection_share_duplicate_identity() {
     let mut app = app();
     app.editor.replace(&formula(r"\frac{1}{2}+x"));

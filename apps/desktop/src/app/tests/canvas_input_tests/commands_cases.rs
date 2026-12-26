@@ -29,6 +29,14 @@ fn dfrac_completion_inserts_fraction_slots_and_accepts_typed_arguments() {
     let mut app = crate::app::tests::helpers::app();
     type_canvas(&mut app, r"\df");
     assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
+    assert_eq!(
+        app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some("dfrac{}{}")
+    );
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 6);
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(app.editor.math().children.is_empty());
+    assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
     assert!(app
         .editor
         .math()
@@ -51,14 +59,27 @@ fn completion_navigation_cancel_and_unknown_commands_keep_existing_work() {
     app.handle_command_key(egui::Key::ArrowUp, egui::Modifiers::NONE);
     assert_eq!(app.command_input.as_ref().unwrap().selected, 0);
     app.handle_command_key(egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(app.command_input.is_some());
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+    app.handle_command_key(egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(app.command_input.is_none());
     type_canvas(&mut app, r"\alp");
     assert_eq!(app.editor.math(), before);
     assert!(app.handle_command_key(egui::Key::Tab, egui::Modifiers::NONE));
     assert_eq!(
         app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
-        Some("alpha"),
-        "Tab only completes the command name in the buffer without committing"
+        Some("alp"),
+        "Tab must not accept a suggestion on the Equation canvas command popup"
     );
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    assert_eq!(app.editor.math(), before);
+    assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
+    assert_eq!(
+        app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some("alpha"),
+        "Enter completes the command name in the buffer without committing"
+    );
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
     assert_eq!(app.editor.math(), before);
     assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
     assert!(app.editor.math().to_xml().contains('α'));
@@ -119,7 +140,7 @@ fn completion_accept_keys_work_through_the_focused_canvas() {
         modifiers: egui::Modifiers::NONE,
     };
 
-    // Enter commits buffered command.
+    // First Enter completes suggestion and closes list; second Enter commits buffered command.
     let mut enter_app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     setup_focused(&mut enter_app, &ctx);
@@ -131,23 +152,47 @@ fn completion_accept_keys_work_through_the_focused_canvas() {
     assert!(enter_app.command_input.is_some());
     assert!(ctx.memory(|mem| mem.has_focus(egui::Id::unique("canvas-command-input"))));
     send_events(&mut enter_app, &ctx, vec![key_event(egui::Key::Enter)]);
+    assert_eq!(
+        enter_app
+            .command_input
+            .as_ref()
+            .map(|cmd| cmd.name.as_str()),
+        Some("alpha")
+    );
+    assert!(!enter_app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(ctx.memory(|mem| mem.has_focus(egui::Id::unique("canvas-command-input"))));
+    assert!(enter_app.editor.math().children.is_empty());
+    send_events(&mut enter_app, &ctx, vec![key_event(egui::Key::Enter)]);
     assert!(enter_app.editor.math().to_xml().contains('α'));
     assert!(enter_app.command_input.is_none());
     assert!(ctx.memory(|mem| mem.has_focus(egui::Id::unique("equation-canvas"))));
     assert_eq!(enter_app.latex, enter_app.editor.math().to_latex());
 
-    // Tab completes command name without committing; Enter commits afterwards.
+    // Tab does not accept suggestions; Enter completes snippet with caret inside `{}` without committing.
     let mut tab_app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     setup_focused(&mut tab_app, &ctx);
     send_events(&mut tab_app, &ctx, vec![egui::Event::Text(r"\math".into())]);
-    send_events(&mut tab_app, &ctx, vec![key_event(egui::Key::Tab)]);
+    send_events(
+        &mut tab_app,
+        &ctx,
+        vec![key_event(egui::Key::Tab), egui::Event::Text("\t".into())],
+    );
     assert_eq!(
         tab_app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
-        Some("mathbb")
+        Some("math")
     );
+    assert!(tab_app.command_input.as_ref().unwrap().suggestions_open);
     assert!(ctx.memory(|mem| mem.has_focus(egui::Id::unique("canvas-command-input"))));
-    send_events(&mut tab_app, &ctx, vec![egui::Event::Text("{R}".into())]);
+    send_events(&mut tab_app, &ctx, vec![key_event(egui::Key::Enter)]);
+    assert_eq!(
+        tab_app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some("mathbb{}")
+    );
+    assert_eq!(tab_app.command_input.as_ref().unwrap().cursor, 7);
+    assert!(!tab_app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(ctx.memory(|mem| mem.has_focus(egui::Id::unique("canvas-command-input"))));
+    send_events(&mut tab_app, &ctx, vec![egui::Event::Text("R".into())]);
     assert_eq!(
         tab_app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
         Some("mathbb{R}")
@@ -191,7 +236,7 @@ fn completion_accept_keys_work_through_the_focused_canvas() {
 
 #[test]
 fn completion_buffered_latex_handles_mathbb_braces_and_integrals() {
-    // \math + { stays buffered, Backspace + Tab completes \mathbb, then {R} + Enter commits.
+    // \math + { stays buffered, Backspace + Enter completes \mathbb{}, then R + Enter commits.
     let mut mathbb_app = crate::app::tests::helpers::app();
     for ch in r"\math{".chars() {
         type_canvas(&mut mathbb_app, &ch.to_string());
@@ -211,11 +256,18 @@ fn completion_buffered_latex_handles_mathbb_braces_and_integrals() {
             .command_input
             .as_ref()
             .map(|cmd| cmd.name.as_str()),
-        Some("mathbb")
+        Some("math")
     );
-    for ch in "{R}".chars() {
-        type_canvas(&mut mathbb_app, &ch.to_string());
-    }
+    assert!(mathbb_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
+    assert_eq!(
+        mathbb_app
+            .command_input
+            .as_ref()
+            .map(|cmd| cmd.name.as_str()),
+        Some("mathbb{}")
+    );
+    assert_eq!(mathbb_app.command_input.as_ref().unwrap().cursor, 7);
+    type_canvas(&mut mathbb_app, "R");
     assert!(mathbb_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
     assert!(mathbb_app.command_input.is_none());
     assert!(mathbb_app.editor.math().to_latex().contains(r"\mathbb{R}"));
@@ -366,6 +418,10 @@ fn completion_popup_textbox_supports_arrow_navigation_and_editing() {
         Some("text")
     );
     send_events(&mut app, &ctx, vec![key_event(egui::Key::Escape)]);
+    assert!(app.command_input.is_some());
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(ctx.memory(|mem| mem.has_focus(cmd_id)));
+    send_events(&mut app, &ctx, vec![key_event(egui::Key::Escape)]);
     assert!(app.command_input.is_none());
     assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
 
@@ -502,6 +558,13 @@ fn completion_popup_accepts_mouse_selection() {
     )
     .textures_delta
     .clear();
+    assert_eq!(
+        app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some("alpha")
+    );
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(app.editor.math().children.is_empty());
+    assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
     assert!(app.command_input.is_none());
     assert!(app.editor.math().to_xml().contains('α'));
     assert_eq!(app.latex, app.editor.math().to_latex());
@@ -581,10 +644,20 @@ fn argument_requiring_commands_block_bare_or_empty_enter_and_show_status_error()
     setup_focused(&mut app, &ctx);
     send_events(&mut app, &ctx, vec![egui::Event::Text(r"\math".into())]);
     send_events(&mut app, &ctx, vec![key_event(Key::Enter)]);
+    assert_eq!(
+        app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some("mathbb{}")
+    );
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(app.command_error.is_none());
+    assert!(app.status.is_empty());
+
+    // Second Enter on empty `mathbb{}` blocks commit and shows error in status bar.
+    send_events(&mut app, &ctx, vec![key_event(Key::Enter)]);
     let out = send_events(&mut app, &ctx, Vec::new());
     assert_eq!(
         app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
-        Some("mathbb")
+        Some("mathbb{}")
     );
     assert!(app.editor.math().children.is_empty());
     assert!(app.status.contains("Invalid LaTeX command"));
@@ -594,15 +667,15 @@ fn argument_requiring_commands_block_bare_or_empty_enter_and_show_status_error()
     assert!(has_shape_text(&out, r"\mathbb{...}"));
     assert!(!popup_has_text(&mut app, "Invalid LaTeX command"));
 
-    // Editing clears command_error, and valid {R} + Enter commits cleanly.
-    send_events(&mut app, &ctx, vec![egui::Event::Text("{R}".into())]);
+    // Editing inside `{}` clears command_error, and valid R + Enter commits cleanly.
+    send_events(&mut app, &ctx, vec![egui::Event::Text("R".into())]);
     assert!(app.command_error.is_none());
     assert!(!popup_has_text(&mut app, "Invalid LaTeX command"));
     send_events(&mut app, &ctx, vec![key_event(Key::Enter)]);
     assert!(app.command_input.is_none());
     assert!(app.editor.math().to_latex().contains(r"\mathbb{R}"));
 
-    // Bare and empty forms for all 14 argument-requiring commands block Enter.
+    // Bare and empty forms for all 15 argument-requiring commands block Enter when list is closed.
     for bare in [
         r"\text",
         r"\mathbb",
@@ -614,6 +687,7 @@ fn argument_requiring_commands_block_bare_or_empty_enter_and_show_status_error()
         r"\mathit",
         r"\boldsymbol",
         r"\operatorname",
+        r"\mathord",
         r"\hspace",
         r"\textstyle",
         r"\displaystyle",
@@ -621,6 +695,7 @@ fn argument_requiring_commands_block_bare_or_empty_enter_and_show_status_error()
         r"\text{}",
         r"\mathbb{}",
         r"\mathbb{ }",
+        r"\mathord{}",
         r"\operatorname{}",
         r"\enclose{box}",
         r"\enclose{box}{}",
@@ -628,6 +703,13 @@ fn argument_requiring_commands_block_bare_or_empty_enter_and_show_status_error()
         let mut case_app = crate::app::tests::helpers::app();
         type_canvas(&mut case_app, bare);
         let before = case_app.editor.math();
+        if case_app
+            .command_input
+            .as_ref()
+            .is_some_and(|input| input.suggestions_open)
+        {
+            case_app.handle_command_key(Key::Escape, egui::Modifiers::NONE);
+        }
         case_app.handle_command_key(Key::Enter, egui::Modifiers::NONE);
         assert_eq!(case_app.editor.math(), before, "should not commit `{bare}`");
         assert!(
@@ -648,10 +730,12 @@ fn argument_requiring_commands_block_bare_or_empty_enter_and_show_status_error()
     assert!(space_text.command_input.is_none());
     assert_eq!(space_text.editor.math().find_all("mtext")[0].text, " ");
 
-    // Structural templates still support bare-Enter placeholder boxes.
+    // Structural templates still support bare-Enter placeholder boxes on second Enter.
     for structural in [r"\frac", r"\sqrt", r"\boxed", r"\overset", r"\pmatrix"] {
         let mut structural_app = crate::app::tests::helpers::app();
         type_canvas(&mut structural_app, structural);
+        assert!(structural_app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
+        assert!(structural_app.command_input.is_some());
         assert!(structural_app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
         assert!(
             structural_app.command_input.is_none(),
@@ -825,6 +909,7 @@ fn command_template_wraps_selection_without_reparsing_existing_math() {
     app.editor.select_all();
     type_canvas(&mut app, r"\frac");
     app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE);
+    app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE);
     let xml = app.editor.math().to_xml();
     assert!(
         xml.contains("mfrac") && xml.contains("mathvariant=\"bold\""),
@@ -906,10 +991,16 @@ fn enter_on_canvas_inserts_or_promotes_system_rows_and_preserves_command_commit(
     app.editor.undo();
     assert_eq!(app.editor.math(), before_promote);
 
-    // 3. Active `\` command buffer still commits on Enter without adding a table row.
+    // 3. Active `\` command buffer commits on Enter (after accepting suggestion) without adding a table row.
     let mut cmd_app = crate::app::tests::helpers::app();
     cmd_app.insert_template(r"\left\{ \begin{array}{l} #? \\ #? \end{array} \right.");
     cmd_app.handle_canvas_text(r"\alpha");
+    assert!(cmd_app.command_input.is_some());
+    ctx.run_ui(enter_input(egui::Modifiers::NONE), |ui| {
+        cmd_app.handle_canvas_keyboard(ui)
+    })
+    .textures_delta
+    .clear();
     assert!(cmd_app.command_input.is_some());
     ctx.run_ui(enter_input(egui::Modifiers::NONE), |ui| {
         cmd_app.handle_canvas_keyboard(ui)
@@ -985,7 +1076,7 @@ fn command_error_clears_when_backspacing_or_canceling_out_of_popup() {
         modifiers: egui::Modifiers::NONE,
     };
 
-    send(&mut app, vec![egui::Event::Text(r"\text".into())]);
+    send(&mut app, vec![egui::Event::Text(r"\text{}".into())]);
     send(&mut app, Vec::new());
     send(&mut app, vec![key_ev(Key::Enter)]);
     assert!(app.command_input.is_some());
@@ -999,7 +1090,7 @@ fn command_error_clears_when_backspacing_or_canceling_out_of_popup() {
     assert!(app.status.is_empty(), "status leaked: {:?}", app.status);
 
     // Remaining Backspaces close the popup and keep status empty.
-    for _ in 0..4 {
+    for _ in 0..6 {
         send(&mut app, vec![key_ev(Key::Backspace)]);
     }
     assert!(app.command_input.is_none());
@@ -1011,7 +1102,7 @@ fn command_error_clears_when_backspacing_or_canceling_out_of_popup() {
     );
 
     // 2) Pressing Escape right after an invalid command error also clears status.
-    send(&mut app, vec![egui::Event::Text(r"\text".into())]);
+    send(&mut app, vec![egui::Event::Text(r"\text{}".into())]);
     send(&mut app, Vec::new());
     send(&mut app, vec![key_ev(Key::Enter)]);
     assert!(app.status.contains("Invalid LaTeX command"));
@@ -1026,10 +1117,10 @@ fn command_error_clears_when_backspacing_or_canceling_out_of_popup() {
 
     // 3) Direct handle_command_key Backspace flow also clears status.
     let mut direct_app = crate::app::tests::helpers::app();
-    type_canvas(&mut direct_app, r"\text");
+    type_canvas(&mut direct_app, r"\text{}");
     canvas_key(&mut direct_app, Key::Enter);
     assert!(direct_app.status.contains("Invalid LaTeX command"));
-    for _ in 0..5 {
+    for _ in 0..7 {
         canvas_key(&mut direct_app, Key::Backspace);
     }
     assert!(direct_app.command_input.is_none());
@@ -1366,7 +1457,14 @@ fn left_command_completion_suggests_all_fences_and_places_caret_inside_slot() {
         .iter()
         .any(|cmd| cmd.name == r"left\{ \right\}"));
 
-    // Pressing Enter on `\left` inserts `\left( #? \right)` and places caret inside the placeholder.
+    // First Enter inserts `left(  \right)` with caret inside; second Enter commits empty fence slot.
+    assert!(app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
+    assert_eq!(
+        app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some(r"left(  \right)")
+    );
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 6);
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
     assert!(app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
     assert!(app.command_input.is_none());
     type_canvas(&mut app, "x");
@@ -1377,24 +1475,34 @@ fn left_command_completion_suggests_all_fences_and_places_caret_inside_slot() {
     type_canvas(&mut bracket_app, r"\left");
     assert!(bracket_app.handle_command_key(Key::ArrowDown, egui::Modifiers::NONE));
     assert!(bracket_app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
+    assert_eq!(
+        bracket_app
+            .command_input
+            .as_ref()
+            .map(|cmd| cmd.name.as_str()),
+        Some(r"left[  \right]")
+    );
+    assert!(bracket_app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
     type_canvas(&mut bracket_app, "z");
     assert_eq!(bracket_app.latex, r"\left[ z \right]");
 
-    // Typing `\left(` still keeps fence suggestions and places caret inside the new fence slot on Enter.
+    // Typing `\left(` still keeps fence suggestions and places caret inside the new fence slot.
     let mut paren_app = crate::app::tests::helpers::app();
     type_canvas(&mut paren_app, r"\left(");
     assert!(paren_app
         .command_input
         .as_ref()
-        .is_some_and(|input| input.is_command_prefix()));
-    assert!(paren_app.commit_command(true));
+        .is_some_and(|input| input.active_token().is_some()));
+    assert!(paren_app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
+    assert!(paren_app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
     type_canvas(&mut paren_app, "y");
     assert_eq!(paren_app.latex, r"\left( y \right)");
 
     // Typing a full custom `\left(x+1\right)` expression parses as raw LaTeX rather than empty template.
     let mut custom_app = crate::app::tests::helpers::app();
     type_canvas(&mut custom_app, r"\left(x+1\right)");
-    assert!(custom_app.commit_command(true));
+    assert!(custom_app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
+    assert!(custom_app.command_input.is_none());
     assert_eq!(custom_app.latex, r"\left( x+1 \right)");
 
     // Rendering the scrollable `\left` suggestion popup works cleanly.
@@ -1529,17 +1637,24 @@ fn command_popup_preserves_manual_wheel_scroll_and_auto_scrolls_only_on_open_edi
         "backspace in popup textbox should keep focused row visible"
     );
 
-    // Wheel down, press Tab to complete selected suggestion, and verify auto-scroll.
+    // Wheel down, confirm Tab does not complete, then press Enter to complete selected snippet and hide suggestions.
     let scrolled_before_tab = wheel_suggestion_list(&ctx, &mut app, &mut time, list_pos, -2000.0);
     assert!(suggestion_visible_y(&scrolled_before_tab, "Parentheses").is_none());
     let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Tab)]);
-    let after_tab = settle_popup_frames(&ctx, &mut app, &mut time, 25);
-    assert!(
-        suggestion_visible_y(&after_tab, "Parentheses").is_some(),
-        "Tab completion should scroll back to focused row"
+    assert_eq!(
+        app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some("left")
     );
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Enter)]);
+    assert_eq!(
+        app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some(r"left(  \right)")
+    );
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
 
-    // Wheel down, close popup with Esc, reopen with `\left`, and verify stale scroll offset resets.
+    // Close popup, reopen `\left`, wheel down, hide with Esc, reopen with Ctrl+Space,
+    // and verify it scrolls back to the focused row.
     let _ = step_popup_frame(
         &ctx,
         &mut app,
@@ -1556,6 +1671,48 @@ fn command_popup_preserves_manual_wheel_scroll_and_auto_scrolls_only_on_open_edi
     let _ = settle_popup_frames(&ctx, &mut app, &mut time, 2);
     let scrolled_before_esc = wheel_suggestion_list(&ctx, &mut app, &mut time, list_pos, -2000.0);
     assert!(suggestion_visible_y(&scrolled_before_esc, "Parentheses").is_none());
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    assert!(app.command_input.is_some());
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Key {
+            key: Key::Space,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+        }],
+    );
+    let after_reopen = settle_popup_frames(&ctx, &mut app, &mut time, 25);
+    assert!(
+        suggestion_visible_y(&after_reopen, "Parentheses").is_some(),
+        "Ctrl+Space reopen should scroll back to focused row"
+    );
+
+    // Wheel down, close list with Esc, close popup with second Esc, reopen with `\left`,
+    // and verify stale scroll offset resets.
+    let scrolled_before_second_esc =
+        wheel_suggestion_list(&ctx, &mut app, &mut time, list_pos, -2000.0);
+    assert!(suggestion_visible_y(&scrolled_before_second_esc, "Parentheses").is_none());
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    assert!(app.command_input.is_some());
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
     let _ = step_popup_frame(
         &ctx,
         &mut app,
@@ -1602,12 +1759,15 @@ fn broad_command_prefixes_reach_the_last_match_without_growing_the_popup() {
 }
 
 #[test]
-fn control_symbol_completion_tabs_then_commits_the_existing_spacing_meaning() {
+fn control_symbol_completion_completes_on_enter_then_commits_the_existing_spacing_meaning() {
     for name in [",", ":", ";", "!", "thinspace", "negthinspace"] {
         let mut app = crate::app::tests::helpers::app();
         type_canvas(&mut app, &format!("\\{name}"));
         assert!(app.handle_command_key(egui::Key::Tab, egui::Modifiers::NONE));
+        assert!(app.command_input.as_ref().unwrap().suggestions_open);
+        assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
         assert_eq!(app.command_input.as_ref().unwrap().name, name);
+        assert!(!app.command_input.as_ref().unwrap().suggestions_open);
         assert!(app.editor.math().children.is_empty());
         assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
         assert_eq!(
@@ -1617,4 +1777,999 @@ fn control_symbol_completion_tabs_then_commits_the_existing_spacing_meaning() {
                 .children
         );
     }
+}
+
+#[test]
+fn nested_token_completion_replaces_only_active_token_and_gates_contextual_commands() {
+    use egui::Key;
+
+    // 1. Nested `\to` inside `\lim_{x \to` completes to `\rightarrow` without overwriting `\lim_{x `.
+    let mut lim_app = crate::app::tests::helpers::app();
+    for ch in r"\lim_{x \to".chars() {
+        type_canvas(&mut lim_app, &ch.to_string());
+    }
+    let input = lim_app.command_input.as_ref().unwrap();
+    assert!(input.suggestions_open);
+    let token = input.active_token().unwrap();
+    assert_eq!(token.prefix, "to");
+    assert!(!token.is_leading);
+
+    // First Enter completes `\to` -> `\rightarrow` and closes suggestions without committing.
+    assert!(lim_app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
+    let input = lim_app.command_input.as_ref().unwrap();
+    assert_eq!(input.name, r"lim_{x \rightarrow");
+    assert!(!input.suggestions_open);
+    assert!(lim_app.editor.math().children.is_empty());
+
+    // Finish the expression and commit with Enter.
+    for ch in " 0}".chars() {
+        type_canvas(&mut lim_app, &ch.to_string());
+    }
+    assert!(lim_app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
+    assert!(lim_app.command_input.is_none());
+    let xml = lim_app.editor.math().to_xml();
+    assert!(xml.contains("lim") && xml.contains('→'), "{xml}");
+
+    // 2. Nested `\al` inside `\frac{\al` completes via click without committing.
+    let mut frac_app = crate::app::tests::helpers::app();
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut time = 0.0;
+    let _ = step_popup_frame(&ctx, &mut frac_app, &mut time, vec![]);
+    let _ = step_popup_frame(
+        &ctx,
+        &mut frac_app,
+        &mut time,
+        vec![egui::Event::Text(r"\frac{\al".into())],
+    );
+    let out = settle_popup_frames(&ctx, &mut frac_app, &mut time, 2);
+    let alpha_pos = find_text_center(&out, |text| text.starts_with(r"\alpha "));
+    let _ = step_popup_frame(&ctx, &mut frac_app, &mut time, click_events(alpha_pos));
+    let cmd_id = egui::Id::unique("canvas-command-input");
+    assert!(ctx.memory(|mem| mem.has_focus(cmd_id)));
+    assert_eq!(
+        frac_app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some(r"frac{\alpha")
+    );
+    assert!(!frac_app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(frac_app.editor.math().children.is_empty());
+
+    let _ = step_popup_frame(
+        &ctx,
+        &mut frac_app,
+        &mut time,
+        vec![egui::Event::Text(r"}{\beta}".into())],
+    );
+    let _ = step_popup_frame(
+        &ctx,
+        &mut frac_app,
+        &mut time,
+        vec![key_press_event(Key::Enter)],
+    );
+    assert!(frac_app.command_input.is_none());
+    assert_eq!(frac_app.latex, r"\frac{\alpha}{\beta}");
+
+    // 3. Contextual commands (`limits`, `nolimits`, `right`, `middle`) are excluded on leading
+    // canvas tokens and offered on nested canvas tokens.
+    let mut leading_app = crate::app::tests::helpers::app();
+    type_canvas(&mut leading_app, r"\nol");
+    let leading_tok = leading_app
+        .command_input
+        .as_ref()
+        .unwrap()
+        .active_token()
+        .unwrap();
+    assert!(leading_tok.is_leading);
+    assert!(
+        commands::suggestions_for_context(&leading_tok.prefix, !leading_tok.is_leading).is_empty()
+    );
+
+    let mut nested_app = crate::app::tests::helpers::app();
+    for ch in r"\sum_{i=1} \nol".chars() {
+        type_canvas(&mut nested_app, &ch.to_string());
+    }
+    let nested_tok = nested_app
+        .command_input
+        .as_ref()
+        .unwrap()
+        .active_token()
+        .unwrap();
+    assert!(!nested_tok.is_leading);
+    let nested_suggestions =
+        commands::suggestions_for_context(&nested_tok.prefix, !nested_tok.is_leading);
+    assert!(nested_suggestions.iter().any(|cmd| cmd.name == "nolimits"));
+    assert!(nested_app.handle_command_key(Key::Tab, egui::Modifiers::NONE));
+    assert_eq!(
+        nested_app
+            .command_input
+            .as_ref()
+            .map(|cmd| cmd.name.as_str()),
+        Some(r"sum_{i=1} \nol")
+    );
+    assert!(nested_app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(nested_app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
+    assert_eq!(
+        nested_app
+            .command_input
+            .as_ref()
+            .map(|cmd| cmd.name.as_str()),
+        Some(r"sum_{i=1} \nolimits")
+    );
+}
+
+#[test]
+fn ctrl_space_reopens_only_on_token_while_caret_moves_clicks_and_paste_stay_closed() {
+    use egui::Key;
+
+    let ctrl_space = egui::Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    };
+    let ctrl_modifiers = egui::Modifiers {
+        ctrl: true,
+        ..Default::default()
+    };
+
+    // 1. Unit key flow: Ctrl+Space reopens on `\int`, does not reopen on `\frac{1}` (off token),
+    // and never inserts a space or dismisses the popup.
+    let mut app = crate::app::tests::helpers::app();
+    type_canvas(&mut app, r"\int");
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(app.handle_command_key(Key::Escape, egui::Modifiers::NONE));
+    assert!(app.command_input.is_some());
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+
+    // Caret moves keep suggestions closed.
+    for nav_key in [Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End] {
+        assert!(app.handle_command_key(nav_key, egui::Modifiers::NONE));
+        assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+    }
+
+    // Ctrl+Space on `\int` reopens without inserting space.
+    assert!(app.handle_command_key(Key::Space, ctrl_modifiers));
+    assert_eq!(
+        app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some("int")
+    );
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+
+    // Moving cursor off a valid token closes an open suggestion list.
+    for ch in "{1}".chars() {
+        type_canvas(&mut app, &ch.to_string());
+    }
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(app.handle_command_key(Key::Home, egui::Modifiers::NONE));
+    assert!(app.handle_command_key(Key::Space, ctrl_modifiers));
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(app.handle_command_key(Key::End, egui::Modifiers::NONE));
+    assert!(
+        !app.command_input.as_ref().unwrap().suggestions_open,
+        "moving cursor off token must close suggestions"
+    );
+
+    // Ctrl+Space off token (`int{1}|`) keeps suggestions closed and does not dismiss popup.
+    assert!(app.handle_command_key(Key::Space, ctrl_modifiers));
+    assert!(app.command_input.is_some());
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+    assert_eq!(
+        app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some("int{1}")
+    );
+
+    // 2. Full UI flow: pointer click inside textbox never reopens, Ctrl+Space reopens on `\int`,
+    // and pasting `\al` into the command textbox does not auto-open suggestions.
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut ui_app = crate::app::tests::helpers::app();
+    let mut time = 0.0;
+    let _ = step_popup_frame(&ctx, &mut ui_app, &mut time, vec![]);
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![egui::Event::Text(r"\int".into())],
+    );
+    let open_out = settle_popup_frames(&ctx, &mut ui_app, &mut time, 2);
+    assert!(suggestion_visible_y(&open_out, r"\int   Integral").is_some());
+    assert!(suggestion_visible_y(&open_out, "Enter complete · Esc hide").is_some());
+    assert!(suggestion_visible_y(&open_out, "Tab/Enter complete · Esc hide").is_none());
+
+    // First Esc hides suggestions while keeping textbox focused and footer showing insert hint.
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    let hidden_out = settle_popup_frames(&ctx, &mut ui_app, &mut time, 2);
+    assert!(ui_app.command_input.is_some());
+    assert!(!ui_app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(suggestion_visible_y(&hidden_out, r"\int   Integral").is_none());
+    assert!(suggestion_visible_y(&hidden_out, "Enter insert · Esc cancel").is_some());
+
+    // Clicking inside the command textbox keeps suggestions closed.
+    let input_pos = find_text_center(&hidden_out, |text| text == "int");
+    let after_click = step_popup_frame(&ctx, &mut ui_app, &mut time, click_events(input_pos));
+    assert!(!ui_app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(suggestion_visible_y(&after_click, r"\int   Integral").is_none());
+
+    // Ctrl+Space reopens suggestions on `\int` without inserting a space.
+    let _ = step_popup_frame(&ctx, &mut ui_app, &mut time, vec![ctrl_space]);
+    let reopened_out = settle_popup_frames(&ctx, &mut ui_app, &mut time, 2);
+    assert!(ui_app.command_input.as_ref().unwrap().suggestions_open);
+    assert_eq!(
+        ui_app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some("int")
+    );
+    assert!(suggestion_visible_y(&reopened_out, r"\int   Integral").is_some());
+
+    // Paste `\al` into a fresh command textbox: suggestions stay closed.
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    assert!(ui_app.command_input.is_none());
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![egui::Event::Text(r"\".into())],
+    );
+    let _ = step_popup_frame(&ctx, &mut ui_app, &mut time, vec![]);
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![egui::Event::Paste(r"\al".into())],
+    );
+    assert_eq!(
+        ui_app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some("al")
+    );
+    assert!(!ui_app.command_input.as_ref().unwrap().suggestions_open);
+}
+
+#[test]
+fn empty_structural_template_snippets_commit_with_placeholders_and_wrap_selection() {
+    use egui::Key;
+
+    for (typed, expected_latex) in [
+        (r"\frac{}{}", r"\frac{}{}"),
+        (r"\sqrt{}", r"\sqrt{}"),
+        (r"\sqrt[]{}", r"\sqrt[]{}"),
+        (r"\left(  \right)", r"\left( \right)"),
+        (
+            r"\begin{pmatrix}  &  \\  &  \end{pmatrix}",
+            r"\left( \begin{matrix} & \\ & \end{matrix} \right)",
+        ),
+        (r"\int_{}^{}", r"\int_{}^{}"),
+        (r"\lim_{ \rightarrow }", r"\lim_{ \rightarrow }"),
+    ] {
+        let mut app = crate::app::tests::helpers::app();
+        type_canvas(&mut app, typed);
+        assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+        assert!(
+            app.handle_command_key(Key::Enter, egui::Modifiers::NONE),
+            "expected structural template `{typed}` to commit"
+        );
+        assert!(app.command_input.is_none(), "{typed}");
+        assert!(app.status.is_empty(), "{typed}: {}", app.status);
+        assert_eq!(app.latex, expected_latex, "{typed}");
+    }
+
+    // Empty `\frac{}{}` snippet wraps an active selection cleanly.
+    let mut wrap_app = crate::app::tests::helpers::app();
+    wrap_app.load_math("<math><mi>x</mi></math>", None, None);
+    wrap_app.editor.select_all();
+    type_canvas(&mut wrap_app, r"\frac{}{}");
+    assert!(wrap_app.handle_command_key(Key::Enter, egui::Modifiers::NONE));
+    assert!(wrap_app.command_input.is_none());
+    assert_eq!(wrap_app.latex, r"\frac{x}{}");
+}
+
+#[test]
+fn canvas_command_popup_tab_and_shift_tab_cycle_empty_placeholders_without_accepting_suggestions() {
+    use egui::Key;
+
+    let cmd_id = egui::Id::unique("canvas-command-input");
+    let tab_event = |modifiers: egui::Modifiers| egui::Event::Key {
+        key: Key::Tab,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+
+    // 1. Unit key handler: Tab / Shift+Tab cycle across `sqrt[|]{} + \frac{1}{}` with wraparound.
+    let mut app = crate::app::tests::helpers::app();
+    type_canvas(&mut app, r"\sqrt[]{} + \frac{1}{}");
+    let input = app.command_input.as_mut().unwrap();
+    input.cursor = 5; // `sqrt[|]{} + \frac{1}{}`
+    input.sync_cursor = true;
+
+    assert!(app.handle_command_key(Key::Tab, egui::Modifiers::NONE));
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 7); // `sqrt[]{|}`
+    assert!(app.handle_command_key(Key::Tab, egui::Modifiers::NONE));
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 20); // `\frac{1}{|}`
+    assert!(app.handle_command_key(Key::Tab, egui::Modifiers::NONE));
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 5); // wraps back to `sqrt[|]{}`
+    assert!(app.handle_command_key(Key::Tab, egui::Modifiers::SHIFT));
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 20); // Shift+Tab wraps to `\frac{1}{|}`
+
+    // Unit key handler: escaped delimiters and `\text{ }` are skipped without inserting `\t`.
+    let mut no_slots_app = crate::app::tests::helpers::app();
+    type_canvas(&mut no_slots_app, r"\{\} + \[\] + \text{ } + \frac{1}{2}");
+    no_slots_app.command_input.as_mut().unwrap().cursor = 4;
+    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
+        assert!(no_slots_app.handle_command_key(Key::Tab, modifiers));
+        let cmd = no_slots_app.command_input.as_ref().unwrap();
+        assert_eq!(cmd.cursor, 4);
+        assert!(!cmd.name.contains('\t'));
+    }
+
+    // 2. Full UI popup flow: Tab jumps forward/backward across empty slots, strips `\t`,
+    // keeps focus in `cmd_id`, and never accepts suggestions.
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut ui_app = crate::app::tests::helpers::app();
+    let mut time = 0.0;
+    let _ = step_popup_frame(&ctx, &mut ui_app, &mut time, vec![]);
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![egui::Event::Text(r"\sqrt[]{} + \frac{1}{}".into())],
+    );
+    ui_app.command_input.as_mut().unwrap().cursor = 5;
+    ui_app.command_input.as_mut().unwrap().sync_cursor = true;
+    let _ = settle_popup_frames(&ctx, &mut ui_app, &mut time, 2);
+
+    let text_cursor = |context: &egui::Context| -> usize {
+        egui::TextEdit::load_state(context, cmd_id)
+            .and_then(|state| state.cursor.char_range())
+            .map(|range| usize::from(range.primary.index))
+            .expect("canvas-command-input cursor range")
+    };
+
+    // Tab -> `sqrt[]{|}` (index 7)
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![
+            tab_event(egui::Modifiers::NONE),
+            egui::Event::Text("\t".into()),
+        ],
+    );
+    assert_eq!(ui_app.command_input.as_ref().unwrap().cursor, 7);
+    assert_eq!(text_cursor(&ctx), 7);
+    assert!(!ui_app.command_input.as_ref().unwrap().name.contains('\t'));
+    assert!(ctx.memory(|mem| mem.has_focus(cmd_id)));
+
+    // Tab -> `\frac{1}{|}` (index 20)
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![tab_event(egui::Modifiers::NONE)],
+    );
+    assert_eq!(ui_app.command_input.as_ref().unwrap().cursor, 20);
+    assert_eq!(text_cursor(&ctx), 20);
+
+    // Tab -> wraps back to `sqrt[|]{}` (index 5)
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![tab_event(egui::Modifiers::NONE)],
+    );
+    assert_eq!(ui_app.command_input.as_ref().unwrap().cursor, 5);
+    assert_eq!(text_cursor(&ctx), 5);
+
+    // Shift+Tab -> wraps back to `\frac{1}{|}` (index 20)
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![tab_event(egui::Modifiers::SHIFT)],
+    );
+    assert_eq!(ui_app.command_input.as_ref().unwrap().cursor, 20);
+    assert_eq!(text_cursor(&ctx), 20);
+    assert!(ctx.memory(|mem| mem.has_focus(cmd_id)));
+
+    // When suggestions are open on a prefix with no empty slots, Tab does not accept or lose focus.
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    assert!(ui_app.command_input.is_none());
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![egui::Event::Text(r"\alp".into())],
+    );
+    let _ = settle_popup_frames(&ctx, &mut ui_app, &mut time, 2);
+    assert!(ui_app.command_input.as_ref().unwrap().suggestions_open);
+    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
+        let _ = step_popup_frame(
+            &ctx,
+            &mut ui_app,
+            &mut time,
+            vec![tab_event(modifiers), egui::Event::Text("\t".into())],
+        );
+        let cmd = ui_app.command_input.as_ref().unwrap();
+        assert_eq!(cmd.name, "alp");
+        assert_eq!(cmd.cursor, 3);
+        assert!(cmd.suggestions_open);
+        assert!(ctx.memory(|mem| mem.has_focus(cmd_id)));
+    }
+
+    // Escaped delimiters and `\text{ }` in UI popup stay put without `\t` or focus loss.
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    let escaped_expr = r"\{\} + \[\] + \text{ } + \frac{1}{2}";
+    let _ = step_popup_frame(
+        &ctx,
+        &mut ui_app,
+        &mut time,
+        vec![egui::Event::Text(escaped_expr.into())],
+    );
+    ui_app.command_input.as_mut().unwrap().cursor = 4;
+    ui_app.command_input.as_mut().unwrap().sync_cursor = true;
+    let _ = settle_popup_frames(&ctx, &mut ui_app, &mut time, 2);
+    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
+        let _ = step_popup_frame(
+            &ctx,
+            &mut ui_app,
+            &mut time,
+            vec![tab_event(modifiers), egui::Event::Text("\t".into())],
+        );
+        let cmd = ui_app.command_input.as_ref().unwrap();
+        assert_eq!(cmd.name, &escaped_expr[1..]);
+        assert_eq!(cmd.cursor, 4);
+        assert_eq!(text_cursor(&ctx), 4);
+        assert!(ctx.memory(|mem| mem.has_focus(cmd_id)));
+    }
+}
+
+#[test]
+fn midword_ctrl_space_replaces_entire_control_word_and_preserves_trailing_braces() {
+    use egui::Key;
+
+    let ctrl_space = egui::Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    };
+    let cmd_id = egui::Id::unique("canvas-command-input");
+    let text_cursor = |context: &egui::Context| -> usize {
+        egui::TextEdit::load_state(context, cmd_id)
+            .and_then(|state| state.cursor.char_range())
+            .map(|range| usize::from(range.primary.index))
+            .expect("canvas-command-input cursor range")
+    };
+
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    let mut time = 0.0;
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![]);
+
+    // 1. `\to|k` -> Ctrl+Space -> select `\top` -> Enter => `top|` (no trailing `k`).
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\tok".into())],
+    );
+    app.command_input.as_mut().unwrap().cursor = 2;
+    app.command_input.as_mut().unwrap().sync_cursor = true;
+    let _ = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![ctrl_space.clone()]);
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    let top_index = commands::suggestions("to")
+        .iter()
+        .position(|cmd| cmd.name == "top")
+        .expect("expected top suggestion");
+    for _ in 0..top_index {
+        let _ = step_popup_frame(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![key_press_event(Key::ArrowDown)],
+        );
+    }
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Enter)]);
+    assert_eq!(app.command_input.as_ref().unwrap().name, "top");
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 3);
+    assert_eq!(text_cursor(&ctx), 3);
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+
+    // 2. `\in|t` -> Ctrl+Space -> select `\infty` -> Enter => `infty|` (no trailing `t`).
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    assert!(app.command_input.is_none());
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\int".into())],
+    );
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    app.command_input.as_mut().unwrap().cursor = 2;
+    app.command_input.as_mut().unwrap().sync_cursor = true;
+    let _ = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![ctrl_space.clone()]);
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    let infty_index = commands::suggestions("in")
+        .iter()
+        .position(|cmd| cmd.name == "infty")
+        .expect("expected infty suggestion");
+    for _ in 0..infty_index {
+        let _ = step_popup_frame(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![key_press_event(Key::ArrowDown)],
+        );
+    }
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Enter)]);
+    assert_eq!(app.command_input.as_ref().unwrap().name, "infty");
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 5);
+    assert_eq!(text_cursor(&ctx), 5);
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+
+    // 3. `\|frac{1}{2}` -> Ctrl+Space -> select `\dfrac` -> Enter => `dfrac|{1}{2}` (preserves `{1}{2}`).
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![key_press_event(Key::Escape)],
+    );
+    assert!(app.command_input.is_none());
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\frac{1}{2}".into())],
+    );
+    app.command_input.as_mut().unwrap().cursor = 0;
+    app.command_input.as_mut().unwrap().sync_cursor = true;
+    let _ = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![ctrl_space.clone()]);
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    let dfrac_tok = app.command_input.as_ref().unwrap().active_token().unwrap();
+    app.command_input.as_mut().unwrap().selected =
+        commands::suggestions_for_token(&dfrac_tok, !dfrac_tok.is_leading)
+            .iter()
+            .position(|cmd| cmd.name == "dfrac")
+            .expect("expected dfrac suggestion");
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Enter)]);
+    assert_eq!(app.command_input.as_ref().unwrap().name, "dfrac{1}{2}");
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 5);
+    assert_eq!(text_cursor(&ctx), 5);
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+
+    // 4. `\fra|c{1}{2}` -> Ctrl+Space -> accept `\frac` => `frac|{1}{2}` (no duplicate `{}{}`).
+    app.command_input
+        .as_mut()
+        .unwrap()
+        .set_name_end("frac{1}{2}");
+    app.command_input.as_mut().unwrap().cursor = 3;
+    app.command_input.as_mut().unwrap().sync_cursor = true;
+    let _ = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![ctrl_space]);
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Enter)]);
+    assert_eq!(app.command_input.as_ref().unwrap().name, "frac{1}{2}");
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 4);
+    assert_eq!(text_cursor(&ctx), 4);
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+}
+
+#[test]
+fn ctrl_space_empty_frame_replacement_and_trailing_context_filtering() {
+    use egui::Key;
+
+    let ctrl_space = egui::Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    };
+    let cmd_id = egui::Id::unique("canvas-command-input");
+    let text_cursor = |context: &egui::Context| -> usize {
+        egui::TextEdit::load_state(context, cmd_id)
+            .and_then(|state| state.cursor.char_range())
+            .map(|range| usize::from(range.primary.index))
+            .expect("canvas-command-input cursor range")
+    };
+
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    let mut time = 0.0;
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![]);
+
+    // 1. `\int_{|}^{}` -> Ctrl+Space -> pick `\int_{}` -> `int_{|}` (full frame replaced).
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\int_{}^{}".into())],
+    );
+    app.command_input.as_mut().unwrap().cursor = 5;
+    app.command_input.as_mut().unwrap().sync_cursor = true;
+    let _ = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![ctrl_space.clone()]);
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    let open_out = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    assert!(suggestion_visible_y(&open_out, r"\int_{}   ").is_some());
+    assert!(suggestion_visible_y(&open_out, r"\int_{}^{}   ").is_some());
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Enter)]);
+    assert_eq!(app.command_input.as_ref().unwrap().name, "int_{}");
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 5);
+    assert_eq!(text_cursor(&ctx), 5);
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+
+    // 2. `\in|t_{1}^{2}` -> Ctrl+Space hides bound templates and keeps `\int` / `\iint`.
+    app.command_input
+        .as_mut()
+        .unwrap()
+        .set_name_end("int_{1}^{2}");
+    app.command_input.as_mut().unwrap().cursor = 2;
+    app.command_input.as_mut().unwrap().sync_cursor = true;
+    app.command_input.as_mut().unwrap().suggestions_open = false;
+    let _ = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![ctrl_space.clone()]);
+    let script_out = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(suggestion_visible_y(&script_out, r"\int   Integral").is_some());
+    assert!(suggestion_visible_y(&script_out, r"\int_{}   ").is_none());
+    assert!(suggestion_visible_y(&script_out, r"\int_{}^{}   ").is_none());
+    assert!(suggestion_visible_y(&script_out, r"\int\nolimits_{}^{}   ").is_none());
+    let token = app.command_input.as_ref().unwrap().active_token().unwrap();
+    let int_index = commands::suggestions_for_token(&token, !token.is_leading)
+        .iter()
+        .position(|cmd| cmd.name == "int")
+        .expect("expected plain int suggestion");
+    app.command_input.as_mut().unwrap().selected = int_index;
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Enter)]);
+    assert_eq!(app.command_input.as_ref().unwrap().name, "int_{1}^{2}");
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 3);
+    assert_eq!(text_cursor(&ctx), 3);
+
+    // 3. `\sq|rt[3]{x}` -> Ctrl+Space hides `sqrt[]{}`, keeps `sqrt`, yields `sqrt|[3]{x}`.
+    app.command_input
+        .as_mut()
+        .unwrap()
+        .set_name_end("sqrt[3]{x}");
+    app.command_input.as_mut().unwrap().cursor = 2;
+    app.command_input.as_mut().unwrap().sync_cursor = true;
+    app.command_input.as_mut().unwrap().suggestions_open = false;
+    let _ = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![ctrl_space]);
+    let delim_out = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(suggestion_visible_y(&delim_out, r"\sqrt   Square root").is_some());
+    assert!(suggestion_visible_y(&delim_out, r"\sqrt[]{}   ").is_none());
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Enter)]);
+    assert_eq!(app.command_input.as_ref().unwrap().name, "sqrt[3]{x}");
+    assert_eq!(app.command_input.as_ref().unwrap().cursor, 4);
+    assert_eq!(text_cursor(&ctx), 4);
+}
+
+#[test]
+fn canvas_space_after_accepting_bare_command_and_midword_edit_stay_functional() {
+    use egui::Key;
+
+    let ctrl_space = egui::Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    };
+    let space_press = egui::Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+
+    // 1. Accepting `\int` closes suggestions, and subsequent ` x dx` + Enter commits `\int x dx`.
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    let mut time = 0.0;
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![]);
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\int".into())],
+    );
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Enter)]);
+    assert_eq!(app.command_input.as_ref().unwrap().name, "int");
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![space_press.clone(), egui::Event::Text(" ".into())],
+    );
+    assert_eq!(app.command_input.as_ref().unwrap().name, "int ");
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text("x dx".into())],
+    );
+    assert_eq!(app.command_input.as_ref().unwrap().name, "int x dx");
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Enter)]);
+    assert!(app.command_input.is_none());
+    assert!(app.editor.math().to_xml().contains('∫'));
+    assert!(app.editor.math().to_latex().contains(r"\int"));
+
+    // 2. Mid-word Ctrl+Space keeps suggestions open across Backspace and re-typing.
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\frac{1}{2}".into())],
+    );
+    app.command_input.as_mut().unwrap().cursor = 3;
+    app.command_input.as_mut().unwrap().sync_cursor = true;
+    app.command_input.as_mut().unwrap().suggestions_open = false;
+    let _ = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![ctrl_space]);
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![key_press_event(Key::Backspace)],
+    );
+    assert_eq!(app.command_input.as_ref().unwrap().name, "frc{1}{2}");
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text("a".into())],
+    );
+    assert_eq!(app.command_input.as_ref().unwrap().name, "frac{1}{2}");
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Enter)]);
+    assert_eq!(app.command_input.as_ref().unwrap().name, "frac{1}{2}");
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+}
+
+#[test]
+fn whitespace_edited_empty_structural_templates_commit_as_placeholder_templates() {
+    for (edited, expected_latex, expected_after_x) in [
+        (r"\left(\right)", r"\left( \right)", r"\left( x \right)"),
+        (
+            r"\begin{pmatrix} & \\ & \end{pmatrix}",
+            r"\left( \begin{matrix} & \\ & \end{matrix} \right)",
+            r"\left( \begin{matrix} x & \\ & \end{matrix} \right)",
+        ),
+        (r"\frac{ }{ }", r"\frac{}{}", r"\frac{x}{}"),
+    ] {
+        let mut app = crate::app::tests::helpers::app();
+        type_canvas(&mut app, edited);
+        if app
+            .command_input
+            .as_ref()
+            .is_some_and(|input| input.suggestions_open)
+        {
+            app.handle_command_key(egui::Key::Escape, egui::Modifiers::NONE);
+        }
+        assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
+        assert!(app.command_input.is_none(), "{edited}");
+        assert!(app.status.is_empty(), "{edited}: {}", app.status);
+        assert_eq!(app.latex, expected_latex, "{edited}");
+        type_canvas(&mut app, "x");
+        assert_eq!(app.latex, expected_after_x, "{edited}");
+    }
+}
+
+#[test]
+fn canvas_popup_claims_full_height_on_frame_zero_after_frac_and_wraps_scroll_cleanly() {
+    use egui::Key;
+
+    let scroll_clip_height = |output: &egui::FullOutput| -> Option<f32> {
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text_shape) if text_shape.galley.text().contains("   ") => {
+                    Some(clipped.clip_rect.height())
+                }
+                _ => None,
+            })
+    };
+
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    let mut time = 0.0;
+
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![]);
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\frac".into())],
+    );
+    let _ = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Enter)]);
+    assert_eq!(
+        app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some("frac{}{}")
+    );
+
+    // Typing `\` inside `\frac{\|}{}` jumps from 0/1 suggestions to 550; Frame 0 must claim full ~220px immediately.
+    let frame0 = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\".into())],
+    );
+    let height0 = scroll_clip_height(&frame0).expect("expected suggestion rows on Frame 0");
+    assert!(
+        (height0 - 220.0).abs() < 2.0,
+        "expected ~220px scroll viewport on Frame 0, got {height0}"
+    );
+    let frame1 = step_popup_frame(&ctx, &mut app, &mut time, vec![]);
+    let height1 = scroll_clip_height(&frame1).expect("expected suggestion rows on Frame 1");
+    assert!(
+        (height1 - height0).abs() < 1.0,
+        "popup height must not ratchet across frames ({height0} -> {height1})"
+    );
+
+    // Wraparound ArrowUp (0 -> last) scrolls the last virtualized row into view and persists on idle frames.
+    let token = app.command_input.as_ref().unwrap().active_token().unwrap();
+    let candidates = commands::suggestions_for_token(&token, !token.is_leading);
+    assert!(candidates.len() > 500);
+    let first_prefix = format!("\\{}   ", candidates[0].name);
+    let last_prefix = format!("\\{}   ", candidates.last().unwrap().name);
+
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![key_press_event(Key::ArrowUp)],
+    );
+    assert_eq!(
+        app.command_input.as_ref().unwrap().selected,
+        candidates.len() - 1
+    );
+    let after_wrap_up = settle_popup_frames(&ctx, &mut app, &mut time, 25);
+    let wrapped_last_y = suggestion_visible_y(&after_wrap_up, &last_prefix)
+        .expect("expected last candidate visible after ArrowUp wraparound");
+    assert!(suggestion_visible_y(&after_wrap_up, &first_prefix).is_none());
+
+    let idle_after_wrap = settle_popup_frames(&ctx, &mut app, &mut time, 10);
+    let idle_last_y = suggestion_visible_y(&idle_after_wrap, &last_prefix)
+        .expect("expected last candidate to stay visible across idle frames");
+    assert!((idle_last_y - wrapped_last_y).abs() < 1.0);
+
+    // Wraparound ArrowDown (last -> 0) scrolls the first virtualized row back into view.
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![key_press_event(Key::ArrowDown)],
+    );
+    assert_eq!(app.command_input.as_ref().unwrap().selected, 0);
+    let after_wrap_down = settle_popup_frames(&ctx, &mut app, &mut time, 25);
+    assert!(suggestion_visible_y(&after_wrap_down, &first_prefix).is_some());
+    assert!(suggestion_visible_y(&after_wrap_down, &last_prefix).is_none());
+}
+
+#[test]
+fn canvas_popup_invalidates_cached_token_on_tab_jump_and_cursor_exit() {
+    use egui::Key;
+
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    let mut time = 0.0;
+
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![]);
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\frac".into())],
+    );
+    let _ = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    let _ = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Enter)]);
+    assert_eq!(
+        app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+        Some("frac{}{}")
+    );
+
+    // Type `\al` inside the first slot -> suggestions open for `\al`.
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\al".into())],
+    );
+    let open_out = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(suggestion_visible_y(&open_out, r"\alpha   ").is_some());
+
+    // Tab jumps to the second empty `{}` slot, invalidates cached token, and closes suggestions.
+    let after_tab = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::Tab)]);
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(suggestion_visible_y(&after_tab, r"\alpha   ").is_none());
+
+    // Type `\al` in the second slot, then move `End` past `}` to exit the token.
+    let _ = step_popup_frame(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\al".into())],
+    );
+    let second_open = settle_popup_frames(&ctx, &mut app, &mut time, 2);
+    assert!(app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(suggestion_visible_y(&second_open, r"\alpha   ").is_some());
+
+    let after_exit = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::End)]);
+    assert!(!app.command_input.as_ref().unwrap().suggestions_open);
+    assert!(suggestion_visible_y(&after_exit, r"\alpha   ").is_none());
 }

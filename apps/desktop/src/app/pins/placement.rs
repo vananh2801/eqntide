@@ -19,6 +19,36 @@ pub(super) enum Placement {
 }
 
 impl App {
+    /// Positions a caret-anchored popup above or below `caret`, clamped within the viewport.
+    pub(in crate::app) fn caret_popup_position(
+        &self,
+        ui: &egui::Ui,
+        caret: Rect,
+        width: f32,
+        inner_height: f32,
+    ) -> (Pos2, Align2) {
+        let bounds = ui.input(|input| input.viewport_rect()).shrink(8.0);
+        let margin = egui::Frame::popup(ui.style()).total_margin().sum();
+        let height = inner_height + margin.y;
+        let left = caret.left().clamp(
+            bounds.left(),
+            (bounds.right() - width - margin.x).max(bounds.left()),
+        );
+        let below = bounds.bottom() - caret.bottom() - CARET_GAP;
+        let above = caret.top() - bounds.top() - CARET_GAP;
+        let (position, pivot) = if below >= height || below >= above {
+            (
+                egui::pos2(left, caret.bottom() + CARET_GAP),
+                Align2::LEFT_TOP,
+            )
+        } else {
+            (
+                egui::pos2(left, caret.top() - CARET_GAP),
+                Align2::LEFT_BOTTOM,
+            )
+        };
+        (position.round_to_pixels(ui.ctx().pixels_per_point()), pivot)
+    }
     /// Pins the canvas context selection without reusing source focus or dismissing its opening click.
     pub(in crate::app) fn pin_canvas_context_selection(&mut self, context: &egui::Context) {
         self.active_editor_focus = StartupFocus::Canvas;
@@ -96,35 +126,15 @@ impl App {
                 Align2::RIGHT_BOTTOM,
             );
         };
-        let bounds = ui.input(|input| input.viewport_rect()).shrink(8.0);
-        let margin = egui::Frame::popup(ui.style()).total_margin().sum();
         let line_height =
             ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
-        let height = PICKER_LIST_HEIGHT
-            + margin.y
+        let inner_height = PICKER_LIST_HEIGHT
             + line_height
                 * if self.pins.pending.is_some() {
                     2.0
                 } else {
                     1.0
                 };
-        let left = caret.left().clamp(
-            bounds.left(),
-            (bounds.right() - width - margin.x).max(bounds.left()),
-        );
-        let below = bounds.bottom() - caret.bottom() - CARET_GAP;
-        let above = caret.top() - bounds.top() - CARET_GAP;
-        let (position, pivot) = if below >= height || below >= above {
-            (
-                egui::pos2(left, caret.bottom() + CARET_GAP),
-                Align2::LEFT_TOP,
-            )
-        } else {
-            (
-                egui::pos2(left, caret.top() - CARET_GAP),
-                Align2::LEFT_BOTTOM,
-            )
-        };
-        (position.round_to_pixels(ui.ctx().pixels_per_point()), pivot)
+        self.caret_popup_position(ui, caret, width, inner_height)
     }
 }

@@ -18,9 +18,11 @@ mod mode_popup;
 mod navigation;
 mod painting;
 mod selection;
+mod source_completion;
 mod structural;
 
 pub(in crate::app) use mode_popup::ModePopupState;
+pub(in crate::app) use source_completion::SourceCompletionState;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CaretMathStyle {

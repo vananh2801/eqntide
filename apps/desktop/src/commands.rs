@@ -1,17 +1,64 @@
-//! Local LaTeX command completion and validation for the structural canvas and desktop editor.
+//! Local LaTeX command completion, snippet expansion, placeholder navigation, and validation.
+
+mod validation;
 
 #[cfg(test)]
 use crate::palette;
+use std::sync::OnceLock;
+#[cfg(test)]
+use validation::MAX_DEPTH;
+
+pub use validation::{is_argument_requiring_command, validate_desktop_latex};
 
 const COMMANDS: &[(&str, &str, &str)] = eqntide::catalog::COMMANDS;
-const MAX_DEPTH: usize = 64;
+const CONTEXTUAL_COMMANDS: &[(&str, &str, &str)] = eqntide::catalog::CONTEXTUAL_COMMANDS;
 
-/// Autocomplete entry shown in the canvas backslash popup.
-#[derive(Clone, Copy)]
+static STANDALONE_CATALOG: OnceLock<Vec<CatalogCommand>> = OnceLock::new();
+static CONTEXTUAL_CATALOG: OnceLock<Vec<CatalogCommand>> = OnceLock::new();
+static PRECOMPUTED_TEMPLATES: OnceLock<PrecomputedTemplates> = OnceLock::new();
+
+/// Autocomplete entry shown in the Equation Canvas or `LaTeX source` command popup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Command {
     pub name: &'static str,
     pub label: &'static str,
     pub source: &'static str,
+}
+
+/// Classification of non-empty syntax immediately following an active control word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrailingContext {
+    None,
+    /// Trailing text starts with `_` or `^` (with non-empty bounds).
+    NonEmptyScripts,
+    /// Trailing text starts with `{` or `[` (with non-empty args).
+    NonEmptyDelimiters,
+}
+
+/// Active `\command` token immediately preceding the caret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveToken {
+    /// Start byte offset in the source buffer (`0` for an implicit leading canvas token, or at `\`).
+    pub start_byte: usize,
+    /// End byte offset in the source buffer (the caret position).
+    pub end_byte: usize,
+    /// End byte offset for replacement, extended past trailing ASCII letters or empty template frames.
+    pub replace_end_byte: usize,
+    /// Extracted command prefix without the leading backslash.
+    pub prefix: String,
+    /// `true` only when `implicit_leading_backslash` is set and `start_byte == 0`.
+    pub is_leading: bool,
+    /// Non-empty syntax immediately following `replace_end_byte` when no empty frame matched.
+    pub trailing_context: TrailingContext,
+}
+
+/// `#?`-stripped snippet text and initial caret character offset inside the expanded text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnippetExpansion {
+    /// Expanded LaTeX snippet with `#?` markers removed.
+    pub text: String,
+    /// Character index where the caret should land after insertion.
+    pub cursor_char_offset: usize,
 }
 
 /// Interactive state for the inline backslash command buffer on the Equation Canvas.
@@ -24,6 +71,8 @@ pub struct Input {
     pub sync_cursor: bool,
     /// Requests a one-shot scroll so the highlighted suggestion is visible.
     pub needs_scroll: bool,
+    /// Tracks whether the suggestion dropdown is open.
+    pub suggestions_open: bool,
 }
 
 impl Input {
@@ -33,6 +82,7 @@ impl Input {
             needs_focus: true,
             sync_cursor: true,
             needs_scroll: true,
+            suggestions_open: true,
             ..Self::default()
         }
     }
@@ -40,6 +90,26 @@ impl Input {
     /// Returns the number of Unicode scalar values currently in the command buffer.
     pub fn char_len(&self) -> usize {
         self.name.chars().count()
+    }
+
+    /// Returns `true` when the buffer contains only ASCII letters (a pure control-word prefix).
+    pub fn is_alphabetic_prefix(&self) -> bool {
+        self.name.bytes().all(|byte| byte.is_ascii_alphabetic())
+    }
+
+    /// Reports whether the buffer is a command name, control symbol, or partial fence recipe.
+    #[cfg(test)]
+    pub fn is_command_prefix(&self) -> bool {
+        self.is_alphabetic_prefix()
+            || (!self.name.is_empty()
+                && COMMANDS
+                    .iter()
+                    .any(|(name, _, _)| name.starts_with(&self.name)))
+    }
+
+    /// Extracts the active command token at the current cursor position.
+    pub fn active_token(&self) -> Option<ActiveToken> {
+        active_command_token(&self.name, self.cursor, true)
     }
 
     /// Clamps `cursor` to the valid character boundary range of `name`.
@@ -134,18 +204,22 @@ impl Input {
         self.needs_scroll = true;
     }
 
-    /// Returns `true` when the buffer contains only ASCII letters (a pure control-word prefix).
-    pub fn is_alphabetic_prefix(&self) -> bool {
-        self.name.bytes().all(|byte| byte.is_ascii_alphabetic())
-    }
-
-    /// Reports whether the buffer is a command name, control symbol, or partial fence recipe.
-    pub fn is_command_prefix(&self) -> bool {
-        self.is_alphabetic_prefix()
-            || (!self.name.is_empty()
-                && COMMANDS
-                    .iter()
-                    .any(|(name, _, _)| name.starts_with(&self.name)))
+    /// Replaces `token` with `command`'s expanded snippet (preserving an existing trailing
+    /// `{...}` or `[...]` argument group), moves the cursor, and hides the suggestion dropdown.
+    pub fn apply_snippet(&mut self, token: &ActiveToken, command: Command) {
+        let expansion = expand_command_for_replace(
+            command,
+            token.is_leading,
+            &self.name[token.replace_end_byte..],
+        );
+        let prefix_chars = self.name[..token.start_byte].chars().count();
+        self.name
+            .replace_range(token.start_byte..token.replace_end_byte, &expansion.text);
+        self.cursor = prefix_chars + expansion.cursor_char_offset;
+        self.selected = 0;
+        self.sync_cursor = true;
+        self.needs_scroll = true;
+        self.suggestions_open = false;
     }
 
     fn byte_index(&self, char_idx: usize) -> usize {
@@ -156,64 +230,147 @@ impl Input {
     }
 }
 
-/// Returns `true` for desktop LaTeX commands that require non-empty braced arguments.
-pub fn is_argument_requiring_command(name: &str) -> bool {
-    matches!(
-        name,
-        "text"
-            | "mathbb"
-            | "mathfrak"
-            | "mathcal"
-            | "mathscr"
-            | "mathrm"
-            | "mathbf"
-            | "mathit"
-            | "boldsymbol"
-            | "operatorname"
-            | "mathord"
-            | "hspace"
-            | "textstyle"
-            | "displaystyle"
-            | "enclose"
-    )
-}
+/// Extracts the active `\token` immediately preceding `cursor_chars`.
+///
+/// When `implicit_leading_backslash` is `true` (Equation Canvas command buffer), byte `0` acts
+/// as an implicit leading `\`. Unescaped explicit `\` tokens are also extracted, while `\\`
+/// row breaks are skipped.
+pub fn active_command_token(
+    text: &str,
+    cursor_chars: usize,
+    implicit_leading_backslash: bool,
+) -> Option<ActiveToken> {
+    let end_byte = char_to_byte_index(text, cursor_chars);
+    let before = &text[..end_byte];
 
-/// Formats the user-facing error message when an argument-requiring command is missing its body.
-pub fn bare_command_error(name: &str) -> String {
-    match name {
-        "text" => r"Invalid LaTeX command. Use \text{...} to insert text.".into(),
-        "enclose" => r"Invalid LaTeX command. Use \enclose{notation}{...} with non-empty notation and body arguments.".into(),
-        "textstyle" | "displaystyle" => format!(
-            r"Invalid LaTeX command. Use \{name}{{...}} or {{\{name} ...}} with a non-empty body."
-        ),
-        _ => format!(
-            r"Invalid LaTeX command. Use \{name}{{...}} with a non-empty braced argument."
-        ),
+    let mut candidates = Vec::new();
+    if implicit_leading_backslash && is_valid_command_prefix(before) {
+        candidates.push((0usize, 0usize, true));
     }
+
+    let bytes = before.as_bytes();
+    let mut byte_idx = 0usize;
+    while byte_idx < bytes.len() {
+        if bytes[byte_idx] == b'\\' {
+            if bytes.get(byte_idx + 1) == Some(&b'\\') {
+                // Skip `\\` row breaks / escaped backslashes so neither starts a command.
+                byte_idx += 2;
+                continue;
+            }
+            if is_valid_command_prefix(&before[byte_idx + 1..]) {
+                candidates.push((byte_idx, byte_idx + 1, false));
+            }
+        }
+        byte_idx += 1;
+    }
+
+    // First, check whether any valid candidate (outermost first) spans an entire empty template frame.
+    for &(start_byte, prefix_start, is_leading) in &candidates {
+        let prefix = &before[prefix_start..];
+        if let Some(frame_end) =
+            match_empty_template_frame_end(text, start_byte, end_byte, is_leading)
+        {
+            return Some(ActiveToken {
+                start_byte,
+                end_byte,
+                replace_end_byte: frame_end,
+                prefix: prefix.to_owned(),
+                is_leading,
+                trailing_context: TrailingContext::None,
+            });
+        }
+    }
+
+    // Otherwise prefer the innermost valid `\` candidate unless an outer `\left\<delim>`
+    // prefix owns the opening fence delimiter (e.g. `\left\V`, `\left\{`).
+    let after_caret = &text[end_byte..];
+    let mut chosen: Option<(usize, usize, bool)> = None;
+    for &(start_byte, prefix_start, is_leading) in &candidates {
+        let prefix = &before[prefix_start..];
+        if is_leading_left_delimiter_prefix(prefix)
+            && !has_closing_or_continuing_frame_tail(prefix, after_caret)
+        {
+            chosen = Some((start_byte, prefix_start, is_leading));
+            break;
+        }
+        chosen = Some((start_byte, prefix_start, is_leading));
+    }
+
+    let (start_byte, prefix_start, is_leading) = chosen?;
+    let prefix = &before[prefix_start..];
+    let is_alpha_prefix = prefix.bytes().all(|byte| byte.is_ascii_alphabetic());
+    let is_control_symbol = matches!(prefix, "," | ":" | ";" | "!");
+    if !is_alpha_prefix
+        && !is_control_symbol
+        && has_closing_or_continuing_frame_tail(prefix, after_caret)
+    {
+        return None;
+    }
+
+    let replace_end_byte = if is_alpha_prefix {
+        end_byte
+            + text.as_bytes()[end_byte..]
+                .iter()
+                .take_while(|byte| byte.is_ascii_alphabetic())
+                .count()
+    } else {
+        end_byte
+    };
+    let trailing_context = if is_alpha_prefix && replace_end_byte < text.len() {
+        let tail = &text[replace_end_byte..];
+        if starts_with_script_or_limits(tail) {
+            TrailingContext::NonEmptyScripts
+        } else if tail.starts_with('{')
+            || tail.starts_with('[')
+            || (is_left_fence_word(prefix) && has_fence_delimiter_tail(tail))
+        {
+            TrailingContext::NonEmptyDelimiters
+        } else {
+            TrailingContext::None
+        }
+    } else {
+        TrailingContext::None
+    };
+
+    Some(ActiveToken {
+        start_byte,
+        end_byte,
+        replace_end_byte,
+        prefix: prefix.to_owned(),
+        is_leading,
+        trailing_context,
+    })
 }
 
-/// Validates desktop LaTeX input (both Equation Canvas command buffers and `LaTeX source`)
-/// for argument completeness, balanced `\left`/`\right` fences, nesting depth, and specialized
-/// font-alphabet constraints.
-pub fn validate_desktop_latex(source: &str) -> Result<(), String> {
-    validate_desktop_latex_depth(source, 0)
-}
-
-/// Returns deduplicated autocomplete suggestions matching `prefix` (prioritizing `\left` fence forms when prefixed with `left`).
+/// Returns deduplicated standalone autocomplete suggestions matching `prefix`
+/// (prioritizing `\left` fence forms when prefixed with `left`).
+#[cfg(test)]
 pub fn suggestions(prefix: &str) -> Vec<Command> {
-    let mut commands: Vec<_> = COMMANDS
-        .iter()
-        .map(|&(name, label, source)| Command {
-            name,
-            label,
-            source,
-        })
-        .filter(|cmd| cmd.name.starts_with(prefix))
-        .collect();
+    suggestions_for_context(prefix, false)
+}
+
+/// Returns deduplicated autocomplete suggestions matching `prefix`, optionally including
+/// contextual commands (`\limits`, `\nolimits`, `\right`, `\middle`) when `allow_contextual` is `true`.
+pub fn suggestions_for_context(prefix: &str, allow_contextual: bool) -> Vec<Command> {
     if prefix.starts_with("left") {
+        let contextual = if allow_contextual {
+            CONTEXTUAL_COMMANDS
+        } else {
+            &[]
+        };
         let is_fence_cmd = |name: &str| {
             name.starts_with("left") && !name.as_bytes().get(4).is_some_and(u8::is_ascii_alphabetic)
         };
+        let mut commands: Vec<_> = COMMANDS
+            .iter()
+            .chain(contextual.iter())
+            .map(|&(name, label, source)| Command {
+                name,
+                label,
+                source,
+            })
+            .filter(|cmd| cmd.name.starts_with(prefix))
+            .collect();
         commands.sort_by_key(|cmd| {
             let arrow_key = if is_fence_cmd(cmd.name) { "" } else { cmd.name };
             (cmd.name != prefix, !is_fence_cmd(cmd.name), arrow_key)
@@ -221,446 +378,802 @@ pub fn suggestions(prefix: &str) -> Vec<Command> {
         commands.dedup_by_key(|cmd| cmd.name);
         return commands;
     }
-    commands.sort_by_key(|cmd| (cmd.name != prefix, cmd.name));
-    commands.dedup_by_key(|cmd| cmd.name);
+
+    let catalog = catalog_entries(allow_contextual);
+    if prefix.is_empty() {
+        return catalog.iter().map(|entry| entry.cmd).collect();
+    }
+    let mut commands = Vec::with_capacity(catalog.len().min(64));
+    let mut exact_pos = None;
+    for entry in catalog {
+        if entry.cmd.name.starts_with(prefix) {
+            if entry.cmd.name == prefix {
+                exact_pos = Some(commands.len());
+            }
+            commands.push(entry.cmd);
+        }
+    }
+    if let Some(pos) = exact_pos {
+        commands[..=pos].rotate_right(1);
+    }
     commands
 }
 
-/// Looks up a command whose name matches `name` exactly.
+/// Returns autocomplete suggestions for `token`, hiding redundant bound or delimiter templates
+/// when non-empty scripts or delimiter groups already follow the control word.
+pub fn suggestions_for_token(token: &ActiveToken, allow_contextual: bool) -> Vec<Command> {
+    if token.prefix.starts_with("left") {
+        let mut commands = suggestions_for_context(&token.prefix, allow_contextual);
+        match token.trailing_context {
+            TrailingContext::None => {}
+            TrailingContext::NonEmptyScripts => {
+                commands.retain(|cmd| !command_has_script_or_limits(cmd.name, cmd.source));
+            }
+            TrailingContext::NonEmptyDelimiters => {
+                commands.retain(|cmd| !cmd.name.contains(['{', '[', '_', '^', ' ']));
+            }
+        }
+        return commands;
+    }
+
+    let catalog = catalog_entries(allow_contextual);
+    let capacity = if token.prefix.is_empty() {
+        catalog.len()
+    } else {
+        catalog.len().min(64)
+    };
+    let mut commands = Vec::with_capacity(capacity);
+    let mut exact_pos = None;
+    for entry in catalog {
+        if entry.cmd.name.starts_with(&token.prefix)
+            && entry.matches_trailing(token.trailing_context)
+        {
+            if entry.cmd.name == token.prefix {
+                exact_pos = Some(commands.len());
+            }
+            commands.push(entry.cmd);
+        }
+    }
+    if let Some(pos) = exact_pos {
+        commands[..=pos].rotate_right(1);
+    }
+    commands
+}
+
+/// Returns `true` when at least one suggestion matches `token` without allocating or sorting.
+pub fn has_any_suggestion_for_token(token: &ActiveToken, allow_contextual: bool) -> bool {
+    catalog_entries(allow_contextual).iter().any(|entry| {
+        entry.cmd.name.starts_with(&token.prefix) && entry.matches_trailing(token.trailing_context)
+    })
+}
+
+/// Looks up a standalone command whose name matches `name` exactly.
+#[cfg(test)]
 pub fn exact(name: &str) -> Option<Command> {
     suggestions(name).into_iter().find(|cmd| cmd.name == name)
 }
 
-struct Scanner<'a> {
-    src: &'a str,
-    pos: usize,
-}
+/// Expands a catalog template `source` into `#?`-stripped text with the caret placed at the first
+/// `#?` slot (or at the end when `source` contains no `#?`).
+pub fn expand_snippet(source: &str, strip_leading_backslash: bool) -> SnippetExpansion {
+    let mut text = String::with_capacity(source.len());
+    let mut first_slot_chars = None;
+    let mut byte_idx = 0usize;
 
-impl<'a> Scanner<'a> {
-    fn rest(&self) -> &'a str {
-        &self.src[self.pos..]
-    }
-
-    fn peek_char(&self) -> Option<char> {
-        self.rest().chars().next()
-    }
-
-    fn skip_ws(&mut self) {
-        while let Some(ch) = self.peek_char() {
-            if ch.is_whitespace() {
-                self.pos += ch.len_utf8();
-            } else {
-                break;
-            }
-        }
-    }
-
-    fn read_delimiter_token(&mut self) -> bool {
-        let Some(ch) = self.peek_char() else {
-            return false;
-        };
-        if ch == '\\' {
-            self.pos += 1;
-            let Some(next) = self.peek_char() else {
-                return false;
-            };
-            if next.is_ascii_alphabetic() {
-                while self
-                    .peek_char()
-                    .is_some_and(|next_ch| next_ch.is_ascii_alphabetic())
-                {
-                    self.pos += 1;
+    while byte_idx < source.len() {
+        let rest = &source[byte_idx..];
+        if (rest.starts_with('{') || rest.starts_with('[')) && !is_escaped_at(source, byte_idx) {
+            let open_ch = rest.as_bytes()[0] as char;
+            let close_ch = if open_ch == '{' { '}' } else { ']' };
+            if let Some(after_close) = match_empty_slot_placeholder(&rest[1..], close_ch) {
+                text.push(open_ch);
+                if first_slot_chars.is_none() {
+                    first_slot_chars = Some(text.chars().count());
                 }
-            } else {
-                self.pos += next.len_utf8();
-            }
-            return true;
-        }
-        if matches!(
-            ch,
-            '(' | ')'
-                | '['
-                | ']'
-                | '|'
-                | '.'
-                | '/'
-                | '<'
-                | '>'
-                | '⟨'
-                | '⟩'
-                | '⌊'
-                | '⌋'
-                | '⌈'
-                | '⌉'
-                | '⟦'
-                | '⟧'
-                | '‖'
-        ) {
-            self.pos += ch.len_utf8();
-            return true;
-        }
-        false
-    }
-
-    fn read_braced(&mut self, base_depth: usize) -> Result<Option<&'a str>, String> {
-        if !self.rest().starts_with('{') {
-            return Ok(None);
-        }
-        let start = self.pos + 1;
-        let mut brace_depth = 1usize;
-        if base_depth + brace_depth > MAX_DEPTH {
-            return Err(nesting_depth_error());
-        }
-        let mut escaped = false;
-        for (offset, ch) in self.src[start..].char_indices() {
-            if !escaped {
-                match ch {
-                    '{' => {
-                        brace_depth += 1;
-                        if base_depth + brace_depth > MAX_DEPTH {
-                            return Err(nesting_depth_error());
-                        }
-                    }
-                    '}' => {
-                        brace_depth -= 1;
-                        if brace_depth == 0 {
-                            let end = start + offset;
-                            self.pos = end + 1;
-                            return Ok(Some(&self.src[start..end]));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            escaped = !escaped && ch == '\\';
-        }
-        Ok(None)
-    }
-
-    fn read_bracketed(&mut self, base_depth: usize) -> Result<Option<&'a str>, String> {
-        if !self.rest().starts_with('[') {
-            return Ok(None);
-        }
-        let start = self.pos + 1;
-        let mut bracket_depth = 1usize;
-        if base_depth + bracket_depth > MAX_DEPTH {
-            return Err(nesting_depth_error());
-        }
-        let mut escaped = false;
-        for (offset, ch) in self.src[start..].char_indices() {
-            if !escaped {
-                match ch {
-                    '[' => {
-                        bracket_depth += 1;
-                        if base_depth + bracket_depth > MAX_DEPTH {
-                            return Err(nesting_depth_error());
-                        }
-                    }
-                    ']' => {
-                        bracket_depth -= 1;
-                        if bracket_depth == 0 {
-                            let end = start + offset;
-                            self.pos = end + 1;
-                            return Ok(Some(&self.src[start..end]));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            escaped = !escaped && ch == '\\';
-        }
-        Ok(None)
-    }
-}
-
-fn validate_desktop_latex_depth(source: &str, depth: usize) -> Result<(), String> {
-    if depth > MAX_DEPTH {
-        return Err(nesting_depth_error());
-    }
-    let mut scanner = Scanner {
-        src: source,
-        pos: 0,
-    };
-    let mut left_depth = 0usize;
-    let mut env_depth = 0usize;
-    let mut script_depth = 0usize;
-    let mut expecting_script_atom = false;
-    while let Some(ch) = scanner.peek_char() {
-        let current_depth = depth + left_depth + env_depth;
-        let mut was_script_atom = false;
-        if matches!(ch, '^' | '_') {
-            script_depth += 1;
-            if current_depth + script_depth > MAX_DEPTH {
-                return Err(nesting_depth_error());
-            }
-            expecting_script_atom = true;
-        } else if !ch.is_whitespace() {
-            was_script_atom = expecting_script_atom;
-            if !expecting_script_atom {
-                script_depth = 0;
-            }
-            expecting_script_atom = false;
-        }
-        let atom_base_depth = if was_script_atom {
-            current_depth + script_depth - 1
-        } else {
-            current_depth
-        };
-        if ch == '{' {
-            let saved = scanner.pos;
-            if let Some(inner) = scanner.read_braced(atom_base_depth)? {
-                if let Some((cmd, body)) = match_style_group_prefix(inner) {
-                    if body.trim().is_empty() {
-                        return Err(bare_command_error(cmd));
-                    }
-                    validate_desktop_latex_depth(body, atom_base_depth + 1)?;
-                } else {
-                    validate_desktop_latex_depth(inner, atom_base_depth + 1)?;
-                }
-            } else {
-                if let Some((cmd, _)) = match_style_group_prefix(&scanner.src[saved + 1..]) {
-                    return Err(bare_command_error(cmd));
-                }
-                scanner.pos = saved + 1;
-            }
-            continue;
-        }
-        if ch == '\\' {
-            scanner.pos += 1;
-            let Some(next) = scanner.peek_char() else {
-                break;
-            };
-            if !next.is_ascii_alphabetic() {
-                scanner.pos += next.len_utf8();
+                text.push(close_ch);
+                byte_idx += 1 + after_close;
                 continue;
             }
-            let cmd_start = scanner.pos;
-            while scanner
-                .peek_char()
-                .is_some_and(|next_ch| next_ch.is_ascii_alphabetic())
-            {
-                scanner.pos += 1;
+        }
+        if rest.starts_with("#?") {
+            if first_slot_chars.is_none() {
+                first_slot_chars = Some(text.chars().count());
             }
-            let cmd = &scanner.src[cmd_start..scanner.pos];
-            match cmd {
-                "left" => {
-                    scanner.skip_ws();
-                    if !scanner.read_delimiter_token() {
-                        return Err(
-                            r"Invalid LaTeX command. Use \left...\right with matching delimiters."
-                                .into(),
-                        );
-                    }
-                    left_depth += 1;
-                    if depth + left_depth + env_depth > MAX_DEPTH {
-                        return Err(nesting_depth_error());
-                    }
-                }
-                "right" => {
-                    if left_depth == 0 {
-                        return Err(
-                            r"Invalid LaTeX command. Unmatched \right delimiter without a preceding \left."
-                                .into(),
-                        );
-                    }
-                    left_depth -= 1;
-                    scanner.skip_ws();
-                    if !scanner.read_delimiter_token() {
-                        return Err(
-                            r"Invalid LaTeX command. Use \left...\right with a closing delimiter."
-                                .into(),
-                        );
-                    }
-                }
-                "middle" => {
-                    if left_depth == 0 {
-                        return Err(
-                            r"Invalid LaTeX command. \middle must appear between \left and \right."
-                                .into(),
-                        );
-                    }
-                    scanner.skip_ws();
-                    if !scanner.read_delimiter_token() {
-                        return Err(
-                            r"Invalid LaTeX command. \middle requires a delimiter token.".into(),
-                        );
-                    }
-                }
-                "begin" => {
-                    env_depth += 1;
-                    if depth + left_depth + env_depth > MAX_DEPTH {
-                        return Err(nesting_depth_error());
-                    }
-                }
-                "end" => {
-                    env_depth = env_depth.saturating_sub(1);
-                }
-                "text" => {
-                    scanner.skip_ws();
-                    let Some(inner) = scanner.read_braced(atom_base_depth)? else {
-                        return Err(bare_command_error("text"));
-                    };
-                    if inner.is_empty() {
-                        return Err(bare_command_error("text"));
-                    }
-                }
-                "mathbb" | "mathcal" | "mathscr" | "mathfrak" => {
-                    scanner.skip_ws();
-                    let Some(inner) = scanner.read_braced(atom_base_depth)? else {
-                        return Err(bare_command_error(cmd));
-                    };
-                    let trimmed = inner.trim();
-                    if trimmed.is_empty() {
-                        return Err(bare_command_error(cmd));
-                    }
-                    validate_specialized_alphabet(cmd, trimmed)?;
-                }
-                "mathrm" | "mathbf" | "mathit" | "boldsymbol" | "operatorname" | "textstyle"
-                | "displaystyle" | "mathord" => {
-                    scanner.skip_ws();
-                    let Some(inner) = scanner.read_braced(atom_base_depth)? else {
-                        return Err(bare_command_error(cmd));
-                    };
-                    if inner.trim().is_empty() {
-                        return Err(bare_command_error(cmd));
-                    }
-                    validate_desktop_latex_depth(inner, atom_base_depth + 1)?;
-                }
-                "hspace" => {
-                    scanner.skip_ws();
-                    let Some(inner) = scanner.read_braced(atom_base_depth)? else {
-                        return Err(bare_command_error("hspace"));
-                    };
-                    if inner.trim().is_empty() {
-                        return Err(bare_command_error("hspace"));
-                    }
-                }
-                "enclose" => {
-                    scanner.skip_ws();
-                    let Some(notation) = scanner.read_braced(atom_base_depth)? else {
-                        return Err(bare_command_error("enclose"));
-                    };
-                    if notation.trim().is_empty() {
-                        return Err(bare_command_error("enclose"));
-                    }
-                    scanner.skip_ws();
-                    let Some(body) = scanner.read_braced(atom_base_depth)? else {
-                        return Err(bare_command_error("enclose"));
-                    };
-                    if body.trim().is_empty() {
-                        return Err(bare_command_error("enclose"));
-                    }
-                    validate_desktop_latex_depth(body, atom_base_depth + 1)?;
-                }
-                "sqrt" => {
-                    let saved = scanner.pos;
-                    scanner.skip_ws();
-                    if let Some(degree) = scanner.read_bracketed(atom_base_depth)? {
-                        validate_desktop_latex_depth(degree, atom_base_depth + 1)?;
-                    } else if scanner.rest().starts_with('[') {
-                        scanner.pos = saved;
-                        continue;
-                    }
-                    let arg_saved = scanner.pos;
-                    scanner.skip_ws();
-                    if let Some(radicand) = scanner.read_braced(atom_base_depth)? {
-                        validate_desktop_latex_depth(radicand, atom_base_depth + 1)?;
-                    } else {
-                        scanner.pos = arg_saved;
-                    }
-                }
-                "frac" | "dfrac" | "tfrac" | "binom" | "dbinom" | "tbinom" | "overset"
-                | "underset" => {
-                    let first_saved = scanner.pos;
-                    scanner.skip_ws();
-                    if let Some(first) = scanner.read_braced(atom_base_depth)? {
-                        validate_desktop_latex_depth(first, atom_base_depth + 1)?;
-                        let second_saved = scanner.pos;
-                        scanner.skip_ws();
-                        if let Some(second) = scanner.read_braced(atom_base_depth)? {
-                            validate_desktop_latex_depth(second, atom_base_depth + 1)?;
-                        } else {
-                            scanner.pos = second_saved;
-                        }
-                    } else {
-                        scanner.pos = first_saved;
-                    }
-                }
-                "underline" | "overline" | "slashed" | "bm" | "symbf" | "mathsf" | "texttt"
-                | "textit" | "textbf" => {
-                    let arg_saved = scanner.pos;
-                    scanner.skip_ws();
-                    if let Some(inner) = scanner.read_braced(atom_base_depth)? {
-                        validate_desktop_latex_depth(inner, atom_base_depth + 1)?;
-                    } else {
-                        scanner.pos = arg_saved;
-                    }
-                }
-                _ => {}
-            }
+            byte_idx += 2;
             continue;
         }
-        scanner.pos += ch.len_utf8();
-        if ch.is_ascii_digit() {
-            let mut has_point = false;
-            while let Some(next) = scanner.peek_char() {
-                if next == '.' && !has_point {
-                    has_point = true;
-                } else if !next.is_ascii_digit() {
-                    break;
+        let ch = rest.chars().next().expect("non-empty slice");
+        text.push(ch);
+        byte_idx += ch.len_utf8();
+    }
+
+    let mut cursor_char_offset = first_slot_chars.unwrap_or_else(|| text.chars().count());
+    if strip_leading_backslash && text.starts_with('\\') {
+        text.remove(0);
+        cursor_char_offset = cursor_char_offset.saturating_sub(1);
+    }
+
+    SnippetExpansion {
+        text,
+        cursor_char_offset,
+    }
+}
+
+/// Expands `source` for replacing an existing token, omitting empty `#?` wrapper slots when
+/// `trailing_text` already begins with the matching delimiter or script after the control word.
+#[cfg(test)]
+pub fn expand_snippet_for_replace(
+    source: &str,
+    strip_leading_backslash: bool,
+    trailing_text: &str,
+) -> SnippetExpansion {
+    expand_for_replace_inner(source, None, strip_leading_backslash, trailing_text)
+}
+
+/// Expands `command` for replacing an existing token, preserving trailing `{...}`/`[...]`
+/// groups or script/limits modifiers for both `#?` templates and default-argument commands
+/// (`\operatorname{sgn}`, `\hspace{1em}`).
+pub fn expand_command_for_replace(
+    command: Command,
+    strip_leading_backslash: bool,
+    trailing_text: &str,
+) -> SnippetExpansion {
+    expand_for_replace_inner(
+        command.source,
+        Some(command.name),
+        strip_leading_backslash,
+        trailing_text,
+    )
+}
+
+/// Matches either a bare structural catalog command name or its `#?`-stripped expanded snippet
+/// (without leading `\`), allowing whitespace variations inside empty slots and fences while
+/// excluding argument-requiring non-structural commands.
+pub fn match_empty_structural_template(latex_without_leading_backslash: &str) -> Option<Command> {
+    let trimmed = latex_without_leading_backslash.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let templates = precomputed_templates();
+    if let Some(exact_name) = templates
+        .all
+        .iter()
+        .filter(|entry| entry.is_structural && entry.command.name == trimmed)
+        .map(|entry| entry.command)
+        .next()
+    {
+        return Some(exact_name);
+    }
+
+    let normalized = normalize_template_whitespace(trimmed);
+    templates
+        .all
+        .iter()
+        .filter(|entry| entry.is_structural && entry.normalized_without_backslash == normalized)
+        .map(|entry| entry.command)
+        .next()
+}
+
+/// Returns character indices inside all unescaped empty `[]` and `{}` pairs in `source`.
+pub fn find_empty_placeholder_slots(source: &str) -> Vec<usize> {
+    let mut slots = Vec::new();
+    let mut chars = source.char_indices().enumerate().peekable();
+    let mut escaped = false;
+    while let Some((char_idx, (_, ch))) = chars.next() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if matches!(ch, '[' | '{') {
+            let expected_close = if ch == '[' { ']' } else { '}' };
+            if let Some((_, (_, next_ch))) = chars.peek() {
+                if *next_ch == expected_close {
+                    slots.push(char_idx + 1);
+                    chars.next();
                 }
-                scanner.pos += 1;
             }
         }
     }
-    if left_depth > 0 {
-        return Err(
-            r"Invalid LaTeX command. Unclosed \left delimiter must end with \right.".into(),
-        );
+    slots
+}
+
+/// Returns the character index of the next unescaped empty `[]` or `{}` slot after
+/// `caret_chars`, wrapping around to the first slot.
+pub fn next_empty_placeholder(source: &str, caret_chars: usize) -> Option<usize> {
+    let slots = find_empty_placeholder_slots(source);
+    if slots.is_empty() {
+        return None;
     }
-    Ok(())
+    slots
+        .iter()
+        .copied()
+        .find(|&slot| slot > caret_chars)
+        .or_else(|| slots.first().copied())
 }
 
-fn nesting_depth_error() -> String {
-    format!("Invalid LaTeX command: nesting depth exceeds maximum allowed ({MAX_DEPTH}).")
+/// Returns the character index of the previous unescaped empty `[]` or `{}` slot before
+/// `caret_chars`, wrapping around to the last slot.
+pub fn previous_empty_placeholder(source: &str, caret_chars: usize) -> Option<usize> {
+    let slots = find_empty_placeholder_slots(source);
+    if slots.is_empty() {
+        return None;
+    }
+    slots
+        .iter()
+        .rev()
+        .copied()
+        .find(|&slot| slot < caret_chars)
+        .or_else(|| slots.last().copied())
 }
 
-fn validate_specialized_alphabet(cmd: &str, trimmed: &str) -> Result<(), String> {
-    let valid = match cmd {
-        "mathbb" => trimmed
-            .chars()
-            .all(|ch| ch.is_ascii_uppercase() || ch == 'k'),
-        "mathcal" => trimmed
-            .chars()
-            .all(|ch| ch.is_ascii_uppercase() || ch == 'l'),
-        "mathscr" | "mathfrak" => trimmed.chars().all(|ch| ch.is_ascii_alphabetic()),
-        _ => true,
+#[derive(Clone, Copy)]
+struct CatalogCommand {
+    cmd: Command,
+    has_script_or_limits: bool,
+    has_delimiter_or_space: bool,
+}
+
+impl CatalogCommand {
+    fn matches_trailing(self, trailing_context: TrailingContext) -> bool {
+        match trailing_context {
+            TrailingContext::None => true,
+            TrailingContext::NonEmptyScripts => !self.has_script_or_limits,
+            TrailingContext::NonEmptyDelimiters => !self.has_delimiter_or_space,
+        }
+    }
+}
+
+struct TemplateEntry {
+    command: Command,
+    expanded_with_backslash: String,
+    expanded_without_backslash: String,
+    normalized_without_backslash: String,
+    first_word_without_backslash: String,
+    is_structural: bool,
+    ends_with_alpha_with_bs: bool,
+    ends_with_alpha_without_bs: bool,
+}
+
+struct PrecomputedTemplates {
+    all: Vec<TemplateEntry>,
+    by_first_byte: [Vec<usize>; 128],
+    fallback_indices: Vec<usize>,
+}
+
+fn catalog_entries(allow_contextual: bool) -> &'static [CatalogCommand] {
+    let cache = if allow_contextual {
+        &CONTEXTUAL_CATALOG
+    } else {
+        &STANDALONE_CATALOG
     };
-    if valid {
-        return Ok(());
+    cache.get_or_init(|| build_catalog(allow_contextual))
+}
+
+fn build_catalog(allow_contextual: bool) -> Vec<CatalogCommand> {
+    let contextual = if allow_contextual {
+        CONTEXTUAL_COMMANDS
+    } else {
+        &[]
+    };
+    let mut entries: Vec<_> = COMMANDS
+        .iter()
+        .chain(contextual.iter())
+        .map(|&(name, label, source)| CatalogCommand {
+            cmd: Command {
+                name,
+                label,
+                source,
+            },
+            has_script_or_limits: command_has_script_or_limits(name, source),
+            has_delimiter_or_space: name.contains(['{', '[', '_', '^', ' ']),
+        })
+        .collect();
+    entries.sort_by_key(|entry| {
+        (
+            leading_word(entry.cmd.name),
+            entry.cmd.name.contains(r"\nolimits"),
+            entry.cmd.name,
+        )
+    });
+    entries.dedup_by_key(|entry| entry.cmd.name);
+    entries
+}
+
+fn command_has_script_or_limits(name: &str, source: &str) -> bool {
+    if name.contains('_') || name.contains('^') {
+        return true;
     }
-    Err(match cmd {
-        "mathbb" => r"Invalid LaTeX command: \mathbb{...} supports only uppercase A-Z and k (no digits, operators, or nested scripts; place exponents outside like \mathbb{R}^2).".into(),
-        "mathcal" => r"Invalid LaTeX command: \mathcal{...} supports only uppercase A-Z and l (no digits, operators, or nested scripts; place exponents outside like \mathcal{A}^2).".into(),
-        "mathscr" => r"Invalid LaTeX command: \mathscr{...} supports only letters A-Z and a-z (no digits, operators, or nested scripts; place exponents outside like \mathscr{A}^2).".into(),
-        "mathfrak" => r"Invalid LaTeX command: \mathfrak{...} supports only letters A-Z and a-z (no digits, operators, or nested scripts; place exponents outside like \mathfrak{g}^2).".into(),
-        _ => bare_command_error(cmd),
+    let expanded = expand_snippet(source, false).text;
+    let prefix_start = usize::from(expanded.starts_with('\\'));
+    let word_end = prefix_start
+        + expanded.as_bytes()[prefix_start..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_alphabetic())
+            .count();
+    let after_word = &expanded[word_end..];
+    after_word.starts_with('_')
+        || after_word.starts_with('^')
+        || after_word.starts_with(r"\nolimits")
+        || after_word.starts_with(r"\limits")
+}
+
+fn precomputed_templates() -> &'static PrecomputedTemplates {
+    PRECOMPUTED_TEMPLATES.get_or_init(build_precomputed_templates)
+}
+
+fn build_precomputed_templates() -> PrecomputedTemplates {
+    let mut all = Vec::new();
+    let mut by_first_byte = std::array::from_fn(|_| Vec::new());
+    let mut fallback_indices = Vec::new();
+
+    for &(name, label, source) in COMMANDS {
+        if !source.contains("#?") {
+            continue;
+        }
+        let expanded_with_backslash = expand_snippet(source, false).text;
+        let expanded_without_backslash = expand_snippet(source, true).text;
+        let normalized_without_backslash =
+            normalize_template_whitespace(&expanded_without_backslash);
+        let trimmed_without_bs = expanded_without_backslash.trim_start();
+        let word_len = trimmed_without_bs
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphabetic())
+            .count();
+        let first_word_without_backslash = trimmed_without_bs[..word_len].to_owned();
+        let ends_with_alpha_with_bs = expanded_with_backslash
+            .bytes()
+            .last()
+            .is_some_and(|byte| byte.is_ascii_alphabetic());
+        let ends_with_alpha_without_bs = expanded_without_backslash
+            .bytes()
+            .last()
+            .is_some_and(|byte| byte.is_ascii_alphabetic());
+
+        let index = all.len();
+        if expanded_with_backslash.starts_with('\\') {
+            if let Some(&first_byte) = trimmed_without_bs.as_bytes().first() {
+                if first_byte < 128 {
+                    by_first_byte[usize::from(first_byte)].push(index);
+                } else {
+                    fallback_indices.push(index);
+                }
+            } else {
+                fallback_indices.push(index);
+            }
+        } else {
+            fallback_indices.push(index);
+        }
+
+        all.push(TemplateEntry {
+            command: Command {
+                name,
+                label,
+                source,
+            },
+            expanded_with_backslash,
+            expanded_without_backslash,
+            normalized_without_backslash,
+            first_word_without_backslash,
+            is_structural: !is_excluded_argument_command(name),
+            ends_with_alpha_with_bs,
+            ends_with_alpha_without_bs,
+        });
+    }
+
+    for bucket in &mut by_first_byte {
+        bucket.sort_by(|&left_idx, &right_idx| {
+            all[right_idx]
+                .expanded_without_backslash
+                .len()
+                .cmp(&all[left_idx].expanded_without_backslash.len())
+        });
+    }
+    fallback_indices.sort_by(|&left_idx, &right_idx| {
+        all[right_idx]
+            .expanded_without_backslash
+            .len()
+            .cmp(&all[left_idx].expanded_without_backslash.len())
+    });
+
+    PrecomputedTemplates {
+        all,
+        by_first_byte,
+        fallback_indices,
+    }
+}
+
+fn leading_word(name: &str) -> &str {
+    let alpha_len = name
+        .as_bytes()
+        .iter()
+        .take_while(|byte| byte.is_ascii_alphabetic())
+        .count();
+    if alpha_len == 0 {
+        name
+    } else {
+        &name[..alpha_len]
+    }
+}
+
+fn char_to_byte_index(text: &str, char_idx: usize) -> usize {
+    text.char_indices()
+        .nth(char_idx)
+        .map_or(text.len(), |(byte_idx, _)| byte_idx)
+}
+
+fn is_valid_command_prefix(prefix: &str) -> bool {
+    prefix.is_empty()
+        || prefix.bytes().all(|byte| byte.is_ascii_alphabetic())
+        || matches!(prefix, "," | ":" | ";" | "!")
+        || COMMANDS
+            .iter()
+            .chain(CONTEXTUAL_COMMANDS.iter())
+            .any(|(name, _, _)| name.starts_with(prefix))
+}
+
+fn is_escaped_at(source: &str, byte_idx: usize) -> bool {
+    let preceding_backslashes = source.as_bytes()[..byte_idx]
+        .iter()
+        .rev()
+        .take_while(|&&byte| byte == b'\\')
+        .count();
+    preceding_backslashes % 2 == 1
+}
+
+fn match_empty_slot_placeholder(after_open: &str, close_ch: char) -> Option<usize> {
+    let mut offset = after_open.bytes().take_while(|&byte| byte == b' ').count();
+    if !after_open[offset..].starts_with("#?") {
+        return None;
+    }
+    offset += 2;
+    offset += after_open[offset..]
+        .bytes()
+        .take_while(|&byte| byte == b' ')
+        .count();
+    if after_open[offset..].starts_with(close_ch) {
+        Some(offset + close_ch.len_utf8())
+    } else {
+        None
+    }
+}
+
+fn is_excluded_argument_command(name: &str) -> bool {
+    let leading_word = name
+        .split(|ch: char| !ch.is_ascii_alphabetic())
+        .next()
+        .unwrap_or("");
+    is_argument_requiring_command(leading_word)
+}
+
+fn match_empty_template_frame_end(
+    text: &str,
+    start_byte: usize,
+    end_byte: usize,
+    is_leading: bool,
+) -> Option<usize> {
+    let templates = precomputed_templates();
+    let tail = &text[start_byte..];
+    let min_len = end_byte.saturating_sub(start_byte);
+    let has_leading_backslash = tail.starts_with('\\');
+    let body_tail = if is_leading {
+        tail
+    } else if let Some(rest) = tail.strip_prefix('\\') {
+        rest
+    } else {
+        tail
+    }
+    .trim_start();
+    let mut best_end = None;
+
+    let mut check_entry = |entry: &TemplateEntry| {
+        if !entry.first_word_without_backslash.is_empty()
+            && !body_tail.starts_with(&entry.first_word_without_backslash)
+        {
+            return;
+        }
+        let (template, ends_with_alpha) = if is_leading {
+            (
+                entry.expanded_without_backslash.as_str(),
+                entry.ends_with_alpha_without_bs,
+            )
+        } else {
+            (
+                entry.expanded_with_backslash.as_str(),
+                entry.ends_with_alpha_with_bs,
+            )
+        };
+        let Some(matched_len) = match_template_frame_prefix(tail, template) else {
+            return;
+        };
+        if matched_len < min_len {
+            return;
+        }
+        let candidate_end = start_byte + matched_len;
+        let next_byte = text.as_bytes().get(candidate_end).copied();
+        if ends_with_alpha && next_byte.is_some_and(|byte| byte.is_ascii_alphabetic()) {
+            return;
+        }
+        // Reject partial matches like `\int_{}` inside `\int_{}^{2}` where scripts continue.
+        let next_non_ws = text[candidate_end..]
+            .bytes()
+            .find(|byte| !byte.is_ascii_whitespace());
+        if matches!(next_non_ws, Some(b'_' | b'^'))
+            || starts_with_command_word(text[candidate_end..].trim_start(), r"\nolimits")
+            || starts_with_command_word(text[candidate_end..].trim_start(), r"\limits")
+        {
+            return;
+        }
+        if best_end.is_none_or(|prev| candidate_end > prev) {
+            best_end = Some(candidate_end);
+        }
+    };
+
+    if is_leading || has_leading_backslash {
+        if let Some(&first_byte) = body_tail.as_bytes().first() {
+            if first_byte < 128 {
+                for &idx in &templates.by_first_byte[usize::from(first_byte)] {
+                    check_entry(&templates.all[idx]);
+                }
+            }
+        }
+    }
+    for &idx in &templates.fallback_indices {
+        check_entry(&templates.all[idx]);
+    }
+
+    best_end
+}
+
+fn expand_for_replace_inner(
+    source: &str,
+    command_name: Option<&str>,
+    strip_leading_backslash: bool,
+    trailing_text: &str,
+) -> SnippetExpansion {
+    let full = expand_snippet(source, strip_leading_backslash);
+    let prefix_start = usize::from(full.text.starts_with('\\'));
+    let word_end = prefix_start
+        + full.text.as_bytes()[prefix_start..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_alphabetic())
+            .count();
+    if word_end <= prefix_start {
+        return full;
+    }
+
+    let full_word = &full.text[prefix_start..word_end];
+    let matches_own_default = command_name.is_some_and(|name| name == full_word);
+    if !source.contains("#?") && !matches_own_default {
+        return full;
+    }
+
+    let full_tail = &full.text[word_end..];
+    if source.contains("#?") && full_tail.starts_with(r"{\") {
+        return full;
+    }
+
+    let trailing_is_delim = trailing_text.starts_with('{') || trailing_text.starts_with('[');
+    let matches_delim = (full_tail.starts_with('{') && trailing_is_delim)
+        || (full_tail.starts_with('[') && trailing_text.starts_with('['));
+    let matches_script =
+        starts_with_script_or_limits(full_tail) && starts_with_script_or_limits(trailing_text);
+    if matches_delim || matches_script {
+        let word = full.text[..word_end].to_owned();
+        let cursor_char_offset = word.chars().count();
+        return SnippetExpansion {
+            text: word,
+            cursor_char_offset,
+        };
+    }
+    full
+}
+
+fn starts_with_script_or_limits(text: &str) -> bool {
+    text.starts_with('_')
+        || text.starts_with('^')
+        || starts_with_command_word(text, r"\nolimits")
+        || starts_with_command_word(text, r"\limits")
+}
+
+fn starts_with_command_word(text: &str, command: &str) -> bool {
+    text.strip_prefix(command).is_some_and(|rest| {
+        !rest
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphabetic())
     })
 }
 
-fn match_style_group_prefix(inner: &str) -> Option<(&'static str, &str)> {
-    let trimmed = inner.trim_start();
-    for cmd in ["textstyle", "displaystyle"] {
-        if let Some(after_cmd) = trimmed
-            .strip_prefix('\\')
-            .and_then(|rest| rest.strip_prefix(cmd))
-        {
-            if after_cmd.is_empty() || !after_cmd.as_bytes()[0].is_ascii_alphabetic() {
-                return Some((cmd, after_cmd));
+fn is_leading_left_delimiter_prefix(prefix: &str) -> bool {
+    prefix.starts_with(r"left\") && !prefix.contains(' ')
+}
+
+fn is_left_fence_word(prefix: &str) -> bool {
+    !prefix.is_empty() && "left".starts_with(prefix)
+}
+
+fn has_fence_delimiter_tail(tail: &str) -> bool {
+    let trimmed = tail.trim_start();
+    let starts_with_delim = trimmed.starts_with('(')
+        || trimmed.starts_with('[')
+        || trimmed.starts_with('|')
+        || trimmed.starts_with('.')
+        || trimmed.starts_with(r"\{")
+        || starts_with_command_word(trimmed, r"\Vert")
+        || starts_with_command_word(trimmed, r"\langle")
+        || starts_with_command_word(trimmed, r"\lfloor")
+        || starts_with_command_word(trimmed, r"\lceil")
+        || starts_with_command_word(trimmed, r"\llbracket");
+    starts_with_delim && contains_unescaped_command(trimmed, r"\right")
+}
+
+fn has_closing_or_continuing_frame_tail(prefix: &str, after_caret: &str) -> bool {
+    let (open_braces, open_brackets) = unclosed_delimiters(prefix);
+    if open_braces > 0 && closes_delimiter(after_caret, '{', '}') {
+        return true;
+    }
+    if open_brackets > 0 && closes_delimiter(after_caret, '[', ']') {
+        return true;
+    }
+    let after_trimmed = after_caret.trim_start();
+    if after_trimmed.starts_with('{')
+        || after_trimmed.starts_with('[')
+        || after_trimmed.starts_with('_')
+        || after_trimmed.starts_with('^')
+        || starts_with_command_word(after_trimmed, r"\nolimits")
+        || starts_with_command_word(after_trimmed, r"\limits")
+    {
+        return true;
+    }
+    if prefix.starts_with("left") && contains_unescaped_command(after_caret, r"\right") {
+        return true;
+    }
+    prefix.starts_with("begin{") && contains_unescaped_command(after_caret, r"\end")
+}
+
+fn unclosed_delimiters(text: &str) -> (usize, usize) {
+    let mut braces = 0usize;
+    let mut brackets = 0usize;
+    let mut escaped = false;
+    for ch in text.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        match ch {
+            '{' => braces += 1,
+            '}' => braces = braces.saturating_sub(1),
+            '[' => brackets += 1,
+            ']' => brackets = brackets.saturating_sub(1),
+            _ => {}
+        }
+    }
+    (braces, brackets)
+}
+
+fn closes_delimiter(after_caret: &str, open: char, close: char) -> bool {
+    let mut depth = 0isize;
+    let mut escaped = false;
+    for ch in after_caret.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == open {
+            depth += 1;
+        } else if ch == close {
+            depth -= 1;
+            if depth < 0 {
+                return true;
             }
         }
     }
-    None
+    false
+}
+
+fn contains_unescaped_command(text: &str, command: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        if bytes[idx] == b'\\' {
+            if bytes.get(idx + 1) == Some(&b'\\') {
+                idx += 2;
+                continue;
+            }
+            if starts_with_command_word(&text[idx..], command) {
+                return true;
+            }
+        }
+        idx += 1;
+    }
+    false
+}
+
+fn normalize_template_whitespace(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut normalized = String::with_capacity(text.len());
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        if bytes[idx].is_ascii_whitespace() {
+            let prev_alpha = normalized
+                .as_bytes()
+                .last()
+                .is_some_and(|byte| byte.is_ascii_alphabetic());
+            let mut next_idx = idx;
+            while next_idx < bytes.len() && bytes[next_idx].is_ascii_whitespace() {
+                next_idx += 1;
+            }
+            let next_alpha = bytes
+                .get(next_idx)
+                .is_some_and(|byte| byte.is_ascii_alphabetic());
+            if prev_alpha && next_alpha {
+                normalized.push(' ');
+            }
+            idx = next_idx;
+        } else {
+            let ch = text[idx..].chars().next().expect("non-empty slice");
+            normalized.push(ch);
+            idx += ch.len_utf8();
+        }
+    }
+    normalized
+}
+
+fn match_template_frame_prefix(tail: &str, template: &str) -> Option<usize> {
+    let tail_bytes = tail.as_bytes();
+    let tmpl_bytes = template.as_bytes();
+    let mut tail_idx = 0usize;
+    let mut tmpl_idx = 0usize;
+    let mut prev_alpha = false;
+
+    while tmpl_idx < tmpl_bytes.len() {
+        if tmpl_bytes[tmpl_idx].is_ascii_whitespace() {
+            while tmpl_idx < tmpl_bytes.len() && tmpl_bytes[tmpl_idx].is_ascii_whitespace() {
+                tmpl_idx += 1;
+            }
+            let next_tmpl_alpha = tmpl_bytes
+                .get(tmpl_idx)
+                .is_some_and(|byte| byte.is_ascii_alphabetic());
+            let mut tail_spaces = 0usize;
+            while tail_idx < tail_bytes.len() && tail_bytes[tail_idx].is_ascii_whitespace() {
+                tail_idx += 1;
+                tail_spaces += 1;
+            }
+            if prev_alpha && next_tmpl_alpha && tail_spaces == 0 {
+                return None;
+            }
+            prev_alpha = false;
+            continue;
+        }
+
+        let tmpl_ch = template[tmpl_idx..].chars().next()?;
+        if !prev_alpha || !tmpl_ch.is_ascii_alphabetic() {
+            while tail_idx < tail_bytes.len() && tail_bytes[tail_idx].is_ascii_whitespace() {
+                tail_idx += 1;
+            }
+        }
+        let tail_ch = tail[tail_idx..].chars().next()?;
+        if tail_ch != tmpl_ch {
+            return None;
+        }
+        tail_idx += tail_ch.len_utf8();
+        tmpl_idx += tmpl_ch.len_utf8();
+        prev_alpha = tmpl_ch.is_ascii_alphabetic();
+    }
+
+    Some(tail_idx)
 }
 
 #[cfg(test)]

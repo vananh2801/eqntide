@@ -263,6 +263,8 @@ pub struct App {
     pub(super) pins: pins::Pins,
     /// State for the inline canvas `\command` autocomplete popup when open.
     pub(super) command_input: Option<commands::Input>,
+    /// State for caret-anchored LaTeX autocomplete in the bottom source box.
+    pub(in crate::app) source_completion: canvas::SourceCompletionState,
     /// Stack of open `{...}` placeholder scopes tracked during fast canvas typing.
     pub(super) latex_groups: Vec<u64>,
     /// True right after inserting a template whose next `{` should scope its slot.
@@ -607,6 +609,7 @@ impl App {
             ime: String::new(),
             pins: pins::Pins::default(),
             command_input: None,
+            source_completion: canvas::SourceCompletionState::default(),
             latex_groups: vec![],
             expects_latex_group: false,
             file_drag: Default::default(),

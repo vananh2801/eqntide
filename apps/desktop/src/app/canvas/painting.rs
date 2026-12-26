@@ -327,19 +327,15 @@ impl App {
 
     /// Renders the synchronized multiline LaTeX source editor panel beneath the canvas.
     pub(in crate::app) fn draw_latex_panel(&mut self, ui: &mut egui::Ui) {
+        let latex_id = Self::editor_focus_id(StartupFocus::Latex);
         self.apply_source_pin_edit(ui.ctx());
         self.handle_source_pin_shortcut(ui);
+        if self.is_pin_picker_open() || self.is_source_pin_picker_open() {
+            self.source_completion.dismiss();
+        }
+        let pre_input = self.prepare_source_completion_before_edit(ui, latex_id);
         let source_interactive = !self.is_source_pin_picker_open();
-        let typed = ui.input(|input| {
-            input.events.iter().any(|event| {
-                matches!(
-                    event,
-                    egui::Event::Text(_) | egui::Event::Ime(egui::ImeEvent::Commit(_))
-                )
-            })
-        });
         let pal = self.active_canvas_palette(ui.visuals().dark_mode);
-        let latex_id = Self::editor_focus_id(StartupFocus::Latex);
         let box_height = ui.available_height().clamp(24.0, LATEX_INPUT_HEIGHT);
         let latex_hit_rect = Rect::from_min_size(
             ui.next_widget_position(),
@@ -398,14 +394,17 @@ impl App {
                             )
                             .show(ui);
                         self.sync_source_pin_caret(&output);
+                        self.source_completion.sync_caret(&output);
                         output.response
                     })
                     .inner
             });
-        if frame_resp.inner.changed() {
+        let changed = frame_resp.inner.changed();
+        if changed {
             self.mark_source_changed(Instant::now());
         }
-        self.sync_source_pin_context(ui, typed && frame_resp.inner.changed());
+        self.sync_source_pin_context(ui, pre_input.typed_for_pin && changed);
+        self.update_and_draw_source_completion(ui, latex_id, &frame_resp.inner, changed, pre_input);
         self.draw_editor_pin_popup(ui, true);
     }
 

@@ -196,6 +196,14 @@ impl App {
             return;
         };
         let range = end - length..end;
+        let preceding_backslashes = prefix[..range.start]
+            .bytes()
+            .rev()
+            .take_while(|&byte| byte == b'\\')
+            .count();
+        if preceding_backslashes % 2 == 1 {
+            return;
+        }
         let trigger = self.latex[range.clone()].to_owned();
         self.active_editor_focus = StartupFocus::Latex;
         self.pins.placement = Placement::Source;

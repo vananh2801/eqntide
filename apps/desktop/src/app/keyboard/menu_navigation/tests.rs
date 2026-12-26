@@ -13,7 +13,7 @@ fn arrow(key: Key, pressed: bool, repeat: bool) -> Event {
 #[test]
 fn hold_timing_ignores_native_repeats_and_stalled_frame_backlog() {
     let mut navigation = MenuNavigation::default();
-    let owner = Some(MenuOwner::Command("left".into()));
+    let owner = Some(MenuOwner::Command(0, 4, "left".into()));
     let mut step = |frame, time, events: Vec<Event>| {
         let mut events = events;
         let result = navigation.advance(owner.clone(), frame, time, true, &mut events);
@@ -39,7 +39,7 @@ fn hold_timing_ignores_native_repeats_and_stalled_frame_backlog() {
 #[test]
 fn ownership_focus_edits_and_direction_changes_reset_the_hold() {
     let mut navigation = MenuNavigation::default();
-    let command = Some(MenuOwner::Command("l".into()));
+    let command = Some(MenuOwner::Command(0, 1, "l".into()));
     let mut events = vec![arrow(Key::ArrowDown, true, false)];
     assert_eq!(
         navigation.advance(command.clone(), 0, 0.0, true, &mut events),
@@ -67,7 +67,7 @@ fn ownership_focus_edits_and_direction_changes_reset_the_hold() {
     for (index, owner) in [
         Some(MenuOwner::Pins(0)),
         Some(MenuOwner::Pins(1)),
-        Some(MenuOwner::Command("lef".into())),
+        Some(MenuOwner::Command(0, 3, "lef".into())),
         None,
         command.clone(),
     ]
@@ -163,4 +163,48 @@ fn releasing_an_arrow_after_a_modifier_change_stops_repeating() {
     assert!(navigation
         .advance(owner, 2, 1.0, true, &mut vec![])
         .is_empty());
+}
+
+#[test]
+fn closed_suggestions_release_menu_ownership_and_nested_token_edits_reset_hold() {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let mut app = App::from_parts(None, crate::EventSender::new(sender), receiver, vec![]);
+    let mut input = crate::commands::Input::opened();
+    input.set_name_end(r"lim_{x \l");
+    app.command_input = Some(input);
+
+    let context = egui::Context::default();
+    let frame = |app: &mut App, time, events| {
+        let mut output = context.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                app.route_menu_navigation(ui);
+                app.draw_command_popup(ui, egui::pos2(50.0, 50.0));
+            },
+        );
+        output.textures_delta.clear();
+        app.command_input.as_ref().unwrap().selected
+    };
+
+    // Nested `\l` owns MenuNavigation and advances on ArrowDown.
+    assert_eq!(frame(&mut app, 0.0, vec![]), 0);
+    assert_eq!(
+        frame(&mut app, 0.1, vec![arrow(Key::ArrowDown, true, false)]),
+        1
+    );
+
+    // Editing the nested token (`\l` -> `\le`) resets hold and selection.
+    app.command_input.as_mut().unwrap().insert_char('e');
+    assert_eq!(frame(&mut app, 0.45, vec![]), 0);
+
+    // Closing suggestions releases MenuNavigation ownership so ArrowDown does not advance selection.
+    app.command_input.as_mut().unwrap().suggestions_open = false;
+    assert_eq!(
+        frame(&mut app, 0.5, vec![arrow(Key::ArrowDown, true, false)]),
+        0
+    );
 }

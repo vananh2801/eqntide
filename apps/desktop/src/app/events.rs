@@ -555,6 +555,7 @@ impl App {
     /// Synchronizes the LaTeX buffer and bumps `render_key` after a visual canvas edit.
     pub(super) fn mark_canvas_changed(&mut self) {
         self.clear_source_pin_error();
+        self.source_completion.dismiss();
         self.render_key += 1;
         self.editor.clear_draft();
         self.latex = self.editor.to_latex();
