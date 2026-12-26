@@ -49,10 +49,19 @@ impl App {
             .map(|preview| preview.texture.size_vec2().x / scale)
             .fold(0.0, f32::max);
         let hint_font = egui::TextStyle::Body.resolve(ui.style());
+        let bottom_hint = if self.pins.moving.is_some() && !replacing {
+            self.tr(TextKey::PinsMoveHint)
+        } else {
+            hint
+        };
         let hint_width = ui
             .fonts_mut(|fonts| {
                 let hint_width = fonts
-                    .layout_no_wrap(hint.into(), hint_font.clone(), egui::Color32::PLACEHOLDER)
+                    .layout_no_wrap(
+                        bottom_hint.into(),
+                        hint_font.clone(),
+                        egui::Color32::PLACEHOLDER,
+                    )
                     .size()
                     .x;
                 if replacing {
@@ -75,15 +84,75 @@ impl App {
             .max(320.0)
             .max(hint_width)
             .min(available);
-        let (anchor, pivot) = self.pin_popup_position(ui, width);
-        let output = crate::ui::popup::anchored_area(
-            egui::Id::unique("pinned-formulas-picker"),
+        let popup_frame = egui::Frame::popup(ui.style());
+        let margin = popup_frame.total_margin().sum();
+        let item_spacing_y = ui.spacing().item_spacing.y;
+        let compact_height = (ui.text_style_height(&egui::TextStyle::Button)
+            + ui.spacing().button_padding.y * 2.0)
+            .ceil();
+        let content_height: f32 = (0..10)
+            .map(|index| {
+                self.pins.store.slots[index]
+                    .as_ref()
+                    .and_then(|math| {
+                        self.pins.previews.get(&preview_cache_key(
+                            math,
+                            scale,
+                            self.symbol_notation,
+                        ))
+                    })
+                    .map_or(compact_height, |cached_preview| {
+                        (cached_preview.texture.size_vec2().y / scale + 8.0).max(compact_height)
+                    })
+            })
+            .sum::<f32>()
+            + 9.0 * item_spacing_y;
+        let list_height = content_height.min(PICKER_LIST_HEIGHT);
+        let header_height = if replacing {
+            egui::WidgetText::from(self.tr(TextKey::PinsSlotsFull))
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Wrap),
+                    width,
+                    egui::TextStyle::Body,
+                )
+                .size()
+                .y
+                + item_spacing_y
+        } else {
+            0.0
+        };
+        let bottom_hint_height = egui::WidgetText::from(egui::RichText::new(bottom_hint).weak())
+            .into_galley(
+                ui,
+                Some(egui::TextWrapMode::Wrap),
+                width,
+                egui::TextStyle::Body,
+            )
+            .size()
+            .y;
+        let exact_inner_height = header_height + list_height + item_spacing_y + bottom_hint_height;
+        let exact_outer_size = Vec2::new(width + margin.x, exact_inner_height + margin.y);
+        let (anchor, pivot) = self.pin_popup_position(ui, width, exact_inner_height);
+        let bounds = crate::ui::popup::caret_popup_bounds(ui);
+        let top_left = crate::ui::popup::exact_top_left_for_anchor(
             anchor,
             pivot,
+            bounds,
+            exact_outer_size.x,
+            exact_outer_size.y,
+            scale,
+        );
+        let output = crate::ui::popup::exact_size_area(
+            ui.ctx(),
+            egui::Id::unique("pinned-formulas-picker"),
+            top_left,
+            exact_outer_size,
         )
         .show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
+            popup_frame.show(ui, |ui| {
                 ui.set_width(width);
+                ui.set_max_width(width);
                 if replacing {
                     ui.label(self.tr(TextKey::PinsSlotsFull));
                 }

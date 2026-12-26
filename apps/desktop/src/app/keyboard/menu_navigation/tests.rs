@@ -111,7 +111,10 @@ fn focused_popup_and_canvas_routes_share_one_timed_selection() {
             |ui| {
                 app.route_menu_navigation(ui);
                 app.route_menu_navigation(ui);
-                app.draw_command_popup(ui, egui::pos2(50.0, 50.0));
+                app.draw_command_popup(
+                    ui,
+                    egui::Rect::from_min_size(egui::pos2(50.0, 50.0), egui::vec2(1.0, 24.0)),
+                );
             },
         );
         output.textures_delta.clear();
@@ -183,7 +186,10 @@ fn closed_suggestions_release_menu_ownership_and_nested_token_edits_reset_hold()
             },
             |ui| {
                 app.route_menu_navigation(ui);
-                app.draw_command_popup(ui, egui::pos2(50.0, 50.0));
+                app.draw_command_popup(
+                    ui,
+                    egui::Rect::from_min_size(egui::pos2(50.0, 50.0), egui::vec2(1.0, 24.0)),
+                );
             },
         );
         output.textures_delta.clear();

@@ -4,8 +4,6 @@ use super::*;
 use crate::i18n::TextKey;
 use std::sync::Arc;
 
-const COMMAND_LIST_MAX_HEIGHT: f32 = 220.0;
-
 impl App {
     /// Routes key presses for the inline `\command` popup and resets brace scope on navigation.
     pub(in crate::app) fn handle_command_key(
@@ -131,7 +129,7 @@ impl App {
     }
 
     /// Renders the floating inline `\command` entry and autocomplete list near the caret.
-    pub(in crate::app) fn draw_command_popup(&mut self, ui: &mut egui::Ui, anchor: Pos2) {
+    pub(in crate::app) fn draw_command_popup(&mut self, ui: &mut egui::Ui, caret: egui::Rect) {
         self.route_menu_navigation(ui);
         self.resolve_pin_command();
         if self.is_pin_picker_open() {
@@ -172,6 +170,7 @@ impl App {
         let mut had_paste = false;
         let mut had_typing_or_delete = false;
         let mut ctrl_space_reopened = false;
+        let mut cached_entry = None;
         if has_input_focus {
             let paste_at_start = egui::TextEdit::load_state(ui.ctx(), cmd_id)
                 .and_then(|state| state.cursor.char_range())
@@ -255,7 +254,7 @@ impl App {
                 ui.memory_mut(|mem| mem.request_focus(cmd_id));
                 ui.ctx().request_repaint();
             }
-            let mut cached_entry = Self::cached_open_token_entry(ui.ctx(), &self.command_input);
+            cached_entry = Self::cached_open_token_entry(ui.ctx(), &self.command_input);
             let enter_pressed = ui.input_mut(|input| {
                 input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
                     || input.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter)
@@ -263,6 +262,7 @@ impl App {
             if enter_pressed {
                 if self.apply_selected_command_suggestion_with_entry(None, cached_entry.as_ref()) {
                     Self::clear_cached_open_token(ui.ctx());
+                    cached_entry = None;
                     ui.memory_mut(|mem| mem.request_focus(cmd_id));
                     ui.ctx().request_repaint();
                 } else if self.commit_command(false) {
@@ -336,9 +336,12 @@ impl App {
                 ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
             if has_suggestions && (down || up) {
                 if let Some(input) = &mut self.command_input {
-                    if let Some((_, candidates)) =
-                        Self::resolve_open_candidates(ui.ctx(), input, false)
-                    {
+                    let resolved = cached_entry
+                        .as_ref()
+                        .map(|(tok, cands)| (tok.clone(), Arc::clone(cands)))
+                        .or_else(|| Self::resolve_open_candidates(ui.ctx(), input, false));
+                    if let Some((tok, candidates)) = resolved {
+                        cached_entry = Some((tok, Arc::clone(&candidates)));
                         if !candidates.is_empty() {
                             let count = candidates.len();
                             let selected = input.selected.min(count - 1);
@@ -376,16 +379,68 @@ impl App {
         let no_matches_text = self.tr(TextKey::CompletionNoMatches);
         let select_hint = self.tr(TextKey::CompletionSelectHint);
         let insert_hint = self.tr(TextKey::CompletionInsertHint);
+        let popup_frame = egui::Frame::popup(ui.style());
+        let margin = popup_frame.total_margin().sum();
+        let bounds = crate::ui::popup::caret_popup_bounds(ui);
+        let outer_spacing_y = ui.spacing().item_spacing.y;
+        let textbox_inner_height = ui
+            .text_style_height(&egui::TextStyle::Monospace)
+            .max(ui.spacing().interact_size.y);
+        let textbox_frame_height = textbox_inner_height + 10.0;
+        let row_height = crate::ui::scroll::button_row_height(ui);
+        let list_max_height =
+            crate::ui::popup::latex_popup_list_max_height(row_height, outer_spacing_y);
+        let hint_height = ui.text_style_height(&egui::TextStyle::Body);
+        let max_inner_height = textbox_frame_height
+            + outer_spacing_y
+            + list_max_height
+            + outer_spacing_y
+            + hint_height;
+        let max_height = max_inner_height + margin.y;
+        let textbox_center_offset = popup_frame.total_margin().top + textbox_frame_height * 0.5;
+        let width = crate::ui::popup::latex_popup_width(bounds, margin);
+        let anchor = {
+            let Some(input) = &mut self.command_input else {
+                return;
+            };
+            let anchor = match input.popup_anchor {
+                Some(existing) => crate::ui::popup::clamp_locked_placement(
+                    existing,
+                    egui::Align2::LEFT_TOP,
+                    bounds,
+                    width,
+                    max_height,
+                    margin,
+                    ui.ctx().pixels_per_point(),
+                ),
+                None => {
+                    crate::ui::popup::caret_canvas_command_position(
+                        ui,
+                        caret,
+                        width,
+                        max_inner_height,
+                        textbox_center_offset,
+                    )
+                    .0
+                }
+            };
+            input.popup_anchor = Some(anchor);
+            anchor
+        };
         let mut accept: Option<(commands::ActiveToken, commands::Command)> = None;
         let mut popup_edited = false;
-        crate::ui::popup::anchored_area(
+        #[cfg(test)]
+        let mut rendered_textbox_rect = None;
+        let area_resp = crate::ui::popup::anchored_area(
             egui::Id::unique("canvas-command-popup"),
             anchor,
             egui::Align2::LEFT_TOP,
         )
         .show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_min_width(240.0);
+            popup_frame.show(ui, |ui| {
+                ui.set_width(width);
+                ui.set_max_width(width);
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                 let Some(input) = &mut self.command_input else {
                     return;
                 };
@@ -439,6 +494,10 @@ impl App {
                             })
                             .inner
                         });
+                #[cfg(test)]
+                {
+                    rendered_textbox_rect = Some(box_resp.response.rect);
+                }
                 let text_resp = box_resp.inner;
                 if input.needs_focus {
                     text_resp.request_focus();
@@ -451,6 +510,7 @@ impl App {
                     }
                 }
                 if popup_edited {
+                    cached_entry = None;
                     input.selected = 0;
                     input.needs_scroll = true;
                     if had_paste {
@@ -460,9 +520,18 @@ impl App {
                     } else {
                         Self::close_command_suggestions_if_off_token(input);
                     }
-                } else if !ctrl_space_reopened && Self::cached_open_entry(ui.ctx(), input).is_none()
-                {
-                    Self::close_command_suggestions_if_off_token(input);
+                } else if ctrl_space_reopened {
+                    cached_entry = None;
+                } else {
+                    cached_entry = cached_entry
+                        .filter(|(tok, _)| {
+                            input.suggestions_open
+                                && Self::is_cursor_inside_token(&input.name, input.cursor, tok)
+                        })
+                        .or_else(|| Self::cached_open_entry(ui.ctx(), input));
+                    if cached_entry.is_none() {
+                        Self::close_command_suggestions_if_off_token(input);
+                    }
                 }
 
                 let scroll_to_selected = std::mem::take(&mut input.needs_scroll);
@@ -470,62 +539,65 @@ impl App {
                     Self::clear_cached_open_token(ui.ctx());
                     None
                 } else {
-                    Self::resolve_open_candidates(
-                        ui.ctx(),
-                        input,
-                        popup_edited || ctrl_space_reopened,
-                    )
+                    cached_entry.take().or_else(|| {
+                        Self::resolve_open_candidates(
+                            ui.ctx(),
+                            input,
+                            popup_edited || ctrl_space_reopened,
+                        )
+                    })
                 };
                 let (active_token, candidates) = match resolved {
                     Some((tok, cands)) => (Some(tok), cands),
                     None => (None, Arc::new(Vec::new())),
                 };
                 if input.suggestions_open && active_token.is_some() && candidates.is_empty() {
-                    ui.label(no_matches_text);
+                    ui.add(egui::Label::new(no_matches_text).truncate());
                 }
                 let selected = candidates
                     .len()
                     .checked_sub(1)
                     .map_or(0, |max_idx| input.selected.min(max_idx));
-                let row_height = crate::ui::scroll::button_row_height(ui);
-                let mut render_row =
-                    |ui: &mut egui::Ui, index: usize, command: commands::Command| {
-                        let is_selected = index == selected;
-                        let item_text = format!(
-                            "\\{}   {}",
-                            command.name,
-                            crate::i18n::palette_item_label(language, command.label)
-                        );
-                        let button = egui::Button::selectable(is_selected, item_text)
-                            .corner_radius(theme::COMPACT_CORNER_RADIUS)
-                            .wrap_mode(egui::TextWrapMode::Extend)
-                            .min_size(egui::Vec2::new(0.0, row_height));
-                        let resp = if is_selected {
-                            crate::ui::controls::with_selectable_style(ui, tokens, true, |ui| {
-                                ui.add(button)
-                            })
-                        } else {
-                            ui.add(button)
-                        };
-                        if resp.clicked() {
-                            if let Some(tok) = active_token.as_ref() {
-                                accept = Some((tok.clone(), command));
-                            }
+                let is_tall = candidates.len() > crate::ui::popup::LATEX_POPUP_MAX_VISIBLE_ROWS;
+                let mut render_row = |ui: &mut egui::Ui,
+                                      index: usize,
+                                      command: commands::Command,
+                                      row_width: f32| {
+                    let resp = crate::ui::popup::latex_suggestion_row(
+                        ui,
+                        tokens,
+                        index == selected,
+                        row_width,
+                        row_height,
+                        command.name,
+                        crate::i18n::palette_item_label(language, command.label),
+                    );
+                    if resp.clicked() {
+                        if let Some(tok) = active_token.as_ref() {
+                            accept = Some((tok.clone(), command));
                         }
-                        resp
-                    };
-                if candidates.len() > 8 {
+                    }
+                    resp
+                };
+                if is_tall {
+                    let scroll_row_width = crate::ui::popup::latex_popup_row_width(width, true);
                     crate::ui::scroll::show_styled_scroll_rows(
                         ui,
                         tokens,
                         egui::ScrollArea::vertical()
                             .id_salt("canvas-command-suggestions")
-                            .min_scrolled_height(COMMAND_LIST_MAX_HEIGHT)
-                            .max_height(COMMAND_LIST_MAX_HEIGHT)
+                            .min_scrolled_height(list_max_height)
+                            .max_height(list_max_height)
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                            )
                             .auto_shrink([false, false]),
                         row_height,
                         candidates.len(),
                         |ui, row_range| {
+                            let row_width = scroll_row_width.min(ui.available_width()).max(1.0);
+                            ui.set_max_width(row_width);
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                             if scroll_to_selected {
                                 crate::ui::scroll::scroll_to_virtual_row(
                                     ui,
@@ -535,27 +607,36 @@ impl App {
                                 );
                             }
                             for index in row_range {
-                                render_row(ui, index, candidates[index]);
+                                render_row(ui, index, candidates[index], row_width);
                             }
                         },
                     );
                 } else if !candidates.is_empty() {
+                    let row_width = crate::ui::popup::latex_popup_row_width(width, false)
+                        .min(ui.available_width())
+                        .max(1.0);
                     for (index, &command) in candidates.iter().enumerate() {
-                        let resp = render_row(ui, index, command);
-                        if index == selected && scroll_to_selected {
-                            resp.scroll_to_me(None);
-                        }
+                        render_row(ui, index, command, row_width);
                     }
                 }
-                if !candidates.is_empty() {
-                    ui.weak(select_hint);
+                let hint = if !candidates.is_empty() {
+                    select_hint
                 } else {
-                    ui.weak(insert_hint);
-                }
+                    insert_hint
+                };
+                ui.add(egui::Label::new(egui::RichText::new(hint).weak()).truncate());
             });
         });
+        #[cfg(test)]
+        if let Some(input) = &mut self.command_input {
+            input.popup_textbox_rect = rendered_textbox_rect;
+            input.popup_rect = Some(area_resp.response.rect);
+        }
+        #[cfg(not(test))]
+        let _ = area_resp;
         if popup_edited {
             self.clear_command_error();
+            ui.ctx().request_repaint();
         }
         if let Some((token, command)) = accept {
             if let Some(input) = &mut self.command_input {

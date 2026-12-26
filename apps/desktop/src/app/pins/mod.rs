@@ -14,7 +14,7 @@ mod view;
 use super::App;
 use crate::i18n::TextKey;
 use crate::shortcuts::{ShortcutChord, PIN_SELECTION_SHORTCUT};
-use eframe::egui::{self, Pos2, Rect};
+use eframe::egui::{self, Align2, Pos2, Rect};
 use eqntide::mathml::MathNode;
 use placement::Placement;
 use store::{normalize, Store};
@@ -48,6 +48,7 @@ pub(crate) struct Pins {
     removal: Option<(usize, MathNode)>,
     anchor: Option<Pos2>,
     placement: Placement,
+    locked_placement: Option<(Pos2, Align2)>,
     canvas_caret: Option<Rect>,
     source_caret: Option<Rect>,
     picker_caret: Option<Rect>,
@@ -73,6 +74,12 @@ pub(crate) struct Pins {
 }
 
 impl Pins {
+    /// Returns the latest clipped equation-canvas caret rectangle for UI regression tests.
+    #[cfg(test)]
+    pub(in crate::app) fn canvas_caret(&self) -> Option<Rect> {
+        self.canvas_caret
+    }
+
     /// Clears cached popup and active selection-drag formula previews.
     pub(super) fn clear_previews(&mut self) {
         self.previews.clear();
@@ -108,6 +115,7 @@ impl App {
         self.pins.pending = None;
         self.pins.moving = None;
         self.pins.dragging = None;
+        self.pins.locked_placement = None;
     }
 
     /// Dismisses the open picker, clears any active trigger, and restores invoking focus.
@@ -127,6 +135,7 @@ impl App {
         if !self.pins.open {
             self.pins.picker_caret = None;
             self.pins.opening_frame = None;
+            self.pins.locked_placement = None;
         }
         self.pins.open = true;
         self.pins.needs_scroll = true;

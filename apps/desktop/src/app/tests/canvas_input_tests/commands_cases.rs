@@ -521,7 +521,12 @@ fn completion_popup_accepts_mouse_selection() {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 650.0))),
                 ..Default::default()
             },
-            |ui| app.draw_command_popup(ui, Pos2::new(100.0, 100.0)),
+            |ui| {
+                app.draw_command_popup(
+                    ui,
+                    Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(1.0, 24.0)),
+                )
+            },
         );
         choice = output.shapes.iter().find_map(|clipped| {
             if let egui::Shape::Text(text_shape) = &clipped.shape {
@@ -554,7 +559,12 @@ fn completion_popup_accepts_mouse_selection() {
             ],
             ..Default::default()
         },
-        |ui| app.draw_command_popup(ui, Pos2::new(100.0, 100.0)),
+        |ui| {
+            app.draw_command_popup(
+                ui,
+                Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(1.0, 24.0)),
+            )
+        },
     )
     .textures_delta
     .clear();
@@ -633,7 +643,12 @@ fn argument_requiring_commands_block_bare_or_empty_enter_and_show_status_error()
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 650.0))),
                     ..Default::default()
                 },
-                |ui| app.draw_command_popup(ui, Pos2::new(100.0, 100.0)),
+                |ui| {
+                    app.draw_command_popup(
+                        ui,
+                        Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(1.0, 24.0)),
+                    )
+                },
             );
             found = has_shape_text(&pout, needle);
             pout.textures_delta.clear();
@@ -1514,7 +1529,12 @@ fn left_command_completion_suggests_all_fences_and_places_caret_inside_slot() {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 500.0))),
             ..Default::default()
         },
-        |ui| ui_app.draw_command_popup(ui, Pos2::new(40.0, 40.0)),
+        |ui| {
+            ui_app.draw_command_popup(
+                ui,
+                Rect::from_min_size(Pos2::new(40.0, 40.0), Vec2::new(1.0, 24.0)),
+            )
+        },
     );
     out.textures_delta.clear();
 }
@@ -1749,7 +1769,7 @@ fn broad_command_prefixes_reach_the_last_match_without_growing_the_popup() {
         );
         let output = settle_popup_frames(&context, &mut app, &mut time, 3);
         let candidates = commands::suggestions(prefix);
-        assert!(candidates.len() > 8);
+        assert!(candidates.len() > crate::ui::popup::LATEX_POPUP_MAX_VISIBLE_ROWS);
         let position = find_text_center(&output, |text| text.contains(candidates[1].label));
         let scrolled = wheel_suggestion_list(&context, &mut app, &mut time, position, -10000.0);
         assert!(suggestion_visible_y(&scrolled, candidates.last().unwrap().label).is_some());
@@ -2660,7 +2680,25 @@ fn canvas_popup_claims_full_height_on_frame_zero_after_frac_and_wraps_scroll_cle
         Some("frac{}{}")
     );
 
-    // Typing `\` inside `\frac{\|}{}` jumps from 0/1 suggestions to 550; Frame 0 must claim full ~220px immediately.
+    // Typing `\` inside `\frac{\|}{}` jumps from 0/1 suggestions to 550; Frame 0 must claim full 5-row height immediately.
+    let probe_ctx = egui::Context::default();
+    ThemeTokens::apply_style(&probe_ctx);
+    let mut expected_list_height = None;
+    let mut probe_out = probe_ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 650.0))),
+            ..Default::default()
+        },
+        |ui| {
+            let row_height = crate::ui::scroll::button_row_height(ui);
+            expected_list_height = Some(crate::ui::popup::latex_popup_list_max_height(
+                row_height,
+                ui.spacing().item_spacing.y,
+            ));
+        },
+    );
+    probe_out.textures_delta.clear();
+    let expected_list_height = expected_list_height.expect("list height");
     let frame0 = step_popup_frame(
         &ctx,
         &mut app,
@@ -2669,8 +2707,8 @@ fn canvas_popup_claims_full_height_on_frame_zero_after_frac_and_wraps_scroll_cle
     );
     let height0 = scroll_clip_height(&frame0).expect("expected suggestion rows on Frame 0");
     assert!(
-        (height0 - 220.0).abs() < 2.0,
-        "expected ~220px scroll viewport on Frame 0, got {height0}"
+        (height0 - expected_list_height).abs() < 1.0,
+        "expected {expected_list_height}px (5-row) scroll viewport on Frame 0, got {height0}"
     );
     let frame1 = step_popup_frame(&ctx, &mut app, &mut time, vec![]);
     let height1 = scroll_clip_height(&frame1).expect("expected suggestion rows on Frame 1");
@@ -2772,4 +2810,989 @@ fn canvas_popup_invalidates_cached_token_on_tab_jump_and_cursor_exit() {
     let after_exit = step_popup_frame(&ctx, &mut app, &mut time, vec![key_press_event(Key::End)]);
     assert!(!app.command_input.as_ref().unwrap().suggestions_open);
     assert!(suggestion_visible_y(&after_exit, r"\alpha   ").is_none());
+}
+
+#[test]
+fn command_popup_textbox_stays_fixed_below_and_above_caret_across_list_transitions() {
+    use egui::Key;
+
+    let step_sized = |ctx: &egui::Context,
+                      app: &mut App,
+                      time: &mut f64,
+                      size: Vec2,
+                      events: Vec<egui::Event>| {
+        *time += 1.0 / 60.0;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                time: Some(*time),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        out.textures_delta.clear();
+        out
+    };
+    let assert_rect_eq = |actual: Rect, expected: Rect, context: &str| {
+        assert!(
+            (actual.min.x - expected.min.x).abs() <= 0.5
+                && (actual.max.x - expected.max.x).abs() <= 0.5
+                && (actual.min.y - expected.min.y).abs() <= 0.5
+                && (actual.max.y - expected.max.y).abs() <= 0.5,
+            "{context}: textbox shifted from {expected:?} to {actual:?}"
+        );
+    };
+
+    // 1. Below-caret placement in a tall window: textbox stays fixed across tall/short/zero/Esc/reopen.
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let expected_popup_width = crate::ui::popup::LATEX_POPUP_WIDTH
+        + egui::Frame::popup(&ctx.global_style())
+            .total_margin()
+            .sum()
+            .x;
+    let mut below_app = crate::app::tests::helpers::app();
+    let mut time = 0.0;
+    let tall_size = Vec2::new(MIN_WINDOW_SIZE[0], 820.0);
+    let _ = step_sized(&ctx, &mut below_app, &mut time, tall_size, vec![]);
+    let focused_out = step_sized(&ctx, &mut below_app, &mut time, tall_size, vec![]);
+    let caret = focused_out
+        .platform_output
+        .ime
+        .expect("canvas ime cursor_rect")
+        .cursor_rect;
+    let _ = step_sized(
+        &ctx,
+        &mut below_app,
+        &mut time,
+        tall_size,
+        vec![egui::Event::Text(r"\".into())],
+    );
+    let _ = step_sized(&ctx, &mut below_app, &mut time, tall_size, vec![]);
+    let below_open_popup = below_app
+        .command_input
+        .as_ref()
+        .unwrap()
+        .popup_rect
+        .expect("expected popup_rect when open");
+    let below_open_box = below_app
+        .command_input
+        .as_ref()
+        .unwrap()
+        .popup_textbox_rect
+        .expect("expected popup_textbox_rect when open");
+    assert!(
+        caret.height() <= crate::ui::popup::TALL_CARET_HEIGHT_THRESHOLD,
+        "expected normal inline caret <= 44 DIP, got {caret:?}"
+    );
+    assert!(
+        below_open_popup.top() >= caret.bottom() + crate::ui::popup::CARET_GAP - 1.0,
+        "expected normal caret popup below caret ({:?}), got {below_open_popup:?}",
+        caret
+    );
+    assert!(
+        (below_open_popup.left() - caret.left()).abs() <= 1.0,
+        "expected normal caret popup aligned to caret.left() ({:?}), got {below_open_popup:?}",
+        caret
+    );
+    assert!(
+        (below_open_popup.width() - expected_popup_width).abs() <= 1.0,
+        "expected fixed popup width {expected_popup_width}, got {below_open_popup:?}"
+    );
+
+    for (label, events) in [
+        ("narrow to fr", vec![egui::Event::Text("fr".into())]),
+        ("narrow to frac", vec![egui::Event::Text("ac".into())]),
+        ("zero matches fracz", vec![egui::Event::Text("z".into())]),
+        ("backspace to frac", vec![key_press_event(Key::Backspace)]),
+        ("esc hides list", vec![key_press_event(Key::Escape)]),
+        (
+            "backspace reopens list",
+            vec![key_press_event(Key::Backspace)],
+        ),
+        ("backspace to fr", vec![key_press_event(Key::Backspace)]),
+        ("backspace to f", vec![key_press_event(Key::Backspace)]),
+    ] {
+        let _ = step_sized(&ctx, &mut below_app, &mut time, tall_size, events);
+        let _ = step_sized(&ctx, &mut below_app, &mut time, tall_size, vec![]);
+        let current_popup = below_app
+            .command_input
+            .as_ref()
+            .unwrap()
+            .popup_rect
+            .unwrap();
+        let current_box = below_app
+            .command_input
+            .as_ref()
+            .unwrap()
+            .popup_textbox_rect
+            .unwrap();
+        assert!(
+            (current_popup.width() - below_open_popup.width()).abs() <= 0.5,
+            "{label}: popup width changed from {} to {}",
+            below_open_popup.width(),
+            current_popup.width()
+        );
+        assert_rect_eq(current_box, below_open_box, label);
+    }
+
+    // 2. Near-bottom caret placement: tall matrix puts caret near bottom of canvas; popup opens
+    //    above caret at max-height top edge and textbox never moves across list/Esc/zero transitions.
+    let ctx_above = egui::Context::default();
+    ThemeTokens::apply_style(&ctx_above);
+    let mut above_app = crate::app::tests::helpers::app();
+    let mut time_above = 0.0;
+    let compact_size = Vec2::from(MIN_WINDOW_SIZE);
+    let _ = step_sized(
+        &ctx_above,
+        &mut above_app,
+        &mut time_above,
+        compact_size,
+        vec![],
+    );
+    let matrix =
+        App::parse_desktop_latex(r"\begin{matrix} a \\ b \\ c \\ d \\ e \\ f \end{matrix}")
+            .expect("parse matrix");
+    above_app.editor.insert_math(&matrix);
+    // Enter the bottom-right matrix cell (`f`) so a normal-height caret sits near the bottom of the canvas.
+    above_app
+        .editor
+        .move_caret(eqntide_editor::Move::Left, false);
+    above_app.zoom = 2.0;
+    above_app.mark_canvas_changed();
+    let bottom_out = step_sized(
+        &ctx_above,
+        &mut above_app,
+        &mut time_above,
+        compact_size,
+        vec![],
+    );
+    let bottom_caret = bottom_out
+        .platform_output
+        .ime
+        .expect("bottom ime cursor_rect")
+        .cursor_rect;
+    assert!(
+        bottom_caret.top() > 300.0
+            && bottom_caret.height() <= crate::ui::popup::TALL_CARET_HEIGHT_THRESHOLD,
+        "expected normal-height caret inside bottom cell near bottom of canvas, got {bottom_caret:?}"
+    );
+    let _ = step_sized(
+        &ctx_above,
+        &mut above_app,
+        &mut time_above,
+        compact_size,
+        vec![egui::Event::Text(r"\".into())],
+    );
+    let _ = step_sized(
+        &ctx_above,
+        &mut above_app,
+        &mut time_above,
+        compact_size,
+        vec![],
+    );
+    let above_open_popup = above_app
+        .command_input
+        .as_ref()
+        .unwrap()
+        .popup_rect
+        .expect("expected popup_rect above caret");
+    let above_open_box = above_app
+        .command_input
+        .as_ref()
+        .unwrap()
+        .popup_textbox_rect
+        .expect("expected popup_textbox_rect above caret");
+    assert!(
+        above_open_popup.bottom() <= bottom_caret.top() - crate::ui::popup::CARET_GAP + 1.0,
+        "expected near-bottom normal caret popup above caret ({:?}), got {above_open_popup:?}",
+        bottom_caret
+    );
+    assert!(
+        (above_open_popup.left() - bottom_caret.left()).abs() <= 1.0,
+        "expected near-bottom popup aligned to caret.left() ({:?}), got {above_open_popup:?}",
+        bottom_caret
+    );
+    assert!(
+        above_open_popup.bottom() <= compact_size.y - crate::ui::popup::VIEWPORT_MARGIN + 1.0,
+        "expected near-bottom popup clamped inside viewport ({:?}): {above_open_popup:?}",
+        compact_size
+    );
+
+    for (label, events) in [
+        ("above narrow to fr", vec![egui::Event::Text("fr".into())]),
+        ("above esc hides", vec![key_press_event(Key::Escape)]),
+        (
+            "above backspace to f",
+            vec![key_press_event(Key::Backspace)],
+        ),
+        ("above zero match fzz", vec![egui::Event::Text("zz".into())]),
+        (
+            "above backspace to f",
+            vec![key_press_event(Key::Backspace)],
+        ),
+    ] {
+        let _ = step_sized(
+            &ctx_above,
+            &mut above_app,
+            &mut time_above,
+            compact_size,
+            events,
+        );
+        let _ = step_sized(
+            &ctx_above,
+            &mut above_app,
+            &mut time_above,
+            compact_size,
+            vec![],
+        );
+        let current_popup = above_app
+            .command_input
+            .as_ref()
+            .unwrap()
+            .popup_rect
+            .unwrap();
+        let current_box = above_app
+            .command_input
+            .as_ref()
+            .unwrap()
+            .popup_textbox_rect
+            .unwrap();
+        assert_rect_eq(current_box, above_open_box, label);
+        assert!(
+            current_popup.bottom() <= compact_size.y - crate::ui::popup::VIEWPORT_MARGIN + 1.0,
+            "{label}: popup exceeded bottom viewport margin: {current_popup:?}",
+        );
+    }
+}
+
+#[test]
+fn command_popup_caps_width_near_right_edge_and_reclamps_on_viewport_shrink() {
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    app.command_input = Some(commands::Input::opened());
+
+    let viewport = Vec2::new(900.0, 620.0);
+    let right_caret = Rect::from_min_size(Pos2::new(840.0, 120.0), Vec2::new(1.0, 24.0));
+    let draw_at = |app: &mut App, size: Vec2, caret: Rect| {
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ui| app.draw_command_popup(ui, caret),
+            );
+            out.textures_delta.clear();
+        }
+        let input = app.command_input.as_ref().unwrap();
+        (
+            input.popup_rect.expect("popup_rect"),
+            input.popup_textbox_rect.expect("popup_textbox_rect"),
+        )
+    };
+
+    let expected_popup_width = crate::ui::popup::LATEX_POPUP_WIDTH
+        + egui::Frame::popup(&ctx.global_style())
+            .total_margin()
+            .sum()
+            .x;
+
+    app.command_input.as_mut().unwrap().set_name_end("fr");
+    let (short_popup, short_box) = draw_at(&mut app, viewport, right_caret);
+    assert!(
+        (short_popup.width() - expected_popup_width).abs() <= 1.0,
+        "expected fixed popup width {expected_popup_width}, got {short_popup:?}"
+    );
+    assert!(
+        short_popup.right() <= viewport.x - 8.0 + 1.0,
+        "short popup exceeded right viewport margin: {short_popup:?}"
+    );
+
+    // Wide suggestion labels like `\int\nolimits_{}^{}` truncate within the fixed width rather than shifting textbox left.
+    app.command_input.as_mut().unwrap().set_name_end("int");
+    let (wide_popup, wide_box) = draw_at(&mut app, viewport, right_caret);
+    assert!(
+        (wide_popup.width() - short_popup.width()).abs() <= 0.5
+            && (wide_box.width() - short_box.width()).abs() <= 0.5,
+        "popup or textbox width changed on wide labels: {short_popup:?} -> {wide_popup:?}, {short_box:?} -> {wide_box:?}"
+    );
+    assert!(
+        wide_popup.right() <= viewport.x - 8.0 + 1.0,
+        "wide popup exceeded right viewport margin: {wide_popup:?}"
+    );
+    assert!(
+        (wide_box.left() - short_box.left()).abs() <= 0.5
+            && (wide_box.top() - short_box.top()).abs() <= 0.5,
+        "textbox shifted horizontally/vertically on wide labels: {short_box:?} -> {wide_box:?}"
+    );
+
+    // Shrinking the viewport re-clamps the locked anchor cleanly inside the new bounds,
+    // and narrowing past LATEX_POPUP_WIDTH clamps the popup width inside the viewport.
+    for shrunk in [Vec2::new(720.0, 420.0), Vec2::new(360.0, 420.0)] {
+        let (shrunk_popup, _) = draw_at(&mut app, shrunk, right_caret);
+        assert!(
+            shrunk_popup.left() >= 8.0 - 1.0
+                && shrunk_popup.right() <= shrunk.x - 8.0 + 1.0
+                && shrunk_popup.bottom() <= shrunk.y - 8.0 + 1.0,
+            "shrunk popup exceeded new viewport bounds {shrunk:?}: {shrunk_popup:?}"
+        );
+    }
+}
+
+#[test]
+fn command_popup_keeps_constant_width_across_suggestions_esc_zero_matches_and_scroll() {
+    use egui::Key;
+
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    let mut time = 0.0;
+    let size = Vec2::new(1100.0, 760.0);
+    let step = |ctx: &egui::Context, app: &mut App, time: &mut f64, events: Vec<egui::Event>| {
+        *time += 1.0 / 60.0;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                time: Some(*time),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        out.textures_delta.clear();
+        out
+    };
+
+    let expected_popup_width = crate::ui::popup::LATEX_POPUP_WIDTH
+        + egui::Frame::popup(&ctx.global_style())
+            .total_margin()
+            .sum()
+            .x;
+
+    let _ = step(&ctx, &mut app, &mut time, vec![]);
+    let _ = step(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\".into())],
+    );
+    let _ = step(&ctx, &mut app, &mut time, vec![]);
+    let base_popup = app.command_input.as_ref().unwrap().popup_rect.unwrap();
+    let base_box = app
+        .command_input
+        .as_ref()
+        .unwrap()
+        .popup_textbox_rect
+        .unwrap();
+    assert!(
+        (base_popup.width() - expected_popup_width).abs() <= 1.0,
+        "expected fixed popup width {expected_popup_width}, got {}",
+        base_popup.width()
+    );
+
+    let transitions: Vec<(&str, Vec<egui::Event>)> = vec![
+        ("arrow down scroll", vec![key_press_event(Key::ArrowDown)]),
+        ("arrow up scroll", vec![key_press_event(Key::ArrowUp)]),
+        ("type int", vec![egui::Event::Text("int".into())]),
+        (
+            "clear to backslash",
+            vec![
+                key_press_event(Key::Backspace),
+                key_press_event(Key::Backspace),
+                key_press_event(Key::Backspace),
+            ],
+        ),
+        ("type fr", vec![egui::Event::Text("fr".into())]),
+        ("esc hides list", vec![key_press_event(Key::Escape)]),
+        ("zero matches frzz", vec![egui::Event::Text("zz".into())]),
+        (
+            "long buffer text",
+            vec![egui::Event::Text(
+                "_{x\\rightarrow+\\infty}+a+b+c+d+e+f+g+h+i+j+k".into(),
+            )],
+        ),
+    ];
+
+    for (label, events) in transitions {
+        let _ = step(&ctx, &mut app, &mut time, events);
+        let _ = step(&ctx, &mut app, &mut time, vec![]);
+        let input = app.command_input.as_ref().expect(label);
+        let popup = input.popup_rect.expect(label);
+        let textbox = input.popup_textbox_rect.expect(label);
+        assert!(
+            (popup.width() - base_popup.width()).abs() <= 0.5,
+            "{label}: popup width changed from {} to {}",
+            base_popup.width(),
+            popup.width()
+        );
+        assert!(
+            (textbox.width() - base_box.width()).abs() <= 0.5,
+            "{label}: textbox width changed from {} to {}",
+            base_box.width(),
+            textbox.width()
+        );
+    }
+}
+
+#[test]
+fn command_popup_typing_and_navigation_do_not_scroll_outer_equation_canvas() {
+    use egui::Key;
+
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    let mut time = 0.0;
+    let size = Vec2::from(MIN_WINDOW_SIZE);
+    let step = |ctx: &egui::Context, app: &mut App, time: &mut f64, events: Vec<egui::Event>| {
+        *time += 1.0 / 60.0;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                time: Some(*time),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw_shell(ui),
+        );
+        out.textures_delta.clear();
+        out
+    };
+
+    let _ = step(&ctx, &mut app, &mut time, vec![]);
+    let nested = App::parse_desktop_latex(r"\int_{\int_{\int_{\int_{\int_{\int_{}}}}}}")
+        .expect("parse nested integrals");
+    app.editor.insert_math(&nested);
+    app.mark_canvas_changed();
+    let _ = step(&ctx, &mut app, &mut time, vec![]);
+
+    let canvas_id = egui::Id::unique("equation-canvas");
+    let initial_rect = ctx.read_response(canvas_id).expect("canvas response").rect;
+    let initial_top = initial_rect.top();
+
+    // Scroll the outer equation canvas down via mouse wheel so formula-scroll has non-zero offset.
+    let hover = initial_rect.center();
+    for _ in 0..8 {
+        let _ = step(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![
+                egui::Event::PointerMoved(hover),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, -80.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    for _ in 0..20 {
+        let _ = step(&ctx, &mut app, &mut time, vec![]);
+    }
+    let scrolled_rect = ctx.read_response(canvas_id).expect("canvas response").rect;
+    let scrolled_top = scrolled_rect.top();
+    assert!(
+        scrolled_top < initial_top - 40.0,
+        "expected formula-scroll to scroll down ({initial_top} -> {scrolled_top})"
+    );
+
+    // Click into the lowest/innermost placeholder on the scrolled canvas.
+    let scale = app.zoom * 96.0 / 72.0;
+    let origin = scrolled_rect.min + Vec2::new(4.0, 8.0);
+    let slot = app
+        .rendered
+        .as_ref()
+        .expect("rendered nested integrals")
+        .placeholders
+        .iter()
+        .max_by(|left, right| left.y.total_cmp(&right.y))
+        .expect("at least one placeholder");
+    let slot_center =
+        origin + Vec2::new(slot.x + slot.width * 0.5, slot.y + slot.height * 0.5) * scale;
+    let _ = step(&ctx, &mut app, &mut time, click_events(slot_center));
+    let _ = step(&ctx, &mut app, &mut time, vec![]);
+    assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
+
+    let baseline_top = ctx
+        .read_response(canvas_id)
+        .expect("canvas response")
+        .rect
+        .top();
+    assert!(
+        (baseline_top - scrolled_top).abs() < 0.5,
+        "clicking placeholder should not drift scroll ({scrolled_top} -> {baseline_top})"
+    );
+
+    // Type `\`, `f`, Backspace, `f`, Backspace, `fr`, Backspace, Backspace, Down, Up —
+    // canvas scroll offset must stay unchanged across both `<= 5` and `> 5` candidate lists.
+    for (label, events) in [
+        ("open backslash", vec![egui::Event::Text(r"\".into())]),
+        ("type f (1)", vec![egui::Event::Text("f".into())]),
+        ("backspace (1)", vec![key_press_event(Key::Backspace)]),
+        ("type f (2)", vec![egui::Event::Text("f".into())]),
+        ("backspace (2)", vec![key_press_event(Key::Backspace)]),
+        ("type fr", vec![egui::Event::Text("fr".into())]),
+        ("arrow down (<= 5)", vec![key_press_event(Key::ArrowDown)]),
+        ("arrow up (<= 5)", vec![key_press_event(Key::ArrowUp)]),
+        ("backspace r", vec![key_press_event(Key::Backspace)]),
+        ("backspace f", vec![key_press_event(Key::Backspace)]),
+        ("arrow down (> 5)", vec![key_press_event(Key::ArrowDown)]),
+        ("arrow up (> 5)", vec![key_press_event(Key::ArrowUp)]),
+    ] {
+        let _ = step(&ctx, &mut app, &mut time, events);
+        for _ in 0..5 {
+            let _ = step(&ctx, &mut app, &mut time, vec![]);
+        }
+        let current_top = ctx
+            .read_response(canvas_id)
+            .expect("canvas response")
+            .rect
+            .top();
+        assert!(
+            (current_top - baseline_top).abs() < 0.5,
+            "{label}: formula-scroll drifted from {baseline_top} to {current_top}"
+        );
+    }
+}
+
+fn collect_command_suggestion_galleys(
+    output: &egui::FullOutput,
+) -> Vec<(Rect, Rect, std::sync::Arc<egui::epaint::Galley>)> {
+    fn visit(
+        shape: &egui::Shape,
+        clip_rect: Rect,
+        rows: &mut Vec<(Rect, Rect, std::sync::Arc<egui::epaint::Galley>)>,
+    ) {
+        match shape {
+            egui::Shape::Text(text_shape)
+                if text_shape.galley.text().starts_with('\\')
+                    && text_shape.galley.text().contains("   ") =>
+            {
+                rows.push((
+                    shape.visual_bounding_rect(),
+                    clip_rect,
+                    std::sync::Arc::clone(&text_shape.galley),
+                ));
+            }
+            egui::Shape::Vec(children) => {
+                for child in children {
+                    visit(child, clip_rect, rows);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut rows = Vec::new();
+    for clipped in &output.shapes {
+        visit(&clipped.shape, clipped.clip_rect, &mut rows);
+    }
+    rows
+}
+
+#[test]
+fn command_popup_truncates_long_rows_single_line_and_caps_visible_rows_at_five() {
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut row_height = 0.0;
+    let mut item_spacing_y = 0.0;
+    let mut expected_list_height = 0.0;
+    let mut probe = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 650.0))),
+            ..Default::default()
+        },
+        |ui| {
+            row_height = crate::ui::scroll::button_row_height(ui);
+            item_spacing_y = ui.spacing().item_spacing.y;
+            expected_list_height =
+                crate::ui::popup::latex_popup_list_max_height(row_height, item_spacing_y);
+        },
+    );
+    probe.textures_delta.clear();
+
+    let caret = Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(1.0, 24.0));
+    let render_popup = |app: &mut App, size: Vec2| -> egui::FullOutput {
+        let mut out = egui::FullOutput::default();
+        for _ in 0..2 {
+            out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ui| app.draw_command_popup(ui, caret),
+            );
+            out.textures_delta.clear();
+        }
+        out
+    };
+
+    let mut app = crate::app::tests::helpers::app();
+    let tokens = ThemeTokens::for_mode(false);
+    let scroll_inactive = tokens.scrollbar_colors().inactive;
+
+    // 1. Long command rows (\begin, \int, and \varoint) render strictly on 1 line with ellipsis
+    //    when overflowing, keep uniform row height, and never overlap the scrollbar gutter.
+    for (prefix, must_elide_at_default_width) in
+        [("begin", false), ("int", false), ("varoint", true)]
+    {
+        app.command_input = Some(commands::Input::opened());
+        app.command_input.as_mut().unwrap().set_name_end(prefix);
+        let output = render_popup(&mut app, Vec2::new(1100.0, 650.0));
+        let popup_rect = app.command_input.as_ref().unwrap().popup_rect.unwrap();
+        let rows = collect_command_suggestion_galleys(&output);
+        assert!(!rows.is_empty(), "expected rows for {prefix}");
+        assert!(
+            rows.len() <= crate::ui::popup::LATEX_POPUP_MAX_VISIBLE_ROWS,
+            "{prefix}: expected at most 5 visible rows, got {}",
+            rows.len()
+        );
+        let scrollbar_x = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect_shape)
+                    if rect_shape.fill == scroll_inactive
+                        && popup_rect.contains_rect(rect_shape.rect)
+                        && (rect_shape.rect.width() - theme::EDITOR_SCROLLBAR_WIDTH).abs()
+                            <= 0.5 =>
+                {
+                    Some(rect_shape.rect.left())
+                }
+                _ => None,
+            });
+        for (bounds, _, galley) in &rows {
+            assert_eq!(
+                galley.rows.len(),
+                1,
+                "{prefix} row wrapped onto {} lines: {:?}",
+                galley.rows.len(),
+                galley.text()
+            );
+            assert!(
+                galley.rect.height() <= row_height + 0.5,
+                "{prefix} row height {} exceeded {row_height}",
+                galley.rect.height()
+            );
+            if let Some(bar_left) = scrollbar_x {
+                assert!(
+                    bounds.right() <= bar_left - theme::CONTENT_SCROLLBAR_GAP + 1.0,
+                    "{prefix} row text {:?} overlapped scrollbar gutter ({} > {})",
+                    galley.text(),
+                    bounds.right(),
+                    bar_left - theme::CONTENT_SCROLLBAR_GAP
+                );
+            }
+            if galley.elided {
+                assert_eq!(
+                    galley.rows[0].glyphs.last().map(|glyph| glyph.chr),
+                    Some('…'),
+                    "elided row {:?} must end with ellipsis",
+                    galley.text()
+                );
+            }
+        }
+        if must_elide_at_default_width {
+            assert!(
+                rows.iter().any(|(_, _, galley)| galley.elided),
+                "expected at least one long {prefix} row to truncate with ellipsis at fixed width"
+            );
+        }
+    }
+
+    // 2. Narrow viewport truncates rows (\begin), hints, and no-matches label to single lines without wrapping.
+    app.command_input = Some(commands::Input::opened());
+    app.command_input.as_mut().unwrap().set_name_end("begin");
+    let narrow_out = render_popup(&mut app, Vec2::new(220.0, 500.0));
+    let narrow_rows = collect_command_suggestion_galleys(&narrow_out);
+    assert_eq!(
+        narrow_rows.len(),
+        crate::ui::popup::LATEX_POPUP_MAX_VISIBLE_ROWS
+    );
+    assert!(narrow_rows
+        .iter()
+        .all(|(_, _, galley)| galley.rows.len() == 1));
+    assert!(narrow_rows.iter().any(|(_, _, galley)| {
+        galley.elided && galley.rows[0].glyphs.last().map(|glyph| glyph.chr) == Some('…')
+    }));
+    app.command_input.as_mut().unwrap().set_name_end("frzz");
+    let no_match_out = render_popup(&mut app, Vec2::new(260.0, 500.0));
+    let no_match_text = app.tr(crate::i18n::TextKey::CompletionNoMatches);
+    let insert_hint_text = app.tr(crate::i18n::TextKey::CompletionInsertHint);
+    for expected in [no_match_text, insert_hint_text] {
+        let galley = no_match_out
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text_shape) if text_shape.galley.text() == expected => {
+                    Some(&text_shape.galley)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected label {expected:?}"));
+        assert_eq!(galley.rows.len(), 1, "label {expected:?} must stay 1 line");
+    }
+
+    // 3. > 5 candidates (empty / \) renders 5 visible rows in a 5-row scroll viewport
+    //    with zero row-5 clipping and zero row-6 peeking;
+    //    <= 5 candidates (fr) renders all rows without scrolling and keeps the same anchor.
+    let tall_candidates = commands::suggestions("");
+    assert!(tall_candidates.len() > crate::ui::popup::LATEX_POPUP_MAX_VISIBLE_ROWS);
+    app.command_input = Some(commands::Input::opened());
+    let tall_out = render_popup(&mut app, Vec2::new(1100.0, 650.0));
+    let tall_rows = collect_command_suggestion_galleys(&tall_out);
+    assert_eq!(
+        tall_rows.len(),
+        crate::ui::popup::LATEX_POPUP_MAX_VISIBLE_ROWS
+    );
+    assert!((tall_rows[0].1.height() - expected_list_height).abs() < 1.0);
+    assert!(
+        tall_rows.last().unwrap().0.bottom() <= tall_rows[0].1.bottom() + 0.5,
+        "row 5 clipped by scroll viewport: {:?} vs {:?}",
+        tall_rows.last().unwrap().0,
+        tall_rows[0].1
+    );
+    let expected_stride = row_height + item_spacing_y;
+    for pair in tall_rows.windows(2) {
+        let actual_stride = pair[1].0.center().y - pair[0].0.center().y;
+        assert!(
+            (actual_stride - expected_stride).abs() <= 0.5,
+            "expected standard stride {expected_stride}, got {actual_stride}"
+        );
+    }
+    let tall_box = app
+        .command_input
+        .as_ref()
+        .unwrap()
+        .popup_textbox_rect
+        .unwrap();
+
+    app.command_input.as_mut().unwrap().set_name_end("fr");
+    let short_out = render_popup(&mut app, Vec2::new(1100.0, 650.0));
+    let short_candidates = commands::suggestions("fr");
+    assert!(short_candidates.len() <= crate::ui::popup::LATEX_POPUP_MAX_VISIBLE_ROWS);
+    let short_rows = collect_command_suggestion_galleys(&short_out);
+    assert_eq!(short_rows.len(), short_candidates.len());
+    assert!(
+        !short_out.shapes.iter().any(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect_shape) => {
+                rect_shape.fill == scroll_inactive
+                    && (rect_shape.rect.width() - theme::EDITOR_SCROLLBAR_WIDTH).abs() <= 0.5
+            }
+            _ => false,
+        })
+    );
+    let short_box = app
+        .command_input
+        .as_ref()
+        .unwrap()
+        .popup_textbox_rect
+        .unwrap();
+    assert!((short_box.min.y - tall_box.min.y).abs() <= 0.5);
+    assert!((short_box.min.x - tall_box.min.x).abs() <= 0.5);
+}
+
+#[test]
+fn command_popup_aligns_textbox_center_with_visible_caret_across_dpi_and_canvas_crop() {
+    use egui::Key;
+
+    // 1. Normal inline and empty placeholder carets (<= 44.0 DIP) across DPI scales:
+    //    popup opens strictly below caret at caret.left() without covering the placeholder/caret.
+    for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(scale);
+        ThemeTokens::apply_style(&ctx);
+        let mut app = crate::app::tests::helpers::app();
+        let mut time = 0.0;
+        let size = Vec2::new(1100.0, 760.0);
+        let step =
+            |ctx: &egui::Context, app: &mut App, time: &mut f64, events: Vec<egui::Event>| {
+                *time += 1.0 / 60.0;
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                        time: Some(*time),
+                        predicted_dt: 1.0 / 60.0,
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| app.draw_ui(ui),
+                );
+                out.textures_delta.clear();
+                out
+            };
+
+        let _ = step(&ctx, &mut app, &mut time, vec![]);
+        let frac = App::parse_desktop_latex(r"\frac{}{}").expect("parse empty frac");
+        app.editor.insert_template(&frac);
+        app.mark_canvas_changed();
+        let caret_out = step(&ctx, &mut app, &mut time, vec![]);
+        let caret = caret_out
+            .platform_output
+            .ime
+            .expect("canvas ime cursor_rect")
+            .cursor_rect;
+        assert!(
+            caret.height() <= crate::ui::popup::TALL_CARET_HEIGHT_THRESHOLD,
+            "scale {scale}: expected normal placeholder caret <= 44 DIP, got {caret:?}"
+        );
+        let _ = step(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![egui::Event::Text(r"\".into())],
+        );
+        let _ = step(&ctx, &mut app, &mut time, vec![]);
+        let input = app.command_input.as_ref().expect("command_input");
+        let popup_rect = input.popup_rect.expect("popup_rect");
+        assert!(
+            popup_rect.top() >= caret.bottom() + crate::ui::popup::CARET_GAP - 1.0,
+            "scale {scale}: expected normal/placeholder popup below caret ({caret:?}), got {popup_rect:?}"
+        );
+        assert!(
+            (popup_rect.left() - caret.left()).abs() <= 1.0,
+            "scale {scale}: expected popup left ({}) to match caret left ({})",
+            popup_rect.left(),
+            caret.left()
+        );
+        assert!(
+            !popup_rect.intersects(caret),
+            "scale {scale}: popup {popup_rect:?} must never overlap placeholder caret {caret:?}"
+        );
+    }
+
+    // 2. Tall caret cropped by Equation canvas border (top edge of formula-scroll):
+    //    visible_caret = caret.intersect(canvas_viewport) is used, textbox aligns with
+    //    visible_caret.center().y, and remains locked across edits and Esc.
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = crate::app::tests::helpers::app();
+    let mut time = 0.0;
+    let size = Vec2::new(1100.0, 720.0);
+    let step = |ctx: &egui::Context, app: &mut App, time: &mut f64, events: Vec<egui::Event>| {
+        *time += 1.0 / 60.0;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                time: Some(*time),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw_shell(ui),
+        );
+        out.textures_delta.clear();
+        out
+    };
+
+    let _ = step(&ctx, &mut app, &mut time, vec![]);
+    let tall_matrix = App::parse_desktop_latex(
+        r"\begin{pmatrix} a \\ b \\ c \\ d \\ e \\ f \\ g \\ h \end{pmatrix}",
+    )
+    .expect("parse tall pmatrix");
+    app.editor.insert_math(&tall_matrix);
+    // Caret sits on the root row right after the tall matrix so caret spans the full matrix height.
+    app.zoom = 2.8;
+    app.mark_canvas_changed();
+    let _ = step(&ctx, &mut app, &mut time, vec![]);
+
+    let canvas_id = egui::Id::unique("equation-canvas");
+    let canvas_rect = ctx.read_response(canvas_id).expect("canvas response").rect;
+
+    // Scroll down slightly so the top half of the tall caret is cropped by the canvas top border
+    // while the bottom half remains inside the visible canvas viewport.
+    let hover = canvas_rect.center();
+    for _ in 0..3 {
+        let _ = step(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![
+                egui::Event::PointerMoved(hover),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, -40.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    for _ in 0..20 {
+        let _ = step(&ctx, &mut app, &mut time, vec![]);
+    }
+    let settled = step(&ctx, &mut app, &mut time, vec![]);
+    let full_caret = settled
+        .platform_output
+        .ime
+        .expect("tall matrix caret")
+        .cursor_rect;
+    let visible_caret = app
+        .pins
+        .canvas_caret()
+        .expect("expected visible_caret recorded from canvas viewport");
+    assert!(
+        visible_caret.top() > full_caret.top() + 10.0
+            && visible_caret.bottom() <= full_caret.bottom() + 0.5,
+        "expected tall caret cropped at canvas top border: full={full_caret:?}, visible={visible_caret:?}"
+    );
+    assert!(
+        visible_caret.center().y > full_caret.center().y + 5.0,
+        "expected visible midpoint below unclipped midpoint: full={full_caret:?}, visible={visible_caret:?}"
+    );
+
+    let _ = step(
+        &ctx,
+        &mut app,
+        &mut time,
+        vec![egui::Event::Text(r"\".into())],
+    );
+    let _ = step(&ctx, &mut app, &mut time, vec![]);
+    let open_input = app.command_input.as_ref().expect("command_input");
+    let open_popup = open_input.popup_rect.expect("popup_rect");
+    let open_box = open_input.popup_textbox_rect.expect("popup_textbox_rect");
+    assert!(
+        (open_box.center().y - visible_caret.center().y).abs() <= 1.0,
+        "expected textbox center y ({}) to match clipped visible_caret center y ({}) rather than unclipped ({})",
+        open_box.center().y,
+        visible_caret.center().y,
+        full_caret.center().y
+    );
+    assert!(
+        open_popup.left() >= visible_caret.right() + crate::ui::popup::CARET_GAP - 1.0,
+        "expected popup right of visible_caret ({:?}), got {open_popup:?}",
+        visible_caret
+    );
+
+    // Edits and Esc preserve the locked textbox position.
+    for (label, events) in [
+        ("cropped narrow to fr", vec![egui::Event::Text("fr".into())]),
+        ("cropped esc hides list", vec![key_press_event(Key::Escape)]),
+        (
+            "cropped backspace reopens",
+            vec![key_press_event(Key::Backspace)],
+        ),
+    ] {
+        let _ = step(&ctx, &mut app, &mut time, events);
+        let _ = step(&ctx, &mut app, &mut time, vec![]);
+        let current_box = app
+            .command_input
+            .as_ref()
+            .unwrap()
+            .popup_textbox_rect
+            .unwrap();
+        assert!(
+            (current_box.min.x - open_box.min.x).abs() <= 0.5
+                && (current_box.min.y - open_box.min.y).abs() <= 0.5,
+            "{label}: cropped textbox shifted from {open_box:?} to {current_box:?}"
+        );
+    }
 }

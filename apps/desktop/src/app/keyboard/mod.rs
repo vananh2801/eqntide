@@ -2,7 +2,7 @@
 
 use super::{App, Intent, StartupFocus};
 use crate::{commands, palette, theme};
-use eframe::egui::{self, Color32, Pos2};
+use eframe::egui::{self, Color32};
 use eqntide_editor::{Caret, Move};
 
 mod completion;

@@ -73,6 +73,14 @@ pub struct Input {
     pub needs_scroll: bool,
     /// Tracks whether the suggestion dropdown is open.
     pub suggestions_open: bool,
+    /// Session-locked top-left anchor for the floating command popup.
+    pub popup_anchor: Option<eframe::egui::Pos2>,
+    /// Last rendered command textbox rectangle exposed to UI tests.
+    #[cfg(test)]
+    pub popup_textbox_rect: Option<eframe::egui::Rect>,
+    /// Last rendered command popup rectangle exposed to UI tests.
+    #[cfg(test)]
+    pub popup_rect: Option<eframe::egui::Rect>,
 }
 
 impl Input {

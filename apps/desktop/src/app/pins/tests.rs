@@ -1680,14 +1680,34 @@ fn pin_shortcut_event() -> egui::Event {
 
 fn assert_picker_near_caret(app: &App, caret: egui::Rect) {
     let popup = app.pins.popup.unwrap();
-    assert!(
-        (popup.top() - caret.bottom() - 6.0).abs() < 2.0
-            || (caret.top() - popup.bottom() - 6.0).abs() < 2.0,
-        "popup: {popup:?}, caret: {caret:?}"
-    );
-    assert!(popup.left() <= caret.left() + 2.0, "{popup:?} {caret:?}");
-    assert!(popup.right() >= caret.right() - 2.0, "{popup:?} {caret:?}");
-    assert!(!popup.contains(caret.center()));
+    if app.pins.placement == Placement::Canvas
+        && caret.height() > crate::ui::popup::TALL_CARET_HEIGHT_THRESHOLD
+    {
+        let anchor_y = caret.center().y;
+        assert!(
+            (popup.top() - anchor_y).abs() <= 1.5
+                || (popup.bottom() - anchor_y).abs() <= 1.5
+                || (popup.top() <= anchor_y && popup.bottom() >= anchor_y),
+            "tall canvas popup: {popup:?}, caret: {caret:?}"
+        );
+        if popup.left() >= caret.right() + crate::ui::popup::CARET_GAP - 1.5 {
+            assert!(!popup.contains(caret.center()));
+        } else {
+            assert!(
+                popup.right() >= 1100.0 - crate::ui::popup::VIEWPORT_MARGIN - 2.0,
+                "tall canvas popup: {popup:?}, caret: {caret:?}"
+            );
+        }
+    } else {
+        assert!(
+            (popup.top() - caret.bottom() - 6.0).abs() < 2.0
+                || (caret.top() - popup.bottom() - 6.0).abs() < 2.0,
+            "popup: {popup:?}, caret: {caret:?}"
+        );
+        assert!(popup.left() <= caret.left() + 2.0, "{popup:?} {caret:?}");
+        assert!(popup.right() >= caret.right() - 2.0, "{popup:?} {caret:?}");
+        assert!(!popup.contains(caret.center()));
+    }
     assert!(popup.left() >= 0.0 && popup.right() <= 1100.0);
     assert!(popup.top() >= 0.0 && popup.bottom() <= 800.0);
 }
@@ -1790,34 +1810,373 @@ fn source_keyboard_pickers_use_wrapped_scrolled_text_caret_and_flip_above() {
 #[test]
 fn caret_picker_flips_and_clamps_at_window_edges() {
     let mut app = app();
-    app.open_pins();
-    app.pins.placement = Placement::Canvas;
     let context = egui::Context::default();
-    for position in [
-        egui::pos2(1070.0, 720.0),
-        egui::pos2(1070.0, 50.0),
-        egui::pos2(12.0, 50.0),
-    ] {
-        let caret = egui::Rect::from_min_size(position, egui::vec2(1.0, 24.0));
-        app.pins.canvas_caret = Some(caret);
-        for _ in 0..3 {
-            let mut output = context.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_max(
-                        egui::Pos2::ZERO,
-                        egui::pos2(1100.0, 800.0),
-                    )),
-                    ..Default::default()
-                },
-                |ui| app.draw_pin_popup(ui),
-            );
-            output.textures_delta.clear();
+    for height in [24.0_f32, 60.0] {
+        for position in [
+            egui::pos2(1070.0, 720.0),
+            egui::pos2(1070.0, 50.0),
+            egui::pos2(12.0, 50.0),
+        ] {
+            app.dismiss_pin_navigation();
+            app.open_pins();
+            app.pins.placement = Placement::Canvas;
+            let caret = egui::Rect::from_min_size(position, egui::vec2(1.0, height));
+            app.pins.canvas_caret = Some(caret);
+            for _ in 0..3 {
+                let mut output = context.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_max(
+                            egui::Pos2::ZERO,
+                            egui::pos2(1100.0, 800.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| app.draw_pin_popup(ui),
+                );
+                output.textures_delta.clear();
+            }
+            assert_picker_near_caret(&app, caret);
+            let popup = app.pins.popup.unwrap();
+            if height > crate::ui::popup::TALL_CARET_HEIGHT_THRESHOLD {
+                if position.y > 700.0 {
+                    assert!(
+                        (popup.bottom() - caret.center().y).abs() <= 1.5,
+                        "{popup:?}"
+                    );
+                } else {
+                    assert!((popup.top() - caret.center().y).abs() <= 1.5, "{popup:?}");
+                }
+                if position.x < 100.0 {
+                    assert!(
+                        (popup.left() - (caret.right() + crate::ui::popup::CARET_GAP)).abs() <= 1.5,
+                        "{popup:?} {caret:?}"
+                    );
+                }
+            } else if position.y > 700.0 {
+                assert!(
+                    (popup.bottom() - (caret.top() - crate::ui::popup::CARET_GAP)).abs() <= 1.5,
+                    "{popup:?} {caret:?}"
+                );
+            } else {
+                assert!(
+                    (popup.top() - (caret.bottom() + crate::ui::popup::CARET_GAP)).abs() <= 1.5,
+                    "{popup:?} {caret:?}"
+                );
+            }
         }
-        assert_picker_near_caret(&app, caret);
-        if position.y > 700.0 {
-            assert!(app.pins.popup.unwrap().bottom() < caret.top());
+    }
+}
+
+fn caret_popup_frame(
+    app: &mut App,
+    context: &egui::Context,
+    size: egui::Vec2,
+    events: Vec<egui::Event>,
+    source: bool,
+) -> egui::FullOutput {
+    let mut output = context.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        },
+        |ui| {
+            app.draw_pin_removal_dialog(ui.ctx());
+            app.draw_editor_pin_popup(ui, source);
+        },
+    );
+    output.textures_delta.clear();
+    output
+}
+
+#[test]
+fn removing_wide_formula_near_right_edge_keeps_caret_picker_locked() {
+    for (height, expect_below, position) in [
+        (24.0_f32, true, egui::pos2(1060.0, 120.0)),
+        (24.0_f32, false, egui::pos2(1060.0, 720.0)),
+        (60.0_f32, true, egui::pos2(1060.0, 120.0)),
+        (60.0_f32, false, egui::pos2(1060.0, 720.0)),
+    ] {
+        let mut app = app();
+        app.pins.store.slots[0] = Some(formula("a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t+u+v"));
+        app.pins.store.slots[1] = Some(formula("x"));
+        let caret = egui::Rect::from_min_size(position, egui::vec2(2.0, height));
+        app.pins.canvas_caret = Some(caret);
+        app.pins.placement = Placement::Canvas;
+        app.open_pins();
+
+        let context = egui::Context::default();
+        let viewport = egui::vec2(1100.0, 800.0);
+        caret_popup_frame(&mut app, &context, viewport, vec![], false);
+        caret_popup_frame(&mut app, &context, viewport, vec![], false);
+
+        let initial_popup = app.pins.popup.unwrap();
+        let initial_locked = app.pins.locked_placement.unwrap();
+        assert!(initial_popup.width() > 400.0, "{initial_popup:?}");
+        let expected_y = if height > crate::ui::popup::TALL_CARET_HEIGHT_THRESHOLD {
+            caret.center().y
+        } else if expect_below {
+            caret.bottom() + crate::ui::popup::CARET_GAP
         } else {
-            assert!(app.pins.popup.unwrap().top() > caret.bottom());
+            caret.top() - crate::ui::popup::CARET_GAP
+        };
+        if expect_below {
+            assert_eq!(initial_locked.1, egui::Align2::LEFT_TOP);
+            assert!(
+                (initial_popup.top() - expected_y).abs() <= 1.5,
+                "{initial_popup:?} {caret:?}"
+            );
+        } else {
+            assert_eq!(initial_locked.1, egui::Align2::LEFT_BOTTOM);
+            assert!(
+                (initial_popup.bottom() - expected_y).abs() <= 1.5,
+                "{initial_popup:?} {caret:?}"
+            );
+        }
+
+        // Click slot 0 trash button to open removal confirmation.
+        let trash = app.pins.trash[0].unwrap().center();
+        caret_popup_frame(
+            &mut app,
+            &context,
+            viewport,
+            vec![egui::Event::PointerMoved(trash), pointer(trash, true)],
+            false,
+        );
+        caret_popup_frame(
+            &mut app,
+            &context,
+            viewport,
+            vec![pointer(trash, false)],
+            false,
+        );
+        assert!(app.has_pin_removal_confirmation());
+        assert_eq!(app.pins.locked_placement, Some(initial_locked));
+
+        // Confirm removal via the modal Remove button (or Enter while focused).
+        caret_popup_frame(&mut app, &context, viewport, vec![], false);
+        caret_popup_frame(&mut app, &context, viewport, vec![], false);
+        let modal_state = crate::ui::modal::read_focus_state(
+            &context,
+            egui::Id::unique("remove-pinned-formula-dialog"),
+        )
+        .unwrap();
+        assert_eq!(context.memory(|mem| mem.focused()), modal_state.default_id);
+        caret_popup_frame(
+            &mut app,
+            &context,
+            viewport,
+            vec![key_event(egui::Key::Enter)],
+            false,
+        );
+        assert!(!app.has_pin_removal_confirmation());
+        assert!(app.pins.store.slots[0].is_none());
+        assert!(app.pins.open);
+
+        // Render narrowed picker and verify locked anchor and side do not shift.
+        caret_popup_frame(&mut app, &context, viewport, vec![], false);
+        caret_popup_frame(&mut app, &context, viewport, vec![], false);
+        let after_popup = app.pins.popup.unwrap();
+        assert!(
+            after_popup.width() < initial_popup.width() - 100.0,
+            "initial={initial_popup:?}, after={after_popup:?}"
+        );
+        assert_eq!(app.pins.locked_placement, Some(initial_locked));
+        assert_eq!(after_popup.left(), initial_popup.left());
+        if expect_below {
+            assert_eq!(after_popup.top(), initial_popup.top());
+            assert!(
+                (after_popup.top() - expected_y).abs() <= 1.5,
+                "{after_popup:?} {caret:?}"
+            );
+        } else {
+            assert_eq!(after_popup.bottom(), initial_popup.bottom());
+            assert!(
+                (after_popup.bottom() - expected_y).abs() <= 1.5,
+                "{after_popup:?} {caret:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn canvas_pin_picker_clips_tall_scrolled_caret_to_canvas_viewport() {
+    let mut app = app();
+    app.pins.store.slots[0] = Some(formula("x+y"));
+    let tall_matrix = formula(
+        r"\begin{pmatrix} a \\ b \\ c \\ d \\ e \\ f \\ g \\ h \\ i \\ j \\ k \\ l \end{pmatrix}",
+    );
+    app.editor.replace(&tall_matrix);
+    app.zoom = 3.5;
+    app.mark_canvas_changed();
+
+    let context = egui::Context::default();
+    crate::theme::ThemeTokens::apply_style(&context);
+    for _ in 0..3 {
+        full_frame(&mut app, &context, vec![]);
+    }
+
+    let canvas_rect = context
+        .read_response(egui::Id::unique("equation-canvas"))
+        .unwrap()
+        .rect;
+
+    // Scroll down slightly so the top of the tall root caret is cropped by the canvas top border.
+    let hover = canvas_rect.center();
+    for _ in 0..3 {
+        full_frame(
+            &mut app,
+            &context,
+            vec![
+                egui::Event::PointerMoved(hover),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::Vec2::new(0.0, -40.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    for _ in 0..20 {
+        full_frame(&mut app, &context, vec![]);
+    }
+    let settled = full_frame(&mut app, &context, vec![]);
+    let full_caret = settled
+        .platform_output
+        .ime
+        .expect("tall matrix caret")
+        .cursor_rect;
+    let clipped_caret = app.pins.canvas_caret.expect("clipped canvas caret");
+    assert!(
+        clipped_caret.top() > full_caret.top() + 10.0
+            && clipped_caret.bottom() <= full_caret.bottom() + 0.5,
+        "expected canvas_caret clipped to visible canvas viewport: full={full_caret:?}, clipped={clipped_caret:?}"
+    );
+
+    context.memory_mut(|memory| memory.request_focus(egui::Id::unique("equation-canvas")));
+    full_frame(&mut app, &context, vec![pin_shortcut_event()]);
+    full_frame(&mut app, &context, vec![]);
+    assert!(app.pins.open);
+    assert!(app.pins.placement == Placement::Canvas);
+
+    let popup = app.pins.popup.expect("canvas pin popup rect");
+    let locked = app.pins.locked_placement.expect("locked placement");
+    assert!(
+        (popup.left() - (clipped_caret.right() + crate::ui::popup::CARET_GAP)).abs() <= 1.5,
+        "expected popup left at clipped_caret.right() + gap, got popup={popup:?} caret={clipped_caret:?}"
+    );
+    match locked.1 {
+        egui::Align2::LEFT_TOP => {
+            assert!(
+                (popup.top() - clipped_caret.center().y).abs() <= 1.5
+                    || popup.bottom() <= 800.0 - crate::ui::popup::VIEWPORT_MARGIN + 1.0,
+                "popup={popup:?} caret={clipped_caret:?}"
+            );
+        }
+        egui::Align2::LEFT_BOTTOM => {
+            assert!(
+                (popup.bottom() - clipped_caret.center().y).abs() <= 1.5
+                    || popup.top() >= crate::ui::popup::VIEWPORT_MARGIN - 1.0,
+                "popup={popup:?} caret={clipped_caret:?}"
+            );
+        }
+        other => panic!("unexpected pivot {other:?}"),
+    }
+}
+
+#[test]
+fn source_pin_picker_clears_active_text_line_across_latex_font_pt_and_dpi() {
+    let min_pt = *crate::settings::LATEX_FONT_PT_RANGE.start();
+    let max_pt = *crate::settings::LATEX_FONT_PT_RANGE.end();
+    for scale in [1.0_f32, 1.5, 2.0] {
+        for font_pt in [min_pt, crate::theme::UI_FONT_SIZE, max_pt] {
+            let mut app = app();
+            app.latex_font_pt = font_pt;
+            app.pins.store.slots[0] = Some(formula("x+y"));
+            let context = egui::Context::default();
+            context.set_pixels_per_point(scale);
+            crate::theme::ThemeTokens::apply_style(&context);
+
+            let text = "g y p q α ∫ + ".to_string();
+            let end = text.chars().count();
+            prepare_source(&mut app, &context, &text, end, end);
+            for _ in 0..3 {
+                full_frame(&mut app, &context, vec![]);
+            }
+            let caret = app.pins.source_caret.expect("source_caret");
+            full_frame(&mut app, &context, vec![pin_shortcut_event()]);
+            full_frame(&mut app, &context, vec![]);
+
+            assert!(app.pins.open);
+            assert!(app.pins.placement == Placement::Source);
+            let popup = app.pins.popup.expect("source pin popup rect");
+            assert!(
+                popup.bottom() <= caret.top() - crate::ui::popup::CARET_GAP + 1.0,
+                "scale={scale} font_pt={font_pt}: popup {popup:?} overlapped source caret {caret:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn viewport_resize_reclamps_caret_picker_without_flipping_sides() {
+    for (source, expect_below, position) in [
+        (false, true, egui::pos2(920.0, 120.0)),
+        (false, false, egui::pos2(920.0, 720.0)),
+        (true, false, egui::pos2(920.0, 740.0)),
+    ] {
+        let mut app = app();
+        app.pins.store.slots[0] = Some(formula("a+b+c+d+e+f+g+h+i+j"));
+        let caret = egui::Rect::from_min_size(position, egui::vec2(2.0, 24.0));
+        if source {
+            app.pins.source_caret = Some(caret);
+            app.pins.placement = Placement::Source;
+        } else {
+            app.pins.canvas_caret = Some(caret);
+            app.pins.placement = Placement::Canvas;
+        }
+        app.open_pins();
+
+        let context = egui::Context::default();
+        let initial_size = egui::vec2(1100.0, 800.0);
+        caret_popup_frame(&mut app, &context, initial_size, vec![], source);
+        caret_popup_frame(&mut app, &context, initial_size, vec![], source);
+
+        let initial_locked = app.pins.locked_placement.unwrap();
+        let expected_pivot = if expect_below {
+            egui::Align2::LEFT_TOP
+        } else {
+            egui::Align2::LEFT_BOTTOM
+        };
+        assert_eq!(initial_locked.1, expected_pivot);
+
+        // Shrink viewport both horizontally and vertically.
+        let resized = egui::vec2(620.0, 360.0);
+        caret_popup_frame(&mut app, &context, resized, vec![], source);
+        caret_popup_frame(&mut app, &context, resized, vec![], source);
+
+        let popup = app.pins.popup.unwrap();
+        assert_eq!(app.pins.locked_placement.unwrap().1, expected_pivot);
+        assert!(popup.left() >= 0.0, "{popup:?}");
+        assert!(popup.right() <= resized.x, "{popup:?}");
+        assert!(popup.top() >= 0.0, "{popup:?}");
+        assert!(popup.bottom() <= resized.y, "{popup:?}");
+        assert!(
+            popup.left() < initial_locked.0.x,
+            "{popup:?} {initial_locked:?}"
+        );
+        if expect_below {
+            assert!(
+                popup.top() < initial_locked.0.y,
+                "{popup:?} {initial_locked:?}"
+            );
+        } else {
+            assert!(
+                popup.bottom() < initial_locked.0.y,
+                "{popup:?} {initial_locked:?}"
+            );
         }
     }
 }
@@ -2287,6 +2646,143 @@ fn clear_previews_and_notation_render_differ_for_textbook_geometry() {
     );
     app.pins.clear_previews();
     assert!(app.pins.previews.is_empty());
+}
+
+#[test]
+fn reopening_and_mode_switching_pins_render_exact_frame_one_without_snap_or_idle_repaints() {
+    fn visit_text(shape: &egui::Shape, needle: &str) -> bool {
+        match shape {
+            egui::Shape::Text(text_shape) => text_shape.galley.text().contains(needle),
+            egui::Shape::Vec(children) => children.iter().any(|child| visit_text(child, needle)),
+            _ => false,
+        }
+    }
+    let has_text = |output: &egui::FullOutput, needle: &str| {
+        output
+            .shapes
+            .iter()
+            .any(|clipped| visit_text(&clipped.shape, needle))
+    };
+
+    for scale in [1.0_f32, 1.5, 2.0] {
+        for placement in [Placement::Footer, Placement::Canvas, Placement::Source] {
+            let mut app = app();
+            let empty_label = app.tr(TextKey::PinsEmpty).to_owned();
+            let full_label = app.tr(TextKey::PinsSlotsFull).to_owned();
+            app.pins.store.slots[0] = Some(formula("x"));
+            let context = egui::Context::default();
+            context.set_pixels_per_point(scale);
+            crate::theme::ThemeTokens::apply_style(&context);
+            let mut time = 1.0_f64;
+
+            let timed_full_frame = |app: &mut App, current_time: f64| -> egui::FullOutput {
+                let mut output = context.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1100.0, 800.0),
+                        )),
+                        time: Some(current_time),
+                        ..Default::default()
+                    },
+                    |ui| app.draw_ui(ui),
+                );
+                output.textures_delta.clear();
+                output
+            };
+
+            let prepare_open = |app: &mut App| {
+                app.pins.placement = placement;
+                match placement {
+                    Placement::Footer => {}
+                    Placement::Canvas => {
+                        app.pins.canvas_caret = Some(egui::Rect::from_min_size(
+                            egui::pos2(900.0, 620.0),
+                            egui::vec2(2.0, 24.0),
+                        ));
+                    }
+                    Placement::Source => {
+                        app.pins.source_caret = Some(egui::Rect::from_min_size(
+                            egui::pos2(200.0, 720.0),
+                            egui::vec2(2.0, 24.0),
+                        ));
+                    }
+                }
+                app.open_pins();
+            };
+
+            // Warm up toolbar anchor in Footer mode.
+            timed_full_frame(&mut app, time);
+
+            // 1. Open short picker: Frame 0 paints immediately and matches Frame 1.
+            prepare_open(&mut app);
+            time += 0.02;
+            let short_f0 = timed_full_frame(&mut app, time);
+            assert!(
+                has_text(&short_f0, &empty_label),
+                "scale={scale}: pin rows must render on Frame 0 without sizing pass"
+            );
+            let short_rect0 = app.pins.popup.expect("short Frame 0 rect");
+            time += 0.02;
+            let _ = timed_full_frame(&mut app, time);
+            let short_rect1 = app.pins.popup.expect("short Frame 1 rect");
+            assert!(
+                (short_rect0.min - short_rect1.min).length() <= 0.5
+                    && (short_rect0.max - short_rect1.max).length() <= 0.5,
+                "scale={scale}: short Frame 0 {short_rect0:?} != Frame 1 {short_rect1:?}"
+            );
+
+            // 2. Dismiss, replace slot 0 with wide formula, reopen: Frame 0 matches Frame 1 with zero snap.
+            app.dismiss_pin_navigation();
+            app.pins.store.slots[0] = Some(formula("a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t+u+v"));
+            app.pins.previews.clear();
+            prepare_open(&mut app);
+            time += 0.02;
+            let wide_f0 = timed_full_frame(&mut app, time);
+            assert!(has_text(&wide_f0, &empty_label));
+            let wide_rect0 = app.pins.popup.expect("wide Frame 0 rect");
+            assert!(wide_rect0.width() > short_rect0.width() + 100.0);
+            time += 0.02;
+            let _ = timed_full_frame(&mut app, time);
+            let wide_rect1 = app.pins.popup.expect("wide Frame 1 rect");
+            assert!(
+                (wide_rect0.min - wide_rect1.min).length() <= 0.5
+                    && (wide_rect0.max - wide_rect1.max).length() <= 0.5,
+                "scale={scale}: wide reopen snapped Frame 0 {wide_rect0:?} -> Frame 1 {wide_rect1:?}"
+            );
+
+            // 3. Reopen in replacement mode (taller due to PinsSlotsFull header): Frame 0 matches Frame 1.
+            app.dismiss_pin_navigation();
+            app.pins.pending = Some(formula("z"));
+            prepare_open(&mut app);
+            time += 0.02;
+            let rep_f0 = timed_full_frame(&mut app, time);
+            assert!(has_text(&rep_f0, &full_label));
+            let rep_rect0 = app.pins.popup.expect("replacement Frame 0 rect");
+            assert!(rep_rect0.height() > wide_rect0.height() + 4.0);
+            time += 0.02;
+            let _ = timed_full_frame(&mut app, time);
+            let rep_rect1 = app.pins.popup.expect("replacement Frame 1 rect");
+            assert!(
+                (rep_rect0.min - rep_rect1.min).length() <= 0.5
+                    && (rep_rect0.max - rep_rect1.max).length() <= 0.5,
+                "scale={scale}: replacement snapped Frame 0 {rep_rect0:?} -> Frame 1 {rep_rect1:?}"
+            );
+
+            // 4. Settled pins picker produces zero immediate idle repaints.
+            for _ in 0..12 {
+                time += 0.02;
+                let _ = timed_full_frame(&mut app, time);
+            }
+            let idle = timed_full_frame(&mut app, time + 0.2);
+            assert!(
+                idle.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+                    >= std::time::Duration::from_secs(1),
+                "scale={scale}: unexpected idle repaint while pins open: {:?}",
+                idle.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+            );
+        }
+    }
 }
 
 mod drag_capture_tests;

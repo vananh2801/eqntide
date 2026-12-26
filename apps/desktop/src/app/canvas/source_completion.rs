@@ -1,16 +1,16 @@
 //! Caret-anchored LaTeX source box command autocomplete and placeholder `Tab` navigation.
 
 use super::{App, StartupFocus};
-use crate::{commands, i18n::TextKey, theme};
+use crate::{commands, i18n::TextKey};
 use eframe::egui::{
     self,
     text::{CCursor, CCursorRange},
-    Rect,
+    Align2, Pos2, Rect,
 };
-use std::time::Instant;
-
-const SOURCE_POPUP_WIDTH: f32 = 260.0;
-const SOURCE_LIST_MAX_HEIGHT: f32 = 220.0;
+use std::{
+    sync::{Arc, Weak},
+    time::Instant,
+};
 
 /// Transient autocomplete state for the bottom `LaTeX source` editor.
 #[derive(Default)]
@@ -31,8 +31,14 @@ pub(in crate::app) struct SourceCompletionState {
     popup_interacted: bool,
     /// Last cumulative frame number in which `draw_latex_panel` serviced this popup.
     last_frame: Option<u64>,
-    /// Last rendered popup height bucket (`Some(true)` for `> 8`, `Some(false)` for `<= 8`, `None` when closed).
-    last_tall_bucket: Option<bool>,
+    /// Locked `(anchor, pivot)` placement captured when the active `\token` popup opens.
+    locked_placement: Option<(Pos2, Align2)>,
+    /// Start byte offset of the `\token` whose placement is currently locked.
+    locked_token_start: Option<usize>,
+    /// Cached suggestion list keyed by source text and caret index to skip idle catalog scans.
+    cached_suggestions: Option<CachedSourceSuggestions>,
+    /// Cached active-row caret bounds keyed by galley identity, cursor, viewport, and font size.
+    cached_caret: Option<CachedSourceCaret>,
     /// Last rendered popup rectangle exposed to UI tests.
     #[cfg(test)]
     pub(in crate::app) popup_rect: Option<Rect>,
@@ -47,11 +53,25 @@ impl SourceCompletionState {
         self.token_owner = None;
         self.popup_interacted = false;
         self.last_frame = None;
-        self.last_tall_bucket = None;
+        self.locked_placement = None;
+        self.locked_token_start = None;
+        self.cached_suggestions = None;
         #[cfg(test)]
         {
             self.popup_rect = None;
         }
+    }
+
+    /// Returns the locked `(anchor, pivot)` placement for UI regression tests.
+    #[cfg(test)]
+    pub(in crate::app) fn locked_placement(&self) -> Option<(Pos2, Align2)> {
+        self.locked_placement
+    }
+
+    /// Returns the latest tracked caret rectangle for UI regression tests.
+    #[cfg(test)]
+    pub(in crate::app) fn caret_rect(&self) -> Option<Rect> {
+        self.caret_rect
     }
 
     /// Returns the active `\token` ownership key when the suggestion popup is open.
@@ -59,19 +79,86 @@ impl SourceCompletionState {
         self.open.then_some(self.token_owner.as_deref()).flatten()
     }
 
-    /// Records the `TextEdit` caret rectangle and cursor range in window coordinates.
-    pub(in crate::app) fn sync_caret(&mut self, output: &egui::text_edit::TextEditOutput) {
+    /// Records the `TextEdit` active-row caret rectangle at most once per change and shares it when focused.
+    pub(in crate::app) fn sync_caret(
+        &mut self,
+        output: &egui::text_edit::TextEditOutput,
+        viewport: Rect,
+        font_pt: f32,
+    ) -> Option<Rect> {
         if let Some(cursor) = output.cursor_range {
             self.last_cursor = Some(cursor);
+            let rect = self.resolve_caret_rect(output, cursor.primary, viewport, font_pt);
+            return Some(rect);
         }
-        if let Some(cursor) = output.cursor_range.or(self.last_cursor) {
-            self.caret_rect = Some(
-                output
-                    .galley
-                    .pos_from_cursor(cursor.primary)
-                    .translate(output.galley_pos.to_vec2()),
-            );
+        if self.open {
+            if let Some(cursor) = self.last_cursor {
+                self.resolve_caret_rect(output, cursor.primary, viewport, font_pt);
+            }
         }
+        None
+    }
+
+    fn resolve_caret_rect(
+        &mut self,
+        output: &egui::text_edit::TextEditOutput,
+        cursor: CCursor,
+        viewport: Rect,
+        font_pt: f32,
+    ) -> Rect {
+        let cache_hit = !output.response.changed()
+            && self.cached_caret.as_ref().is_some_and(|cached| {
+                cached.cursor == cursor
+                    && cached.galley_pos == output.galley_pos
+                    && cached.viewport == viewport
+                    && cached.font_pt == font_pt
+                    && cached
+                        .galley
+                        .upgrade()
+                        .is_some_and(|cached_galley| Arc::ptr_eq(&cached_galley, &output.galley))
+            });
+        if cache_hit {
+            if let Some(rect) = self.caret_rect {
+                return rect;
+            }
+        }
+        let rect = crate::ui::popup::text_edit_caret_rect(output, cursor, viewport);
+        self.caret_rect = Some(rect);
+        self.cached_caret = Some(CachedSourceCaret {
+            cursor,
+            galley_pos: output.galley_pos,
+            viewport,
+            font_pt,
+            galley: Arc::downgrade(&output.galley),
+        });
+        rect
+    }
+
+    fn resolve_suggestions(
+        &mut self,
+        latex: &str,
+        caret_chars: usize,
+        force_refresh: bool,
+    ) -> Option<(commands::ActiveToken, Arc<Vec<commands::Command>>)> {
+        if !force_refresh {
+            if let Some(cached) = &self.cached_suggestions {
+                if cached.caret_chars == caret_chars && cached.latex == latex {
+                    return Some((cached.token.clone(), Arc::clone(&cached.candidates)));
+                }
+            }
+        }
+        let Some((token, candidates)) = active_source_suggestions(latex, caret_chars) else {
+            self.cached_suggestions = None;
+            return None;
+        };
+        let candidates = Arc::new(candidates);
+        self.cached_suggestions = Some(CachedSourceSuggestions {
+            latex: latex.to_owned(),
+            caret_chars,
+            token: token.clone(),
+            candidates: Arc::clone(&candidates),
+        });
+        Some((token, candidates))
     }
 
     fn open_for(&mut self, token: &commands::ActiveToken) {
@@ -107,7 +194,10 @@ impl App {
             &self.latex,
             self.source_completion.last_cursor,
         );
-        let Some((_, candidates)) = active_source_suggestions(&self.latex, caret_chars) else {
+        let Some((_, candidates)) =
+            self.source_completion
+                .resolve_suggestions(&self.latex, caret_chars, false)
+        else {
             self.source_completion.dismiss();
             return false;
         };
@@ -292,21 +382,25 @@ impl App {
             return;
         };
         let caret_chars = usize::from(cursor.primary.index);
-        let mut draw_candidates = None;
+        let mut draw_state = None;
 
         if changed && pre_input.user_edited_text {
-            if let Some((token, candidates)) = active_source_suggestions(&self.latex, caret_chars)
+            if let Some((token, candidates)) = self
+                .source_completion
+                .resolve_suggestions(&self.latex, caret_chars, true)
                 .filter(|(_, candidates)| !candidates.is_empty())
             {
                 self.source_completion.open_for(&token);
-                draw_candidates = Some(candidates);
+                draw_state = Some((token, candidates));
             } else {
                 self.source_completion.dismiss();
             }
         } else if changed {
             self.source_completion.dismiss();
         } else if self.source_completion.open {
-            if let Some((token, candidates)) = active_source_suggestions(&self.latex, caret_chars)
+            if let Some((token, candidates)) = self
+                .source_completion
+                .resolve_suggestions(&self.latex, caret_chars, false)
                 .filter(|(_, candidates)| !candidates.is_empty())
             {
                 let next_owner = token_owner_key(&token);
@@ -319,14 +413,14 @@ impl App {
                         .selected
                         .min(candidates.len().saturating_sub(1));
                 }
-                draw_candidates = Some(candidates);
+                draw_state = Some((token, candidates));
             } else {
                 self.source_completion.dismiss();
             }
         }
 
-        if let Some(candidates) = draw_candidates {
-            self.draw_source_completion_popup(ui, latex_id, latex_response, candidates);
+        if let Some((token, candidates)) = draw_state {
+            self.draw_source_completion_popup(ui, latex_id, latex_response, &token, &candidates);
         }
         if ui.memory(|mem| mem.has_focus(latex_id)) {
             ui.memory_mut(|mem| {
@@ -348,7 +442,8 @@ impl App {
         ui: &mut egui::Ui,
         latex_id: egui::Id,
         latex_response: &egui::Response,
-        candidates: Vec<commands::Command>,
+        token: &commands::ActiveToken,
+        candidates: &[commands::Command],
     ) {
         if candidates.is_empty() {
             self.source_completion.dismiss();
@@ -359,28 +454,69 @@ impl App {
             return;
         };
 
-        let bounds = ui.input(|input| input.viewport_rect()).shrink(8.0);
-        let margin = egui::Frame::popup(ui.style()).total_margin().sum();
-        let width = SOURCE_POPUP_WIDTH.min((bounds.width() - margin.x).max(160.0));
+        let bounds = crate::ui::popup::caret_popup_bounds(ui);
+        let popup_frame = egui::Frame::popup(ui.style());
+        let margin = popup_frame.total_margin().sum();
+        let width = crate::ui::popup::latex_popup_width(bounds, margin);
         let row_height = crate::ui::scroll::button_row_height(ui);
-        let row_stride = row_height + ui.spacing().item_spacing.y;
-        let is_tall = candidates.len() > 8;
-        let list_height = if is_tall {
-            SOURCE_LIST_MAX_HEIGHT
-        } else {
-            candidates.len() as f32 * row_stride
+        let item_spacing_y = ui.spacing().item_spacing.y;
+        let is_tall = candidates.len() > crate::ui::popup::LATEX_POPUP_MAX_VISIBLE_ROWS;
+        let list_max_height =
+            crate::ui::popup::latex_popup_list_max_height(row_height, item_spacing_y);
+        let hint_text = self.tr(TextKey::CompletionSourceSelectHint);
+        let hint_height = egui::WidgetText::from(egui::RichText::new(hint_text).weak())
+            .into_galley(
+                ui,
+                Some(egui::TextWrapMode::Truncate),
+                width,
+                egui::TextStyle::Body,
+            )
+            .size()
+            .y;
+        let max_inner_height = list_max_height + item_spacing_y + hint_height;
+        let max_height = max_inner_height + margin.y;
+        let ppp = ui.ctx().pixels_per_point();
+        let (anchor, pivot) = match self.source_completion.locked_placement {
+            Some((locked_anchor, locked_pivot))
+                if self.source_completion.locked_token_start == Some(token.start_byte) =>
+            {
+                let clamped = crate::ui::popup::clamp_locked_placement(
+                    locked_anchor,
+                    locked_pivot,
+                    bounds,
+                    width,
+                    max_height,
+                    margin,
+                    ppp,
+                );
+                (clamped, locked_pivot)
+            }
+            _ => {
+                let placement = self.caret_popup_position(ui, caret, width, max_inner_height);
+                self.source_completion.locked_placement = Some(placement);
+                self.source_completion.locked_token_start = Some(token.start_byte);
+                placement
+            }
         };
-        let hint_height =
-            ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
-        let (anchor, pivot) =
-            self.caret_popup_position(ui, caret, width, list_height + hint_height);
 
-        let needs_sizing_pass = pivot == egui::Align2::LEFT_BOTTOM
-            && matches!(
-                (self.source_completion.last_tall_bucket, is_tall),
-                (None, _) | (Some(false), true)
-            );
-        self.source_completion.last_tall_bucket = Some(is_tall);
+        let list_height = if is_tall {
+            list_max_height
+        } else {
+            candidates.len() as f32 * row_height
+                + candidates.len().saturating_sub(1) as f32 * item_spacing_y
+        };
+        let exact_outer_size = egui::Vec2::new(
+            width + margin.x,
+            list_height + item_spacing_y + hint_height + margin.y,
+        );
+        let top_left = crate::ui::popup::exact_top_left_for_anchor(
+            anchor,
+            pivot,
+            bounds,
+            exact_outer_size.x,
+            exact_outer_size.y,
+            ppp,
+        );
 
         let tokens = self.theme_tokens(ui);
         let selected = self
@@ -390,51 +526,54 @@ impl App {
         let scroll_to_selected = std::mem::take(&mut self.source_completion.needs_scroll);
         let mut accept = None;
 
-        let output = crate::ui::popup::anchored_area(
+        let output = crate::ui::popup::exact_size_area(
+            ui.ctx(),
             egui::Id::unique("source-command-popup"),
-            anchor,
-            pivot,
+            top_left,
+            exact_outer_size,
         )
-        .sizing_pass(needs_sizing_pass)
         .show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
+            popup_frame.show(ui, |ui| {
                 ui.set_width(width);
-                let mut render_row =
-                    |ui: &mut egui::Ui, index: usize, command: commands::Command| {
-                        let is_selected = index == selected;
-                        let item_text = format!(
-                            "\\{}   {}",
-                            command.name,
-                            crate::i18n::palette_item_label(self.language, command.label)
-                        );
-                        let button = egui::Button::selectable(is_selected, item_text)
-                            .corner_radius(theme::COMPACT_CORNER_RADIUS)
-                            .truncate()
-                            .min_size(egui::Vec2::new(0.0, row_height));
-                        let resp = if is_selected {
-                            crate::ui::controls::with_selectable_style(ui, tokens, true, |ui| {
-                                ui.add(button)
-                            })
-                        } else {
-                            ui.add(button)
-                        };
-                        if resp.clicked() {
-                            accept = Some(index);
-                        }
-                        resp
-                    };
+                ui.set_max_width(width);
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                let mut render_row = |ui: &mut egui::Ui,
+                                      index: usize,
+                                      command: commands::Command,
+                                      row_width: f32| {
+                    let resp = crate::ui::popup::latex_suggestion_row(
+                        ui,
+                        tokens,
+                        index == selected,
+                        row_width,
+                        row_height,
+                        command.name,
+                        crate::i18n::palette_item_label(self.language, command.label),
+                    );
+                    if resp.clicked() {
+                        accept = Some(index);
+                    }
+                    resp
+                };
                 if is_tall {
+                    let scroll_row_width = crate::ui::popup::latex_popup_row_width(width, true);
                     crate::ui::scroll::show_styled_scroll_rows(
                         ui,
                         tokens,
                         egui::ScrollArea::vertical()
                             .id_salt("source-command-suggestions")
-                            .min_scrolled_height(SOURCE_LIST_MAX_HEIGHT)
-                            .max_height(SOURCE_LIST_MAX_HEIGHT)
+                            .min_scrolled_height(list_max_height)
+                            .max_height(list_max_height)
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                            )
                             .auto_shrink([false, false]),
                         row_height,
                         candidates.len(),
                         |ui, row_range| {
+                            let row_width = scroll_row_width.min(ui.available_width()).max(1.0);
+                            ui.set_max_width(row_width);
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                             if scroll_to_selected {
                                 crate::ui::scroll::scroll_to_virtual_row(
                                     ui,
@@ -444,19 +583,19 @@ impl App {
                                 );
                             }
                             for index in row_range {
-                                render_row(ui, index, candidates[index]);
+                                render_row(ui, index, candidates[index], row_width);
                             }
                         },
                     );
                 } else {
+                    let row_width = crate::ui::popup::latex_popup_row_width(width, false)
+                        .min(ui.available_width())
+                        .max(1.0);
                     for (index, &command) in candidates.iter().enumerate() {
-                        let resp = render_row(ui, index, command);
-                        if index == selected && scroll_to_selected {
-                            resp.scroll_to_me(None);
-                        }
+                        render_row(ui, index, command, row_width);
                     }
                 }
-                ui.weak(self.tr(TextKey::CompletionSourceSelectHint));
+                ui.add(egui::Label::new(egui::RichText::new(hint_text).weak()).truncate());
             });
         });
 
@@ -508,7 +647,10 @@ impl App {
             &self.latex,
             self.source_completion.last_cursor,
         );
-        let Some((token, candidates)) = active_source_suggestions(&self.latex, caret_chars) else {
+        let Some((token, candidates)) =
+            self.source_completion
+                .resolve_suggestions(&self.latex, caret_chars, false)
+        else {
             self.source_completion.dismiss();
             self.menu_navigation.reset();
             return;
@@ -552,6 +694,21 @@ impl App {
         self.source_completion.last_cursor = Some(after_cursor);
         self.menu_navigation.reset();
     }
+}
+
+struct CachedSourceSuggestions {
+    latex: String,
+    caret_chars: usize,
+    token: commands::ActiveToken,
+    candidates: Arc<Vec<commands::Command>>,
+}
+
+struct CachedSourceCaret {
+    cursor: CCursor,
+    galley_pos: Pos2,
+    viewport: Rect,
+    font_pt: f32,
+    galley: Weak<egui::Galley>,
 }
 
 fn active_source_token(latex: &str, caret_chars: usize) -> Option<commands::ActiveToken> {

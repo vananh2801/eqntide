@@ -44,7 +44,8 @@ impl App {
         }
         let height = (ui.available_height() - 2.0 * theme::SPACE_LG).max(12.0);
         let pal = self.active_canvas_palette(ui.visuals().dark_mode);
-        egui::Frame::new()
+        let mut command_cursor = None;
+        let output = egui::Frame::new()
             .fill(pal.bg)
             .corner_radius(theme::SURFACE_CORNER_RADIUS)
             .stroke(Stroke::NONE)
@@ -312,17 +313,26 @@ impl App {
                     }
                     self.draw_mode_popup(ui, origin, scale);
                     self.keyboard_handled = false;
+                    let canvas_viewport = ui.clip_rect();
                     let cursor = self
                         .caret_rect(origin, scale)
                         .unwrap_or(Rect::from_min_size(origin, Vec2::new(1.0, 24.0)));
-                    self.sync_canvas_pin_caret(cursor);
-                    if self.command_input.is_some() && ui.is_enabled() {
-                        self.draw_command_popup(ui, cursor.left_bottom() + Vec2::new(0.0, 6.0));
-                    }
-                    self.draw_editor_pin_popup(ui, false);
+                    let visible_caret =
+                        crate::ui::popup::clip_caret_to_viewport(cursor, canvas_viewport);
+                    self.sync_canvas_pin_caret(visible_caret);
+                    command_cursor = Some(visible_caret);
                 })
             })
-            .inner
+            .inner;
+        // Render floating foreground popups outside `formula-scroll` so their internal
+        // widgets (such as `TextEdit` cursor tracking) never emit scroll targets into the canvas.
+        if let Some(cursor) = command_cursor {
+            if self.command_input.is_some() && ui.is_enabled() {
+                self.draw_command_popup(ui, cursor);
+            }
+        }
+        self.draw_editor_pin_popup(ui, false);
+        output
     }
 
     /// Renders the synchronized multiline LaTeX source editor panel beneath the canvas.
@@ -393,8 +403,13 @@ impl App {
                                     .font(egui::FontId::monospace(self.latex_font_pt)),
                             )
                             .show(ui);
-                        self.sync_source_pin_caret(&output);
-                        self.source_completion.sync_caret(&output);
+                        let source_viewport = ui.clip_rect();
+                        let shared_caret = self.source_completion.sync_caret(
+                            &output,
+                            source_viewport,
+                            self.latex_font_pt,
+                        );
+                        self.sync_source_pin_caret(&output, source_viewport, shared_caret);
                         output.response
                     })
                     .inner
