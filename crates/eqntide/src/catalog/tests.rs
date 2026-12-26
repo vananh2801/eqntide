@@ -682,3 +682,195 @@ fn backsim_catalog_entry_round_trips_distinctly_from_sim() {
         assert_eq!(roundtrip_omml(&math).to_latex(), command);
     }
 }
+
+#[test]
+fn every_command_recipe_is_unique_and_insertable() {
+    let mut seen = std::collections::HashSet::new();
+    for &(name, label, source) in COMMANDS {
+        assert!(!name.is_empty(), "empty command name");
+        assert!(!label.trim().is_empty(), "empty label for `{name}`");
+        assert!(!source.is_empty(), "empty source for `{name}`");
+        assert!(
+            seen.insert(name),
+            "duplicate command `{name}` in catalog::COMMANDS"
+        );
+        template(source)
+            .unwrap_or_else(|err| panic!("template for `{name}` (`{source}`) failed: {err}"));
+    }
+}
+
+#[test]
+fn commands_catalog_includes_expanded_standalone_templates() {
+    let by_name: std::collections::HashMap<&str, &str> = COMMANDS
+        .iter()
+        .map(|&(name, _, source)| (name, source))
+        .collect();
+
+    for (name, expected_source) in [
+        ("sqrt[]{}", r"\sqrt[#?]{#?}"),
+        ("lim_{ \\rightarrow }", r"\lim_{#? \rightarrow #?}"),
+        ("min_{}", r"\min_{#?}"),
+        ("max_{}", r"\max_{#?}"),
+        ("matrix", r"\begin{matrix} #? & #? \\ #? & #? \end{matrix}"),
+        (
+            "vmatrix",
+            r"\begin{vmatrix} #? & #? \\ #? & #? \end{vmatrix}",
+        ),
+        (
+            "Vmatrix",
+            r"\begin{Vmatrix} #? & #? \\ #? & #? \end{Vmatrix}",
+        ),
+        (
+            "Bmatrix",
+            r"\begin{Bmatrix} #? & #? \\ #? & #? \end{Bmatrix}",
+        ),
+        (
+            "aligned",
+            r"\begin{aligned} #? & #? \\ #? & #? \end{aligned}",
+        ),
+        (
+            "begin{matrix}",
+            r"\begin{matrix} #? & #? \\ #? & #? \end{matrix}",
+        ),
+        (
+            "begin{pmatrix}",
+            r"\begin{pmatrix} #? & #? \\ #? & #? \end{pmatrix}",
+        ),
+        (
+            "begin{bmatrix}",
+            r"\begin{bmatrix} #? & #? \\ #? & #? \end{bmatrix}",
+        ),
+        (
+            "begin{vmatrix}",
+            r"\begin{vmatrix} #? & #? \\ #? & #? \end{vmatrix}",
+        ),
+        (
+            "begin{Vmatrix}",
+            r"\begin{Vmatrix} #? & #? \\ #? & #? \end{Vmatrix}",
+        ),
+        (
+            "begin{Bmatrix}",
+            r"\begin{Bmatrix} #? & #? \\ #? & #? \end{Bmatrix}",
+        ),
+        (
+            "begin{cases}",
+            r"\begin{cases} #? & #? \\ #? & #? \end{cases}",
+        ),
+        (
+            "begin{aligned}",
+            r"\begin{aligned} #? & #? \\ #? & #? \end{aligned}",
+        ),
+        ("begin{array}{l}", r"\begin{array}{l} #? \\ #? \end{array}"),
+        (
+            "begin{gathered}",
+            r"\begin{gathered} #? \\ #? \end{gathered}",
+        ),
+        ("mathbb{R}", r"\mathbb{R}"),
+        ("mathbb{Z}", r"\mathbb{Z}"),
+        ("mathbb{N}", r"\mathbb{N}"),
+        ("mathbb{Q}", r"\mathbb{Q}"),
+        ("mathbb{C}", r"\mathbb{C}"),
+        ("overbrace{}^{}", r"\overbrace{#?}^{#?}"),
+        ("underbrace{}_{}", r"\underbrace{#?}_{#?}"),
+        ("overbracket{}^{}", r"\overbracket{#?}^{#?}"),
+        ("underbracket{}_{}", r"\underbracket{#?}_{#?}"),
+        ("xrightarrow[]{}", r"\xrightarrow[#?]{#?}"),
+        ("xleftarrow[]{}", r"\xleftarrow[#?]{#?}"),
+        (
+            r"overset{}{\underset{}{}}",
+            r"\overset{#?}{\underset{#?}{#?}}",
+        ),
+        (r"overset{}{\overline{}}", r"\overset{#?}{\overline{#?}}"),
+        (
+            r"underset{}{\underline{}}",
+            r"\underset{#?}{\underline{#?}}",
+        ),
+        ("mathord", r"\mathord{#?}"),
+        ("enclose{longdiv}{}", r"\enclose{longdiv}{#?}"),
+        ("enclose{roundedbox}{}", r"\enclose{roundedbox}{#?}"),
+        (
+            "enclose{horizontalstrike}{}",
+            r"\enclose{horizontalstrike}{#?}",
+        ),
+        ("textstyle", r"\textstyle{#?}"),
+        ("displaystyle", r"\displaystyle{#?}"),
+    ] {
+        assert_eq!(
+            by_name.get(name).copied(),
+            Some(expected_source),
+            "unexpected recipe for `{name}`"
+        );
+    }
+
+    for operator in [
+        "int",
+        "iint",
+        "iiint",
+        "oint",
+        "oiint",
+        "oiiint",
+        "varointclockwise",
+        "ointctrclockwise",
+        "sum",
+        "prod",
+        "coprod",
+        "bigcup",
+        "bigcap",
+        "bigwedge",
+        "bigvee",
+        "bigotimes",
+        "bigoplus",
+        "bigodot",
+    ] {
+        for (suffix, expected_tag) in [
+            ("_{}", "munder"),
+            ("_{}^{}", "munderover"),
+            (r"\nolimits_{}", "msub"),
+            (r"\nolimits_{}^{}", "msubsup"),
+        ] {
+            let name = format!("{operator}{suffix}");
+            let expected_source = match suffix {
+                "_{}" => format!("\\{operator}_{{#?}}"),
+                "_{}^{}" => format!("\\{operator}_{{#?}}^{{#?}}"),
+                r"\nolimits_{}" => format!("\\{operator}\\nolimits_{{#?}}"),
+                _ => format!("\\{operator}\\nolimits_{{#?}}^{{#?}}"),
+            };
+            let source = by_name
+                .get(name.as_str())
+                .copied()
+                .unwrap_or_else(|| panic!("missing `{name}` from catalog::COMMANDS"));
+            assert_eq!(source, expected_source);
+            let parsed = template(source)
+                .unwrap_or_else(|err| panic!("template for `{name}` failed: {err}"));
+            assert_eq!(parsed.tag, expected_tag, "`{name}`");
+        }
+    }
+}
+
+#[test]
+fn contextual_commands_are_exported_and_disjoint_from_standalone_commands() {
+    let standalone: std::collections::HashSet<&str> =
+        COMMANDS.iter().map(|&(name, _, _)| name).collect();
+    let expected = [
+        ("limits", r"\limits"),
+        ("nolimits", r"\nolimits"),
+        ("right", r"\right"),
+        ("middle", r"\middle"),
+    ];
+    assert_eq!(CONTEXTUAL_COMMANDS.len(), expected.len());
+    for (expected_name, expected_source) in expected {
+        let entry = CONTEXTUAL_COMMANDS
+            .iter()
+            .find(|&&(name, _, _)| name == expected_name)
+            .unwrap_or_else(|| panic!("missing contextual command `{expected_name}`"));
+        assert!(
+            !entry.1.trim().is_empty(),
+            "empty label for `{expected_name}`"
+        );
+        assert_eq!(entry.2, expected_source);
+        assert!(
+            !standalone.contains(expected_name),
+            "contextual command `{expected_name}` must not appear in standalone COMMANDS"
+        );
+    }
+}

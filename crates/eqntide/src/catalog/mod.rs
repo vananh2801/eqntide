@@ -7,13 +7,14 @@
 //! catalog! macro
 //!   ├── SYMBOLS  (lookup table for `\word` ─▶ MathML leaf & `mathml_to_latex` reverse map)
 //!   ├── ENTRIES  (desktop toolbar palette items with `#?` slot placeholders)
-//!   ├── PALETTE  (flat `(group, label, latex)` metadata slice)
-//!   └── COMMANDS (slash-command completion candidates)
+//!   ├── PALETTE             (flat `(group, label, latex)` metadata slice)
+//!   ├── COMMANDS            (standalone slash-command completion candidates)
+//!   └── CONTEXTUAL_COMMANDS (context-dependent completion candidates)
 //! ```
 
 pub(crate) mod lookup;
 mod templates;
-pub use lookup::{symbol, COMMANDS, ENTRIES, PALETTE, SYMBOLS};
+pub use lookup::{symbol, COMMANDS, CONTEXTUAL_COMMANDS, ENTRIES, PALETTE, SYMBOLS};
 
 pub use templates::{attaches_to_previous, matrix, preview_template, template, tooltip_source};
 
