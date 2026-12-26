@@ -34,11 +34,11 @@ In Math mode, a backslash (\) SHALL start command entry on the Equation canvas. 
 - **THEN** the canvas inserts slot ten exactly once without Enter or a trailing digit
 
 ### Requirement: Command suggestion navigation and Tab name completion without committing
-The Equation canvas command popup SHALL suggest matches for the active `\token` except `\pin` (filtering redundant bound/delimiter templates on non-empty bounds/args and replacing empty frames in full), auto-opening on edits and on `Ctrl+Space` on a `\token`. When open, `Up`/`Down` navigate, `Enter`/click accept and close, and `Esc` hides only the list. `Tab`/`Shift+Tab` SHALL jump across empty `[]`/`{}` slots instead. Manual scroll persists until selection or edits scroll it.
+The Equation canvas command popup SHALL suggest matches for the active `\token` except `\pin` (filtering redundant templates on non-empty bounds/args and replacing empty frames), opening on edits or `Ctrl+Space`. When open, `Up`/`Down` navigate, `Enter`/click accept and close, and `Esc` hides the list. `Ctrl+ArrowRight`/`Ctrl+ArrowLeft` SHALL jump empty `[]`/`{}` slots instead, while `Tab`/`Shift+Tab` stays a focus-locked no-op. Manual scroll persists until selection or edits scroll it.
 
 #### Scenario: Tab fills the suggested command name without committing
 - **WHEN** the user types `\math`, highlights `\mathbb` in the open suggestion list, presses `Tab`, and then presses `Enter`
-- **THEN** `Tab` does NOT accept `\mathbb` (leaving `math` and the open suggestion list unchanged without inserting `\t`), `Enter` updates the command buffer to `\mathbb{}` with the caret inside `{}` (`\mathbb{|}`) and closes the suggestion list without committing or flashing an error, and the user can type `R` and press `Enter` to commit `\mathbb{R}`
+- **THEN** `Tab` does NOT accept `\mathbb`, insert `\t`, or leave command-textbox focus (leaving `math` and the open suggestion list unchanged), `Enter` updates the command buffer to `\mathbb{}` with the caret inside `{}` (`\mathbb{|}`) and closes the suggestion list without committing or flashing an error, and the user can type `R` and press `Enter` to commit `\mathbb{R}`
 
 #### Scenario: Selecting an indefinite symbol with Enter closes the list before a second Enter commits
 - **WHEN** the user types `\int`, selects `\int` (without limits) in the open suggestion list, and presses `Enter`
@@ -89,7 +89,7 @@ The Equation canvas command popup SHALL suggest matches for the active `\token` 
 - **THEN** the popup shows numbered previews with the first occupied slot highlighted and supports Up, Down and Enter to insert or Esc to cancel
 
 ### Requirement: Textbox cursor navigation and editing in the command popup
-While the Equation canvas `\` command popup is open, the buffered command input after the leading `\` SHALL behave as a single-line textbox supporting `ArrowLeft`, `ArrowRight`, `Home`, `End`, selection modifiers, `Delete`, `Backspace`, and clipboard shortcuts at the active cursor position.
+While the Equation canvas `\` command popup is open, the buffered command input after the leading `\` SHALL behave as a single-line textbox supporting `ArrowLeft`, `ArrowRight`, `Home`, `End`, selection modifiers, `Delete`, `Backspace`, and clipboard shortcuts at the active cursor position, with `Ctrl+ArrowRight` and `Ctrl+ArrowLeft` (without `Shift` or `Alt`) dedicated to cycling empty `[]` and `{}` placeholder slots.
 
 #### Scenario: Left and Right arrows move the cursor and edit mid-buffer
 - **WHEN** the user types `\frac{1}{2}`, presses `ArrowLeft` three times, and types `0` or presses `Backspace`
@@ -104,8 +104,8 @@ While the Equation canvas `\` command popup is open, the buffered command input 
 - **THEN** the command popup closes without modifying the Equation canvas and returns focus to the Equation canvas
 
 #### Scenario: Tab places the cursor at the end of the completed command name
-- **WHEN** the user enters `\sqrt[|]{} + \frac{1}{}` in the Equation canvas command buffer and presses `Tab`, `Tab`, `Tab`, and `Shift+Tab` (or presses `Tab`/`Shift+Tab` on `\{\} + \[\] + \text{ } + \frac{1}{2}` with no empty placeholders)
-- **THEN** `Tab` and `Shift+Tab` jump forward and backward with wraparound across empty unescaped `[]` and `{}` slots (`\sqrt[]{|}` -> `\frac{1}{|}` -> `\sqrt[|]{}` -> `\frac{1}{|}`), closing suggestions if the caret moves off a valid token, while escaped delimiters, `\text{ }`, and buffers without empty slots leave the caret unchanged without inserting `\t`, accepting suggestions, or losing command-textbox focus; accepting `\mathbb` via `Enter` or click places the cursor inside `{}` and slotless `\alpha` places the cursor at the end
+- **WHEN** the user enters `\sqrt[|]{} + \frac{1}{}` in the Equation canvas command buffer and presses `Ctrl+ArrowRight`, `Ctrl+ArrowRight`, `Ctrl+ArrowRight`, and `Ctrl+ArrowLeft` (or presses `Ctrl+ArrowRight`/`Ctrl+ArrowLeft` on `\{\} + \[\] + \text{ } + \frac{1}{2}` with no empty placeholders, or presses `Tab`/`Shift+Tab`)
+- **THEN** `Ctrl+ArrowRight` and `Ctrl+ArrowLeft` jump forward and backward with wraparound across empty unescaped `[]` and `{}` slots (`\sqrt[]{|}` -> `\frac{1}{|}` -> `\sqrt[|]{}` -> `\frac{1}{|}`), closing suggestions if the caret moves off a valid token, while escaped delimiters, `\text{ }`, and buffers without empty slots leave the caret unchanged without word-jumping or closing the popup; `Tab` and `Shift+Tab` leave the buffer, caret, suggestion list, and command-textbox focus unchanged without inserting `\t`; accepting `\mathbb` via `Enter` or click places the cursor inside `{}` and slotless `\alpha` places the cursor at the end
 
 ### Requirement: Pointer click and selection inside the command popup textbox
 Clicking or dragging inside the command popup's input textbox SHALL place the cursor or select text within the command buffer without dismissing the popup, while returning keyboard focus to the Equation canvas when the popup closes or commits.
@@ -360,11 +360,11 @@ On the Equation canvas outside text runs, typing `}` after literal `<mo>{</mo>` 
 - **THEN** the editor inserts `<mo lspace="0em" rspace="0em">,</mo>` and exports `{,}`
 
 ### Requirement: LaTeX source box command autocomplete
-Typing or editing a `\token` in the focused LaTeX source box (except `\pin`) SHALL open a caret-anchored catalog suggestion list (including contextual commands). `Ctrl+Space` SHALL reopen it only on a `\token`; plain navigation/clicks SHALL NOT. Suggestions filter redundant bound/delimiter templates when non-empty bounds or arguments follow; empty frames replace cleanly. `Up`/`Down` navigate, `Enter`/`Tab`/click accept and close, and `Esc` hides while keeping text.
+Typing or editing a `\token` in the focused LaTeX source box (except `\pin`) SHALL open a caret-anchored catalog suggestion list (including contextual commands). `Ctrl+Space` SHALL reopen it only on a `\token`; plain navigation/clicks SHALL NOT. Suggestions filter redundant templates when non-empty bounds or arguments follow; empty frames replace cleanly. `Up`/`Down` navigate, `Enter`/click accept and close, `Tab`/`Shift+Tab` SHALL remain a focus-locked no-op, and `Esc` hides while keeping text.
 
 #### Scenario: Typing a command in LaTeX source opens caret-anchored suggestions and inserts snippet on Enter or Tab
-- **WHEN** the user types `x + \fra` in the focused LaTeX source box and presses `Enter`, presses `Tab`, or clicks `\frac`
-- **THEN** only `\fra` is replaced with `\frac{}{}`, the caret is positioned inside the first `{}` (`x + \frac{|}{}`), the suggestion list closes, and the edit integrates with normal `Ctrl+Z` / `Ctrl+Y` source undo history
+- **WHEN** the user types `x + \fra` in the focused LaTeX source box and presses `Tab`, versus pressing `Enter` or clicking `\frac`
+- **THEN** `Tab` does NOT accept `\frac`, insert `\t`, or leave the LaTeX source box (keeping `x + \fra` and the open suggestion list unchanged), whereas pressing `Enter` or clicking `\frac` replaces only `\fra` with `\frac{}{}`, positions the caret inside the first `{}` (`x + \frac{|}{}`), closes the suggestion list, and integrates with normal `Ctrl+Z` / `Ctrl+Y` source undo history
 
 #### Scenario: Accepting a multi-slot or environment snippet positions the caret at the first slot
 - **WHEN** the user types `\sqrt[` or `\beg` in the LaTeX source box and accepts `\sqrt[]{}` or `\begin{pmatrix}...\end{pmatrix}`
@@ -387,15 +387,19 @@ Typing or editing a `\token` in the focused LaTeX source box (except `\pin`) SHA
 - **THEN** non-empty bounds/delimiters hide redundant bound or multi-slot templates while replacing only the control word and preserving `{1}{2}`/`[3]{x}`/`_{1}^{2}`, whereas empty template frames replace the entire frame cleanly, and `Ctrl+Z` restores the prior text
 
 ### Requirement: Placeholder Tab navigation in the LaTeX source box
-While the LaTeX source box is focused and neither the suggestion list nor pin navigation is open, `Tab` SHALL move the caret to the next empty unescaped `[]` or `{}` placeholder slot and `Shift+Tab` SHALL move to the previous one, wrapping around across the source text. When no empty placeholder exists, the caret SHALL remain unchanged without inserting a tab character or moving keyboard focus out of the source box.
+While the LaTeX source box is focused and pin navigation is not open, `Ctrl+ArrowRight` and `Ctrl+ArrowLeft` (without `Shift` or `Alt`) SHALL jump forward and backward with wraparound across empty unescaped `[]` and `{}` slots (closing open suggestions if the caret moves off a `\token`), leaving the caret unchanged without word-jumping when no empty slot exists. `Tab` and `Shift+Tab` SHALL remain focus-locked as a no-op without inserting `\t` or moving focus out of the source box.
 
 #### Scenario: Tab and Shift+Tab cycle across empty bracket and brace placeholders
-- **WHEN** the LaTeX source box contains `\sqrt[|]{} + \frac{1}{}` with the suggestion list closed and the user presses `Tab`, `Tab`, `Tab`, and then `Shift+Tab`
-- **THEN** the caret jumps sequentially to `\sqrt[]{\|}`, then `\frac{1}{|}`, wraps to `\sqrt[|]{}`, and `Shift+Tab` wraps back to `\frac{1}{|}`
+- **WHEN** the LaTeX source box contains `\sqrt[|]{} + \frac{1}{}` and the user presses `Ctrl+ArrowRight`, `Ctrl+ArrowRight`, `Ctrl+ArrowRight`, and then `Ctrl+ArrowLeft`
+- **THEN** the caret jumps sequentially to `\sqrt[]{|}`, then `\frac{1}{|}`, wraps to `\sqrt[|]{}`, and `Ctrl+ArrowLeft` wraps back to `\frac{1}{|}`
 
 #### Scenario: Escaped delimiters and non-empty groups are skipped
-- **WHEN** the LaTeX source box contains `\{\} + \text{ } + \frac{1}{2}` with the suggestion list closed and the user presses `Tab` or `Shift+Tab`
-- **THEN** neither escaped `\{\}` nor space-containing `\text{ }` nor filled `{1}`/`{2}` is treated as an empty placeholder, the caret stays put, no `\t` character is inserted, and focus remains in the LaTeX source box
+- **WHEN** the LaTeX source box contains `\{\} + \[\] + \text{ } + \frac{1}{2}` and the user presses `Ctrl+ArrowRight`, `Ctrl+ArrowLeft`, `Tab`, or `Shift+Tab`
+- **THEN** neither escaped `\{\}`/`\[\]` nor space-containing `\text{ }` nor filled `{1}`/`{2}` is treated as an empty placeholder, the caret stays put without word-jumping, no `\t` character is inserted, and focus remains in the LaTeX source box
+
+#### Scenario: Ctrl+ArrowRight closes open source suggestions when jumping off the active token
+- **WHEN** the LaTeX source box contains `\frac{\al|}{}` with the suggestion list open for `\al` and the user presses `Ctrl+ArrowRight`
+- **THEN** the caret jumps to the second empty `{}` slot (`\frac{\al}{|}`) and the suggestion list closes
 
 ### Requirement: Anchored max-height placement for Equation canvas command popup
 When the Equation canvas `\` command popup opens, the desktop SHALL clip the caret to the visible Equation canvas viewport, anchor below/above at `visible_caret.left()` when `visible_caret.height() <= 44.0` DIP or beside `visible_caret.right() + 6.0` DIP centered on `visible_caret.center().y` when taller, use `400.0` DIP width (clamped to narrow viewports) and a 5-row max viewport with standard theme row height and spacing, and lock `LEFT_TOP` with single-line `…` truncation.
@@ -452,3 +456,14 @@ When the `LaTeX source` completion popup opens, the desktop SHALL anchor strictl
 - **WHEN** the user types `\varoint` or `\f` in the `LaTeX source` box (including narrow viewports)
 - **THEN** at most 5 suggestion rows are visible at once inside a 5-row scroll viewport and every overflowing row renders on a single line ending with `…` without wrapping or overlapping the scrollbar
 - **AND** narrowing to 5 or fewer candidates (such as `\fr`) renders all matching rows without scrolling while preserving the locked anchor
+
+### Requirement: Equation canvas placeholder navigation via Ctrl+Arrow
+While the Equation canvas has focus, `Ctrl+ArrowRight` (without `Shift` or `Alt`) SHALL move the caret to the next placeholder slot and `Ctrl+ArrowLeft` (without `Shift` or `Alt`) SHALL move the caret to the previous placeholder slot. `Tab` and `Shift+Tab` SHALL remain focus-locked on the Equation canvas as a no-op without moving the caret or changing keyboard focus.
+
+#### Scenario: Ctrl+ArrowRight and Ctrl+ArrowLeft navigate Equation canvas placeholders
+- **WHEN** the Equation canvas contains a multi-slot template such as `\frac{#?}{#?}` or a matrix and has keyboard focus
+- **THEN** pressing `Ctrl+ArrowRight` advances the caret to the next placeholder slot and pressing `Ctrl+ArrowLeft` moves the caret to the previous placeholder slot
+
+#### Scenario: Tab and Shift+Tab keep focus on the Equation canvas without moving placeholders
+- **WHEN** the Equation canvas has focus and the user presses `Tab` or `Shift+Tab`
+- **THEN** the caret position remains unchanged and keyboard focus remains on the Equation canvas

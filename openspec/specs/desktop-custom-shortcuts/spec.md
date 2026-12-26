@@ -15,7 +15,7 @@ The desktop **Settings** tab SHALL render a full-width **Keyboard Shortcuts** ca
 
 #### Scenario: Left column displays split read-only system shortcuts and preserves outer page scrolling
 - **WHEN** the user views the left `30%` column of the **Keyboard Shortcuts** card
-- **THEN** it renders inside a borderless `panel_bg` container (`16px` inner padding, zero outer margin, matching the right column's top and bottom alignment without horizontal divider lines) listing 11 individual read-only rows (`Save equation` -> `Ctrl+S`, `Undo` -> `Ctrl+Z`, `Redo` -> `Ctrl+Y / Ctrl+Shift+Z`, `Select all` -> `Ctrl+A`, `Copy` -> `Ctrl+C`, `Cut` -> `Ctrl+X`, `Paste` -> `Ctrl+V`, `Next placeholder` -> `Tab`, `Previous placeholder` -> `Shift+Tab`, `Close popup / Exit` -> `Esc`, `Pin selection` -> `Ctrl+D`) with each label left-aligned and its borderless `control_bg` shortcut badge right-aligned, and mouse-wheel scrolling over this left column scrolls the outer Settings page
+- **THEN** it renders inside a borderless `panel_bg` container (`16px` inner padding, zero outer margin, matching the right column's top and bottom alignment without horizontal divider lines) listing 11 individual read-only rows (`Save equation` -> `Ctrl+S`, `Undo` -> `Ctrl+Z`, `Redo` -> `Ctrl+Y / Ctrl+Shift+Z`, `Select all` -> `Ctrl+A`, `Copy` -> `Ctrl+C`, `Cut` -> `Ctrl+X`, `Paste` -> `Ctrl+V`, `Next placeholder` -> `Ctrl+→`, `Previous placeholder` -> `Ctrl+←`, `Close popup / Exit` -> `Esc`, `Pin selection` -> `Ctrl+D`) with each label left-aligned and its borderless `control_bg` shortcut badge right-aligned, and mouse-wheel scrolling over this left column scrolls the outer Settings page
 
 #### Scenario: Right palette table displays enlarged icons and LaTeX commands
 - **WHEN** the user views the right `70%` **Palette Shortcuts** list in Settings
@@ -124,15 +124,15 @@ The desktop application SHALL disable built-in global UI-scaling shortcuts (`Ctr
 - **THEN** no window-close request is emitted by the UI toolkit, and if `Ctrl+Q` is bound to a palette entry and the **Equation canvas** has focus, that template is inserted normally
 
 ### Requirement: Suppress Emacs/Readline deletion chords inside text inputs
-While a text-editing control has focus and Settings shortcut recording is inactive, the desktop application SHALL suppress `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` so they do not delete text, while preserving standard editing keys and keeping `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` active on the **Equation canvas** and in the Settings shortcut recorder.
+While a text-editing control has focus and Settings shortcut recording is inactive, the desktop application SHALL suppress `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` so they do not delete text, while preserving standard editing keys (with plain `Ctrl+ArrowLeft` / `Ctrl+ArrowRight` dedicated to placeholder navigation in `LaTeX source` and the inline `\command` popup) and keeping `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` active on the **Equation canvas** and in the Settings shortcut recorder.
 
 #### Scenario: Ctrl+H, Ctrl+K, Ctrl+U, and Ctrl+W do not mutate text inputs
 - **WHEN** focus is inside the `LaTeX source` box, Settings shortcut search box, inline `\command` input, or an active numeric `DragValue` text field and the user presses `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, or `Ctrl+W`
 - **THEN** the text content and cursor selection remain unmodified
 
 #### Scenario: Standard text-editing and clipboard chords remain functional
-- **WHEN** focus is inside a text-editing control such as `LaTeX source` and the user presses `Ctrl+Arrow*`, `Ctrl+Backspace`, `Ctrl+Delete`, `Ctrl+Home`, `Ctrl+End`, or OS clipboard chords (`Ctrl/Shift+Insert`, `Shift+Delete`)
-- **THEN** cursor movement, word deletion, and clipboard actions behave normally
+- **WHEN** focus is inside a text-editing control such as `LaTeX source` and the user presses `Ctrl+Shift+Arrow*`, `Ctrl+Backspace`, `Ctrl+Delete`, `Ctrl+Home`, `Ctrl+End`, or OS clipboard chords (`Ctrl/Shift+Insert`, `Shift+Delete`), or presses `Ctrl+Arrow*` inside ordinary text inputs such as the Settings shortcut search box
+- **THEN** cursor movement, word selection, word deletion, and clipboard actions behave normally
 
 #### Scenario: Ctrl+H, Ctrl+K, Ctrl+U, and Ctrl+W remain available on Equation canvas and in Settings recorder
 - **WHEN** the user records `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, or `Ctrl+W` in Settings or presses an assigned one on the focused **Equation canvas**
