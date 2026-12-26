@@ -44,7 +44,27 @@ Before packaging or tagging, verify or bump the single clean `X.Y.Z` version in 
 - Update `Cargo.lock` if workspace versions changed (`cargo check --workspace` updates lockfile workspace entries cleanly).
 - Keep version examples in `README.md` aligned when bumping. Use the version/channel already authorized by the user; ask only if the intended new version or channel cannot be inferred from the request and existing changes.
 
-## 3. Rebuild Word & PowerPoint Artifacts
+## 3. Update `CHANGELOG.md` (Required for Every Release)
+
+Every release **must** include an updated `CHANGELOG.md` entry in the release commit — including hotfixes/patches (`vX.Y.Z+1`), minor updates (`vX.Y+1.0`), major updates (`vX+1.0.0`), and pre-releases (`vX.Y.Z-beta.N`, `vX.Y.Z-rc.N`). Follow the existing Keep a Changelog format (`## [<version>] - YYYY-MM-DD` with `Added`, `Changed`, `Fixed`, etc. subsections as applicable).
+
+Always compare against the right baseline tag:
+
+- **Pre-release (`vX.Y.Z-<suffix>`):** Compare against the **immediately preceding release tag** (whether stable or pre-release — e.g., `v1.15.0-beta.2` vs `v1.15.0-beta.1`, or `v1.15.0-beta.1` vs `v1.14.0`).
+- **Stable release (`vX.Y.Z`, whether hotfix/patch, minor, or major):** Compare against the **immediately preceding stable release tag** (the latest prior `vA.B.C` tag without a hyphen), rolling up any interim pre-releases so stable-to-stable upgrades see the complete set of changes.
+
+Collect candidate changes from Git history before writing the entry:
+
+```bash
+git tag --sort=-v:refname
+git log <previous-tag>..HEAD --oneline
+```
+
+Summarize user-visible changes accurately from that range, and preserve the host boundary above: never claim native OMML slide support in PowerPoint or WPS Slides.
+
+`.github/workflows/release.yml` automatically extracts the matching `## [<label>]` section (`## [1.15.0]` for stable, `## [1.15.0-beta.1]` for pre-release) via `scripts/packaging/check_release.py --write-release-notes dist/RELEASE_NOTES.md` and publishes it as the GitHub Release page body (`body_path`). The heading label in `CHANGELOG.md` **must** match the release label (`X.Y.Z` for stable or `X.Y.Z-<suffix>` for pre-release) and contain a non-empty body, or `check_release.py` will fail the release workflow.
+
+## 4. Rebuild Word & PowerPoint Artifacts
 
 Run builders from the repository root before release validation and packaging. Both use the shared Python dependencies under `addins/shared/` (Python 3.11+ is needed by the packager's `tomllib`; CI uses Python 3.12):
 
@@ -58,7 +78,7 @@ Rebuild the corresponding artifact after changes to its `.bas`, builder, shared 
 
 `scripts/packaging/package_native.py` copies the existing `.dotm` and `.ppam`; it builds neither. `.github/workflows/build-native.yml` rebuilds both artifacts and runs the Python add-in/packaging tests before building native packages on Windows and Linux. Local packaging still requires the rebuild steps above; CI's separate test job also checks the committed artifacts against repository sources.
 
-## 4. Pre-Flight Verification Gate
+## 5. Pre-Flight Verification Gate
 
 Follow `.agents/skills/eqntide-precommit/SKILL.md` for code review. Run these checks before committing a release bump or tagging, after rebuilding the VBA artifacts:
 
@@ -69,6 +89,8 @@ cargo test --workspace --all-targets --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 cargo deny --all-features --workspace --locked check advisories licenses bans sources
 python3 scripts/packaging/check_release.py
+# Or validate a specific upcoming release tag and preview its GitHub Release notes:
+# EQNTIDE_BUILD_TAG=vX.Y.Z python3 scripts/packaging/check_release.py --write-release-notes /tmp/eqntide-notes.md
 python3 scripts/assets/render_icons.py --check
 python3 -m py_compile scripts/packaging/build_linux_portable.py scripts/packaging/package_native.py scripts/packaging/check_release.py scripts/install/configure_wps.py scripts/install/install-session-addins.py addins/word/build_dotm.py addins/powerpoint/build_ppam.py
 python3 -m unittest discover -s tests/python -p "test_*.py"
@@ -81,7 +103,7 @@ Do not skip WPS regression tests because `node_modules` is absent; install the l
 
 `tests/run_all.sh --quick` (Bash) and `.\tests\run_all.bat --quick` (Windows) are convenient Rust/Python/WPS regression runners, but do not replace the format, Clippy, rustdoc, dependency-policy, or artifact-rebuild gates above. Validate changed workflow YAML and, on Windows, parse `scripts/install/*.ps1` with the PowerShell parser as CI does. Report failures and unavailable platform checks explicitly.
 
-## 5. Local Distribution Packaging
+## 6. Local Distribution Packaging
 
 Always build the full `--workspace` (root `Cargo.toml` sets `default-members = ["apps/cli"]` so omitting `--workspace` skips `eqntide-desktop`):
 
@@ -120,12 +142,12 @@ For prerelease previews before creating a tag, set `EQNTIDE_BUILD_TAG` to the in
 - On Linux, check portable `scripts/install-addin.sh` and DEB/RPM session setup for both WPS hosts, including `wps` and `wps_intl` profile locations and the per-user bridge service. Use a disposable profile or VM for installation checks.
 - Where hosts are available, check Ribbon loading and insert -> edit -> save/return in Word, PowerPoint, WPS Writer, and WPS Slides. For presentation hosts verify picture output remains editable, and OMML stays disabled. Record hosts/platforms that were not exercised.
 
-## 6. Tagging & Publish Safety
+## 7. Tagging & Publish Safety
 
 Before creating or pushing a release tag:
 
-1. Confirm `git status --short` is clean (all version bumps and doc updates committed).
+1. Confirm `CHANGELOG.md` is updated for the target release (against the required baseline tag above) and `git status --short` is clean — all version bumps, `CHANGELOG.md` updates, rebuilt artifacts, and doc updates must be committed before creating or pushing a release tag.
 2. Confirm `python3 scripts/packaging/package_native.py --print-version` returns the expected `X.Y.Z` (or `X.Y.Z-<suffix>` when checking out a matching tag).
 3. Ensure the exact tag and its resulting stable/prerelease mode are authorized. An earlier explicit request to publish that tag is sufficient; local packaging alone does not authorize tagging or pushing. If authorization is missing, finish the reviewable release preparation before asking.
-4. Check that the tag's `X.Y.Z` matches all five manifests. Pushing `v*` triggers `release.yml`, which calls the reusable `ci.yml` (Rust, documentation, Python, WPS, dependency policy, then `build-native.yml`) before publishing. Manual dispatch runs the same checks but publishes only when the ref is a tag. `scripts/packaging/check_release.py` rejects malformed/mismatched tags and conflicting packaging labels; `--artifacts dist` also requires all four nonempty release assets before publication. The local pre-flight gate remains required before pushing.
+4. Check that the tag's `X.Y.Z` matches all five manifests. Pushing `v*` triggers `release.yml`, which calls the reusable `ci.yml` (Rust, documentation, Python, WPS, dependency policy, then `build-native.yml`) before publishing. Manual dispatch runs the same checks but publishes only when the ref is a tag. `scripts/packaging/check_release.py` rejects malformed/mismatched tags, conflicting packaging labels, and missing or empty `CHANGELOG.md` sections for the tag label; `--artifacts dist` also requires all four nonempty release assets before publication, and `--write-release-notes dist/RELEASE_NOTES.md` populates the GitHub Release body. The local pre-flight gate remains required before pushing.
 5. After an authorized publish, verify the workflow completed, the expected Linux archives/DEB/RPM and Windows `-setup.exe` are attached, and GitHub reports the intended release mode. Report the tag, release URL, checks, and any untested hosts; do not report a successful release while the workflow is pending or failed.

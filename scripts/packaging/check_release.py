@@ -10,6 +10,8 @@ import re
 import package_native
 
 CHECKSUM_LINE_RE = re.compile(r"([0-9a-f]{64})  ([^\s/\\]+)")
+DEFAULT_CHANGELOG = package_native.ROOT / "CHANGELOG.md"
+LEVEL2_HEADING_RE = re.compile(r"^##(?:\s|$)")
 
 
 def validate_tag(tag, version):
@@ -90,17 +92,79 @@ def validate_checksums(root, release):
             )
 
 
+def extract_release_notes(changelog_path, release):
+    """Extract the non-empty Keep a Changelog section body for `release` (`X.Y.Z` or `X.Y.Z-suffix`)."""
+    path = Path(changelog_path)
+    if not path.is_file():
+        raise ValueError(f"Missing changelog file: {path}")
+    heading_re = re.compile(rf"^##\s+\[v?{re.escape(release)}\](?:\([^)]*\))?(?:\s+.*)?$")
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start_index = None
+    for index, line in enumerate(lines):
+        if heading_re.fullmatch(line.strip()):
+            start_index = index + 1
+            break
+    if start_index is None:
+        raise ValueError(f"Missing release notes section '## [{release}]' in {path}.")
+    body_lines = []
+    for line in lines[start_index:]:
+        if LEVEL2_HEADING_RE.match(line):
+            break
+        body_lines.append(line)
+    while body_lines and not body_lines[0].strip():
+        body_lines.pop(0)
+    while body_lines and not body_lines[-1].strip():
+        body_lines.pop()
+    if not body_lines:
+        raise ValueError(f"Release notes section '## [{release}]' in {path} is empty.")
+    return "\n".join(body_lines) + "\n"
+
+
+def write_release_notes(output_path, changelog_path, release):
+    """Write extracted UTF-8 release notes for `release` to `output_path`."""
+    notes = extract_release_notes(changelog_path, release)
+    destination = Path(output_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(notes, encoding="utf-8")
+    return destination
+
+
+def _resolve_active_tag(args):
+    """Return `(tag, is_github_tag_ref)` from `GITHUB_REF`, `--tag`, env, or exact HEAD tag."""
+    ref = os.environ.get("GITHUB_REF", "").strip()
+    if ref.startswith("refs/tags/"):
+        tag = ref.removeprefix("refs/tags/")
+        if args.tag is not None and args.tag.strip() != tag:
+            raise ValueError(f"CLI --tag {args.tag!r} does not match GITHUB_REF tag {tag!r}.")
+        return tag, True
+    if args.tag is not None:
+        return args.tag.strip(), False
+    env_tag = os.environ.get("EQNTIDE_BUILD_TAG", "").strip()
+    if env_tag:
+        return env_tag, False
+    ref_name = os.environ.get("GITHUB_REF_NAME", "").strip()
+    if ref_name and not ref:
+        return ref_name, False
+    if not ref:
+        exact_tag = package_native._git_exact_tag(root=package_native.ROOT)
+        if exact_tag:
+            return exact_tag, False
+    return "", False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, help="Validate downloaded release assets under this directory")
     parser.add_argument("--write-checksums", type=Path, help="Write SHA256SUMS.txt for release assets under this directory")
+    parser.add_argument("--write-release-notes", type=Path, help="Write extracted release notes markdown to this file")
+    parser.add_argument("--changelog", type=Path, default=DEFAULT_CHANGELOG, help="Path to CHANGELOG.md (default: repo root CHANGELOG.md)")
+    parser.add_argument("--tag", help="Release tag override (vX.Y.Z or vX.Y.Z-<prerelease>) for local validation")
     args = parser.parse_args()
     package_native.validate_versions(package_native.VERSION)
-    ref = os.environ.get("GITHUB_REF", "")
-    if ref.startswith("refs/tags/"):
-        tag = ref.removeprefix("refs/tags/")
+    tag, is_github_tag_ref = _resolve_active_tag(args)
+    if is_github_tag_ref:
         release = validate_tag(tag, package_native.VERSION)
-        resolved = package_native.resolve_release_version()
+        resolved = package_native.resolve_release_version(raw_tag=args.tag)
         if resolved != release:
             raise ValueError(f"Packaging label {resolved!r} does not match tag label {release!r}.")
         if args.write_checksums is not None:
@@ -108,10 +172,27 @@ def main():
         if args.artifacts is not None:
             validate_assets(args.artifacts, release)
             validate_checksums(args.artifacts, release)
+        if args.write_release_notes is not None:
+            write_release_notes(args.write_release_notes, args.changelog, release)
+        else:
+            extract_release_notes(args.changelog, release)
         print(f"Validated release {tag} ({'prerelease' if '-' in tag else 'stable'}).")
     elif args.artifacts is not None or args.write_checksums is not None:
         parser.error("--artifacts and --write-checksums require a release tag in GITHUB_REF")
+    elif tag or args.tag is not None:
+        release = validate_tag(tag, package_native.VERSION)
+        resolved = package_native.resolve_release_version(raw_tag=tag)
+        if resolved != release:
+            raise ValueError(f"Packaging label {resolved!r} does not match tag label {release!r}.")
+        if args.write_release_notes is not None:
+            write_release_notes(args.write_release_notes, args.changelog, release)
+        else:
+            extract_release_notes(args.changelog, release)
+        print(f"Validated release {tag} ({'prerelease' if '-' in tag else 'stable'}).")
     else:
+        if args.write_release_notes is not None:
+            release = package_native.resolve_release_version()
+            write_release_notes(args.write_release_notes, args.changelog, release)
         print(f"Validated workspace version {package_native.VERSION} (non-tag build).")
 
 
