@@ -1,4 +1,4 @@
-//! Caret-anchored LaTeX source box command autocomplete and placeholder `Tab` navigation.
+//! Caret-anchored LaTeX source box command autocomplete and placeholder `Ctrl+Arrow` navigation.
 
 use super::{App, StartupFocus};
 use crate::{commands, i18n::TextKey};
@@ -215,7 +215,7 @@ impl App {
         true
     }
 
-    /// Processes `Ctrl+Space`, suggestion keys, and placeholder `Tab`/`Shift+Tab` before `TextEdit`.
+    /// Processes `Ctrl+Space`, suggestion keys, `Ctrl+Arrow` placeholder jumps, and `Tab` lock before `TextEdit`.
     pub(super) fn prepare_source_completion_before_edit(
         &mut self,
         ui: &mut egui::Ui,
@@ -280,6 +280,35 @@ impl App {
                 }
             }
 
+            ui.input_mut(|input| {
+                // Match Shift+Tab before Tab because egui ignores extra Shift in NONE.
+                let _ = input.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab);
+                let _ = input.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
+                strip_tab_text_events(input);
+            });
+
+            if let Some(direction) = crate::app::keyboard::consume_placeholder_nav_key(ui) {
+                let caret_chars = source_caret_chars(
+                    ui.ctx(),
+                    latex_id,
+                    &self.latex,
+                    self.source_completion.last_cursor,
+                );
+                let target = if direction.is_previous() {
+                    commands::previous_empty_placeholder(&self.latex, caret_chars)
+                } else {
+                    commands::next_empty_placeholder(&self.latex, caret_chars)
+                };
+                if let Some(slot_chars) = target {
+                    let range = CCursorRange::one(CCursor::new(slot_chars));
+                    let mut state =
+                        egui::TextEdit::load_state(ui.ctx(), latex_id).unwrap_or_default();
+                    state.cursor.set_char_range(Some(range));
+                    state.store(ui.ctx(), latex_id);
+                    self.source_completion.last_cursor = Some(range);
+                }
+            }
+
             if self.source_completion.open {
                 self.route_menu_navigation(ui);
                 let down = ui.input_mut(|input| {
@@ -300,55 +329,16 @@ impl App {
                     self.source_completion.dismiss();
                     self.menu_navigation.reset();
                 } else {
-                    let accept_pressed = ui.input_mut(|input| {
-                        let enter = input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
-                            || input.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter);
-                        // Match Shift+Tab before Tab because egui ignores extra Shift in NONE;
-                        // Shift+Tab must not insert `\t` or move focus, and only Enter/Tab accept.
-                        let shift_tab = input.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab);
-                        let tab = input.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
-                        if shift_tab || tab {
-                            strip_tab_text_events(input);
-                        }
-                        enter || tab
+                    let enter_pressed = ui.input_mut(|input| {
+                        input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                            || input.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter)
                     });
-                    if accept_pressed {
+                    if enter_pressed {
                         self.accept_source_completion(
                             ui.ctx(),
                             latex_id,
                             self.source_completion.selected,
                         );
-                    }
-                }
-            } else {
-                let (shift_tab, plain_tab) = ui.input_mut(|input| {
-                    // Match Shift+Tab before Tab because egui ignores extra Shift in NONE.
-                    let shift_tab = input.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab);
-                    let plain_tab = input.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
-                    if shift_tab || plain_tab {
-                        strip_tab_text_events(input);
-                    }
-                    (shift_tab, plain_tab)
-                });
-                if shift_tab || plain_tab {
-                    let caret_chars = source_caret_chars(
-                        ui.ctx(),
-                        latex_id,
-                        &self.latex,
-                        self.source_completion.last_cursor,
-                    );
-                    let target = if shift_tab {
-                        commands::previous_empty_placeholder(&self.latex, caret_chars)
-                    } else {
-                        commands::next_empty_placeholder(&self.latex, caret_chars)
-                    };
-                    if let Some(slot_chars) = target {
-                        let range = CCursorRange::one(CCursor::new(slot_chars));
-                        let mut state =
-                            egui::TextEdit::load_state(ui.ctx(), latex_id).unwrap_or_default();
-                        state.cursor.set_char_range(Some(range));
-                        state.store(ui.ctx(), latex_id);
-                        self.source_completion.last_cursor = Some(range);
                     }
                 }
             }

@@ -114,8 +114,8 @@ fn find_rendered_text_center(
 }
 
 #[test]
-fn typing_command_in_source_accepts_via_enter_tab_and_click_with_undo_redo() {
-    for mode in ["enter", "tab", "click"] {
+fn typing_command_in_source_accepts_via_enter_and_click_with_undo_redo() {
+    for mode in ["enter", "click"] {
         let mut app = app();
         let ctx = egui::Context::default();
         focus_source_with_text(&mut app, &ctx, "", 0);
@@ -126,7 +126,7 @@ fn typing_command_in_source_accepts_via_enter_tab_and_click_with_undo_redo() {
         assert!(app.source_completion.open);
         assert!(
             find_rendered_text_center(&output, |text| text
-                == "↑↓ select · Tab/Enter complete · Esc hide")
+                == "↑↓ select · Enter complete · Esc hide")
             .is_some(),
             "expected source completion hint"
         );
@@ -137,19 +137,25 @@ fn typing_command_in_source_accepts_via_enter_tab_and_click_with_undo_redo() {
         let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE));
         assert!(viewport.contains_rect(popup_rect));
 
+        // Tab does not accept the suggestion, insert `\t`, or leave focus.
+        run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![
+                key_event(egui::Key::Tab, egui::Modifiers::NONE),
+                egui::Event::Text("\t".into()),
+            ],
+        );
+        assert_eq!(app.latex, r"α + \fra");
+        assert!(app.source_completion.open);
+        assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
+
         match mode {
             "enter" => {
                 run_ui_pass_frame(
                     &ctx,
                     &mut app,
                     vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
-                );
-            }
-            "tab" => {
-                run_ui_pass_frame(
-                    &ctx,
-                    &mut app,
-                    vec![key_event(egui::Key::Tab, egui::Modifiers::NONE)],
                 );
             }
             "click" => {
@@ -222,7 +228,7 @@ fn multislot_and_environment_snippets_position_caret_at_first_slot() {
     run_ui_pass_frame(
         &env_ctx,
         &mut env_app,
-        vec![key_event(egui::Key::Tab, egui::Modifiers::NONE)],
+        vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
     assert_eq!(env_app.latex, expected.text);
     assert_eq!(source_caret_index(&env_ctx), expected.cursor_char_offset);
@@ -447,7 +453,7 @@ fn source_completion_arrow_navigation_cycles_and_paces_held_arrows() {
 }
 
 #[test]
-fn tab_and_shift_tab_cycle_empty_placeholders_with_wraparound() {
+fn ctrl_arrow_cycles_empty_placeholders_with_wraparound_and_locks_tab_as_noop() {
     let mut app = app();
     let ctx = egui::Context::default();
     let source = r"\sqrt[]{} + \frac{1}{}";
@@ -455,55 +461,109 @@ fn tab_and_shift_tab_cycle_empty_placeholders_with_wraparound() {
     focus_source_with_text(&mut app, &ctx, source, 6);
     assert!(!app.source_completion.open);
 
-    // Tab -> `\sqrt[]{|}` (index 8)
+    // Tab and Shift+Tab stay locked no-ops without inserting `\t` or moving the caret.
+    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
+        run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![
+                key_event(egui::Key::Tab, modifiers),
+                egui::Event::Text("\t".into()),
+            ],
+        );
+        assert_eq!(source_caret_index(&ctx), 6);
+        assert_eq!(app.latex, source);
+        assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
+    }
+
+    // Ctrl+ArrowRight -> `\sqrt[]{|}` (index 8)
     run_ui_pass_frame(
         &ctx,
         &mut app,
-        vec![key_event(egui::Key::Tab, egui::Modifiers::NONE)],
+        vec![key_event(egui::Key::ArrowRight, egui::Modifiers::CTRL)],
     );
     assert_eq!(source_caret_index(&ctx), 8);
     assert_eq!(app.latex, source);
 
-    // Tab -> `\frac{1}{|}` (index 21)
+    // Ctrl+ArrowRight -> `\frac{1}{|}` (index 21)
     run_ui_pass_frame(
         &ctx,
         &mut app,
-        vec![key_event(egui::Key::Tab, egui::Modifiers::NONE)],
+        vec![key_event(egui::Key::ArrowRight, egui::Modifiers::CTRL)],
     );
     assert_eq!(source_caret_index(&ctx), 21);
 
-    // Tab -> wraps back to `\sqrt[|]{}` (index 6)
+    // Ctrl+ArrowRight -> wraps back to `\sqrt[|]{}` (index 6)
     run_ui_pass_frame(
         &ctx,
         &mut app,
-        vec![key_event(egui::Key::Tab, egui::Modifiers::NONE)],
+        vec![key_event(egui::Key::ArrowRight, egui::Modifiers::CTRL)],
     );
     assert_eq!(source_caret_index(&ctx), 6);
 
-    // Shift+Tab -> wraps back to `\frac{1}{|}` (index 21)
+    // Ctrl+ArrowLeft -> wraps back to `\frac{1}{|}` (index 21)
     run_ui_pass_frame(
         &ctx,
         &mut app,
-        vec![key_event(egui::Key::Tab, egui::Modifiers::SHIFT)],
+        vec![key_event(egui::Key::ArrowLeft, egui::Modifiers::CTRL)],
     );
     assert_eq!(source_caret_index(&ctx), 21);
+    assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
+
+    // Jumping off an open `\token` (`\frac{\al|}{}`) closes suggestions and lands in `{}`.
+    focus_source_with_text(&mut app, &ctx, r"\frac{}{}", 6);
+    run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\al".into())]);
+    assert_eq!(app.latex, r"\frac{\al}{}");
+    assert!(app.source_completion.open);
+    run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![key_event(egui::Key::ArrowRight, egui::Modifiers::CTRL)],
+    );
+    assert_eq!(source_caret_index(&ctx), 11);
+    assert!(!app.source_completion.open);
     assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
 }
 
 #[test]
-fn tab_skips_escaped_delimiters_and_text_spaces_without_inserting_tabs_or_losing_focus() {
+fn placeholder_nav_skips_escaped_delimiters_and_text_spaces_without_word_jump_and_preserves_ctrl_shift_selection(
+) {
     let mut app = app();
     let ctx = egui::Context::default();
     let source = r"\{\} + \[\] + \text{ } + \frac{1}{2}";
     focus_source_with_text(&mut app, &ctx, source, 4);
 
-    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
-        run_ui_pass_frame(&ctx, &mut app, vec![key_event(egui::Key::Tab, modifiers)]);
+    for (key, modifiers, extra_text) in [
+        (egui::Key::Tab, egui::Modifiers::NONE, Some("\t")),
+        (egui::Key::Tab, egui::Modifiers::SHIFT, Some("\t")),
+        (egui::Key::ArrowRight, egui::Modifiers::CTRL, None),
+        (egui::Key::ArrowLeft, egui::Modifiers::CTRL, None),
+    ] {
+        let mut events = vec![key_event(key, modifiers)];
+        if let Some(tab_text) = extra_text {
+            events.push(egui::Event::Text(tab_text.into()));
+        }
+        run_ui_pass_frame(&ctx, &mut app, events);
         assert_eq!(app.latex, source);
         assert!(!app.latex.contains('\t'));
         assert_eq!(source_caret_index(&ctx), 4);
         assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
     }
+
+    // Ctrl+Shift+ArrowLeft performs normal TextEdit word selection instead of being swallowed.
+    focus_source_with_text(&mut app, &ctx, "alpha beta", 10);
+    run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![key_event(
+            egui::Key::ArrowLeft,
+            egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+        )],
+    );
+    let range = egui::TextEdit::load_state(&ctx, App::editor_focus_id(StartupFocus::Latex))
+        .and_then(|state| state.cursor.char_range())
+        .expect("expected latex-source cursor range");
+    assert_ne!(range.primary.index, range.secondary.index);
 }
 
 #[test]
@@ -548,7 +608,7 @@ fn midword_ctrl_space_replaces_control_word_preserves_braces_and_supports_undo()
     );
     assert_eq!(app.latex, r"\tok");
 
-    // 2. `\in|t` -> Ctrl+Space -> select `\infty` -> Tab => `\infty|` and Ctrl+Z restores `\int`.
+    // 2. `\in|t` -> Ctrl+Space -> select `\infty` -> Enter => `\infty|` and Ctrl+Z restores `\int`.
     focus_source_with_text(&mut app, &ctx, r"\int", 3);
     run_ui_pass_frame(
         &ctx,
@@ -573,7 +633,7 @@ fn midword_ctrl_space_replaces_control_word_preserves_braces_and_supports_undo()
     run_ui_pass_frame(
         &ctx,
         &mut app,
-        vec![key_event(egui::Key::Tab, egui::Modifiers::NONE)],
+        vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
     assert_eq!(app.latex, r"\infty");
     assert_eq!(source_caret_index(&ctx), 6);
@@ -741,26 +801,32 @@ fn ctrl_space_empty_frame_replacement_and_trailing_context_filtering() {
 }
 
 #[test]
-fn shift_tab_does_not_accept_open_source_completion_and_default_braces_are_preserved() {
+fn tab_and_ctrl_arrow_without_slots_keep_open_source_completion_and_default_braces_are_preserved() {
     let mut app = app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, "", 0);
 
-    // Shift+Tab must not accept `\frac` while popup is open, nor insert `\t` or lose focus.
+    // Tab, Shift+Tab, and Ctrl+Arrow* (when no empty slots exist) must not accept `\frac`,
+    // move the caret, insert `\t`, or lose focus while the popup is open.
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\fra".into())]);
     assert!(app.source_completion.open);
-    run_ui_pass_frame(
-        &ctx,
-        &mut app,
-        vec![
-            key_event(egui::Key::Tab, egui::Modifiers::SHIFT),
-            egui::Event::Text("\t".into()),
-        ],
-    );
-    assert_eq!(app.latex, r"\fra");
-    assert!(!app.latex.contains('\t'));
-    assert!(app.source_completion.open);
-    assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
+    for (key, modifiers, extra_text) in [
+        (egui::Key::Tab, egui::Modifiers::NONE, Some("\t")),
+        (egui::Key::Tab, egui::Modifiers::SHIFT, Some("\t")),
+        (egui::Key::ArrowLeft, egui::Modifiers::CTRL, None),
+        (egui::Key::ArrowRight, egui::Modifiers::CTRL, None),
+    ] {
+        let mut events = vec![key_event(key, modifiers)];
+        if let Some(tab_text) = extra_text {
+            events.push(egui::Event::Text(tab_text.into()));
+        }
+        run_ui_pass_frame(&ctx, &mut app, events);
+        assert_eq!(app.latex, r"\fra");
+        assert!(!app.latex.contains('\t'));
+        assert_eq!(source_caret_index(&ctx), 4);
+        assert!(app.source_completion.open);
+        assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
+    }
 
     // Nested contextual command `\int\nol` accepts `\nolimits` cleanly.
     focus_source_with_text(&mut app, &ctx, "", 0);
@@ -1367,7 +1433,7 @@ fn source_popup_truncates_long_rows_single_line_and_caps_visible_rows_at_five() 
         .iter()
         .find_map(|clipped| match &clipped.shape {
             egui::Shape::Text(text_shape)
-                if text_shape.galley.text() == "↑↓ select · Tab/Enter complete · Esc hide" =>
+                if text_shape.galley.text() == "↑↓ select · Enter complete · Esc hide" =>
             {
                 Some(&text_shape.galley)
             }
