@@ -61,12 +61,12 @@ pub(crate) const SYSTEM_SHORTCUTS: &[SystemShortcut] = &[
     SystemShortcut {
         label: "Next placeholder",
         text_key: crate::i18n::TextKey::ShortcutsSystemNextPlaceholder,
-        display: "Tab",
+        display: "Ctrl+→",
     },
     SystemShortcut {
         label: "Previous placeholder",
         text_key: crate::i18n::TextKey::ShortcutsSystemPreviousPlaceholder,
-        display: "Shift+Tab",
+        display: "Ctrl+←",
     },
     SystemShortcut {
         label: "Close popup / Exit",

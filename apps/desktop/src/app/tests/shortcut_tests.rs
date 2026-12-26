@@ -521,8 +521,8 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
         ("Copy", "Ctrl+C"),
         ("Cut", "Ctrl+X"),
         ("Paste", "Ctrl+V"),
-        ("Next placeholder", "Tab"),
-        ("Previous placeholder", "Shift+Tab"),
+        ("Next placeholder", "Ctrl+→"),
+        ("Previous placeholder", "Ctrl+←"),
         ("Close popup / Exit", "Esc"),
     ] {
         let label_pos = find_text_center(&out, |text| text == left_label);
@@ -558,8 +558,8 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
         "Ctrl+V",
         "Next placeholder",
         "Previous placeholder",
-        "Tab",
-        "Shift+Tab",
+        "Ctrl+→",
+        "Ctrl+←",
         "Reset to defaults",
     ] {
         assert!(has_rendered_text(&out, expected), "missing `{expected}`");
@@ -1074,12 +1074,32 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
             );
         }
 
-        // Word navigation uses Option on macOS and Control elsewhere.
+        // Plain Ctrl+ArrowLeft in LaTeX source is dedicated to placeholder navigation (no word-jump
+        // fallback without empty slots), while Ctrl+Shift+ArrowLeft word-selects and Ctrl+Backspace
+        // still deletes a word.
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![word_key(egui::Key::ArrowLeft)]);
-        let moved_cursor = egui::TextEdit::load_state(&ctx, latex_id)
+        let cursor_after_arrow = egui::TextEdit::load_state(&ctx, latex_id)
             .and_then(|loaded| loaded.cursor.char_range())
             .map(|range| usize::from(range.primary.index));
-        assert_eq!(moved_cursor, Some(0));
+        assert_eq!(cursor_after_arrow, Some(5));
+
+        let select_word_left = egui::Event::Key {
+            key: egui::Key::ArrowLeft,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: if cfg!(target_os = "macos") {
+                egui::Modifiers::ALT | egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::CTRL | egui::Modifiers::COMMAND | egui::Modifiers::SHIFT
+            },
+        };
+        let _ = run_ui_pass_frame(&ctx, &mut app, vec![select_word_left]);
+        let selected_range = egui::TextEdit::load_state(&ctx, latex_id)
+            .and_then(|loaded| loaded.cursor.char_range())
+            .expect("selected range");
+        assert_eq!(usize::from(selected_range.primary.index), 0);
+        assert_eq!(usize::from(selected_range.secondary.index), 5);
 
         let mut end_state = egui::TextEdit::load_state(&ctx, latex_id).expect("latex text state");
         end_state
@@ -1092,7 +1112,7 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
         assert_eq!(app.latex, "alpha ");
     }
 
-    // 2. Settings shortcut_search: Ctrl+H/K/U/W leave query unchanged.
+    // 2. Settings shortcut_search: Ctrl+H/K/U/W leave query unchanged and word navigation works.
     {
         let ctx = egui::Context::default();
         let mut app = super::helpers::app();
@@ -1108,6 +1128,21 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
                 "Ctrl+{key:?} mutated shortcut_search"
             );
         }
+        let search_id = ctx
+            .memory(|mem| mem.focused())
+            .expect("focused search input");
+        let mut state = egui::TextEdit::load_state(&ctx, search_id).expect("search text state");
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(
+                egui::text::CCursor::new(5),
+            )));
+        state.store(&ctx, search_id);
+        let _ = run_settings_frame(&ctx, &mut app, vec![word_key(egui::Key::ArrowLeft)]);
+        let moved_cursor = egui::TextEdit::load_state(&ctx, search_id)
+            .and_then(|loaded| loaded.cursor.char_range())
+            .map(|range| usize::from(range.primary.index));
+        assert_eq!(moved_cursor, Some(0));
     }
 
     // 3. Inline \command popup input: Ctrl+H/K/U/W leave command buffer unchanged.
