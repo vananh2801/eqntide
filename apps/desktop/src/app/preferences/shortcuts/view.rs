@@ -2,31 +2,39 @@
 
 use crate::{
     app::{App, ShortcutCategoryFilter},
-    ui::tooltip::attach_tooltip,
-};
-use crate::{
     i18n::TextKey,
     palette,
+    perf::{
+        tooltip::{attach_hover_text, attach_tooltip},
+        wheel::suppress_scroll_delta_y,
+        SHORTCUT_ATLAS_PAGE_ROWS,
+    },
     shortcuts::{self, ShortcutMap},
     theme::{self, ThemeTokens},
     ui,
 };
 use eframe::egui::{self, Vec2};
 
+/// Height of a customizable shortcut row.
 const SHORTCUT_ROW_HEIGHT: f32 = 36.0;
+/// Height of a fixed system shortcut row.
 const SHORTCUT_SYSTEM_ROW_HEIGHT: f32 = 32.0;
+/// Width of the chord capture button.
 const SHORTCUT_CAPTURE_BUTTON_WIDTH: f32 = 160.0;
+/// Width of the button that removes a chord.
 const SHORTCUT_CLEAR_BUTTON_WIDTH: f32 = 28.0;
+/// Share of the card width for fixed system shortcuts.
 const SHORTCUT_LEFT_COLUMN_RATIO: f32 = 0.30;
+/// Space between the fixed and customizable columns.
 const SHORTCUT_COLUMN_GAP: f32 = theme::SPACE_XL;
+/// Padding inside each shortcut list.
 const SHORTCUT_LIST_INNER_MARGIN: egui::Margin = egui::Margin::same(16);
+/// List height sized to display every fixed shortcut.
 const SHORTCUT_SCROLL_HEIGHT: f32 = shortcuts::SYSTEM_SHORTCUTS.len() as f32
     * SHORTCUT_SYSTEM_ROW_HEIGHT
     + (shortcuts::SYSTEM_SHORTCUTS.len() - 1) as f32 * theme::SPACE_XS;
 
-// Keep two neighboring pages in the existing atlas cache. Each page includes
-// enough trailing rows for a viewport that starts at the last row in its block.
-const PREVIEW_BLOCK_ROWS: usize = 16;
+/// Logical bounds of each template preview icon.
 const SHORTCUT_ICON_SIZE: Vec2 = Vec2::new(44.0, 28.6);
 
 impl App {
@@ -179,7 +187,7 @@ impl App {
                 );
             }
         });
-        crate::idle_diagnostics::scroll_sample("category-button", || {
+        crate::perf::diagnostics::scroll_sample("category-button", || {
             serde_json::json!([combo_resp.rect.center().x, combo_resp.rect.center().y])
         });
         attach_tooltip(combo_resp, self.tr(TextKey::ShortcutsCategoryFilterTooltip));
@@ -226,8 +234,10 @@ impl App {
                     SHORTCUT_ROW_HEIGHT,
                     rows.len(),
                     |ui, row_range| {
-                        let first = row_range.start / PREVIEW_BLOCK_ROWS * PREVIEW_BLOCK_ROWS;
-                        let end = (first + 2 * PREVIEW_BLOCK_ROWS)
+                        // Keep two pages so the viewport fits even at the end of a page.
+                        let first =
+                            row_range.start / SHORTCUT_ATLAS_PAGE_ROWS * SHORTCUT_ATLAS_PAGE_ROWS;
+                        let end = (first + 2 * SHORTCUT_ATLAS_PAGE_ROWS)
                             .min(rows.len())
                             .max(row_range.end);
                         let visible_rows = &rows[row_range];
@@ -259,7 +269,7 @@ impl App {
                                             SHORTCUT_ICON_SIZE,
                                             atlas.pixel_size,
                                         ));
-                                        show_shortcut_tooltip(
+                                        attach_hover_text(
                                             preview,
                                             crate::i18n::palette_item_label(
                                                 self.language,
@@ -348,7 +358,7 @@ impl App {
                                                         )
                                                         .truncate(),
                                                     );
-                                                    show_shortcut_tooltip(
+                                                    attach_hover_text(
                                                         source_label,
                                                         crate::i18n::palette_item_label(
                                                             self.language,
@@ -364,7 +374,7 @@ impl App {
                         }
                     },
                 );
-                crate::idle_diagnostics::scroll_sample("shortcuts-view", || {
+                crate::perf::diagnostics::scroll_sample("shortcuts-view", || {
                     let rect = output.inner_rect;
                     serde_json::json!({
                         "rect": [rect.left(), rect.top(), rect.right(), rect.bottom()],
@@ -377,7 +387,7 @@ impl App {
         // Prevent scroll wheel events inside the right list from chaining to the outer Settings
         // ScrollArea when the inner list is already at its top or bottom boundary.
         if ui.is_enabled() && ui.rect_contains_pointer(frame_resp.response.rect) {
-            ui::scroll::suppress_scroll_delta_y(ui.ctx());
+            suppress_scroll_delta_y(ui.ctx());
         }
 
         if let Some(clear_source) = clicked_clear {
@@ -403,17 +413,6 @@ impl App {
             }
             ui.ctx().request_repaint();
         }
-    }
-}
-
-// Off-pointer rows otherwise each schedule a tooltip wake-up on every scroll frame.
-// Preserve egui's accessibility descriptions even without a pointing device.
-fn show_shortcut_tooltip(response: egui::Response, label: &str) {
-    if response.contains_pointer()
-        || response.is_tooltip_open()
-        || response.ctx.has_accesskit_node(response.id)
-    {
-        response.on_hover_text(label);
     }
 }
 
@@ -472,7 +471,7 @@ fn draw_system_shortcuts_group(
                                                     )
                                                     .truncate(),
                                                 );
-                                                show_shortcut_tooltip(
+                                                attach_hover_text(
                                                     system_label,
                                                     crate::i18n::text(language, entry.text_key),
                                                 );

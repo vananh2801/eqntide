@@ -26,7 +26,7 @@ impl ZoomWriter {
                 while receiver.recv().is_ok() {
                     let snapshot = pending.lock().unwrap().take();
                     if let Some(settings) = snapshot {
-                        crate::idle_diagnostics::count("preference-flush");
+                        crate::perf::diagnostics::count("preference-flush");
                         if let Err(error) = settings.sanitized().save_to_path(&path) {
                             let _ = events.send(Event::SettingsSaveError(path.clone(), error));
                         }

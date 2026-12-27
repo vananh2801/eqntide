@@ -35,7 +35,7 @@ impl App {
 
     /// Collects rows matching the selected filters.
     pub(super) fn filtered_palette_rows(&self) -> Vec<PaletteShortcutRow> {
-        crate::idle_diagnostics::count("shortcut-filter");
+        crate::perf::diagnostics::count("shortcut-filter");
         let query = self.shortcut_search.trim().to_lowercase();
         let mut rows = Vec::new();
         for group in palette::UI_GROUPS {

@@ -35,12 +35,12 @@ impl App {
     pub(super) fn process_events(&mut self, ctx: &egui::Context) {
         self.tx.clear_native_wake();
         while let Ok(event) = self.rx.try_recv() {
-            crate::idle_diagnostics::count("background-event");
+            crate::perf::diagnostics::count("background-event");
             match event {
                 Event::SettingsSaveError(path, error) => self.report_settings_error(&path, &error),
                 Event::Launch(args) => {
-                    if args == ["--idle-report"] && crate::idle_diagnostics::enabled() {
-                        crate::idle_diagnostics::finish();
+                    if args == ["--idle-report"] && crate::perf::diagnostics::enabled() {
+                        crate::perf::diagnostics::finish();
                         continue;
                     }
                     if args.is_empty() || self.bridge_ready {
@@ -104,7 +104,7 @@ impl App {
                     if key == self.render_key {
                         match result {
                             Ok(mut rendered) => {
-                                crate::idle_diagnostics::count("equation-upload");
+                                crate::perf::diagnostics::count("equation-upload");
                                 let image = std::mem::take(&mut rendered.image);
                                 if let Some(texture) = &mut self.texture {
                                     texture.set(image, egui::TextureOptions::LINEAR);
@@ -643,7 +643,7 @@ impl App {
         let max_side_px = ctx
             .input(|input| input.max_texture_side)
             .clamp(1, u32::MAX as usize) as u32;
-        let render_started = crate::idle_diagnostics::enabled().then(Instant::now);
+        let render_started = crate::perf::diagnostics::enabled().then(Instant::now);
         let result = eqntide::render::render_interactive_alpha_bounded(
             &display_math,
             font,
@@ -675,7 +675,7 @@ impl App {
             }
         });
         if let (Some(started), Ok(rendered)) = (render_started, &result) {
-            crate::idle_diagnostics::trace(
+            crate::perf::diagnostics::trace(
                 "equation-render",
                 started.elapsed().as_micros() as u64,
                 serde_json::json!({

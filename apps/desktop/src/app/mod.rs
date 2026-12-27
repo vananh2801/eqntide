@@ -66,6 +66,7 @@ use crate::{
     Event, Rendered,
 };
 use eframe::egui::{self, Rect, Vec2};
+pub(super) use eqntide::render::PLACEHOLDER_ATTR;
 use eqntide_bridge::{DesktopWindowRequest, ServerHandle};
 use eqntide_editor::{Caret, Editor};
 use std::{
@@ -83,13 +84,15 @@ pub(super) const LATEX_INPUT_HEIGHT: f32 = LATEX_PANEL_HEIGHT - CONTENT_PADDING 
 pub(super) const CANVAS_FONT_PT: f32 = 12.0;
 /// Settle delay before re-rasterizing the equation texture after a zoom or DPI change.
 pub(super) const ZOOM_RERASTER_DELAY: std::time::Duration = std::time::Duration::from_millis(90);
-pub(super) use eqntide::render::PLACEHOLDER_ATTR;
 
 /// Modal form state for inserting a custom `mtable` with chosen dimensions and delimiters.
 #[derive(Clone)]
 pub(super) struct MatrixDialog {
+    /// Number of rows to insert.
     pub(super) rows: usize,
+    /// Number of columns to insert.
     pub(super) columns: usize,
+    /// Delimiter style for the matrix.
     pub(super) fence: &'static str,
 }
 
@@ -106,25 +109,34 @@ impl Default for MatrixDialog {
 /// Category filter applied to the customizable palette shortcuts table in Settings.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum ShortcutCategoryFilter {
+    /// Show all customizable shortcuts.
     #[default]
     All,
+    /// Show only templates with assigned chords.
     AssignedOnly,
+    /// Show one palette category.
     Group(&'static str),
 }
 
 /// Modal confirmation state when assigning a palette shortcut collides with an existing binding.
 #[derive(Clone)]
 pub(super) struct ShortcutConflictDialog {
+    /// Template that would receive the new chord.
     pub(super) target_source: &'static str,
+    /// Chord just entered by the user.
     pub(super) attempted_chord: ShortcutChord,
+    /// Existing chord for the target template.
     pub(super) target_previous: Option<ShortcutChord>,
+    /// Binding that would be displaced.
     pub(super) conflict: ShortcutConflict,
 }
 
 /// Pending window or session transition waiting on unsaved changes or active batch work.
 #[derive(Clone, Copy)]
 pub(super) enum Intent {
+    /// Close the current window.
     Close,
+    /// Open the next queued session.
     Next,
 }
 
@@ -278,7 +290,7 @@ pub struct App {
     /// Blink timer state `(caret, revision, cmd_len, phase_start)`.
     pub(super) caret_blink: Option<(Caret, u64, usize, f64)>,
     /// Last IME output consumed by the eframe integration.
-    native_ime_state: Option<crate::platform_input::ImeState>,
+    native_ime_state: Option<crate::perf::ime::ImeState>,
     /// Transient Text/Math feedback and mode observation baseline.
     mode_popup: canvas::ModePopupState,
     /// Last painted footer zoom widget rectangle for native benchmark diagnostics.
@@ -475,7 +487,7 @@ impl App {
         app.native_software_background = is_software_backend;
         // Windows known folders ignore per-process APPDATA overrides.
         #[cfg(windows)]
-        if crate::idle_diagnostics::enabled()
+        if crate::perf::diagnostics::enabled()
             && std::env::var_os("EQNTIDE_SCROLL_FIXTURE").is_some()
         {
             let directory = tempfile::tempdir().expect("create isolated benchmark settings");
@@ -682,15 +694,37 @@ impl App {
         }
     }
 
+    /// Returns whether a busy operation or modal blocks editor input.
+    pub(super) fn has_blocking_modal(&self) -> bool {
+        self.busy
+            || self.pending.is_some()
+            || self.matrix_dialog.is_some()
+            || self.shortcut_conflict.is_some()
+            || self.batch_details.is_some()
+    }
+
+    /// Returns whether the editor tab can accept canvas and palette input.
+    pub(super) fn is_editor_interactive(&self) -> bool {
+        self.tab == 0 && !self.draft_dirty && !self.has_blocking_modal()
+    }
+
+    /// Prepares wheel input for the active editor and any popup or discrete control.
+    pub(crate) fn prepare_wheel_input(&self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let horizontal_guard = self
+            .is_editor_interactive()
+            .then_some(self.category.as_str());
+        crate::perf::wheel::prepare_input(ctx, raw, horizontal_guard);
+    }
+
     /// Executes one full desktop frame: drains events, guards window close, paints the UI, and flushes state.
     pub(crate) fn draw_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let started = crate::idle_diagnostics::enabled().then(Instant::now);
-        crate::idle_diagnostics::count("ui-pass");
-        if crate::idle_diagnostics::enabled() {
-            crate::idle_diagnostics::state(serde_json::json!({
+        let started = crate::perf::diagnostics::enabled().then(Instant::now);
+        crate::perf::diagnostics::count("ui-pass");
+        if crate::perf::diagnostics::enabled() {
+            crate::perf::diagnostics::state(serde_json::json!({
                 "category": self.category,
-                "palette": self.palette_wheel_diagnostics(&ctx),
+                "palette": crate::perf::wheel::horizontal_wheel_diagnostics(&ctx),
                 "pass_nr": ctx.cumulative_pass_nr(),
                 "source": self.latex,
                 "render_busy": self.render_busy,
@@ -768,7 +802,7 @@ impl App {
             self.flush_settings();
         }
         if let Some(started) = started {
-            crate::idle_diagnostics::trace(
+            crate::perf::diagnostics::trace(
                 "ui-work",
                 started.elapsed().as_micros() as u64,
                 serde_json::Value::Null,
@@ -796,10 +830,9 @@ impl eframe::App for App {
         self.draw_ui(ui);
         let ctx = ui.ctx();
         let pixels_per_point = ctx.pixels_per_point();
-        let state = ctx.output(|output| {
-            crate::platform_input::ime_state(output.ime.as_ref(), pixels_per_point)
-        });
-        crate::platform_input::prepare_platform_input(ctx, state == self.native_ime_state);
+        let state =
+            ctx.output(|output| crate::perf::ime::ime_state(output.ime.as_ref(), pixels_per_point));
+        crate::perf::ime::prepare_platform_input(ctx, state == self.native_ime_state);
         self.native_ime_state = state;
     }
 }

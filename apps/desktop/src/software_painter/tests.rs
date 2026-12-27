@@ -1,4 +1,3 @@
-use super::damage::composite;
 use super::*;
 use eframe::egui::{
     epaint::{ImageDelta, Primitive},

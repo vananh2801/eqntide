@@ -16,7 +16,7 @@ pub(crate) enum FrameChange {
 
 /// The canvas already tracks removed meshes. Restore the background where visible,
 /// including tiles that have become fully transparent.
-pub(super) fn composite(
+pub(crate) fn composite(
     renderer: &mut EguiSoftwareRender,
     pixels: &mut [u32],
     width: usize,
@@ -74,4 +74,9 @@ pub(super) fn composite(
         renderer.blit_canvas_to_buffer(&mut buffer);
     }
     damage
+}
+
+/// Reuses pixels only when the buffer has a known age within the identical-frame history.
+pub(crate) fn can_reuse_pixels(age: u8, identical_frames: u8) -> bool {
+    age != 0 && age <= identical_frames
 }

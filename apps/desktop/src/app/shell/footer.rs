@@ -3,7 +3,9 @@
 use crate::{app::App, i18n::TextKey, settings, theme, ui};
 use eframe::egui::{self, Vec2};
 use std::time::Instant;
+/// Width of a numeric footer control.
 const FOOTER_NUMERIC_CONTROL_WIDTH: f32 = 76.0;
+/// Height shared by the footer controls.
 const FOOTER_CONTROL_HEIGHT: f32 = theme::BUTTON_HEIGHT;
 
 impl App {
@@ -136,7 +138,7 @@ impl App {
                         }
                         self.schedule_zoom_reraster(ui.ctx(), Instant::now());
                     }
-                    if crate::idle_diagnostics::enabled() {
+                    if crate::perf::diagnostics::enabled() {
                         let rect = zoom_resp.rect;
                         self.footer_zoom_rect =
                             Some([rect.left(), rect.top(), rect.right(), rect.bottom()]);

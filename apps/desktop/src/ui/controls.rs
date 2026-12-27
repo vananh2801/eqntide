@@ -1,6 +1,7 @@
 //! Selectable styles, checkboxes and level controls.
 
 use super::scroll;
+use crate::perf::{tooltip::attach_tooltip, wheel::absorb_wheel_step};
 use crate::theme::{self, ThemeTokens};
 use eframe::egui::{self, Rect, Stroke};
 use std::ops::RangeInclusive;
@@ -191,8 +192,7 @@ pub(crate) fn level_drag_value(
                                     range.clone(),
                                 );
                                 wheel_changed = *value != previous;
-                                scroll::mark_wheel_consumed(ui.ctx());
-                                scroll::suppress_scroll_delta_y(ui.ctx());
+                                absorb_wheel_step(ui.ctx());
                             }
                         }
                     }
@@ -216,7 +216,7 @@ pub(crate) fn level_drag_value(
                 visuals.extreme_bg_color = tokens.control_bg;
             }
 
-            let drag_resp = super::tooltip::attach_tooltip(add_drag(ui, value, speed), hover_text);
+            let drag_resp = attach_tooltip(add_drag(ui, value, speed), hover_text);
             let rect = drag_resp.rect;
             let hovered = enabled && drag_resp.hovered();
             let fraction = if *range.end() > *range.start() {
@@ -269,7 +269,7 @@ pub(crate) fn choice_button(
     tooltip: &str,
 ) -> bool {
     with_selectable_style(ui, tokens, selected, |ui| {
-        super::tooltip::attach_tooltip(super::buttons::standard_button(ui, label), tooltip)
+        attach_tooltip(super::buttons::standard_button(ui, label), tooltip)
     })
     .clicked()
         && !selected

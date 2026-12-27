@@ -153,7 +153,7 @@ fn build_palette_atlas(
                     .copy_from_slice(&icon.pixels[row * pixel_size[0]..(row + 1) * pixel_size[0]]);
             }
         }
-        crate::idle_diagnostics::count("atlas-upload");
+        crate::perf::diagnostics::count("atlas-upload");
         let texture = ctx.load_texture(
             format!("palette-{page_index}"),
             image,

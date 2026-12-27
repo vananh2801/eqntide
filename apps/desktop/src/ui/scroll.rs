@@ -1,116 +1,16 @@
-//! Shared mouse-wheel, scroll-chaining suppression, styled scroll-area, and snapped stepping helpers.
+//! Styled scroll areas, virtual rows, horizontal overflow indicators, and snapped wheel stepping.
 
-use crate::theme::{self, ThemeTokens};
+use crate::{
+    perf::{wheel, CTRL_WHEEL_POINT_THRESHOLD},
+    theme::{self, ThemeTokens},
+};
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use std::ops::{Range, RangeInclusive};
 
+/// Maximum width of the opaque overflow indicator.
 const HORIZONTAL_OVERFLOW_STRIP_WIDTH: f32 = 12.0;
+/// Maximum width of the gradient beside the indicator.
 const HORIZONTAL_OVERFLOW_FADE_WIDTH: f32 = 14.0;
-
-const CONSUMED_WHEEL: &str = "consumed-wheel-motion";
-const MENU_MOTION_ID: &str = "menu-motion";
-
-/// Discrete controls already applied raw wheel input, including steps at their limits.
-pub(crate) fn mark_wheel_consumed(ctx: &egui::Context) {
-    if ctx.input(|input| input.is_scrolling()) {
-        ctx.data_mut(|data| data.insert_temp(egui::Id::unique(CONSUMED_WHEEL), true));
-    }
-}
-
-/// Ends residual smoothing once, before processing any new input in this batch.
-pub(crate) fn take_consumed_wheel(ctx: &egui::Context) -> bool {
-    ctx.data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(CONSUMED_WHEEL)))
-        .unwrap_or(false)
-}
-
-/// Clears `smooth_scroll_delta.y` so inner controls or scroll boxes do not chain to outer scroll areas.
-pub(crate) fn suppress_scroll_delta_y(ctx: &egui::Context) {
-    ctx.input_mut(|input| {
-        input.smooth_scroll_delta.y = 0.0;
-    });
-}
-
-/// An unconsumed vertical delta at a list limit would keep smoothing for no visible work.
-pub(crate) fn stop_blocked_wheel<Out>(
-    ui: &egui::Ui,
-    output: &egui::scroll_area::ScrollAreaOutput<Out>,
-) {
-    let delta = ui.input(|input| input.smooth_scroll_delta().y);
-    if delta == 0.0 || !ui.is_enabled() || !ui.rect_contains_pointer(output.inner_rect) {
-        return;
-    }
-    let offset = output.state.clamped_offset().y;
-    let limit = (output.content_size.y - output.inner_rect.height()).max(0.0);
-    if (delta > 0.0 && offset <= 0.0) || (delta < 0.0 && offset >= limit) {
-        suppress_scroll_delta_y(ui.ctx());
-        mark_wheel_consumed(ui.ctx());
-    }
-}
-
-/// Keeps wheel smoothing from following the pointer out of a menu or surviving its dismissal.
-pub(crate) fn record_menu_motion(
-    response: &egui::Response,
-    popup_id: Option<egui::Id>,
-    delta: f32,
-) {
-    if delta != 0.0 && response.contains_pointer() {
-        let ctx = &response.ctx;
-        let owner = MenuMotion {
-            rect: response.rect,
-            layer: response.layer_id,
-            pass: ctx.cumulative_pass_nr(),
-            popup_id,
-        };
-        ctx.data_mut(|data| data.insert_temp(egui::Id::unique(MENU_MOTION_ID), owner));
-    }
-}
-
-/// Discards only the previous menu's remainder before fresh wheel events.
-pub(crate) fn left_scrolling_menu(ctx: &egui::Context, raw: &egui::RawInput) -> bool {
-    let Some(motion) =
-        ctx.data(|data| data.get_temp::<MenuMotion>(egui::Id::unique(MENU_MOTION_ID)))
-    else {
-        return false;
-    };
-    if motion.pass.saturating_add(1) != ctx.cumulative_pass_nr() || !raw.focused {
-        return false;
-    }
-    if motion
-        .popup_id
-        .is_some_and(|popup_id| !egui::Popup::is_id_open(ctx, popup_id))
-    {
-        return true;
-    }
-    let mut pointer = ctx.input(|input| input.pointer.hover_pos());
-    for event in &raw.events {
-        match event {
-            egui::Event::PointerMoved(position) => pointer = Some(*position),
-            egui::Event::PointerGone => return true,
-            egui::Event::Key {
-                key: egui::Key::Escape,
-                pressed: true,
-                ..
-            }
-            | egui::Event::PointerButton { .. } => return true,
-            _ => {}
-        }
-    }
-    !pointer.is_some_and(|position| {
-        motion.rect.contains(position) && ctx.layer_id_at(position) == Some(motion.layer)
-    })
-}
-
-/// Returns `true` when `popup_id` was scrolling on the previous pass and closed before showing.
-pub(crate) fn closed_scrolling_menu(ctx: &egui::Context, popup_id: egui::Id) -> bool {
-    let Some(motion) =
-        ctx.data(|data| data.get_temp::<MenuMotion>(egui::Id::unique(MENU_MOTION_ID)))
-    else {
-        return false;
-    };
-    motion.pass.saturating_add(1) == ctx.cumulative_pass_nr()
-        && motion.popup_id == Some(popup_id)
-        && !egui::Popup::is_id_open(ctx, popup_id)
-}
 
 /// Renders `scroll_area` with canvas-matched scrollbar styling while preserving inner widget visuals.
 pub(crate) fn show_styled_scroll_area<Out>(
@@ -130,7 +30,7 @@ pub(crate) fn show_styled_scroll_area<Out>(
             })
         })
         .inner;
-    stop_blocked_wheel(ui, &output);
+    wheel::stop_blocked_wheel(ui, &output);
     output
 }
 
@@ -154,7 +54,7 @@ pub(crate) fn show_styled_scroll_rows<Out>(
             })
         })
         .inner;
-    stop_blocked_wheel(ui, &output);
+    wheel::stop_blocked_wheel(ui, &output);
     output
 }
 
@@ -209,7 +109,6 @@ pub(crate) fn step_snapped_wheel_delta(
 
 /// Consumes `Ctrl/Cmd+Wheel` scroll events and returns signed discrete step counts.
 pub(crate) fn ctrl_wheel_steps(ui: &egui::Ui, accum_id: egui::Id) -> i32 {
-    const POINT_STEP_THRESHOLD: f32 = 16.0;
     let (has_ctrl_wheel, discrete_steps, point_delta) = ui.ctx().input(|input| {
         let frame_ctrl = input.modifiers.ctrl || input.modifiers.command;
         let mut has_ctrl_wheel = false;
@@ -242,10 +141,7 @@ pub(crate) fn ctrl_wheel_steps(ui: &egui::Ui, accum_id: egui::Id) -> i32 {
     if !has_ctrl_wheel {
         return 0;
     }
-    mark_wheel_consumed(ui.ctx());
-    ui.ctx().input_mut(|input| {
-        input.smooth_scroll_delta = Vec2::ZERO;
-    });
+    wheel::absorb_zoom_wheel(ui.ctx());
     let mut accum = ui
         .ctx()
         .data_mut(|data| data.get_temp::<f32>(accum_id))
@@ -259,9 +155,9 @@ pub(crate) fn ctrl_wheel_steps(ui: &egui::Ui, accum_id: egui::Id) -> i32 {
         }
         accum += point_delta;
     }
-    let point_steps = (accum / POINT_STEP_THRESHOLD).trunc() as i32;
+    let point_steps = (accum / CTRL_WHEEL_POINT_THRESHOLD).trunc() as i32;
     if point_steps != 0 {
-        accum -= point_steps as f32 * POINT_STEP_THRESHOLD;
+        accum -= point_steps as f32 * CTRL_WHEEL_POINT_THRESHOLD;
     }
     ui.ctx().data_mut(|data| data.insert_temp(accum_id, accum));
     discrete_steps + point_steps
@@ -342,14 +238,6 @@ pub(crate) fn paint_horizontal_overflow_fades(
             egui::Sense::click(),
         );
     }
-}
-
-#[derive(Clone, Copy)]
-struct MenuMotion {
-    rect: Rect,
-    layer: egui::LayerId,
-    pass: u64,
-    popup_id: Option<egui::Id>,
 }
 
 fn paint_overflow_chevron(

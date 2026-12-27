@@ -8,10 +8,9 @@ mod commands;
 mod dialog;
 mod file_drop;
 mod i18n;
-mod idle_diagnostics;
 mod instance;
 mod palette;
-mod platform_input;
+mod perf;
 mod runtime;
 mod settings;
 mod shortcuts;
@@ -31,5 +30,5 @@ use events::{Event, EventSender, Rendered};
 
 fn main() {
     bootstrap::run_main();
-    idle_diagnostics::finish();
+    perf::diagnostics::finish();
 }

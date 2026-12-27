@@ -2,7 +2,8 @@
 //!
 //! Events -> background/viewport work -> repaint deadline -> redraw -> wait.
 
-use super::{repaint, DesktopRunner, RunnerUserEvent};
+use super::{DesktopRunner, RunnerUserEvent};
+use crate::perf::pacing;
 use eframe::egui;
 use std::{num::NonZeroU32, time::Instant};
 use winit::{
@@ -41,14 +42,14 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
         match event {
             RunnerUserEvent::BackgroundWake => {
                 if !running.app.tx.has_native_wake() {
-                    crate::idle_diagnostics::count("background-already-drained");
+                    crate::perf::diagnostics::count("background-already-drained");
                     return;
                 }
                 running.service_background(event_loop, true);
                 if event_loop.exiting() {
                     return;
                 }
-                crate::idle_diagnostics::count("native-background-wake");
+                crate::perf::diagnostics::count("native-background-wake");
                 running.schedule_repaint_now();
             }
             RunnerUserEvent::RequestRepaint {
@@ -56,21 +57,21 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
                 pass_nr,
                 immediate,
             } => {
-                if crate::idle_diagnostics::enabled() {
+                if crate::perf::diagnostics::enabled() {
                     let gap = running
                         .egui_ctx
                         .cumulative_pass_nr()
                         .saturating_sub(pass_nr)
                         .min(3);
-                    crate::idle_diagnostics::count(&format!("repaint-pass-gap:{gap}"));
+                    crate::perf::diagnostics::count(&format!("repaint-pass-gap:{gap}"));
                 }
-                crate::idle_diagnostics::count("repaint-delivery");
-                if repaint::is_current(running.egui_ctx.cumulative_pass_nr(), pass_nr) {
+                crate::perf::diagnostics::count("repaint-delivery");
+                if pacing::is_current(running.egui_ctx.cumulative_pass_nr(), pass_nr) {
                     running
                         .schedule
                         .request(running.scroll_animation.wake(pass_nr, when, immediate));
                 } else {
-                    crate::idle_diagnostics::count("stale-repaint-discarded");
+                    crate::perf::diagnostics::count("stale-repaint-discarded");
                 }
             }
             RunnerUserEvent::AccessKit(ak_event) => match &ak_event.window_event {
@@ -102,7 +103,7 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
             return;
         };
 
-        crate::idle_diagnostics::count(match &event {
+        crate::perf::diagnostics::count(match &event {
             WindowEvent::RedrawRequested => "native-redraw",
             WindowEvent::CursorMoved { .. } => "input-pointer",
             WindowEvent::MouseInput { .. } => "input-mouse",
@@ -119,15 +120,15 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
             WindowEvent::Resized(_) => "native-resize",
             _ => "native-other",
         });
-        if crate::idle_diagnostics::enabled() {
+        if crate::perf::diagnostics::enabled() {
             match &event {
                 WindowEvent::MouseWheel { .. } => {
-                    crate::idle_diagnostics::trace("input-wheel", 0, serde_json::json!({}));
+                    crate::perf::diagnostics::trace("input-wheel", 0, serde_json::json!({}));
                 }
                 WindowEvent::KeyboardInput {
                     event: key_event, ..
                 } if key_event.state == winit::event::ElementState::Pressed => {
-                    crate::idle_diagnostics::trace("input-keyboard", 0, serde_json::json!({}));
+                    crate::perf::diagnostics::trace("input-keyboard", 0, serde_json::json!({}));
                 }
                 _ => {}
             }
@@ -161,26 +162,20 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
                 running.last_cursor_phys = None;
             }
             WindowEvent::CursorMoved { position, .. } => {
-                // Drop winit's synthetic WM_MOUSEMOVE(0, 0) posted on WM_NCLBUTTONDOWN title-bar clicks.
-                let is_synthetic_origin = position.x == 0.0
-                    && position.y == 0.0
-                    && (!running.cursor_in_window
-                        || running
-                            .last_cursor_phys
-                            .is_none_or(|[px, py]| px * px + py * py > 256.0));
-                if is_synthetic_origin {
+                let position = [position.x, position.y];
+                if pacing::is_synthetic_origin_move(
+                    position,
+                    running.cursor_in_window,
+                    running.last_cursor_phys,
+                ) {
                     return;
                 }
                 running.cursor_in_window = true;
 
-                if let Some([px, py]) = running.last_cursor_phys {
-                    let dx = position.x - px;
-                    let dy = position.y - py;
-                    if dx * dx + dy * dy < 0.25 {
-                        return;
-                    }
+                if pacing::is_cursor_jitter(position, running.last_cursor_phys) {
+                    return;
                 }
-                running.last_cursor_phys = Some([position.x, position.y]);
+                running.last_cursor_phys = Some(position);
             }
             _ => {}
         }
@@ -245,7 +240,7 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
         let now = Instant::now();
 
         if running.schedule.take_due(now) {
-            crate::idle_diagnostics::count("deadline-wakeup");
+            crate::perf::diagnostics::count("deadline-wakeup");
             // Delayed logic runs at its deadline, not when its request is delivered.
             running.service_background(event_loop, false);
             if event_loop.exiting() {
@@ -266,7 +261,7 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
             } else if queue {
                 running.window.request_redraw();
             } else {
-                crate::idle_diagnostics::count("redraw-coalesced");
+                crate::perf::diagnostics::count("redraw-coalesced");
             }
         }
 

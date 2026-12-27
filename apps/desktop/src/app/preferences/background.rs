@@ -7,12 +7,13 @@ use crate::{
     ui,
 };
 use crate::{
+    perf::tooltip::attach_tooltip,
     settings::{self, BackgroundMode},
-    ui::tooltip::attach_tooltip,
 };
 use eframe::egui;
 use eframe::egui::{Color32, Vec2};
 
+/// Width of the opacity drag control.
 const OPACITY_CONTROL_WIDTH: f32 = 220.0;
 
 impl App {

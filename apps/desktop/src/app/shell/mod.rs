@@ -54,14 +54,8 @@ impl App {
         self.save_clicked = false;
         self.route_source_paste(ui);
         self.reset_mode_popup_if_inactive(ui);
-        if self.tab == 0
+        if self.is_editor_interactive()
             && !self.keyboard_handled
-            && !self.draft_dirty
-            && !self.busy
-            && self.pending.is_none()
-            && self.matrix_dialog.is_none()
-            && self.shortcut_conflict.is_none()
-            && self.batch_details.is_none()
             && ui.is_enabled()
             && ui.memory(|mem| mem.has_focus(egui::Id::unique("equation-canvas")))
             && !ui.input(|input| {
@@ -103,14 +97,7 @@ impl App {
                     ))
                     .show_separator_line(false)
                     .show(ui, |ui| {
-                        ui.add_enabled_ui(
-                            !self.busy
-                                && self.pending.is_none()
-                                && self.matrix_dialog.is_none()
-                                && self.shortcut_conflict.is_none()
-                                && self.batch_details.is_none(),
-                            |ui| self.draw_sidebar(ui),
-                        );
+                        ui.add_enabled_ui(!self.has_blocking_modal(), |ui| self.draw_sidebar(ui));
                     })
                     .response
                     .rect,

@@ -1,10 +1,10 @@
-use super::*;
-use eframe::egui::{Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, TouchPhase};
-
-fn new_app() -> App {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    App::from_parts(None, crate::EventSender::new(sender), receiver, vec![])
-}
+use crate::{
+    app::App,
+    perf::wheel::{self, test_support::HorizontalWheelRegion},
+};
+use eframe::egui::{
+    self, Event, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, Rect, TouchPhase, Vec2,
+};
 
 fn wheel(delta: Vec2, unit: MouseWheelUnit, source: MouseWheelSource) -> Event {
     Event::MouseWheel {
@@ -29,9 +29,18 @@ fn frame(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<Event>) {
         .clear();
 }
 
-fn region(ctx: &egui::Context) -> PaletteWheelRegion {
-    ctx.data(|data| data.get_temp(egui::Id::unique(PALETTE_WHEEL_ID)))
-        .unwrap()
+fn region(ctx: &egui::Context) -> HorizontalWheelRegion {
+    HorizontalWheelRegion::load(ctx).unwrap()
+}
+
+fn cancel_wheel() -> Event {
+    Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: Vec2::ZERO,
+        phase: TouchPhase::Cancel,
+        source: MouseWheelSource::Unknown,
+        modifiers: Modifiers::NONE,
+    }
 }
 
 #[test]
@@ -42,7 +51,7 @@ fn fitting_and_boundary_wheels_stop_smoothing_without_moving_the_pointer() {
                 for unit in [MouseWheelUnit::Line, MouseWheelUnit::Point] {
                     let ctx = egui::Context::default();
                     ctx.set_pixels_per_point(dpi);
-                    let mut app = new_app();
+                    let mut app = crate::app::tests::helpers::app();
                     app.category = category.into();
                     frame(&mut app, &ctx, 0.0, vec![]);
                     let mut layout = region(&ctx);
@@ -50,10 +59,8 @@ fn fitting_and_boundary_wheels_stop_smoothing_without_moving_the_pointer() {
                         layout.offset = layout.max_offset;
                     }
                     // Isolate the input boundary from ScrollArea's own stored offset.
-                    ctx.data_mut(|data| {
-                        data.insert_temp(egui::Id::unique(PALETTE_WHEEL_ID), layout.clone())
-                    });
                     let position = layout.viewport.center();
+                    layout.store(&ctx);
                     let direction = if right_edge { -1.0 } else { 1.0 };
                     let mut raw = egui::RawInput {
                         events: vec![
@@ -86,7 +93,7 @@ fn fitting_and_boundary_wheels_stop_smoothing_without_moving_the_pointer() {
 #[test]
 fn reaching_an_edge_cancels_old_motion_before_accepting_the_first_inward_event() {
     let ctx = egui::Context::default();
-    let mut app = new_app();
+    let mut app = crate::app::tests::helpers::app();
     app.category = "LogicSetsSymbols".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let mut layout = region(&ctx);
@@ -94,17 +101,13 @@ fn reaching_an_edge_cancels_old_motion_before_accepting_the_first_inward_event()
     layout.offset = layout.max_offset;
     layout.wheel_delta = -40.0;
     let position = layout.viewport.center();
-    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(PALETTE_WHEEL_ID), layout));
+    layout.store(&ctx);
     for source in [MouseWheelSource::Unknown, MouseWheelSource::Trackpad] {
         for delta in [Vec2::new(40.0, 0.0), Vec2::new(0.0, 40.0)] {
             let pass_nr = ctx.cumulative_pass_nr().saturating_sub(1);
-            ctx.data_mut(|data| {
-                let mut layout = data
-                    .get_temp::<PaletteWheelRegion>(egui::Id::unique(PALETTE_WHEEL_ID))
-                    .unwrap();
-                layout.pass_nr = pass_nr;
-                data.insert_temp(egui::Id::unique(PALETTE_WHEEL_ID), layout);
-            });
+            let mut layout = region(&ctx);
+            layout.pass_nr = pass_nr;
+            layout.store(&ctx);
             let mut raw = egui::RawInput {
                 events: vec![
                     Event::PointerMoved(position),
@@ -139,7 +142,7 @@ fn reaching_an_edge_cancels_old_motion_before_accepting_the_first_inward_event()
 #[test]
 fn unrelated_input_and_stale_or_disabled_palette_geometry_are_preserved() {
     let ctx = egui::Context::default();
-    let mut app = new_app();
+    let mut app = crate::app::tests::helpers::app();
     app.category = "Fractions".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let layout = region(&ctx);
@@ -185,7 +188,7 @@ fn unrelated_input_and_stale_or_disabled_palette_geometry_are_preserved() {
 #[test]
 fn repeated_fitting_wheels_and_idle_frames_do_not_retain_scroll_motion() {
     let ctx = egui::Context::default();
-    let mut app = new_app();
+    let mut app = crate::app::tests::helpers::app();
     app.category = "Fractions".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let position = region(&ctx).viewport.center();
@@ -214,15 +217,13 @@ fn repeated_fitting_wheels_and_idle_frames_do_not_retain_scroll_motion() {
 #[test]
 fn overlay_disabled_region_and_terminal_phases_keep_their_original_events() {
     let ctx = egui::Context::default();
-    let mut app = new_app();
+    let mut app = crate::app::tests::helpers::app();
     app.category = "Fractions".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let mut layout = region(&ctx);
     layout.enabled = false;
     let position = layout.viewport.center();
-    ctx.data_mut(|data| {
-        data.insert_temp(egui::Id::unique(PALETTE_WHEEL_ID), layout.clone());
-    });
+    layout.clone().store(&ctx);
     let event = wheel(
         Vec2::new(0.0, -40.0),
         MouseWheelUnit::Point,
@@ -235,7 +236,7 @@ fn overlay_disabled_region_and_terminal_phases_keep_their_original_events() {
     app.prepare_wheel_input(&ctx, &mut raw);
     assert_eq!(raw.events[1], event);
     layout.enabled = true;
-    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(PALETTE_WHEEL_ID), layout));
+    layout.store(&ctx);
     for phase in [TouchPhase::Start, TouchPhase::End, TouchPhase::Cancel] {
         let terminal = Event::MouseWheel {
             phase,
@@ -264,13 +265,9 @@ fn overlay_disabled_region_and_terminal_phases_keep_their_original_events() {
         .clear();
     }
     let pass_nr = ctx.cumulative_pass_nr().saturating_sub(1);
-    ctx.data_mut(|data| {
-        let mut layout = data
-            .get_temp::<PaletteWheelRegion>(egui::Id::unique(PALETTE_WHEEL_ID))
-            .unwrap();
-        layout.pass_nr = pass_nr;
-        data.insert_temp(egui::Id::unique(PALETTE_WHEEL_ID), layout);
-    });
+    let mut layout = region(&ctx);
+    layout.pass_nr = pass_nr;
+    layout.store(&ctx);
     assert_eq!(
         ctx.layer_id_at(position).unwrap().order,
         egui::Order::Foreground
@@ -286,7 +283,7 @@ fn overlay_disabled_region_and_terminal_phases_keep_their_original_events() {
 #[test]
 fn wheel_motion_started_outside_the_palette_is_never_cancelled_by_a_fitting_category() {
     let ctx = egui::Context::default();
-    let mut app = new_app();
+    let mut app = crate::app::tests::helpers::app();
     app.category = "Fractions".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let position = Pos2::new(400.0, 300.0);
@@ -312,7 +309,7 @@ fn wheel_motion_started_outside_the_palette_is_never_cancelled_by_a_fitting_cate
 #[test]
 fn tooltip_resumes_after_a_blocked_wheel_without_pointer_motion() {
     let ctx = egui::Context::default();
-    let mut app = new_app();
+    let mut app = crate::app::tests::helpers::app();
     app.category = "Fractions".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let position = region(&ctx).viewport.min + Vec2::new(23.0, 16.0);
@@ -358,7 +355,7 @@ fn tooltip_resumes_after_a_blocked_wheel_without_pointer_motion() {
 #[test]
 fn a_batch_can_reverse_motion_accepted_away_from_a_boundary() {
     let ctx = egui::Context::default();
-    let mut app = new_app();
+    let mut app = crate::app::tests::helpers::app();
     app.category = "LogicSetsSymbols".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let layout = region(&ctx);
@@ -389,7 +386,7 @@ fn a_batch_can_reverse_motion_accepted_away_from_a_boundary() {
 #[test]
 fn consumed_zoom_stops_smoothing_once_and_preserves_new_scroll() {
     let ctx = egui::Context::default();
-    let app = new_app();
+    let app = crate::app::tests::helpers::app();
     for reverse in [false, true] {
         let mut zoom = wheel(
             Vec2::new(0.0, 1.0),
@@ -438,7 +435,7 @@ fn consumed_zoom_stops_smoothing_once_and_preserves_new_scroll() {
 #[test]
 fn vertical_list_stops_at_top_and_preserves_immediate_reversal() {
     let ctx = egui::Context::default();
-    let app = new_app();
+    let app = crate::app::tests::helpers::app();
     let mut offset = 0.0;
     for (index, direction) in [0.0, 1.0, -1.0].into_iter().enumerate() {
         let mut raw = egui::RawInput {
@@ -465,7 +462,7 @@ fn vertical_list_stops_at_top_and_preserves_immediate_reversal() {
                     ui.set_min_size(Vec2::new(150.0, 500.0));
                 });
             offset = output.state.clamped_offset().y;
-            crate::ui::scroll::stop_blocked_wheel(ui, &output);
+            wheel::stop_blocked_wheel(ui, &output);
         })
         .textures_delta
         .clear();
@@ -476,7 +473,7 @@ fn vertical_list_stops_at_top_and_preserves_immediate_reversal() {
 #[test]
 fn leaving_a_scrolling_popup_cancels_only_old_motion() {
     let ctx = egui::Context::default();
-    let app = new_app();
+    let app = crate::app::tests::helpers::app();
     let raw = egui::RawInput {
         events: vec![Event::PointerMoved(Pos2::new(12.0, 12.0))],
         ..Default::default()
@@ -484,7 +481,7 @@ fn leaving_a_scrolling_popup_cancels_only_old_motion() {
     for _ in 0..2 {
         ctx.run_ui(raw.clone(), |ui| {
             let response = ui.allocate_response(Vec2::splat(50.0), egui::Sense::hover());
-            crate::ui::scroll::record_menu_motion(&response, None, 12.0);
+            wheel::record_menu_motion(&response, None, 12.0);
         })
         .textures_delta
         .clear();
@@ -510,7 +507,7 @@ fn leaving_a_scrolling_popup_cancels_only_old_motion() {
 fn transferring_menu_motion_keeps_new_gesture_phases_and_zoom_modifiers() {
     for modifiers in [Modifiers::NONE, Modifiers::CTRL, Modifiers::COMMAND] {
         let ctx = egui::Context::default();
-        let app = new_app();
+        let app = crate::app::tests::helpers::app();
         let inside = Pos2::new(12., 12.);
         for _ in 0..2 {
             let input = egui::RawInput {
@@ -526,7 +523,7 @@ fn transferring_menu_motion_keeps_new_gesture_phases_and_zoom_modifiers() {
             };
             ctx.run_ui(input, |ui| {
                 let response = ui.allocate_response(Vec2::splat(50.), egui::Sense::hover());
-                crate::ui::scroll::record_menu_motion(&response, None, -1.);
+                wheel::record_menu_motion(&response, None, -1.);
             })
             .textures_delta
             .clear();

@@ -4,6 +4,7 @@ use super::{
     icons::{IconCache, UI_ICON_SIZE},
     svg::SvgImage,
 };
+use crate::perf::wheel;
 use crate::theme::{self, ThemeTokens};
 use eframe::egui::{self, class::HasClasses as _, RectAlign};
 
@@ -153,8 +154,8 @@ impl<'ui> Selector<'ui> {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         options(ui);
                     });
-                super::scroll::stop_blocked_wheel(ui, &output);
-                crate::idle_diagnostics::scroll_sample("dropdown-view", || {
+                wheel::stop_blocked_wheel(ui, &output);
+                crate::perf::diagnostics::scroll_sample("dropdown-view", || {
                     let rect = output.inner_rect;
                     serde_json::json!({
                         "rect": [rect.left(), rect.top(), rect.right(), rect.bottom()],
@@ -164,18 +165,7 @@ impl<'ui> Selector<'ui> {
                 });
                 ui.rect_contains_pointer(output.inner_rect)
             });
-        if let Some(list) = &popup {
-            super::scroll::record_menu_motion(&list.response, Some(popup_id), delta);
-            if list.response.contains_pointer() {
-                super::scroll::suppress_scroll_delta_y(&response.ctx);
-                if !list.inner && delta != 0.0 {
-                    super::scroll::mark_wheel_consumed(&response.ctx);
-                }
-            }
-        } else if delta != 0.0 && super::scroll::closed_scrolling_menu(&response.ctx, popup_id) {
-            super::scroll::suppress_scroll_delta_y(&response.ctx);
-            super::scroll::mark_wheel_consumed(&response.ctx);
-        }
+        wheel::track_popup_scroll(&response.ctx, popup_id, popup.as_ref(), delta);
         // The popup can flip sides when its preferred edge runs out of space.
         let above = popup
             .as_ref()

@@ -83,7 +83,7 @@ fn canvas_composition_is_delivered_before_empty_preedit_feedback_is_suppressed()
             active_range_chars: Some(0..5),
         })],
     );
-    crate::platform_input::prepare_platform_input(&ctx, true);
+    crate::perf::ime::prepare_platform_input(&ctx, true);
     assert_eq!(app.ime, "tiếng");
     assert!(math_text(&app.editor.math()).is_empty());
     assert!(!ctx.input(|input| input.events.is_empty()));
@@ -93,7 +93,7 @@ fn canvas_composition_is_delivered_before_empty_preedit_feedback_is_suppressed()
         &mut app,
         vec![egui::Event::Ime(egui::ImeEvent::Commit("tiếng".into()))],
     );
-    crate::platform_input::prepare_platform_input(&ctx, true);
+    crate::perf::ime::prepare_platform_input(&ctx, true);
     assert!(app.ime.is_empty());
     assert_eq!(math_text(&app.editor.math()), "tiếng");
     let committed = app.editor.math();
@@ -106,7 +106,7 @@ fn canvas_composition_is_delivered_before_empty_preedit_feedback_is_suppressed()
                 active_range_chars: None,
             })],
         );
-        crate::platform_input::prepare_platform_input(&ctx, true);
+        crate::perf::ime::prepare_platform_input(&ctx, true);
         assert!(ctx.input(|input| input.events.is_empty()));
         assert_eq!(app.editor.math(), committed);
     }

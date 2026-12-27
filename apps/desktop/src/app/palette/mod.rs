@@ -2,7 +2,6 @@
 
 mod ribbon;
 mod view;
-mod wheel;
 
 #[cfg(test)]
 pub(super) use ribbon::{

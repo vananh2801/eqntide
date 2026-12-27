@@ -2,17 +2,28 @@
 
 use crate::app::{App, MatrixDialog, PALETTE_BUTTON_SIZE, PALETTE_GAP, PALETTE_ROWS};
 use crate::i18n::TextKey;
-use crate::{palette, theme, ui};
+use crate::{
+    palette,
+    perf::{tooltip::attach_hover_ui, wheel::record_horizontal_wheel},
+    theme, ui,
+};
 use eframe::egui::{self, Color32, Rect, Vec2};
 
-const PALETTE_COLUMN_STRIDE: f32 = PALETTE_BUTTON_SIZE.x + PALETTE_GAP;
-const PALETTE_SUBGROUP_GAP: f32 = theme::SPACE_LG;
+/// Height of the custom matrix button.
 pub(in crate::app) const MATRIX_CUSTOM_BUTTON_HEIGHT: f32 = PALETTE_BUTTON_SIZE.y;
+/// Height of a matrix action button.
 pub(in crate::app) const MATRIX_ACTION_BUTTON_HEIGHT: f32 = PALETTE_BUTTON_SIZE.y;
-const MATRIX_ACTION_BUTTON_WIDTH: f32 = 50.0;
+/// Width of the matrix tool block spanning two buttons and their gap.
 pub(in crate::app) const MATRIX_TOOL_BLOCK_WIDTH: f32 =
     MATRIX_ACTION_BUTTON_WIDTH * 2.0 + PALETTE_GAP;
 
+/// Distance between adjacent palette column origins.
+const PALETTE_COLUMN_STRIDE: f32 = PALETTE_BUTTON_SIZE.x + PALETTE_GAP;
+/// Extra space between palette subgroups.
+const PALETTE_SUBGROUP_GAP: f32 = theme::SPACE_LG;
+/// Width of one matrix action button.
+const MATRIX_ACTION_BUTTON_WIDTH: f32 = 50.0;
+/// Matrix tool actions as label, column flag, and insertion flag.
 const MATRIX_ACTIONS: [(TextKey, bool, bool); 4] = [
     (TextKey::MatrixAddRow, false, true),
     (TextKey::MatrixRemoveRow, false, false),
@@ -76,7 +87,7 @@ impl App {
                 } else {
                     layout.visible_columns(ui.clip_rect().translate(-origin.to_vec2()))
                 };
-                crate::idle_diagnostics::scroll_sample("palette-view", || serde_json::json!({
+                crate::perf::diagnostics::scroll_sample("palette-view", || serde_json::json!({
                     "tiles": range.len(), "offset": offset, "max": max_offset,
                     "rect": [viewport.left(), viewport.top(), viewport.right(), viewport.bottom()]
                 }));
@@ -97,8 +108,9 @@ impl App {
                     self.draw_matrix_tools(ui, origin, matrix_tools);
                 }
             });
-        self.record_palette_wheel(
+        record_horizontal_wheel(
             &grid_ui,
+            &self.category,
             viewport,
             output.state.clamped_offset().x.clamp(0.0, max_offset),
             max_offset,
@@ -205,22 +217,18 @@ impl App {
                 },
             );
         let response = labeled_palette_button(ui, rect, button, label);
-        if !response.hovered() && !response.is_tooltip_open() {
-            return response.clicked();
-        }
-        response
-            .on_hover_ui(|ui| {
-                if let Some(chord) = self.shortcuts.binding_for(source) {
-                    ui.label(self.tr_fmt(
-                        TextKey::ShortcutsWithChord,
-                        &[("label", label), ("chord", &chord.to_string())],
-                    ));
-                } else {
-                    ui.label(label);
-                }
-                ui.weak(palette::tooltip_source(source).as_ref());
-            })
-            .clicked()
+        attach_hover_ui(response, |ui| {
+            if let Some(chord) = self.shortcuts.binding_for(source) {
+                ui.label(self.tr_fmt(
+                    TextKey::ShortcutsWithChord,
+                    &[("label", label), ("chord", &chord.to_string())],
+                ));
+            } else {
+                ui.label(label);
+            }
+            ui.weak(palette::tooltip_source(source).as_ref());
+        })
+        .clicked()
     }
 }
 
@@ -298,7 +306,7 @@ fn build_palette_layout(
     subgroups: &[palette::PaletteSubgroup],
     has_matrix_tools: bool,
 ) -> PaletteLayout {
-    crate::idle_diagnostics::count("palette-layout");
+    crate::perf::diagnostics::count("palette-layout");
     let row_stride = PALETTE_BUTTON_SIZE.y + PALETTE_GAP;
     let total_items = subgroups.iter().map(palette::PaletteSubgroup::len).sum();
     let mut tiles = Vec::with_capacity(total_items);

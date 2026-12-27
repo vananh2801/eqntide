@@ -2,6 +2,7 @@
 
 use super::{App, StandaloneSaveFormat, TextKey};
 use crate::{
+    perf::wheel::absorb_popup_wheel,
     theme,
     ui::{buttons, dropdown},
 };
@@ -118,12 +119,7 @@ impl App {
                 })
                 .inner
         });
-        if popup.response.contains_pointer()
-            && ui.input(|input| input.smooth_scroll_delta().y != 0.0)
-        {
-            crate::ui::scroll::suppress_scroll_delta_y(ui.ctx());
-            crate::ui::scroll::mark_wheel_consumed(ui.ctx());
-        }
+        absorb_popup_wheel(&popup.response);
         if let Some(format) = popup.inner {
             if self.persisted.save_format != format {
                 self.persisted.save_format = format;

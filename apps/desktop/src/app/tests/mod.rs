@@ -9,6 +9,7 @@ mod layout_theme_tests;
 mod matrix_tests;
 mod native_icon_capture;
 mod palette_tests;
+mod palette_wheel_tests;
 mod scroll_tests;
 mod session_tests;
 mod shortcut_tests;

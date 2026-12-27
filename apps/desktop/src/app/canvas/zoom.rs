@@ -17,14 +17,8 @@ impl App {
         let Some(region) = self.canvas_wheel.region.take() else {
             return;
         };
-        if self.tab != 0
+        if !self.is_editor_interactive()
             || !ui.is_enabled()
-            || self.draft_dirty
-            || self.busy
-            || self.pending.is_some()
-            || self.matrix_dialog.is_some()
-            || self.shortcut_conflict.is_some()
-            || self.batch_details.is_some()
             || !ui.input(|input| {
                 input.focused
                     && !input.pointer.any_pressed()
@@ -82,6 +76,7 @@ impl App {
         Some(previous)
     }
 
+    /// Applies discrete zoom steps and schedules the resulting update.
     fn apply_canvas_wheel(&mut self, ui: &egui::Ui, scroll_id: egui::Id) -> f32 {
         let previous = self.zoom;
         let steps = ctrl_wheel_steps(ui, scroll_id.with("ctrl-wheel-accum"));

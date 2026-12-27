@@ -1,8 +1,6 @@
 //! CPU-based egui software frame presenter and cached cover-cropped wallpaper rasterizer.
 
-mod damage;
-
-pub(crate) use damage::FrameChange;
+use crate::perf::damage::{can_reuse_pixels, composite, FrameChange};
 use eframe::egui;
 use egui_software_backend::{ColorFieldOrder, EguiSoftwareRender};
 use std::{num::NonZeroU32, sync::Arc};
@@ -11,10 +9,15 @@ use winit::window::Window;
 /// Pre-decoded wallpaper pixels paired with a monotonic revision key for software caching.
 #[derive(Clone)]
 pub(crate) struct SoftwareBackgroundImage {
+    /// Revision key for the source image.
     pub(crate) revision: u64,
+    /// Source width in pixels.
     pub(crate) width: usize,
+    /// Source height in pixels.
     pub(crate) height: usize,
+    /// Decoded pixels in row-major order.
     pub(crate) pixels: Vec<egui::Color32>,
+    /// Whether any source pixel is translucent.
     pub(crate) has_alpha: bool,
 }
 
@@ -35,8 +38,11 @@ impl SoftwareBackgroundImage {
 /// Active wallpaper image together with the theme scrim and fallback background color.
 #[derive(Clone)]
 pub(crate) struct SoftwareBackgroundLayer {
+    /// Wallpaper image shared with the software presenter.
     pub(crate) image: Arc<SoftwareBackgroundImage>,
+    /// Theme overlay color above the wallpaper.
     pub(crate) scrim: egui::Color32,
+    /// Fallback color beneath translucent wallpaper pixels.
     pub(crate) base_bg: egui::Color32,
 }
 
@@ -151,9 +157,9 @@ impl SoftwarePainter {
         let reuse =
             matches!(change, FrameChange::Unchanged) && can_reuse_pixels(buffer.age(), history);
         if reuse {
-            crate::idle_diagnostics::count("software-buffer-reused");
+            crate::perf::diagnostics::count("software-buffer-reused");
         } else {
-            crate::idle_diagnostics::count("software-raster");
+            crate::perf::diagnostics::count("software-raster");
             let background = if let Some(layer) = self
                 .background
                 .as_ref()
@@ -185,7 +191,7 @@ impl SoftwarePainter {
             } else {
                 None
             };
-            let started = crate::idle_diagnostics::enabled().then(std::time::Instant::now);
+            let started = crate::perf::diagnostics::enabled().then(std::time::Instant::now);
             self.renderer.render_to_canvas(
                 width,
                 height,
@@ -195,7 +201,7 @@ impl SoftwarePainter {
             );
             let incremental =
                 change == FrameChange::Incremental && can_reuse_pixels(buffer.age(), history);
-            damage = damage::composite(
+            damage = composite(
                 &mut self.renderer,
                 &mut buffer[..pixel_count],
                 width,
@@ -204,7 +210,7 @@ impl SoftwarePainter {
                 incremental,
             );
             if let Some(started) = started {
-                crate::idle_diagnostics::trace(
+                crate::perf::diagnostics::trace(
                     "raster",
                     started.elapsed().as_micros() as u64,
                     serde_json::Value::Null,
@@ -214,7 +220,7 @@ impl SoftwarePainter {
         }
         window.pre_present_notify();
         let result = if let Some(rect) = damage {
-            crate::idle_diagnostics::scroll_sample("software-damage", || {
+            crate::perf::diagnostics::scroll_sample("software-damage", || {
                 serde_json::json!([rect.x, rect.y, rect.width.get(), rect.height.get()])
             });
             buffer.present_with_damage(&[rect])
@@ -324,11 +330,6 @@ struct CachedBackgroundKey {
 struct CachedBackground {
     key: CachedBackgroundKey,
     pixels_0rgb: Vec<u32>,
-}
-
-// An age of zero denotes undefined contents, even after many identical frames.
-fn can_reuse_pixels(age: u8, identical_frames: u8) -> bool {
-    age != 0 && age <= identical_frames
 }
 
 fn cover_crop_axis(dst_len: usize, uv_start: f32, uv_span: f32, src_len: usize) -> Vec<usize> {

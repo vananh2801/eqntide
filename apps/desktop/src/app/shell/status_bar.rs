@@ -192,7 +192,7 @@ impl App {
                         self.tab == tab,
                     );
                     if tab == 2 {
-                        crate::idle_diagnostics::scroll_sample("settings-button", || {
+                        crate::perf::diagnostics::scroll_sample("settings-button", || {
                             serde_json::json!([button.rect.center().x, button.rect.center().y])
                         });
                     }

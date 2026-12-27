@@ -9,9 +9,13 @@ use std::{
     time::Instant,
 };
 
+/// Maximum report duration in seconds.
 const MAX_SECONDS: u64 = 14_400;
+/// Maximum distinct counter labels per bucket.
 const MAX_LABELS: usize = 128;
+/// Default trace sample limit per bucket.
 const MAX_TRACES_PER_SECOND: usize = 512;
+/// Trace sample limit for the scroll fixture.
 const SCROLL_TRACES_PER_SECOND: usize = 8192;
 static RECORDER: OnceLock<Option<Mutex<Recorder>>> = OnceLock::new();
 

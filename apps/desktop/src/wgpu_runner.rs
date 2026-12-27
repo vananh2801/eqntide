@@ -4,13 +4,12 @@
 
 mod background;
 mod event_loop;
-mod repaint;
 
 use crate::{
     app::App,
     instance::Instance,
-    platform_input,
-    software_painter::{FrameChange, SoftwareBackgroundLayer, SoftwarePainter},
+    perf::{damage::FrameChange, ime, pacing},
+    software_painter::{SoftwareBackgroundLayer, SoftwarePainter},
     Event, EventSender,
 };
 use eframe::{egui, egui_wgpu, App as _};
@@ -25,12 +24,19 @@ use winit::{
     window::Window,
 };
 
+/// Startup state taken when the native event loop resumes.
+type RunnerInit = (Instance, EventSender<Event>, Receiver<Event>, Vec<String>);
+
 /// Graphics backend selection passed into [`run`].
 pub(crate) enum RunnerBackend {
+    /// Hardware rendering with optional fallback to software.
     Wgpu {
+        /// Settings used to select and initialize the graphics adapter.
         config: Box<egui_wgpu::WgpuConfiguration>,
+        /// Whether software fallback is disabled.
         force: bool,
     },
+    /// CPU rendering through a software surface.
     Software,
 }
 
@@ -60,8 +66,6 @@ pub(crate) fn run(
     }
     Ok(())
 }
-
-type RunnerInit = (Instance, EventSender<Event>, Receiver<Event>, Vec<String>);
 
 #[derive(Debug)]
 enum RunnerUserEvent {
@@ -115,8 +119,8 @@ impl RunnerPainter {
         window: &Arc<Window>,
         change: FrameChange,
     ) {
-        crate::idle_diagnostics::count("paint-present");
-        let diagnostics_enabled = crate::idle_diagnostics::enabled();
+        crate::perf::diagnostics::count("paint-present");
+        let diagnostics_enabled = crate::perf::diagnostics::enabled();
         let upload_bytes = if diagnostics_enabled {
             textures_delta
                 .set
@@ -152,7 +156,7 @@ impl RunnerPainter {
             }
         }
         if let Some(started) = started {
-            crate::idle_diagnostics::trace(
+            crate::perf::diagnostics::trace(
                 "paint-present",
                 started.elapsed().as_micros() as u64,
                 serde_json::json!({ "upload_bytes": upload_bytes }),
@@ -178,8 +182,8 @@ struct RunningState {
     beginning: Instant,
     last_cursor_phys: Option<[f64; 2]>,
     cursor_in_window: bool,
-    schedule: repaint::Schedule,
-    scroll_animation: repaint::ScrollAnimation,
+    schedule: pacing::Schedule,
+    scroll_animation: pacing::ScrollAnimation,
     viewport_dirty: bool,
     pending_deltas: egui::TexturesDelta,
     last_shapes: Option<Vec<egui::epaint::ClippedShape>>,
@@ -187,7 +191,7 @@ struct RunningState {
     last_surface_dims: Option<[u32; 2]>,
     last_ppp: Option<f32>,
     last_clear_color: Option<[f32; 4]>,
-    last_ime_state: Option<platform_input::ImeState>,
+    last_ime_state: Option<ime::ImeState>,
     force_paint: bool,
     shown: bool,
     should_close: bool,
@@ -205,7 +209,7 @@ impl RunningState {
     }
 
     fn render_frame(&mut self, event_loop: &ActiveEventLoop) {
-        crate::idle_diagnostics::count("redraw");
+        crate::perf::diagnostics::count("redraw");
         let os_exposure = self.schedule.begin_redraw(Instant::now());
 
         let inner_size = self.window.inner_size();
@@ -226,7 +230,7 @@ impl RunningState {
             && self.last_primitives.is_some();
 
         if can_reuse_primitives {
-            crate::idle_diagnostics::count("cached-exposure");
+            crate::perf::diagnostics::count("cached-exposure");
             let is_minimized = self.window.is_minimized().unwrap_or(false)
                 || inner_size.width == 0
                 || inner_size.height == 0;
@@ -280,7 +284,7 @@ impl RunningState {
         let is_occluded = self.viewport_info.occluded == Some(true);
         let skip_paint = self.shown && (is_minimized || is_occluded);
 
-        let started = crate::idle_diagnostics::enabled().then(Instant::now);
+        let started = crate::perf::diagnostics::enabled().then(Instant::now);
         self.schedule.begin_ui();
         let mut raw_input = self.egui_winit.take_egui_input(&self.window);
         raw_input.time = Some(self.beginning.elapsed().as_secs_f64());
@@ -296,7 +300,7 @@ impl RunningState {
         let start = Instant::now();
         let mut moving = false;
         let full_output = self.egui_ctx.run_ui(raw_input, |ui| {
-            moving = ui.input(repaint::scroll_only);
+            moving = ui.input(pacing::scroll_only);
             self.app.draw_ui(ui)
         });
         self.scroll_animation
@@ -305,14 +309,14 @@ impl RunningState {
                     .window
                     .current_monitor()
                     .and_then(|monitor| monitor.refresh_rate_millihertz());
-                crate::idle_diagnostics::scroll_sample("scroll-refresh-millihertz", || {
+                crate::perf::diagnostics::scroll_sample("scroll-refresh-millihertz", || {
                     serde_json::json!(refresh)
                 });
                 refresh
             });
-        if crate::idle_diagnostics::enabled() {
+        if crate::perf::diagnostics::enabled() {
             for cause in self.egui_ctx.repaint_causes() {
-                crate::idle_diagnostics::count(&format!("cause:{cause}"));
+                crate::perf::diagnostics::count(&format!("cause:{cause}"));
             }
         }
 
@@ -338,9 +342,9 @@ impl RunningState {
 
         self.pending_deltas.append(textures_delta);
 
-        let ime_state = platform_input::ime_state(platform_output.ime.as_ref(), pixels_per_point);
-        platform_input::prepare_platform_input(&self.egui_ctx, ime_state == self.last_ime_state);
-        crate::idle_diagnostics::count(if self.last_ime_state == ime_state {
+        let ime_state = ime::ime_state(platform_output.ime.as_ref(), pixels_per_point);
+        ime::prepare_platform_input(&self.egui_ctx, ime_state == self.last_ime_state);
+        crate::perf::diagnostics::count(if self.last_ime_state == ime_state {
             "ime-output-unchanged"
         } else {
             "ime-output-changed"
@@ -429,12 +433,12 @@ impl RunningState {
                 let mut change = FrameChange::Full;
                 let primitives =
                     if let Some(cached) = self.last_primitives.as_ref().filter(|_| unchanged) {
-                        crate::idle_diagnostics::count("geometry-reused");
+                        crate::perf::diagnostics::count("geometry-reused");
                         change = FrameChange::Unchanged;
                         cached
                     } else {
-                        crate::idle_diagnostics::count("tessellate");
-                        let started = crate::idle_diagnostics::enabled().then(Instant::now);
+                        crate::perf::diagnostics::count("tessellate");
+                        let started = crate::perf::diagnostics::enabled().then(Instant::now);
                         self.last_shapes.get_or_insert_default().clone_from(&shapes);
                         if stable_surface && !self.force_paint && !os_exposure {
                             change = FrameChange::Incremental;
@@ -443,7 +447,7 @@ impl RunningState {
                             .last_primitives
                             .insert(self.egui_ctx.tessellate(shapes, pixels_per_point));
                         if let Some(started) = started {
-                            crate::idle_diagnostics::trace(
+                            crate::perf::diagnostics::trace(
                                 "geometry",
                                 started.elapsed().as_micros() as u64,
                                 serde_json::Value::Null,
@@ -468,12 +472,12 @@ impl RunningState {
                 self.last_clear_color = Some(clear_color);
                 self.force_paint = false;
             } else {
-                crate::idle_diagnostics::count("unchanged-ui");
+                crate::perf::diagnostics::count("unchanged-ui");
             }
         }
 
         if let Some(started) = started {
-            crate::idle_diagnostics::trace(
+            crate::perf::diagnostics::trace(
                 "frame-work",
                 started.elapsed().as_micros() as u64,
                 serde_json::Value::Null,
@@ -586,8 +590,8 @@ impl DesktopRunner {
 
         let proxy = self.proxy.clone();
         egui_ctx.set_request_repaint_callback(move |info| {
-            crate::idle_diagnostics::repaint(info.current_cumulative_pass_nr, info.delay);
-            crate::idle_diagnostics::count(if info.delay.is_zero() {
+            crate::perf::diagnostics::repaint(info.current_cumulative_pass_nr, info.delay);
+            crate::perf::diagnostics::count(if info.delay.is_zero() {
                 "request-immediate"
             } else {
                 "request-delayed"
@@ -616,7 +620,7 @@ impl DesktopRunner {
         );
 
         let now = Instant::now();
-        let mut schedule = repaint::Schedule::default();
+        let mut schedule = pacing::Schedule::default();
         schedule.request(now);
         self.running = Some(Box::new(RunningState {
             egui_ctx,
