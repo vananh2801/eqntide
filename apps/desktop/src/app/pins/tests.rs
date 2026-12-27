@@ -2788,3 +2788,48 @@ fn reopening_and_mode_switching_pins_render_exact_frame_one_without_snap_or_idle
 mod drag_capture_tests;
 mod interaction_tests;
 mod selection_drag_tests;
+
+#[test]
+fn blocked_pin_picker_stops_before_keyboard_reveal() {
+    let mut app = app();
+    app.pins.store.slots.fill(Some(formula(r"\frac{1}{2}")));
+    app.open_pins();
+    let ctx = egui::Context::default();
+    for _ in 0..4 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let first = app.pins.rows[0].unwrap();
+    let pointer = first.center();
+    assert!(app.pins.popup.unwrap().contains(pointer));
+    for _ in 0..3 {
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(pointer),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0., 1.),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let mut raw = egui::RawInput::default();
+        app.prepare_wheel_input(&ctx, &mut raw);
+        frame(&mut app, &ctx, raw.events);
+        assert!(!ctx.input(|input| input.is_scrolling()));
+        assert_eq!(app.pins.rows[0].unwrap(), first);
+    }
+    assert!(app.handle_pin_key(egui::Key::ArrowUp, egui::Modifiers::NONE));
+    assert_eq!(app.pins.selected, 9);
+    for _ in 0..30 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(app
+        .pins
+        .scroll_viewport
+        .unwrap()
+        .contains(app.pins.rows[9].unwrap().center()));
+}

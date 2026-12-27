@@ -133,6 +133,8 @@ impl<'ui> Selector<'ui> {
         let available = (response.rect.top() - screen.top())
             .max(screen.bottom() - response.rect.bottom())
             - theme::SPACE_SM;
+        let popup_id = egui::Popup::default_response_id(&response);
+        let delta = response.ctx.input(|input| input.smooth_scroll_delta().y);
         let popup = egui::Popup::menu(&response)
             .align(align)
             .align_alternatives(&align.symmetries())
@@ -145,13 +147,35 @@ impl<'ui> Selector<'ui> {
                 let height = (available - margins)
                     .floor()
                     .max(theme::COMPACT_BUTTON_HEIGHT);
-                egui::ScrollArea::vertical()
+                let output = egui::ScrollArea::vertical()
                     .max_height(ui.spacing().combo_height.min(height))
                     .show(ui, |ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         options(ui);
                     });
+                super::scroll::stop_blocked_wheel(ui, &output);
+                crate::idle_diagnostics::scroll_sample("dropdown-view", || {
+                    let rect = output.inner_rect;
+                    serde_json::json!({
+                        "rect": [rect.left(), rect.top(), rect.right(), rect.bottom()],
+                        "offset": output.state.clamped_offset().y,
+                        "max": (output.content_size.y - rect.height()).max(0.0)
+                    })
+                });
+                ui.rect_contains_pointer(output.inner_rect)
             });
+        if let Some(list) = &popup {
+            super::scroll::record_menu_motion(&list.response, Some(popup_id), delta);
+            if list.response.contains_pointer() {
+                super::scroll::suppress_scroll_delta_y(&response.ctx);
+                if !list.inner && delta != 0.0 {
+                    super::scroll::mark_wheel_consumed(&response.ctx);
+                }
+            }
+        } else if delta != 0.0 && super::scroll::closed_scrolling_menu(&response.ctx, popup_id) {
+            super::scroll::suppress_scroll_delta_y(&response.ctx);
+            super::scroll::mark_wheel_consumed(&response.ctx);
+        }
         // The popup can flip sides when its preferred edge runs out of space.
         let above = popup
             .as_ref()
@@ -168,9 +192,7 @@ impl<'ui> Selector<'ui> {
         if popup.is_some() {
             response
                 .ctx
-                .accesskit_node_builder(egui::Popup::default_response_id(&response), |node| {
-                    node.set_role(egui::Role::ListBox)
-                });
+                .accesskit_node_builder(popup_id, |node| node.set_role(egui::Role::ListBox));
         }
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     }

@@ -434,3 +434,141 @@ fn consumed_zoom_stops_smoothing_once_and_preserves_new_scroll() {
         assert!(idle.events.is_empty());
     }
 }
+
+#[test]
+fn vertical_list_stops_at_top_and_preserves_immediate_reversal() {
+    let ctx = egui::Context::default();
+    let app = new_app();
+    let mut offset = 0.0;
+    for (index, direction) in [0.0, 1.0, -1.0].into_iter().enumerate() {
+        let mut raw = egui::RawInput {
+            time: Some(index as f64 / 60.0),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(200.0))),
+            events: vec![Event::PointerMoved(Pos2::new(25.0, 25.0))],
+            ..Default::default()
+        };
+        if direction != 0.0 {
+            raw.events.push(wheel(
+                Vec2::new(0.0, direction),
+                MouseWheelUnit::Line,
+                MouseWheelSource::Unknown,
+            ));
+        }
+        app.prepare_wheel_input(&ctx, &mut raw);
+        if direction < 0.0 {
+            assert_eq!(raw.events[0], cancel_wheel());
+        }
+        ctx.run_ui(raw, |ui| {
+            let output = egui::ScrollArea::vertical()
+                .max_height(100.0)
+                .show(ui, |ui| {
+                    ui.set_min_size(Vec2::new(150.0, 500.0));
+                });
+            offset = output.state.clamped_offset().y;
+            crate::ui::scroll::stop_blocked_wheel(ui, &output);
+        })
+        .textures_delta
+        .clear();
+    }
+    assert!(offset > 0.0);
+}
+
+#[test]
+fn leaving_a_scrolling_popup_cancels_only_old_motion() {
+    let ctx = egui::Context::default();
+    let app = new_app();
+    let raw = egui::RawInput {
+        events: vec![Event::PointerMoved(Pos2::new(12.0, 12.0))],
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        ctx.run_ui(raw.clone(), |ui| {
+            let response = ui.allocate_response(Vec2::splat(50.0), egui::Sense::hover());
+            crate::ui::scroll::record_menu_motion(&response, None, 12.0);
+        })
+        .textures_delta
+        .clear();
+    }
+    let mut next = egui::RawInput {
+        events: vec![
+            Event::PointerMoved(Pos2::new(125.0, 125.0)),
+            wheel(
+                Vec2::new(0.0, -3.0),
+                MouseWheelUnit::Point,
+                MouseWheelSource::Trackpad,
+            ),
+        ],
+        ..Default::default()
+    };
+    let fresh = next.events.clone();
+    app.prepare_wheel_input(&ctx, &mut next);
+    assert_eq!(next.events[0], cancel_wheel());
+    assert_eq!(&next.events[1..], fresh);
+}
+
+#[test]
+fn transferring_menu_motion_keeps_new_gesture_phases_and_zoom_modifiers() {
+    for modifiers in [Modifiers::NONE, Modifiers::CTRL, Modifiers::COMMAND] {
+        let ctx = egui::Context::default();
+        let app = new_app();
+        let inside = Pos2::new(12., 12.);
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                events: vec![
+                    Event::PointerMoved(inside),
+                    wheel(
+                        egui::vec2(0., -1.),
+                        MouseWheelUnit::Line,
+                        MouseWheelSource::Wheel,
+                    ),
+                ],
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                let response = ui.allocate_response(Vec2::splat(50.), egui::Sense::hover());
+                crate::ui::scroll::record_menu_motion(&response, None, -1.);
+            })
+            .textures_delta
+            .clear();
+        }
+        assert!(ctx.input(|input| input.is_scrolling()));
+        let mut events = vec![
+            Event::PointerMoved(Pos2::new(125., 125.)),
+            Event::ModifiersChanged(modifiers),
+        ];
+        for phase in [TouchPhase::Start, TouchPhase::Move, TouchPhase::End] {
+            events.push(Event::MouseWheel {
+                phase,
+                unit: MouseWheelUnit::Point,
+                delta: if phase == TouchPhase::Move {
+                    egui::vec2(0., 4.)
+                } else {
+                    Vec2::ZERO
+                },
+                source: MouseWheelSource::Trackpad,
+                modifiers,
+            });
+        }
+        let end = events.pop().unwrap();
+        let mut raw = egui::RawInput {
+            events: events.clone(),
+            ..Default::default()
+        };
+        let fresh = egui::Context::default();
+        fresh.run_ui(raw.clone(), |_| {}).textures_delta.clear();
+        app.prepare_wheel_input(&ctx, &mut raw);
+        assert_eq!(raw.events[0], cancel_wheel());
+        assert_eq!(raw.events[1..], events);
+        ctx.run_ui(raw, |_| {}).textures_delta.clear();
+        let motion = |input: &egui::InputState| (input.smooth_scroll_delta(), input.zoom_delta());
+        assert_eq!(ctx.input(motion), fresh.input(motion));
+        let mut last = egui::RawInput {
+            events: vec![end.clone()],
+            ..Default::default()
+        };
+        app.prepare_wheel_input(&ctx, &mut last);
+        assert_eq!(last.events, vec![end]);
+        ctx.run_ui(last, |_| {}).textures_delta.clear();
+        assert!(!ctx.input(|input| input.is_scrolling()));
+    }
+}

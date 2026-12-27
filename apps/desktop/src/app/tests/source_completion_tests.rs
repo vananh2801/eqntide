@@ -1795,3 +1795,16 @@ fn completion_popups_settle_to_zero_immediate_idle_repaints() {
         canvas_idle.viewport_output[&egui::ViewportId::ROOT].repaint_delay
     );
 }
+
+#[test]
+fn blocked_source_suggestions_stop_at_first_row() {
+    let ctx = egui::Context::default();
+    let mut app = app();
+    focus_source_with_text(&mut app, &ctx, "", 0);
+    run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\".into())]);
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let popup = app.source_completion.popup_rect.unwrap();
+    super::scroll_tests::check_top(&ctx, &mut app, popup.center());
+    assert!(app.source_completion.open);
+    assert_eq!(app.source_completion.selected, 0);
+}

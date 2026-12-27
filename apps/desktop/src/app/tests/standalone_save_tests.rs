@@ -310,3 +310,41 @@ fn rect_with_fill(output: &egui::FullOutput, pos: Pos2, fill: Color32) -> &RectS
         })
         .unwrap_or_else(|| panic!("missing fill {fill:?} at {pos:?}"))
 }
+
+#[test]
+fn fitting_save_menu_stops_wheel_without_changing_format() {
+    let ctx = test_context();
+    let mut app = crate::app::tests::helpers::app();
+    let initial = app.persisted.save_format;
+    let menu = menu_center(&ctx, &mut app);
+    let popup = open_menu(&ctx, &mut app, menu);
+    let position = find_text_center(&popup, |text| text == "EMF");
+    run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(position)]);
+    for direction in [-1.0, 1.0] {
+        let event = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, direction),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let current = run_ui_pass_frame(&ctx, &mut app, vec![event]);
+        assert_eq!(find_text_center(&current, |text| text == "EMF"), position);
+        assert!(app.save_format_menu_open);
+        assert_eq!(app.persisted.save_format, initial);
+        let mut raw = egui::RawInput::default();
+        app.prepare_wheel_input(&ctx, &mut raw);
+        assert!(matches!(
+            raw.events.first(),
+            Some(egui::Event::MouseWheel {
+                phase: egui::TouchPhase::Cancel,
+                ..
+            })
+        ));
+        ctx.run_ui(raw, |_| {}).textures_delta.clear();
+        assert!(!ctx.input(|input| input.is_scrolling()));
+        if direction < 0.0 {
+            run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(position)]);
+        }
+    }
+}

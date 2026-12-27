@@ -34,7 +34,26 @@ impl App {
 
     /// Cancels consumed steps and blocked palette motion before fresh wheel input.
     pub(crate) fn prepare_wheel_input(&self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if crate::ui::scroll::take_consumed_wheel(ctx) {
+        if crate::idle_diagnostics::enabled() {
+            for event in &raw.events {
+                if let Event::MouseWheel {
+                    delta,
+                    phase: egui::TouchPhase::Move,
+                    ..
+                } = event
+                {
+                    if *delta != Vec2::ZERO {
+                        crate::idle_diagnostics::trace(
+                            "wheel-step",
+                            0,
+                            serde_json::json!([delta.x, delta.y]),
+                        );
+                    }
+                }
+            }
+        }
+        let left_menu = crate::ui::scroll::left_scrolling_menu(ctx, raw);
+        if crate::ui::scroll::take_consumed_wheel(ctx) || left_menu {
             raw.events.insert(0, cancel_wheel());
         }
         let Some(region) = ctx
