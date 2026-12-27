@@ -3,7 +3,9 @@
 use crate::app::App;
 use crate::i18n::TextKey;
 use crate::{
-    batch, runtime,
+    batch,
+    perf::tooltip::{attach_hover_text, attach_hover_text_with},
+    runtime,
     theme::{self, ThemeTokens},
     ui::{self, icons::UI_ICON_SIZE},
 };
@@ -166,7 +168,7 @@ impl App {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         let lbl = ui.add(egui::Label::new(theme::strong_text(label)).truncate());
                         if let Some(hover) = hover_path {
-                            lbl.on_hover_text(hover);
+                            attach_hover_text(lbl, hover);
                         }
                     });
                 });
@@ -197,7 +199,6 @@ impl App {
         row_height: f32,
         guide: Option<&batch::TreeGuide>,
     ) {
-        let full_path = self.batch_entries[idx].item.input.display().to_string();
         let outcome = self.batch_entries[idx].outcome.clone();
         let mut checked = self.batch_entries[idx].state.selected;
         let output_meta = self.batch_entries[idx].state.last_output.clone();
@@ -272,10 +273,12 @@ impl App {
                     );
                     if let batch::BatchOutcome::Completed { counts, .. } = &outcome {
                         if counts[3] > 0 {
-                            status_response.on_hover_text(self.tr_fmt(
-                                TextKey::BatchEquationsFailed,
-                                &[("count", &counts[3].to_string())],
-                            ));
+                            attach_hover_text_with(status_response, || {
+                                self.tr_fmt(
+                                    TextKey::BatchEquationsFailed,
+                                    &[("count", &counts[3].to_string())],
+                                )
+                            });
                         }
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -284,11 +287,13 @@ impl App {
                         } else {
                             tokens.text_disabled
                         };
-                        ui.add(
+                        let name_response = ui.add(
                             egui::Label::new(egui::RichText::new(display_str).color(name_color))
                                 .truncate(),
-                        )
-                        .on_hover_text(&full_path);
+                        );
+                        attach_hover_text_with(name_response, || {
+                            self.batch_entries[idx].item.input.display().to_string()
+                        });
                     });
                 });
             },
@@ -362,9 +367,10 @@ impl App {
         self.ui_icons
             .image(ui.ctx(), icon, UI_ICON_SIZE, tint)
             .paint_at(ui, rect);
-        response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(accessible_name)
+        attach_hover_text(
+            response.on_hover_cursor(egui::CursorIcon::PointingHand),
+            &accessible_name,
+        )
     }
 
     fn draw_batch_disclosure(
@@ -410,7 +416,7 @@ impl App {
         self.ui_icons
             .image(ui.ctx(), icon, UI_ICON_SIZE, tokens.text_muted)
             .paint_at(ui, rect);
-        response.on_hover_text(accessible_name)
+        attach_hover_text(response, &accessible_name)
     }
 
     /// Draw the compact output action with its shared theme-aware folder icon.
@@ -426,16 +432,17 @@ impl App {
             UI_ICON_SIZE,
             tokens.icon_tint(false, ui.is_enabled()),
         );
-        let response = ui
-            .scope(|ui| {
+        let response = attach_hover_text_with(
+            ui.scope(|ui| {
                 ui.spacing_mut().button_padding = Vec2::new(theme::SPACE_MD, 3.0);
                 ui.add(
                     egui::Button::new((icon, self.tr(TextKey::CommonOpenFolder)))
                         .min_size(Vec2::new(0.0, theme::COMPACT_BUTTON_HEIGHT)),
                 )
             })
-            .inner
-            .on_hover_text(directory.display().to_string());
+            .inner,
+            || directory.display().to_string(),
+        );
         if response.clicked() {
             if let Err(error) = runtime::open_folder(directory) {
                 self.status = error;

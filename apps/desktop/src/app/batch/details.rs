@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::i18n::TextKey;
 use crate::{
     batch::BatchOutcome,
+    perf::tooltip::attach_hover_text_with,
     runtime, theme,
     ui::{modal, scroll},
 };
@@ -104,12 +105,14 @@ impl App {
                             .parent()
                             .filter(|path| !path.as_os_str().is_empty())
                         {
-                            let button = modal::action_button(
-                                ui,
-                                tokens,
-                                self.tr(TextKey::CommonOpenFolder),
-                            )
-                            .on_hover_text(directory.display().to_string());
+                            let button = attach_hover_text_with(
+                                modal::action_button(
+                                    ui,
+                                    tokens,
+                                    self.tr(TextKey::CommonOpenFolder),
+                                ),
+                                || directory.display().to_string(),
+                            );
                             button_ids.push(button.id);
                             if button.clicked() {
                                 if let Err(error) = runtime::open_folder(directory) {

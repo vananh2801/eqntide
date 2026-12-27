@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::i18n::TextKey;
-use crate::{batch, theme, ui};
+use crate::{batch, perf::tooltip::attach_hover_text, theme, ui};
 use eframe::egui::{self, Vec2};
 use std::sync::atomic::Ordering;
 
@@ -18,131 +18,126 @@ impl App {
             TextKey::BatchConvert,
             &[("selected", &self.selected_batch_count().to_string())],
         );
-        ui.add_enabled_ui(
-            !self.busy
-                && self.pending.is_none()
-                && self.matrix_dialog.is_none()
-                && self.shortcut_conflict.is_none()
-                && self.batch_details.is_none(),
-            |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().interact_size.y = theme::BUTTON_HEIGHT;
-                    ui.add_enabled_ui(!self.batch_run.running, |ui| {
-                        ui.label(self.tr(TextKey::BatchTarget));
-                        let before_target = self.batch_target;
-                        ui::dropdown::Selector::new(
-                            ui,
-                            &mut self.ui_icons,
-                            tokens,
-                            "batch-target",
-                            185.0,
-                            batch::target_label(language, self.batch_target),
-                        )
-                        .show(egui::RectAlign::TOP_START, |ui| {
-                            for index in 0..batch::TARGETS.len() {
-                                let label = batch::target_label(language, index);
-                                ui::dropdown::select_value(
-                                    ui,
-                                    tokens,
-                                    &mut self.batch_target,
-                                    index,
-                                    label,
-                                );
-                            }
-                        });
-                        if self.batch_target != before_target {
-                            self.persisted.batch_target = self.batch_target;
-                            self.settings_dirty = true;
-                        }
-                        ui.add_space(theme::SPACE_MD);
-                        ui.label(self.tr(TextKey::BatchSize));
-                        let previous = self.batch_font_pt;
-                        let mut fixed = previous.is_some();
-                        let mode_label = self.tr(if fixed {
-                            TextKey::BatchFixed
-                        } else {
-                            TextKey::BatchAuto
-                        });
-                        ui::dropdown::Selector::new(
-                            ui,
-                            &mut self.ui_icons,
-                            tokens,
-                            "batch-font-mode",
-                            85.0,
-                            mode_label,
-                        )
-                        .show(egui::RectAlign::TOP_START, |ui| {
-                            for (choice, label) in [
-                                (false, self.tr(TextKey::BatchAuto)),
-                                (true, self.tr(TextKey::BatchFixed)),
-                            ] {
-                                ui::dropdown::select_value(ui, tokens, &mut fixed, choice, label);
-                            }
-                        });
-                        if fixed {
-                            ui.add(
-                                egui::DragValue::new(&mut self.batch_fixed_font_pt)
-                                    .range(4.0..=72.0)
-                                    .speed(0.5)
-                                    .suffix(point_suffix),
+        ui.add_enabled_ui(!self.has_blocking_modal(), |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().interact_size.y = theme::BUTTON_HEIGHT;
+                ui.add_enabled_ui(!self.batch_run.running, |ui| {
+                    ui.label(self.tr(TextKey::BatchTarget));
+                    let before_target = self.batch_target;
+                    ui::dropdown::Selector::new(
+                        ui,
+                        &mut self.ui_icons,
+                        tokens,
+                        "batch-target",
+                        185.0,
+                        batch::target_label(language, self.batch_target),
+                    )
+                    .show(egui::RectAlign::TOP_START, |ui| {
+                        for index in 0..batch::TARGETS.len() {
+                            let label = batch::target_label(language, index);
+                            ui::dropdown::select_value(
+                                ui,
+                                tokens,
+                                &mut self.batch_target,
+                                index,
+                                label,
                             );
                         }
-                        self.batch_font_pt = fixed.then_some(self.batch_fixed_font_pt);
-                        if previous != self.batch_font_pt {
-                            self.persisted.batch_font_pt = self.batch_font_pt;
-                            self.settings_dirty = true;
+                    });
+                    if self.batch_target != before_target {
+                        self.persisted.batch_target = self.batch_target;
+                        self.settings_dirty = true;
+                    }
+                    ui.add_space(theme::SPACE_MD);
+                    ui.label(self.tr(TextKey::BatchSize));
+                    let previous = self.batch_font_pt;
+                    let mut fixed = previous.is_some();
+                    let mode_label = self.tr(if fixed {
+                        TextKey::BatchFixed
+                    } else {
+                        TextKey::BatchAuto
+                    });
+                    ui::dropdown::Selector::new(
+                        ui,
+                        &mut self.ui_icons,
+                        tokens,
+                        "batch-font-mode",
+                        85.0,
+                        mode_label,
+                    )
+                    .show(egui::RectAlign::TOP_START, |ui| {
+                        for (choice, label) in [
+                            (false, self.tr(TextKey::BatchAuto)),
+                            (true, self.tr(TextKey::BatchFixed)),
+                        ] {
+                            ui::dropdown::select_value(ui, tokens, &mut fixed, choice, label);
                         }
-                        ui.add_space(theme::SPACE_MD);
-                        if ui::controls::accent_checkbox(
+                    });
+                    if fixed {
+                        ui.add(
+                            egui::DragValue::new(&mut self.batch_fixed_font_pt)
+                                .range(4.0..=72.0)
+                                .speed(0.5)
+                                .suffix(point_suffix),
+                        );
+                    }
+                    self.batch_font_pt = fixed.then_some(self.batch_fixed_font_pt);
+                    if previous != self.batch_font_pt {
+                        self.persisted.batch_font_pt = self.batch_font_pt;
+                        self.settings_dirty = true;
+                    }
+                    ui.add_space(theme::SPACE_MD);
+                    if attach_hover_text(
+                        ui::controls::accent_checkbox(
                             ui,
                             tokens,
                             &mut self.batch_overwrite,
                             false,
                             overwrite,
-                        )
-                        .on_hover_text(self.tr(TextKey::BatchOverwriteTooltip))
-                        .changed()
-                        {
-                            self.persisted.batch_overwrite = self.batch_overwrite;
-                            self.settings_dirty = true;
-                        }
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if self.batch_run.running {
-                            let stopping = self.batch_run.stop.load(Ordering::Relaxed);
-                            if ui
-                                .add_enabled(
-                                    !stopping,
-                                    egui::Button::new(self.tr(if stopping {
-                                        TextKey::BatchStopping
-                                    } else {
-                                        TextKey::BatchStop
-                                    }))
-                                    .min_size(Vec2::new(112.0, theme::BUTTON_HEIGHT)),
-                                )
-                                .clicked()
-                            {
-                                self.stop_batch();
-                            }
-                        } else {
-                            let selected = self.selected_batch_count();
-                            if ui::buttons::icon_primary_button(
-                                ui,
-                                &mut self.ui_icons,
-                                tokens,
-                                selected > 0,
-                                "arrows-left-right",
-                                &convert,
+                        ),
+                        self.tr(TextKey::BatchOverwriteTooltip),
+                    )
+                    .changed()
+                    {
+                        self.persisted.batch_overwrite = self.batch_overwrite;
+                        self.settings_dirty = true;
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.batch_run.running {
+                        let stopping = self.batch_run.stop.load(Ordering::Relaxed);
+                        if ui
+                            .add_enabled(
+                                !stopping,
+                                egui::Button::new(self.tr(if stopping {
+                                    TextKey::BatchStopping
+                                } else {
+                                    TextKey::BatchStop
+                                }))
+                                .min_size(Vec2::new(112.0, theme::BUTTON_HEIGHT)),
                             )
                             .clicked()
-                            {
-                                self.start_batch();
-                            }
+                        {
+                            self.stop_batch();
                         }
-                    });
+                    } else {
+                        let selected = self.selected_batch_count();
+                        if ui::buttons::icon_primary_button(
+                            ui,
+                            &mut self.ui_icons,
+                            tokens,
+                            selected > 0,
+                            "arrows-left-right",
+                            &convert,
+                        )
+                        .clicked()
+                        {
+                            self.start_batch();
+                        }
+                    }
                 });
-            },
-        );
+            });
+        });
     }
 }
 
