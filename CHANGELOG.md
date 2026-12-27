@@ -5,6 +5,17 @@ All notable changes to EqnTide are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.15.1] - 2026-12-27
+
+### Changed
+- **Placeholder navigation shortcuts**: Rebound placeholder navigation across the visual canvas, command popups, and LaTeX source box to `Ctrl+Arrow` (dropping `Tab` accept in the LaTeX source box), and updated Settings shortcut labels and completion hints to match.
+- **Desktop frame pacing & scrolling performance**: Coalesced native redraws and reused unchanged geometry and software buffers; added display-aware scroll pacing, incremental 64×64 software tile damage with opaque-tile compositing, cached palette layouts with offscreen column culling, cached shortcut filtering with preview paging, background wheel preference saves, and synchronized canvas zoom with equation edits.
+- **GitHub Release notes**: Automated release publishing to extract and publish the matching `CHANGELOG.md` section as the GitHub Release body.
+
+### Fixed
+- **Dropdown & scroll input isolation**: Isolated dropdown wheel scrolling from background views and stopped residual vertical and palette scroll smoothing when wheel input is consumed or popups close via `Escape`, outside click, keyboard selection, programmatic dismissal, or popup borders.
+- **Accessibility & palette clipping**: Preserved AccessKit tooltips on desktop controls and guarded against empty or inverted palette clip rectangles.
+
 ## [1.15.0] - 2026-12-26
 
 ### Added
