@@ -10,7 +10,7 @@ use crate::{
     app::App,
     instance::Instance,
     platform_input,
-    software_painter::{SoftwareBackgroundLayer, SoftwarePainter},
+    software_painter::{FrameChange, SoftwareBackgroundLayer, SoftwarePainter},
     Event, EventSender,
 };
 use eframe::{egui, egui_wgpu, App as _};
@@ -66,7 +66,11 @@ type RunnerInit = (Instance, EventSender<Event>, Receiver<Event>, Vec<String>);
 #[derive(Debug)]
 enum RunnerUserEvent {
     BackgroundWake,
-    RequestRepaint { when: Instant, pass_nr: u64 },
+    RequestRepaint {
+        when: Instant,
+        pass_nr: u64,
+        immediate: bool,
+    },
     AccessKit(egui_winit::accesskit_winit::Event),
 }
 
@@ -109,7 +113,7 @@ impl RunnerPainter {
         clipped_primitives: &[egui::ClippedPrimitive],
         textures_delta: &mut egui::TexturesDelta,
         window: &Arc<Window>,
-        unchanged: bool,
+        change: FrameChange,
     ) {
         crate::idle_diagnostics::count("paint-present");
         let diagnostics_enabled = crate::idle_diagnostics::enabled();
@@ -143,7 +147,7 @@ impl RunnerPainter {
                     clipped_primitives,
                     textures_delta,
                     window,
-                    unchanged,
+                    change,
                 );
             }
         }
@@ -175,6 +179,7 @@ struct RunningState {
     last_cursor_phys: Option<[f64; 2]>,
     cursor_in_window: bool,
     schedule: repaint::Schedule,
+    scroll_animation: repaint::ScrollAnimation,
     viewport_dirty: bool,
     pending_deltas: egui::TexturesDelta,
     last_shapes: Option<Vec<egui::epaint::ClippedShape>>,
@@ -248,7 +253,7 @@ impl RunningState {
                         primitives,
                         &mut self.pending_deltas,
                         &self.window,
-                        true,
+                        FrameChange::Unchanged,
                     );
                 }
                 return;
@@ -287,7 +292,24 @@ impl RunningState {
 
         self.app.prepare_wheel_input(&self.egui_ctx, &mut raw_input);
         let close_requested = raw_input.viewport().close_requested();
-        let full_output = self.egui_ctx.run_ui(raw_input, |ui| self.app.draw_ui(ui));
+        let pass = self.egui_ctx.cumulative_pass_nr();
+        let start = Instant::now();
+        let mut moving = false;
+        let full_output = self.egui_ctx.run_ui(raw_input, |ui| {
+            moving = ui.input(repaint::scroll_only);
+            self.app.draw_ui(ui)
+        });
+        self.scroll_animation
+            .record(pass, start, moving && !skip_paint, || {
+                let refresh = self
+                    .window
+                    .current_monitor()
+                    .and_then(|monitor| monitor.refresh_rate_millihertz());
+                crate::idle_diagnostics::scroll_sample("scroll-refresh-millihertz", || {
+                    serde_json::json!(refresh)
+                });
+                refresh
+            });
         if crate::idle_diagnostics::enabled() {
             for cause in self.egui_ctx.repaint_causes() {
                 crate::idle_diagnostics::count(&format!("cause:{cause}"));
@@ -388,12 +410,12 @@ impl RunningState {
         if !skip_paint {
             let clear_color = self.app.clear_color(&self.egui_ctx.global_style().visuals);
 
-            let unchanged = self.shown
+            let stable_surface = self.shown
                 && self.pending_deltas.is_empty()
                 && self.last_surface_dims == Some(surface_dims)
                 && self.last_ppp == Some(pixels_per_point)
-                && self.last_clear_color == Some(clear_color)
-                && self.last_shapes.as_ref() == Some(&shapes);
+                && self.last_clear_color == Some(clear_color);
+            let unchanged = stable_surface && self.last_shapes.as_ref() == Some(&shapes);
 
             if !unchanged || self.force_paint {
                 show_first_frame(
@@ -404,15 +426,30 @@ impl RunningState {
                         self.window.focus_window();
                     },
                 );
+                let mut change = FrameChange::Full;
                 let primitives =
                     if let Some(cached) = self.last_primitives.as_ref().filter(|_| unchanged) {
                         crate::idle_diagnostics::count("geometry-reused");
+                        change = FrameChange::Unchanged;
                         cached
                     } else {
                         crate::idle_diagnostics::count("tessellate");
+                        let started = crate::idle_diagnostics::enabled().then(Instant::now);
                         self.last_shapes.get_or_insert_default().clone_from(&shapes);
-                        self.last_primitives
-                            .insert(self.egui_ctx.tessellate(shapes, pixels_per_point))
+                        if stable_surface && !self.force_paint && !os_exposure {
+                            change = FrameChange::Incremental;
+                        }
+                        let primitives = self
+                            .last_primitives
+                            .insert(self.egui_ctx.tessellate(shapes, pixels_per_point));
+                        if let Some(started) = started {
+                            crate::idle_diagnostics::trace(
+                                "geometry",
+                                started.elapsed().as_micros() as u64,
+                                serde_json::Value::Null,
+                            );
+                        }
+                        primitives
                     };
                 self.painter.set_background(
                     self.app
@@ -424,7 +461,7 @@ impl RunningState {
                     primitives,
                     &mut self.pending_deltas,
                     &self.window,
-                    unchanged,
+                    change,
                 );
                 self.last_surface_dims = Some(surface_dims);
                 self.last_ppp = Some(pixels_per_point);
@@ -559,6 +596,7 @@ impl DesktopRunner {
             let _ = proxy.send_event(RunnerUserEvent::RequestRepaint {
                 when,
                 pass_nr: info.current_cumulative_pass_nr,
+                immediate: info.delay.is_zero(),
             });
         });
 
@@ -592,6 +630,7 @@ impl DesktopRunner {
             last_cursor_phys: None,
             cursor_in_window: false,
             schedule,
+            scroll_animation: Default::default(),
             viewport_dirty: true,
             pending_deltas: egui::TexturesDelta::default(),
             last_shapes: None,

@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/eqntide", "crates/eqntide-editor", "crates/eqntide-bridge", "apps/cli", "apps/desktop"]
-exclude = ["vendor/smithay-clipboard"]
+exclude = ["vendor/smithay-clipboard", "vendor/hdrshot-egui-backend"]
 default-members = ["apps/cli"]
 resolver = "2"
 
@@ -41,3 +41,4 @@ strip = true
 
 [patch.crates-io]
 smithay-clipboard = { path = "vendor/smithay-clipboard" }
+hdrshot-egui-backend = { path = "vendor/hdrshot-egui-backend" }

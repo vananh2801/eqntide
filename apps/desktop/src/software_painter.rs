@@ -1,7 +1,10 @@
 //! CPU-based egui software frame presenter and cached cover-cropped wallpaper rasterizer.
 
+mod damage;
+
+pub(crate) use damage::FrameChange;
 use eframe::egui;
-use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+use egui_software_backend::{ColorFieldOrder, EguiSoftwareRender};
 use std::{num::NonZeroU32, sync::Arc};
 use winit::window::Window;
 
@@ -106,15 +109,16 @@ impl SoftwarePainter {
         clipped_primitives: &[egui::ClippedPrimitive],
         textures_delta: &mut egui::TexturesDelta,
         window: &Window,
-        unchanged: bool,
+        change: FrameChange,
     ) {
-        if !unchanged || !textures_delta.is_empty() {
+        if matches!(change, FrameChange::Full) || !textures_delta.is_empty() {
             self.identical_frames = 0;
         }
         let size = window.inner_size();
         let (Some(nz_width), Some(nz_height)) =
             (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
         else {
+            self.identical_frames = 0;
             return;
         };
         if self.dims != Some([nz_width, nz_height]) {
@@ -143,58 +147,88 @@ impl SoftwarePainter {
             return;
         }
 
-        if can_reuse_pixels(buffer.age(), history) {
+        let mut damage = None;
+        let reuse =
+            matches!(change, FrameChange::Unchanged) && can_reuse_pixels(buffer.age(), history);
+        if reuse {
             crate::idle_diagnostics::count("software-buffer-reused");
         } else {
             crate::idle_diagnostics::count("software-raster");
-            let slice = &mut buffer[..pixel_count];
-            if let Some(layer) = self.background.as_ref() {
-                if layer.image.width > 0 && layer.image.height > 0 {
-                    let key = CachedBackgroundKey {
-                        width,
-                        height,
-                        revision: layer.image.revision,
-                        scrim: layer.scrim.to_array(),
-                        base_bg: layer.base_bg.to_array(),
-                    };
-                    let needs_rebuild = self
+            let background = if let Some(layer) = self
+                .background
+                .as_ref()
+                .filter(|layer| layer.image.width > 0 && layer.image.height > 0)
+            {
+                let key = CachedBackgroundKey {
+                    width,
+                    height,
+                    revision: layer.image.revision,
+                    scrim: layer.scrim.to_array(),
+                    base_bg: layer.base_bg.to_array(),
+                };
+                let needs_rebuild = self
+                    .cached_bg
+                    .as_ref()
+                    .is_none_or(|cached| cached.key != key);
+                if needs_rebuild {
+                    let mut pixels_0rgb = self
                         .cached_bg
-                        .as_ref()
-                        .is_none_or(|cached| cached.key != key);
-                    if needs_rebuild {
-                        let mut pixels_0rgb = self
-                            .cached_bg
-                            .take()
-                            .map(|cached| cached.pixels_0rgb)
-                            .unwrap_or_default();
-                        rasterize_cover_background(layer, width, height, &mut pixels_0rgb);
-                        self.cached_bg = Some(CachedBackground { key, pixels_0rgb });
-                    }
-                    if let Some(cached) = &self.cached_bg {
-                        slice.copy_from_slice(&cached.pixels_0rgb);
-                    }
-                } else {
-                    slice.fill(clear_color_to_0rgb(clear_color));
+                        .take()
+                        .map(|cached| cached.pixels_0rgb)
+                        .unwrap_or_default();
+                    rasterize_cover_background(layer, width, height, &mut pixels_0rgb);
+                    self.cached_bg = Some(CachedBackground { key, pixels_0rgb });
                 }
+                self.cached_bg
+                    .as_ref()
+                    .map(|cache| cache.pixels_0rgb.as_slice())
             } else {
-                slice.fill(clear_color_to_0rgb(clear_color));
-            }
-
-            let pixels: &mut [[u8; 4]] = bytemuck::cast_slice_mut(slice);
-            let mut buf_ref = BufferMutRef::new(pixels, width, height);
-            self.renderer.render(
-                &mut buf_ref,
+                None
+            };
+            let started = crate::idle_diagnostics::enabled().then(std::time::Instant::now);
+            self.renderer.render_to_canvas(
+                width,
+                height,
                 clipped_primitives,
                 textures_delta,
                 pixels_per_point.max(0.5),
             );
+            let incremental =
+                change == FrameChange::Incremental && can_reuse_pixels(buffer.age(), history);
+            damage = damage::composite(
+                &mut self.renderer,
+                &mut buffer[..pixel_count],
+                width,
+                background,
+                clear_color_to_0rgb(clear_color),
+                incremental,
+            );
+            if let Some(started) = started {
+                crate::idle_diagnostics::trace(
+                    "raster",
+                    started.elapsed().as_micros() as u64,
+                    serde_json::Value::Null,
+                );
+            }
             textures_delta.clear();
         }
         window.pre_present_notify();
-        if let Err(err) = buffer.present() {
+        let result = if let Some(rect) = damage {
+            crate::idle_diagnostics::scroll_sample("software-damage", || {
+                serde_json::json!([rect.x, rect.y, rect.width.get(), rect.height.get()])
+            });
+            buffer.present_with_damage(&[rect])
+        } else {
+            buffer.present()
+        };
+        if let Err(err) = result {
             eprintln!("Failed to present software backbuffer: {err}");
         } else {
-            self.identical_frames = history.saturating_add(1);
+            self.identical_frames = if matches!(change, FrameChange::Unchanged) {
+                history.saturating_add(1)
+            } else {
+                1
+            };
         }
     }
 }
@@ -319,55 +353,4 @@ fn clear_color_to_0rgb(clear_color: [f32; 4]) -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn software_reuse_requires_a_known_buffer_from_the_current_picture() {
-        assert!(!can_reuse_pixels(0, u8::MAX));
-        assert!(!can_reuse_pixels(1, 0));
-        assert!(can_reuse_pixels(1, 1));
-        assert!(!can_reuse_pixels(2, 1));
-        assert!(can_reuse_pixels(2, 2));
-    }
-
-    #[test]
-    fn clear_color_packs_into_0rgb() {
-        assert_eq!(clear_color_to_0rgb([1.0, 0.5, 0.0, 1.0]), 0x00FF_8000);
-        assert_eq!(clear_color_to_0rgb([0.0, 0.0, 0.0, 1.0]), 0x0000_0000);
-        assert_eq!(clear_color_to_0rgb([1.0, 1.0, 1.0, 1.0]), 0x00FF_FFFF);
-    }
-
-    #[test]
-    fn cover_background_rasterizer_crops_and_blends_scrim() {
-        // 4x2 source: left half red, right half blue; rendered into 2x2 viewport crops left/right edges symmetrically.
-        let mut pixels = vec![egui::Color32::from_rgb(200, 0, 0); 8];
-        for row in 0..2 {
-            pixels[row * 4] = egui::Color32::from_rgb(10, 20, 30);
-            pixels[row * 4 + 1] = egui::Color32::from_rgb(40, 80, 120);
-            pixels[row * 4 + 2] = egui::Color32::from_rgb(40, 80, 120);
-            pixels[row * 4 + 3] = egui::Color32::from_rgb(10, 20, 30);
-        }
-        let img = egui::ColorImage {
-            size: [4, 2],
-            source_size: egui::vec2(4.0, 2.0),
-            pixels,
-        };
-        let layer = SoftwareBackgroundLayer {
-            image: Arc::new(SoftwareBackgroundImage::from_color_image(1, &img)),
-            scrim: egui::Color32::TRANSPARENT,
-            base_bg: egui::Color32::BLACK,
-        };
-        let mut out = Vec::new();
-        rasterize_cover_background(&layer, 2, 2, &mut out);
-        assert_eq!(out, vec![0x0028_5078; 4]);
-
-        // Semi-transparent scrim dims cleanly.
-        let dim_layer = SoftwareBackgroundLayer {
-            scrim: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 255),
-            ..layer
-        };
-        rasterize_cover_background(&dim_layer, 2, 2, &mut out);
-        assert_eq!(out, vec![0x0000_0000; 4]);
-    }
-}
+mod tests;

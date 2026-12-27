@@ -51,7 +51,11 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
                 crate::idle_diagnostics::count("native-background-wake");
                 running.schedule_repaint_now();
             }
-            RunnerUserEvent::RequestRepaint { when, pass_nr } => {
+            RunnerUserEvent::RequestRepaint {
+                when,
+                pass_nr,
+                immediate,
+            } => {
                 if crate::idle_diagnostics::enabled() {
                     let gap = running
                         .egui_ctx
@@ -62,7 +66,9 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
                 }
                 crate::idle_diagnostics::count("repaint-delivery");
                 if repaint::is_current(running.egui_ctx.cumulative_pass_nr(), pass_nr) {
-                    running.schedule.request(when);
+                    running
+                        .schedule
+                        .request(running.scroll_animation.wake(pass_nr, when, immediate));
                 } else {
                     crate::idle_diagnostics::count("stale-repaint-discarded");
                 }
@@ -129,6 +135,15 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
         if matches!(event, WindowEvent::RedrawRequested) {
             running.render_frame(event_loop);
             return;
+        }
+
+        if matches!(
+            event,
+            WindowEvent::Moved(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::Resized(_)
+        ) {
+            running.scroll_animation.invalidate_monitor();
         }
 
         // Moving the window across the desktop does not change client area pixels on Windows/X11/Wayland.

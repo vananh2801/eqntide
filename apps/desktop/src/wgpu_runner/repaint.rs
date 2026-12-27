@@ -1,6 +1,59 @@
 //! Repaint generation checks retaining egui's valid settling pass.
 
-use std::time::Instant;
+use eframe::egui;
+use std::time::{Duration, Instant};
+
+/// Animation samples belong to the pass that produced them. Native input and
+/// independent deadlines always use the ordinary, earliest-wins schedule.
+#[derive(Default)]
+pub(super) struct ScrollAnimation {
+    refresh: Option<(Instant, Option<Duration>)>,
+    sample: Option<(u64, Instant, Instant)>,
+}
+
+impl ScrollAnimation {
+    /// Clears the cached monitor refresh interval so the next active scroll queries it again.
+    pub(super) fn invalidate_monitor(&mut self) {
+        self.refresh = None;
+    }
+
+    /// Records the scroll pass timestamp and schedules the next frame sample if scrolling.
+    pub(super) fn record(
+        &mut self,
+        pass: u64,
+        start: Instant,
+        moving: bool,
+        monitor: impl FnOnce() -> Option<u32>,
+    ) {
+        self.sample = None;
+        if !moving {
+            return;
+        }
+        // Monitor enumeration can make a synchronous OS call.
+        if self
+            .refresh
+            .is_none_or(|(checked, _)| start.duration_since(checked) >= Duration::from_secs(1))
+        {
+            let interval = monitor()
+                .filter(|rate| *rate >= 20_000)
+                .map(|rate| Duration::from_secs_f64(1000.0 / f64::from(rate)));
+            self.refresh = Some((start, interval));
+        }
+        if let Some((_, Some(interval))) = self.refresh {
+            self.sample = Some((pass, start, start + interval));
+        }
+    }
+
+    /// Aligns an immediate scroll repaint request to the recorded display cadence for `pass`.
+    pub(super) fn wake(&self, pass: u64, when: Instant, immediate: bool) -> Instant {
+        if let Some((owner, start, next)) = self.sample {
+            if immediate && owner == pass && when >= start {
+                return next.max(when);
+            }
+        }
+        when
+    }
+}
 
 /// Keeps OS damage separate from work that requires a UI pass.
 #[derive(Default)]
@@ -41,6 +94,19 @@ impl Schedule {
     }
 }
 
+/// Check before widgets consume the delta. Edits, zoom and drags keep their own timing.
+pub(super) fn scroll_only(input: &egui::InputState) -> bool {
+    input.is_scrolling()
+        && input.smooth_scroll_delta() != egui::Vec2::ZERO
+        && !input.pointer.any_down()
+        && !input.modifiers.command
+        && !input.modifiers.ctrl
+        && input
+            .events
+            .iter()
+            .all(|event| matches!(event, egui::Event::MouseWheel { .. }))
+}
+
 /// Returns whether a request still needs its original pass or settling follow-up.
 pub(super) fn is_current(current_pass: u64, requested_pass: u64) -> bool {
     current_pass == requested_pass || current_pass == requested_pass.saturating_add(1)
@@ -49,8 +115,86 @@ pub(super) fn is_current(current_pass: u64, requested_pass: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn scroll_samples_follow_the_current_display_and_include_render_time() {
+        let start = Instant::now();
+        let mut animation = ScrollAnimation::default();
+        for (rate, nanos) in [
+            (60_000, 16_666_667),
+            (120_000, 8_333_333),
+            (144_000, 6_944_444),
+        ] {
+            animation.invalidate_monitor();
+            animation.record(8, start, true, || Some(rate));
+            let due = start + Duration::from_nanos(nanos);
+            assert_eq!(
+                animation.wake(8, start + Duration::from_millis(2), true),
+                due
+            );
+            let late = due + Duration::from_millis(2);
+            assert_eq!(animation.wake(8, late, true), late);
+        }
+    }
+
+    #[test]
+    fn scroll_does_not_displace_exposure_edits_or_an_earlier_timer() {
+        let start = Instant::now();
+        let mut animation = ScrollAnimation::default();
+        animation.record(8, start, true, || Some(60_000));
+        let mut schedule = Schedule::default();
+        schedule.request(animation.wake(8, start, true));
+        let timer = start + Duration::from_millis(3);
+        schedule.request(animation.wake(8, timer, false));
+        assert!(schedule.begin_redraw(start));
+        assert_eq!(schedule.deadline(), Some(timer));
+        schedule.request(animation.wake(9, start, true));
+        assert!(schedule.take_due(start));
+        animation.record(9, start, false, || unreachable!());
+        assert_eq!(animation.wake(9, start, true), start);
+    }
+
+    #[test]
+    fn missing_refresh_keeps_immediate_requests_and_rechecks_after_a_second() {
+        let start = Instant::now();
+        let mut animation = ScrollAnimation::default();
+        animation.record(1, start, true, || None);
+        assert_eq!(animation.wake(1, start, true), start);
+        animation.record(2, start, true, || unreachable!());
+        assert_eq!(animation.wake(2, start, true), start);
+        let later = start + Duration::from_secs(1);
+        animation.record(3, later, true, || Some(120_000));
+        assert!(animation.wake(3, later, true) > later);
+    }
+
+    #[test]
+    fn wheel_with_concurrent_edit_or_pointer_motion_is_not_animation_only() {
+        for event in [
+            None,
+            Some(egui::Event::Text("x".into())),
+            Some(egui::Event::PointerMoved(egui::pos2(22.0, 15.0))),
+        ] {
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, -1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let alone = event.is_none();
+            let input = egui::RawInput {
+                events: std::iter::once(wheel).chain(event).collect(),
+                ..Default::default()
+            };
+            egui::Context::default()
+                .run_ui(input, |ui| {
+                    assert_eq!(ui.input(scroll_only), alone);
+                })
+                .textures_delta
+                .clear();
+        }
+    }
 
     #[test]
     fn exposure_preserves_future_work_and_services_due_input() {

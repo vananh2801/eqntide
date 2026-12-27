@@ -200,7 +200,7 @@ impl RunningDialog {
             &primitives,
             &mut self.pending_deltas,
             &self.window,
-            false,
+            crate::software_painter::FrameChange::Full,
         );
         if !self.shown {
             self.shown = true;
