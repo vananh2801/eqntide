@@ -473,6 +473,20 @@ impl App {
         let mut app = Self::from_parts(Some(instance), tx, rx, args);
         app.gpu_profile = gpu_profile;
         app.native_software_background = is_software_backend;
+        // Windows known folders ignore per-process APPDATA overrides.
+        #[cfg(windows)]
+        if crate::idle_diagnostics::enabled()
+            && std::env::var_os("EQNTIDE_SCROLL_FIXTURE").is_some()
+        {
+            let directory = tempfile::tempdir().expect("create isolated benchmark settings");
+            app = app.with_settings_in_dir(
+                directory.path(),
+                eqntide::version::release_version(),
+                Some(egui_ctx),
+            );
+            app.settings_path = None;
+            return app;
+        }
         if let Some(config_dir) = eqntide::config::config_dir() {
             app = app.with_settings_in_dir(
                 &config_dir,

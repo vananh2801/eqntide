@@ -34,7 +34,7 @@ def summarize(report, start=0, end=None):
         counts.update(bucket['counts'])
         traces = bucket.get('traces', [])
         # Older builds capped traces silently.
-        truncated |= len(traces) >= 512 or bool(bucket['counts'].get('trace-truncated'))
+        truncated |= len(traces) >= report.get("trace_limit", 512) or bool(bucket['counts'].get('trace-truncated'))
         for item in traces:
             kind = item['kind']
             if kind == 'input-wheel':

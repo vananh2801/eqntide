@@ -294,3 +294,272 @@ include the updated footer in the same presentation. Wheel saves start
 immediately on a serial worker with one replaceable pending snapshot.
 Explicit preference writes and shutdown drain it first. Software exposures
 can reuse buffers whose age falls within the run of identical presentations.
+
+## Active palette and dropdown replay
+
+Use two locked release builds with the same instrumentation, compiler, flags and display configuration. Keep the original executable before applying optimizations. Run on a quiet host. Record the commit, OS, compositor, refresh configuration and VM configuration alongside the reports. Do not run the two builds concurrently.
+
+### Linux
+
+Use a dedicated empty X11 or rootful Xwayland session with XTEST, a private session bus, python-xlib and psutil. The script drives the session pointer. It refuses an occupied display and stops on focus loss. Each process gets temporary configuration and data directories. Use an output directory dedicated to each experiment.
+
+```sh
+python3 scripts/benchmarks/scroll_replay.py /path/to/before results --renderer vsync --events-per-step 2 --gpu /sys/class/drm/card1/device/gpu_busy_percent
+python3 scripts/benchmarks/scroll_replay.py /path/to/after results --renderer vsync --events-per-step 2 --gpu /sys/class/drm/card1/device/gpu_busy_percent
+```
+
+The example uses the observed pair of nonzero inputs per XTEST wheel step on the private Xwayland server. Determine the ratio with a short calibration and freeze it for both builds. The default is one event per step. Confirm the GPU device against the adapter log first. AMD's sysfs value measures utilization across the device, including the compositor. Omit the flag if unavailable. Use `--renderer software`, `--renderer glow` or `--renderer wgpu` for separate runs. Glow exposes UI timing only. Discard truncated intervals even when CPU appears low.
+
+The default cases alternate within Logic, Sets & Symbols and the Keyboard Shortcuts category selector. Repeat with `--cases palette-fit,palette-start,palette-end,dropdown-start,dropdown-end` at `--hz 10` and `--hz 20`. Each case uses 30 seconds and three repetitions. Recovery excludes the first second after input, allowing the last movement to settle. Compare cumulative travel and accepted input as well as p95 UI time, wheel-to-paint time, frame intervals and process CPU per logical core. Inspect raw traces for changes to the category, list location and viewport. A stationary window with zero received motion cannot establish savings.
+
+### Windows 10 VM
+
+Use an interactive desktop with EqnTide closed. Copy the two instrumented executables as `before.exe` and `after.exe` beside `scroll_replay.ps1` in a writable folder. The script uses the current guest desktop and moves its pointer. Leave the window unobscured and let it retain focus. Run from a fresh PowerShell process in that directory.
+
+```powershell
+powershell.exe -NoProfile -File .\scroll_replay.ps1 -Seconds 5 -Repetitions 1
+powershell.exe -NoProfile -File .\scroll_replay.ps1
+```
+
+If the VM disables local scripts by default, review the benchmark script and verify it matches your checkout. For that trusted copy only, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scroll_replay.ps1 -Seconds 5 -Repetitions 1` as a normal user. This option applies only to the new PowerShell process. Leave machine and user policies unchanged. If Group Policy blocks the script, use an administrator-approved test environment.
+
+Verify the smoke report first. The process uses temporary settings with both diagnostic environment variables set. The test reads the normal GPU log for backend identification. The guest sampler divides process CPU seconds by elapsed wall seconds and multiplies by 100. It validates foreground ownership and wheel counts and stores JSON and raw traces in a timestamped folder. Check cumulative travel and motion direction in the traces before accepting results. The GPU field is null unless separate GPU evidence is provided. Record guest process GPU engine utilization only where the driver exposes it. Keep host-wide measurements separate. Never substitute Linux timings for unmeasured guest results.
+
+### Scrolling implementation notes
+
+The prepared palette layout is shared across category visits. The three-row column positions are ordered horizontally, so two binary searches select intersecting tiles with one extra column at either side. Skipping the same number of widget IDs keeps trailing actions stable. Full enumeration remains available for accessibility and keyboard focus. The shortcut table retains one result and compares the exact shortcut map along with the query, category and language. This covers settings reloads without a separate revision counter.
+
+After vertical lists process input, an unused outward delta at a boundary schedules one cancellation before fresh input. This applies to Settings, the shortcuts table, command suggestions and pinned formulas through the shared vertical scroll helpers. Pin dragging and keyboard-driven reveal use separate programmatic scroll commands. The Save format menu has no scroll range. It consumes wheel input without changing format.
+
+The Linux measurements below use the instrumented baseline at `6ef9188` and a development candidate. Both were locked release builds with LTO off and 16 codegen units. The session used private KWin and Xwayland at 1400 × 850, a 1058 × 570 client at scale 1, AMD RADV Renoir, Mesa 26.3.2 and Vulkan VSync. This is an explicit benchmark setting. Renderer defaults are unchanged.
+
+| Build | SHA-256 |
+| --- | --- |
+| Instrumented baseline | `e930758c5f714bb2efe6e8219df803b6c72cf02319eb335a4b05d6b1f66dc8bf` |
+| Development candidate | `2c1da06e7ebd921c4e6e1bbec17c50038ec4033951f4876d657953762ae3e8b0` |
+
+In three 30-second runs at 10 steps/s, both builds received all 600 nonzero wheel events per run. Median palette layout builds fell from 1,804 to zero during movement. At the initial offset near 400 points, prepared buttons fell from 84 to 47. Median full searches behind the menu fell from 1,799 to zero. Neither workload required a fresh equation upload. Some runs overlapped compilation or test suites. Median process CPU changed from 14.6% to 21.2% for the palette and 13.7% to 10.3% for the menu. The overlap and variability make these runs unsuitable for performance acceptance.
+
+For the shorter paired replay use distinct binary names and alternate their order on the same display.
+
+```sh
+python3 scripts/benchmarks/scroll_replay.py /path/to/before paired --compare /path/to/after --renderer vsync --seconds 8 --settle 2 --events-per-step 2 --gpu /sys/class/drm/card1/device/gpu_busy_percent
+```
+
+Medians across three paired eight-second runs, with 80 injected steps and 160 received events in each run, are shown below. CPU is percent of one logical core. GPU is the mean whole-device busy percentage sampled once per step, then aggregated by median across runs. Travel is cumulative absolute offset in logical points. UI and wheel-to-paint values are medians of per-run p95 times in milliseconds.
+
+| Case | CPU | Device GPU | Travel | UI | Wheel to next paint |
+| --- | --- | --- | --- | --- | --- |
+| Palette, baseline | 13.00 | 8.15 | 5706 | 0.670 | 16.97 |
+| Palette, candidate | 11.13 | 8.01 | 5708 | 0.509 | 17.09 |
+| Dropdown, baseline | 12.25 | 8.35 | 5219 | 0.877 | 16.84 |
+| Dropdown, candidate | 10.75 | 8.48 | 5219 | 0.603 | 17.21 |
+
+These estimates suggest 14% and 12% lower CPU respectively, short of the 30% goal. The first pair overlapped the end of workspace verification and one candidate palette run travelled only 5341 points. Treat the numbers as exploratory. Device activity changed in both directions. They do not establish an application GPU gain. Median p95 paint intervals were 17.63 to 17.62 ms for the palette and 17.59 to 17.64 ms for the menu. UI times fit within the arithmetic 16.67, 8.33 and 6.94 ms budgets, while presentation on the virtual display cannot verify physical 60, 120 or 144 Hz delivery.
+
+### Linux boundary and renderer probes
+
+Single three-second blocked runs used wgpu with a stationary pointer. All four had zero travel. The last column counts paints in the sampled recovery second after settling. The palette returned to caret blinking and the menu became idle.
+
+| Target | Steps/s | Received wheel events | UI passes | Paints | Recovery paints |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Palette start | 10 | 60 | 96 | 7 | 2 |
+| Palette end | 20 | 120 | 180 | 7 | 2 |
+| Menu end | 10 | 60 | 120 | 1 | 0 |
+| Menu start | 20 | 120 | 240 | 1 | 0 |
+
+Separate four-second movement probes used 40 steps and received 80 events each. These are single development runs on the virtual display. The first wgpu menu run received only 76 events within the measurement window and was rejected and repeated. Geometry, software raster and total paint including presentation are p95 milliseconds. The paint time includes raster time, so the columns cannot be added. Dashes indicate unavailable measurements.
+
+| Renderer and target | Travel | CPU % | Device GPU % | UI passes | Paints | UI ms | Geometry ms | Raster ms | Paint ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| wgpu palette | 2861 | 90.25 | 48.58 | 4047 | 2148 | 0.426 | 0.260 | — | 1.003 |
+| wgpu menu | 2603 | 94.25 | 50.98 | 3943 | 3943 | 0.448 | 0.110 | — | 0.390 |
+| Software palette | 2862 | 87.75 | — | 1618 | 1286 | 0.388 | 0.149 | 2.327 | 2.459 |
+| Software menu | 2603 | 80.25 | — | 2542 | 2542 | 0.420 | 0.088 | 0.857 | 0.983 |
+| Glow palette | 2857 | 11.25 | — | 242 | — | 0.548 | — | — | — |
+| Glow menu | 2601 | 9.25 | — | 242 | — | 0.649 | — | — | — |
+
+Travel was similar across renderers. The wgpu probes used no explicit VSync and sampled whole-device GPU activity. No equation rasterization or equation or atlas upload was recorded during movement. In the wgpu menu trace 3,942 passes requested immediate updates from egui input processing. The virtual display permitted almost 1,000 paints per second. Optimizing individual passes alone leaves substantial CPU load in this configuration. The existing `--vsync` option can be tested separately. No refresh cap was added.
+
+A local software prototype rendered the same 120 synthetic frames through two instances of the software backend. It clipped drawing to the upper 335 logical points of a retained buffer and fell back to full redraw for texture changes, popup boundaries, resize, scale and background changes. Two deliberately corrupted buffers simulated unknown age and failed presentation. Frames included a moving grid, blinking caret, tooltip and translucent popup. Three runs had zero pixel differences and median render totals of 273 ms full versus 224 ms clipped. This excludes damage discovery, buffer transfer and actual presentation. A fixed clip cannot cover arbitrary editor changes, shadows or real swapchain recovery. Keep full redraw until end-to-end savings and pixel parity are demonstrated in the application.
+
+### Windows 10 VM smoke replay (2026-12-27)
+
+The guest reported Windows 10 build 19045, 12 logical processors, a 1058.4 × 570.4 logical viewport at 125% scale and `profile=Software backend=Software device_type=Cpu` for both executables. The foreground and window checks passed. Each five-second run received 50 of 50 steps at 10 Hz, 25 in each direction, with no trace truncation. Both executable hashes matched their reports. The trace window starts at the first measured wheel event after setup. Travel sums absolute changes in the visible offset within that window. Timing columns are p95 milliseconds.
+
+| Case | CPU % of one logical processor | Travel | UI | Software raster | Paint including presentation | Paints |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Palette before | 100.07 | 1626.5 | 2.28 | 11.67 | 16.45 | 324 |
+| Palette after | 100.13 | 1628.1 | 2.18 | 11.95 | 15.74 | 349 |
+| Dropdown before | 100.32 | 1619.1 | 2.58 | 8.52 | 12.40 | 522 |
+| Dropdown after | 100.19 | 1620.9 | 2.06 | 8.25 | 11.57 | 462 |
+
+One busy logical processor corresponds to roughly 8.3% of total guest CPU capacity. CPU usage remained essentially unchanged. Rasterization dominated UI time. The guest did not provide a GPU utilization sample. These single runs validate the replay procedure only. Repeat with three 30-second trials per case for a performance comparison.
+
+### Windows 10 VM full replay before display-aware animation
+
+Three 30-second runs per build and target on the same 12-vCPU guest received all 300 steps each, with equal counts in each direction and no truncated traces. All 12 reports identified software rendering. The medians below use the same windows and normalization as the smoke replay. Paints/s counts application presentations, not frames observed on the physical screen.
+
+| Case | CPU % of one logical processor | Travel | UI p95 ms | Software raster p95 ms | Paint p95 ms | Paints/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Palette before | 100.02 | 9747.5 | 2.11 | 11.38 | 15.05 | 73.5 |
+| Palette after | 99.94 | 9745.2 | 1.68 | 11.23 | 14.97 | 76.2 |
+| Dropdown before | 100.04 | 9757.0 | 2.60 | 8.20 | 11.78 | 91.0 |
+| Dropdown after | 99.91 | 9754.5 | 2.00 | 8.15 | 11.64 | 97.1 |
+
+This comparison covers layout, filtering and wheel isolation only. UI time fell but the renderer used the available CPU to draw additional frames. Neither workload met the CPU goal. These measurements cannot establish results on native Windows or with the subsequent scheduling change.
+
+### Display-aware scroll animation
+
+The native wgpu and software runners now use the current display period to schedule the next animation sample for an active wheel-only pass. Time already spent on UI and presentation counts toward that interval. An expensive frame therefore incurs no additional wait. New native input, edits, earlier deadlines, exposure and background events can still wake the runner. With a missing or implausibly low refresh rate the original scheduling is retained. The opt-in trace records monitor queries as `scroll-refresh-millihertz`. Glow continues to use eframe scheduling.
+
+The scheduler tests cover 60, 120 and 144 Hz, including refresh changes, missing data and frames slower than the display. A 10 Hz wheel stream can produce more than 60 application paints/s on a 60 Hz monitor because fresh input starts a frame immediately. Hardware VSync, wheel sensitivity and renderer selection are unchanged. Physical high-refresh displays and VRR behavior require separate verification.
+
+Three alternating pairs per target used the private 59.90 Hz Xwayland display, AMD Vulkan without explicit VSync, 1058 × 570 at scale 1, four active seconds at 10 Hz and two seconds of recovery. Each run received all 80 nonzero wheel events. The reference includes the earlier layout and input improvements. The test candidate precedes the extraction of the scroll-only predicate and addition of monitor diagnostics. The binary SHA-256 values were `7bc9244edbbdaa638718e959a9885e3f25e65981011d14701bec83d79d493e45` and `59003268eb67d6962d33fe79053fb9667c21c981fdb3b93265379144606b0b29`.
+
+| Median | CPU % of one logical processor | Device GPU % | Travel | Paints | p95 paint interval ms | p95 wheel to paint ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Palette before | 90.50 | 34.80 | 2860.0 | 2513 | 3.84 | 1.68 |
+| Palette after | 12.25 | 7.95 | 2856.9 | 280 | 17.75 | 1.44 |
+| Dropdown before | 94.25 | 53.83 | 2602.7 | 4177 | 1.14 | 0.85 |
+| Dropdown after | 11.75 | 7.00 | 2599.5 | 280 | 17.72 | 1.43 |
+
+CPU fell 86.5% and 87.5% in this specific unpaced environment. Travel differed by under 0.15%. Menu p95 wheel-to-paint increased about 0.58 ms. This measures the first submitted paint after input processing, excluding display scanout. Recovery retained two caret paints per second on the palette and zero on the menu. GPU readings are whole-device busy percentages sampled at each step. The short comparisons do not predict gains on compositors already pacing frames.
+
+Single software runs on the same display used 28.4% CPU for the palette and 17.2% for the menu over five seconds, with 100/100 received events each. A matched software comparison on the guest is still needed.
+
+A final four-second Linux check with explicit VSync received 80 events per case and used 11.5% of one logical core in both. P95 wheel-to-paint was 16.95 ms for the palette and 17.53 ms for the dropdown. This is a single functional check, separate from the unpaced comparison.
+
+### Windows 10 VM display-aware animation
+
+The same Windows guest reported 64 Hz to winit. The reference was the previous optimized software build (`106f74bfcf669b5e601c9cab82c8658b3b5c0ba0fe2ca09878bd8b09781c5d47`). The candidate was `d13a5844e54f02d117bf62a07d114df3578fa613cffb923a27fd235653cc662e`. These are process CPU readings from inside the guest. GPU utilization was unavailable. The original third candidate palette run recorded 300 native events but only 299 nonzero wheel moves. Two native events arrived 191 microseconds apart. The cause remains unconfirmed. The entire incomplete round was excluded and repeated with unchanged executables.
+
+All four replacement runs received 300 alternating steps each, without trace truncation. Across three complete rounds, all 3,600 steps were verified at 125% scale. The table uses medians from three dropdown pairs and two palette pairs because host verification overlapped the first palette pair. Neither build presented extra frames during the four-second recovery sample starting one second after input stopped.
+
+| Case | CPU % of one logical processor | Travel | Paints/s | p95 paint interval ms | p95 wheel to paint ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Palette before | 99.79 | 9724.3 | 67.5 | 21.13 | 21.64 |
+| Palette after | 45.54 | 9678.1 | 60.9 | 23.31 | 17.77 |
+| Dropdown before | 100.00 | 9755.2 | 99.4 | 15.14 | 15.01 |
+| Dropdown after | 27.90 | 9752.2 | 61.9 | 20.24 | 15.63 |
+
+Relative reductions in median CPU exceeded the 30% goal at 54.4% for the palette and 72.1% for the dropdown. Including the first palette pair yields 99.84% to 46.14% CPU, a 53.8% decrease. In the table, cumulative travel fell 0.48% and 0.03% respectively. Dropdown p95 wheel-to-paint increased 0.62 ms. These results do not establish exact motion parity or performance on native Windows.
+
+### Boundary regression checks
+
+The UI tests feed raw egui input through the wheel preprocessor. Repeated outward steps at the top of Settings, Palette Shortcuts, both equation and LaTeX suggestion lists, and Pinned Formulas settle by the next input pass. The shortcut list keeps the parent Settings position. The pin picker still reveals the last row on Arrow Up from the first. Separate tests exercise pin drag auto-scroll, suggestion navigation and outer scrolling. A dropdown regression test drags the scrollbar while wheel motion is active, dismisses and reopens the popup and checks that the selection is unchanged. Trackpad start, motion and end events after leaving a menu match a fresh context, including Ctrl and Command modifiers. These are simulated events.
+
+Use the Windows replay with `-Boundaries -Seconds 3 -Repetitions 3` for both ends of each overflowing control. Keep the idle intervals around each sample. The end trace contains the earlier start sample as well. Analyze only the last 30 wheel steps and the subsequent recovery for each file. Reject truncated traces even when native input counters agree.
+
+The Linux baseline used the pre-optimization code with a larger diagnostic buffer (32,768 samples/s, binary SHA-256 `d707a11eefd7a98076ac880df98ac8bfbe4015cb3e6a7484213c2a8445970ea6`). The earlier 2,048-sample buffer overflowed during blocked dropdown motion. The final candidate used the ordinary benchmark fixture. Each side ran three trials per target in private Xwayland with Vulkan VSync, a 1058 × 570 viewport and a stationary pointer. All 30 runs recorded 60 nonzero wheel events over three seconds and zero travel. Values are medians. Some runs overlapped workspace testing, so use the pass counts to assess repeated work.
+
+| Target | UI passes before → after | Paints before → after | CPU % of one logical processor before → after |
+| --- | ---: | ---: | ---: |
+| Palette start | 96 → 96 | 7 → 7 | 4.0 → 3.3 |
+| Palette end | 96 → 96 | 7 → 7 | 4.3 → 3.3 |
+| Palette fits | 96 → 96 | 6 → 6 | 2.7 → 3.0 |
+| Dropdown start | 3743 → 120 | 1 → 1 | 91.0 → 4.0 |
+| Dropdown end | 4468 → 120 | 1 → 1 | 91.0 → 3.3 |
+
+The main change at dropdown boundaries was avoiding repeated UI work between wheel events. Paint count alone missed the problem. During the sampled recovery second both builds returned to two caret paints on the palette and zero paints on the dropdown.
+
+The Windows 10 VM repeated the boundary protocol with software rendering at 125% scale and a 1058.4 × 570.4 logical viewport. The reference executable used the larger trace buffer (SHA-256 `690b9ef95ba77987f18b62ad5aaa009a1e12015f9c643bdfb9c78b86afcb5ded`). The candidate was the display-aware build above. Exclude the two earlier incomplete sessions with truncated reference traces. In the replacement session each target, direction and build completed three trials. All 24 trials recorded the expected 30 wheel steps in the expected direction, with zero travel and no truncation. Each trial had one paint during the three seconds of input and zero UI passes or paints during four seconds of recovery after settling.
+
+| Target | Median UI passes before → after | Guest CPU % of one logical processor before → after |
+| --- | ---: | ---: |
+| Palette start | 90 → 90 | 0.52 → 0.52 |
+| Palette end | 90 → 90 | 0.52 → 0.52 |
+| Dropdown start | 2951 → 120 | 99.96 → <1 |
+| Dropdown end | 2948 → 120 | 100.25 → <1 |
+
+The guest process timer reported zero CPU ticks at the median for blocked dropdown input in the candidate. Its resolution over three seconds is about 0.52 percentage points, so this does not imply zero CPU work. The VM does not provide an application GPU measurement. The blocked results must be kept separate from the active scrolling measurements.
+
+### Software dirty rectangles during active scrolling
+
+The desktop painter restores the background and blends only changed 64 × 64
+pixel tiles, then gives softbuffer one enclosing rectangle. A backend may
+still copy more pixels. Unknown buffer contents, resize, scale or background
+changes and texture updates require a complete composite. Frame scheduling,
+wheel input and the GPU renderer are unchanged.
+
+Linux, isolated KWin/Xwayland, software renderer, 1058 × 570 pixels. Three
+paired runs per target with alternating build order, six seconds at 10 Hz,
+two wheel events per step. Both builds used the display-aware scheduler.
+CPU is process time as a percentage of one logical processor. Times in ms
+are medians of per-run P95 values.
+
+| Target | CPU before → after | Raster | Paint through present | Frame interval | Wheel to present |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Palette | 28.50 → 24.67 | 3.01 → 2.67 | 3.28 → 2.77 | 17.84 → 17.92 | 4.10 → 3.54 |
+| Dropdown | 17.00 → 13.33 | 1.36 → 0.81 | 1.59 → 0.93 | 17.74 → 18.19 | 2.35 → 1.77 |
+
+Both builds received 120 events and produced 420 paints per trial. Median
+travel differed by less than 0.2% for each target. All 420 candidate paints
+reported software damage per trial. The median enclosing rectangle covered
+18.4% of the window for the palette and 10.9% for the dropdown. The small
+increase in P95 intervals accompanies lower input latency. Virtual display
+timings cannot establish physical monitor smoothness or GPU load.
+
+### Keyboard shortcut assignment list
+
+Use `--cases shortcuts-moving` with the Python replay or `-Shortcuts` with
+the PowerShell replay. Both require builds that record `shortcuts-view`.
+The pointer targets the right-hand assignment list in Settings. After six
+warm-up wheel steps, input reverses once per second to cross preview page
+boundaries. Confirm that the inner list moves in both directions.
+
+Linux software renderer, same virtual display as above, two pairs in
+opposite build order. Each trial ran six seconds at 10 Hz with 120 received
+wheel events. Both builds had dirty rectangles. The candidate uses the same
+4 px row spacing for layout and painting, and reuses overlapping preview pages.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Preview atlas uploads per trial | 141–148 | 1 |
+| CPU (% of one logical processor) | 38.08 | 26.17 |
+| P95 wheel to present (ms) | 8.48 | 3.78 |
+| P95 frame interval (ms) | 23.24 | 18.56 |
+| Paints per trial | 419–420 | 420 |
+
+Median travel differed by 0.31%. No trial repeated catalog filtering during
+motion. A longer one-way scroll will load additional pages.
+
+Windows 10 VM, software renderer at 125% scale, one eight-second pair at
+10 Hz. Each build received 80 events without trace truncation. Travel was
+3107 → 3115 logical pixels. Paints per second rose from 46.6 to 60.6,
+P95 frame interval fell from 48.10 to 22.72 ms, and P95 wheel to present
+fell from 39.13 to 17.98 ms. Guest process CPU fell from 63.3% to 45.9%
+of one logical processor. This single pair does not measure host CPU,
+physical display cadence or native Windows performance.
+
+### Opaque tile compositing
+
+Same Linux software replay, six seconds at 10 Hz, 120 events per trial.
+The reference already had shortcut preview pages and dirty rectangles.
+Exclude trials coincident with the guest benchmark or compilation. The table
+uses one isolated pair for shortcut assignments and two opposite-order pairs
+for the other targets, before the tooltip change. Every run had 420 paints.
+
+| Target | CPU (% of one logical processor) | P95 frame interval (ms) | P95 wheel to present (ms) |
+| --- | ---: | ---: | ---: |
+| Assignments | 26.50 → 21.83 | 18.52 → 18.36 | 3.86 → 3.15 |
+| Palette | 24.83 → 24.58 | 18.10 → 18.18 | 3.60 → 3.53 |
+| Dropdown | 13.00 → 11.75 | 17.95 → 17.95 | 1.95 → 2.09 |
+
+The Windows 10 VM assignment trial (one pair, 80 events per build at 125%
+scale) overlapped a host replay. Guest paint rate increased from 56.1 to
+60.4 per second and P95 wheel to present fell from 22.97 to 17.44 ms. Treat
+these as preliminary observations given the shared load.
+
+A separate assignment pair with opaque tiles in both builds isolated the
+tooltip guard. The number of repaint requests from egui's tooltip delay
+fell from 16,694 to 2,113. These requests coalesce. Both runs painted 420
+times. P95 wheel to present went from 3.32 to 2.87 ms and P95 interval from
+18.51 to 18.92 ms. Do not interpret the request count as a CPU reduction.
+
+Final Linux assignment comparison with both changes versus the preview-page
+build, two isolated pairs in opposite order. CPU fell from 27.0% to 21.5%
+of one logical processor and P95 wheel to present from 4.06 to 3.39 ms.
+P95 frame interval went from 18.61 to 18.70 ms. All trials received 120
+events, painted 420 times in six seconds and had no paints during recovery.
+Median travel differed by less than 0.03%.

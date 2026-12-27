@@ -183,16 +183,20 @@ impl App {
                     (2, "settings", self.tr(TextKey::ShellSettings)),
                     (3, "info-circle", self.tr(TextKey::ShellAbout)),
                 ] {
-                    if ui::buttons::navigation_icon_button(
+                    let button = ui::buttons::navigation_icon_button(
                         ui,
                         self.theme_tokens(ui),
                         &mut self.ui_icons,
                         icon,
                         label,
                         self.tab == tab,
-                    )
-                    .clicked()
-                    {
+                    );
+                    if tab == 2 {
+                        crate::idle_diagnostics::scroll_sample("settings-button", || {
+                            serde_json::json!([button.rect.center().x, button.rect.center().y])
+                        });
+                    }
+                    if button.clicked() {
                         self.tab = tab;
                     }
                 }
