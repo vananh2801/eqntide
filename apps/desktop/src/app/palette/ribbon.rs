@@ -23,21 +23,14 @@ const MATRIX_ACTIONS: [(TextKey, bool, bool); 4] = [
 impl App {
     /// Renders the fixed-height, three-row palette ribbon inside the top chrome panel.
     pub(in crate::app) fn draw_palette(&mut self, ui: &mut egui::Ui) {
-        let subgroups = palette::subgroups_for_ui_group(&self.category);
-        let has_matrix_tools = palette::group_contains(&self.category, "Matrices");
+        let layout = prepared_layout(&self.category);
         ui.add_enabled_ui(!self.draft_dirty, |ui| {
-            self.draw_palette_grid(ui, &subgroups, has_matrix_tools);
+            self.draw_palette_grid(ui, &layout);
         });
     }
 
-    fn draw_palette_grid(
-        &mut self,
-        ui: &mut egui::Ui,
-        subgroups: &[palette::PaletteSubgroup],
-        has_matrix_tools: bool,
-    ) {
+    fn draw_palette_grid(&mut self, ui: &mut egui::Ui, layout: &PaletteLayout) {
         let (_, viewport) = ui.allocate_space(ui.available_size());
-        let layout = build_palette_layout(subgroups, has_matrix_tools);
         let mut grid_ui = ui.new_child(egui::UiBuilder::new().id_salt("tiles").max_rect(viewport));
         grid_ui.shrink_clip_rect(viewport);
         let style = grid_ui.style_mut();
@@ -74,10 +67,21 @@ impl App {
             .show(&mut grid_ui, |ui| {
                 ui.set_min_size(Vec2::new(layout.grid_width, viewport.height()));
                 ui.spacing_mut().button_padding = Vec2::splat(3.0);
-                self.ensure_palette_atlas(ui.ctx());
+                self.ensure_atlas_slice(ui.ctx(), &layout.sources, Vec2::new(40.0, 26.0));
                 let icon_color = self.theme_tokens(ui).icon_tint(false, ui.is_enabled());
                 let origin = ui.max_rect().min;
-                for placement in &layout.tiles {
+                // Keep the full widget tree for keyboard focus and accessibility.
+                let range = if needs_full_grid(ui) {
+                    0..layout.tiles.len()
+                } else {
+                    layout.visible_columns(ui.clip_rect().translate(-origin.to_vec2()))
+                };
+                crate::idle_diagnostics::scroll_sample("palette-view", || serde_json::json!({
+                    "tiles": range.len(), "offset": offset, "max": max_offset,
+                    "rect": [viewport.left(), viewport.top(), viewport.right(), viewport.bottom()]
+                }));
+                ui.skip_ahead_auto_ids(range.start);
+                for placement in &layout.tiles[range.clone()] {
                     let &(_, label, source) = placement.item;
                     let rect = Rect::from_min_size(origin + placement.offset, PALETTE_BUTTON_SIZE);
                     if self.draw_palette_tile(ui, rect, label, source, icon_color) {
@@ -88,6 +92,7 @@ impl App {
                         self.pending_focus_restore = Some(self.active_editor_focus);
                     }
                 }
+                ui.skip_ahead_auto_ids(layout.tiles.len() - range.end);
                 if let Some(matrix_tools) = &layout.matrix_tools {
                     self.draw_matrix_tools(ui, origin, matrix_tools);
                 }
@@ -199,7 +204,11 @@ impl App {
                     ))
                 },
             );
-        labeled_palette_button(ui, rect, button, label)
+        let response = labeled_palette_button(ui, rect, button, label);
+        if !response.hovered() && !response.is_tooltip_open() {
+            return response.clicked();
+        }
+        response
             .on_hover_ui(|ui| {
                 if let Some(chord) = self.shortcuts.binding_for(source) {
                     ui.label(self.tr_fmt(
@@ -212,6 +221,48 @@ impl App {
                 ui.weak(palette::tooltip_source(source).as_ref());
             })
             .clicked()
+    }
+}
+
+/// Precomputed tile placements and matrix tool bounds for one palette category.
+pub(super) struct PaletteLayout {
+    /// Template sources in tile order, used to warm the icon atlas.
+    pub(super) sources: Vec<&'static str>,
+    tiles: Vec<PaletteTilePlacement>,
+    matrix_tools: Option<MatrixToolsLayout>,
+    grid_width: f32,
+}
+
+impl PaletteLayout {
+    fn visible_columns(&self, clip: Rect) -> std::ops::Range<usize> {
+        if !clip.is_positive() {
+            return 0..0;
+        }
+        let left = clip.left() - PALETTE_COLUMN_STRIDE - PALETTE_BUTTON_SIZE.x;
+        let right = clip.right() + PALETTE_COLUMN_STRIDE;
+        let start = self.tiles.partition_point(|tile| tile.offset.x < left);
+        let end = self.tiles.partition_point(|tile| tile.offset.x <= right);
+        start..end.max(start)
+    }
+}
+
+/// Prepare each known category once. Unknown legacy groups stay uncached.
+pub(super) fn prepared_layout(category: &str) -> std::sync::Arc<PaletteLayout> {
+    use std::sync::{Arc, OnceLock};
+    static LAYOUTS: [OnceLock<Arc<PaletteLayout>>; palette::UI_GROUPS.len()] =
+        [const { OnceLock::new() }; palette::UI_GROUPS.len()];
+    let build = || {
+        Arc::new(build_palette_layout(
+            &palette::subgroups_for_ui_group(category),
+            palette::group_contains(category, "Matrices"),
+        ))
+    };
+    match palette::UI_GROUPS
+        .iter()
+        .position(|group| group.id == category)
+    {
+        Some(index) => LAYOUTS[index].get_or_init(build).clone(),
+        None => build(),
     }
 }
 
@@ -231,16 +282,23 @@ struct MatrixToolsLayout {
     action_rects: [Rect; 4],
 }
 
-struct PaletteLayout {
-    tiles: Vec<PaletteTilePlacement>,
-    matrix_tools: Option<MatrixToolsLayout>,
-    grid_width: f32,
+fn needs_full_grid(ui: &egui::Ui) -> bool {
+    use crate::settings::StartupFocus;
+    ui.ctx().has_accesskit_node(ui.unique_id())
+        || ui.input(|input| input.pointer.any_down())
+        || ui.memory(|memory| {
+            memory.focused().is_some_and(|id| {
+                id != App::editor_focus_id(StartupFocus::Canvas)
+                    && id != App::editor_focus_id(StartupFocus::Latex)
+            })
+        })
 }
 
 fn build_palette_layout(
     subgroups: &[palette::PaletteSubgroup],
     has_matrix_tools: bool,
 ) -> PaletteLayout {
+    crate::idle_diagnostics::count("palette-layout");
     let row_stride = PALETTE_BUTTON_SIZE.y + PALETTE_GAP;
     let total_items = subgroups.iter().map(palette::PaletteSubgroup::len).sum();
     let mut tiles = Vec::with_capacity(total_items);
@@ -305,6 +363,7 @@ fn build_palette_layout(
     };
 
     PaletteLayout {
+        sources: tiles.iter().map(|tile| tile.item.2).collect(),
         tiles,
         matrix_tools,
         grid_width: cursor_x,
@@ -365,5 +424,58 @@ fn palette_drag_delta(ui: &egui::Ui, viewport: Rect, id: egui::Id) -> f32 {
         delta
     } else {
         0.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_layout_preserves_every_group_and_visible_column() {
+        for group in palette::UI_GROUPS {
+            let layout = prepared_layout(group.id);
+            assert!(std::sync::Arc::ptr_eq(&layout, &prepared_layout(group.id)));
+            let items = palette::items_for_ui_group(group.id);
+            assert!(layout
+                .sources
+                .iter()
+                .copied()
+                .eq(items.iter().map(|item| item.2)));
+            for left in (0..layout.grid_width as usize).step_by(29) {
+                let clip =
+                    Rect::from_min_size(egui::pos2(left as f32, 0.0), Vec2::new(110.0, 104.0));
+                let range = layout.visible_columns(clip);
+                assert!(range.len() <= 6 * PALETTE_ROWS);
+                for (index, tile) in layout.tiles.iter().enumerate() {
+                    let rect = Rect::from_min_size(tile.offset.to_pos2(), PALETTE_BUTTON_SIZE);
+                    assert!(!clip.intersects(rect) || range.contains(&index));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn visible_columns_handles_empty_and_inverted_clips_without_panicking() {
+        let layout = prepared_layout(palette::UI_GROUPS[0].id);
+        let inverted = Rect::from_min_max(egui::pos2(100.0, 100.0), egui::pos2(10.0, 10.0));
+        let zero_sized = Rect::from_min_size(egui::pos2(20.0, 20.0), Vec2::ZERO);
+
+        for clip in [Rect::NOTHING, inverted, zero_sized] {
+            let range = layout.visible_columns(clip);
+            assert_eq!(range, 0..0);
+            assert!(layout.tiles[range].is_empty());
+        }
+    }
+
+    #[test]
+    fn accessibility_retains_offscreen_tiles() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        ctx.run_ui(Default::default(), |ui| {
+            ui.scope(|ui| assert!(needs_full_grid(ui)));
+        })
+        .textures_delta
+        .clear();
     }
 }

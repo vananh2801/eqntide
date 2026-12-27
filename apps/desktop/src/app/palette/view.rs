@@ -26,13 +26,11 @@ impl App {
         }
     }
 
+    #[cfg(test)]
     /// Builds only the selected category and reuses a two-set current-scale LRU cache.
     pub(in crate::app) fn ensure_palette_atlas(&mut self, ctx: &egui::Context) -> &PaletteAtlas {
-        let sources = palette::items_for_ui_group(&self.category)
-            .iter()
-            .map(|item| item.2)
-            .collect();
-        self.ensure_palette_sources(ctx, sources, Vec2::new(40.0, 26.0))
+        let layout = super::ribbon::prepared_layout(&self.category);
+        self.ensure_atlas_slice(ctx, &layout.sources, Vec2::new(40.0, 26.0))
     }
 
     /// Reuses or builds atlas pages for a category or virtualized shortcut row batch.
@@ -40,6 +38,16 @@ impl App {
         &mut self,
         ctx: &egui::Context,
         sources: Vec<&'static str>,
+        logical_size: Vec2,
+    ) -> &PaletteAtlas {
+        self.ensure_atlas_slice(ctx, &sources, logical_size)
+    }
+
+    /// Borrow cached category sources until an atlas miss requires ownership.
+    pub(super) fn ensure_atlas_slice(
+        &mut self,
+        ctx: &egui::Context,
+        sources: &[&'static str],
         logical_size: Vec2,
     ) -> &PaletteAtlas {
         self.sync_icon_scale(ctx);
@@ -64,7 +72,7 @@ impl App {
             } else {
                 let atlas = build_palette_atlas(
                     ctx,
-                    sources,
+                    sources.to_vec(),
                     logical_size,
                     pixel_size,
                     max_texture_side,
@@ -145,6 +153,7 @@ fn build_palette_atlas(
                     .copy_from_slice(&icon.pixels[row * pixel_size[0]..(row + 1) * pixel_size[0]]);
             }
         }
+        crate::idle_diagnostics::count("atlas-upload");
         let texture = ctx.load_texture(
             format!("palette-{page_index}"),
             image,

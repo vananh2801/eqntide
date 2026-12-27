@@ -12,6 +12,7 @@ use std::{
 const MAX_SECONDS: u64 = 14_400;
 const MAX_LABELS: usize = 128;
 const MAX_TRACES_PER_SECOND: usize = 512;
+const SCROLL_TRACES_PER_SECOND: usize = 8192;
 static RECORDER: OnceLock<Option<Mutex<Recorder>>> = OnceLock::new();
 
 /// Returns whether this process explicitly requested an idle diagnostic report.
@@ -26,8 +27,9 @@ pub(crate) fn trace(kind: &str, duration_us: u64, detail: serde_json::Value) {
         let elapsed = recorder.started.elapsed();
         let second = elapsed.as_secs();
         if second < MAX_SECONDS {
+            let limit = recorder.trace_limit;
             let traces = &mut recorder.buckets.entry(second).or_default().traces;
-            if traces.len() < MAX_TRACES_PER_SECOND {
+            if traces.len() < limit {
                 traces.push(TraceSample {
                     elapsed_us: elapsed.as_micros() as u64,
                     kind: kind.to_owned(),
@@ -38,6 +40,13 @@ pub(crate) fn trace(kind: &str, duration_us: u64, detail: serde_json::Value) {
                 recorder.count("trace-truncated");
             }
         }
+    }
+}
+
+/// Sample only on explicit request so normal frames never construct trace payloads.
+pub(crate) fn scroll_sample(kind: &str, detail: impl FnOnce() -> serde_json::Value) {
+    if enabled() {
+        trace(kind, 0, detail());
     }
 }
 
@@ -108,6 +117,7 @@ struct Recorder {
     started: Instant,
     #[serde(skip)]
     path: PathBuf,
+    trace_limit: usize,
     start_unix_seconds: f64,
     buckets: BTreeMap<u64, Bucket>,
 }
@@ -154,6 +164,11 @@ fn recorder() -> Option<&'static Mutex<Recorder>> {
             std::env::var_os("EQNTIDE_IDLE_REPORT").map(|path| {
                 Mutex::new(Recorder {
                     started: Instant::now(),
+                    trace_limit: if std::env::var_os("EQNTIDE_SCROLL_FIXTURE").is_some() {
+                        SCROLL_TRACES_PER_SECOND
+                    } else {
+                        MAX_TRACES_PER_SECOND
+                    },
                     path: PathBuf::from(path),
                     start_unix_seconds: std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -171,12 +186,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn disabled_samples_skip_payload_creation() {
+        if !enabled() {
+            scroll_sample("unused", || panic!("unexpected payload allocation"));
+        }
+    }
+
+    #[test]
     fn recording_is_bounded_and_does_not_write_until_export() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("diagnostics.json");
         let mut recorder = Recorder {
             started: Instant::now(),
             path: path.clone(),
+            trace_limit: MAX_TRACES_PER_SECOND,
             start_unix_seconds: 0.0,
             buckets: BTreeMap::new(),
         };

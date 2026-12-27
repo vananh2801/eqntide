@@ -24,6 +24,9 @@ const SHORTCUT_SCROLL_HEIGHT: f32 = shortcuts::SYSTEM_SHORTCUTS.len() as f32
     * SHORTCUT_SYSTEM_ROW_HEIGHT
     + (shortcuts::SYSTEM_SHORTCUTS.len() - 1) as f32 * theme::SPACE_XS;
 
+// Keep two neighboring pages in the existing atlas cache. Each page includes
+// enough trailing rows for a viewport that starts at the last row in its block.
+const PREVIEW_BLOCK_ROWS: usize = 16;
 const SHORTCUT_ICON_SIZE: Vec2 = Vec2::new(44.0, 28.6);
 
 impl App {
@@ -176,6 +179,9 @@ impl App {
                 );
             }
         });
+        crate::idle_diagnostics::scroll_sample("category-button", || {
+            serde_json::json!([combo_resp.rect.center().x, combo_resp.rect.center().y])
+        });
         attach_tooltip(combo_resp, self.tr(TextKey::ShortcutsCategoryFilterTooltip));
         let mut search_activated = self.shortcut_filter != before_filter;
 
@@ -191,7 +197,7 @@ impl App {
     }
 
     fn draw_palette_shortcuts_list(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
-        let rows = self.filtered_palette_rows();
+        let rows = self.cached_palette_rows(ui);
         if rows.is_empty() {
             ui.weak(self.tr(TextKey::ShortcutsNoMatches));
             return;
@@ -207,7 +213,9 @@ impl App {
             .inner_margin(SHORTCUT_LIST_INNER_MARGIN)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui::scroll::show_styled_scroll_rows(
+                // show_rows measures the stride before calling the row painter.
+                ui.spacing_mut().item_spacing.y = theme::SPACE_XS;
+                let output = ui::scroll::show_styled_scroll_rows(
                     ui,
                     tokens,
                     egui::ScrollArea::vertical()
@@ -218,12 +226,15 @@ impl App {
                     SHORTCUT_ROW_HEIGHT,
                     rows.len(),
                     |ui, row_range| {
-                        ui.spacing_mut().item_spacing.y = theme::SPACE_XS;
+                        let first = row_range.start / PREVIEW_BLOCK_ROWS * PREVIEW_BLOCK_ROWS;
+                        let end = (first + 2 * PREVIEW_BLOCK_ROWS)
+                            .min(rows.len())
+                            .max(row_range.end);
                         let visible_rows = &rows[row_range];
                         if visible_rows.is_empty() {
                             return;
                         }
-                        let sources = visible_rows.iter().map(|row| row.source).collect();
+                        let sources = rows[first..end].iter().map(|row| row.source).collect();
                         self.ensure_palette_sources(ui.ctx(), sources, SHORTCUT_ICON_SIZE);
                         for row in visible_rows {
                             let is_recording = self.shortcut_capture == Some(row.source);
@@ -243,12 +254,13 @@ impl App {
                                         ))
                                         .uv(entry.uv)
                                         .tint(icon_tint);
-                                        ui.add(ui::svg::SvgImage::new(
+                                        let preview = ui.add(ui::svg::SvgImage::new(
                                             image,
                                             SHORTCUT_ICON_SIZE,
                                             atlas.pixel_size,
-                                        ))
-                                        .on_hover_text(
+                                        ));
+                                        show_shortcut_tooltip(
+                                            preview,
                                             crate::i18n::palette_item_label(
                                                 self.language,
                                                 row.label,
@@ -325,7 +337,7 @@ impl App {
                                                 |ui| {
                                                     ui.set_max_width(ui.available_width());
                                                     ui.add_space(theme::SPACE_SM);
-                                                    ui.add(
+                                                    let source_label = ui.add(
                                                         egui::Label::new(
                                                             egui::RichText::new(
                                                                 palette::tooltip_source(row.source)
@@ -335,11 +347,14 @@ impl App {
                                                             .color(tokens.text_primary),
                                                         )
                                                         .truncate(),
-                                                    )
-                                                    .on_hover_text(crate::i18n::palette_item_label(
-                                                        self.language,
-                                                        row.label,
-                                                    ));
+                                                    );
+                                                    show_shortcut_tooltip(
+                                                        source_label,
+                                                        crate::i18n::palette_item_label(
+                                                            self.language,
+                                                            row.label,
+                                                        ),
+                                                    );
                                                 },
                                             );
                                         },
@@ -349,6 +364,14 @@ impl App {
                         }
                     },
                 );
+                crate::idle_diagnostics::scroll_sample("shortcuts-view", || {
+                    let rect = output.inner_rect;
+                    serde_json::json!({
+                        "rect": [rect.left(), rect.top(), rect.right(), rect.bottom()],
+                        "offset": output.state.clamped_offset().y,
+                        "max": (output.content_size.y - rect.height()).max(0.0)
+                    })
+                });
             });
 
         // Prevent scroll wheel events inside the right list from chaining to the outer Settings
@@ -382,6 +405,18 @@ impl App {
         }
     }
 }
+
+// Off-pointer rows otherwise each schedule a tooltip wake-up on every scroll frame.
+// Preserve egui's accessibility descriptions even without a pointing device.
+fn show_shortcut_tooltip(response: egui::Response, label: &str) {
+    if response.contains_pointer()
+        || response.is_tooltip_open()
+        || response.ctx.has_accesskit_node(response.id)
+    {
+        response.on_hover_text(label);
+    }
+}
+
 fn draw_system_shortcuts_group(
     ui: &mut egui::Ui,
     tokens: ThemeTokens,
@@ -427,7 +462,7 @@ fn draw_system_shortcuts_group(
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
                                                 ui.set_max_width(ui.available_width());
-                                                ui.add(
+                                                let system_label = ui.add(
                                                     egui::Label::new(
                                                         egui::RichText::new(crate::i18n::text(
                                                             language,
@@ -436,11 +471,11 @@ fn draw_system_shortcuts_group(
                                                         .color(tokens.text_primary),
                                                     )
                                                     .truncate(),
-                                                )
-                                                .on_hover_text(crate::i18n::text(
-                                                    language,
-                                                    entry.text_key,
-                                                ));
+                                                );
+                                                show_shortcut_tooltip(
+                                                    system_label,
+                                                    crate::i18n::text(language, entry.text_key),
+                                                );
                                             },
                                         );
                                     },

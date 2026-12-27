@@ -104,6 +104,7 @@ impl App {
                     if key == self.render_key {
                         match result {
                             Ok(mut rendered) => {
+                                crate::idle_diagnostics::count("equation-upload");
                                 let image = std::mem::take(&mut rendered.image);
                                 if let Some(texture) = &mut self.texture {
                                     texture.set(image, egui::TextureOptions::LINEAR);

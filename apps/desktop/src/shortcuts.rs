@@ -652,7 +652,9 @@ impl ShortcutMap {
 
     /// Returns `true` when every binding matches [`DEFAULT_PALETTE_SHORTCUTS`] exactly.
     pub(crate) fn is_default(&self) -> bool {
-        self.to_overrides().is_empty()
+        static DEFAULTS: std::sync::LazyLock<ShortcutMap> =
+            std::sync::LazyLock::new(ShortcutMap::default_map);
+        self == &*DEFAULTS
     }
 
     /// Returns the number of currently assigned palette shortcuts.
