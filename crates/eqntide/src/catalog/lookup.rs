@@ -1,6 +1,7 @@
 //! Canonical command inventory and symbol lookup.
 
 use super::{Entry, Symbol};
+use crate::symbols::commands::{aliased_operator, canonical_command};
 use crate::MathNode;
 
 macro_rules! catalog {
@@ -906,8 +907,10 @@ pub const CONTEXTUAL_COMMANDS: &[(&str, &str, &str)] = &[
 
 /// A control word's exact native symbol. Unknown words are left to the parser.
 pub fn symbol(name: &str) -> Option<MathNode> {
+    let canonical = canonical_command(name);
     SYMBOLS
         .iter()
-        .find(|sym| sym.name == name)
+        .find(|sym| sym.name == canonical)
         .map(|sym| MathNode::leaf(sym.tag, sym.glyph))
+        .or_else(|| aliased_operator(canonical).map(|glyph| MathNode::leaf("mo", glyph)))
 }

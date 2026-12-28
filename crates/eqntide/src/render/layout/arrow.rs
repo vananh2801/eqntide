@@ -6,12 +6,14 @@
 //! to trim straight shafts on composite caps and short spans without distorting
 //! arrowheads.
 //!
-//! [`template_of`] mirrors the cases that `mtef::encode` turns into
-//! `extensible_arrow`, so the preview picture matches the MathType object.
+//! Labeled-operator classification is shared with converters and the editor.
 
 mod assembly;
 
 use super::*;
+use crate::mathml::{labeled_arrow_operator_index, under_over_indices};
+use crate::symbols::arrows::{extensible_arrow_kind, ExtensibleArrowKind as ArrowDir};
+use crate::symbols::single_glyph;
 use assembly::*;
 
 /// Units per em in `STIXTwoMath-Regular.ttf`.
@@ -31,55 +33,14 @@ const EXT_EQUAL: ExtenderSpec = ExtenderSpec {
     overlap: 60.0,
 };
 
-/// Direction and glyph family of a stretchy horizontal arrow.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum ArrowDir {
-    Right,
-    Left,
-    Both,
-    DoubleRight,
-    DoubleLeft,
-    DoubleBoth,
-    HarpoonRightUp,
-    HarpoonLeftUp,
-    HarpoonRightDown,
-    HarpoonLeftDown,
-    EquilibriumRightLeft,
-    EquilibriumLeftRight,
-    MapsToRight,
-    MapsToLeft,
-    OpposingRightLeft,
-    OpposingLeftRight,
-}
-
 /// Recognized arrow template together with its optional top and bottom labels.
 pub(super) struct ArrowTemplate<'a> {
+    /// Direction and glyph family.
     pub(super) dir: ArrowDir,
+    /// Label above the shaft.
     pub(super) top: Option<&'a MathNode>,
+    /// Label below the shaft.
     pub(super) bottom: Option<&'a MathNode>,
-}
-
-/// Direction and glyph family of a horizontal arrow character (spacing or combining).
-pub(super) fn arrow_dir(ch: char) -> Option<ArrowDir> {
-    match ch {
-        '\u{2192}' | '\u{27F6}' | '\u{20D7}' => Some(ArrowDir::Right),
-        '\u{2190}' | '\u{27F5}' | '\u{20D6}' => Some(ArrowDir::Left),
-        '\u{2194}' | '\u{27F7}' | '\u{20E1}' => Some(ArrowDir::Both),
-        '⇒' | '⟹' => Some(ArrowDir::DoubleRight),
-        '⇐' | '⟸' => Some(ArrowDir::DoubleLeft),
-        '⇔' | '⟺' => Some(ArrowDir::DoubleBoth),
-        '⇀' | '\u{20D1}' => Some(ArrowDir::HarpoonRightUp),
-        '↼' | '\u{20D0}' => Some(ArrowDir::HarpoonLeftUp),
-        '⇁' => Some(ArrowDir::HarpoonRightDown),
-        '↽' => Some(ArrowDir::HarpoonLeftDown),
-        '⇌' => Some(ArrowDir::EquilibriumRightLeft),
-        '⇋' => Some(ArrowDir::EquilibriumLeftRight),
-        '↦' | '⟼' => Some(ArrowDir::MapsToRight),
-        '↤' | '⟻' => Some(ArrowDir::MapsToLeft),
-        '⇄' => Some(ArrowDir::OpposingRightLeft),
-        '⇆' => Some(ArrowDir::OpposingLeftRight),
-        _ => None,
-    }
 }
 
 /// Vertical ink bounds `(y_min_font, y_max_font)` in font units (`UPEM = 1000`)
@@ -101,51 +62,21 @@ pub(super) fn glyph_font_y_bounds(dir: ArrowDir) -> (f32, f32) {
 ///
 /// `→` over text stays a vector accent (`draw_accent`), as in MathType.
 pub(super) fn template_of(node: &MathNode) -> Option<ArrowTemplate<'_>> {
-    if node.attr("accent") == Some("true") || node.attr("accentunder") == Some("true") {
-        return None;
-    }
+    let arrow_idx = labeled_arrow_operator_index(node)?;
     let base = node.children.first()?;
-    let (under, over) = match node.tag.as_str() {
-        "munder" => (node.children.get(1), None),
-        "mover" => (None, node.children.get(1)),
-        "munderover" => (node.children.get(1), node.children.get(2)),
-        _ => return None,
+    let dir = single_glyph(&node.children[arrow_idx].text).and_then(extensible_arrow_kind)?;
+    let (under_idx, over_idx) = under_over_indices(&node.tag);
+    let (top, bottom) = if arrow_idx == 0 {
+        (
+            over_idx.and_then(|idx| node.children.get(idx)),
+            under_idx.and_then(|idx| node.children.get(idx)),
+        )
+    } else if Some(arrow_idx) == over_idx {
+        (None, Some(base))
+    } else {
+        (Some(base), None)
     };
-    let is_label =
-        |label_node: Option<&MathNode>| label_node.is_none_or(|inner| mo_arrow(inner).is_none());
-
-    // 1. Base is the arrow; children are its labels.
-    if let Some(dir) = mo_arrow(base) {
-        if (under.is_some() || over.is_some()) && is_label(under) && is_label(over) {
-            return Some(ArrowTemplate {
-                dir,
-                top: over,
-                bottom: under,
-            });
-        }
-    }
-    // 2. Non-right arrow drawn over the base text.
-    if let Some(dir) = over
-        .and_then(mo_arrow)
-        .filter(|dir| *dir != ArrowDir::Right)
-    {
-        return Some(ArrowTemplate {
-            dir,
-            top: None,
-            bottom: Some(base),
-        });
-    }
-    // 3. Arrow drawn under the base text (limits such as `lim` keep their subscript).
-    if let Some(dir) = under.and_then(mo_arrow) {
-        if !base.text.contains("lim") {
-            return Some(ArrowTemplate {
-                dir,
-                top: Some(base),
-                bottom: None,
-            });
-        }
-    }
-    None
+    Some(ArrowTemplate { dir, top, bottom })
 }
 
 impl Layout {
@@ -250,13 +181,6 @@ impl Layout {
             }
         }
     }
-}
-
-fn mo_arrow(node: &MathNode) -> Option<ArrowDir> {
-    if node.tag != "mo" {
-        return None;
-    }
-    node.text.trim().chars().next().and_then(arrow_dir)
 }
 
 fn is_single_shaft_with_center_clear(dir: ArrowDir) -> bool {
@@ -442,6 +366,9 @@ mod tests {
             ('⇀', '\u{23AF}'),
             ('↼', '\u{23AF}'),
             ('↦', '\u{23AF}'),
+            ('↤', '\u{23AF}'),
+            ('⟼', '\u{23AF}'),
+            ('⟻', '\u{23AF}'),
         ];
 
         for (arrow_ch, ext_ch) in cases {

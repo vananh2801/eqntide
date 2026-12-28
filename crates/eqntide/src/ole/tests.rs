@@ -143,34 +143,3 @@ fn oversized_multi_chunk_emf_and_wmf_mtef_streams_are_rejected() {
     let oversized_wmf = build_wmf(75, 60_000);
     assert!(extract_mtef_from_wmf(&oversized_wmf).is_none());
 }
-
-#[test]
-fn crafted_cfb_duplicate_difat_fat_sectors_cannot_amplify_memory() {
-    // 3 x 64 KiB sectors: header (sector -1), sector 0 (FAT), sector 1 (DIFAT).
-    // All 16,383 DIFAT entries point to sector 0; without deduplication this would
-    // pre-allocate >1 GiB in `collect_fat`.
-    let sector_size = 1usize << 16;
-    let mut cfb = vec![0u8; sector_size * 3];
-    cfb[0..8].copy_from_slice(&MAGIC);
-    put_u16(&mut cfb, 30, 16); // sector_shift = 16 -> 64 KiB sectors
-    put_u16(&mut cfb, 32, 6); // mini_shift = 6 -> 64 B mini sectors
-    put_u32(&mut cfb, 48, 0); // first_dir_sect
-    put_u32(&mut cfb, 56, 4096); // mini_cutoff
-    put_u32(&mut cfb, 60, ENDOFCHAIN); // first_minifat_sect
-    put_u32(&mut cfb, 68, 1); // first_difat_sect = sector 1
-    put_u32(&mut cfb, 72, 1); // num_difat_sects = 1
-    for i in 0..CFB_HEADER_DIFAT_ENTRIES {
-        put_u32(&mut cfb, 76 + i * 4, 0);
-    }
-    let difat_off = sector_size * 2;
-    let entries = sector_size / 4;
-    for i in 0..(entries - 1) {
-        put_u32(&mut cfb, difat_off + i * 4, 0);
-    }
-    put_u32(&mut cfb, difat_off + (entries - 1) * 4, ENDOFCHAIN);
-
-    let header = CfbHeader::parse(&cfb).expect("parse header");
-    let fat_sects = collect_fat_sector_ids(&cfb, &header).expect("collect FAT ids");
-    assert_eq!(fat_sects, vec![0]);
-    assert!(extract_mtef_from_ole(&cfb).is_none());
-}

@@ -37,6 +37,7 @@ mod ole_xml;
 mod options;
 mod package;
 mod pipeline;
+pub(crate) mod pptx_omml;
 mod to_omml;
 
 pub use discovery::{collect_docx_files_recursive, is_docx_file};
@@ -53,7 +54,6 @@ pub use options::{
     ConversionSummary, EmbedMode, EquationDiagnostic, Options, PreviewFormat, ToOmmlOptions,
     DEFAULT_FONT_PT,
 };
-pub use package::{add_relationship, ensure_content_type, ensure_default_extension};
 pub use pipeline::{
     convert, convert_bytes, convert_bytes_with, convert_bytes_with_cancel,
     convert_bytes_with_diagnostics, convert_with, convert_with_cancel, convert_with_diagnostics,

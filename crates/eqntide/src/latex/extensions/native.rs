@@ -1,32 +1,40 @@
 //! Native structures, environments, accents, and operators.
 
 use super::*;
+use crate::latex::validation::specialized_alphabet;
+use crate::symbols::commands::canonical_command;
+use crate::symbols::functions::native_limit_name;
+use crate::symbols::operators::large_operator_glyph;
 
 impl Scanner<'_> {
+    /// Parse a native command and its source scope.
     pub(super) fn native(&mut self, name: &str) -> Result<Option<NativeEntry>> {
-        if let Some((glyph, tag)) = big_operator(name) {
+        if let Some((glyph, tag)) = large_operator_glyph(canonical_command(name))
+            .map(|glyph| (glyph, "mo"))
+            .or_else(|| native_limit_name(name).map(|function| (function, "mi")))
+        {
             let node = MathNode::leaf(tag, glyph);
-            let before = self.pos;
-            self.whitespace();
+            let before = self.cursor.pos;
+            self.cursor.whitespace();
             let mut side = false;
-            if self.source[self.pos..].starts_with("\\nolimits")
-                && command_end(self.source, self.pos + 9)
+            if self.cursor.source[self.cursor.pos..].starts_with("\\nolimits")
+                && command_end(self.cursor.source, self.cursor.pos + 9)
             {
-                self.pos += 9;
+                self.cursor.pos += 9;
                 side = true;
-            } else if self.source[self.pos..].starts_with("\\limits")
-                && command_end(self.source, self.pos + 7)
+            } else if self.cursor.source[self.cursor.pos..].starts_with("\\limits")
+                && command_end(self.cursor.source, self.cursor.pos + 7)
             {
-                self.pos += 7;
+                self.cursor.pos += 7;
             }
             let (mut sub, mut sup) = (None, None);
             loop {
-                self.whitespace();
-                if self.source[self.pos..].starts_with('_') && sub.is_none() {
-                    self.next();
+                self.cursor.whitespace();
+                if self.cursor.source[self.cursor.pos..].starts_with('_') && sub.is_none() {
+                    self.cursor.next();
                     sub = Some(self.math_argument()?);
-                } else if self.source[self.pos..].starts_with('^') && sup.is_none() {
-                    self.next();
+                } else if self.cursor.source[self.cursor.pos..].starts_with('^') && sup.is_none() {
+                    self.cursor.next();
                     sup = Some(self.math_argument()?);
                 } else {
                     break;
@@ -64,7 +72,7 @@ impl Scanner<'_> {
                     }
                 }
                 _ => {
-                    self.pos = if side { self.pos } else { before };
+                    self.cursor.pos = if side { self.cursor.pos } else { before };
                     let mut entry = NativeEntry::unscoped(node);
                     if side {
                         entry.scope.block_self_contained = true;
@@ -76,6 +84,21 @@ impl Scanner<'_> {
                 entry.math.set_attr("data-limloc", "subSup");
             }
             return Ok(Some(entry));
+        }
+        let style = specialized_alphabet(name)
+            .map(|alphabet| alphabet.mathvariant())
+            .or(match name {
+                "mathrm" => Some("normal"),
+                "mathbf" => Some("bold"),
+                "mathit" => Some("italic"),
+                "boldsymbol" => Some("bold-italic"),
+                _ => None,
+            });
+        if let Some(style) = style {
+            let mut styled = self.math_argument()?;
+            apply_style(&mut styled.math, &mut styled.scope, style);
+            styled.scope.is_style_command = true;
+            return Ok(Some(styled));
         }
         let entry = match name {
             "text" => {
@@ -151,19 +174,19 @@ impl Scanner<'_> {
                 }
             }
             "textstyle" | "displaystyle" => {
-                self.whitespace();
-                let body = if self.source[self.pos..].starts_with('{') {
-                    let save = self.pos;
+                self.cursor.whitespace();
+                let body = if self.cursor.source[self.cursor.pos..].starts_with('{') {
+                    let save = self.cursor.pos;
                     let (arg, arg_offset) = self.argument_with_offset()?;
-                    if self.source[self.pos..].trim().is_empty() {
+                    if self.cursor.source[self.cursor.pos..].trim().is_empty() {
                         parse_fragment_at(
                             arg,
                             self.child_offset(arg_offset, arg.len()),
                             self.depth + 1,
                         )?
                     } else {
-                        let tail = &self.source[save..];
-                        self.pos = self.source.len();
+                        let tail = &self.cursor.source[save..];
+                        self.cursor.pos = self.cursor.source.len();
                         parse_fragment_at(
                             tail,
                             self.child_offset(save, tail.len()),
@@ -171,9 +194,9 @@ impl Scanner<'_> {
                         )?
                     }
                 } else {
-                    let tail_start = self.pos;
-                    let tail = &self.source[tail_start..];
-                    self.pos = self.source.len();
+                    let tail_start = self.cursor.pos;
+                    let tail = &self.cursor.source[tail_start..];
+                    self.cursor.pos = self.cursor.source.len();
                     parse_fragment_at(
                         tail,
                         self.child_offset(tail_start, tail.len()),
@@ -245,22 +268,6 @@ impl Scanner<'_> {
                     math: enclose,
                     scope: ScopeNode::with_children(vec![body.scope]),
                 }
-            }
-            "mathbb" | "mathfrak" | "mathcal" | "mathscr" | "mathrm" | "mathbf" | "mathit"
-            | "boldsymbol" => {
-                let mut styled = self.math_argument()?;
-                let style = match name {
-                    "mathbb" => "double-struck",
-                    "mathfrak" => "fraktur",
-                    "mathcal" | "mathscr" => "script",
-                    "mathrm" => "normal",
-                    "mathbf" => "bold",
-                    "boldsymbol" => "bold-italic",
-                    _ => "italic",
-                };
-                apply_style(&mut styled.math, &mut styled.scope, style);
-                styled.scope.is_style_command = true;
-                styled
             }
             "mathord" => {
                 let mut arg = self.math_argument()?;
@@ -433,7 +440,7 @@ impl Scanner<'_> {
                 NativeEntry::unscoped(space)
             }
             "begin" => {
-                let start = self.pos;
+                let start = self.cursor.pos;
                 let environment = self.argument()?;
                 if matches!(environment, "Bmatrix" | "Vmatrix" | "cases") {
                     let (body, body_offset) = self.environment_body_with_offset(environment)?;
@@ -487,7 +494,7 @@ impl Scanner<'_> {
                         parsed
                     }
                 } else if environment != "array" {
-                    self.pos = start;
+                    self.cursor.pos = start;
                     return Ok(None);
                 } else {
                     let columns = self.argument()?.trim();
@@ -539,23 +546,21 @@ impl Scanner<'_> {
                             | "overparen"
                             | "underparen"
                     ) {
-                        let before = self.pos;
-                        self.whitespace();
+                        let before = self.cursor.pos;
+                        self.cursor.whitespace();
                         let script = if tag == "mover" { '^' } else { '_' };
-                        if self.source[self.pos..].starts_with(script) {
-                            self.next();
+                        if self.cursor.source[self.cursor.pos..].starts_with(script) {
+                            self.cursor.next();
                             let label = self.math_argument()?;
                             result = NativeEntry {
                                 math: MathNode::with_children(tag, vec![result.math, label.math]),
                                 scope: ScopeNode::with_children(vec![result.scope, label.scope]),
                             };
                         } else {
-                            self.pos = before;
+                            self.cursor.pos = before;
                         }
                     }
                     result
-                } else if name == "dots" {
-                    NativeEntry::unscoped(MathNode::leaf("mo", "…"))
                 } else if let Some(symbol) = symbol_or_alias(name) {
                     NativeEntry::unscoped(symbol)
                 } else if let Some(symbol) = crate::catalog::lookup::symbol(name) {
@@ -689,39 +694,6 @@ fn accent_spec(name: &str) -> Option<(&'static str, &'static str)> {
         "underbrace" => ("munder", "⏟"),
         "overbracket" => ("mover", "⎴"),
         "underbracket" => ("munder", "⎵"),
-        _ => return None,
-    })
-}
-
-fn big_operator(name: &str) -> Option<(&'static str, &'static str)> {
-    Some(match name {
-        "sum" => ("∑", "mo"),
-        "prod" => ("∏", "mo"),
-        "coprod" => ("∐", "mo"),
-        "bigcup" => ("⋃", "mo"),
-        "bigcap" => ("⋂", "mo"),
-        "bigvee" => ("⋁", "mo"),
-        "bigwedge" => ("⋀", "mo"),
-        "bigodot" => ("⨀", "mo"),
-        "bigotimes" => ("⨂", "mo"),
-        "bigoplus" => ("⨁", "mo"),
-        "bigsqcup" => ("⨆", "mo"),
-        "biguplus" => ("⨄", "mo"),
-        "int" => ("∫", "mo"),
-        "iint" => ("∬", "mo"),
-        "iiint" => ("∭", "mo"),
-        "oint" => ("∮", "mo"),
-        "oiint" => ("∯", "mo"),
-        "oiiint" => ("∰", "mo"),
-        "varointclockwise" | "ointclockwise" => ("∲", "mo"),
-        "ointctrclockwise" => ("∳", "mo"),
-        "lim" => ("lim", "mi"),
-        "liminf" => ("lim inf", "mi"),
-        "limsup" => ("lim sup", "mi"),
-        "min" => ("min", "mi"),
-        "max" => ("max", "mi"),
-        "inf" => ("inf", "mi"),
-        "sup" => ("sup", "mi"),
         _ => return None,
     })
 }

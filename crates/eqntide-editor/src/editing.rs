@@ -2,6 +2,7 @@
 
 mod selection;
 
+use eqntide::mathml::{is_non_ordinary_single_mo, is_ordinary_operator_attrs};
 use eqntide::MathNode;
 
 use crate::navigation::Caret;
@@ -288,10 +289,10 @@ impl Editor {
         if !is_plain_literal_open_brace(first) {
             return None;
         }
-        let mut collapsed = second.to_math_node();
-        if !collapsed.is_non_ordinary_single_mo() || collapsed.is_ordinary_mo() {
+        if !is_non_ordinary_single_mo(second) || is_ordinary_operator_attrs(&second.attrs) {
             return None;
         }
+        let mut collapsed = second.to_math_node();
         collapsed
             .attrs
             .retain(|(key, _)| key != "stretchy" && key != "form");
@@ -691,7 +692,7 @@ fn is_plain_literal_open_brace(node: &Node) -> bool {
         && !node.is_fence_delimiter()
         && node.attr("stretchy") != Some("true")
         && !matches!(node.attr("form"), Some("prefix" | "postfix"))
-        && !node.to_math_node().is_ordinary_mo()
+        && !is_ordinary_operator_attrs(&node.attrs)
 }
 
 /// Converts a character index into a UTF-8 byte offset within `text`.

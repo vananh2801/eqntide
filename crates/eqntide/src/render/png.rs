@@ -98,10 +98,15 @@ fn filter_row_into(t: u8, row: &[u8], prev: &[u8], dst: &mut [u8], cost_limit: u
 }
 
 /// Number of opacity levels stored (8-bit indexed PNG).
-pub const LEVELS: usize = 256;
+pub(crate) const LEVELS: usize = 256;
 
 /// Encode `alpha` (row-major, `width × height`) as an 8-bit black, transparent-background PNG.
-pub fn encode_alpha(width: u32, height: u32, alpha: &[u8], pixels_per_metre: u32) -> Vec<u8> {
+pub(crate) fn encode_alpha(
+    width: u32,
+    height: u32,
+    alpha: &[u8],
+    pixels_per_metre: u32,
+) -> Vec<u8> {
     assert_eq!(alpha.len(), (width * height) as usize);
     let w = width as usize;
     let h = height as usize;

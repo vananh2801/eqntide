@@ -5,12 +5,11 @@
 //! counter, and `canonical_stops` selects the highest-preference stop per group
 //! while maintaining a reverse map from any valid [`Caret`] to its stop index.
 
+use eqntide::mathml::{is_decorative_under_over_child, is_eval_bar_base, is_fenced_eval_bar_base};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::navigation::Caret;
-use crate::node::{
-    is_effectively_empty, is_eval_bar_base, is_fence_mrow, is_fenced_eval_bar_base, Node, NodeId,
-};
+use crate::node::{is_effectively_empty, is_fence_mrow, Node, NodeId};
 
 impl Node {
     /// Returns `true` if `children[child_idx]` is a procedurally drawn decorative `<mo>`
@@ -90,12 +89,6 @@ impl StopEntry {
             StopKind::FenceDelimiter => (0, 0),
         }
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ArrowMatch {
-    Right,
-    Other,
 }
 
 impl Node {
@@ -446,119 +439,4 @@ fn is_invisible_or_empty_mo(node: &Node) -> bool {
         && node.text.chars().all(|ch| {
             ch.is_whitespace() || matches!(ch, '\u{00A0}' | '\u{200B}' | '\u{2061}'..='\u{2064}')
         })
-}
-
-/// Returns `true` if `parent.children[child_idx]` is a procedurally drawn decorative `<mo>`
-/// inside `<mover>`, `<munder>`, or `<munderover>` (matching `bigop.rs` and `arrow.rs`).
-fn is_decorative_under_over_child(parent: &Node, child_idx: usize) -> bool {
-    let first = parent.children.first();
-    let base_char = first
-        .filter(|base| base.tag == "mo")
-        .and_then(|base| base.text.trim().chars().next());
-    if base_char.is_some_and(eqntide::symbols::is_integral) {
-        return false;
-    }
-    if labeled_arrow_op_index(parent) == Some(child_idx) {
-        return true;
-    }
-    let is_math_big_op = base_char.is_some_and(eqntide::symbols::is_big_op);
-    let is_big = is_math_big_op
-        || first.is_some_and(|base_node| {
-            base_node.tag == "mi" && eqntide::symbols::is_function(base_node.text.trim())
-        });
-    let (under_idx, over_idx) = match parent.tag.as_str() {
-        "munder" => (Some(1), None),
-        "mover" => (None, Some(1)),
-        "munderover" => (Some(1), Some(2)),
-        _ => (None, None),
-    };
-    if Some(child_idx) == over_idx {
-        let Some(over) = parent.children.get(child_idx) else {
-            return false;
-        };
-        return over.tag == "mo"
-            && !is_big
-            && over
-                .text
-                .trim()
-                .chars()
-                .next()
-                .is_some_and(eqntide::symbols::is_accent);
-    }
-    if Some(child_idx) == under_idx {
-        let Some(under) = parent.children.get(child_idx) else {
-            return false;
-        };
-        if under.tag != "mo" {
-            return false;
-        }
-        let under_accent = !is_big
-            && parent.attr("accentunder") == Some("true")
-            && under
-                .text
-                .trim()
-                .chars()
-                .next()
-                .is_some_and(eqntide::symbols::is_accent);
-        let is_brace_under = under.text.trim() == "\u{23DF}";
-        let is_bar_under = !is_big
-            && under
-                .text
-                .trim()
-                .chars()
-                .next()
-                .is_some_and(|ch| matches!(ch, '_' | '\u{0332}' | '\u{00AF}' | '\u{203E}'));
-        return under_accent || is_brace_under || is_bar_under;
-    }
-    false
-}
-
-/// Returns the child index of the procedural arrow `<mo>` when `node` matches `arrow::template_of`.
-fn labeled_arrow_op_index(node: &Node) -> Option<usize> {
-    if node.attr("accent") == Some("true") || node.attr("accentunder") == Some("true") {
-        return None;
-    }
-    let base = node.children.first()?;
-    let (under_idx, over_idx) = match node.tag.as_str() {
-        "munder" => (Some(1), None),
-        "mover" => (None, Some(1)),
-        "munderover" => (Some(1), Some(2)),
-        _ => return None,
-    };
-    let under = under_idx.and_then(|idx| node.children.get(idx));
-    let over = over_idx.and_then(|idx| node.children.get(idx));
-    let is_label =
-        |label_node: Option<&Node>| label_node.is_none_or(|inner| mo_arrow_kind(inner).is_none());
-    if mo_arrow_kind(base).is_some()
-        && (under.is_some() || over.is_some())
-        && is_label(under)
-        && is_label(over)
-    {
-        return Some(0);
-    }
-    if over
-        .and_then(mo_arrow_kind)
-        .is_some_and(|kind| kind != ArrowMatch::Right)
-    {
-        return over_idx;
-    }
-    if under.and_then(mo_arrow_kind).is_some() && !base.text.contains("lim") {
-        return under_idx;
-    }
-    None
-}
-
-/// Matches the horizontal arrow characters recognized by `render::layout::arrow::arrow_dir`.
-fn mo_arrow_kind(node: &Node) -> Option<ArrowMatch> {
-    if node.tag != "mo" {
-        return None;
-    }
-    let ch = node.text.trim().chars().next()?;
-    match ch {
-        '\u{2192}' | '\u{27F6}' | '\u{20D7}' => Some(ArrowMatch::Right),
-        '\u{2190}' | '\u{27F5}' | '\u{20D6}' | '\u{2194}' | '\u{27F7}' | '\u{20E1}' | '⇒' | '⟹'
-        | '⇐' | '⟸' | '⇔' | '⟺' | '⇀' | '\u{20D1}' | '↼' | '\u{20D0}' | '⇁' | '↽' | '⇌' | '⇋'
-        | '↦' | '⟼' | '↤' | '⟻' | '⇄' | '⇆' => Some(ArrowMatch::Other),
-        _ => None,
-    }
 }

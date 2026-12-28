@@ -144,33 +144,10 @@ pub(super) fn split_top_level_atop(src: &str) -> Option<(&str, &str, usize)> {
     None
 }
 
-/// Extension marker and token helper.
+/// Resolve native operator aliases and the remaining named-function tokens.
 pub(super) fn symbol_or_alias(name: &str) -> Option<MathNode> {
-    let (tag, glyph) = match name {
-        "le" | "leq" => ("mo", "≤"),
-        "ge" | "geq" => ("mo", "≥"),
-        "ne" | "neq" => ("mo", "≠"),
-        "to" | "rightarrow" => ("mo", "→"),
-        "gets" | "leftarrow" => ("mo", "←"),
-        "implies" | "Rightarrow" => ("mo", "⇒"),
-        "iff" | "Leftrightarrow" => ("mo", "⇔"),
-        "land" | "wedge" => ("mo", "∧"),
-        "lor" | "vee" => ("mo", "∨"),
-        "lnot" | "neg" => ("mo", "¬"),
-        "dots" | "ldots" => ("mo", "…"),
-        "smallsetminus" | "backslash" | "setminus" => ("mo", "∖"),
-        "varnothing" | "emptyset" => ("mo", "∅"),
-        "vert" | "lvert" | "rvert" => ("mo", "|"),
-        "Vert" | "lVert" | "rVert" => ("mo", "‖"),
-        "dprime" => ("mo", "″"),
-        "trprime" => ("mo", "‴"),
-        "lg" => ("mi", "lg"),
-        "hom" => ("mi", "hom"),
-        "deg" => ("mi", "deg"),
-        "arg" => ("mi", "arg"),
-        "gcd" => ("mi", "gcd"),
-        "Pr" => ("mi", "Pr"),
-        _ => return None,
-    };
-    Some(MathNode::leaf(tag, glyph))
+    if let Some(glyph) = crate::symbols::commands::aliased_operator(name) {
+        return Some(MathNode::leaf("mo", glyph));
+    }
+    crate::symbols::functions::is_native_function(name).then(|| MathNode::leaf("mi", name))
 }

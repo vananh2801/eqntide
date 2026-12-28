@@ -1,6 +1,7 @@
 //! Embellishments: accents drawn over or under a base (hat, tilde, dot, arrow, bar, …).
 
 use super::*;
+use crate::symbols::arrows::{extensible_arrow_kind, ExtensibleArrowKind};
 
 impl Layout {
     /// Draw an over-accent above a laid-out base contained within `layout_box`.
@@ -260,17 +261,17 @@ impl Layout {
                     layout_box.asc = layout_box.asc.max(base_asc + 0.29 * em);
                 }
             }
-            _ if arrow::arrow_dir(ch).is_some() => {
-                if let Some(dir) = arrow::arrow_dir(ch) {
+            _ if extensible_arrow_kind(ch).is_some() => {
+                if let Some(dir) = extensible_arrow_kind(ch) {
                     let is_double_or_stacked = matches!(
                         dir,
-                        arrow::ArrowDir::DoubleRight
-                            | arrow::ArrowDir::DoubleLeft
-                            | arrow::ArrowDir::DoubleBoth
-                            | arrow::ArrowDir::EquilibriumRightLeft
-                            | arrow::ArrowDir::EquilibriumLeftRight
-                            | arrow::ArrowDir::OpposingRightLeft
-                            | arrow::ArrowDir::OpposingLeftRight
+                        ExtensibleArrowKind::DoubleRight
+                            | ExtensibleArrowKind::DoubleLeft
+                            | ExtensibleArrowKind::DoubleBoth
+                            | ExtensibleArrowKind::EquilibriumRightLeft
+                            | ExtensibleArrowKind::EquilibriumLeftRight
+                            | ExtensibleArrowKind::OpposingRightLeft
+                            | ExtensibleArrowKind::OpposingLeftRight
                     );
                     let (eff_em, x_left, span) = if is_double_or_stacked {
                         let content_w = w - 2.0 * x0;

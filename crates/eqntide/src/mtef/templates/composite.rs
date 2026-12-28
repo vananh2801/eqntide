@@ -18,6 +18,8 @@ use super::consts::{
     TV_VE_RIGHT, TV_VE_UNDER,
 };
 use super::slots::{append_line_slot, append_opt_line_slot, tmpl_header_u16};
+use crate::symbols::arrows::{extensible_arrow_kind, ExtensibleArrowKind};
+use crate::symbols::single_glyph;
 
 // ── Generic Single-Slot & Hat-Box Builders ──────────────────────────────────
 
@@ -139,28 +141,23 @@ pub fn extensible_arrow(
     above_content: Option<&[u8]>,
     below_content: Option<&[u8]>,
 ) -> Vec<u8> {
-    let dir_bits = if arrow_char.contains('⇌')
-        || arrow_char.contains('\u{21CC}')
-        || arrow_char.contains('\u{21CB}')
-    {
-        TV_AR_HARPOON
-    } else if arrow_char.contains('⇄')
-        || arrow_char.contains('\u{21C4}')
-        || arrow_char.contains('\u{21C6}')
-    {
-        TV_AR_DOUBLE
-    } else if arrow_char.contains('↔')
-        || arrow_char.contains('\u{2194}')
-        || arrow_char.contains('\u{27F7}')
-    {
-        TV_AR_LEFT | TV_AR_RIGHT
-    } else if arrow_char.contains('←')
-        || arrow_char.contains('\u{2190}')
-        || arrow_char.contains('\u{27F5}')
-    {
-        TV_AR_LEFT
-    } else {
-        TV_AR_RIGHT
+    use ExtensibleArrowKind::*;
+
+    let glyph = single_glyph(arrow_char).unwrap_or('→');
+    let single = std::slice::from_ref(&glyph);
+    let (dir_bits, glyphs): (_, &[char]) = match extensible_arrow_kind(glyph) {
+        Some(EquilibriumRightLeft) => (TV_AR_HARPOON, &['⇀', '↽']),
+        Some(EquilibriumLeftRight) => (TV_AR_HARPOON, &['↼', '⇁']),
+        Some(OpposingRightLeft) => (TV_AR_DOUBLE, &['→', '←']),
+        Some(OpposingLeftRight) => (TV_AR_DOUBLE | TV_AR_LEFT, &['←', '→']),
+        Some(Both) => (TV_AR_LEFT | TV_AR_RIGHT, &['↔']),
+        Some(Left) => (TV_AR_LEFT, &['←']),
+        Some(Right) | None => (TV_AR_RIGHT, &['→']),
+        Some(DoubleBoth) => (TV_AR_LEFT | TV_AR_RIGHT, single),
+        Some(DoubleLeft | MapsToLeft) => (TV_AR_LEFT, single),
+        Some(DoubleRight | MapsToRight) => (TV_AR_RIGHT, single),
+        Some(HarpoonLeftUp | HarpoonLeftDown) => (TV_AR_HARPOON | TV_AR_LEFT, single),
+        Some(HarpoonRightUp | HarpoonRightDown) => (TV_AR_HARPOON | TV_AR_RIGHT, single),
     };
 
     let has_top = above_content.is_some_and(|bytes| !bytes.is_empty());
@@ -177,18 +174,8 @@ pub fn extensible_arrow(
     append_opt_line_slot(&mut out, above_content);
     append_opt_line_slot(&mut out, below_content);
     out.extend_from_slice(FULL);
-    if (variation & TV_AR_HARPOON) != 0 {
-        out.extend_from_slice(&char_record(TF_EXPAND, 0x21C0));
-        out.extend_from_slice(&char_record(TF_EXPAND, 0x21BD));
-    } else if (variation & TV_AR_DOUBLE) != 0 {
-        out.extend_from_slice(&char_record(TF_EXPAND, 0x2192));
-        out.extend_from_slice(&char_record(TF_EXPAND, 0x2190));
-    } else if (variation & (TV_AR_LEFT | TV_AR_RIGHT)) == (TV_AR_LEFT | TV_AR_RIGHT) {
-        out.extend_from_slice(&char_record(TF_EXPAND, 0x2194));
-    } else if (variation & TV_AR_LEFT) != 0 {
-        out.extend_from_slice(&char_record(TF_EXPAND, 0x2190));
-    } else {
-        out.extend_from_slice(&char_record(TF_EXPAND, 0x2192));
+    for &glyph in glyphs {
+        out.extend_from_slice(&char_record(TF_EXPAND, glyph as u32));
     }
     out.extend_from_slice(END);
     out

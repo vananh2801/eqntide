@@ -2,9 +2,10 @@
 
 use crate::error::{Error, Result};
 use crate::mathml::MathNode;
+use crate::symbols::functions::is_named_function;
 use crate::symbols::{is_prime_char, prime_order};
 
-use super::{is_empty_node, validate_matrix_dimensions, KNOWN_FUNCTIONS, MAX_DEPTH};
+use super::{is_empty_node, validate_matrix_dimensions, MAX_DEPTH};
 
 /// Normalize equivalent MathML forms before structural OMML encoding
 /// (backslash setminus, empty script slots, prime exponents, single-letter function runs).
@@ -181,7 +182,7 @@ fn merge_function_names_in_list(children: Vec<MathNode>) -> Vec<MathNode> {
                 if let Some(base_ch) = is_single_ascii_letter_mi(&children[scan].children[0]) {
                     let mut with_base = combined.clone();
                     with_base.push(base_ch);
-                    if KNOWN_FUNCTIONS.contains(&with_base.as_str()) {
+                    if is_named_function(&with_base) {
                         let mut script_node = children[scan].clone();
                         let mut fn_mi = MathNode::leaf("mi", &with_base);
                         fn_mi.set_attr("mathvariant", "normal");
@@ -192,7 +193,7 @@ fn merge_function_names_in_list(children: Vec<MathNode>) -> Vec<MathNode> {
                     }
                 }
             }
-            if combined.len() >= 2 && KNOWN_FUNCTIONS.contains(&combined.as_str()) {
+            if combined.len() >= 2 && is_named_function(&combined) {
                 let mut fn_mi = MathNode::leaf("mi", &combined);
                 fn_mi.set_attr("mathvariant", "normal");
                 out.push(fn_mi);
@@ -201,7 +202,7 @@ fn merge_function_names_in_list(children: Vec<MathNode>) -> Vec<MathNode> {
             }
             if combined.len() >= 3 {
                 let prefix = &combined[..combined.len() - 1];
-                if KNOWN_FUNCTIONS.contains(&prefix) {
+                if is_named_function(prefix) {
                     let mut fn_mi = MathNode::leaf("mi", prefix);
                     fn_mi.set_attr("mathvariant", "normal");
                     out.push(fn_mi);

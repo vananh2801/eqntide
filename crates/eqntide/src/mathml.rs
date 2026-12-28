@@ -4,8 +4,17 @@
 //! handful of facts are ever consulted (local tag name, leaf text, a couple of
 //! attributes, children), so a plain owned tree is enough and much lighter.
 
+mod classification;
+
 use crate::error::Result;
 use crate::xml;
+
+pub use classification::{
+    is_decorative_under_over_child, is_eval_bar_base, is_fenced_eval_bar_base,
+    is_non_ordinary_single_mo, is_ordinary_operator_attrs, labeled_arrow_operator_index,
+    MathNodeView,
+};
+pub(crate) use classification::{script_decoration, under_over_indices, ScriptDecoration};
 
 /// One MathML element.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -47,26 +56,13 @@ impl MathNode {
 
     /// Whether this node is an `<mo>` whose `lspace` and `rspace` both parse to zero.
     pub fn is_ordinary_mo(&self) -> bool {
-        self.tag == "mo"
-            && self.attr("lspace").is_some_and(is_zero_length)
-            && self.attr("rspace").is_some_and(is_zero_length)
+        self.tag == "mo" && is_ordinary_operator_attrs(&self.attrs)
     }
 
     /// Whether this node is a single non-stretchy `<mo>` atom eligible for `{...}`/`\mathord`
     /// (any non-`Ord` symbol plus explicit ordinary `.`).
     pub fn is_non_ordinary_single_mo(&self) -> bool {
-        if self.tag != "mo"
-            || !self.children.is_empty()
-            || self.attr("stretchy") == Some("true")
-            || matches!(self.attr("form"), Some("prefix" | "postfix"))
-        {
-            return false;
-        }
-        let mut chars = self.text.trim().chars();
-        matches!(
-            (chars.next(), chars.next()),
-            (Some(ch), None) if ch == '.' || crate::symbols::class_of(ch) != crate::symbols::Class::Ord
-        )
+        is_non_ordinary_single_mo(self)
     }
 
     /// Mark this `<mo>` node as an ordinary-class atom by setting zero `lspace` and `rspace`.
@@ -168,14 +164,22 @@ impl MathNode {
     }
 }
 
-fn is_zero_length(value: &str) -> bool {
-    let trimmed = value.trim();
-    let numeric = ["em", "pt", "px", "mu"]
-        .iter()
-        .find_map(|unit| trimmed.strip_suffix(unit))
-        .unwrap_or(trimmed)
-        .trim();
-    !numeric.is_empty() && numeric.parse::<f64>().is_ok_and(|num| num == 0.0)
+impl MathNodeView for MathNode {
+    fn tag(&self) -> &str {
+        &self.tag
+    }
+
+    fn text(&self) -> &str {
+        &self.text
+    }
+
+    fn attrs(&self) -> &[(String, String)] {
+        &self.attrs
+    }
+
+    fn children(&self) -> &[Self] {
+        &self.children
+    }
 }
 
 #[cfg(test)]

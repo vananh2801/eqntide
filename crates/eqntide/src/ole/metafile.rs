@@ -1,10 +1,10 @@
 //! Extract MathType payloads from EMF and WMF comments.
 
-use super::{get_u16, get_u32, MAX_MTEF_BYTES};
+use super::{extract_mtef_from_ole, get_u16, get_u32, MAX_MTEF_BYTES};
 
 const WMF_PLACEABLE: [u8; 4] = [0xD7, 0xCD, 0xC6, 0x9A];
 /// Vendor signature in MathType metafile comments.
-pub const WMF_SIGNATURE: &[u8] = b"Design Science, Inc.\x00";
+pub(crate) const WMF_SIGNATURE: &[u8] = b"Design Science, Inc.\x00";
 
 /// Extract the MTEF byte stream embedded inside a MathType EMF picture
 /// (`EMR_COMMENT` with `"AppsMFCC"` signature), if any.
@@ -151,4 +151,17 @@ pub fn extract_mtef_from_wmf(data: &[u8]) -> Option<Vec<u8>> {
     } else {
         None
     }
+}
+
+/// Older EqnTide previews sometimes stored bare v5 records whose first tag
+/// (3=template or 5=matrix) was mistaken for a stream version. Only repair when
+/// wrapping those exact records reproduces the paired OLE's complete MTEF.
+pub(crate) fn repair_legacy_metafile_mtef(mtef: Vec<u8>, ole: Option<&[u8]>) -> Vec<u8> {
+    if let Some(reference) = ole.and_then(extract_mtef_from_ole) {
+        let complete = crate::mtef::build_mtef(&mtef);
+        if complete == reference {
+            return complete;
+        }
+    }
+    mtef
 }

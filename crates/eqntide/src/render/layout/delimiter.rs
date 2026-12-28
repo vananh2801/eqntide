@@ -12,21 +12,6 @@
 use super::*;
 use crate::render::font::Seg;
 
-/// Check whether `node` represents a vertical evaluation bar base (`|`).
-pub(crate) fn is_eval_bar_base(node: &MathNode) -> bool {
-    let text = node.text.trim();
-    if (node.tag == "mo" || node.tag == "mi") && (text == "|" || text == "\u{2223}") {
-        return true;
-    }
-    if node.tag == "mrow" && node.children.len() == 1 {
-        let child = &node.children[0];
-        let child_text = child.text.trim();
-        return (child.tag == "mo" || child.tag == "mi")
-            && (child_text == "|" || child_text == "\u{2223}");
-    }
-    false
-}
-
 /// Glyph pieces of one stretchy delimiter (`None` when a hook is absent).
 struct Pieces {
     top: Option<char>,
@@ -74,6 +59,8 @@ impl Layout {
         let norm_ch = match ch {
             '|' | '\u{2223}' => '|',
             '‖' | '\u{2225}' => '‖',
+            '\u{2329}' => '⟨',
+            '\u{232A}' => '⟩',
             '\u{301A}' => '⟦',
             '\u{301B}' => '⟧',
             _ => ch,

@@ -1,13 +1,14 @@
 //! Decode conversion stages.
 
+use crate::ole::MATHTYPE_PROG_IDS;
+
 use super::*;
 
 // ── Decoding & Conversion Helpers ────────────────────────────────────────────
 
 /// Return whether `prog_id` identifies a MathType or legacy Equation Editor OLE object.
 pub(crate) fn is_mathtype_prog_id(prog_id: &str) -> bool {
-    matches!(prog_id, "Equation.DSMT4" | "Equation.3" | "Equation.2")
-        || prog_id.starts_with("Equation.DSMT")
+    MATHTYPE_PROG_IDS.contains(&prog_id) || prog_id.starts_with("Equation.DSMT")
 }
 
 /// Return whether an XML element is an `o:OLEObject` with a MathType `ProgID`.

@@ -3,6 +3,8 @@
 //! labeled arrows, accents, and under-braces to their own modules.
 
 use super::*;
+use crate::mathml::{script_decoration, under_over_indices, ScriptDecoration};
+use crate::symbols::single_glyph;
 
 impl Layout {
     /// Lay out a big operator glyph centered on the math axis.
@@ -38,15 +40,13 @@ impl Layout {
         let first = node.children.first();
         let base_char = first
             .filter(|base| base.tag == "mo")
-            .and_then(|base| base.text.trim().chars().next());
+            .and_then(|base| single_glyph(&base.text));
         let constants = self.font_set.constants();
         let lim_ctx = ctx.for_limits();
         let lim_em = em * ctx.rel_scale(lim_ctx, constants);
-        let (under_node, over_node) = match node.tag.as_str() {
-            "munder" => (node.children.get(1), None),
-            "mover" => (None, node.children.get(1)),
-            _ => (node.children.get(1), node.children.get(2)),
-        };
+        let (under_idx, over_idx) = under_over_indices(&node.tag);
+        let under_node = under_idx.and_then(|idx| node.children.get(idx));
+        let over_node = over_idx.and_then(|idx| node.children.get(idx));
 
         // Integral sign: limits sit above/below the sign (see `integral.rs`).
         if base_char.is_some_and(is_integral) {
@@ -73,39 +73,14 @@ impl Layout {
                 base_node.tag == "mi" && is_function(base_node.text.trim())
             });
 
-        // Accent over a normal base.
-        let accent = over_node
-            .filter(|over| over.tag == "mo" && !is_big)
-            .and_then(|over| over.text.trim().chars().next())
-            .filter(|ch| is_accent(*ch));
-        let under_accent = under_node
-            .filter(|under| {
-                under.tag == "mo" && !is_big && node.attr("accentunder") == Some("true")
-            })
-            .and_then(|under| under.text.trim().chars().next())
-            .filter(|ch| is_accent(*ch));
-        let is_brace_under = under_node
-            .filter(|under| under.tag == "mo" && under.text.trim() == "\u{23DF}")
-            .is_some();
-        let is_bar_under = under_node
-            .filter(|under| under.tag == "mo" && !is_big)
-            .and_then(|under| under.text.trim().chars().next())
-            .is_some_and(|ch| {
-                ch == '_'
-                    || ch == '\u{0332}'
-                    || ch == '\u{005F}'
-                    || ch == '\u{00AF}'
-                    || ch == '\u{203E}'
-            });
-
+        let over_decoration = over_idx.and_then(|idx| script_decoration(node, idx));
+        let under_decoration = under_idx.and_then(|idx| script_decoration(node, idx));
         let under = match under_node {
-            Some(under_child) if !is_brace_under && !is_bar_under && under_accent.is_none() => {
-                Some(self.node(under_child, lim_em, lim_ctx)?)
-            }
+            Some(child) if under_decoration.is_none() => Some(self.node(child, lim_em, lim_ctx)?),
             _ => None,
         };
         let over = match over_node {
-            Some(over_child) if accent.is_none() => Some(self.node(over_child, lim_em, lim_ctx)?),
+            Some(child) if over_decoration.is_none() => Some(self.node(child, lim_em, lim_ctx)?),
             _ => None,
         };
 
@@ -143,7 +118,7 @@ impl Layout {
                 base.desc + lower_gap + under_box.asc,
             );
         }
-        if let Some(ch) = accent {
+        if let Some(ScriptDecoration::Accent(ch)) = over_decoration {
             self.draw_accent(
                 &mut layout_box,
                 ch,
@@ -153,7 +128,7 @@ impl Layout {
                 em,
             );
         }
-        if let Some(ch) = under_accent {
+        if let Some(ScriptDecoration::Accent(ch)) = under_decoration {
             self.draw_under_accent(
                 &mut layout_box,
                 ch,
@@ -162,10 +137,10 @@ impl Layout {
                 base.desc,
                 em,
             );
-        } else if is_brace_under {
+        } else if matches!(under_decoration, Some(ScriptDecoration::Brace)) {
             self.draw_under_brace(&mut layout_box, width, base.desc, em);
         }
-        if is_bar_under && under_accent.is_none() {
+        if matches!(under_decoration, Some(ScriptDecoration::Bar)) {
             let stroke_w = 0.045 * em;
             let y = (base.desc + 0.06 * em).max(0.10 * em);
             let x0 = (width - base.w) / 2.0;

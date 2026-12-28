@@ -1,11 +1,11 @@
 //! Minimal single-slide `.pptx` package builder embedding native `<a14:m>` OMML equations.
 
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Seek, Write};
 
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipWriter};
+use zip::{result::ZipError, CompressionMethod, ZipWriter};
 
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::mathml::MathNode;
 use crate::omml::encode::mathml_to_omml;
 
@@ -239,45 +239,40 @@ pub(crate) fn build_omml_pptx(math: &MathNode, font_pt: f32) -> Result<Vec<u8>> 
 "#
     );
 
-    let mut buffer = Cursor::new(Vec::new());
-    {
-        let mut writer = ZipWriter::new(&mut buffer);
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-        let parts: &[(&str, &str)] = &[
-            ("[Content_Types].xml", CONTENT_TYPES_XML),
-            ("_rels/.rels", ROOT_RELS_XML),
-            ("ppt/presentation.xml", PRESENTATION_XML),
-            ("ppt/_rels/presentation.xml.rels", PRESENTATION_RELS_XML),
-            ("ppt/slides/slide1.xml", &slide_xml),
-            ("ppt/slides/_rels/slide1.xml.rels", SLIDE_RELS_XML),
-            ("ppt/slideLayouts/slideLayout1.xml", SLIDE_LAYOUT_XML),
-            (
-                "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
-                SLIDE_LAYOUT_RELS_XML,
-            ),
-            ("ppt/slideMasters/slideMaster1.xml", SLIDE_MASTER_XML),
-            (
-                "ppt/slideMasters/_rels/slideMaster1.xml.rels",
-                SLIDE_MASTER_RELS_XML,
-            ),
-            ("ppt/theme/theme1.xml", THEME_XML),
-            ("ppt/presProps.xml", PRES_PROPS_XML),
-            ("ppt/viewProps.xml", VIEW_PROPS_XML),
-            ("ppt/tableStyles.xml", TABLE_STYLES_XML),
-        ];
-        for (part_name, content) in parts {
-            writer.start_file(*part_name, options).map_err(|err| {
-                Error::Xml(format!("failed to start zip entry {part_name}: {err}"))
-            })?;
-            writer.write_all(content.as_bytes()).map_err(|err| {
-                Error::Xml(format!("failed to write zip entry {part_name}: {err}"))
-            })?;
-        }
-        writer
-            .finish()
-            .map_err(|err| Error::Xml(format!("failed to finish pptx zip: {err}")))?;
-    }
+    let buffer = write_pptx_archive(Cursor::new(Vec::new()), &slide_xml)?;
     Ok(buffer.into_inner())
+}
+
+fn write_pptx_archive<W: Write + Seek>(output: W, slide_xml: &str) -> Result<W> {
+    let mut writer = ZipWriter::new(output);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let parts: &[(&str, &str)] = &[
+        ("[Content_Types].xml", CONTENT_TYPES_XML),
+        ("_rels/.rels", ROOT_RELS_XML),
+        ("ppt/presentation.xml", PRESENTATION_XML),
+        ("ppt/_rels/presentation.xml.rels", PRESENTATION_RELS_XML),
+        ("ppt/slides/slide1.xml", slide_xml),
+        ("ppt/slides/_rels/slide1.xml.rels", SLIDE_RELS_XML),
+        ("ppt/slideLayouts/slideLayout1.xml", SLIDE_LAYOUT_XML),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+            SLIDE_LAYOUT_RELS_XML,
+        ),
+        ("ppt/slideMasters/slideMaster1.xml", SLIDE_MASTER_XML),
+        (
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+            SLIDE_MASTER_RELS_XML,
+        ),
+        ("ppt/theme/theme1.xml", THEME_XML),
+        ("ppt/presProps.xml", PRES_PROPS_XML),
+        ("ppt/viewProps.xml", VIEW_PROPS_XML),
+        ("ppt/tableStyles.xml", TABLE_STYLES_XML),
+    ];
+    for (part_name, content) in parts {
+        writer.start_file(*part_name, options)?;
+        writer.write_all(content.as_bytes()).map_err(ZipError::Io)?;
+    }
+    Ok(writer.finish()?)
 }
 
 fn compute_textbox_emus(math: &MathNode, font_pt: f32) -> (i64, i64) {
@@ -290,4 +285,43 @@ fn compute_textbox_emus(math: &MathNode, font_pt: f32) -> (i64, i64) {
     let cx = ((width_pt * EMU_PER_PT).round() as i64).clamp(457_200, SLIDE_CX - 914_400);
     let cy = ((height_pt * EMU_PER_PT).round() as i64).clamp(304_800, SLIDE_CY - 914_400);
     (cx, cy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FailingWriter {
+        inner: Cursor<Vec<u8>>,
+        fail_next_write: bool,
+    }
+
+    impl Write for FailingWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if std::mem::take(&mut self.fail_next_write) {
+                return Err(std::io::Error::other("injected write failure"));
+            }
+            self.inner.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for FailingWriter {
+        fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(position)
+        }
+    }
+
+    #[test]
+    fn archive_write_failure_is_a_zip_error() {
+        let output = FailingWriter {
+            inner: Cursor::new(Vec::new()),
+            fail_next_write: true,
+        };
+        let result = write_pptx_archive(output, "<slide/>");
+        assert!(matches!(result, Err(crate::Error::Zip(ZipError::Io(_)))));
+    }
 }

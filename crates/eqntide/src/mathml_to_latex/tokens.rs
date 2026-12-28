@@ -67,6 +67,10 @@ pub(super) fn format_operator(node: &MathNode, out: &mut String) {
 fn format_mapped_operator(text: &str, out: &mut String) {
     if let Some(operator) = map_operator(text) {
         out.push_str(operator);
+    } else if let Some(command) = crate::symbols::operators::large_operator_command(text) {
+        out.push('\\');
+        out.push_str(command);
+        out.push(' ');
     } else if let Some(symbol) = crate::catalog::SYMBOLS
         .iter()
         .find(|sym| sym.tag == "mo" && sym.glyph == text)

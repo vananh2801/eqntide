@@ -1,6 +1,48 @@
 //! Document conversion and structured failure diagnostics.
 
+use std::path::Path;
+
 use super::*;
+
+/// A document conversion with explicit filesystem paths.
+pub struct DocumentConversion<'a> {
+    request: &'a ConvertDocumentRequest,
+    input: &'a Path,
+    output: &'a Path,
+    require_docx_output: bool,
+}
+
+impl<'a> DocumentConversion<'a> {
+    /// Use native filesystem paths and allow any explicit destination filename.
+    pub fn with_paths(
+        request: &'a ConvertDocumentRequest,
+        input: &'a Path,
+        output: &'a Path,
+    ) -> Self {
+        Self {
+            request,
+            input,
+            output,
+            require_docx_output: false,
+        }
+    }
+}
+
+impl<'a> From<&'a ConvertDocumentRequest> for DocumentConversion<'a> {
+    fn from(request: &'a ConvertDocumentRequest) -> Self {
+        Self {
+            request,
+            input: Path::new(&request.input_path),
+            output: Path::new(
+                request
+                    .output_path
+                    .as_deref()
+                    .unwrap_or(&request.input_path),
+            ),
+            require_docx_output: true,
+        }
+    }
+}
 
 /// Convert a `.docx` document using engine-owned target and format options.
 ///
@@ -22,15 +64,19 @@ pub fn convert_document_with_cancel(
 
 /// Like [`convert_document_with_cancel`], also returning structured per-equation failure
 /// diagnostics for both smart document targets.
-pub fn convert_document_with_cancel_and_diagnostics(
-    req: &ConvertDocumentRequest,
+pub fn convert_document_with_cancel_and_diagnostics<'a>(
+    conversion: impl Into<DocumentConversion<'a>>,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> std::result::Result<(ConvertDocumentResponse, Vec<EquationDiagnostic>), ServiceError> {
-    if req.input_path.contains('\0')
-        || req
-            .output_path
-            .as_deref()
-            .is_some_and(|path| path.contains('\0'))
+    let DocumentConversion {
+        request: req,
+        input,
+        output,
+        require_docx_output,
+    } = conversion.into();
+    if [input, output]
+        .iter()
+        .any(|path| path.as_os_str().as_encoded_bytes().contains(&0))
     {
         return Err(ServiceError::new(
             ServiceErrorKind::InvalidInput,
@@ -52,7 +98,6 @@ pub fn convert_document_with_cancel_and_diagnostics(
             format!("unknown document target '{}'", req.target),
         ));
     }
-    let input = std::path::Path::new(&req.input_path);
     if !input.exists() {
         return Err(ServiceError::new(
             ServiceErrorKind::NotFound,
@@ -68,10 +113,10 @@ pub fn convert_document_with_cancel_and_diagnostics(
             "only .docx files are supported for document conversion",
         ));
     }
-    let output = req.output_path.as_deref().unwrap_or(&req.input_path);
-    if !std::path::Path::new(output)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
+    if require_docx_output
+        && !output
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
     {
         return Err(ServiceError::new(
             ServiceErrorKind::InvalidInput,
@@ -126,7 +171,7 @@ pub fn convert_document_with_cancel_and_diagnostics(
             converted: summary.converted,
             skipped: summary.skipped,
             errors: summary.errors,
-            output_path: output.into(),
+            output_path: output.to_string_lossy().into_owned(),
         },
         diagnostics,
     ))

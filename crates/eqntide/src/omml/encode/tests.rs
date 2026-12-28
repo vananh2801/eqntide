@@ -184,6 +184,50 @@ fn test_function_name_merging_and_nary() {
 }
 
 #[test]
+fn re_and_im_variable_products_keep_separate_italic_runs() {
+    for (first, second) in [("R", "e"), ("I", "m")] {
+        for (rest, trailing_run) in [
+            (format!("<mi>{second}</mi>"), None),
+            (format!("<mi>{second}</mi><mi>x</mi>"), Some(("x", "i"))),
+            (
+                format!("<msup><mi>{second}</mi><mn>2</mn></msup>"),
+                Some(("2", "p")),
+            ),
+        ] {
+            let math =
+                MathNode::parse(&format!("<math><mrow><mi>{first}</mi>{rest}</mrow></math>"))
+                    .unwrap();
+            let omml = mathml_to_omml(&math).unwrap();
+            let runs: Vec<_> = omml
+                .iter()
+                .into_iter()
+                .filter(|run| run.is(NS_M, "r"))
+                .map(|run| {
+                    let text = run.find(NS_M, "t").unwrap().text();
+                    let style = run
+                        .find(NS_M, "rPr")
+                        .unwrap()
+                        .find(NS_M, "sty")
+                        .unwrap()
+                        .attr(Some(NS_M), "val")
+                        .unwrap();
+                    (text, style)
+                })
+                .collect();
+            let expected = [(first, "i"), (second, "i")]
+                .into_iter()
+                .chain(trailing_run);
+            assert!(
+                runs.iter()
+                    .map(|(text, style)| (text.as_str(), *style))
+                    .eq(expected),
+                "{first} {rest}: {runs:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn test_single_sided_brace_and_trailing_closer() {
     // Left brace `{` + mtable
     let left_sys = MathNode::parse(

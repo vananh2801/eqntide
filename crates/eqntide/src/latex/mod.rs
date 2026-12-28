@@ -6,10 +6,13 @@
 mod contracts;
 mod extensions;
 mod scan;
+/// Shared input validation and completion metadata.
+pub mod validation;
 
 use crate::mtef::decode::{
     collect_tokens_and_spans, source_matches_body, trees_match, NodeTokenSpan,
 };
+use crate::symbols::commands::standard_command;
 use crate::MathNode;
 
 pub use contracts::{AnalyzeLatexRequest, AnalyzeLatexResponse, LatexMatch};
@@ -229,19 +232,7 @@ fn latex_aliases(input: &str) -> String {
                 chars.next();
                 command.push(letter);
             }
-            output.push_str(match command.as_str() {
-                "le" => "leq",
-                "ge" => "geq",
-                "ne" => "neq",
-                "to" => "rightarrow",
-                "gets" => "leftarrow",
-                "implies" => "Rightarrow",
-                "iff" => "Leftrightarrow",
-                "land" => "wedge",
-                "lor" => "vee",
-                "lnot" => "neg",
-                _ => &command,
-            });
+            output.push_str(standard_command(&command));
         } else if let Some(escaped) = chars.next() {
             output.push(escaped);
         }

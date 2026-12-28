@@ -2,6 +2,7 @@
 
 use crate::error::{Error, Result};
 use crate::mathml::MathNode;
+use crate::symbols::operators::is_big_op_glyph;
 use crate::xml::Element;
 
 use super::{is_empty_node, m_el, m_el_children, m_val_el, MathmlEncoder, MAX_DEPTH};
@@ -188,7 +189,7 @@ fn unwrap_single_mo(mut node: &MathNode) -> Option<(&MathNode, bool)> {
 }
 
 fn normalize_nary_chr(op_text: &str, has_scripts_or_big_style: bool) -> Option<&str> {
-    if is_nary_char(op_text) {
+    if is_big_op_glyph(op_text) {
         Some(op_text)
     } else if has_scripts_or_big_style {
         match op_text {
@@ -199,32 +200,4 @@ fn normalize_nary_chr(op_text: &str, has_scripts_or_big_style: bool) -> Option<&
     } else {
         None
     }
-}
-
-fn is_nary_char(op_text: &str) -> bool {
-    matches!(
-        op_text,
-        "∑" | "∏"
-            | "∐"
-            | "∫"
-            | "∬"
-            | "∭"
-            | "∮"
-            | "∯"
-            | "∰"
-            | "∱"
-            | "∲"
-            | "∳"
-            | "⋃"
-            | "⋂"
-            | "⋀"
-            | "⋁"
-            | "⨁"
-            | "⨂"
-            | "⨀"
-            | "⨃"
-            | "⨄"
-            | "⨅"
-            | "⨆"
-    )
 }

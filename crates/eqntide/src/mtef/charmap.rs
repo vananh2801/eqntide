@@ -16,6 +16,8 @@
 //!   MathType's Private Use Area (`0xE900..=0xEF08`) as defined in
 //!   `MathType_MTCode.xml` and `char.xsl`.
 
+use crate::symbols::styled::{letter_style, styled_letter, StyledAlphabet};
+
 use super::typeface::{
     py_isdigit, TF_BACKSIM, TF_DOUBLESTRUCK, TF_FRAKTUR, TF_FRAKTUR_BOLD, TF_FUNCTION, TF_LCGREEK,
     TF_MTEXTRA, TF_NUMBER, TF_PARALLEL, TF_SCRIPT, TF_SCRIPT_BOLD, TF_SYMBOL, TF_TEXT, TF_UCGREEK,
@@ -28,14 +30,10 @@ use super::typeface::{
 /// Letters present in the Unicode BMP Letterlike Symbols block use their
 /// standard `U+21xx` code points; the remaining letters use `0xF080..=0xF099`.
 pub fn double_struck_mtcode_upper(ch: char) -> u32 {
+    if let Some(glyph) = styled_letter(StyledAlphabet::DoubleStruck, ch) {
+        return glyph as u32;
+    }
     match ch {
-        'C' => 0x2102, // ℂ
-        'H' => 0x210D, // ℍ
-        'N' => 0x2115, // ℕ
-        'P' => 0x2119, // ℙ
-        'Q' => 0x211A, // ℚ
-        'R' => 0x211D, // ℝ
-        'Z' => 0x2124, // ℤ
         'A'..='Z' => 0xF080 + (ch as u32 - 'A' as u32),
         _ => ch as u32,
     }
@@ -62,12 +60,10 @@ pub fn double_struck_mtcode_digit(ch: char) -> u32 {
 /// Letters present in the Unicode BMP Letterlike Symbols block use their
 /// standard `U+21xx` code points; the remaining letters use `0xF000..=0xF019`.
 pub fn fraktur_mtcode_upper(ch: char) -> u32 {
+    if let Some(glyph) = styled_letter(StyledAlphabet::Fraktur, ch) {
+        return glyph as u32;
+    }
     match ch {
-        'C' => 0x212D, // ℭ
-        'H' => 0x210C, // ℌ
-        'I' => 0x2111, // ℑ
-        'R' => 0x211C, // ℜ
-        'Z' => 0x2128, // ℨ
         'A'..='Z' => 0xF000 + (ch as u32 - 'A' as u32),
         _ => ch as u32,
     }
@@ -86,16 +82,11 @@ pub fn fraktur_mtcode_lower(ch: char) -> u32 {
 /// Letters present in the Unicode BMP Letterlike Symbols block use their
 /// standard `U+21xx` code points; the remaining letters use `0xF100..=0xF119`.
 pub fn script_mtcode_upper(ch: char) -> u32 {
+    if let Some(glyph) = styled_letter(StyledAlphabet::Script, ch) {
+        return glyph as u32;
+    }
     match ch {
-        'B' => 0x212C, // ℬ
-        'E' => 0x2130, // ℰ
-        'F' => 0x2131, // ℱ
-        'H' => 0x210B, // ℋ
-        'I' => 0x2110, // ℐ
-        'L' => 0x2112, // ℒ
-        'M' => 0x2133, // ℳ
-        'P' => 0x2118, // ℘
-        'R' => 0x211B, // ℛ
+        'P' => '℘' as u32, // MathType uses Weierstrass P for script P.
         'A'..='Z' => 0xF100 + (ch as u32 - 'A' as u32),
         _ => ch as u32,
     }
@@ -103,11 +94,10 @@ pub fn script_mtcode_upper(ch: char) -> u32 {
 
 /// Map a lowercase ASCII letter `'a'..='z'` to its MathType Script/Calligraphic `MTCode`.
 pub fn script_mtcode_lower(ch: char) -> u32 {
+    if let Some(glyph) = styled_letter(StyledAlphabet::Script, ch) {
+        return glyph as u32;
+    }
     match ch {
-        'e' => 0x212F, // ℯ
-        'g' => 0x210A, // ℊ
-        'l' => 0x2113, // ℓ
-        'o' => 0x2134, // ℴ
         'a'..='z' => 0xF11A + (ch as u32 - 'a' as u32),
         _ => ch as u32,
     }
@@ -221,27 +211,22 @@ fn map_math_greek_offset(offset: u32, is_upper: bool) -> (u8, u32) {
 /// Decompose a supplementary Mathematical Alphanumeric Symbol (`U+1D400..=U+1D7FF`)
 /// or BMP Letterlike Symbol (`U+2100..=U+214F`) into `(typeface, mt_code)`.
 pub fn map_supplementary_math_char(cp: u32) -> Option<(u8, u32)> {
+    if let Some((alphabet, letter)) = char::from_u32(cp).and_then(letter_style) {
+        return Some(match alphabet {
+            StyledAlphabet::DoubleStruck => (TF_DOUBLESTRUCK, cp),
+            StyledAlphabet::Fraktur => (TF_FRAKTUR, cp),
+            StyledAlphabet::Script if letter == 'l' => (TF_MTEXTRA, cp),
+            StyledAlphabet::Script if letter.is_ascii_lowercase() => (TF_VARIABLE, letter as u32),
+            StyledAlphabet::Script => (TF_SCRIPT, cp),
+        });
+    }
     match cp {
         // BMP Letterlike exceptions for Planck constant ℎ (`U+210E`)
         0x210E => Some((TF_VARIABLE, 'h' as u32)),
         0x210F => Some((TF_MTEXTRA, 0x210F)), // ℏ in MT Extra
 
-        // BMP Double-Struck letters (ℂ, ℍ, ℕ, ℙ, ℚ, ℝ, ℤ) -> Euclid Math Two
-        0x2102 | 0x210D | 0x2115 | 0x2119 | 0x211A | 0x211D | 0x2124 => Some((TF_DOUBLESTRUCK, cp)),
-
-        // BMP Fraktur letters (ℌ, ℑ, ℜ, ℨ, ℭ) -> Euclid Fraktur
-        0x210C | 0x2111 | 0x211C | 0x2128 | 0x212D => Some((TF_FRAKTUR, cp)),
-
-        // BMP Script uppercase letters (ℋ, ℐ, ℒ, ℘, ℛ, ℬ, ℰ, ℱ, ℳ) -> Euclid Math One
-        0x210B | 0x2110 | 0x2112 | 0x2118 | 0x211B | 0x212C | 0x2130 | 0x2131 | 0x2133 => {
-            Some((TF_SCRIPT, cp))
-        }
-        // BMP Script small ℓ (U+2113) -> MT Extra
-        0x2113 => Some((TF_MTEXTRA, 0x2113)),
-        // BMP Script small ℊ, ℯ, ℴ -> Euclid Math One lacks lowercase; fallback to italic variable
-        0x210A => Some((TF_VARIABLE, 'g' as u32)),
-        0x212F => Some((TF_VARIABLE, 'e' as u32)),
-        0x2134 => Some((TF_VARIABLE, 'o' as u32)),
+        // MathType uses Weierstrass P for script P.
+        0x2118 => Some((TF_SCRIPT, cp)),
 
         // Mathematical Bold Capital A..=Z
         0x1D400..=0x1D419 => Some((TF_VECTOR, 'A' as u32 + (cp - 0x1D400))),

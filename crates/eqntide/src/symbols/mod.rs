@@ -20,6 +20,8 @@
 //! | Function names (sin, …)   | [`functions`]   |
 
 pub mod arrows;
+/// LaTeX control-word aliases used inside the engine.
+pub(crate) mod commands;
 pub mod embellishments;
 pub mod fences;
 pub mod functions;
@@ -29,6 +31,8 @@ pub mod misc;
 pub mod operators;
 pub mod relations;
 pub mod sets;
+/// Internal mathematical alphabet mappings.
+pub(crate) mod styled;
 
 pub use embellishments::{is_accent, is_prime_char, prime_order, PRIME_CHARS};
 pub use fences::{is_bar, is_close, is_open, open_for};
@@ -92,4 +96,11 @@ pub fn has_foreign_letters(s: &str) -> bool {
             && !(0x2100..=0x214F).contains(&cp)
             && !(0x1D400..=0x1D7FF).contains(&cp)
     })
+}
+
+/// Return the single glyph in trimmed token text.
+pub(crate) fn single_glyph(text: &str) -> Option<char> {
+    let mut chars = text.trim().chars();
+    let ch = chars.next()?;
+    chars.next().is_none().then_some(ch)
 }

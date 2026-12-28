@@ -3,6 +3,10 @@
 
 use crate::error::Result;
 use crate::mathml::MathNode;
+use crate::symbols::arrows::extensible_arrow_text;
+use crate::symbols::embellishments::{
+    canonical_over_accent, is_omml_bar, is_overbrace_char, is_underbrace_char,
+};
 use crate::xml::Element;
 
 use super::nary::as_nary_op;
@@ -28,7 +32,7 @@ impl MathmlEncoder {
         if over.tag == "mo" && !is_arrow_mo(base) {
             let over_str = over.text.trim();
 
-            if is_bar_char(over_str) {
+            if is_omml_bar(over_str) {
                 let mut bar = m_el("bar");
                 let mut bar_pr = m_el("barPr");
                 bar_pr.push(m_val_el("pos", "top"));
@@ -48,7 +52,7 @@ impl MathmlEncoder {
                 return Ok(group);
             }
 
-            if let Some(acc_chr) = map_accent_char(over_str) {
+            if let Some(acc_chr) = canonical_over_accent(over_str) {
                 let mut acc = m_el("acc");
                 let mut acc_pr = m_el("accPr");
                 acc_pr.push(m_val_el("chr", acc_chr));
@@ -99,7 +103,7 @@ impl MathmlEncoder {
         if under.tag == "mo" && !is_arrow_mo(base) {
             let under_str = under.text.trim();
 
-            if is_bar_char(under_str) {
+            if is_omml_bar(under_str) {
                 let mut bar = m_el("bar");
                 let mut bar_pr = m_el("barPr");
                 bar_pr.push(m_val_el("pos", "bot"));
@@ -228,51 +232,12 @@ fn build_arrow_group_chr(chr: &str, pos: &str, vert_jc: &str, label_els: Vec<Ele
 }
 
 fn is_arrow_mo(node: &MathNode) -> bool {
-    node.tag == "mo"
-        && matches!(
-            node.text.trim(),
-            "→" | "←"
-                | "↔"
-                | "⇄"
-                | "⇌"
-                | "⇋"
-                | "⇆"
-                | "⇀"
-                | "↼"
-                | "⇁"
-                | "↽"
-                | "↦"
-                | "⟵"
-                | "⟶"
-                | "⟷"
-                | "⇐"
-                | "⇒"
-                | "⇔"
-                | "⟸"
-                | "⟹"
-                | "⟺"
-        )
-}
-
-fn is_bar_char(text: &str) -> bool {
-    matches!(
-        text,
-        "\u{00AF}"
-            | "\u{203E}"
-            | "\u{2015}"
-            | "\u{0304}"
-            | "\u{0305}"
-            | "\u{0332}"
-            | "\u{02C9}"
-            | "_"
-            | "\u{2212}"
-            | "-"
-    )
+    node.tag == "mo" && extensible_arrow_text(&node.text).is_some()
 }
 
 fn map_top_group_char(text: &str) -> Option<&'static str> {
     match text {
-        "\u{FE37}" | "\u{23DE}" => Some("\u{23DE}"),
+        _ if is_overbrace_char(text) => Some("\u{23DE}"),
         "\u{23B4}" | "\u{FE39}" => Some("\u{23B4}"),
         "\u{2322}" | "\u{2312}" | "\u{23DC}" | "\u{FE35}" => Some("\u{23DC}"),
         _ => None,
@@ -281,33 +246,9 @@ fn map_top_group_char(text: &str) -> Option<&'static str> {
 
 fn map_bot_group_char(text: &str) -> Option<&'static str> {
     match text {
-        "\u{FE38}" | "\u{23DF}" => Some("\u{23DF}"),
+        _ if is_underbrace_char(text) => Some("\u{23DF}"),
         "\u{23B5}" | "\u{FE3A}" => Some("\u{23B5}"),
         "\u{2322}" | "\u{2323}" | "\u{23DD}" | "\u{FE36}" | "\u{032F}" => Some("\u{23DD}"),
-        _ => None,
-    }
-}
-
-fn map_accent_char(text: &str) -> Option<&'static str> {
-    match text {
-        "^" | "\u{02C6}" | "\u{0302}" => Some("\u{0302}"),
-        "~" | "\u{02DC}" | "\u{0303}" | "\u{223C}" => Some("\u{0303}"),
-        "\u{02D9}" | "\u{0307}" | "." | "\u{00B7}" => Some("\u{0307}"),
-        "\u{00A8}" | "\u{0308}" | ".." => Some("\u{0308}"),
-        "\u{20DB}" | "..." | "\u{2026}" => Some("\u{20DB}"),
-        "\u{20DC}" => Some("\u{20DC}"),
-        "\u{00B4}" | "\u{0301}" => Some("\u{0301}"),
-        "`" | "\u{0300}" => Some("\u{0300}"),
-        "\u{02D8}" | "\u{0306}" => Some("\u{0306}"),
-        "\u{02C7}" | "\u{030C}" => Some("\u{030C}"),
-        "\u{00B0}" | "\u{02DA}" | "\u{030A}" => Some("\u{030A}"),
-        "\u{2192}" | "\u{20D7}" | "\u{27F6}" => Some("\u{20D7}"),
-        "\u{2190}" | "\u{20D6}" | "\u{27F5}" => Some("\u{20D6}"),
-        "\u{2194}" | "\u{20E1}" | "\u{27F7}" => Some("\u{20E1}"),
-        "\u{21C0}" | "\u{21C1}" | "\u{20D1}" => Some("\u{20D1}"),
-        "\u{21BC}" | "\u{21BD}" | "\u{20D0}" => Some("\u{20D0}"),
-        "\u{0311}" => Some("\u{0311}"),
-        "\u{033F}" | "==" | "═" => Some("\u{033F}"),
         _ => None,
     }
 }

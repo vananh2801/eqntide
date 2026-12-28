@@ -20,8 +20,13 @@ mod styles;
 mod symbols;
 mod tables;
 mod tokens;
+use crate::symbols::functions::{
+    format_named_function, is_named_function, is_operatorname_function, is_stacked_limit_function,
+};
+use crate::symbols::operators::is_big_op_glyph;
 use cleanup::*;
 use styles::*;
+pub(crate) use symbols::symbol_export_override;
 use symbols::*;
 use tokens::*;
 
@@ -497,32 +502,17 @@ fn is_large_operator(node: Option<&MathNode>) -> bool {
         current = &current.children[0];
     }
     let text = current.text.trim();
-    matches!(
-        text,
-        "\\sum"
-            | "\\prod"
-            | "\\coprod"
-            | "\\int"
-            | "\\iint"
-            | "\\iiint"
-            | "\\oint"
-            | "\\lim"
-            | "\\min"
-            | "\\max"
-            | "\\inf"
-            | "\\sup"
-            | "lim"
-            | "sum"
-            | "∑"
-            | "∏"
-            | "∫"
-            | "∮"
-    ) || (current.tag == "mo"
-        && text
-            .chars()
-            .next()
-            .is_some_and(|ch| crate::symbols::is_big_op(ch) || crate::symbols::is_integral(ch)))
-        || (current.tag == "mi" && matches!(text, "lim" | "min" | "max" | "inf" | "sup"))
+    let command = text.strip_prefix('\\');
+    is_big_op_glyph(text)
+        || (current.tag == "mi" && is_stacked_limit_function(text))
+        || matches!(text, "lim" | "sum")
+        || command.is_some_and(|name| {
+            crate::symbols::operators::large_operator_glyph(
+                crate::symbols::commands::canonical_command(name),
+            )
+            .is_some()
+                || is_stacked_limit_function(name)
+        })
 }
 
 fn prime_shortcut(node: Option<&MathNode>) -> Option<&str> {

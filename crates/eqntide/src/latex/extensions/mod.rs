@@ -1,14 +1,14 @@
 //! Native LaTeX commands and recursive extension scanning.
 
 use crate::latex::LatexScope;
-use crate::{Error, MathNode, Result};
+use crate::{MathNode, Result};
 mod markers;
 mod native;
+mod scan;
 mod scripts;
 use markers::*;
+use scan::{check_depth, error, Cursor};
 use scripts::*;
-
-const MAX_DEPTH: usize = 64;
 
 /// Tree-aligned source span and style-containment metadata for an extension AST node.
 #[derive(Clone, Debug, Default)]
@@ -127,8 +127,7 @@ pub(super) fn parse_with_scopes(source: &str) -> Result<(MathNode, Vec<LatexScop
 
 // ── Script-Pair Preprocessor ────────────────────────────────────────────────
 struct Scanner<'a> {
-    source: &'a str,
-    pos: usize,
+    cursor: Cursor<'a>,
     span_offset: SpanOffset,
     depth: usize,
     nodes: Vec<NativeEntry>,
@@ -157,53 +156,37 @@ impl<'a> Scanner<'a> {
             None => SpanOffset::None,
         }
     }
-    fn next(&mut self) -> Option<char> {
-        let ch = self.source[self.pos..].chars().next()?;
-        self.pos += ch.len_utf8();
-        Some(ch)
-    }
-
-    fn whitespace(&mut self) {
-        while self.source[self.pos..]
-            .chars()
-            .next()
-            .is_some_and(char::is_whitespace)
-        {
-            self.next();
-        }
-    }
-
     fn consume_degree_superscript(&mut self) -> bool {
-        let save = self.pos;
-        if self.next() != Some('^') {
-            self.pos = save;
+        let save = self.cursor.pos;
+        if self.cursor.next() != Some('^') {
+            self.cursor.pos = save;
             return false;
         }
-        self.whitespace();
-        if self.source[self.pos..].starts_with('{') {
-            self.next();
-            self.whitespace();
-            if self.source[self.pos..].starts_with("\\circ")
-                && command_end(self.source, self.pos + 5)
+        self.cursor.whitespace();
+        if self.cursor.source[self.cursor.pos..].starts_with('{') {
+            self.cursor.next();
+            self.cursor.whitespace();
+            if self.cursor.source[self.cursor.pos..].starts_with("\\circ")
+                && command_end(self.cursor.source, self.cursor.pos + 5)
             {
-                self.pos += 5;
-                self.whitespace();
-                if self.next() == Some('}') {
+                self.cursor.pos += 5;
+                self.cursor.whitespace();
+                if self.cursor.next() == Some('}') {
                     return true;
                 }
             }
-        } else if self.source[self.pos..].starts_with("\\circ")
-            && command_end(self.source, self.pos + 5)
+        } else if self.cursor.source[self.cursor.pos..].starts_with("\\circ")
+            && command_end(self.cursor.source, self.cursor.pos + 5)
         {
-            self.pos += 5;
+            self.cursor.pos += 5;
             return true;
         }
-        self.pos = save;
+        self.cursor.pos = save;
         false
     }
 
     fn try_braced_extension(&mut self) -> Result<Option<NativeEntry>> {
-        let save = self.pos;
+        let save = self.cursor.pos;
         let (inner, inner_offset) = self.argument_with_offset()?;
         let trimmed = inner.trim_start();
         let trim_shift = inner.len() - trimmed.len();
@@ -270,25 +253,8 @@ impl<'a> Scanner<'a> {
                 }
             }
         }
-        self.pos = save;
+        self.cursor.pos = save;
         Ok(None)
-    }
-
-    fn command(&mut self) -> String {
-        debug_assert!(self.source[self.pos..].starts_with('\\'));
-        self.next();
-        let start = self.pos;
-        while self.source[self.pos..]
-            .chars()
-            .next()
-            .is_some_and(|ch| ch.is_ascii_alphabetic())
-        {
-            self.next();
-        }
-        if start == self.pos {
-            self.next();
-        }
-        self.source[start..self.pos].to_string()
     }
 
     /// Return one argument without outer braces, preserving nested/escaped groups.
@@ -297,70 +263,42 @@ impl<'a> Scanner<'a> {
     }
 
     fn argument_with_offset(&mut self) -> Result<(&'a str, usize)> {
-        self.whitespace();
-        let start = self.pos;
-        if self.next() == Some('{') {
-            let begin = self.pos;
-            let mut level = 1usize;
-            if self.depth + level > MAX_DEPTH {
-                return Err(error("expression nesting exceeds 64 levels"));
-            }
-            while let Some(ch) = self.next() {
-                match ch {
-                    '\\' => {
-                        self.next();
-                    }
-                    '{' => {
-                        level += 1;
-                        if self.depth + level > MAX_DEPTH {
-                            return Err(error("expression nesting exceeds 64 levels"));
-                        }
-                    }
-                    '}' => {
-                        level -= 1;
-                        if level == 0 {
-                            return Ok((&self.source[begin..self.pos - 1], begin));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            Err(error("unclosed command argument"))
-        } else {
-            self.pos = start;
-            if self.source[self.pos..].starts_with('\\') {
-                self.command();
-            } else if self.next().is_none() {
-                return Err(error("missing command argument"));
-            }
-            Ok((&self.source[start..self.pos], start))
+        self.cursor.whitespace();
+        let start = self.cursor.pos;
+        if self.cursor.peek() == Some('{') {
+            return self
+                .cursor
+                .read_braced(self.depth, "unclosed command argument");
         }
+        self.cursor.read_token("missing command argument")?;
+        Ok((&self.cursor.source[start..self.cursor.pos], start))
     }
 
     fn optional_bracket_argument_with_offset(&mut self) -> Result<Option<(&'a str, usize)>> {
-        let save = self.pos;
-        self.whitespace();
-        if !self.source[self.pos..].starts_with('[') {
-            self.pos = save;
+        let save = self.cursor.pos;
+        self.cursor.whitespace();
+        if !self.cursor.source[self.cursor.pos..].starts_with('[') {
+            self.cursor.pos = save;
             return Ok(None);
         }
-        self.next();
-        let begin = self.pos;
+        self.cursor.next();
+        let begin = self.cursor.pos;
         let mut brace_level = 0usize;
-        while let Some(ch) = self.next() {
+        while let Some(ch) = self.cursor.next() {
             match ch {
                 '\\' => {
-                    self.next();
+                    self.cursor.next();
                 }
                 '{' => {
                     brace_level += 1;
-                    if self.depth + brace_level > MAX_DEPTH {
-                        return Err(error("expression nesting exceeds 64 levels"));
-                    }
+                    check_depth(self.depth, brace_level)?;
                 }
                 '}' => brace_level = brace_level.saturating_sub(1),
                 ']' if brace_level == 0 => {
-                    return Ok(Some((&self.source[begin..self.pos - 1], begin)));
+                    return Ok(Some((
+                        &self.cursor.source[begin..self.cursor.pos - 1],
+                        begin,
+                    )));
                 }
                 _ => {}
             }
@@ -402,33 +340,29 @@ impl<'a> Scanner<'a> {
     }
 
     fn environment_body_with_offset(&mut self, environment: &str) -> Result<(&'a str, usize)> {
-        let start = self.pos;
+        let start = self.cursor.pos;
         let mut level = 1usize;
-        if self.depth + level > MAX_DEPTH {
-            return Err(error("expression nesting exceeds 64 levels"));
-        }
-        while self.pos < self.source.len() {
-            if self.source[self.pos..].starts_with('\\') {
-                let command_start = self.pos;
-                let command = self.command();
-                if matches!(command.as_str(), "begin" | "end") {
+        check_depth(self.depth, level)?;
+        while self.cursor.pos < self.cursor.source.len() {
+            if self.cursor.source[self.cursor.pos..].starts_with('\\') {
+                let command_start = self.cursor.pos;
+                let command = self.cursor.command();
+                if matches!(command, "begin" | "end") {
                     let name = self.argument()?;
                     if name == environment {
                         if command == "begin" {
                             level += 1;
-                            if self.depth + level > MAX_DEPTH {
-                                return Err(error("expression nesting exceeds 64 levels"));
-                            }
+                            check_depth(self.depth, level)?;
                         } else {
                             level -= 1;
                             if level == 0 {
-                                return Ok((&self.source[start..command_start], start));
+                                return Ok((&self.cursor.source[start..command_start], start));
                             }
                         }
                     }
                 }
             } else {
-                self.next();
+                self.cursor.next();
             }
         }
         Err(error(format!("unclosed {environment} environment")))
@@ -454,9 +388,7 @@ fn collect_scopes(scope: &ScopeNode, path: &mut Vec<usize>, out: &mut Vec<LatexS
 }
 
 fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<NativeEntry> {
-    if depth > MAX_DEPTH {
-        return Err(error("expression nesting exceeds 64 levels"));
-    }
+    check_depth(depth, 0)?;
     let mut nesting = 0usize;
     let mut escaped = false;
     for ch in source.chars() {
@@ -468,9 +400,7 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
             '\\' => escaped = true,
             '{' => {
                 nesting += 1;
-                if nesting + depth > MAX_DEPTH {
-                    return Err(error("expression nesting exceeds 64 levels"));
-                }
+                check_depth(depth, nesting)?;
             }
             '}' => {
                 nesting = nesting
@@ -485,8 +415,7 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
     }
 
     let mut scanner = Scanner {
-        source,
-        pos: 0,
+        cursor: Cursor::new(source),
         span_offset,
         depth,
         nodes: Vec::new(),
@@ -499,13 +428,13 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
     while source.contains(&marker) {
         marker.push('X');
     }
-    while scanner.pos < source.len() {
-        if !source[scanner.pos..].starts_with('\\') {
-            if source[scanner.pos..].starts_with('{') {
-                let start = scanner.pos;
+    while scanner.cursor.pos < source.len() {
+        if !source[scanner.cursor.pos..].starts_with('\\') {
+            if source[scanner.cursor.pos..].starts_with('{') {
+                let start = scanner.cursor.pos;
                 if let Some(mut entry) = scanner.try_braced_extension()? {
                     scanner.expects_argument = false;
-                    entry.scope.span = scanner.span(start, scanner.pos);
+                    entry.scope.span = scanner.span(start, scanner.cursor.pos);
                     entry.scope.self_contained =
                         !entry.scope.block_self_contained && entry.scope.span.is_some();
                     output.push_str(&format!(
@@ -516,7 +445,8 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
                     continue;
                 }
             }
-            if source[scanner.pos..].starts_with('^') && scanner.consume_degree_superscript() {
+            if source[scanner.cursor.pos..].starts_with('^') && scanner.consume_degree_superscript()
+            {
                 scanner.expects_argument = false;
                 output.push_str(&format!(
                     "\\text{{{marker}{}}}",
@@ -527,7 +457,7 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
                     .push(NativeEntry::unscoped(MathNode::leaf("mo", "°")));
                 continue;
             }
-            let Some(ch) = scanner.next() else {
+            let Some(ch) = scanner.cursor.next() else {
                 break;
             };
             if ch == '[' {
@@ -557,43 +487,39 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
             }
             continue;
         }
-        let start = scanner.pos;
-        let name = scanner.command();
-        if matches!(name.as_str(), "left" | "right" | "middle") {
-            scanner.whitespace();
-            if source[scanner.pos..].starts_with('\\') {
-                let delimiter_start = scanner.pos;
-                let delimiter = scanner.command();
-                // latex2mathml 0.2 accepts literal bars but lacks the common command names.
-                if matches!(
-                    delimiter.as_str(),
-                    "Vert" | "lVert" | "rVert" | "vert" | "lvert" | "rvert"
-                ) {
-                    scanner.expects_argument = false;
-                    output.push_str(&source[start..delimiter_start]);
-                    output.push_str(if delimiter.contains("Vert") {
-                        r"\|"
-                    } else {
-                        "|"
-                    });
-                    continue;
-                }
-            } else if scanner.next().is_none() {
-                return Err(error("missing delimiter"));
+        let start = scanner.cursor.pos;
+        let name = scanner.cursor.command();
+        if matches!(name, "left" | "right" | "middle") {
+            scanner.cursor.whitespace();
+            let delimiter_start = scanner.cursor.pos;
+            let delimiter = scanner.cursor.read_delimiter()?;
+            // latex2mathml accepts literal bars but lacks these command names.
+            if matches!(
+                delimiter,
+                r"\Vert" | r"\lVert" | r"\rVert" | r"\vert" | r"\lvert" | r"\rvert"
+            ) {
+                scanner.expects_argument = false;
+                output.push_str(&source[start..delimiter_start]);
+                output.push_str(if delimiter.contains("Vert") {
+                    r"\|"
+                } else {
+                    "|"
+                });
+                continue;
             }
             scanner.expects_argument = false;
-            output.push_str(&source[start..scanner.pos]);
+            output.push_str(&source[start..scanner.cursor.pos]);
             continue;
         }
         if name == "operatorname" {
             scanner.argument()?;
             scanner.expects_argument = false;
-            output.push_str(&source[start..scanner.pos]);
+            output.push_str(&source[start..scanner.cursor.pos]);
             continue;
         }
-        if let Some(mut entry) = scanner.native(&name)? {
+        if let Some(mut entry) = scanner.native(name)? {
             scanner.expects_argument = false;
-            entry.scope.span = scanner.span(start, scanner.pos);
+            entry.scope.span = scanner.span(start, scanner.cursor.pos);
             entry.scope.self_contained =
                 !entry.scope.block_self_contained && entry.scope.span.is_some();
             output.push_str(&format!(
@@ -602,8 +528,8 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
             ));
             scanner.nodes.push(entry);
         } else {
-            scanner.expects_argument = unhandled_command_takes_arg(&name);
-            output.push_str(&source[start..scanner.pos]);
+            scanner.expects_argument = unhandled_command_takes_arg(name);
+            output.push_str(&source[start..scanner.cursor.pos]);
         }
     }
     let rewritten = rewrite_script_pairs(&output, &marker, &mut scanner.nodes, depth)?;
@@ -626,10 +552,6 @@ fn parse_fragment_at(arg: &str, span_offset: SpanOffset, depth: usize) -> Result
         parsed.math.attrs.clear();
         Ok(parsed)
     }
-}
-
-fn error(message: impl Into<String>) -> Error {
-    Error::Xml(format!("LaTeX parsing error: {}", message.into()))
 }
 
 fn unhandled_command_takes_arg(name: &str) -> bool {

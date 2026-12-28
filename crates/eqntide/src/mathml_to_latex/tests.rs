@@ -476,3 +476,23 @@ fn serializes_ordinary_operators_and_comma_bearing_numbers_compactly() {
         assert_eq!(parsed.to_latex(), expected, "roundtrip: {latex}");
     }
 }
+
+#[test]
+fn limit_superior_and_inferior_keep_scripts_in_both_spellings() {
+    for (name, command) in [
+        ("limsup", r"\limsup"),
+        ("lim sup", r"\limsup"),
+        ("liminf", r"\liminf"),
+        ("lim inf", r"\liminf"),
+    ] {
+        let base = MathNode::leaf("mi", name);
+        assert!(super::is_large_operator(Some(&base)), "{name}");
+        for (tag, suffix) in [("munder", "_{x}"), ("msub", r" \nolimits_{x}")] {
+            let node = MathNode::with_children(tag, vec![base.clone(), MathNode::leaf("mi", "x")]);
+            let latex = mathml_to_latex(&node);
+            assert_eq!(latex, format!("{command}{suffix}"));
+            let reparsed = crate::latex::parse_latex_to_mathml(&latex).unwrap();
+            assert_eq!(reparsed.children[0].tag, tag);
+        }
+    }
+}

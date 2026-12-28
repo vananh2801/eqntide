@@ -1,6 +1,37 @@
 //! Symbols conversion stages.
 
-// ── Symbol & Command Mapping Tables ──────────────────────────────────────────
+const OPERATOR_EXPORT_OVERRIDES: &[(&str, &str, &str)] = &[
+    ("′", "prime", "'"),
+    ("″", "dprime", "''"),
+    ("‴", "trprime", "'''"),
+    ("°", "degree", "^\\circ"),
+];
+
+const IDENTIFIER_EXPORT_OVERRIDES: &[(&str, &str, &str)] = &[
+    ("ο", "omicron", "o"),
+    ("Α", "Alpha", "A"),
+    ("Β", "Beta", "B"),
+    ("Χ", "Chi", "X"),
+    ("Ε", "Epsilon", "E"),
+    ("Η", "Eta", "H"),
+    ("Ι", "Iota", "I"),
+    ("Κ", "Kappa", "K"),
+    ("Μ", "Mu", "M"),
+    ("Ν", "Nu", "N"),
+    ("Ο", "Omicron", "O"),
+    ("Ρ", "Rho", "P"),
+    ("Τ", "Tau", "T"),
+    ("Ζ", "Zeta", "Z"),
+];
+
+/// Return the exported spelling shared by LaTeX serialization and catalog tooltips.
+pub(crate) fn symbol_export_override(source: &str) -> Option<&'static str> {
+    let command = source.strip_prefix('\\')?;
+    OPERATOR_EXPORT_OVERRIDES
+        .iter()
+        .chain(IDENTIFIER_EXPORT_OVERRIDES)
+        .find_map(|&(_, name, latex)| (name == command).then_some(latex))
+}
 
 /// Internal conversion stage helper.
 pub(super) fn map_accent(text: &str) -> Option<&'static str> {
@@ -94,6 +125,12 @@ pub(super) fn map_fence_delimiter(delim: &str, is_open: bool) -> String {
 
 /// Internal conversion stage helper.
 pub(super) fn map_operator(op: &str) -> Option<&'static str> {
+    if let Some(&(_, _, latex)) = OPERATOR_EXPORT_OVERRIDES
+        .iter()
+        .find(|&&(glyph, _, _)| glyph == op)
+    {
+        return Some(latex);
+    }
     match op {
         "±" => Some(" \\pm "),
         "∓" => Some(" \\mp "),
@@ -123,12 +160,6 @@ pub(super) fn map_operator(op: &str) -> Option<&'static str> {
         "⇒" => Some(" \\Rightarrow "),
         "⇐" => Some(" \\Leftarrow "),
         "⇔" => Some(" \\Leftrightarrow "),
-        "∑" => Some("\\sum "),
-        "∏" => Some("\\prod "),
-        "∫" => Some("\\int "),
-        "∬" => Some("\\iint "),
-        "∭" => Some("\\iiint "),
-        "∮" => Some("\\oint "),
         "∴" => Some(" \\therefore "),
         "∵" => Some(" \\because "),
         "∽" => Some(" \\backsim "),
@@ -144,11 +175,7 @@ pub(super) fn map_operator(op: &str) -> Option<&'static str> {
         "⋯" => Some("\\cdots "),
         "⋮" => Some("\\vdots "),
         "⋱" => Some("\\ddots "),
-        "′" => Some("'"),
-        "″" => Some("''"),
-        "‴" => Some("'''"),
         "⁗" => Some("^{(4)}"),
-        "°" => Some("^\\circ"),
         "∠" => Some(" \\angle "),
         "⊥" => Some(" \\perp "),
         "∥" => Some(" \\parallel "),
@@ -163,6 +190,12 @@ pub(super) fn map_operator(op: &str) -> Option<&'static str> {
 
 /// Internal conversion stage helper.
 pub(super) fn map_greek_or_symbol(text: &str) -> Option<&'static str> {
+    if let Some(&(_, _, latex)) = IDENTIFIER_EXPORT_OVERRIDES
+        .iter()
+        .find(|&&(glyph, name, _)| glyph == text || name == text)
+    {
+        return Some(latex);
+    }
     match text {
         "α" | "alpha" => Some("\\alpha"),
         "β" | "beta" => Some("\\beta"),
@@ -181,7 +214,6 @@ pub(super) fn map_greek_or_symbol(text: &str) -> Option<&'static str> {
         "μ" | "mu" => Some("\\mu"),
         "ν" | "nu" => Some("\\nu"),
         "ξ" | "xi" => Some("\\xi"),
-        "ο" | "omicron" => Some("o"),
         "π" | "pi" => Some("\\pi"),
         "ϖ" | "varpi" => Some("\\varpi"),
         "ρ" | "rho" => Some("\\rho"),
@@ -196,99 +228,19 @@ pub(super) fn map_greek_or_symbol(text: &str) -> Option<&'static str> {
         "ψ" | "psi" => Some("\\psi"),
         "ω" | "omega" => Some("\\omega"),
 
-        "Α" | "Alpha" => Some("A"),
-        "Β" | "Beta" => Some("B"),
         "Γ" | "Gamma" => Some("\\Gamma"),
         "Δ" | "Delta" => Some("\\Delta"),
-        "Ε" | "Epsilon" => Some("E"),
-        "Ζ" | "Zeta" => Some("Z"),
-        "Η" | "Eta" => Some("H"),
         "Θ" | "Theta" => Some("\\Theta"),
-        "Ι" | "Iota" => Some("I"),
-        "Κ" | "Kappa" => Some("K"),
         "Λ" | "Lambda" => Some("\\Lambda"),
-        "Μ" | "Mu" => Some("M"),
-        "Ν" | "Nu" => Some("N"),
         "Ξ" | "Xi" => Some("\\Xi"),
-        "Ο" | "Omicron" => Some("O"),
         "Π" | "Pi" => Some("\\Pi"),
-        "Ρ" | "Rho" => Some("P"),
         "Σ" | "Sigma" => Some("\\Sigma"),
-        "Τ" | "Tau" => Some("T"),
         "Υ" | "Upsilon" => Some("\\Upsilon"),
         "Φ" | "Phi" => Some("\\Phi"),
-        "Χ" | "Chi" => Some("X"),
         "Ψ" | "Psi" => Some("\\Psi"),
         "Ω" | "Omega" => Some("\\Omega"),
 
         "∞" | "infty" => Some("\\infty"),
         _ => None,
     }
-}
-
-/// Internal conversion stage helper.
-pub(super) fn format_named_function(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "sin" => "\\sin ",
-        "cos" => "\\cos ",
-        "tan" => "\\tan ",
-        "cot" => "\\cot ",
-        "sec" => "\\sec ",
-        "csc" => "\\csc ",
-        "arcsin" => "\\arcsin ",
-        "arccos" => "\\arccos ",
-        "arctan" => "\\arctan ",
-        "sinh" => "\\sinh ",
-        "cosh" => "\\cosh ",
-        "tanh" => "\\tanh ",
-        "coth" => "\\coth ",
-        "ln" => "\\ln ",
-        "log" => "\\log ",
-        "lg" => "\\lg ",
-        "exp" => "\\exp ",
-        "lim" => "\\lim ",
-        "liminf" | "lim inf" => "\\liminf ",
-        "limsup" | "lim sup" => "\\limsup ",
-        "min" => "\\min ",
-        "max" => "\\max ",
-        "inf" => "\\inf ",
-        "sup" => "\\sup ",
-        "det" => "\\det ",
-        "dim" => "\\dim ",
-        "gcd" => "\\gcd ",
-        "hom" => "\\hom ",
-        "ker" => "\\ker ",
-        "deg" => "\\deg ",
-        "arg" => "\\arg ",
-        "Pr" => "\\Pr ",
-        _ => return None,
-    })
-}
-
-/// Internal conversion stage helper.
-pub(super) fn is_operatorname_function(name: &str) -> bool {
-    matches!(
-        name,
-        "arccot"
-            | "arcsec"
-            | "arccsc"
-            | "sech"
-            | "csch"
-            | "arsinh"
-            | "arcosh"
-            | "artanh"
-            | "arcoth"
-            | "tg"
-            | "ctg"
-            | "cotg"
-            | "cosec"
-            | "lcm"
-            | "mod"
-            | "sgn"
-    )
-}
-
-/// Internal conversion stage helper.
-pub(super) fn is_named_function(name: &str) -> bool {
-    format_named_function(name).is_some() || is_operatorname_function(name)
 }

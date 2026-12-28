@@ -51,7 +51,8 @@ impl Fonts {
         }
     }
 
-    pub fn draw(
+    #[cfg(test)]
+    pub(crate) fn draw(
         &self,
         style: MathStyle,
         ch: char,
@@ -64,7 +65,7 @@ impl Fonts {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn draw_styled(
+    pub(crate) fn draw_styled(
         &self,
         style: MathStyle,
         ch: char,

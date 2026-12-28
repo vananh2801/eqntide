@@ -4,6 +4,7 @@
 //! and optical size selection (`ssty` feature).
 
 use super::*;
+use crate::mathml::{is_eval_bar_base, is_fenced_eval_bar_base};
 
 impl Layout {
     /// Lay out `msub`, `msup`, `msubsup`, or script-positioned integral/eval-bar forms.
@@ -26,7 +27,7 @@ impl Layout {
             {
                 return self.integral_with_limits(base_node, sub_node, sup_node, em, ctx);
             }
-            if delimiter::is_eval_bar_base(base_node) {
+            if is_eval_bar_base(base_node) {
                 let (eval_box, _) = self.evaluation_bar_with_base(
                     Some(base_node),
                     sub_node,
@@ -38,45 +39,39 @@ impl Layout {
                 )?;
                 return Ok(eval_box);
             }
-            if base_node.tag == "mrow" && base_node.children.len() >= 2 {
-                let first = &base_node.children[0];
+            if is_fenced_eval_bar_base(base_node) {
                 let last = &base_node.children[base_node.children.len() - 1];
-                if first.tag == "mo"
-                    && first.text.trim().is_empty()
-                    && delimiter::is_eval_bar_base(last)
-                {
-                    let inner_nodes = &base_node.children[1..base_node.children.len() - 1];
-                    let inner = self.row(inner_nodes, em, ctx)?;
-                    let axis = self.font_set.constants().axis_height * em;
-                    let half_span = (inner.asc - axis).max(inner.desc + axis).max(0.675 * em);
-                    let bar_asc = axis + half_span;
-                    let bar_desc = half_span - axis;
-                    let (eval_box, (bar_w, bar_actual_asc, bar_actual_desc)) = self
-                        .evaluation_bar_with_base(
-                            Some(last),
-                            sub_node,
-                            sup_node,
-                            bar_asc,
-                            bar_desc,
-                            em,
-                            ctx,
-                        )?;
-                    let mut layout_box = LBox::default();
-                    layout_box.place(&inner, 0.0, 0.0);
-                    let gap = if inner.w > 0.0 { 0.06 * em } else { 0.0 };
-                    layout_box.place(&eval_box, inner.w + gap, 0.0);
-                    layout_box.w = inner.w + gap + eval_box.w;
-                    layout_box.hits.push(boxes::RawHit {
-                        carets: Vec::new(),
-                        key: base_node as *const _ as usize,
-                        x: 0.0,
-                        y: 0.0,
-                        w: inner.w + gap + bar_w,
-                        asc: inner.asc.max(bar_actual_asc),
-                        desc: inner.desc.max(bar_actual_desc),
-                    });
-                    return Ok(layout_box);
-                }
+                let inner_nodes = &base_node.children[1..base_node.children.len() - 1];
+                let inner = self.row(inner_nodes, em, ctx)?;
+                let axis = self.font_set.constants().axis_height * em;
+                let half_span = (inner.asc - axis).max(inner.desc + axis).max(0.675 * em);
+                let bar_asc = axis + half_span;
+                let bar_desc = half_span - axis;
+                let (eval_box, (bar_w, bar_actual_asc, bar_actual_desc)) = self
+                    .evaluation_bar_with_base(
+                        Some(last),
+                        sub_node,
+                        sup_node,
+                        bar_asc,
+                        bar_desc,
+                        em,
+                        ctx,
+                    )?;
+                let mut layout_box = LBox::default();
+                layout_box.place(&inner, 0.0, 0.0);
+                let gap = if inner.w > 0.0 { 0.06 * em } else { 0.0 };
+                layout_box.place(&eval_box, inner.w + gap, 0.0);
+                layout_box.w = inner.w + gap + eval_box.w;
+                layout_box.hits.push(boxes::RawHit {
+                    carets: Vec::new(),
+                    key: base_node as *const _ as usize,
+                    x: 0.0,
+                    y: 0.0,
+                    w: inner.w + gap + bar_w,
+                    asc: inner.asc.max(bar_actual_asc),
+                    desc: inner.desc.max(bar_actual_desc),
+                });
+                return Ok(layout_box);
             }
         }
 

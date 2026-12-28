@@ -53,9 +53,9 @@ use crate::render::font::{fonts, Face, Fonts, MathConstants};
 use crate::render::PX_PER_PT;
 #[allow(unused_imports)]
 use crate::symbols::{
-    class_of, display_char, has_foreign_letters, is_accent, is_bar, is_big_op, is_close,
-    is_function, is_greek_lower, is_greek_upper, is_integral, is_latin_letter, is_open,
-    is_prime_char, open_for, Class,
+    class_of, display_char, has_foreign_letters, is_bar, is_big_op, is_close, is_function,
+    is_greek_lower, is_greek_upper, is_integral, is_latin_letter, is_open, is_prime_char, open_for,
+    Class,
 };
 
 pub(crate) use boxes::{Item, LBox};

@@ -18,6 +18,12 @@ impl Layout {
         if !is_integral(ch) {
             return None;
         }
+        if ch == '∱' {
+            // Keep the clockwise arrow on the integral stem from the complete glyph.
+            let (asc, desc) = self.font_set.ink(Face::Symbol, ch, em);
+            return (asc + desc > 0.0)
+                .then(|| self.big_glyph(ch, Face::Symbol, em, target_h / (asc + desc)));
+        }
         let num_stems = match ch {
             '\u{222C}' | '\u{222F}' => 2,
             '\u{222D}' | '\u{2230}' => 3,

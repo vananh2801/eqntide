@@ -1,4 +1,4 @@
-use super::super::records::char_record;
+use super::super::records::{char_record, END, FULL};
 use super::*;
 use crate::mtef::typeface::{TF_EXPAND, TF_MTEXTRA, TF_SYMBOL, TF_VARIABLE};
 
@@ -42,6 +42,28 @@ fn test_extensible_arrow_both_and_single_slots() {
     assert_eq!(both[3], TV_AR_LEFT | TV_AR_RIGHT | TV_AR_TOPBOTTOM);
     assert!(both.windows(a.len()).any(|w| w == a.as_slice()));
     assert!(both.windows(b.len()).any(|w| w == b.as_slice()));
+}
+
+#[test]
+fn extensible_arrow_records_keep_legacy_codes_and_maps_to_glyphs() {
+    let label = char_record(TF_VARIABLE, 'x' as u32);
+    for (long, short, code) in [("⟶", "→", 0x2192), ("⟵", "←", 0x2190), ("⟷", "↔", 0x2194)]
+    {
+        let encoded = extensible_arrow(long, Some(&label), None);
+        assert_eq!(
+            encoded,
+            extensible_arrow(short, Some(&label), None),
+            "{long}"
+        );
+        let record = char_record(TF_EXPAND, code);
+        assert!(encoded.ends_with(&[FULL, &record, END].concat()), "{long}");
+    }
+
+    for (arrow, code) in [("↤", 0x21A4), ("⟼", 0x27FC), ("⟻", 0x27FB)] {
+        let encoded = extensible_arrow(arrow, Some(&label), None);
+        let record = char_record(TF_EXPAND, code);
+        assert!(encoded.ends_with(&[FULL, &record, END].concat()), "{arrow}");
+    }
 }
 
 #[test]

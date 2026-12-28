@@ -3,6 +3,8 @@
 //! Each [`Node`] carries a stable [`NodeId`] across snapshots so the UI can
 //! correlate rendered layout regions with editing targets and preserve undo state.
 
+use eqntide::mathml::MathNodeView;
+use eqntide::symbols::fences::is_delimiter_text;
 use eqntide::MathNode;
 
 /// Monotonic identifier uniquely assigned to each node in an [`crate::Editor`] tree.
@@ -21,6 +23,24 @@ pub struct Node {
     pub attrs: Vec<(String, String)>,
     /// Ordered child nodes.
     pub children: Vec<Node>,
+}
+
+impl MathNodeView for Node {
+    fn tag(&self) -> &str {
+        &self.tag
+    }
+
+    fn text(&self) -> &str {
+        &self.text
+    }
+
+    fn attrs(&self) -> &[(String, String)] {
+        &self.attrs
+    }
+
+    fn children(&self) -> &[Self] {
+        &self.children
+    }
 }
 
 impl Node {
@@ -242,16 +262,6 @@ pub(crate) fn is_fence_mrow(node: &Node) -> bool {
         })
 }
 
-/// Matches `<mrow><mo empty/>...<mo>|</mo></mrow>` evaluation-bar bases (e.g. `\left. x \right|_{0}^{1}`).
-pub(crate) fn is_fenced_eval_bar_base(node: &Node) -> bool {
-    if node.tag != "mrow" || node.children.len() < 2 {
-        return false;
-    }
-    let first = &node.children[0];
-    let last = &node.children[node.children.len() - 1];
-    first.tag == "mo" && first.text.trim().is_empty() && is_eval_bar_base(last)
-}
-
 /// Returns `true` if `children[child_idx]` is the sole non-delimiter child between adjacent fence delimiters.
 pub(crate) fn is_sole_in_fence_segment(children: &[Node], child_idx: usize) -> bool {
     child_idx > 0
@@ -288,52 +298,10 @@ pub(crate) fn is_big_op_script_tag(tag: &str) -> bool {
     )
 }
 
-/// Returns `true` if `text` is a single recognized big-operator or integral glyph.
-pub(crate) fn is_big_op_glyph(text: &str) -> bool {
-    let mut chars = text.trim().chars();
-    match (chars.next(), chars.next()) {
-        (Some(ch), None) => {
-            eqntide::symbols::is_big_op(ch)
-                || eqntide::symbols::is_integral(ch)
-                || matches!(ch, '\u{2231}' | '\u{2A03}'..='\u{2A06}')
-        }
-        _ => false,
-    }
-}
-
 /// Resets `node` in place to an empty element with the given `tag`, preserving its [`NodeId`].
 pub(crate) fn clear_as_tag(node: &mut Node, tag: &str) {
     node.tag = tag.into();
     node.text.clear();
     node.attrs.clear();
     node.children.clear();
-}
-
-/// Matches `render::layout::delimiter::is_eval_bar_base` for standalone `|` bases.
-pub(crate) fn is_eval_bar_base(node: &Node) -> bool {
-    let text = node.text.trim();
-    if (node.tag == "mo" || node.tag == "mi") && (text == "|" || text == "\u{2223}") {
-        return true;
-    }
-    if node.tag == "mrow" && node.children.len() == 1 {
-        let child = &node.children[0];
-        let child_text = child.text.trim();
-        return (child.tag == "mo" || child.tag == "mi")
-            && (child_text == "|" || child_text == "\u{2223}");
-    }
-    false
-}
-
-/// Returns `true` if `trimmed` is a single recognized fence delimiter character.
-fn is_delimiter_text(trimmed: &str) -> bool {
-    let mut chars = trimmed.chars();
-    match (chars.next(), chars.next()) {
-        (Some(ch), None) => {
-            eqntide::symbols::is_open(ch)
-                || eqntide::symbols::is_close(ch)
-                || eqntide::symbols::is_bar(ch)
-                || matches!(ch, '\u{2329}' | '\u{232A}')
-        }
-        _ => false,
-    }
 }

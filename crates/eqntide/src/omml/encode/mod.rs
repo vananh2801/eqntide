@@ -43,16 +43,6 @@ const MAX_DEPTH: usize = 256;
 const MAX_MATRIX_ROWS: usize = 256;
 const MAX_MATRIX_COLUMNS: usize = 64;
 
-/// Known multi-letter mathematical function names that MathType stores as
-/// individual `<mi>` character records.
-pub(super) const KNOWN_FUNCTIONS: &[&str] = &[
-    "arcsin", "arccos", "arctan", "arccot", "arcsec", "arccsc", "arsinh", "arcosh", "artanh",
-    "arcoth", "sinh", "cosh", "tanh", "coth", "sech", "csch", "cotg", "cosec", "sin", "cos", "tan",
-    "cot", "sec", "csc", "tg", "ctg", "log", "ln", "lg", "exp", "lim", "limsup", "liminf",
-    "lim sup", "lim inf", "max", "min", "sup", "inf", "det", "dim", "deg", "gcd", "lcm", "arg",
-    "ker", "hom", "mod", "sgn", "Pr",
-];
-
 /// Convert a MathML [`MathNode`] tree into an OMML `<m:oMath>` [`Element`].
 pub fn mathml_to_omml(mathml: &MathNode) -> Result<Element> {
     MathmlEncoder::new().encode_root(mathml)

@@ -223,7 +223,10 @@ pub fn build_mtef(equation_bytes: &[u8]) -> Vec<u8> {
 }
 
 /// Wrap equation records in MTEF 5.0 with notation-specific geometry font definitions.
-pub fn build_mtef_with_notation(equation_bytes: &[u8], notation: crate::SymbolNotation) -> Vec<u8> {
+pub(crate) fn build_mtef_with_notation(
+    equation_bytes: &[u8],
+    notation: crate::SymbolNotation,
+) -> Vec<u8> {
     build_mtef_with_source(equation_bytes, notation, None)
 }
 
@@ -294,7 +297,7 @@ pub fn make_equation_native(equation_bytes: &[u8]) -> Vec<u8> {
 }
 
 /// Build the complete `Equation Native` OLE stream with notation-specific fonts.
-pub fn make_equation_native_with_notation(
+pub(crate) fn make_equation_native_with_notation(
     equation_bytes: &[u8],
     notation: crate::SymbolNotation,
 ) -> Vec<u8> {

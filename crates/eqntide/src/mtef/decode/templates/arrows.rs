@@ -1,6 +1,7 @@
 //! Arrows MTEF template family.
 
 use super::*;
+use crate::symbols::arrows::extensible_arrow_kind;
 
 /// Decode one template in this structure family.
 pub(super) fn convert(
@@ -49,7 +50,16 @@ pub(super) fn convert(
             } else {
                 "\u{2192}"
             };
-            let op = MathNode::leaf("mo", arrow_ch);
+            let explicit = slots
+                .last()
+                .filter(|_| slots.len() >= if is_topbottom { 3 } else { 2 })
+                .and_then(|slot| explicit_arrow(slot, is_harpoon));
+            let op = MathNode::leaf("mo", explicit.as_deref().unwrap_or(arrow_ch));
+            let slots = if explicit.is_some() {
+                &slots[..slots.len() - 1]
+            } else {
+                slots
+            };
             if is_topbottom {
                 let top_slot = slot_to_node(slots.first());
                 let bottom_slot = slot_to_node(slots.get(1));
@@ -68,4 +78,23 @@ pub(super) fn convert(
 
         _ => None,
     }
+}
+
+fn explicit_arrow(slot: &ParsedSlot, is_harpoon: bool) -> Option<String> {
+    let glyph = |record: &MtefObj| match record {
+        MtefObj::Char {
+            mt_code,
+            typeface: crate::mtef::typeface::TF_EXPAND,
+            ..
+        } => char::from_u32((*mt_code).into()),
+        _ => None,
+    };
+    let ch = match slot.objects.as_slice() {
+        [record] => glyph(record).filter(|&ch| extensible_arrow_kind(ch).is_some())?,
+        [upper, lower] if is_harpoon && (glyph(upper), glyph(lower)) == (Some('↼'), Some('⇁')) => {
+            '⇋'
+        }
+        _ => return None,
+    };
+    Some(ch.to_string())
 }

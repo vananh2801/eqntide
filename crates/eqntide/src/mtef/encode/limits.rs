@@ -13,6 +13,13 @@ use crate::mtef::{
     TM_SUMOP, TM_UNION, TV_BO_SUM, TV_INT_1, TV_INT_2, TV_INT_3, TV_INT_CCW_LOOP, TV_INT_CW_LOOP,
     TV_INT_LOOP,
 };
+use crate::symbols::arrows::extensible_arrow_text;
+use crate::symbols::embellishments::{
+    canonical_over_accent, is_overbar, is_overbrace_char, is_overbracket_char, is_underbar,
+    is_underbrace_char, is_underbracket_char,
+};
+use crate::symbols::functions::is_limit_function;
+use crate::symbols::operators::is_big_op_glyph;
 use crate::symbols::prime_order;
 
 use super::dispatch::unwrap_leaf_text;
@@ -29,9 +36,9 @@ impl super::MathmlEncoder {
         let sup_text = sup_node.map(|child| child.text.trim()).unwrap_or("");
 
         // Case A: Extensible arrow with above and/or below labels.
-        if is_extensible_arrow_str(base_text)
-            && !is_extensible_arrow_str(sub_text)
-            && !is_extensible_arrow_str(sup_text)
+        if extensible_arrow_text(base_text).is_some()
+            && extensible_arrow_text(sub_text).is_none()
+            && extensible_arrow_text(sup_text).is_none()
         {
             let sub = self.nth(node, 1)?;
             let sup = self.nth(node, 2)?;
@@ -41,7 +48,7 @@ impl super::MathmlEncoder {
         }
 
         // Case B: Standalone big operator with limits.
-        if is_bigop_str(base_text) {
+        if is_big_op_glyph(base_text) {
             let sub = self.nth(node, 1)?;
             let sup = self.nth(node, 2)?;
             let lower_opt = (!sub.is_empty()).then_some(sub.as_slice());
@@ -135,7 +142,7 @@ impl super::MathmlEncoder {
                 let label = self.nth(node, 1)?;
                 return Ok(overbracket(&main, &label));
             }
-            if is_bar_str(inner_over_text) && is_bar_str(over_text) {
+            if is_overbar(inner_over_text) && is_overbar(over_text) {
                 let main = self.nth(inner_base, 0)?;
                 return Ok(double_overbar(&main));
             }
@@ -152,7 +159,8 @@ impl super::MathmlEncoder {
         }
 
         // Extensible arrow with label only on top.
-        if is_extensible_arrow_str(base_text) && !is_extensible_arrow_str(over_text) {
+        if extensible_arrow_text(base_text).is_some() && extensible_arrow_text(over_text).is_none()
+        {
             let over = self.nth(node, 1)?;
             return Ok(extensible_arrow(
                 base_text,
@@ -162,7 +170,7 @@ impl super::MathmlEncoder {
         }
 
         // Big operator with upper limit only.
-        if is_bigop_str(base_text) {
+        if is_big_op_glyph(base_text) {
             let over = self.nth(node, 1)?;
             let upper_opt = (!over.is_empty()).then_some(over.as_slice());
             let sum_style = node.attr("data-limloc") != Some("subSup");
@@ -177,37 +185,32 @@ impl super::MathmlEncoder {
 
         let base = self.nth(node, 0)?;
 
-        match over_text {
-            "\u{21BC}" | "\u{20D0}" | "\u{21BD}" => Ok(harpoon_arrow(&base, true)),
-            "\u{21C0}" | "\u{20D1}" | "\u{21C1}" => Ok(harpoon_arrow(&base, false)),
-            "\u{2194}" | "\u{20E1}" | "\u{27F7}" => Ok(vector_arrow(&base, "↔")),
-            "\u{2190}" | "\u{20D6}" | "\u{27F5}" => Ok(vector_arrow(&base, "←")),
-            "\u{2192}" | "\u{20D7}" | "\u{27F6}" => Ok(vector_arrow(&base, "→")),
-            "\u{033F}" | "==" | "═" => Ok(double_overbar(&base)),
-            "\u{0304}" | "\u{0305}" | "\u{00AF}" | "\u{203E}" | "\u{02C9}" | "―" | "-" | "_" => {
-                Ok(overbar(&base))
-            }
-            "~" | "\u{02DC}" | "\u{0303}" | "\u{223C}" => Ok(over_tilde(&base)),
+        let accent = if over_text == "`" {
+            over_text
+        } else {
+            canonical_over_accent(over_text).unwrap_or(over_text)
+        };
+        match accent {
+            "\u{20D0}" => Ok(harpoon_arrow(&base, true)),
+            "\u{20D1}" => Ok(harpoon_arrow(&base, false)),
+            "\u{20E1}" => Ok(vector_arrow(&base, "↔")),
+            "\u{20D6}" => Ok(vector_arrow(&base, "←")),
+            "\u{20D7}" => Ok(vector_arrow(&base, "→")),
+            "\u{033F}" => Ok(double_overbar(&base)),
+            _ if is_overbar(over_text) => Ok(overbar(&base)),
+            "\u{0303}" => Ok(over_tilde(&base)),
             "\u{2312}" | "\u{23DC}" | "\u{2322}" | "\u{25DC}" | "\u{23DF}" | "\u{0311}" => {
                 Ok(over_arc(&base))
             }
-            "^" | "\u{0302}" | "\u{02C6}" => Ok(over_hat(&base)),
-            "\u{030C}" | "\u{02C7}" => Ok(overscript(&base, &char_record(TF_TEXT, 0x02C7))),
-            "\u{00B0}" | "\u{02DA}" | "\u{030A}" => {
-                Ok(overscript(&base, &char_record(TF_SYMBOL, 0x00B0)))
-            }
+            "\u{0302}" => Ok(over_hat(&base)),
+            "\u{030C}" => Ok(overscript(&base, &char_record(TF_TEXT, 0x02C7))),
+            "\u{030A}" => Ok(overscript(&base, &char_record(TF_SYMBOL, 0x00B0))),
             "\u{FE39}" => Ok(joint_status(&base)),
-            "\u{02D9}" | "\u{0307}" | "." | "\u{00B7}" if is_single_char_record(&base) => {
-                Ok(attach_embell(base, EMB_1DOT))
-            }
-            "\u{00A8}" | "\u{0308}" | ".." if is_single_char_record(&base) => {
-                Ok(attach_embell(base, EMB_2DOT))
-            }
-            "\u{20DB}" | "..." | "\u{2026}" if is_single_char_record(&base) => {
-                Ok(attach_embell(base, EMB_3DOT))
-            }
+            "\u{0307}" if is_single_char_record(&base) => Ok(attach_embell(base, EMB_1DOT)),
+            "\u{0308}" if is_single_char_record(&base) => Ok(attach_embell(base, EMB_2DOT)),
+            "\u{20DB}" if is_single_char_record(&base) => Ok(attach_embell(base, EMB_3DOT)),
             "\u{20DC}" if is_single_char_record(&base) => Ok(attach_embell(base, EMB_4DOT)),
-            "'" | "\u{2032}" | "\u{00B4}" | "\u{0301}" if is_single_char_record(&base) => {
+            "'" | "\u{2032}" | "\u{0301}" if is_single_char_record(&base) => {
                 Ok(attach_embell(base, EMB_1PRIME))
             }
             "''" | "\u{2033}" if is_single_char_record(&base) => {
@@ -217,7 +220,7 @@ impl super::MathmlEncoder {
                 Ok(attach_embell(base, EMB_3PRIME))
             }
             "`" | "\u{2035}" if is_single_char_record(&base) => Ok(attach_embell(base, EMB_BPRIME)),
-            "\u{2323}" | "\u{23DD}" | "\u{0306}" | "\u{02D8}" if is_single_char_record(&base) => {
+            "\u{2323}" | "\u{23DD}" | "\u{0306}" if is_single_char_record(&base) => {
                 Ok(attach_embell(base, EMB_SMILE))
             }
             _ => {
@@ -255,7 +258,7 @@ impl super::MathmlEncoder {
                 let label = self.nth(node, 1)?;
                 return Ok(underbracket(&main, &label));
             }
-            if is_underbar_str(inner_under_text) && is_underbar_str(under_text) {
+            if is_underbar(inner_under_text) && is_underbar(under_text) {
                 let main = self.nth(inner_base, 0)?;
                 return Ok(double_underbar(&main));
             }
@@ -272,7 +275,8 @@ impl super::MathmlEncoder {
         }
 
         // Extensible arrow with label only below.
-        if is_extensible_arrow_str(base_text) && !is_extensible_arrow_str(under_text) {
+        if extensible_arrow_text(base_text).is_some() && extensible_arrow_text(under_text).is_none()
+        {
             let under = self.nth(node, 1)?;
             return Ok(extensible_arrow(
                 base_text,
@@ -282,7 +286,7 @@ impl super::MathmlEncoder {
         }
 
         // Big operator with lower limit only.
-        if is_bigop_str(base_text) {
+        if is_big_op_glyph(base_text) {
             let under = self.nth(node, 1)?;
             let lower_opt = (!under.is_empty()).then_some(under.as_slice());
             let sum_style = node.attr("data-limloc") != Some("subSup");
@@ -301,7 +305,7 @@ impl super::MathmlEncoder {
         if matches!(under_text, "\u{0333}" | "==" | "═") {
             return Ok(double_underbar(&base));
         }
-        if is_underbar_str(under_text) {
+        if is_underbar(under_text) {
             return Ok(underbar(&base));
         }
 
@@ -368,12 +372,12 @@ pub(super) fn extract_bigop_parts(
     match node.tag.as_str() {
         "mo" | "mstyle" | "mrow" => {
             let text = unwrap_leaf_text(node)?;
-            is_bigop_str(text).then_some((text, None, None, explicit_sum_style.unwrap_or(true)))
+            is_big_op_glyph(text).then_some((text, None, None, explicit_sum_style.unwrap_or(true)))
         }
         "munder" => {
             let base = node.children.first()?;
             let text = unwrap_leaf_text(base)?;
-            is_bigop_str(text).then_some((
+            is_big_op_glyph(text).then_some((
                 text,
                 node.children.get(1),
                 None,
@@ -383,7 +387,7 @@ pub(super) fn extract_bigop_parts(
         "mover" => {
             let base = node.children.first()?;
             let text = unwrap_leaf_text(base)?;
-            is_bigop_str(text).then_some((
+            is_big_op_glyph(text).then_some((
                 text,
                 None,
                 node.children.get(1),
@@ -393,7 +397,7 @@ pub(super) fn extract_bigop_parts(
         "munderover" => {
             let base = node.children.first()?;
             let text = unwrap_leaf_text(base)?;
-            is_bigop_str(text).then_some((
+            is_big_op_glyph(text).then_some((
                 text,
                 node.children.get(1),
                 node.children.get(2),
@@ -403,7 +407,7 @@ pub(super) fn extract_bigop_parts(
         "msub" => {
             let base = node.children.first()?;
             let text = unwrap_leaf_text(base)?;
-            is_bigop_str(text).then_some((
+            is_big_op_glyph(text).then_some((
                 text,
                 node.children.get(1),
                 None,
@@ -413,7 +417,7 @@ pub(super) fn extract_bigop_parts(
         "msup" => {
             let base = node.children.first()?;
             let text = unwrap_leaf_text(base)?;
-            is_bigop_str(text).then_some((
+            is_big_op_glyph(text).then_some((
                 text,
                 None,
                 node.children.get(1),
@@ -423,7 +427,7 @@ pub(super) fn extract_bigop_parts(
         "msubsup" => {
             let base = node.children.first()?;
             let text = unwrap_leaf_text(base)?;
-            is_bigop_str(text).then_some((
+            is_big_op_glyph(text).then_some((
                 text,
                 node.children.get(1),
                 node.children.get(2),
@@ -499,79 +503,4 @@ pub(super) fn encode_bigop_template(
             sum_bit,
         ),
     }
-}
-
-fn is_bigop_str(text: &str) -> bool {
-    let mut chars = text.chars();
-    match (chars.next(), chars.next()) {
-        (Some(ch), None) => {
-            crate::symbols::operators::is_big_op(ch)
-                || crate::symbols::operators::is_integral(ch)
-                || matches!(ch, '\u{2232}' | '\u{2233}')
-        }
-        _ => false,
-    }
-}
-
-fn is_limit_function(text: &str) -> bool {
-    matches!(
-        text,
-        "lim"
-            | "max"
-            | "min"
-            | "sup"
-            | "inf"
-            | "det"
-            | "gcd"
-            | "lcm"
-            | "Pr"
-            | "limsup"
-            | "liminf"
-            | "lim sup"
-            | "lim inf"
-    )
-}
-
-fn is_extensible_arrow_str(text: &str) -> bool {
-    !text.is_empty()
-        && (text.contains('→')
-            || text.contains('←')
-            || text.contains('↔')
-            || text.contains('⇄')
-            || text.contains('⇌')
-            || text.contains('\u{27F5}')
-            || text.contains('\u{27F6}')
-            || text.contains('\u{27F7}')
-            || text.contains('\u{21C4}')
-            || text.contains('\u{21CC}'))
-}
-
-fn is_overbrace_char(text: &str) -> bool {
-    matches!(text, "\u{23DE}" | "\u{FE37}")
-}
-
-fn is_underbrace_char(text: &str) -> bool {
-    matches!(text, "\u{23DF}" | "\u{FE38}")
-}
-
-fn is_overbracket_char(text: &str) -> bool {
-    matches!(text, "\u{23B4}" | "\u{FE47}")
-}
-
-fn is_underbracket_char(text: &str) -> bool {
-    matches!(text, "\u{23B5}" | "\u{FE48}")
-}
-
-fn is_bar_str(text: &str) -> bool {
-    matches!(
-        text,
-        "\u{0304}" | "\u{0305}" | "\u{00AF}" | "\u{203E}" | "\u{02C9}" | "―" | "-" | "_"
-    )
-}
-
-fn is_underbar_str(text: &str) -> bool {
-    matches!(
-        text,
-        "_" | "-" | "―" | "\u{02C9}" | "\u{0332}" | "\u{0331}" | "\u{203E}" | "\u{00AF}"
-    )
 }

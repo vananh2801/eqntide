@@ -47,25 +47,10 @@ pub fn preview_template(source: &str) -> Result<MathNode, String> {
 /// Preserves `#?` insertion markers for tooltips and shortcut settings while keeping
 /// `\bot` unchanged for the Logic contradiction tile.
 pub fn tooltip_source(source: &str) -> Cow<'static, str> {
+    if let Some(mapped) = crate::mathml_to_latex::symbol_export_override(source) {
+        return Cow::Borrowed(mapped);
+    }
     let static_replacement = match source {
-        r"\degree" => Some(r"^\circ"),
-        r"\prime" => Some("'"),
-        r"\dprime" => Some("''"),
-        r"\trprime" => Some("'''"),
-        r"\omicron" => Some("o"),
-        r"\Alpha" => Some("A"),
-        r"\Beta" => Some("B"),
-        r"\Chi" => Some("X"),
-        r"\Epsilon" => Some("E"),
-        r"\Eta" => Some("H"),
-        r"\Iota" => Some("I"),
-        r"\Kappa" => Some("K"),
-        r"\Mu" => Some("M"),
-        r"\Nu" => Some("N"),
-        r"\Omicron" => Some("O"),
-        r"\Rho" => Some("P"),
-        r"\Tau" => Some("T"),
-        r"\Zeta" => Some("Z"),
         r"\enclose{box}{#?}" => Some(r"\boxed{#?}"),
         r"\lim_{#? \to #?}" => Some(r"\lim_{#? \rightarrow #?}"),
         r"\left\langle #? \middle| #? \right\rangle" => Some(r"\left\langle #? | #? \right\rangle"),

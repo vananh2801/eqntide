@@ -1,12 +1,13 @@
 //! Template insertion, matrix resizing, and fence-to-system promotion.
 
+use eqntide::symbols::operators::is_big_op_glyph;
 use eqntide::MathNode;
 
 use crate::editing::Editor;
 use crate::navigation::Caret;
 use crate::node::{
-    import_math_node, is_big_op_glyph, is_big_op_script_tag, is_effectively_empty,
-    is_style_wrapper_tag, Node, NodeId,
+    import_math_node, is_big_op_script_tag, is_effectively_empty, is_style_wrapper_tag, Node,
+    NodeId,
 };
 
 impl Editor {

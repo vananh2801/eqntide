@@ -1,7 +1,9 @@
 //! OMML text runs, normal-text formatting, and math token classification.
 
 use crate::mathml::MathNode;
-use crate::symbols::operators::{OMML_OPERATOR_ALIASES as OP_ALIASES, OMML_OPERATOR_CHARS as OPS};
+use crate::symbols::operators::{
+    is_big_op, is_integral, OMML_OPERATOR_ALIASES as OP_ALIASES, OMML_OPERATOR_CHARS as OPS,
+};
 use crate::xml::Element;
 
 use super::{get_text, m_bool, m_val, NS_M};
@@ -144,6 +146,8 @@ fn word_on_off(properties: Option<&Element>, local: &str) -> Option<bool> {
 fn is_operator_char(ch: char) -> bool {
     OPS.contains(ch)
         || OP_ALIASES.contains(&ch)
+        || is_big_op(ch)
+        || is_integral(ch)
         || crate::symbols::fences::is_open(ch)
         || crate::symbols::fences::is_close(ch)
         || crate::symbols::fences::is_bar(ch)

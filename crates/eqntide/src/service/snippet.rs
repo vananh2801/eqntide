@@ -1,6 +1,7 @@
 //! Selective snippet encoding and returned artifact bytes.
 
 use super::*;
+use crate::docx::pptx_omml::build_omml_pptx;
 use crate::{mathml_to_mtef_bytes, mathml_to_omml_xml, render_emf_with_mtef, render_preview};
 
 /// Convert a single equation snippet between supported formats (`omml`, `mathtype`,
@@ -148,7 +149,7 @@ pub fn convert_snippet(
                     format!("OMML conversion failed: {err}"),
                 )
             })?;
-            let pptx_bytes = pptx_omml::build_omml_pptx(&math, req.font_pt).map_err(|err| {
+            let pptx_bytes = build_omml_pptx(&math, req.font_pt).map_err(|err| {
                 ServiceError::new(
                     ServiceErrorKind::Execution,
                     format!("PPTX build failed: {err}"),

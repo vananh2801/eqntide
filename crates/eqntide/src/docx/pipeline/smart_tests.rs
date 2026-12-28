@@ -1,4 +1,5 @@
 use super::*;
+use crate::docx::package::add_relationship;
 use crate::docx::test_support::*;
 use crate::docx::to_omml::{collect_referenced_rids, find_mathtype_ole_in_subtree};
 use crate::omml::decode::NS_M;

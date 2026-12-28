@@ -4,16 +4,17 @@
 //! Backspace/Delete inside an empty slot first selects the enclosing structure
 //! (or removes an empty multi-row table row), and a second press deletes it.
 
+use eqntide::mathml::is_fenced_eval_bar_base;
+use eqntide::symbols::operators::is_big_op_glyph;
 use eqntide::MathNode;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::editing::{char_byte_offset, Editor};
 use crate::navigation::{Caret, Move};
 use crate::node::{
-    clear_as_tag, import_math_node, is_big_op_glyph, is_big_op_script_tag,
-    is_binary_slot_template_row, is_effectively_empty, is_empty_fence_gap, is_fence_mrow,
-    is_fenced_eval_bar_base, is_sole_in_fence_segment, is_structure_tag, is_style_wrapper_tag,
-    is_variable_arity_container, Node, NodeId,
+    clear_as_tag, import_math_node, is_big_op_script_tag, is_binary_slot_template_row,
+    is_effectively_empty, is_empty_fence_gap, is_fence_mrow, is_sole_in_fence_segment,
+    is_structure_tag, is_style_wrapper_tag, is_variable_arity_container, Node, NodeId,
 };
 use crate::structures::row_end_caret;
 
