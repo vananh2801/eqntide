@@ -11,6 +11,8 @@ import shutil
 import subprocess
 import sys
 
+from workspace_version import resolve_build_tag
+
 ROOT = Path(__file__).resolve().parents[2]
 CONTAINERFILE = Path(__file__).resolve().parent / "linux-build.Containerfile"
 IMAGE_REPOSITORY = "eqntide-linux-builder"
@@ -72,23 +74,6 @@ def default_cargo_cache_dir(
         return Path(xdg_cache).expanduser() / "eqntide-portable-cargo"
     base_home = Path.home() if home is None else home
     return base_home / ".cache" / "eqntide-portable-cargo"
-
-
-def resolve_build_tag(env: dict[str, str] | None = None) -> str:
-    """Resolve the host build identity before entering the Git-free builder image."""
-    environment = os.environ if env is None else env
-    for key in ("EQNTIDE_BUILD_TAG", "GITHUB_REF_NAME"):
-        value = environment.get(key, "").strip()
-        if value:
-            return value
-    try:
-        result = subprocess.run(
-            ["git", "describe", "--tags", "--exact-match", "HEAD"],
-            cwd=ROOT, capture_output=True, text=True, check=False,
-        )
-    except OSError:
-        return ""
-    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def build_image_command(
@@ -256,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
         selinux_enforcing=is_selinux_enforcing(),
         uid=uid,
         gid=gid,
-        build_tag=resolve_build_tag(),
+        build_tag=resolve_build_tag(ROOT),
     )
     subprocess.run(command, check=True)
     return 0

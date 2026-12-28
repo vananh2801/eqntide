@@ -8,16 +8,16 @@ param(
     [string]$BaseDir = (Split-Path -Parent $PSScriptRoot)
 )
 $ErrorActionPreference = 'Stop'
-$SourceRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$SourceLayout = $SourceRoot -and (Test-Path (Join-Path $SourceRoot 'Cargo.toml')) -and (Test-Path (Join-Path $SourceRoot 'addins'))
-if ($SourceLayout -and -not $PSBoundParameters.ContainsKey('BaseDir')) {
+. (Join-Path $PSScriptRoot 'common.ps1')
+$SourceRoot = Get-EqnTideSourceRoot -ScriptDir $PSScriptRoot
+if ($SourceRoot -and -not $PSBoundParameters.ContainsKey('BaseDir')) {
     $BaseDir = $SourceRoot
 }
 $BaseDir = [IO.Path]::GetFullPath($BaseDir.TrimEnd('\', '/'))
 $Exe = [IO.Path]::GetFullPath((Join-Path $BaseDir 'eqntide-cli.exe'))
 $Desktop = [IO.Path]::GetFullPath((Join-Path $BaseDir 'eqntide-desktop.exe'))
 $LaunchScript = $PSCommandPath
-if ($SourceLayout) {
+if ($SourceRoot) {
     if (-not (Test-Path -LiteralPath $Exe)) { $Exe = Join-Path $BaseDir 'target\release\eqntide-cli.exe' }
     if (-not (Test-Path -LiteralPath $Desktop)) { $Desktop = Join-Path $BaseDir 'target\release\eqntide-desktop.exe' }
 }
@@ -41,60 +41,6 @@ function Get-OwnedDesktop {
     @(Get-CimInstance Win32_Process -Filter "Name = 'eqntide-desktop.exe'" | Where-Object {
         $_.ExecutablePath -and [IO.Path]::GetFullPath($_.ExecutablePath) -eq $Desktop
     })
-}
-
-function Get-HklmValue {
-    param(
-        [Parameter(Mandatory)][string]$SubKey,
-        [string]$Name = ''
-    )
-    $View = if ([Environment]::Is64BitOperatingSystem) {
-        [Microsoft.Win32.RegistryView]::Registry64
-    } else {
-        [Microsoft.Win32.RegistryView]::Default
-    }
-    $BaseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $View)
-    try {
-        $Key = $BaseKey.OpenSubKey($SubKey, $false)
-        if (-not $Key) { return $null }
-        try {
-            return $Key.GetValue($Name, $null)
-        } finally {
-            $Key.Dispose()
-        }
-    } finally {
-        $BaseKey.Dispose()
-    }
-}
-
-function Test-AllUserInstall {
-    param([Parameter(Mandatory)][string]$InstallDir)
-    $ProgramFilesDirs = @(
-        $env:ProgramW6432,
-        $env:ProgramFiles,
-        ${env:ProgramFiles(x86)},
-        [Environment]::GetFolderPath('ProgramFiles'),
-        [Environment]::GetFolderPath('ProgramFilesX86')
-    ) | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath(([string]$_).TrimEnd('\', '/')) } | Select-Object -Unique
-
-    foreach ($Root in $ProgramFilesDirs) {
-        if ($InstallDir.Equals($Root, [StringComparison]::OrdinalIgnoreCase) -or
-            $InstallDir.StartsWith(($Root + '\'), [StringComparison]::OrdinalIgnoreCase)) {
-            return $true
-        }
-    }
-
-    $Loc = Get-HklmValue -SubKey 'Software\Microsoft\Windows\CurrentVersion\Uninstall\EqnTide' -Name 'InstallLocation'
-    if ($Loc -and [IO.Path]::GetFullPath(([string]$Loc).TrimEnd('\', '/')).Equals($InstallDir, [StringComparison]::OrdinalIgnoreCase)) {
-        return $true
-    }
-
-    $RunCmd = Get-HklmValue -SubKey 'Software\Microsoft\Windows\CurrentVersion\Run' -Name 'EqnTideSession'
-    if ($RunCmd -and ([string]$RunCmd).IndexOf($InstallDir, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-        return $true
-    }
-
-    return $false
 }
 
 if ($Uninstall -or $Stop) {

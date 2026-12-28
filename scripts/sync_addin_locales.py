@@ -40,6 +40,8 @@ DIALOG_CODES = (
     "toggle_recovery_stopped", "toggle_unsupported_formula", "uri_handler_missing",
     "found", "converted", "skipped",
 )
+DOCUMENT_DIALOG_CODES = frozenset(("no_active_document",))
+SLIDE_DIALOG_CODES = frozenset(("no_active_slide", "omml_unsupported_in_slides"))
 HOST_DIALOG_CODES = {
     "edit_multiple_selected", "edit_select_single_equation",
     "toggle_nothing_found", "toggle_recovery_stopped",
@@ -119,6 +121,8 @@ def resolve_catalog(host, catalogs):
     group_ids = ("EqnTideEqGroup", "EqnTideToolsGroup") if host in (
         "word", "powerpoint"
     ) else ("GroupEquation", "GroupConvert")
+    excluded_dialogs = SLIDE_DIALOG_CODES if document_host else DOCUMENT_DIALOG_CODES
+    dialog_codes = [code for code in DIALOG_CODES if code not in excluded_dialogs]
     resolved = {}
     for lang, sections in catalogs.items():
         addin, dialogs = sections["addin"], sections["dialogs"]
@@ -135,7 +139,7 @@ def resolve_catalog(host, catalogs):
                         variant = "powerpoint" if host == "powerpoint" else "wps_slides"
                     source = "ribbon." + name + ".supertip." + variant
                 entries["ribbon." + control_id + "." + attribute] = addin[source]
-        for code in DIALOG_CODES:
+        for code in dialog_codes:
             source = code + "_" + host_kind if code in HOST_DIALOG_CODES else code
             entries["dialog." + code] = dialogs["addin_dialog." + source].replace(
                 "{host}", host_name
@@ -242,41 +246,9 @@ function normalizeEqnTideLanguage(raw) {
 
 function getEqnTideLanguage(forceReload) {
   if (!forceReload && g_uiLanguage !== null) return g_uiLanguage;
-  var candidates = [];
-  function pushCandidate(candidatePath) {
-    if (candidatePath && candidates.indexOf(candidatePath) === -1) candidates.push(candidatePath);
-  }
   try {
     if (typeof wps !== "undefined" && wps && wps.FileSystem && typeof wps.FileSystem.ReadFile === "function") {
-      var homePath = "";
-      var tempPath = "";
-      if (wps.Env && typeof wps.Env.GetHomePath === "function") {
-        try { homePath = String(wps.Env.GetHomePath() || ""); } catch (error) {}
-      }
-      if (wps.Env && typeof wps.Env.GetTempPath === "function") {
-        try { tempPath = String(wps.Env.GetTempPath() || ""); } catch (error) {}
-      }
-      if (homePath) {
-        homePath = homePath.replace(/\/+$/, "");
-        var macLanguage = homePath + "/Library/Application Support/com.eqntide.EqnTide/ui.language";
-        if (typeof navigator !== "undefined" && /mac/i.test(navigator.platform || "")) pushCandidate(macLanguage);
-        pushCandidate(homePath + "/.local/share/eqntide/ui.language");
-        pushCandidate(macLanguage);
-      }
-      var isWindows = (typeof navigator !== "undefined" && /win/i.test(navigator.platform || "")) ||
-        /^[A-Za-z]:[\\/]/.test(homePath) || /^[A-Za-z]:[\\/]/.test(tempPath);
-      if (isWindows) {
-        if (tempPath) {
-          var localApp = tempPath.replace(/[\\/]+Temp[\\/]?$/i, "");
-          if (localApp && localApp !== tempPath) {
-            pushCandidate(localApp.replace(/\//g, "\\") + "\\eqntide\\EqnTide\\data\\ui.language");
-          }
-        }
-        if (homePath) {
-          var winHome = homePath.replace(/[\\/]+$/, "").replace(/\//g, "\\");
-          if (winHome) pushCandidate(winHome + "\\AppData\\Local\\eqntide\\EqnTide\\data\\ui.language");
-        }
-      }
+      var candidates = getEqnTideDataFileCandidates("ui.language");
       for (var i = 0; i < candidates.length; i++) {
         try {
           var raw = wps.FileSystem.ReadFile(candidates[i]);
@@ -316,12 +288,12 @@ function hostGetSupertip(control) {
   return tAddin("ribbon." + (control && control.Id) + ".supertip");
 }
 
-EqnTideModules.register("i18n", "state");
+EqnTideModules.register("i18n", "data_paths");
 '''
 
 
 def render_wps_i18n_js(host, root=ROOT):
-    """Render a complete UTF-8 ES5 ordinary script registered after state."""
+    """Render a complete UTF-8 ES5 ordinary script registered after data-path discovery."""
     if host not in ("wps-docs", "wps-slides"):
         raise ValueError("WPS host must be wps-docs or wps-slides")
     catalog = resolve_catalog(host, load_catalogs(root))
@@ -345,7 +317,8 @@ def _replace_vba_block(original, rendered):
     return original[:start] + generated + original[stop + len(end):]
 
 
-def _atomic_write(path, content):
+def atomic_write(path, content):
+    """Replace a generated file using a temporary file in the same directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
     temporary_path = None
@@ -411,7 +384,7 @@ def main(argv=None):
         if errors:
             raise ValueError("\n".join(errors))
         for path, content in planned:
-            _atomic_write(path, content)
+            atomic_write(path, content)
             print("Updated " + str(path))
         return 0
     except (OSError, ValueError, KeyError, TypeError) as error:

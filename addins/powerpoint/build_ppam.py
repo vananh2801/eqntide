@@ -1,23 +1,18 @@
-import io
-import math
-import os
 from pathlib import Path
 import struct
 import sys
-import uuid
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "addins/shared"))
 
-try:
-    import ms_ovba  # noqa: F401
-    import olefile  # noqa: F401
-    import oletools  # noqa: F401
-except ImportError:
-    for site_dir in sorted(Path.home().glob(".local/lib/python*/site-packages"), reverse=True):
-        if (site_dir / "ms_ovba").is_dir() and str(site_dir) not in sys.path:
-            sys.path.insert(0, str(site_dir))
+from cfb_entries import _cfb_dir_entry
+from customui import write_customui
+from vba_ole2 import build_vba_ole2
+from vba_project import (
+    add_common_references, find_build_dependencies, read_vba_source,
+    verify_macro_modules, verify_vba_ole2,
+)
 
 UI_ONLY = "--ui-only" in sys.argv[1:]
 
@@ -27,6 +22,8 @@ EVENTS_CLASS_NAME = "EqnTideEvents"
 _VBA_PROJECT_VERSION = 0x00B5  # Office 2016+ VBA7.1; empty cache forces PowerPoint to compile source
 
 if not UI_ONLY:
+    find_build_dependencies()
+
     from excel_press import CompressedVBA
     from filetime_compat import patch_filetime
 
@@ -34,9 +31,6 @@ if not UI_ONLY:
 
     from ms_ovba.vbaProject import VbaProject
     from ms_ovba.Models.Entities.std_module import StdModule
-    from ms_ovba.Models.Entities.reference import Reference
-    from ms_ovba.Models.Entities.reference_registered import ReferenceRegistered
-    from ms_ovba.Models.Fields.libid_reference import LibidReference
     from ms_ovba.Views.dirStream import DirStream
     from ms_ovba.Views.project import Project
     from ms_ovba.Views.projectWm import ProjectWm
@@ -47,97 +41,10 @@ if not UI_ONLY:
     configure_project_views(PROJECT_NAME)
 
 
-# ---------------------------------------------------------------------------
-# Clean MS-CFB (OLE2) builder
-# ---------------------------------------------------------------------------
-from cfb_entries import (
-    _ENDOFCHAIN, _FREESECT, _FATSECT, _NOSTREAM, _SECTOR_SIZE,
-    _MINI_SECTOR_SIZE, _MINI_CUTOFF, _FAT_PER_SECTOR,
-    _cfb_dir_entry, _cfb_empty_entry,
-)
-
-
-def build_vba_ole2(streams: dict[str, bytes]) -> bytes:
-    """Package PowerPoint VBA streams into a clean MS-CFB v3 container."""
+def build_directory_tree(info, mini_start, mini_size):
+    """Lay out the host-specific directory entries and red-black trees."""
     mod_stream = f"VBA/{MODULE_NAME}"
     events_stream = f"VBA/{EVENTS_CLASS_NAME}"
-    stream_order = [
-        mod_stream,
-        events_stream,
-        "VBA/_VBA_PROJECT",
-        "VBA/dir",
-        "PROJECTwm",
-        "PROJECT",
-    ]
-    small = [path for path in stream_order if len(streams[path]) < _MINI_CUTOFF]
-    large = [path for path in stream_order if len(streams[path]) >= _MINI_CUTOFF]
-
-    info: dict[str, tuple[int, int]] = {}
-
-    mini_stream = bytearray()
-    mini_fat = bytearray()
-    for path in small:
-        data = streams[path]
-        start_mini = len(mini_stream) // _MINI_SECTOR_SIZE
-        info[path] = (start_mini, len(data))
-        mini_stream += data
-        mini_stream += b"\x00" * ((-len(mini_stream)) % _MINI_SECTOR_SIZE)
-        n_mini = max(1, math.ceil(len(data) / _MINI_SECTOR_SIZE))
-        for idx in range(n_mini - 1):
-            mini_fat += struct.pack("<I", start_mini + idx + 1)
-        mini_fat += struct.pack("<I", _ENDOFCHAIN)
-
-    ms_logical = len(mini_stream)
-    mini_stream += b"\x00" * ((-len(mini_stream)) % _SECTOR_SIZE)
-    ms_sectors = len(mini_stream) // _SECTOR_SIZE if mini_stream else 0
-    mfat_sectors = max(1, math.ceil(len(mini_fat) / _SECTOR_SIZE))
-    while len(mini_fat) < mfat_sectors * _SECTOR_SIZE:
-        mini_fat += struct.pack("<I", _FREESECT)
-
-    large_blobs = {
-        path: streams[path] + b"\x00" * ((-len(streams[path])) % _SECTOR_SIZE)
-        for path in large
-    }
-    large_total = sum(len(blob) // _SECTOR_SIZE for blob in large_blobs.values())
-    dir_sectors = 2
-
-    fat_sectors = 1
-    while True:
-        total = fat_sectors + dir_sectors + mfat_sectors + ms_sectors + large_total
-        if math.ceil(total / _FAT_PER_SECTOR) <= fat_sectors:
-            break
-        fat_sectors += 1
-
-    dir_start = fat_sectors
-    mfat_start = dir_start + dir_sectors
-    ms_start = mfat_start + mfat_sectors
-    cur = ms_start + ms_sectors
-    for path in large:
-        info[path] = (cur, len(streams[path]))
-        cur += len(large_blobs[path]) // _SECTOR_SIZE
-
-    fat = bytearray()
-    for _ in range(fat_sectors):
-        fat += struct.pack("<I", _FATSECT)
-    for idx in range(dir_sectors - 1):
-        fat += struct.pack("<I", dir_start + idx + 1)
-    fat += struct.pack("<I", _ENDOFCHAIN)
-    for idx in range(mfat_sectors - 1):
-        fat += struct.pack("<I", mfat_start + idx + 1)
-    fat += struct.pack("<I", _ENDOFCHAIN)
-    if ms_sectors > 0:
-        for idx in range(ms_sectors - 1):
-            fat += struct.pack("<I", ms_start + idx + 1)
-        fat += struct.pack("<I", _ENDOFCHAIN)
-    for path in large:
-        start_s, _ = info[path]
-        sector_count = len(large_blobs[path]) // _SECTOR_SIZE
-        for idx in range(sector_count - 1):
-            fat += struct.pack("<I", start_s + idx + 1)
-        fat += struct.pack("<I", _ENDOFCHAIN)
-    while len(fat) < fat_sectors * _SECTOR_SIZE:
-        fat += struct.pack("<I", _FREESECT)
-
     # Directory RB-trees sorted by (len(name), name.upper()) per MS-CFB 2.6.4:
     #   Root Entry (0) -> child 7 (PROJECT)
     #     PROJECT (7, len=7, black): left 1 (VBA, len=3, red), right 6 (PROJECTwm, len=9, red)
@@ -151,8 +58,8 @@ def build_vba_ole2(streams: dict[str, bytes]) -> bytes:
         5,
         color=1,
         child=7,
-        start=ms_start if ms_sectors > 0 else _ENDOFCHAIN,
-        size=ms_logical,
+        start=mini_start,
+        size=mini_size,
     )
     entries += _cfb_dir_entry("VBA", 1, color=0, child=4, start=0, size=0)
     entries += _cfb_dir_entry(
@@ -202,44 +109,12 @@ def build_vba_ole2(streams: dict[str, bytes]) -> bytes:
         start=info["PROJECT"][0],
         size=info["PROJECT"][1],
     )
-    while len(entries) < dir_sectors * _SECTOR_SIZE:
-        entries += _cfb_empty_entry()
-
-    hdr = bytearray(512)
-    hdr[0:8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
-    struct.pack_into("<H", hdr, 24, 0x003E)
-    struct.pack_into("<H", hdr, 26, 0x0003)
-    struct.pack_into("<H", hdr, 28, 0xFFFE)
-    struct.pack_into("<H", hdr, 30, 9)
-    struct.pack_into("<H", hdr, 32, 6)
-    struct.pack_into("<I", hdr, 44, fat_sectors)
-    struct.pack_into("<I", hdr, 48, dir_start)
-    struct.pack_into("<I", hdr, 56, _MINI_CUTOFF)
-    struct.pack_into("<I", hdr, 60, mfat_start)
-    struct.pack_into("<I", hdr, 64, mfat_sectors)
-    struct.pack_into("<I", hdr, 68, _ENDOFCHAIN)
-    struct.pack_into("<I", hdr, 72, 0)
-    for idx in range(min(fat_sectors, 109)):
-        struct.pack_into("<I", hdr, 76 + idx * 4, idx)
-    for idx in range(fat_sectors, 109):
-        struct.pack_into("<I", hdr, 76 + idx * 4, _FREESECT)
-
-    out = bytearray(hdr) + fat + entries + mini_fat + mini_stream
-    for path in large:
-        out += large_blobs[path]
-    return bytes(out)
+    return entries
 
 
 PPAM_PATH = ROOT / "addins/powerpoint/EqnTide.ppam"
 BAS_PATH = ROOT / "addins/powerpoint/EqnTide.bas"
 EVENTS_CLS_PATH = ROOT / "addins/powerpoint/EqnTideEvents.cls"
-RIBBON_IMAGES = (
-    ("iconInsertEq", "images/pencil-plus.png", ROOT / "assets/icons/generated/office-ribbon/pencil-plus-32.png"),
-    ("iconEditEq", "images/edit.png", ROOT / "assets/icons/generated/office-ribbon/edit-32.png"),
-    ("iconToggleLatex", "images/tex.png", ROOT / "assets/icons/generated/office-ribbon/tex-32.png"),
-    ("iconBatchConv", "images/file-type-docx.png", ROOT / "assets/icons/generated/office-ribbon/file-type-docx-32.png"),
-)
-
 if UI_ONLY:
     with zipfile.ZipFile(PPAM_PATH, "r") as existing_ppam:
         vba_bytes = existing_ppam.read("ppt/vbaProject.bin")
@@ -249,40 +124,14 @@ else:
     proj.project_id = "{7B4E2D90-6C15-4F8A-9E31-51B7F2A08D19}"
     proj.include_projectwm()
 
-    lib_stdole = LibidReference(
-        uuid.UUID("{00020430-0000-0000-C000-000000000046}"),
-        "2.0",
-        "0",
-        r"C:\Windows\System32\stdole2.tlb",
-        "OLE Automation",
-    )
-    proj.add_reference(Reference(ReferenceRegistered(lib_stdole), "stdole"))
-
-    lib_office = LibidReference(
-        uuid.UUID("{2DF8D04C-5BFA-101B-BDE5-00AA0044DE52}"),
-        "2.0",
-        "0",
-        r"C:\Program Files\Common Files\Microsoft Shared\OFFICE16\MSO.DLL",
-        "Microsoft Office 16.0 Object Library",
-    )
-    proj.add_reference(Reference(ReferenceRegistered(lib_office), "Office"))
+    add_common_references(proj)
 
     mod = StdModule(MODULE_NAME)
-    raw_bas = BAS_PATH.read_bytes()
-    eqntide_src = raw_bas.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
-    try:
-        eqntide_src.decode("ascii")
-    except UnicodeDecodeError as exc:
-        raise ValueError(f"{BAS_PATH} contains non-ASCII byte at offset {exc.start}") from exc
+    eqntide_src = read_vba_source(BAS_PATH)
     proj.add_module(mod)
 
     events_mod = ClassModule(EVENTS_CLASS_NAME)
-    raw_cls = EVENTS_CLS_PATH.read_bytes()
-    events_src = raw_cls.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
-    try:
-        events_src.decode("ascii")
-    except UnicodeDecodeError as exc:
-        raise ValueError(f"{EVENTS_CLS_PATH} contains non-ASCII byte at offset {exc.start}") from exc
+    events_src = read_vba_source(EVENTS_CLS_PATH)
     proj.add_module(events_mod)
 
     raw_dir = DirStream(proj).to_bytes()
@@ -300,29 +149,15 @@ else:
         "PROJECTwm": projectwm_bytes,
         "PROJECT": project_bytes,
     }
-    vba_bytes = build_vba_ole2(streams)
+    vba_bytes = build_vba_ole2(streams, build_directory_tree, dir_sectors=2)
     print(f"Generated vbaProject.bin ({len(vba_bytes)} bytes)")
 
-    import olefile
-    from oletools.olevba import VBA_Parser, decompress_stream
-
-    with olefile.OleFileIO(io.BytesIO(vba_bytes)) as ole:
-        for required in (
-            "PROJECT",
-            "PROJECTwm",
-            "VBA/_VBA_PROJECT",
-            "VBA/dir",
-            mod_stream_name,
-            events_stream_name,
-        ):
-            assert ole.exists(required), f"Missing {required} stream"
-            ole.openstream(required).read()
-
-        dir_dec = decompress_stream(ole.openstream("VBA/dir").read())
-        assert dir_dec == raw_dir, f"VBA/dir roundtrip mismatch: {len(dir_dec)} != {len(raw_dir)}"
-        assert dir_dec[-6:] == struct.pack("<HI", 0x0010, 0), "VBA/dir missing terminator 0x0010"
-        assert decompress_stream(ole.openstream(mod_stream_name).read()) == eqntide_src
-        assert decompress_stream(ole.openstream(events_stream_name).read()) == events_src
+    compressed_sources = {
+        "VBA/dir": raw_dir,
+        mod_stream_name: eqntide_src,
+        events_stream_name: events_src,
+    }
+    verify_vba_ole2(vba_bytes, streams, compressed_sources)
 
 # 2. Prepare PresentationML OOXML components for .ppam
 content_types_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -492,32 +327,6 @@ view_props_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 table_styles_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <a:tblStyleLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"/>"""
 
-rel_entries = "\n".join(
-    f'  <Relationship Id="{rel_id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="{target}"/>'
-    for rel_id, target, _src in RIBBON_IMAGES
-)
-customui_rels = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-{rel_entries}
-</Relationships>"""
-
-customui14_xml = r"""<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui" onLoad="RibbonOnLoad">
-  <ribbon>
-    <tabs>
-      <tab id="EqnTideTab" label="EqnTide">
-        <group id="EqnTideEqGroup" getLabel="RibbonGetLabel">
-          <button id="btnInsertEquation" getLabel="RibbonGetLabel" size="large" image="iconInsertEq" onAction="RibbonInsertEquation" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
-          <button id="btnEditEquation" getLabel="RibbonGetLabel" size="large" image="iconEditEq" onAction="RibbonEditEquation" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
-          <button id="btnToggleLatex" getLabel="RibbonGetLabel" size="large" image="iconToggleLatex" onAction="RibbonToggleLatex" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
-        </group>
-        <group id="EqnTideToolsGroup" getLabel="RibbonGetLabel">
-          <button id="btnBatchConverter" getLabel="RibbonGetLabel" size="large" image="iconBatchConv" onAction="RibbonBatchConverter" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
-        </group>
-      </tab>
-    </tabs>
-  </ribbon>
-</customUI>"""
-
 # 3. Assemble .ppam ZIP
 PPAM_PATH.parent.mkdir(parents=True, exist_ok=True)
 with zipfile.ZipFile(PPAM_PATH, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -535,17 +344,11 @@ with zipfile.ZipFile(PPAM_PATH, "w", zipfile.ZIP_DEFLATED) as archive:
     archive.writestr("ppt/presProps.xml", pres_props_xml)
     archive.writestr("ppt/viewProps.xml", view_props_xml)
     archive.writestr("ppt/tableStyles.xml", table_styles_xml)
-    archive.writestr("customUI/_rels/customUI14.xml.rels", customui_rels)
-    archive.writestr("customUI/customUI14.xml", customui14_xml)
-    for _rel_id, target, src_path in RIBBON_IMAGES:
-        archive.writestr(f"customUI/{target}", src_path.read_bytes())
+    write_customui(archive)
     archive.writestr("ppt/vbaProject.bin", vba_bytes)
 
 if not UI_ONLY:
-    vp = VBA_Parser(str(PPAM_PATH))
-    extracted = [(name, len(code)) for (_, _, name, code) in vp.extract_macros()]
-    vp.close()
-    assert len(extracted) == 2, f"Expected 2 extracted VBA modules, got {extracted}"
+    extracted = verify_macro_modules(PPAM_PATH, expected_count=2)
     print(f"Successfully generated: {PPAM_PATH} ({PPAM_PATH.stat().st_size} bytes), modules={extracted}")
 else:
     print(f"Successfully updated UI icons in: {PPAM_PATH} ({PPAM_PATH.stat().st_size} bytes)")

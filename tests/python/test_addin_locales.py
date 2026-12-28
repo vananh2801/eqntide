@@ -149,13 +149,9 @@ class AddinLocaleTests(unittest.TestCase):
             entries = SYNC.resolve_catalog(host, self.catalogs)["en"]
             group = "EqnTideEqGroup" if host in ("word", "powerpoint") else "GroupEquation"
             self.assertEqual(entries["ribbon." + group + ".label"], "Equations")
-            self.assertEqual(
-                {key.removeprefix("dialog.") for key in entries if key.startswith("dialog.")},
-                set(SYNC.DIALOG_CODES),
-            )
             source = {
-                "word": "addins/word/build_dotm.py",
-                "powerpoint": "addins/powerpoint/build_ppam.py",
+                "word": "addins/shared/customui.py",
+                "powerpoint": "addins/shared/customui.py",
                 "wps-docs": "addins/wps-docs/ribbon.xml",
                 "wps-slides": "addins/wps-slides/ribbon.xml",
             }[host]
@@ -168,6 +164,16 @@ class AddinLocaleTests(unittest.TestCase):
                 self.assertEqual(entries["ribbon." + control_id + ".label"], entries["ribbon." + control_id + ".screentip"])
             self.assertEqual("status.scanning" in entries, host == "word")
             self.assertEqual("progress.inserting" in entries, host == "wps-docs")
+
+    def test_dialog_codes_are_scoped_to_each_host_for_every_language(self):
+        document_only = {"no_active_document"}
+        slides_only = {"no_active_slide", "omml_unsupported_in_slides"}
+        for host in SYNC.TARGETS:
+            excluded = slides_only if host in ("word", "wps-docs") else document_only
+            for lang, entries in SYNC.resolve_catalog(host, self.catalogs).items():
+                with self.subTest(host=host, lang=lang):
+                    actual = {key.removeprefix("dialog.") for key in entries if key.startswith("dialog.")}
+                    self.assertEqual(actual, set(SYNC.DIALOG_CODES) - excluded)
 
     def test_repository_targets_pass_check(self):
         checked = self.run_sync(ROOT, "--check")
@@ -260,14 +266,21 @@ class AddinLocaleTests(unittest.TestCase):
             harness = r"""
 const assert = require("assert");
 const vm = require("vm");
-const source = require("fs").readFileSync(process.argv[1], "utf8");
+const fs = require("fs");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const paths = fs.readFileSync(process.argv[2], "utf8");
 function context(extra) {
+  const modules = ["state"];
   const ctx = Object.assign({
     EqnTideModules: {register: function(name, previous) {
-      assert.equal(name, "i18n"); assert.equal(previous, "state");
+      assert.equal(previous, modules[modules.length - 1]);
+      modules.push(name);
     }}
   }, extra || {});
-  vm.createContext(ctx); vm.runInContext(source, ctx);
+  vm.createContext(ctx);
+  vm.runInContext(paths, ctx);
+  vm.runInContext(source, ctx);
+  assert.deepEqual(modules, ["state", "data_paths", "i18n"]);
   return ctx;
 }
 let ctx = context({window: {EQNTIDE_UI_LANGUAGE: "vi"}});
@@ -307,7 +320,11 @@ for (const fixture of [
   assert.equal(ctx.getEqnTideLanguage(true), "vi");
 }
 """
-            result = subprocess.run(["node", "-e", harness, str(script)], capture_output=True, text=True, encoding="utf-8")
+            paths = ROOT / "addins" / host / "scripts/data_paths.js"
+            result = subprocess.run(
+                ["node", "-e", harness, str(script), str(paths)],
+                capture_output=True, text=True, encoding="utf-8", check=False,
+            )
             self.assertEqual(result.returncode, 0, result.stderr)
 
 

@@ -1,0 +1,16 @@
+<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui" onLoad="OnAddinLoad">
+  <ribbon>
+    <tabs>
+      <tab id="TabEqnTide" label="EqnTide">
+        <group id="GroupEquation" getLabel="GetLabel">
+          <button id="btnInsertEquation" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
+          <button id="btnEditEquation" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
+          <button id="btnToggleLatex" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
+        </group>
+        <group id="GroupConvert" getLabel="GetLabel">
+          <button id="btnBatchConverter" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
+        </group>
+      </tab>
+    </tabs>
+  </ribbon>
+</customUI>

@@ -1,6 +1,7 @@
 """Read and validate inherited product versions without building or changing Cargo state."""
 
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -11,6 +12,26 @@ PRODUCT_PACKAGES = frozenset((
     "eqntide", "eqntide-editor", "eqntide-bridge", "eqntide-cli", "eqntide-desktop",
 ))
 CLEAN_VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
+
+
+def resolve_build_tag(root, env=None, *, explicit_only=False):
+    """Resolve the release tag from overrides or an exact tag on the current commit."""
+    environment = os.environ if env is None else env
+    keys = ("EQNTIDE_BUILD_TAG",) if explicit_only else ("EQNTIDE_BUILD_TAG", "GITHUB_REF_NAME")
+    for key in keys:
+        value = environment.get(key, "").strip()
+        if value:
+            return value
+    if explicit_only:
+        return ""
+    try:
+        result = subprocess.run(
+            ["git", "describe", "--tags", "--exact-match", "HEAD"],
+            cwd=root, capture_output=True, text=True, check=False,
+        )
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def read_manifest(path):

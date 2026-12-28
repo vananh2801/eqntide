@@ -27,7 +27,9 @@ function languageFile(context) {
 function verifyRibbon(context, directory) {
   const scripts = entryScripts(directory);
   const stateIndex = scripts.indexOf('scripts/state.js');
-  assert.deepEqual(scripts.slice(stateIndex, stateIndex + 3), ['scripts/state.js', 'scripts/i18n.js', 'scripts/bridge.js']);
+  assert.deepEqual(scripts.slice(stateIndex, stateIndex + 4), [
+    'scripts/state.js', 'scripts/data_paths.js', 'scripts/i18n.js', 'scripts/bridge.js'
+  ]);
   const xml = new DOMParser().parseFromString(fs.readFileSync(path.join(directory, 'ribbon.xml'), 'utf8'), 'application/xml');
   assert.equal(xml.getElementsByTagName('tab')[0].getAttribute('label'), 'EqnTide');
   for (const tag of ['group', 'button']) {

@@ -158,55 +158,11 @@ End Sub
 ' Ribbon Callbacks & Application Double-Click Events
 ' =========================================================================
 
-Private Sub EnsureAppEvents()
-    On Error Resume Next
-    If m_AppEvents Is Nothing Then Set m_AppEvents = New EqnTideEvents
-    If m_AppEvents.App Is Nothing Then Set m_AppEvents.App = Application
-    On Error GoTo 0
-End Sub
-
 Public Sub RibbonOnLoad(ribbon As IRibbonUI)
     Set m_Ribbon = ribbon
     m_RibbonLang = ReadUiLanguage()
     EnsureAppEvents
     RefreshInsertShortcut
-End Sub
-
-Private Function ActiveRibbonLanguage() As String
-    If Len(m_RibbonLang) = 0 Then m_RibbonLang = ReadUiLanguage()
-    ActiveRibbonLanguage = m_RibbonLang
-End Function
-
-Public Sub RibbonGetLabel(control As IRibbonControl, ByRef returnedVal)
-    returnedVal = LookupAddinText(ActiveRibbonLanguage(), "ribbon." & control.ID & ".label")
-End Sub
-
-Public Sub RibbonGetScreentip(control As IRibbonControl, ByRef returnedVal)
-    returnedVal = LookupAddinText(ActiveRibbonLanguage(), "ribbon." & control.ID & ".screentip")
-End Sub
-
-Public Sub RibbonGetSupertip(control As IRibbonControl, ByRef returnedVal)
-    returnedVal = LookupAddinText(ActiveRibbonLanguage(), "ribbon." & control.ID & ".supertip")
-End Sub
-
-Public Sub RibbonInsertEquation(control As IRibbonControl)
-    EnsureAppEvents
-    InsertEquationMacro
-End Sub
-
-Public Sub RibbonEditEquation(control As IRibbonControl)
-    EnsureAppEvents
-    EditEquationMacro
-End Sub
-
-Public Sub RibbonToggleLatex(control As IRibbonControl)
-    EnsureAppEvents
-    ToggleLatexMacro
-End Sub
-
-Public Sub RibbonBatchConverter(control As IRibbonControl)
-    EnsureAppEvents
-    BatchConverterMacro
 End Sub
 
 ' =========================================================================
@@ -1914,22 +1870,6 @@ End Sub
 ' Insert / Edit Equations
 ' =========================================================================
 
-Public Sub InsertEquationMacro()
-    EditInNativeDesktop False
-End Sub
-
-Public Sub EditEquationMacro()
-    EditInNativeDesktop True
-End Sub
-
-Public Sub BatchConverterMacro()
-    On Error GoTo LaunchError
-    CreateObject("WScript.Shell").Run "eqntide://open?tab=batch", 1, False
-    Exit Sub
-LaunchError:
-    NotifyEqnTide "uri_handler_missing", "error", "Please install EqnTide desktop and register its URI handler.", allowBridge:=False
-End Sub
-
 Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
     If Not BeginNativeAction() Then Exit Sub
     Dim actionId As String, opName As String
@@ -2138,19 +2078,6 @@ EditError:
 EditorActionCleanup:
     EndNativeAction
 
-End Sub
-
-Private Sub AcknowledgeBridgeSession(ByVal sessionId As String)
-    If Len(sessionId) = 0 Then Exit Sub
-    On Error Resume Next
-    Dim ackHttp As Object
-    Set ackHttp = CreateObject("MSXML2.ServerXMLHTTP.6.0")
-    ackHttp.setTimeouts 500, 500, 1000, 1500
-    ackHttp.Open "POST", BRIDGE_ROOT & "/session/" & sessionId & "/ack", False
-    ackHttp.setRequestHeader "Content-Type", "application/json"
-    SetBridgeTokenHeader ackHttp
-    ackHttp.send "{}"
-    On Error GoTo 0
 End Sub
 
 ' =========================================================================
@@ -3355,23 +3282,6 @@ Private Function ScanRangeForMatch(ByVal probe As Object, ByVal expected As Stri
     Next chunkStart
 End Function
 
-' Delimited LaTeX needs at least two "$", or "\[" or "\("; skip /analyze/latex otherwise.
-Private Function HasDelimitedLatexCue(ByRef text As String) As Boolean
-    Dim pos As Long
-    pos = InStr(1, text, "$", vbBinaryCompare)
-    If pos > 0 Then
-        If InStr(pos + 1, text, "$", vbBinaryCompare) > 0 Then
-            HasDelimitedLatexCue = True
-            Exit Function
-        End If
-    End If
-    If InStr(1, text, "\[", vbBinaryCompare) > 0 Then
-        HasDelimitedLatexCue = True
-    ElseIf InStr(1, text, "\(", vbBinaryCompare) > 0 Then
-        HasDelimitedLatexCue = True
-    End If
-End Function
-
 Private Sub NotifyEqnTide(ByVal code As String, ByVal level As String, ByVal message As String, Optional ByVal detail As String = "", Optional ByVal foundCount As Long = -1, Optional ByVal convertedCount As Long = -1, Optional ByVal skippedCount As Long = -1, Optional ByVal operation As String = "", Optional ByVal actionId As String = "", Optional ByVal allowBridge As Boolean = True)
     Dim http As Object, token As String, payload As String
     Dim fallbackText As String, fallbackStyle As Long
@@ -3482,81 +3392,6 @@ Private Function ReadBridgeToken() As String
 TokenError:
     ReadBridgeToken = ""
 End Function
-
-Private Sub SetBridgeTokenHeader(ByVal http As Object)
-    Dim token As String
-    token = ReadBridgeToken()
-    If Len(token) > 0 Then
-        http.setRequestHeader "X-EqnTide-Token", token
-    End If
-End Sub
-
-Private Function NewActionId(ByVal prefix As String) As String
-    m_ActionSeq = m_ActionSeq + 1
-    Randomize
-    Dim tickMs As Long, randA As Long, randB As Long
-    tickMs = CLng(Timer * 1000)
-    randA = CLng(Rnd() * 65535)
-    randB = CLng(Rnd() * 65535)
-    NewActionId = prefix & "-" & Format$(Now, "yyyymmddhhnnss") & "-" & CStr(tickMs) & "-" & CStr(m_ActionSeq) & "-" & Right$("0000" & Hex$(randA), 4) & Right$("0000" & Hex$(randB), 4)
-End Function
-
-Private Function FormatSingleInvariant(ByVal num As Single) As String
-    FormatSingleInvariant = Replace$(CStr(num), ",", ".")
-End Function
-
-Private Function ParseSingleInvariant(ByVal strVal As String, ByVal fallback As Single) As Single
-    ParseSingleInvariant = fallback
-    Dim clean As String
-    clean = Trim$(strVal)
-    If Len(clean) = 0 Then Exit Function
-    On Error Resume Next
-    ParseSingleInvariant = CSng(Val(Replace$(clean, ",", ".")))
-    If Err.Number <> 0 Then ParseSingleInvariant = fallback
-    On Error GoTo 0
-End Function
-
-Private Sub ReportClientError( _
-    ByVal actionId As String, _
-    ByVal sessionId As String, _
-    ByVal operation As String, _
-    ByVal stage As String, _
-    ByVal message As String, _
-    Optional ByVal contextPreview As String = "" _
-)
-    On Error Resume Next
-    Dim cleanMsg As String
-    cleanMsg = Left$(Trim$(message), 2000)
-    If Len(cleanMsg) = 0 Then cleanMsg = "Unknown VBA error"
-    Dim cleanOp As String
-    cleanOp = Trim$(operation)
-    If Len(cleanOp) = 0 Then cleanOp = "unknown"
-    Dim cleanStage As String
-    cleanStage = Trim$(stage)
-    If Len(cleanStage) = 0 Then cleanStage = "unknown"
-
-    Dim payload As String
-    payload = "{"
-    If Len(actionId) > 0 Then payload = payload & """action_id"":" & JsonEscape(actionId) & ","
-    If Len(sessionId) > 0 Then payload = payload & """session_id"":" & JsonEscape(sessionId) & ","
-    payload = payload & """source_app"":" & JsonEscape(SOURCE_APP) & _
-              ",""operation"":" & JsonEscape(cleanOp) & _
-              ",""stage"":" & JsonEscape(cleanStage) & _
-              ",""message"":" & JsonEscape(cleanMsg)
-    If Len(contextPreview) > 0 Then
-        payload = payload & ",""context_preview"":" & JsonEscape(Left$(contextPreview, 500))
-    End If
-    payload = payload & "}"
-
-    Dim http As Object
-    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
-    http.setTimeouts 500, 500, 1000, 1500
-    http.Open "POST", BRIDGE_ROOT & "/diagnostics/client-error", False
-    http.setRequestHeader "Content-Type", "application/json"
-    SetBridgeTokenHeader http
-    http.send payload
-    On Error GoTo 0
-End Sub
 
 Private Function WaitForWordBridgeReady(ByVal maxAttempts As Long) As Boolean
     Dim attempt As Long, http As Object, ready As Boolean, deadline As Double
@@ -3705,35 +3540,6 @@ Private Function BuildBatchItemJson( _
     BuildBatchItemJson = itemHead & JsonEscapeForFormat(dataStr, fromFmt) & itemTail
 End Function
 
-Private Function OrderBatchResults(ByRef sent() As String, ByVal count As Long, ByRef results() As BatchSnippetResultItem, ByVal resultCount As Long) As Boolean
-    If resultCount <> count Then Exit Function
-    Dim expected As Object, seen As Object, identifier As String
-    Set expected = CreateObject("Scripting.Dictionary")
-    Set seen = CreateObject("Scripting.Dictionary")
-    Dim index As Long, found As Long, swap As BatchSnippetResultItem
-    For index = 0 To count - 1
-        identifier = ExtractJsonField(sent(index), "id")
-        If Len(identifier) = 0 Or expected.Exists(identifier) Then Exit Function
-        expected.Add identifier, True
-    Next index
-    For index = 0 To resultCount - 1
-        identifier = results(index).ItemId
-        If Not expected.Exists(identifier) Or seen.Exists(identifier) Then Exit Function
-        seen.Add identifier, True
-    Next index
-    For index = 0 To count - 1
-        identifier = ExtractJsonField(sent(index), "id")
-        For found = index To count - 1
-            If results(found).ItemId = identifier Then Exit For
-        Next found
-        If found >= count Then Exit Function
-        swap = results(index)
-        results(index) = results(found)
-        results(found) = swap
-    Next index
-    OrderBatchResults = True
-End Function
-
 Private Function CallBridgeSnippets( _
     ByVal actionId As String, _
     ByVal operation As String, _
@@ -3846,34 +3652,6 @@ Private Function CallBridgeEx( _
     End If
 End Function
 
-Private Function JsonEscape(ByRef s As String) As String
-    If Len(s) = 0 Then
-        JsonEscape = """"""
-        Exit Function
-    End If
-    Dim out As String
-    out = s
-    If InStr(1, out, "\", vbBinaryCompare) > 0 Then out = Replace$(out, "\", "\\", 1, -1, vbBinaryCompare)
-    If InStr(1, out, """", vbBinaryCompare) > 0 Then out = Replace$(out, """", "\""", 1, -1, vbBinaryCompare)
-    If InStr(1, out, vbCr, vbBinaryCompare) > 0 Then out = Replace$(out, vbCr, "\r", 1, -1, vbBinaryCompare)
-    If InStr(1, out, vbLf, vbBinaryCompare) > 0 Then out = Replace$(out, vbLf, "\n", 1, -1, vbBinaryCompare)
-    If InStr(1, out, vbTab, vbBinaryCompare) > 0 Then out = Replace$(out, vbTab, "\t", 1, -1, vbBinaryCompare)
-    If InStr(1, out, ChrW$(8), vbBinaryCompare) > 0 Then out = Replace$(out, ChrW$(8), "\b", 1, -1, vbBinaryCompare)
-    If InStr(1, out, ChrW$(12), vbBinaryCompare) > 0 Then out = Replace$(out, ChrW$(12), "\f", 1, -1, vbBinaryCompare)
-    ' One linear scan decides whether any remaining control character needs \u escaping.
-    If InStr(1, out, ChrW$(0), vbBinaryCompare) > 0 Or out Like "*[" & ChrW$(1) & "-" & ChrW$(31) & "]*" Then
-        Dim c As Long
-        For c = 0 To 31
-            If c <> 8 And c <> 9 And c <> 10 And c <> 12 And c <> 13 Then
-                If InStr(1, out, ChrW$(c), vbBinaryCompare) > 0 Then
-                    out = Replace$(out, ChrW$(c), "\u" & Right$("0000" & Hex$(c), 4), 1, -1, vbBinaryCompare)
-                End If
-            End If
-        Next c
-    End If
-    JsonEscape = """" & out & """"
-End Function
-
 ' Fast escape for WordOpenXML-style payloads, which never contain control characters
 ' other than CR, LF and TAB.
 Private Function JsonEscapeXml(ByRef s As String) As String
@@ -3903,6 +3681,290 @@ End Function
 Private Function ExtractJsonResult(ByRef json As String) As String
     ExtractJsonResult = ExtractJsonField(json, "result")
 End Function
+
+' Single forward pass: flat-opc batch items are parsed in place and never pre-skipped.
+Private Function ParseFlatOpcBatchResponse( _
+    ByRef json As String, _
+    ByRef outStatus As String, _
+    ByRef items() As FlatOpcBatchItem, _
+    ByRef itemCount As Long _
+) As Boolean
+    outStatus = ""
+    itemCount = 0
+
+    Dim pos As Long, nLen As Long
+    nLen = Len(json)
+    pos = 1
+    JsonSkipWs json, pos
+    If pos > nLen Then Exit Function
+    If Mid$(json, pos, 1) <> "{" Then Exit Function
+    pos = pos + 1
+
+    Dim hasStatus As Boolean, hasItems As Boolean
+    Dim key As String, valText As String, valKind As Long
+    Dim arrayEnded As Boolean, cap As Long
+    Dim rKey As String, rVal As String, rKind As Long, rValPos As Long
+    Do While JsonNextKey(json, pos, key)
+        If key = "items" And pos <= nLen And Mid$(json, pos, 1) = "[" Then
+            hasItems = True
+            pos = pos + 1
+            cap = 16
+            ReDim items(0 To cap - 1)
+            Do While JsonNextObjectElement(json, pos, arrayEnded)
+                If itemCount >= cap Then
+                    cap = cap * 2
+                    ReDim Preserve items(0 To cap - 1)
+                End If
+                pos = pos + 1
+                Do While JsonNextMember(json, pos, rKey, rVal, rKind, rValPos)
+                    Select Case rKey
+                        Case "is_equation": If rKind = JSON_BOOL Then items(itemCount).IsEquation = (rVal = "true")
+                        Case "ok": If rKind = JSON_BOOL Then items(itemCount).Ok = (rVal = "true")
+                        Case "latex": If rKind = JSON_STRING Then items(itemCount).LatexText = rVal
+                        Case "error": If rKind = JSON_STRING Then items(itemCount).ErrorText = rVal
+                    End Select
+                Loop
+                itemCount = itemCount + 1
+            Loop
+            If Not arrayEnded Then Exit Function
+        ElseIf JsonReadValue(json, pos, valText, valKind) Then
+            If key = "status" And valKind = JSON_STRING Then
+                outStatus = valText
+                hasStatus = True
+            End If
+        Else
+            Exit Function
+        End If
+    Loop
+    If hasStatus And hasItems And pos > 1 And pos <= nLen + 1 Then
+        If Mid$(json, pos - 1, 1) = "}" Then ParseFlatOpcBatchResponse = True
+    End If
+End Function
+
+' BEGIN GENERATED SHARED VBA
+' Generated by scripts/sync_addin_shared.py; do not edit.
+Private Sub EnsureAppEvents()
+    On Error Resume Next
+    If m_AppEvents Is Nothing Then Set m_AppEvents = New EqnTideEvents
+    If m_AppEvents.App Is Nothing Then Set m_AppEvents.App = Application
+    On Error GoTo 0
+End Sub
+
+Private Function ActiveRibbonLanguage() As String
+    If Len(m_RibbonLang) = 0 Then m_RibbonLang = ReadUiLanguage()
+    ActiveRibbonLanguage = m_RibbonLang
+End Function
+
+Public Sub RibbonGetLabel(control As IRibbonControl, ByRef returnedVal)
+    returnedVal = LookupAddinText(ActiveRibbonLanguage(), "ribbon." & control.ID & ".label")
+End Sub
+
+Public Sub RibbonGetScreentip(control As IRibbonControl, ByRef returnedVal)
+    returnedVal = LookupAddinText(ActiveRibbonLanguage(), "ribbon." & control.ID & ".screentip")
+End Sub
+
+Public Sub RibbonGetSupertip(control As IRibbonControl, ByRef returnedVal)
+    returnedVal = LookupAddinText(ActiveRibbonLanguage(), "ribbon." & control.ID & ".supertip")
+End Sub
+
+Public Sub RibbonInsertEquation(control As IRibbonControl)
+    EnsureAppEvents
+    InsertEquationMacro
+End Sub
+
+Public Sub RibbonEditEquation(control As IRibbonControl)
+    EnsureAppEvents
+    EditEquationMacro
+End Sub
+
+Public Sub RibbonToggleLatex(control As IRibbonControl)
+    EnsureAppEvents
+    ToggleLatexMacro
+End Sub
+
+Public Sub RibbonBatchConverter(control As IRibbonControl)
+    EnsureAppEvents
+    BatchConverterMacro
+End Sub
+
+Public Sub InsertEquationMacro()
+    EditInNativeDesktop False
+End Sub
+
+Public Sub EditEquationMacro()
+    EditInNativeDesktop True
+End Sub
+
+Public Sub BatchConverterMacro()
+    On Error GoTo LaunchError
+    CreateObject("WScript.Shell").Run "eqntide://open?tab=batch", 1, False
+    Exit Sub
+LaunchError:
+    NotifyEqnTide "uri_handler_missing", "error", "Please install EqnTide desktop and register its URI handler.", allowBridge:=False
+End Sub
+
+Private Sub AcknowledgeBridgeSession(ByVal sessionId As String)
+    If Len(sessionId) = 0 Then Exit Sub
+    On Error Resume Next
+    Dim ackHttp As Object
+    Set ackHttp = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    ackHttp.setTimeouts 500, 500, 1000, 1500
+    ackHttp.Open "POST", BRIDGE_ROOT & "/session/" & sessionId & "/ack", False
+    ackHttp.setRequestHeader "Content-Type", "application/json"
+    SetBridgeTokenHeader ackHttp
+    ackHttp.send "{}"
+    On Error GoTo 0
+End Sub
+
+' Only send text with a possible LaTeX delimiter to /analyze/latex.
+Private Function HasDelimitedLatexCue(ByRef text As String) As Boolean
+    Dim pos As Long
+    pos = InStr(1, text, "$", vbBinaryCompare)
+    If pos > 0 Then
+        If InStr(pos + 1, text, "$", vbBinaryCompare) > 0 Then
+            HasDelimitedLatexCue = True
+            Exit Function
+        End If
+    End If
+    If InStr(1, text, "\[", vbBinaryCompare) > 0 Then
+        HasDelimitedLatexCue = True
+    ElseIf InStr(1, text, "\(", vbBinaryCompare) > 0 Then
+        HasDelimitedLatexCue = True
+    End If
+End Function
+
+Private Sub SetBridgeTokenHeader(ByVal http As Object)
+    Dim token As String
+    token = ReadBridgeToken()
+    If Len(token) > 0 Then
+        http.setRequestHeader "X-EqnTide-Token", token
+    End If
+End Sub
+
+Private Function NewActionId(ByVal prefix As String) As String
+    m_ActionSeq = m_ActionSeq + 1
+    Randomize
+    Dim tickMs As Long, randA As Long, randB As Long
+    tickMs = CLng(Timer * 1000)
+    randA = CLng(Rnd() * 65535)
+    randB = CLng(Rnd() * 65535)
+    NewActionId = prefix & "-" & Format$(Now, "yyyymmddhhnnss") & "-" & CStr(tickMs) & "-" & CStr(m_ActionSeq) & "-" & Right$("0000" & Hex$(randA), 4) & Right$("0000" & Hex$(randB), 4)
+End Function
+
+Private Function FormatSingleInvariant(ByVal num As Single) As String
+    FormatSingleInvariant = Replace$(CStr(num), ",", ".")
+End Function
+
+Private Function ParseSingleInvariant(ByVal strVal As String, ByVal fallback As Single) As Single
+    ParseSingleInvariant = fallback
+    Dim clean As String
+    clean = Trim$(strVal)
+    If Len(clean) = 0 Then Exit Function
+    On Error Resume Next
+    ParseSingleInvariant = CSng(Val(Replace$(clean, ",", ".")))
+    If Err.Number <> 0 Then ParseSingleInvariant = fallback
+    On Error GoTo 0
+End Function
+
+Private Sub ReportClientError( _
+    ByVal actionId As String, _
+    ByVal sessionId As String, _
+    ByVal operation As String, _
+    ByVal stage As String, _
+    ByVal message As String, _
+    Optional ByVal contextPreview As String = "" _
+)
+    On Error Resume Next
+    Dim cleanMsg As String
+    cleanMsg = Left$(Trim$(message), 2000)
+    If Len(cleanMsg) = 0 Then cleanMsg = "Unknown VBA error"
+    Dim cleanOp As String
+    cleanOp = Trim$(operation)
+    If Len(cleanOp) = 0 Then cleanOp = "unknown"
+    Dim cleanStage As String
+    cleanStage = Trim$(stage)
+    If Len(cleanStage) = 0 Then cleanStage = "unknown"
+
+    Dim payload As String
+    payload = "{"
+    If Len(actionId) > 0 Then payload = payload & """action_id"":" & JsonEscape(actionId) & ","
+    If Len(sessionId) > 0 Then payload = payload & """session_id"":" & JsonEscape(sessionId) & ","
+    payload = payload & """source_app"":" & JsonEscape(SOURCE_APP) & _
+              ",""operation"":" & JsonEscape(cleanOp) & _
+              ",""stage"":" & JsonEscape(cleanStage) & _
+              ",""message"":" & JsonEscape(cleanMsg)
+    If Len(contextPreview) > 0 Then
+        payload = payload & ",""context_preview"":" & JsonEscape(Left$(contextPreview, 500))
+    End If
+    payload = payload & "}"
+
+    Dim http As Object
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    http.setTimeouts 500, 500, 1000, 1500
+    http.Open "POST", BRIDGE_ROOT & "/diagnostics/client-error", False
+    http.setRequestHeader "Content-Type", "application/json"
+    SetBridgeTokenHeader http
+    http.send payload
+    On Error GoTo 0
+End Sub
+
+Private Function OrderBatchResults(ByRef sent() As String, ByVal count As Long, ByRef results() As BatchSnippetResultItem, ByVal resultCount As Long) As Boolean
+    If resultCount <> count Then Exit Function
+    Dim expected As Object, seen As Object, identifier As String
+    Set expected = CreateObject("Scripting.Dictionary")
+    Set seen = CreateObject("Scripting.Dictionary")
+    Dim index As Long, found As Long, swap As BatchSnippetResultItem
+    For index = 0 To count - 1
+        identifier = ExtractJsonField(sent(index), "id")
+        If Len(identifier) = 0 Or expected.Exists(identifier) Then Exit Function
+        expected.Add identifier, True
+    Next index
+    For index = 0 To resultCount - 1
+        identifier = results(index).ItemId
+        If Not expected.Exists(identifier) Or seen.Exists(identifier) Then Exit Function
+        seen.Add identifier, True
+    Next index
+    For index = 0 To count - 1
+        identifier = ExtractJsonField(sent(index), "id")
+        For found = index To count - 1
+            If results(found).ItemId = identifier Then Exit For
+        Next found
+        If found >= count Then Exit Function
+        swap = results(index)
+        results(index) = results(found)
+        results(found) = swap
+    Next index
+    OrderBatchResults = True
+End Function
+
+Private Function JsonEscape(ByRef s As String) As String
+    If Len(s) = 0 Then
+        JsonEscape = """"""
+        Exit Function
+    End If
+    Dim out As String
+    out = s
+    If InStr(1, out, "\", vbBinaryCompare) > 0 Then out = Replace$(out, "\", "\\", 1, -1, vbBinaryCompare)
+    If InStr(1, out, """", vbBinaryCompare) > 0 Then out = Replace$(out, """", "\""", 1, -1, vbBinaryCompare)
+    If InStr(1, out, vbCr, vbBinaryCompare) > 0 Then out = Replace$(out, vbCr, "\r", 1, -1, vbBinaryCompare)
+    If InStr(1, out, vbLf, vbBinaryCompare) > 0 Then out = Replace$(out, vbLf, "\n", 1, -1, vbBinaryCompare)
+    If InStr(1, out, vbTab, vbBinaryCompare) > 0 Then out = Replace$(out, vbTab, "\t", 1, -1, vbBinaryCompare)
+    If InStr(1, out, ChrW$(8), vbBinaryCompare) > 0 Then out = Replace$(out, ChrW$(8), "\b", 1, -1, vbBinaryCompare)
+    If InStr(1, out, ChrW$(12), vbBinaryCompare) > 0 Then out = Replace$(out, ChrW$(12), "\f", 1, -1, vbBinaryCompare)
+    ' One linear scan decides whether any remaining control character needs \u escaping.
+    If InStr(1, out, ChrW$(0), vbBinaryCompare) > 0 Or out Like "*[" & ChrW$(1) & "-" & ChrW$(31) & "]*" Then
+        Dim c As Long
+        For c = 0 To 31
+            If c <> 8 And c <> 9 And c <> 10 And c <> 12 And c <> 13 Then
+                If InStr(1, out, ChrW$(c), vbBinaryCompare) > 0 Then
+                    out = Replace$(out, ChrW$(c), "\u" & Right$("0000" & Hex$(c), 4), 1, -1, vbBinaryCompare)
+                End If
+            End If
+        Next c
+    End If
+    JsonEscape = """" & out & """"
+End Function
+
 Private Sub JsonSkipWs(ByRef json As String, ByRef pos As Long)
     Dim nLen As Long, ch As String
     nLen = Len(json)
@@ -4329,65 +4391,6 @@ Private Function ParseBatchConvertResponse( _
     End If
 End Function
 
-' Single forward pass: flat-opc batch items are parsed in place and never pre-skipped.
-Private Function ParseFlatOpcBatchResponse( _
-    ByRef json As String, _
-    ByRef outStatus As String, _
-    ByRef items() As FlatOpcBatchItem, _
-    ByRef itemCount As Long _
-) As Boolean
-    outStatus = ""
-    itemCount = 0
-
-    Dim pos As Long, nLen As Long
-    nLen = Len(json)
-    pos = 1
-    JsonSkipWs json, pos
-    If pos > nLen Then Exit Function
-    If Mid$(json, pos, 1) <> "{" Then Exit Function
-    pos = pos + 1
-
-    Dim hasStatus As Boolean, hasItems As Boolean
-    Dim key As String, valText As String, valKind As Long
-    Dim arrayEnded As Boolean, cap As Long
-    Dim rKey As String, rVal As String, rKind As Long, rValPos As Long
-    Do While JsonNextKey(json, pos, key)
-        If key = "items" And pos <= nLen And Mid$(json, pos, 1) = "[" Then
-            hasItems = True
-            pos = pos + 1
-            cap = 16
-            ReDim items(0 To cap - 1)
-            Do While JsonNextObjectElement(json, pos, arrayEnded)
-                If itemCount >= cap Then
-                    cap = cap * 2
-                    ReDim Preserve items(0 To cap - 1)
-                End If
-                pos = pos + 1
-                Do While JsonNextMember(json, pos, rKey, rVal, rKind, rValPos)
-                    Select Case rKey
-                        Case "is_equation": If rKind = JSON_BOOL Then items(itemCount).IsEquation = (rVal = "true")
-                        Case "ok": If rKind = JSON_BOOL Then items(itemCount).Ok = (rVal = "true")
-                        Case "latex": If rKind = JSON_STRING Then items(itemCount).LatexText = rVal
-                        Case "error": If rKind = JSON_STRING Then items(itemCount).ErrorText = rVal
-                    End Select
-                Loop
-                itemCount = itemCount + 1
-            Loop
-            If Not arrayEnded Then Exit Function
-        ElseIf JsonReadValue(json, pos, valText, valKind) Then
-            If key = "status" And valKind = JSON_STRING Then
-                outStatus = valText
-                hasStatus = True
-            End If
-        Else
-            Exit Function
-        End If
-    Loop
-    If hasStatus And hasItems And pos > 1 And pos <= nLen + 1 Then
-        If Mid$(json, pos - 1, 1) = "}" Then ParseFlatOpcBatchResponse = True
-    End If
-End Function
-
 Private Function ExtractJsonField(ByRef json As String, ByVal field As String) As String
     Dim pos As Long
     pos = 1
@@ -4407,6 +4410,7 @@ Private Function ExtractJsonField(ByRef json As String, ByVal field As String) A
         End If
     Loop
 End Function
+' END GENERATED SHARED VBA
 
 ' BEGIN GENERATED ADDIN I18N
 ' Generated by scripts/sync_addin_locales.py; do not edit.
@@ -4457,12 +4461,6 @@ Private Function LookupAddinText_en(ByVal key As String) As String
         Case "dialog.no_active_document"
             res = ""
             res = res & "Open a document before editing equations."
-        Case "dialog.no_active_slide"
-            res = ""
-            res = res & "Open a presentation slide before editing equations" & "."
-        Case "dialog.omml_unsupported_in_slides"
-            res = ""
-            res = res & "Native OMML equations are not supported in Word."
         Case "dialog.skipped"
             res = ""
             res = res & "Skipped / Errors"
@@ -4583,13 +4581,6 @@ Private Function LookupAddinText_vi(ByVal key As String) As String
             res = ""
             res = res & "M" & ChrW$(&H1EDF) & " t" & ChrW$(&H00E0) & "i li" & ChrW$(&H1EC7) & "u tr" & ChrW$(&H01B0) & ChrW$(&H1EDB) & "c khi ch" & ChrW$(&H1EC9) & "nh s" & ChrW$(&H1EED) & "a c"
             res = res & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c."
-        Case "dialog.no_active_slide"
-            res = ""
-            res = res & "M" & ChrW$(&H1EDF) & " trang chi" & ChrW$(&H1EBF) & "u tr" & ChrW$(&H01B0) & ChrW$(&H1EDB) & "c khi ch" & ChrW$(&H1EC9) & "nh s" & ChrW$(&H1EED) & "a c" & ChrW$(&H00F4) & "ng th"
-            res = res & ChrW$(&H1EE9) & "c."
-        Case "dialog.omml_unsupported_in_slides"
-            res = ""
-            res = res & "Word kh" & ChrW$(&H00F4) & "ng h" & ChrW$(&H1ED7) & " tr" & ChrW$(&H1EE3) & " c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c OMML g" & ChrW$(&H1ED1) & "c."
         Case "dialog.skipped"
             res = ""
             res = res & "B" & ChrW$(&H1ECF) & " qua / L" & ChrW$(&H1ED7) & "i"
@@ -4750,19 +4741,6 @@ Private Function LookupAddinText_ru(ByVal key As String) As String
             res = res & ChrW$(&H0443) & ChrW$(&H043C) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0442) & " " & ChrW$(&H043F) & ChrW$(&H0435) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0434) & " "
             res = res & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043A) & ChrW$(&H0442) & ChrW$(&H0438) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430)
             res = res & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0435) & ChrW$(&H043C) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & "."
-        Case "dialog.no_active_slide"
-            res = ""
-            res = res & ChrW$(&H041E) & ChrW$(&H0442) & ChrW$(&H043A) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H0439) & ChrW$(&H0442) & ChrW$(&H0435) & " " & ChrW$(&H0441) & ChrW$(&H043B) & ChrW$(&H0430)
-            res = res & ChrW$(&H0439) & ChrW$(&H0434) & " " & ChrW$(&H043F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0437) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H0446)
-            res = res & ChrW$(&H0438) & ChrW$(&H0438) & " " & ChrW$(&H043F) & ChrW$(&H0435) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0434) & " " & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0434)
-            res = res & ChrW$(&H0430) & ChrW$(&H043A) & ChrW$(&H0442) & ChrW$(&H0438) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0435)
-            res = res & ChrW$(&H043C) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & "."
-        Case "dialog.omml_unsupported_in_slides"
-            res = ""
-            res = res & ChrW$(&H0412) & " Word " & ChrW$(&H0432) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H043D) & ChrW$(&H044B)
-            res = res & ChrW$(&H0435) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H044B) & " OMML " & ChrW$(&H043D) & ChrW$(&H0435) & " "
-            res = res & ChrW$(&H043F) & ChrW$(&H043E) & ChrW$(&H0434) & ChrW$(&H0434) & ChrW$(&H0435) & ChrW$(&H0440) & ChrW$(&H0436) & ChrW$(&H0438) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H044E)
-            res = res & ChrW$(&H0442) & ChrW$(&H0441) & ChrW$(&H044F) & "."
         Case "dialog.skipped"
             res = ""
             res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H043F) & ChrW$(&H0443) & ChrW$(&H0441) & ChrW$(&H043A) & ChrW$(&H0438) & " / " & ChrW$(&H041E) & ChrW$(&H0448)

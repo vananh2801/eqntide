@@ -12,15 +12,10 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+. (Join-Path $ScriptDir 'common.ps1')
 if (-not $PSBoundParameters.ContainsKey('BaseDir') -or -not $BaseDir) {
-    $SourceRoot = Split-Path -Parent (Split-Path -Parent $ScriptDir)
-    if ($SourceRoot -and (Test-Path -LiteralPath (Join-Path $SourceRoot 'Cargo.toml')) -and (Test-Path -LiteralPath (Join-Path $SourceRoot 'addins'))) {
-        $BaseDir = $SourceRoot
-    } elseif (Test-Path -LiteralPath (Join-Path $ScriptDir 'eqntide-desktop.exe')) {
-        $BaseDir = $ScriptDir
-    } else {
-        $BaseDir = Split-Path -Parent $ScriptDir
-    }
+    $SourceRoot = Get-EqnTideSourceRoot -ScriptDir $ScriptDir
+    $BaseDir = Get-EqnTideInstallRoot -ScriptDir $ScriptDir -RootMarker 'eqntide-desktop.exe' -SourceRoot $SourceRoot
 }
 $BaseDir = [IO.Path]::GetFullPath($BaseDir.TrimEnd('\', '/'))
 $Exe = [IO.Path]::GetFullPath((Join-Path $BaseDir 'eqntide-desktop.exe'))
@@ -34,44 +29,8 @@ function Test-IsAdministrator {
     return $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-function Test-UnderProgramFiles {
-    param([Parameter(Mandatory)][string]$Path)
-    $ProgramFilesDirs = @(
-        $env:ProgramW6432,
-        $env:ProgramFiles,
-        ${env:ProgramFiles(x86)},
-        [Environment]::GetFolderPath('ProgramFiles'),
-        [Environment]::GetFolderPath('ProgramFilesX86')
-    ) | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath(([string]$_).TrimEnd('\', '/')) } | Select-Object -Unique
-    foreach ($Root in $ProgramFilesDirs) {
-        if ($Path.Equals($Root, [StringComparison]::OrdinalIgnoreCase) -or
-            $Path.StartsWith(($Root + '\'), [StringComparison]::OrdinalIgnoreCase)) {
-            return $true
-        }
-    }
-    return $false
-}
-
-function Get-HklmRegistryView {
-    if ([Environment]::Is64BitOperatingSystem) {
-        return [Microsoft.Win32.RegistryView]::Registry64
-    }
-    return [Microsoft.Win32.RegistryView]::Default
-}
-
 function Get-HklmUriCommand {
-    $BaseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, (Get-HklmRegistryView))
-    try {
-        $CmdKey = $BaseKey.OpenSubKey('Software\Classes\eqntide\shell\open\command', $false)
-        if (-not $CmdKey) { return $null }
-        try {
-            return $CmdKey.GetValue('', $null)
-        } finally {
-            $CmdKey.Dispose()
-        }
-    } finally {
-        $BaseKey.Dispose()
-    }
+    return Get-HklmValue -SubKey 'Software\Classes\eqntide\shell\open\command'
 }
 
 function Set-HklmUriProtocol {

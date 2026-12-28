@@ -36,6 +36,21 @@ def workspace_fixture(root, version="1.6.1"):
 
 
 class WorkspaceVersionTests(unittest.TestCase):
+    def test_resolve_build_tag_uses_environment_then_exact_head(self):
+        with patch.object(versions.subprocess, "run") as run:
+            environment = {"EQNTIDE_BUILD_TAG": " v1.6.1-beta.1 ", "GITHUB_REF_NAME": "v1.6.0"}
+            self.assertEqual(versions.resolve_build_tag(ROOT, environment), "v1.6.1-beta.1")
+            environment["EQNTIDE_BUILD_TAG"] = " "
+            self.assertEqual(versions.resolve_build_tag(ROOT, environment), "v1.6.0")
+            self.assertEqual(versions.resolve_build_tag(ROOT, environment, explicit_only=True), "")
+            run.assert_not_called()
+            run.return_value = subprocess.CompletedProcess([], 0, stdout="v1.6.1\n")
+            self.assertEqual(versions.resolve_build_tag(ROOT, {}), "v1.6.1")
+            run.assert_called_once_with(
+                ["git", "describe", "--tags", "--exact-match", "HEAD"],
+                cwd=ROOT, capture_output=True, text=True, check=False,
+            )
+
     def test_all_members_are_checked_with_only_cli_in_the_default_selection(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

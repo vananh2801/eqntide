@@ -26,9 +26,23 @@ for (const host of ['wps-docs', 'wps-slides']) {
   assert.equal(context.getBridgeToken(), token);
   context.ColdStartDesktopEditor();
   assert.deepEqual(launches, [['/usr/bin/open', 'eqntide://open']]);
+  const windows = vm.createContext({ console, wps: {
+    Env: {
+      GetHomePath: () => 'C:\\Users\\test',
+      GetTempPath: () => 'D:/Local/Temp/'
+    },
+    FileSystem: { ReadFile: filename => ({
+      'D:\\Local\\eqntide\\EqnTide\\data\\bridge.token': 'temp-token',
+      'C:\\Users\\test\\AppData\\Local\\eqntide\\EqnTide\\data\\bridge.token': 'old-token',
+      'C:\\Users\\test\\AppData\\Local\\eqntide\\EqnTide\\data\\ui.language': 'ru'
+    })[filename] }
+  } });
+  loadEntry(windows, directory);
+  assert.equal(windows.getBridgeToken(), 'temp-token', host);
+  assert.equal(windows.getEqnTideLanguage(), 'ru', host);
   const withoutI18n = scripts.filter(script => script !== 'scripts/i18n.js');
   assert.throws(() => loadScripts(vm.createContext({ console }), directory, withoutI18n), /EqnTide script order/);
-  const missing = scripts.filter((_script, index) => index !== 2);
+  const missing = scripts.filter(script => script !== 'scripts/data_paths.js');
   assert.throws(() => loadScripts(vm.createContext({ console }), directory, missing), /EqnTide script order/);
   const reordered = scripts.slice();
   [reordered[1], reordered[2]] = [reordered[2], reordered[1]];

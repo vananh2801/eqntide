@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 import package_native
+from workspace_version import resolve_build_tag
 
 CHECKSUM_LINE_RE = re.compile(r"([0-9a-f]{64})  ([^\s/\\]+)")
 DEFAULT_CHANGELOG = package_native.ROOT / "CHANGELOG.md"
@@ -139,17 +140,8 @@ def _resolve_active_tag(args):
         return tag, True
     if args.tag is not None:
         return args.tag.strip(), False
-    env_tag = os.environ.get("EQNTIDE_BUILD_TAG", "").strip()
-    if env_tag:
-        return env_tag, False
-    ref_name = os.environ.get("GITHUB_REF_NAME", "").strip()
-    if ref_name and not ref:
-        return ref_name, False
-    if not ref:
-        exact_tag = package_native._git_exact_tag(root=package_native.ROOT)
-        if exact_tag:
-            return exact_tag, False
-    return "", False
+    # GitHub branch refs may also point at an exact tag. Require a build override there.
+    return resolve_build_tag(package_native.ROOT, explicit_only=bool(ref)), False
 
 
 def main():

@@ -98,15 +98,13 @@ class NativeIntegration(unittest.TestCase):
                 (stage / "scripts/install-bridge-startup.bat").read_bytes(),
                 (SCRIPTS_DIR / "install-bridge-startup.bat").read_bytes(),
             )
-            for script in ("install-session-addins.ps1", "launch-session-setup.vbs"):
+            for script in ("install-session-addins.ps1", "launch-session-setup.vbs", "common.ps1"):
                 self.assertEqual(
                     (stage / "scripts" / script).read_bytes(),
                     (SCRIPTS_DIR / script).read_bytes(),
                 )
-            self.assertEqual(
-                (stage / "register-uri.ps1").read_bytes(),
-                (SCRIPTS_DIR / "register-uri.ps1").read_bytes(),
-            )
+            for script in ("register-uri.ps1", "common.ps1"):
+                self.assertEqual((stage / script).read_bytes(), (SCRIPTS_DIR / script).read_bytes())
 
     def test_windows_all_user_nsis_configuration_legacy_retirement_and_restart(self):
         installer = (pack.ROOT / "scripts/packaging/installer.nsi").read_text(encoding="utf-8")
@@ -219,14 +217,19 @@ class NativeIntegration(unittest.TestCase):
         self.assertIn(r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\EqnTide", session_ps)
         self.assertIn("& $BridgeScript -BaseDir $BaseDir -NoStartup", session_ps)
 
-        # WOW64-safe 64-bit Program Files + HKLM Registry64 handling across all 3 scripts
+        common_ps = (SCRIPTS_DIR / "common.ps1").read_text(encoding="utf-8")
+        self.assertIn("$env:ProgramW6432", common_ps)
+        self.assertIn("[Microsoft.Win32.RegistryView]::Registry64", common_ps)
         for name, script in (
             ("install-session-addins.ps1", session_ps),
             ("install-bridge-startup.ps1", bridge_ps),
             ("register-uri.ps1", uri_ps),
         ):
-            self.assertIn("$env:ProgramW6432", script, name)
-            self.assertIn("[Microsoft.Win32.RegistryView]::Registry64", script, name)
+            self.assertRegex(script, r"(?m)^\. \(Join-Path \$\w+ 'common\.ps1'\)$", name)
+            self.assertIn("Get-EqnTideSourceRoot -ScriptDir", script, name)
+            for helper in ("Get-HklmValue", "Test-AllUserInstall", "Test-UnderProgramFiles"):
+                self.assertIn(f"function {helper} {{", common_ps)
+                self.assertNotIn(f"function {helper} {{", script, name)
             self.assertNotIn("New-Service", script, name)
             self.assertNotIn("sc.exe", script.lower(), name)
 
@@ -241,6 +244,52 @@ class NativeIntegration(unittest.TestCase):
         self.assertIn("Set-HklmUriProtocol", uri_ps)
         self.assertIn("Remove-HklmUriProtocol", uri_ps)
         self.assertIn("""$CommandValue = '"' + $Exe + '" "%1"'""", uri_ps)
+
+    @unittest.skipUnless(sys.platform == "win32", "Requires Windows PowerShell")
+    def test_windows_shared_layout_helpers_from_staged_package(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            stage = self.stage(root, True)
+            source_scripts = root / "source" / "scripts" / "install"
+            source_scripts.mkdir(parents=True)
+            source_root = source_scripts.parents[1]
+            (source_root / "Cargo.toml").touch()
+            (source_root / "addins").mkdir()
+            environment = {
+                **os.environ, "EQNTIDE_TEST_STAGE": str(stage),
+                "EQNTIDE_TEST_SOURCE_ROOT": str(source_root),
+                "EQNTIDE_TEST_SOURCE_SCRIPTS": str(source_scripts),
+                "ProgramW6432": str(root / "Program Files"),
+            }
+            script = r"""
+$ErrorActionPreference = 'Stop'
+$Stage = $env:EQNTIDE_TEST_STAGE
+$Scripts = Join-Path $Stage 'scripts'
+. (Join-Path $Scripts 'common.ps1')
+if ((Get-EqnTideSourceRoot -ScriptDir $env:EQNTIDE_TEST_SOURCE_SCRIPTS) -ne $env:EQNTIDE_TEST_SOURCE_ROOT) {
+    throw 'Source root was not found'
+}
+if (Get-EqnTideSourceRoot -ScriptDir $Scripts) { throw 'Package was classified as a source tree' }
+if ((Get-EqnTideInstallRoot -ScriptDir $Scripts -RootMarker 'word-template') -ne $Stage) {
+    throw 'Packaged session script did not resolve the parent directory'
+}
+if ((Get-EqnTideInstallRoot -ScriptDir $Stage -RootMarker 'eqntide-desktop.exe') -ne $Stage) {
+    throw 'Packaged URI script did not resolve the executable directory'
+}
+if (-not (Test-UnderProgramFiles -Path (Join-Path $env:ProgramW6432 'EqnTide'))) {
+    throw 'Program Files directory was not recognized'
+}
+if (Test-UnderProgramFiles -Path ($env:ProgramW6432 + '-other')) {
+    throw 'Program Files prefix matched an unrelated directory'
+}
+"""
+            result = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+                env=environment, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_windows_nsis_compiles_without_warnings_when_makensis_is_available(self):
         import shutil
@@ -985,17 +1034,17 @@ class LinuxPortableBuildAndAbiGateTests(unittest.TestCase):
 
         portable = self._load_portable_module()
         with patch.object(portable.subprocess, 'run') as run:
-            self.assertEqual(portable.resolve_build_tag({
+            self.assertEqual(portable.resolve_build_tag(portable.ROOT, {
                 'EQNTIDE_BUILD_TAG': ' v1.13.2-beta.1 ', 'GITHUB_REF_NAME': 'v1.13.1',
             }), 'v1.13.2-beta.1')
-            self.assertEqual(portable.resolve_build_tag({'GITHUB_REF_NAME': 'v1.13.2-beta.1'}), 'v1.13.2-beta.1')
+            self.assertEqual(portable.resolve_build_tag(portable.ROOT, {'GITHUB_REF_NAME': 'v1.13.2-beta.1'}), 'v1.13.2-beta.1')
             run.assert_not_called()
             run.return_value = subprocess.CompletedProcess([], 0, stdout='v1.13.2-beta.1\n')
-            self.assertEqual(portable.resolve_build_tag({}), 'v1.13.2-beta.1')
+            self.assertEqual(portable.resolve_build_tag(portable.ROOT, {}), 'v1.13.2-beta.1')
             run.return_value = subprocess.CompletedProcess([], 1, stdout='')
-            self.assertEqual(portable.resolve_build_tag({}), '')
+            self.assertEqual(portable.resolve_build_tag(portable.ROOT, {}), '')
             run.side_effect = FileNotFoundError('git')
-            self.assertEqual(portable.resolve_build_tag({}), '')
+            self.assertEqual(portable.resolve_build_tag(portable.ROOT, {}), '')
         for engine in ('docker', 'podman'):
             command = portable.build_container_run_command(
                 engine, 'builder:test', Path('/source'), Path('/cache'),

@@ -13,17 +13,11 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
-$SourceRoot = Split-Path -Parent (Split-Path -Parent $ScriptDir)
-$SourceLayout = $SourceRoot -and (Test-Path -LiteralPath (Join-Path $SourceRoot 'Cargo.toml')) -and (Test-Path -LiteralPath (Join-Path $SourceRoot 'addins'))
+. (Join-Path $ScriptDir 'common.ps1')
+$SourceRoot = Get-EqnTideSourceRoot -ScriptDir $ScriptDir
 
 if (-not $PSBoundParameters.ContainsKey('BaseDir') -or -not $BaseDir) {
-    if ($SourceLayout) {
-        $BaseDir = $SourceRoot
-    } elseif (Test-Path -LiteralPath (Join-Path $ScriptDir 'word-template')) {
-        $BaseDir = $ScriptDir
-    } else {
-        $BaseDir = Split-Path -Parent $ScriptDir
-    }
+    $BaseDir = Get-EqnTideInstallRoot -ScriptDir $ScriptDir -RootMarker 'word-template' -SourceRoot $SourceRoot
 }
 $BaseDir = [IO.Path]::GetFullPath($BaseDir.TrimEnd('\', '/'))
 
@@ -52,63 +46,6 @@ function Write-SessionLog {
     } catch {}
 }
 
-function Get-HklmValue {
-    param(
-        [Parameter(Mandatory)][string]$SubKey,
-        [string]$Name = ''
-    )
-    $View = if ([Environment]::Is64BitOperatingSystem) {
-        [Microsoft.Win32.RegistryView]::Registry64
-    } else {
-        [Microsoft.Win32.RegistryView]::Default
-    }
-    $BaseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $View)
-    try {
-        $Key = $BaseKey.OpenSubKey($SubKey, $false)
-        if (-not $Key) { return $null }
-        try {
-            return $Key.GetValue($Name, $null)
-        } finally {
-            $Key.Dispose()
-        }
-    } finally {
-        $BaseKey.Dispose()
-    }
-}
-
-function Test-AllUserInstall {
-    param([Parameter(Mandatory)][string]$InstallDir)
-    $ProgramFilesDirs = @(
-        $env:ProgramW6432,
-        $env:ProgramFiles,
-        ${env:ProgramFiles(x86)},
-        [Environment]::GetFolderPath('ProgramFiles'),
-        [Environment]::GetFolderPath('ProgramFilesX86')
-    ) | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath(([string]$_).TrimEnd('\', '/')) } | Select-Object -Unique
-
-    foreach ($Root in $ProgramFilesDirs) {
-        if ($InstallDir.Equals($Root, [StringComparison]::OrdinalIgnoreCase) -or
-            $InstallDir.StartsWith(($Root + '\'), [StringComparison]::OrdinalIgnoreCase)) {
-            return $true
-        }
-    }
-
-    $Loc = Get-HklmValue -SubKey 'Software\Microsoft\Windows\CurrentVersion\Uninstall\EqnTide' -Name 'InstallLocation'
-    if ($Loc) {
-        $NormalizedLoc = [IO.Path]::GetFullPath(([string]$Loc).TrimEnd('\', '/'))
-        if ($NormalizedLoc.Equals($InstallDir, [StringComparison]::OrdinalIgnoreCase)) {
-            return $true
-        }
-    }
-
-    $RunCmd = Get-HklmValue -SubKey 'Software\Microsoft\Windows\CurrentVersion\Run' -Name 'EqnTideSession'
-    if ($RunCmd -and ([string]$RunCmd).IndexOf($InstallDir, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-        return $true
-    }
-
-    return $false
-}
-
 function Get-InstalledVersion {
     param([Parameter(Mandatory)][string]$InstallDir)
     $DisplayVersion = Get-HklmValue -SubKey 'Software\Microsoft\Windows\CurrentVersion\Uninstall\EqnTide' -Name 'DisplayVersion'
@@ -117,7 +54,7 @@ function Get-InstalledVersion {
     }
 
     $CliExe = Join-Path $InstallDir 'eqntide-cli.exe'
-    if (-not (Test-Path -LiteralPath $CliExe) -and $SourceLayout) {
+    if (-not (Test-Path -LiteralPath $CliExe) -and $SourceRoot) {
         $CliExe = Join-Path $InstallDir 'target\release\eqntide-cli.exe'
     }
     if (Test-Path -LiteralPath $CliExe) {

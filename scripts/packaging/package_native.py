@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Package already-built native binaries; never builds or uploads a release."""
 import argparse
-import os
 from pathlib import Path
 import re
 import shutil
@@ -11,7 +10,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from workspace_version import validate_workspace, workspace_version
+from workspace_version import resolve_build_tag, validate_workspace, workspace_version
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = workspace_version(ROOT)
@@ -110,29 +109,9 @@ def _is_valid_prerelease_suffix(suffix):
     )
 
 
-def _git_exact_tag(root=ROOT):
-    try:
-        result = subprocess.run(
-            ["git", "describe", "--tags", "--exact-match", "HEAD"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except OSError:
-        return ""
-    if result.returncode != 0:
-        return ""
-    return result.stdout.strip()
-
-
 def resolve_release_version(crate_version=VERSION, raw_tag=None, root=ROOT):
     if raw_tag is None:
-        raw_tag = (
-            os.environ.get("EQNTIDE_BUILD_TAG", "").strip()
-            or os.environ.get("GITHUB_REF_NAME", "").strip()
-            or _git_exact_tag(root=root)
-        )
+        raw_tag = resolve_build_tag(root)
     candidate = raw_tag.strip()
     if candidate.startswith(("v", "V")):
         candidate = candidate[1:]
@@ -226,15 +205,21 @@ def populate(stage, binary_dir, windows):
     shutil.copy2(ROOT / "assets/icons/sources/tabler/LICENSE.txt", stage / "icons/tabler-LICENSE.txt")
     shutil.copytree(ROOT / "assets/fonts", stage / "fonts", ignore=shutil.ignore_patterns("*.pdf"))
     (stage / "scripts").mkdir()
-    for script in ("install-addin.sh", "install-addin.ps1", "install-addin.bat", "uninstall-addin.bat", "install-bridge-service.sh", "configure_wps.py", "install-session-addins.py", "install-bridge-startup.ps1", "install-bridge-startup.bat"):
-        shutil.copy2(ROOT / "scripts/install" / script, stage / "scripts" / script)
+    installer_dir = ROOT / "scripts/install"
+    for script in (
+        "install-addin.sh", "install-addin.ps1", "install-addin.bat", "uninstall-addin.bat",
+        "install-bridge-service.sh", "configure_wps.py", "install-session-addins.py",
+        "install-bridge-startup.ps1", "install-bridge-startup.bat", "common.ps1",
+    ):
+        shutil.copy2(installer_dir / script, stage / "scripts" / script)
         if script.endswith('.sh'):
             (stage / "scripts" / script).chmod(0o755)
     if windows:
         for script in ("install-session-addins.ps1", "launch-session-setup.vbs"):
-            shutil.copy2(ROOT / "scripts/install" / script, stage / "scripts" / script)
+            shutil.copy2(installer_dir / script, stage / "scripts" / script)
         (stage / "install-addins.bat").write_text('@echo off\ncall "%~dp0scripts\\install-addin.bat"\nexit /b %errorlevel%\n')
-        shutil.copy2(ROOT / "scripts/install/register-uri.ps1", stage / "register-uri.ps1")
+        for script in ("register-uri.ps1", "common.ps1"):
+            shutil.copy2(installer_dir / script, stage / script)
         (stage / "start-server.bat").write_text('@echo off\ncd /d "%~dp0"\nset "EQNTIDE_DESKTOP_BIN=%~dp0eqntide-desktop.exe"\neqntide-cli.exe --server\n')
     else:
         (stage / "eqntide.desktop").write_text(desktop_entry("eqntide-desktop"))

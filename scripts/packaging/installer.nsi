@@ -71,6 +71,7 @@ Section "MainSection" SEC01
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
     File "${PACKAGE_DIR}\windows-stage\scripts\install-bridge-startup.ps1"
+    File "${PACKAGE_DIR}\windows-stage\scripts\common.ps1"
     nsExec::ExecToLog '"$PowershellExe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$PLUGINSDIR\install-bridge-startup.ps1" -BaseDir "$INSTDIR" -Stop -IncludeDesktop'
     Pop $0
     ${If} $0 != 0
@@ -114,6 +115,7 @@ legacy_done:
     File "${PACKAGE_DIR}\windows-stage\start-server.bat"
     File "${PACKAGE_DIR}\windows-stage\install-addins.bat"
     File "${PACKAGE_DIR}\windows-stage\register-uri.ps1"
+    File "${PACKAGE_DIR}\windows-stage\common.ps1"
     File "${PACKAGE_DIR}\windows-stage\README.md"
     File "${PACKAGE_DIR}\windows-stage\LICENSE"
     File "${PACKAGE_DIR}\windows-stage\NOTICE"
@@ -269,6 +271,7 @@ addin_uninstall_done:
     Delete "$INSTDIR\start-server.bat"
     Delete "$INSTDIR\install-addins.bat"
     Delete "$INSTDIR\register-uri.ps1"
+    Delete "$INSTDIR\common.ps1"
     Delete "$INSTDIR\README.md"
     Delete "$INSTDIR\LICENSE"
     Delete "$INSTDIR\NOTICE"

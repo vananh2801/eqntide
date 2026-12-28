@@ -11,7 +11,6 @@ var EQNTIDE_I18N_CATALOG = {
     "dialog.edit_select_single_equation": "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.",
     "dialog.found": "Found",
     "dialog.insert_failed": "Failed to insert equation.",
-    "dialog.no_active_document": "Open a document before editing equations.",
     "dialog.no_active_slide": "Open a presentation slide before editing equations.",
     "dialog.omml_unsupported_in_slides": "Native OMML equations are not supported in WPS Slides.",
     "dialog.skipped": "Skipped / Errors",
@@ -48,7 +47,6 @@ var EQNTIDE_I18N_CATALOG = {
     "dialog.edit_select_single_equation": "Chọn một ảnh công thức EqnTide để chỉnh sửa. Để chuyển đổi văn bản LaTeX, dùng nút Chuyển đổi LaTeX.",
     "dialog.found": "Tìm thấy",
     "dialog.insert_failed": "Không thể chèn công thức.",
-    "dialog.no_active_document": "Mở tài liệu trước khi chỉnh sửa công thức.",
     "dialog.no_active_slide": "Mở trang chiếu trước khi chỉnh sửa công thức.",
     "dialog.omml_unsupported_in_slides": "WPS Slides không hỗ trợ công thức OMML gốc.",
     "dialog.skipped": "Bỏ qua / Lỗi",
@@ -85,7 +83,6 @@ var EQNTIDE_I18N_CATALOG = {
     "dialog.edit_select_single_equation": "Для редактирования выберите одно изображение формулы EqnTide. Для преобразования текста LaTeX используйте «Преобразовать LaTeX».",
     "dialog.found": "Найдено",
     "dialog.insert_failed": "Не удалось вставить формулу.",
-    "dialog.no_active_document": "Откройте документ перед редактированием формул.",
     "dialog.no_active_slide": "Откройте слайд презентации перед редактированием формул.",
     "dialog.omml_unsupported_in_slides": "В WPS Slides встроенные формулы OMML не поддерживаются.",
     "dialog.skipped": "Пропуски / Ошибки",
@@ -122,41 +119,9 @@ function normalizeEqnTideLanguage(raw) {
 
 function getEqnTideLanguage(forceReload) {
   if (!forceReload && g_uiLanguage !== null) return g_uiLanguage;
-  var candidates = [];
-  function pushCandidate(candidatePath) {
-    if (candidatePath && candidates.indexOf(candidatePath) === -1) candidates.push(candidatePath);
-  }
   try {
     if (typeof wps !== "undefined" && wps && wps.FileSystem && typeof wps.FileSystem.ReadFile === "function") {
-      var homePath = "";
-      var tempPath = "";
-      if (wps.Env && typeof wps.Env.GetHomePath === "function") {
-        try { homePath = String(wps.Env.GetHomePath() || ""); } catch (error) {}
-      }
-      if (wps.Env && typeof wps.Env.GetTempPath === "function") {
-        try { tempPath = String(wps.Env.GetTempPath() || ""); } catch (error) {}
-      }
-      if (homePath) {
-        homePath = homePath.replace(/\/+$/, "");
-        var macLanguage = homePath + "/Library/Application Support/com.eqntide.EqnTide/ui.language";
-        if (typeof navigator !== "undefined" && /mac/i.test(navigator.platform || "")) pushCandidate(macLanguage);
-        pushCandidate(homePath + "/.local/share/eqntide/ui.language");
-        pushCandidate(macLanguage);
-      }
-      var isWindows = (typeof navigator !== "undefined" && /win/i.test(navigator.platform || "")) ||
-        /^[A-Za-z]:[\\/]/.test(homePath) || /^[A-Za-z]:[\\/]/.test(tempPath);
-      if (isWindows) {
-        if (tempPath) {
-          var localApp = tempPath.replace(/[\\/]+Temp[\\/]?$/i, "");
-          if (localApp && localApp !== tempPath) {
-            pushCandidate(localApp.replace(/\//g, "\\") + "\\eqntide\\EqnTide\\data\\ui.language");
-          }
-        }
-        if (homePath) {
-          var winHome = homePath.replace(/[\\/]+$/, "").replace(/\//g, "\\");
-          if (winHome) pushCandidate(winHome + "\\AppData\\Local\\eqntide\\EqnTide\\data\\ui.language");
-        }
-      }
+      var candidates = getEqnTideDataFileCandidates("ui.language");
       for (var i = 0; i < candidates.length; i++) {
         try {
           var raw = wps.FileSystem.ReadFile(candidates[i]);
@@ -196,4 +161,4 @@ function hostGetSupertip(control) {
   return tAddin("ribbon." + (control && control.Id) + ".supertip");
 }
 
-EqnTideModules.register("i18n", "state");
+EqnTideModules.register("i18n", "data_paths");
