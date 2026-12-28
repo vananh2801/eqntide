@@ -112,7 +112,7 @@ impl App {
         };
         let png = Arc::clone(&preview.png);
         let source = preview.source.clone();
-        let size = preview.size_pt;
+        let size = self.tikz.office_size(preview.size_pt);
         let tx = self.tx.clone();
         let queued = self.queued_session_ids_on_close();
         self.office.busy = true;

@@ -64,6 +64,14 @@ fn localized_tikz_controls_fit_minimum_window() {
                 ] {
                     assert_label_fits(&output, footer, label);
                 }
+                if office {
+                    assert_label_fits(&output, footer, localized(TextKey::TikzImageWidth));
+                } else {
+                    assert!(!output.shapes.iter().any(|clipped| matches!(
+                        &clipped.shape, egui::Shape::Text(shape)
+                            if shape.galley.text() == localized(TextKey::TikzImageWidth)
+                    )));
+                }
                 assert_label_fits(&output, viewport(), localized(TextKey::TikzCode));
                 assert_label_fits(
                     &output,
@@ -105,7 +113,7 @@ fn localized_tikz_controls_fit_minimum_window() {
 }
 
 #[test]
-fn office_snapshot_and_window_payload_use_the_existing_preview() {
+fn non_edit_requests_can_use_the_existing_preview() {
     let ctx = egui::Context::default();
     let mut app = new_app();
     let original = metadata();
@@ -125,7 +133,7 @@ fn office_snapshot_and_window_payload_use_the_existing_preview() {
     assert_eq!(app.tikz.source, original);
     assert!(app.tikz.matching_preview().is_some());
 
-    let mut value = serde_json::json!({"state": "waiting", "source_app": "word"});
+    let mut value = serde_json::json!({"state": "waiting", "source_app": "word", "operation": "insert", "width_pt": 120.0});
     super::merge_tikz_window_payload(&mut value, request);
     app.office.loading_session = Some("test-session".into());
     app.handle_session_event("test-session".into(), Ok(value), &ctx);
@@ -137,11 +145,44 @@ fn office_snapshot_and_window_payload_use_the_existing_preview() {
     assert!((preview.size_pt.y - 4.0 * 72.0 / 150.0).abs() < 0.001);
     assert!(app.tikz.job.is_none());
 
+    let natural = preview.size_pt;
+    assert_eq!(app.tikz.width_pt, Some(120.0));
+    assert!(!app.tikz.is_dirty());
+    app.tikz.width_pt = Some(150.0);
+    assert!(app.tikz.is_dirty());
+    assert!(app.tikz.matching_preview().is_some());
+    assert_eq!(app.tikz.office_size(natural), egui::vec2(150.0, 75.0));
+
     app.tikz.source.code.push_str("\n% updated");
     stable_frame(&mut app, &ctx);
     assert!(app.tikz.preview.is_some());
     assert!(app.tikz.matching_preview().is_none());
     assert!(app.tikz.job.is_none());
+}
+
+#[test]
+fn office_edit_regenerates_preview_with_or_without_cached_png() {
+    let ctx = egui::Context::default();
+    let original = metadata();
+    let cached = eqntide::base64_encode(&png_with_metadata(&original));
+    for preview in [Some(cached), None] {
+        let mut app = new_app();
+        let snapshot = serde_json::json!({
+            "state": "waiting", "kind": "tikz", "operation": "edit", "source_app": "word",
+            "tikz_code": original.code, "tikz_template": original.template,
+            "tikz_engine": original.engine, "tikz_dpi": original.dpi,
+            "tikz_background": original.background, "tikz_preview_png_base64": preview,
+        });
+        app.office.loading_session = Some("edit".into());
+        app.handle_session_event("edit".into(), Ok(snapshot), &ctx);
+        assert_eq!(app.tikz.source, original);
+        assert!(app.tikz.preview.is_none());
+        assert!(!app.tikz.is_dirty());
+        assert!(app.tikz.job.is_some());
+        assert!(!app.is_tikz_saving());
+        app.tikz.cancel_compile();
+        assert!(app.is_tikz_stopping());
+    }
 }
 
 #[test]

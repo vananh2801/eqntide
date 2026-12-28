@@ -15,6 +15,9 @@ pub(in crate::app) struct TikzState {
     pub(super) source: TikzSourceMetadata,
     /// Source at the last open or save.
     baseline: TikzSourceMetadata,
+    /// Desired Office width in points, independent of render settings.
+    pub(super) width_pt: Option<f32>,
+    baseline_width_pt: Option<f32>,
     /// Whether the workspace has loaded a template and preferences.
     initialized: bool,
     /// Most recent successful raster output.
@@ -54,6 +57,8 @@ impl Default for TikzState {
         Self {
             baseline: source.clone(),
             source,
+            width_pt: None,
+            baseline_width_pt: None,
             initialized: false,
             preview: None,
             preview_pan: egui::Vec2::ZERO,
@@ -73,7 +78,7 @@ impl Default for TikzState {
 impl TikzState {
     /// Reports source and render option changes since opening or saving.
     pub(in crate::app) fn is_dirty(&self) -> bool {
-        self.source != self.baseline
+        self.source != self.baseline || self.width_pt != self.baseline_width_pt
     }
 
     /// Returns the preview only if its complete source snapshot still matches.
@@ -95,25 +100,31 @@ impl TikzState {
     }
 
     /// Replaces the editable figure and resets its transient UI state.
-    pub(super) fn open(&mut self, source: TikzSourceMetadata, preserve_baseline: bool) {
-        let baseline = if preserve_baseline {
-            self.baseline.clone()
-        } else {
-            source.clone()
-        };
+    pub(super) fn open(&mut self, source: TikzSourceMetadata, width_pt: Option<f32>) {
         let checker = self.checker.take();
         *self = Self {
+            baseline: source.clone(),
             source,
-            baseline,
+            width_pt,
+            baseline_width_pt: width_pt,
             initialized: true,
             checker,
             ..Self::default()
         };
     }
 
+    /// Scales both Office dimensions from the rendered aspect ratio.
+    pub(super) fn office_size(&self, natural: egui::Vec2) -> egui::Vec2 {
+        match self.width_pt {
+            Some(width) => egui::vec2(width, width * natural.y / natural.x),
+            None => natural,
+        }
+    }
+
     /// Records the current figure as the clean baseline.
     pub(in crate::app) fn mark_clean(&mut self) {
         self.baseline.clone_from(&self.source);
+        self.baseline_width_pt = self.width_pt;
     }
 
     /// Signals the compiler to stop without blocking the current frame.

@@ -1,5 +1,6 @@
 //! Office TikZ sources and decoded preview texture uploads.
 
+use super::compile::CompilePurpose;
 use super::state::{Preview, INITIAL_CODE};
 use crate::{
     app::{App, AppTab},
@@ -24,13 +25,12 @@ impl App {
     pub(in crate::app) fn load_tikz_source(&mut self, ctx: &egui::Context, value: &Value) {
         self.activate_tikz_tab();
         let preview = value["tikz_preview_png_base64"].as_str();
+        let code = value["tikz_code"]
+            .as_str()
+            .filter(|code| !code.trim().is_empty());
         let source = TikzSourceMetadata {
             v: tikz::TIKZ_METADATA_VERSION,
-            code: value["tikz_code"]
-                .as_str()
-                .filter(|code| !code.trim().is_empty())
-                .unwrap_or(INITIAL_CODE)
-                .to_owned(),
+            code: code.unwrap_or(INITIAL_CODE).to_owned(),
             template: value["tikz_template"]
                 .as_str()
                 .filter(|template| preview.is_some() || !template.is_empty())
@@ -44,7 +44,17 @@ impl App {
             background: serde_json::from_value(value["tikz_background"].clone())
                 .unwrap_or_default(),
         };
-        self.tikz.open(source.clone(), false);
+        let width_pt = value["width_pt"]
+            .as_f64()
+            .map(|width| width as f32)
+            .filter(|width| width.is_finite() && *width > 0.0);
+        if value["operation"] == "edit" && code.is_some() {
+            // Office may have stretched or resampled the stored raster.
+            self.tikz.open(source, width_pt);
+            self.start_tikz_compile(CompilePurpose::Preview);
+            return;
+        }
+        self.tikz.open(source.clone(), width_pt);
         if let Some(encoded) = preview {
             let result = eqntide::base64_decode(encoded)
                 .ok_or_else(|| StatusMessage::from(TextKey::TikzInvalidPreview))

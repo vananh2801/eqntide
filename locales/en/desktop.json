@@ -416,6 +416,7 @@
   "tikz.dpi": "DPI",
   "tikz.dpi_value": "{dpi} DPI",
   "tikz.empty_preview": "Click Preview to generate TikZ image",
+  "tikz.image_width": "Image width",
   "tikz.engine": "Engine",
   "tikz.finish_title": "Save changes to the TikZ diagram?",
   "tikz.idle": "Ready to preview TikZ.",

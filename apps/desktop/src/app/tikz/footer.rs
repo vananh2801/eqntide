@@ -10,6 +10,7 @@ use crate::{
 use eframe::egui;
 use eqntide::tikz::TikzEngine;
 
+const POINTS_PER_CM: f32 = 72.0 / 2.54;
 const ENGINES: [(TikzEngine, &str); 3] = [
     (TikzEngine::Pdflatex, "pdfLaTeX"),
     (TikzEngine::Xelatex, "XeLaTeX"),
@@ -201,7 +202,59 @@ impl App {
                     self.preferences.settings_dirty = true;
                 }
             }
+            if self.office.is_tikz {
+                self.draw_tikz_width(ui, tokens);
+            }
         });
+    }
+
+    fn draw_tikz_width(&mut self, ui: &mut egui::Ui, tokens: theme::ThemeTokens) {
+        ui.add_space(theme::SPACE_SM);
+        ui.label(self.tr(TextKey::TikzImageWidth));
+        let width = self.tikz.width_pt.or_else(|| {
+            self.tikz
+                .matching_preview()
+                .map(|preview| preview.size_pt.x)
+        });
+        let mut cm = width.unwrap_or_default() / POINTS_PER_CM;
+        let range = 0.01..=100.0_f32.max(cm);
+        let (response, wheel_changed) = ui::controls::level_drag_value(
+            ui,
+            tokens,
+            "tikz-width",
+            0.01,
+            Some(10.0),
+            range.clone(),
+            &mut cm,
+            self.tr(TextKey::ShellAdjustTooltip),
+            |ui, value, speed| {
+                ui.add(
+                    egui::DragValue::new(value)
+                        .range(range)
+                        .speed(speed)
+                        .clamp_existing_to_range(false)
+                        .min_size(egui::vec2(80.0, theme::BUTTON_HEIGHT))
+                        .custom_formatter(|number, _| {
+                            if number <= 0.0 {
+                                "Auto".into()
+                            } else {
+                                format!("{number:.2} cm")
+                            }
+                        })
+                        .custom_parser(|text| {
+                            text.trim()
+                                .trim_end_matches("cm")
+                                .trim()
+                                .replace(',', ".")
+                                .parse()
+                                .ok()
+                        }),
+                )
+            },
+        );
+        if (response.changed() || wheel_changed) && cm.is_finite() && cm > 0.0 {
+            self.tikz.width_pt = Some(cm * POINTS_PER_CM);
+        }
     }
 
     fn draw_tikz_save_button(

@@ -1,4 +1,4 @@
-//! Runs explicit TeX jobs and delivers their results to the UI thread.
+//! Runs cancellable TeX jobs and delivers their results to the UI thread.
 
 use super::source::Raster;
 use crate::{app::App, i18n::TextKey, status::StatusMessage, Event};

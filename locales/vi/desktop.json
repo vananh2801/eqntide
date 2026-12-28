@@ -416,6 +416,7 @@
   "tikz.dpi": "DPI",
   "tikz.dpi_value": "{dpi} DPI",
   "tikz.empty_preview": "Bấm Xem trước để tạo hình TikZ",
+  "tikz.image_width": "Rộng ảnh",
   "tikz.engine": "Trình biên dịch",
   "tikz.finish_title": "Lưu thay đổi cho hình TikZ?",
   "tikz.idle": "Sẵn sàng xem trước TikZ.",

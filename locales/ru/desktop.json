@@ -416,6 +416,7 @@
   "tikz.dpi": "DPI",
   "tikz.dpi_value": "{dpi} DPI",
   "tikz.empty_preview": "Нажмите «Предпросмотр», чтобы создать изображение TikZ",
+  "tikz.image_width": "Ширина рисунка",
   "tikz.engine": "Движок",
   "tikz.finish_title": "Сохранить изменения диаграммы TikZ?",
   "tikz.idle": "TikZ готов к предпросмотру.",
