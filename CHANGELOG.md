@@ -5,6 +5,14 @@ All notable changes to EqnTide are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.0] - 2026-12-28
+
+### Added
+- **Local TikZ diagram compilation & metadata (`eqntide`)**: Added safe local TeX Live / MiKTeX compilation (`pdflatex` default, plus `xelatex` and `lualatex`) with `--no-shell-escape`, `openin_any=p`/`openout_any=p`, LuaLaTeX `--safer`, hidden Windows console (`CREATE_NO_WINDOW`), timeout, and cooperative cancellation. Generates high-DPI transparent PNGs with exact physical dimensions and lossless `iTXt` (`EqnTideTikZ`) source metadata, pure-vector SVG exports via native DVI/XDV + `dvisvgm` (with `pdftocairo -svg` fallback), persistent customizable `tikz_template.tex` preambles, and UTF-16 `\begin{tikzpicture}` span analysis.
+- **Bridge TikZ API (`eqntide-bridge`)**: Extended `/session/open`, `/session/:id/update`, and `/session/:id/wait` for `kind: "tikz"` sessions and added authenticated `POST /tikz/compile`, `POST /tikz/extract`, and `POST /analyze/tikz` routes.
+- **Desktop TikZ workspace (`eqntide-desktop`)**: Added a dedicated **TikZ** tab (`geometry.svg`) with a split Code/Preview workspace, explicit **Preview** (`eye.svg`, `Ctrl+Enter`) and **Stop** controls, free drag-to-move/pan (`Grab`/`Grabbing`, double-click recenter), pointer-anchored `Ctrl+Wheel` zoom with asynchronous `ZoomWriter` persistence, cached repeating transparency checkerboard, guarded tooltips, concise deduplicated error-only Preview diagnostics (keeping the status bar clean), a **Template** (`template.svg`) modal for `tikz.tex`, standalone **Save PNG** / **Save SVG** / **Save .tex** exports, and full `en`/`vi`/`ru` localization.
+- **Office & WPS TikZ integration (`addins`)**: Added a dedicated **TikZ** Ribbon group across Word (`EqnTide.dotm`), PowerPoint (`EqnTide.ppam`), WPS Writer, and WPS Presentation with **Insert TikZ Image** (`photo-plus`), **Edit TikZ Image** (`photo-edit`), and **Toggle TikZ** (`photo-code`, separate from **Toggle LaTeX**), supporting physical-size PNG insertion, double-click/Edit round-tripping, and batch/single Toggle TikZ with per-block error isolation.
+
 ## [1.16.0] - 2026-12-28
 
 ### Changed
