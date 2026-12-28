@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines reliable, responsive batch LaTeX toggling, fresh equation discovery, Flat OPC payload compaction, selection and font-size validation, bounded host lookups, and macOS bridge discovery across the Microsoft Word VBA template and WPS Office JavaScript add-ins.
+Defines reliable, responsive batch LaTeX toggling, fresh equation discovery, Flat OPC payload compaction, selection and font-size validation, and bounded host lookups across the Microsoft Word VBA template and WPS Office JavaScript add-ins.
 
 ## Requirements
 
@@ -50,13 +50,6 @@ When a user selects a range (including `Ctrl+A` across multi-page documents), th
 #### Scenario: Stray delimiters across blank lines or oversized spans are ignored
 - **WHEN** a document contains an unclosed `$$` or oversized span (`> 2000` characters) crossing blank lines, embedded object markers, or table cell markers
 - **THEN** batch LaTeX matching rejects the implausible span instead of swallowing multiple paragraphs
-
-### Requirement: macOS bridge token discovery and cold-start parity in WPS add-in
-The WPS JavaScript add-in SHALL discover the per-user bridge authentication token from the macOS Application Support path in addition to Linux and Windows paths, and SHALL support launching the desktop editor via `/usr/bin/open` on macOS.
-
-#### Scenario: WPS add-in on macOS locates the bridge token and launches the desktop URI
-- **WHEN** the WPS add-in runs on macOS and reads the bridge token or cold-starts `eqntide://`
-- **THEN** it checks `~/Library/Application Support/com.eqntide.EqnTide/bridge.token` and falls back to `/usr/bin/open` when `ShellExecute` targets a custom URI
 
 ### Requirement: WPS batch MathType insertion performance
 WPS Writer for Linux SHALL reduce the median insertion time for the reference LaTeX-to-MathType batch by at least 50% against its recorded baseline build. Insertion time SHALL be measured from immediately before the first document replacement until the final replacement and formatting finish. Equation discovery, shape lookup, bridge conversion, and document replacement timings SHALL be distinguishable so host lookup stalls are not attributed to conversion alone.

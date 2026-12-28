@@ -122,7 +122,7 @@ The **About** tab SHALL wire its external browser actions—including the **GitH
 When a newer release eligible under the selected prerelease preference includes a matching platform installer/archive and a trusted `SHA256SUMS.txt` manifest, the desktop application SHALL allow the user to trigger an in-app download on a background thread showing inline progress and a **Cancel** control, enforcing HTTPS and a strict GitHub asset redirect host allowlist, writing atomically under `<data_local_dir>/updates/`, and verifying the SHA-256 digest before executing any installer.
 
 #### Scenario: Downloading update streams progress and verifies SHA-256 before install
-- **WHEN** the user clicks **Update & Restart** or **Download & Open Installer** for an eligible release
+- **WHEN** the user clicks **Update & Restart** for an eligible release
 - **THEN** the desktop application downloads `SHA256SUMS.txt` and the matching platform asset over HTTPS (allowing redirects only to trusted GitHub asset hosts), displays download progress inline, and proceeds to installation only after the computed SHA-256 matches `SHA256SUMS.txt`
 
 #### Scenario: SHA-256 mismatch aborts installation and removes the staged file
@@ -220,7 +220,7 @@ The updater SHALL retain the full selected version including prerelease identifi
 #### Scenario: Prerelease suffix survives through installer selection
 - **WHEN** an eligible release is `v1.14.0-beta.10`
 - **THEN** About displays `1.14.0-beta.10` throughout the update operation
-- **AND** version-specific package selection uses the full version, including `eqntide-1.14.0-beta.10-macos-arm64.pkg` on an eligible Mac installation
+- **AND** version-specific package selection uses the full version, including `eqntide-1.14.0-beta.10-windows-x64-setup.exe` on Windows and `eqntide-1.14.0-beta.10-linux-x64.{deb,rpm,tar.gz}` on Linux
 
 #### Scenario: Missing eligible installer keeps browser fallback
 - **WHEN** a newer prerelease lacks the matching platform asset or checksum manifest

@@ -22,7 +22,7 @@ Pinned snapshots SHALL preserve empty structural slots. Picker and drag previews
 - **THEN** its empty structure remains saved unchanged and one undo restores the prior equation and selection
 
 ### Requirement: Pin the canvas selection
-The desktop SHALL pin only the selected math fragment via the footer pin button, selection context action or fixed Ctrl+D (Cmd+D on macOS). It SHALL keep up to ten unique snapshots, filling the first empty slot in order 1 through 9 then 0.
+The desktop SHALL pin only the selected math fragment via the footer pin button, selection context action or fixed Ctrl+D. It SHALL keep up to ten unique snapshots, filling the first empty slot in order 1 through 9 then 0.
 
 #### Scenario: Save a partial expression
 - **WHEN** the user selects a fraction within a larger sum and activates the outline pin

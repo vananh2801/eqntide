@@ -65,4 +65,4 @@ The local bridge (`eqntide-bridge`) SHALL expose an authenticated `GET /host/cap
 #### Scenario: Authenticated capability check reports MathType availability
 - **WHEN** an authenticated client sends `GET /host/capabilities` with a valid `X-EqnTide-Token`
 - **THEN** the bridge responds with HTTP `200` and JSON `{"mathtype_ole_installed": <bool>}`
-- **AND** on Linux and macOS the reported value is `false`
+- **AND** on Linux the reported value is `false`

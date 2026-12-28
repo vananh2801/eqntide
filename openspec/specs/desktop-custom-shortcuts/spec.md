@@ -150,7 +150,7 @@ The desktop Settings shortcut recorder and persisted shortcut parser SHALL disal
 - **THEN** `ShortcutChord::parse` and `ShortcutMap::from_overrides` ignore that override without binding it
 
 ### Requirement: Fixed system pin shortcut
-Pin selection SHALL use fixed Ctrl+D (Cmd+D on macOS). Settings SHALL display it read-only in the left system shortcut column, without a separate editor. Palette assignment SHALL reject this reserved chord. Obsolete pin_shortcut customization and conflicting legacy palette overrides SHALL not replace the system action.
+Pin selection SHALL use fixed Ctrl+D. Settings SHALL display it read-only in the left system shortcut column, without a separate editor. Palette assignment SHALL reject this reserved chord. Obsolete pin_shortcut customization and conflicting legacy palette overrides SHALL not replace the system action.
 
 #### Scenario: Fixed shortcut in Settings
 - **WHEN** the user opens Keyboard Shortcuts in Settings
