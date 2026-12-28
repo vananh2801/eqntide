@@ -56,9 +56,9 @@ fn sanitize_clamps_values_and_falls_back_safely() {
         startup_focus: StartupFocus::Latex,
         caret_underline: true,
         font_pt: 81.3,
+        target: DocumentTarget::Omml,
         batch_font_pt: Some(999.0),
         latex_font_pt: 60.0,
-        target: "latex".into(),
         save_format: StandaloneSaveFormat::Png,
         category: "DoesNotExist".into(),
         sidebar_collapsed: false,
@@ -82,7 +82,7 @@ fn sanitize_clamps_values_and_falls_back_safely() {
     assert_eq!(raw.canvas_opacity, 1.0);
     assert_eq!(raw.font_pt, *FONT_PT_RANGE.end());
     assert_eq!(raw.latex_font_pt, *LATEX_FONT_PT_RANGE.end());
-    assert_eq!(raw.target, "omml");
+    assert_eq!(raw.target, DocumentTarget::Omml);
     assert_eq!(raw.category, palette::DEFAULT_GROUP);
     assert_eq!(
         raw.palette_shortcuts,
@@ -253,7 +253,7 @@ fn atomic_round_trip_saves_and_reloads_all_fields() {
         font_pt: 16.5,
         batch_font_pt: Some(14.0),
         latex_font_pt: 19.5,
-        target: "mathtype".into(),
+        target: DocumentTarget::Mathtype,
         save_format: StandaloneSaveFormat::Emf,
         category: "Scripts".into(),
         sidebar_collapsed: true,
@@ -559,7 +559,7 @@ fn per_field_fault_isolation_preserves_valid_fields_across_wrong_types_and_bad_c
     assert!(loaded.background_accent_enabled);
     assert!(!loaded.sidebar_collapsed);
     assert!(!loaded.batch_overwrite);
-    assert_eq!(loaded.target, DEFAULT_TARGET);
+    assert_eq!(loaded.target, DocumentTarget::Omml);
     assert_eq!(loaded.category, palette::DEFAULT_GROUP);
     assert_eq!(loaded.latex_font_pt, DEFAULT_LATEX_FONT_PT);
     assert_eq!(loaded.batch_font_pt, None);

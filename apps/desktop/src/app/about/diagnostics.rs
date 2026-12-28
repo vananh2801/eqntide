@@ -10,6 +10,7 @@ use crate::{
     Event,
 };
 use eframe::egui::{self, Vec2};
+use std::path::PathBuf;
 
 impl App {
     /// Renders error report directory controls.
@@ -40,15 +41,18 @@ impl App {
                         .map_err(|err| err.to_string())
                         .and_then(|()| runtime::open_folder(dir_path))
                     {
-                        self.status =
-                            self.tr_fmt(TextKey::AboutOpenDirectoryError, &[("err", &err)]);
+                        self.status = crate::status::StatusMessage::with_detail(
+                            TextKey::AboutOpenDirectoryError,
+                            "err",
+                            err,
+                        );
                     }
                 }
             }
             let button_label = self.tr(TextKey::AboutChooseFolder);
             if ui::buttons::icon_standard_button(
                 ui,
-                &mut self.ui_icons,
+                &mut self.palette.ui_icons,
                 tokens,
                 "folder-open",
                 button_label,
@@ -71,7 +75,7 @@ impl App {
                 .clicked()
             {
                 self.persisted.error_report_dir = None;
-                self.settings_dirty = true;
+                self.preferences.settings_dirty = true;
                 self.sync_error_report_dir();
                 self.flush_settings();
             }
@@ -83,7 +87,7 @@ impl App {
         let button_label = self.tr(TextKey::AboutReportIssue);
         if ui::buttons::icon_standard_button(
             ui,
-            &mut self.ui_icons,
+            &mut self.palette.ui_icons,
             tokens,
             "brand-github",
             button_label,
@@ -99,5 +103,17 @@ impl App {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(issue_url));
             }
         }
+    }
+}
+
+impl App {
+    /// Updates the destination for diagnostic reports.
+    pub(in crate::app) fn handle_error_report_dir(&mut self, path: PathBuf) {
+        self.persisted.error_report_dir = path
+            .to_str()
+            .and_then(crate::settings::sanitize_error_report_dir);
+        self.preferences.settings_dirty = true;
+        self.sync_error_report_dir();
+        self.flush_settings();
     }
 }

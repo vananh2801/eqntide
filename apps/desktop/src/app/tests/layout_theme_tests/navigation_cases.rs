@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 #[test]
 fn office_editor_footer_hides_in_settings_and_about_and_returns_with_the_session() {
@@ -7,7 +8,7 @@ fn office_editor_footer_hides_in_settings_and_about_and_returns_with_the_session
         ThemeTokens::apply_style(&ctx);
         ctx.enable_accesskit();
         let mut app = crate::app::tests::helpers::app();
-        app.loading_session = Some("office".into());
+        app.office.loading_session = Some("office".into());
         app.tx
             .send(Event::Session(
                 "office".into(),
@@ -19,17 +20,17 @@ fn office_editor_footer_hides_in_settings_and_about_and_returns_with_the_session
             ))
             .unwrap();
         let mut output = run_ui_pass_frame(&ctx, &mut app, vec![]);
-        app.editor.insert_text("y");
+        app.document.editor.insert_text("y");
         app.mark_canvas_changed();
-        let math = app.editor.math();
-        let latex = app.latex.clone();
+        let math = app.document.editor.math();
+        let latex = app.source.latex.clone();
 
-        for (label, tab) in [("Settings", 2), ("About", 3)] {
+        for (label, tab) in [("Settings", AppTab::Settings), ("About", AppTab::About)] {
             assert!(has_rendered_text(&output, "Save & Return to Document"));
             assert!(has_rendered_text(&output, "Zoom"));
             let button = accessible_button_rect(&output, label);
             output = run_ui_pass_frame(&ctx, &mut app, click_events(button.center()));
-            assert_eq!(app.tab, tab);
+            assert_eq!(app.navigation.tab, tab);
             for control in ["Save & Return to Document", "Zoom"] {
                 assert!(
                     !has_rendered_text(&output, control),
@@ -40,11 +41,11 @@ fn office_editor_footer_hides_in_settings_and_about_and_returns_with_the_session
             let back = find_text_center(&output, |text| text == "Back");
             let _ = run_ui_pass_frame(&ctx, &mut app, click_events(back));
             output = run_ui_pass_frame(&ctx, &mut app, vec![]);
-            assert_eq!(app.tab, 0);
-            assert_eq!(app.session.as_deref(), Some("office"));
-            assert_eq!(app.session_operation.as_deref(), Some(operation));
-            assert_eq!(app.editor.math(), math);
-            assert_eq!(app.latex, latex);
+            assert_eq!(app.navigation.tab, AppTab::Editor);
+            assert_eq!(app.office.session.as_deref(), Some("office"));
+            assert_eq!(app.office.session_operation.as_deref(), Some(operation));
+            assert_eq!(app.document.editor.math(), math);
+            assert_eq!(app.source.latex, latex);
         }
         assert!(has_rendered_text(&output, "Save & Return to Document"));
     }
@@ -133,10 +134,10 @@ fn sidebar_labels_toggle_with_balanced_icon_padding_and_persist_across_restarts(
             } else {
                 egui::Theme::Light
             });
-            app.editor.insert_text("x");
+            app.document.editor.insert_text("x");
             app.mark_canvas_changed();
-            let equation = app.editor.math();
-            let source = app.latex.clone();
+            let equation = app.document.editor.math();
+            let source = app.source.latex.clone();
             let run_frame = |app: &mut App, events| {
                 let mut input = egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
@@ -178,7 +179,7 @@ fn sidebar_labels_toggle_with_balanced_icon_padding_and_persist_across_restarts(
             }
             let scripts = accessible_button_rect(&collapsed, "Scripts");
             let selected = run_frame(&mut app, click_events(scripts.center()));
-            assert_eq!(app.category, "Scripts");
+            assert_eq!(app.persisted.category, "Scripts");
             assert!(
                 ctx.memory(|memory| memory.has_focus(App::editor_focus_id(StartupFocus::Canvas)))
             );
@@ -189,9 +190,9 @@ fn sidebar_labels_toggle_with_balanced_icon_padding_and_persist_across_restarts(
             for group in palette::UI_GROUPS {
                 let _ = find_text_center(&expanded, |text| text == group.label);
             }
-            assert_eq!(app.category, "Scripts");
-            assert_eq!(app.editor.math(), equation);
-            assert_eq!(app.latex, source);
+            assert_eq!(app.persisted.category, "Scripts");
+            assert_eq!(app.document.editor.math(), equation);
+            assert_eq!(app.source.latex, source);
         }
     }
 }
@@ -206,19 +207,29 @@ fn status_navigation_orders_controls_and_highlights_the_active_tab() {
             ctx.set_theme(mode);
             let tokens = ThemeTokens::for_mode(mode == egui::Theme::Dark);
             let mut app = crate::app::tests::helpers::app();
-            app.bridge_ready = true;
+            app.office.bridge_ready = true;
             app.status = "status-marker".into();
             if office {
-                app.session = Some("office".into());
+                app.office.session = Some("office".into());
             }
             let mut output = run_ui_pass_frame(&ctx, &mut app, vec![]);
-            for tab in [0, 1, 2, 3] {
-                if tab != 0 {
-                    let label = ["", "Batch DOCX", "Settings", "About"][tab];
+            for tab in [
+                AppTab::Editor,
+                AppTab::Batch,
+                AppTab::Settings,
+                AppTab::About,
+            ] {
+                if tab != AppTab::Editor {
+                    let label = match tab {
+                        AppTab::Editor => unreachable!(),
+                        AppTab::Batch => "Batch DOCX",
+                        AppTab::Settings => "Settings",
+                        AppTab::About => "About",
+                    };
                     let button = accessible_button_rect(&output, label);
                     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(button.center()));
                 }
-                assert_eq!(app.tab, tab);
+                assert_eq!(app.navigation.tab, tab);
                 output =
                     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
                 let status = Rect::from_min_max(
@@ -228,25 +239,25 @@ fn status_navigation_orders_controls_and_highlights_the_active_tab() {
                 let mut previous_right = theme::SPACE_LG - theme::SPACE_XS;
                 for (button_tab, label, icon) in [
                     (
-                        0,
-                        if tab == 0 {
+                        AppTab::Editor,
+                        if tab == AppTab::Editor {
                             "Hide sidebar labels"
                         } else {
                             "Back to editor"
                         },
-                        if tab == 0 {
+                        if tab == AppTab::Editor {
                             "layout-sidebar-left-collapse"
                         } else {
                             "pencil"
                         },
                     ),
-                    (1, "Batch DOCX", "file-type-docx"),
-                    (2, "Settings", "settings"),
-                    (3, "About", "info-circle"),
+                    (AppTab::Batch, "Batch DOCX", "file-type-docx"),
+                    (AppTab::Settings, "Settings", "settings"),
+                    (AppTab::About, "About", "info-circle"),
                 ] {
                     let button = accessible_button_rect(&output, label);
                     assert!(status.contains_rect(button));
-                    if button_tab == 1 {
+                    if button_tab == AppTab::Batch {
                         assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape,
                             egui::Shape::LineSegment { points, stroke }
                                 if points[0].x == points[1].x && stroke.color == tokens.border
@@ -261,7 +272,7 @@ fn status_navigation_orders_controls_and_highlights_the_active_tab() {
                     assert!((button.center().y - status.center().y).abs() <= 0.5);
                     assert!((button.height() - 28.0).abs() <= 0.5);
                     assert!((button.width() - 28.0).abs() <= 0.5);
-                    let selected = button_tab != 0 && button_tab == tab;
+                    let selected = button_tab != AppTab::Editor && button_tab == tab;
                     let filled = output
                         .shapes
                         .iter()
@@ -300,7 +311,7 @@ fn status_navigation_orders_controls_and_highlights_the_active_tab() {
                                     && shape.fill == hover_fill
                                     && shape.corner_radius == theme::CONTROL_CORNER_RADIUS
                         )),
-                        "{mode:?} tab {tab}: {label} must have a compact rounded-square hover background"
+                        "{mode:?} tab {tab:?}: {label} must have a compact rounded-square hover background"
                     );
                     previous_right = button.right();
                 }
@@ -338,15 +349,20 @@ fn localized_editor_zoom_stays_on_editor_at_minimum_width() {
         let ctx = egui::Context::default();
         ThemeTokens::apply_style(&ctx);
         let mut app = crate::app::tests::helpers::app();
-        app.language = language;
         app.persisted.language = language;
-        for tab in [0, 1, 2, 3, 0] {
-            app.tab = tab;
+        for tab in [
+            AppTab::Editor,
+            AppTab::Batch,
+            AppTab::Settings,
+            AppTab::About,
+            AppTab::Editor,
+        ] {
+            app.navigation.tab = tab;
             let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
             assert_eq!(
                 has_rendered_text(&output, app.tr(TextKey::ShellZoom)),
-                tab == 0,
-                "{language:?}, tab {tab}"
+                tab == AppTab::Editor,
+                "{language:?}, tab {tab:?}"
             );
         }
     }
@@ -367,7 +383,7 @@ fn secondary_views_align_back_button_and_margins_while_preserving_editor_padding
             let mut app = crate::app::tests::helpers::app();
 
             // Editor preserves 8px (CONTENT_PADDING) vertical margin on top and bottom.
-            app.tab = 0;
+            app.navigation.tab = AppTab::Editor;
             let _ = run_ui_pass_sized(&ctx, &mut app, size);
             let editor_out = run_ui_pass_sized(&ctx, &mut app, size);
             let canvas_rect = editor_out
@@ -405,27 +421,27 @@ fn secondary_views_align_back_button_and_margins_while_preserving_editor_padding
 
             // Secondary views share Back at (12, 12..42), first content at top = 54, and 12px bottom margin.
             for (tab, first_card_title) in [
-                (1, "Add files…"),
-                (2, "Appearance"),
-                (3, about_title.as_str()),
+                (AppTab::Batch, "Add files…"),
+                (AppTab::Settings, "Appearance"),
+                (AppTab::About, about_title.as_str()),
             ] {
-                app.tab = tab;
+                app.navigation.tab = tab;
                 let _ = run_ui_pass_sized(&ctx, &mut app, size);
                 let out = run_ui_pass_sized(&ctx, &mut app, size);
                 let back_rect = accessible_button_rect(&out, "Back");
                 assert!(
                     (back_rect.left() - theme::SPACE_LG).abs() <= 0.5,
-                    "{mode:?} tab {tab} {size:?}: back left {:?}",
+                    "{mode:?} tab {tab:?} {size:?}: back left {:?}",
                     back_rect
                 );
                 assert!(
                     (back_rect.top() - theme::SPACE_LG).abs() <= 0.5,
-                    "{mode:?} tab {tab} {size:?}: back top {:?}",
+                    "{mode:?} tab {tab:?} {size:?}: back top {:?}",
                     back_rect
                 );
                 assert!(
                     (back_rect.bottom() - (theme::SPACE_LG + theme::BUTTON_HEIGHT)).abs() <= 0.5,
-                    "{mode:?} tab {tab} {size:?}: back bottom {:?}",
+                    "{mode:?} tab {tab:?} {size:?}: back bottom {:?}",
                     back_rect
                 );
 
@@ -443,20 +459,20 @@ fn secondary_views_align_back_button_and_margins_while_preserving_editor_padding
                         }
                         _ => None,
                     })
-                    .unwrap_or_else(|| panic!("missing first card for tab {tab}"));
+                    .unwrap_or_else(|| panic!("missing first card for tab {tab:?}"));
                 assert!(
                     (card_rect.left() - theme::SPACE_LG).abs() <= 0.5,
-                    "{mode:?} tab {tab} {size:?}: card left {:?}",
+                    "{mode:?} tab {tab:?} {size:?}: card left {:?}",
                     card_rect
                 );
                 assert!(
                     (card_rect.top() - 54.0).abs() <= 0.5,
-                    "{mode:?} tab {tab} {size:?}: card top {:?} (expected 54.0)",
+                    "{mode:?} tab {tab:?} {size:?}: card top {:?} (expected 54.0)",
                     card_rect
                 );
 
-                if tab == 1 {
-                    let workspace = app.file_drag.target.expect("batch workspace target");
+                if tab == AppTab::Batch {
+                    let workspace = app.batch.file_drag.target.expect("batch workspace target");
                     assert!(
                         (workspace.top() - 54.0).abs() <= 0.5,
                         "{mode:?} {size:?}: batch workspace top {:?}",
@@ -482,17 +498,17 @@ fn secondary_views_align_back_button_and_margins_while_preserving_editor_padding
                     let expected_bottom = size.y - STATUS_BAR_HEIGHT - theme::SPACE_LG;
                     assert!(
                         card_rect.right() <= size.x - theme::SPACE_LG + 0.5,
-                        "{mode:?} tab {tab} {size:?}: card right {:?}",
+                        "{mode:?} tab {tab:?} {size:?}: card right {:?}",
                         card_rect
                     );
                     assert!(
                         (card_clip.top() - 54.0).abs() <= 0.5,
-                        "{mode:?} tab {tab} {size:?}: scroll viewport top {:?}",
+                        "{mode:?} tab {tab:?} {size:?}: scroll viewport top {:?}",
                         card_clip
                     );
                     assert!(
                         (card_clip.bottom() - expected_bottom).abs() <= 0.5,
-                        "{mode:?} tab {tab} {size:?}: scroll viewport bottom {:?} != {expected_bottom}",
+                        "{mode:?} tab {tab:?} {size:?}: scroll viewport bottom {:?} != {expected_bottom}",
                         card_clip
                     );
                 }

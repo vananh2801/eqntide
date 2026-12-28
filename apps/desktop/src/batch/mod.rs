@@ -3,11 +3,10 @@
 //! Supported conversion modes live in [`TARGETS`]. Conversions stage into a
 //! sibling temporary file before atomic commit so interrupted or failed runs
 //! never corrupt inputs or leave stray artifacts. When invoked outside unit
-//! tests, [`run_items`] spawns `eqntide-desktop --batch-worker` and exchanges
+//! tests, [`run_items_with_error_report_dir`] spawns `eqntide-desktop --batch-worker` and exchanges
 //! newline-delimited JSON messages with [`run_worker_stdio`] so the OS reclaims
 //! memory when the batch completes.
 
-mod conversion;
 mod diagnostics;
 mod directory;
 mod model;
@@ -15,11 +14,10 @@ mod output;
 mod processing;
 mod protocol;
 mod tree;
-mod worker;
 mod worker_client;
 mod worker_loop;
-#[cfg(test)]
-use conversion::*;
+use crate::i18n::TextKey;
+use crate::status::StatusMessage;
 use diagnostics::*;
 use directory::*;
 pub(crate) use model::*;
@@ -28,10 +26,9 @@ use processing::*;
 pub(crate) use protocol::ConvertDocumentResponse;
 use protocol::*;
 pub(crate) use tree::*;
-pub(crate) use worker::*;
 #[cfg(not(test))]
 use worker_client::*;
-use worker_loop::*;
+pub(crate) use worker_loop::run_worker_stdio;
 
 use crate::{Event, EventSender as Sender};
 use serde::{Deserialize, Serialize};
@@ -49,30 +46,6 @@ use std::{
 /// Supported batch conversion targets as `(id, display_label)` pairs.
 pub(crate) const TARGETS: &[(&str, &str)] =
     &[("omml", "To OMML"), ("mathtype", "To Modern MathType")];
-
-/// Spawn a background worker thread (or subprocess outside tests) to convert `items`.
-#[allow(dead_code)]
-pub(crate) fn run_items(
-    items: Vec<(usize, BatchItem)>,
-    target: String,
-    font_pt: Option<f32>,
-    overwrite: bool,
-    timestamp: String,
-    stop: Arc<AtomicBool>,
-    tx: Sender<Event>,
-) {
-    run_items_with_error_report_dir(
-        items,
-        target,
-        font_pt,
-        eqntide::SymbolNotation::Textbook,
-        overwrite,
-        timestamp,
-        stop,
-        tx,
-        None,
-    );
-}
 
 /// Spawn a background worker thread (or subprocess outside tests) to convert `items`,
 /// exporting `OMML <-> MathType` errors into a single consolidated report bundle.
@@ -136,7 +109,7 @@ pub(crate) fn run_items_with_error_report_dir(
 
 enum BatchItemOutcome {
     Finished {
-        result: Result<crate::batch::ConvertDocumentResponse, String>,
+        result: Result<crate::batch::ConvertDocumentResponse, StatusMessage>,
         diagnostics: Vec<eqntide::docx::EquationDiagnostic>,
     },
     Cancelled,

@@ -1,7 +1,9 @@
 //! Generates validated locale catalogs and configures native platform resources.
 #![forbid(unsafe_code)]
 
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
@@ -11,248 +13,6 @@ struct Locale {
     desktop: BTreeMap<String, String>,
     groups: BTreeMap<String, String>,
     labels: BTreeMap<String, String>,
-}
-
-#[derive(Debug, PartialEq)]
-enum Json {
-    Object(BTreeMap<String, Json>),
-    Array(Vec<Json>),
-    String(String),
-    Scalar,
-}
-
-impl Json {
-    fn object(&self) -> &BTreeMap<String, Self> {
-        let Self::Object(object) = self else {
-            panic!("expected a JSON object");
-        };
-        object
-    }
-
-    fn string(&self) -> &str {
-        let Self::String(string) = self else {
-            panic!("expected a JSON string");
-        };
-        string
-    }
-}
-
-struct JsonParser<'a> {
-    source: &'a str,
-    offset: usize,
-}
-
-impl JsonParser<'_> {
-    fn parse(mut self) -> Result<Json, String> {
-        let value = self.value(0)?;
-        self.whitespace();
-        if self.offset != self.source.len() {
-            return self.fail("trailing JSON input");
-        }
-        Ok(value)
-    }
-
-    fn value(&mut self, depth: usize) -> Result<Json, String> {
-        if depth > 128 {
-            return self.fail("JSON nesting limit exceeded");
-        }
-        self.whitespace();
-        match self.peek() {
-            Some(b'"') => self.string().map(Json::String),
-            Some(b'{') => {
-                self.offset += 1;
-                let mut object = BTreeMap::new();
-                if self.consume(b'}') {
-                    return Ok(Json::Object(object));
-                }
-                loop {
-                    self.whitespace();
-                    let key = self.string()?;
-                    self.expect(b':')?;
-                    let value = self.value(depth + 1)?;
-                    if object.insert(key.clone(), value).is_some() {
-                        return self.fail(&format!("duplicate object key: {key}"));
-                    }
-                    if self.consume(b'}') {
-                        break;
-                    }
-                    self.expect(b',')?;
-                }
-                Ok(Json::Object(object))
-            }
-            Some(b'[') => {
-                self.offset += 1;
-                let mut array = Vec::new();
-                if self.consume(b']') {
-                    return Ok(Json::Array(array));
-                }
-                loop {
-                    array.push(self.value(depth + 1)?);
-                    if self.consume(b']') {
-                        break;
-                    }
-                    self.expect(b',')?;
-                }
-                Ok(Json::Array(array))
-            }
-            Some(b't' | b'f' | b'n') => {
-                let literal = match self.peek() {
-                    Some(b't') => "true",
-                    Some(b'f') => "false",
-                    _ => "null",
-                };
-                if !self.source[self.offset..].starts_with(literal) {
-                    return self.fail("invalid JSON literal");
-                }
-                self.offset += literal.len();
-                Ok(Json::Scalar)
-            }
-            Some(b'-' | b'0'..=b'9') => self.number(),
-            _ => self.fail("expected JSON value"),
-        }
-    }
-
-    fn string(&mut self) -> Result<String, String> {
-        if self.peek() != Some(b'"') {
-            return self.fail("expected JSON string");
-        }
-        self.offset += 1;
-        let mut output = String::new();
-        loop {
-            match self.peek() {
-                None => return self.fail("unterminated JSON string"),
-                Some(b'"') => {
-                    self.offset += 1;
-                    return Ok(output);
-                }
-                Some(b'\\') => {
-                    self.offset += 1;
-                    let escape = self.peek().ok_or_else(|| "truncated escape".to_owned())?;
-                    self.offset += 1;
-                    match escape {
-                        b'"' | b'\\' | b'/' => output.push(char::from(escape)),
-                        b'b' => output.push('\u{0008}'),
-                        b'f' => output.push('\u{000c}'),
-                        b'n' => output.push('\n'),
-                        b'r' => output.push('\r'),
-                        b't' => output.push('\t'),
-                        b'u' => {
-                            let first = self.hex_quad()?;
-                            let scalar = if (0xd800..=0xdbff).contains(&first) {
-                                if !self.source[self.offset..].starts_with("\\u") {
-                                    return self.fail("missing low surrogate");
-                                }
-                                self.offset += 2;
-                                let second = self.hex_quad()?;
-                                if !(0xdc00..=0xdfff).contains(&second) {
-                                    return self.fail("invalid low surrogate");
-                                }
-                                0x10000 + ((first - 0xd800) << 10) + second - 0xdc00
-                            } else {
-                                first
-                            };
-                            output.push(
-                                char::from_u32(scalar)
-                                    .ok_or_else(|| "invalid Unicode scalar".to_owned())?,
-                            );
-                        }
-                        _ => return self.fail("invalid JSON escape"),
-                    }
-                }
-                Some(0..=31) => return self.fail("unescaped control character"),
-                Some(_) => {
-                    let character = self.source[self.offset..]
-                        .chars()
-                        .next()
-                        .expect("valid UTF-8");
-                    output.push(character);
-                    self.offset += character.len_utf8();
-                }
-            }
-        }
-    }
-
-    fn hex_quad(&mut self) -> Result<u32, String> {
-        let mut value = 0;
-        for _ in 0..4 {
-            let digit = self
-                .peek()
-                .and_then(|byte| char::from(byte).to_digit(16))
-                .ok_or_else(|| "invalid Unicode escape".to_owned())?;
-            self.offset += 1;
-            value = value * 16 + digit;
-        }
-        Ok(value)
-    }
-
-    fn number(&mut self) -> Result<Json, String> {
-        if self.peek() == Some(b'-') {
-            self.offset += 1;
-        }
-        match self.peek() {
-            Some(b'0') => self.offset += 1,
-            Some(b'1'..=b'9') => self.digits(),
-            _ => return self.fail("invalid JSON number"),
-        }
-        if self.peek() == Some(b'.') {
-            self.offset += 1;
-            self.required_digits()?;
-        }
-        if matches!(self.peek(), Some(b'e' | b'E')) {
-            self.offset += 1;
-            if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.offset += 1;
-            }
-            self.required_digits()?;
-        }
-        Ok(Json::Scalar)
-    }
-
-    fn required_digits(&mut self) -> Result<(), String> {
-        let start = self.offset;
-        self.digits();
-        if self.offset == start {
-            return self.fail("expected number digits");
-        }
-        Ok(())
-    }
-
-    fn digits(&mut self) {
-        while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-            self.offset += 1;
-        }
-    }
-
-    fn whitespace(&mut self) {
-        while matches!(self.peek(), Some(b' ' | b'\r' | b'\n' | b'\t')) {
-            self.offset += 1;
-        }
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.source.as_bytes().get(self.offset).copied()
-    }
-
-    fn consume(&mut self, expected: u8) -> bool {
-        self.whitespace();
-        if self.peek() != Some(expected) {
-            return false;
-        }
-        self.offset += 1;
-        true
-    }
-
-    fn expect(&mut self, expected: u8) -> Result<(), String> {
-        if self.consume(expected) {
-            Ok(())
-        } else {
-            self.fail("unexpected JSON token")
-        }
-    }
-
-    fn fail<T>(&self, message: &str) -> Result<T, String> {
-        Err(format!("{message} at byte {}", self.offset))
-    }
 }
 
 fn main() {
@@ -392,20 +152,23 @@ fn generate_i18n() {
     let root = PathBuf::from("../../locales");
     let manifest_path = root.join("manifest.json");
     println!("cargo:rerun-if-changed={}", manifest_path.display());
-    let Json::Array(entries) = read_json(&manifest_path) else {
+    let Value::Array(entries) = read_json(&manifest_path) else {
         panic!("manifest.json must be an array");
     };
     assert!(!entries.is_empty(), "manifest.json must not be empty");
     let mut languages = Vec::new();
     let mut codes = BTreeSet::new();
     for entry in entries {
-        let object = entry.object();
-        let code = object.get("code").expect("missing language code").string();
-        let name = object.get("name").expect("missing native name").string();
-        assert!(
-            !code.is_empty() && code.bytes().all(|byte| byte.is_ascii_lowercase()),
-            "language codes must contain only ASCII lowercase letters: {code}"
-        );
+        let object = entry.as_object().expect("manifest entries must be objects");
+        let code = object
+            .get("code")
+            .and_then(Value::as_str)
+            .expect("missing or invalid language code");
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .expect("missing or invalid native name");
+        assert!(is_locale_code(code), "invalid language code: {code}");
         assert!(codes.insert(code.to_owned()), "duplicate language: {code}");
         assert!(!name.trim().is_empty(), "empty native name: {code}");
         let mut catalogs = Vec::new();
@@ -419,7 +182,9 @@ fn generate_i18n() {
             code != "en" || !desktop.is_empty(),
             "desktop catalog must not be empty: {code}"
         );
-        let palette = catalogs[1].object();
+        let palette = catalogs[1]
+            .as_object()
+            .expect("palette catalog must be an object");
         languages.push(Locale {
             code: code.to_owned(),
             name: name.to_owned(),
@@ -461,12 +226,12 @@ fn generate_i18n() {
         output.push_str(&format!(
             "/// {}.\n{},\n",
             locale.code,
-            pascal_case(&locale.code)
+            language_variant(&locale.code)
         ));
     }
     output.push_str("}\nimpl Language {\n/// All languages in manifest order.\npub(crate) const ALL: &'static [Self] = &[\n");
     for locale in &languages {
-        output.push_str(&format!("Self::{},\n", pascal_case(&locale.code)));
+        output.push_str(&format!("Self::{},\n", language_variant(&locale.code)));
     }
     output.push_str("];\n");
     for (method, field) in [("code", false), ("native_name", true)] {
@@ -475,7 +240,7 @@ fn generate_i18n() {
             let value = if field { &locale.name } else { &locale.code };
             output.push_str(&format!(
                 "Self::{} => {value:?},\n",
-                pascal_case(&locale.code)
+                language_variant(&locale.code)
             ));
         }
         output.push_str("}}\n");
@@ -485,10 +250,10 @@ fn generate_i18n() {
         output.push_str(&format!(
             "if raw.eq_ignore_ascii_case({:?}) {{ return Some(Self::{}); }}\n",
             locale.code,
-            pascal_case(&locale.code)
+            language_variant(&locale.code)
         ));
     }
-    output.push_str("None\n}}\nimpl serde::Serialize for Language { fn serialize<Serializer: serde::Serializer>(&self, serializer: Serializer) -> Result<Serializer::Ok, Serializer::Error> { serializer.serialize_str(self.code()) } }\nimpl<'de> serde::Deserialize<'de> for Language { fn deserialize<Deserializer: serde::Deserializer<'de>>(deserializer: Deserializer) -> Result<Self, Deserializer::Error> { let raw = <String as serde::Deserialize>::deserialize(deserializer)?; Self::from_code(&raw).ok_or_else(|| serde::de::Error::custom(format!(\"unknown language: {raw}\"))) } }\n/// Stable keys from the English desktop catalog.\n#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]\npub(crate) enum TextKey {\n");
+    output.push_str("None\n}}\nimpl serde::Serialize for Language { fn serialize<Serializer: serde::Serializer>(&self, serializer: Serializer) -> Result<Serializer::Ok, Serializer::Error> { serializer.serialize_str(self.code()) } }\nimpl<'de> serde::Deserialize<'de> for Language { fn deserialize<Deserializer: serde::Deserializer<'de>>(deserializer: Deserializer) -> Result<Self, Deserializer::Error> { let raw = <String as serde::Deserialize>::deserialize(deserializer)?; Self::from_code(&raw).ok_or_else(|| serde::de::Error::custom(format!(\"unknown language: {raw}\"))) } }\n/// Stable keys from the English desktop catalog.\n#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]\npub(crate) enum TextKey {\n");
     for key in english.desktop.keys() {
         output.push_str(&format!("/// {key}.\n{},\n", pascal_case(key)));
     }
@@ -496,7 +261,7 @@ fn generate_i18n() {
     for locale in &languages {
         output.push_str(&format!(
             "Language::{} => match key {{\n",
-            pascal_case(&locale.code)
+            language_variant(&locale.code)
         ));
         for (key, canonical) in &english.desktop {
             let value = locale.desktop.get(key).unwrap_or(canonical);
@@ -528,13 +293,13 @@ fn generate_i18n() {
             if merged.is_empty() {
                 output.push_str(&format!(
                     "Language::{} => {{ let _ = label; None }},\n",
-                    pascal_case(&locale.code)
+                    language_variant(&locale.code)
                 ));
                 continue;
             }
             output.push_str(&format!(
                 "Language::{} => match label {{\n",
-                pascal_case(&locale.code)
+                language_variant(&locale.code)
             ));
             for (key, value) in merged {
                 output.push_str(&format!("{key:?} => Some({value:?}),\n"));
@@ -549,7 +314,10 @@ fn generate_i18n() {
     }
     output.push_str("];\n/// Whether this language explicitly defines the requested key.\n#[cfg(test)]\npub(crate) fn has_translation(lang: Language, key: TextKey) -> bool { match lang {\n");
     for locale in &languages {
-        output.push_str(&format!("Language::{} => {{\n", pascal_case(&locale.code)));
+        output.push_str(&format!(
+            "Language::{} => {{\n",
+            language_variant(&locale.code)
+        ));
         if locale.desktop.len() == english.desktop.len() {
             output.push_str("let _ = key; true\n");
         } else if locale.desktop.is_empty() {
@@ -574,23 +342,77 @@ fn generate_i18n() {
     fs::write(destination, output).expect("could not write i18n_gen.rs");
 }
 
-fn read_json(path: &std::path::Path) -> Json {
-    let source =
-        fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    JsonParser {
-        source: &source,
-        offset: 0,
-    }
-    .parse()
-    .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+fn read_json(path: &std::path::Path) -> Value {
+    let source = fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    parse_json(&source).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-fn string_map(value: &Json) -> BTreeMap<String, String> {
+fn parse_json(source: &[u8]) -> Result<Value, String> {
+    let parsed = serde_json::from_slice(source).map_err(|error| error.to_string())?;
+    if count_key_separators(source) != count_object_fields(&parsed) {
+        return Err("duplicate JSON object key".into());
+    }
+    Ok(parsed)
+}
+
+// Outside strings, every colon in a valid JSON document separates a key from its value.
+fn count_key_separators(source: &[u8]) -> usize {
+    let mut count = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    for &byte in source {
+        match byte {
+            _ if escaped => escaped = false,
+            b'\\' if in_string => escaped = true,
+            b'"' => in_string = !in_string,
+            b':' if !in_string => count += 1,
+            _ => {}
+        }
+    }
+    count
+}
+
+fn count_object_fields(value: &Value) -> usize {
+    match value {
+        Value::Object(fields) => {
+            fields.len() + fields.values().map(count_object_fields).sum::<usize>()
+        }
+        Value::Array(items) => items.iter().map(count_object_fields).sum(),
+        _ => 0,
+    }
+}
+
+fn string_map(value: &Value) -> BTreeMap<String, String> {
     value
-        .object()
+        .as_object()
+        .expect("catalog must be an object")
         .iter()
-        .map(|(key, value)| (key.clone(), value.string().to_owned()))
+        .map(|(key, value)| {
+            let text = value
+                .as_str()
+                .unwrap_or_else(|| panic!("catalog entry {key} must be a string"));
+            (key.clone(), text.to_owned())
+        })
         .collect()
+}
+
+fn is_locale_code(code: &str) -> bool {
+    !code.is_empty()
+        && code.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
+        })
+}
+
+fn language_variant(code: &str) -> String {
+    if code != "self" && code.bytes().all(|byte| byte.is_ascii_lowercase()) {
+        return pascal_case(code);
+    }
+    // Encode codes with separators or digits without colliding with existing language names.
+    let mut variant = String::from("Locale");
+    for byte in code.bytes() {
+        write!(variant, "{byte:02X}").expect("writing to a string cannot fail");
+    }
+    variant
 }
 
 fn pascal_case(raw: &str) -> String {
@@ -637,15 +459,15 @@ fn placeholders(value: &str) -> BTreeSet<&str> {
 mod tests {
     use super::*;
 
-    fn parse(source: &str) -> Result<Json, String> {
-        JsonParser { source, offset: 0 }.parse()
+    fn parse(source: &str) -> Result<Value, String> {
+        parse_json(source.as_bytes())
     }
 
     #[test]
     fn parses_unicode_escapes_and_all_json_value_types() {
         let parsed = parse(r#"{"text":"Tiếng Việt\n\r\t\"\\\/\b\f\u0041\uD83D\uDE00","values":[null,true,false,0,-12.3e+4]}"#).unwrap();
         assert_eq!(
-            parsed.object()["text"].string(),
+            parsed["text"].as_str().unwrap(),
             "Tiếng Việt\n\r\t\"\\/\u{8}\u{c}A😀"
         );
         assert!(parse(" \t\n[{}, [], -0, 12E-4]\r ").is_ok());
@@ -681,6 +503,22 @@ mod tests {
             assert!(parse(source).is_err(), "accepted malformed JSON: {source}");
         }
         assert!(parse(&format!("{}0{}", "[".repeat(130), "]".repeat(130))).is_err());
+    }
+
+    #[test]
+    fn locale_codes_match_addin_tooling_and_produce_distinct_identifiers() {
+        let codes = [
+            "en", "vi", "self", "pt-br", "pt_br", "es-419", "_9", "1", "-",
+        ];
+        assert!(codes.into_iter().all(is_locale_code));
+        let variants: BTreeSet<_> = codes.into_iter().map(language_variant).collect();
+        assert_eq!(variants.len(), codes.len());
+        assert!(variants
+            .iter()
+            .all(|variant| { variant.as_bytes()[0].is_ascii_alphabetic() && variant != "Self" }));
+        for invalid in ["", "EN", "en.us", "en us", "é", "../en"] {
+            assert!(!is_locale_code(invalid));
+        }
     }
 
     #[test]

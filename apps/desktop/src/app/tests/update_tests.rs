@@ -1,5 +1,6 @@
 use super::super::*;
 use super::helpers::*;
+use crate::app::AppTab;
 use crate::update::{UpdateCheckOutcome, UpdateRelease, UpdateState};
 
 mod controls;
@@ -31,14 +32,19 @@ fn about_tab_starts_idle_without_starting_update_check() {
     let tokens = ThemeTokens::for_mode(true);
     let mut app = crate::app::tests::helpers::app();
 
-    for tab in [0, 1, 2, 3] {
-        app.tab = tab;
+    for tab in [
+        AppTab::Editor,
+        AppTab::Batch,
+        AppTab::Settings,
+        AppTab::About,
+    ] {
+        app.navigation.tab = tab;
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     }
     let about_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
 
-    assert_eq!(app.update_state, UpdateState::Idle);
-    assert_eq!(app.update_check_seq, 0);
+    assert_eq!(app.updates.update_state, UpdateState::Idle);
+    assert_eq!(app.updates.update_check_seq, 0);
     let cards = card_rects_for_section_titles(&about_out, tokens, &["Updates"]);
     let button_pos = find_text_center(&about_out, |text| text == "Check for updates");
     assert!(cards[0].contains(button_pos));
@@ -49,17 +55,17 @@ fn update_check_events_ignore_stale_sequences_and_deduplicate_in_flight() {
     let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
 
-    app.update_check_seq = 2;
-    app.update_state = UpdateState::Checking;
+    app.updates.update_check_seq = 2;
+    app.updates.update_state = UpdateState::Checking;
     app.start_update_check();
-    assert_eq!(app.update_check_seq, 2);
-    assert_eq!(app.update_state, UpdateState::Checking);
+    assert_eq!(app.updates.update_check_seq, 2);
+    assert_eq!(app.updates.update_state, UpdateState::Checking);
 
     app.tx
         .send(Event::UpdateCheck(1, Ok(UpdateCheckOutcome::UpToDate)))
         .unwrap();
     app.process_events(&ctx);
-    assert_eq!(app.update_state, UpdateState::Checking);
+    assert_eq!(app.updates.update_state, UpdateState::Checking);
 
     let release = UpdateRelease {
         version: "0.12.0".into(),
@@ -78,21 +84,24 @@ fn update_check_events_ignore_stale_sequences_and_deduplicate_in_flight() {
         ))
         .unwrap();
     app.process_events(&ctx);
-    assert_eq!(app.update_state, UpdateState::Available(release));
+    assert_eq!(app.updates.update_state, UpdateState::Available(release));
 
-    app.update_check_seq = 3;
+    app.updates.update_check_seq = 3;
     app.tx
         .send(Event::UpdateCheck(3, Err("Network error".into())))
         .unwrap();
     app.process_events(&ctx);
-    assert_eq!(app.update_state, UpdateState::Error("Network error".into()));
+    assert_eq!(
+        app.updates.update_state,
+        UpdateState::Error("Network error".into())
+    );
 
-    app.update_check_seq = 4;
+    app.updates.update_check_seq = 4;
     app.tx
         .send(Event::UpdateCheck(4, Ok(UpdateCheckOutcome::UpToDate)))
         .unwrap();
     app.process_events(&ctx);
-    assert_eq!(app.update_state, UpdateState::UpToDate);
+    assert_eq!(app.updates.update_state, UpdateState::UpToDate);
 }
 
 #[test]
@@ -101,23 +110,23 @@ fn about_update_states_render_expected_controls_and_open_validated_url() {
     ThemeTokens::apply_style(&ctx);
     ctx.set_theme(egui::Theme::Light);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 3;
+    app.navigation.tab = AppTab::About;
 
-    app.update_state = UpdateState::Checking;
+    app.updates.update_state = UpdateState::Checking;
     let checking_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let checking_texts = all_texts(&checking_out);
     assert!(checking_texts
         .iter()
         .any(|text| text == "Checking for updates…"));
 
-    app.update_state = UpdateState::UpToDate;
+    app.updates.update_state = UpdateState::UpToDate;
     let up_to_date_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let up_to_date_texts = all_texts(&up_to_date_out);
     assert!(up_to_date_texts.iter().any(|text| text == "Check again"));
     let expected_status = format!("EqnTide {} is up to date.", crate::version::app_version());
     assert!(up_to_date_texts.contains(&expected_status));
 
-    app.update_state = UpdateState::Error("Could not reach GitHub".into());
+    app.updates.update_state = UpdateState::Error("Could not reach GitHub".into());
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let err_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let err_texts = all_texts(&err_out);
@@ -143,7 +152,7 @@ fn about_update_states_render_expected_controls_and_open_validated_url() {
         checksums_url: None,
         install_mode: crate::update::InstallMode::ManualFallback,
     };
-    app.update_state = UpdateState::Available(release.clone());
+    app.updates.update_state = UpdateState::Available(release.clone());
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let avail_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let avail_texts = all_texts(&avail_out);
@@ -166,7 +175,7 @@ fn about_update_states_render_expected_controls_and_open_validated_url() {
     assert!(has_open_url(&notes_click, &release.release_url));
 
     // Defense-in-depth: untrusted URLs in state never trigger OpenUrl.
-    app.update_state = UpdateState::Available(UpdateRelease {
+    app.updates.update_state = UpdateState::Available(UpdateRelease {
         version: "0.12.0".into(),
         release_url: "javascript:alert(1)".into(),
         download_url: "https://evil.example.com/setup.exe".into(),
@@ -191,7 +200,7 @@ fn about_repository_hyperlink_and_browser_links_feature_are_wired() {
     ThemeTokens::apply_style(&ctx);
     ctx.set_theme(egui::Theme::Dark);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 3;
+    app.navigation.tab = AppTab::About;
 
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let about_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -241,8 +250,8 @@ fn about_error_reports_and_support_controls_persist_reset_and_open_issue_url() {
     ThemeTokens::apply_style(&ctx);
     ctx.set_theme(egui::Theme::Dark);
     let mut app = crate::app::tests::helpers::app();
-    app.settings_path = Some(settings_path.clone());
-    app.tab = 3;
+    app.preferences.settings_path = Some(settings_path.clone());
+    app.navigation.tab = AppTab::About;
 
     // 1. Default render shows (default) hint, Error Reports buttons, Support button, and opens NO URL.
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -328,14 +337,14 @@ fn about_eligible_release_renders_update_and_restart_and_guards_active_session_o
     ThemeTokens::apply_style(&ctx);
     ctx.set_theme(egui::Theme::Dark);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 3;
+    app.navigation.tab = AppTab::About;
 
     let release = eligible_update_release();
     assert!(release.can_self_update());
 
     // 1. Active Office session triggers inline ConfirmRestart warning instead of downloading immediately.
-    app.session = Some("sess-42".into());
-    app.update_state = UpdateState::Available(release.clone());
+    app.office.session = Some("sess-42".into());
+    app.updates.update_state = UpdateState::Available(release.clone());
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let avail_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let avail_texts = all_texts(&avail_out);
@@ -345,7 +354,7 @@ fn about_eligible_release_renders_update_and_restart_and_guards_active_session_o
     let update_btn = find_text_center(&avail_out, |text| text == "Update & Restart");
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(update_btn));
     assert_eq!(
-        app.update_state,
+        app.updates.update_state,
         UpdateState::ConfirmRestart(release.clone())
     );
 
@@ -360,16 +369,22 @@ fn about_eligible_release_renders_update_and_restart_and_guards_active_session_o
     // Clicking Cancel returns cleanly to Available without starting download.
     let cancel_pos = find_text_center(&confirm_out, |text| text == "Cancel");
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(cancel_pos));
-    assert_eq!(app.update_state, UpdateState::Available(release.clone()));
+    assert_eq!(
+        app.updates.update_state,
+        UpdateState::Available(release.clone())
+    );
 
     // 2. Unsaved LaTeX draft also triggers inline ConfirmRestart guard.
-    app.session = None;
-    app.draft_dirty = true;
+    app.office.session = None;
+    app.source.draft_dirty = true;
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let dirty_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let dirty_update_btn = find_text_center(&dirty_out, |text| text == "Update & Restart");
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(dirty_update_btn));
-    assert_eq!(app.update_state, UpdateState::ConfirmRestart(release));
+    assert_eq!(
+        app.updates.update_state,
+        UpdateState::ConfirmRestart(release)
+    );
 }
 
 #[test]
@@ -378,11 +393,11 @@ fn update_progress_cancel_verifying_installing_and_error_events_transition_clean
     ThemeTokens::apply_style(&ctx);
     ctx.set_theme(egui::Theme::Light);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 3;
+    app.navigation.tab = AppTab::About;
 
     let release = eligible_update_release();
-    app.update_check_seq = 5;
-    app.update_state = UpdateState::Downloading {
+    app.updates.update_check_seq = 5;
+    app.updates.update_state = UpdateState::Downloading {
         release: release.clone(),
         progress: crate::update::UpdateProgress {
             downloaded: 0,
@@ -407,7 +422,7 @@ fn update_progress_cancel_verifying_installing_and_error_events_transition_clean
         .unwrap();
     app.process_events(&ctx);
     assert!(matches!(
-        app.update_state,
+        app.updates.update_state,
         UpdateState::Downloading {
             progress: crate::update::UpdateProgress { downloaded: 0, .. },
             ..
@@ -436,7 +451,10 @@ fn update_progress_cancel_verifying_installing_and_error_events_transition_clean
     // Clicking Cancel sets the shared cancellation flag.
     let cancel_pos = find_text_center(&dl_out, |text| text == "Cancel");
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(cancel_pos));
-    assert!(app.update_cancel.load(std::sync::atomic::Ordering::Acquire));
+    assert!(app
+        .updates
+        .update_cancel
+        .load(std::sync::atomic::Ordering::Acquire));
 
     // Receiving Cancelled restores Available with notice without closing the app.
     app.tx
@@ -446,16 +464,22 @@ fn update_progress_cancel_verifying_installing_and_error_events_transition_clean
         ))
         .unwrap();
     app.process_events(&ctx);
-    assert_eq!(app.update_state, UpdateState::Available(release.clone()));
-    assert_eq!(app.update_notice.as_deref(), Some("Update cancelled."));
-    assert!(!app.allow_close);
+    assert_eq!(
+        app.updates.update_state,
+        UpdateState::Available(release.clone())
+    );
+    assert_eq!(
+        app.updates.update_notice.as_deref(),
+        Some("Update cancelled.")
+    );
+    assert!(!app.office.allow_close);
     let cancelled_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(all_texts(&cancelled_out)
         .iter()
         .any(|text| text == "Update cancelled."));
 
     // Verifying -> Installing -> Error transitions render expected labels.
-    app.update_state = UpdateState::Downloading {
+    app.updates.update_state = UpdateState::Downloading {
         release: release.clone(),
         progress: crate::update::UpdateProgress {
             downloaded: 1024,
@@ -464,7 +488,10 @@ fn update_progress_cancel_verifying_installing_and_error_events_transition_clean
     };
     app.tx.send(Event::UpdateVerifying(5)).unwrap();
     app.process_events(&ctx);
-    assert_eq!(app.update_state, UpdateState::Verifying(release.clone()));
+    assert_eq!(
+        app.updates.update_state,
+        UpdateState::Verifying(release.clone())
+    );
     let verifying_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(all_texts(&verifying_out)
         .iter()
@@ -472,7 +499,7 @@ fn update_progress_cancel_verifying_installing_and_error_events_transition_clean
 
     app.tx.send(Event::UpdateInstalling(5)).unwrap();
     app.process_events(&ctx);
-    assert_eq!(app.update_state, UpdateState::Installing(release));
+    assert_eq!(app.updates.update_state, UpdateState::Installing(release));
     let installing_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(all_texts(&installing_out)
         .iter()
@@ -486,10 +513,10 @@ fn update_progress_cancel_verifying_installing_and_error_events_transition_clean
         .unwrap();
     app.process_events(&ctx);
     assert_eq!(
-        app.update_state,
+        app.updates.update_state,
         UpdateState::Error("SHA-256 verification failed".into())
     );
-    assert_eq!(app.update_notice, None);
+    assert_eq!(app.updates.update_notice, None);
 }
 
 #[test]
@@ -505,7 +532,7 @@ fn perform_update_restart_drops_instance_lock_and_requests_viewport_close() {
 
     app.perform_update_restart(&ctx, None);
     assert!(app._instance.is_none());
-    assert!(app.allow_close);
+    assert!(app.office.allow_close);
 
     // A newly spawned desktop process can immediately acquire the single-instance lock.
     let reacquired = crate::instance::acquire_in(dir.path(), &[], app.tx.clone())
@@ -519,8 +546,8 @@ fn macos_download_requires_confirmation_before_leaving_a_dirty_draft() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 3;
-    app.draft_dirty = true;
+    app.navigation.tab = AppTab::About;
+    app.source.draft_dirty = true;
     let mut release = eligible_update_release();
     release.install_mode = crate::update::InstallMode::MacOsPkg;
     let asset = release.asset.as_mut().unwrap();
@@ -529,10 +556,13 @@ fn macos_download_requires_confirmation_before_leaving_a_dirty_draft() {
         "https://github.com/vananh2801/eqntide/releases/download/v1.11.0/{}",
         asset.name
     );
-    app.update_state = UpdateState::Available(release.clone());
+    app.updates.update_state = UpdateState::Available(release.clone());
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let button = find_text_center(&output, |text| text == "Download & Open Installer");
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(button));
-    assert_eq!(app.update_state, UpdateState::ConfirmRestart(release));
+    assert_eq!(
+        app.updates.update_state,
+        UpdateState::ConfirmRestart(release)
+    );
 }

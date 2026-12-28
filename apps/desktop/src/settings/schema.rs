@@ -1,10 +1,10 @@
 //! Declarative single-source-of-truth schema, per-field merge, and versioned migration.
 
 use super::{
-    sanitize_error_report_dir, BackgroundMode, IconStyle, Settings, StandaloneSaveFormat,
-    StartupFocus, ThemeMode, BACKGROUND_OPACITY_RANGE, CANVAS_OPACITY_RANGE,
+    sanitize_error_report_dir, BackgroundMode, DocumentTarget, IconStyle, Settings,
+    StandaloneSaveFormat, StartupFocus, ThemeMode, BACKGROUND_OPACITY_RANGE, CANVAS_OPACITY_RANGE,
     DEFAULT_BACKGROUND_OPACITY, DEFAULT_CANVAS_OPACITY, DEFAULT_FONT_PT, DEFAULT_LATEX_FONT_PT,
-    DEFAULT_TARGET, DEFAULT_ZOOM, FONT_PT_RANGE, LATEX_FONT_PT_RANGE, ZOOM_RANGE,
+    DEFAULT_ZOOM, FONT_PT_RANGE, LATEX_FONT_PT_RANGE, ZOOM_RANGE,
 };
 use crate::{batch, palette, shortcuts};
 use serde::de::DeserializeOwned;
@@ -126,11 +126,12 @@ const SETTINGS_SCHEMA: &[SettingSpec] = &[
     SettingSpec::custom(
         "target",
         |settings, value| {
-            settings.target = normalize_target(value.and_then(Value::as_str));
+            settings.target = value
+                .and_then(Value::as_str)
+                .and_then(DocumentTarget::from_code)
+                .unwrap_or_default();
         },
-        |settings| {
-            settings.target = normalize_target(Some(settings.target.as_str()));
-        },
+        noop_sanitize,
     ),
     SettingSpec::custom(
         "save_format",
@@ -506,13 +507,6 @@ fn parse_or_default<T: DeserializeOwned + Default>(value: Option<&Value>) -> T {
     value
         .and_then(|raw| serde_json::from_value::<T>(raw.clone()).ok())
         .unwrap_or_default()
-}
-
-fn normalize_target(raw: Option<&str>) -> String {
-    match raw {
-        Some("mathtype") => "mathtype".to_owned(),
-        _ => DEFAULT_TARGET.to_owned(),
-    }
 }
 
 fn normalize_category(raw: Option<&str>) -> String {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 #[test]
 fn symbol_buttons_use_at_most_three_rows_even_during_startup_resize() {
@@ -6,7 +7,7 @@ fn symbol_buttons_use_at_most_three_rows_even_during_startup_resize() {
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(dpi);
         let mut app = crate::app::tests::helpers::app();
-        app.category = "Symbols".into();
+        app.persisted.category = "Symbols".into();
         for width in [960.0, MIN_WINDOW_SIZE[0], 1280.0] {
             for _ in 0..2 {
                 let mut output = ctx.run_ui(
@@ -74,7 +75,7 @@ fn every_category_keeps_three_palette_rows_at_compact_sizes() {
         ctx.set_pixels_per_point(dpi);
         let mut app = crate::app::tests::helpers::app();
         for group in palette::UI_GROUPS {
-            app.category = group.id.into();
+            app.persisted.category = group.id.into();
             for width in [960.0, MIN_WINDOW_SIZE[0]] {
                 for _ in 0..2 {
                     let mut output = ctx.run_ui(
@@ -204,12 +205,15 @@ fn all_sidebar_categories_share_one_column_and_fit_without_scrolling() {
 #[test]
 fn footer_batch_and_back_preserve_unsaved_equation() {
     let mut app = crate::app::tests::helpers::app();
-    app.editor.insert_text("x");
+    app.document.editor.insert_text("x");
     app.mark_canvas_changed();
-    let before = app.editor.math();
-    let source = app.latex.clone();
+    let before = app.document.editor.math();
+    let source = app.source.latex.clone();
     let ctx = egui::Context::default();
-    for (icon, expected_tab) in [("file-type-docx", 1), ("chevron-left", 0)] {
+    for (icon, expected_tab) in [
+        ("file-type-docx", AppTab::Batch),
+        ("chevron-left", AppTab::Editor),
+    ] {
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui));
         output.textures_delta.clear();
         let pos = find_icon_center(&output, &app, icon);
@@ -236,9 +240,9 @@ fn footer_batch_and_back_preserve_unsaved_equation() {
         )
         .textures_delta
         .clear();
-        assert_eq!(app.tab, expected_tab);
-        assert_eq!(app.editor.math(), before);
-        assert_eq!(app.latex, source);
+        assert_eq!(app.navigation.tab, expected_tab);
+        assert_eq!(app.document.editor.math(), before);
+        assert_eq!(app.source.latex, source);
         assert!(app.is_dirty());
     }
 }
@@ -261,11 +265,15 @@ fn palette_icons_use_theme_contrast_and_physical_dpi() {
         output.textures_delta.clear();
         let texture_ids = app.palette_texture_ids();
         assert_eq!(texture_ids.len(), 1);
-        let atlas = app.palette_atlas.as_ref().expect("shared palette atlas");
+        let atlas = app
+            .palette
+            .palette_atlas
+            .as_ref()
+            .expect("shared palette atlas");
         assert_eq!(atlas.pixel_size, [60, 39]);
         assert_eq!(
             atlas.entries.len(),
-            palette::items_for_ui_group(&app.category).len()
+            palette::items_for_ui_group(&app.persisted.category).len()
         );
         let tinted_match = output.shapes.iter().any(|clipped| match &clipped.shape {
             egui::Shape::Rect(rect_shape) => rect_shape.brush.as_ref().is_some_and(|brush| {
@@ -291,10 +299,10 @@ fn footer_settings_and_about_tabs_work_and_toggle_theme() {
     ctx.set_theme(egui::Theme::Dark);
 
     for (icon, expected_tab) in [
-        ("settings", 2),
-        ("chevron-left", 0),
-        ("info-circle", 3),
-        ("chevron-left", 0),
+        ("settings", AppTab::Settings),
+        ("chevron-left", AppTab::Editor),
+        ("info-circle", AppTab::About),
+        ("chevron-left", AppTab::Editor),
     ] {
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui));
         output.textures_delta.clear();
@@ -322,11 +330,11 @@ fn footer_settings_and_about_tabs_work_and_toggle_theme() {
         )
         .textures_delta
         .clear();
-        assert_eq!(app.tab, expected_tab);
+        assert_eq!(app.navigation.tab, expected_tab);
     }
 
     // Verify About displays logo, version, author, and GitHub link
-    app.tab = 3;
+    app.navigation.tab = AppTab::About;
     let mut about_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui));
     about_out.textures_delta.clear();
     let texts: Vec<_> = about_out
@@ -348,10 +356,10 @@ fn footer_settings_and_about_tabs_work_and_toggle_theme() {
         .any(|text| text.starts_with("Bidirectional math equation")));
     assert!(texts.iter().any(|text| text == env!("CARGO_PKG_AUTHORS")));
     assert!(texts.iter().any(|text| text == "GitHub"));
-    assert!(app.logo_texture.is_some());
+    assert!(app.updates.logo_texture.is_some());
 
     // Verify Settings switches theme from Dark -> Light via selectable Light/Dark buttons
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui))
         .textures_delta
         .clear();
@@ -413,7 +421,7 @@ fn footer_settings_and_about_tabs_work_and_toggle_theme() {
     }
 
     // Opacity level-fill tracks in Light Image mode contrast against card_bg (not white-on-white).
-    app.background_mode = BackgroundMode::Image;
+    app.persisted.background_mode = BackgroundMode::Image;
     let mut after_image_mode = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui));
     after_image_mode.textures_delta.clear();
     let overlay_pos = find_text_center(&after_image_mode, |text| text == "Overlay opacity");
@@ -440,6 +448,7 @@ fn sidebar_icons_rasterize_at_physical_size_and_tint_across_themes() {
         for group in palette::UI_GROUPS.iter() {
             for &icon_name in group.icons.iter().take(1) {
                 let handle = app
+                    .palette
                     .ui_icons
                     .get(icon_name)
                     .unwrap_or_else(|| panic!("missing texture for {icon_name}"));
@@ -491,7 +500,7 @@ fn palette_scrolls_horizontally_with_either_wheel_axis() {
         ThemeTokens::apply_style(&ctx);
         ctx.set_pixels_per_point(dpi);
         let mut app = crate::app::tests::helpers::app();
-        app.category = category.into();
+        app.persisted.category = category.into();
         let hover_pos = Pos2::new(360.0, 48.0);
         let mut time = 0.0f64;
 
@@ -548,7 +557,11 @@ fn palette_scrolls_horizontally_with_either_wheel_axis() {
             settle_out.textures_delta.clear();
         }
 
-        let atlas = app.palette_atlas.as_ref().expect("shared palette atlas");
+        let atlas = app
+            .palette
+            .palette_atlas
+            .as_ref()
+            .expect("shared palette atlas");
         let palette_tex = atlas.texture.id();
         let category_items = palette::items_for_ui_group(category);
         let tracked_item = category_items
@@ -700,7 +713,7 @@ fn modern_theme_applies_zero_hover_expansion_radii_and_tinted_sidebar_selection(
         assert_eq!(save_hover, save_rest.0);
 
         // Disabled Save button suppresses primary/hover blue emphasis.
-        app.draft_dirty = true;
+        app.source.draft_dirty = true;
         let disabled_out =
             run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(save_pos)]);
         assert!(disabled_out
@@ -711,10 +724,10 @@ fn modern_theme_applies_zero_hover_expansion_radii_and_tinted_sidebar_selection(
                 if rect_shape.rect.contains(save_pos)
                     && rect_shape.fill != tokens.primary_bg
                     && rect_shape.fill != tokens.primary_hover_bg)));
-        app.draft_dirty = false;
+        app.source.draft_dirty = false;
 
         // Settings zoom slider shares CONTROL_CORNER_RADIUS (no 4px override).
-        app.tab = 2;
+        app.navigation.tab = AppTab::Settings;
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let style = ctx.style_of(theme);
         assert_eq!(
@@ -731,7 +744,7 @@ fn sidebar_and_palette_icons_render_at_uniform_base_em_scale() {
     ctx.enable_accesskit();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.category = "Scripts".into();
+    app.persisted.category = "Scripts".into();
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
 
     for group in palette::UI_GROUPS.iter() {
@@ -763,7 +776,11 @@ fn sidebar_and_palette_icons_render_at_uniform_base_em_scale() {
     }
 
     let scripts_items = palette::items_for_ui_group("Scripts");
-    let scripts_atlas = app.palette_atlas.as_ref().expect("shared palette atlas");
+    let scripts_atlas = app
+        .palette
+        .palette_atlas
+        .as_ref()
+        .expect("shared palette atlas");
     let first_h = scripts_atlas.entries[scripts_items[0].2].display_size.y;
     let second_h = scripts_atlas.entries[scripts_items[1].2].display_size.y;
     assert!(first_h <= 26.0 && second_h <= 26.0);
@@ -812,14 +829,14 @@ fn palette_panel_uses_panel_bg_with_overlay_opacity_and_bottom_divider() {
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
     let img = egui::ColorImage::filled([32, 32], Color32::from_rgb(40, 120, 210));
-    app.background_texture =
+    app.background.background_texture =
         Some(ctx.load_texture("bg-palette-panel", img, egui::TextureOptions::LINEAR));
 
     // At the minimum window size in Solid mode, palette panel sits at y=0..PALETTE_HEIGHT with 8px top/bottom
     // padding and Equation Canvas begins 8px below the palette divider.
     for (theme, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
         ctx.set_theme(theme);
-        app.background_mode = BackgroundMode::Solid;
+        app.persisted.background_mode = BackgroundMode::Solid;
         let out = run_ui_pass_sized(&ctx, &mut app, Vec2::from(MIN_WINDOW_SIZE));
         let tokens = ThemeTokens::for_mode(dark);
         let pal = app.active_canvas_palette(dark);
@@ -895,6 +912,7 @@ fn palette_panel_uses_panel_bg_with_overlay_opacity_and_bottom_divider() {
         );
 
         let atlas_tex = app
+            .palette
             .palette_atlas
             .as_ref()
             .expect("palette atlas")
@@ -936,7 +954,7 @@ fn palette_panel_uses_panel_bg_with_overlay_opacity_and_bottom_divider() {
         )));
 
         // Typing an incomplete LaTeX draft disables tiles without dimming the palette panel chrome fill.
-        app.draft_dirty = true;
+        app.source.draft_dirty = true;
         let draft_out = run_ui_pass_sized(&ctx, &mut app, Vec2::from(MIN_WINDOW_SIZE));
         assert!(draft_out.shapes.iter().any(|clipped| matches!(
             &clipped.shape,
@@ -945,12 +963,12 @@ fn palette_panel_uses_panel_bg_with_overlay_opacity_and_bottom_divider() {
                     && (rect_shape.rect.height() - PALETTE_HEIGHT).abs() < 0.01
                     && rect_shape.rect.width() > 800.0
         )));
-        app.draft_dirty = false;
+        app.source.draft_dirty = false;
 
         // In Image mode, palette panel_bg scales translucency with Overlay opacity just like sidebar/footer.
-        app.background_mode = BackgroundMode::Image;
+        app.persisted.background_mode = BackgroundMode::Image;
         for opacity in [0.38_f32, 0.70_f32, 1.0_f32] {
-            app.background_opacity = opacity;
+            app.persisted.background_opacity = opacity;
             let image_out = run_ui_pass_sized(&ctx, &mut app, Vec2::from(MIN_WINDOW_SIZE));
             let expected_panel_bg =
                 ThemeTokens::for_mode_with_background_and_accent(dark, true, opacity, None)
@@ -966,6 +984,6 @@ fn palette_panel_uses_panel_bg_with_overlay_opacity_and_bottom_divider() {
                 "palette panel must track Overlay opacity={opacity}"
             );
         }
-        app.background_mode = BackgroundMode::Solid;
+        app.persisted.background_mode = BackgroundMode::Solid;
     }
 }

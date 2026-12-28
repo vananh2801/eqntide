@@ -8,8 +8,8 @@ const REGION_MIN_ASCENT_EM: f32 = 0.45;
 impl App {
     /// Resolves the merged layout bounding box for node `id` in rendered equation coordinates.
     pub(in crate::app) fn hit_region(&self, id: u64) -> Option<eqntide::render::HitRegion> {
-        let path = self.editor.path(id)?;
-        let rendered = self.rendered.as_ref()?;
+        let path = self.document.editor.path(id)?;
+        let rendered = self.canvas_render.rendered.as_ref()?;
         if let Some(region) = rendered
             .preview
             .regions
@@ -52,8 +52,8 @@ impl App {
 
     /// Computes a single contiguous screen-space rectangle covering the active selection span.
     pub(in crate::app) fn selection_rect(&self, origin: Pos2, scale: f32) -> Option<Rect> {
-        let (container_id, start, end) = self.editor.selection_span()?;
-        let node = self.editor.node(container_id)?;
+        let (container_id, start, end) = self.document.editor.selection_span()?;
+        let node = self.document.editor.node(container_id)?;
         let span_pt = if node.is_token() {
             let region = self.hit_region(container_id)?;
             let char_count = node.text.chars().count();
@@ -73,7 +73,7 @@ impl App {
             Some((left_x, top_y, right_x.max(left_x + 2.0), bottom_y))
         } else {
             let mut bounds: Option<(f32, f32, f32, f32)> = None;
-            for child_id in self.editor.selected_ids() {
+            for child_id in self.document.editor.selected_ids() {
                 let Some(region) = self.hit_region(child_id) else {
                     continue;
                 };
@@ -105,10 +105,11 @@ impl App {
         origin: Pos2,
         scale: f32,
     ) -> bool {
-        let Some((container, _, _)) = self.editor.selection_span() else {
+        let Some((container, _, _)) = self.document.editor.selection_span() else {
             return false;
         };
         if self
+            .document
             .editor
             .node(container)
             .is_some_and(|node| node.is_token())
@@ -117,16 +118,20 @@ impl App {
                 .selection_rect(origin, scale)
                 .is_some_and(|rect| rect.contains(position));
         }
-        self.editor.selected_ids().into_iter().any(|node_id| {
-            self.hit_region(node_id).is_some_and(|region| {
-                let (top, bottom) = self.region_vertical_band(node_id, &region);
-                Rect::from_min_max(
-                    origin + Vec2::new(region.x, top) * scale,
-                    origin + Vec2::new(region.x + region.width.max(2.0), bottom) * scale,
-                )
-                .contains(position)
+        self.document
+            .editor
+            .selected_ids()
+            .into_iter()
+            .any(|node_id| {
+                self.hit_region(node_id).is_some_and(|region| {
+                    let (top, bottom) = self.region_vertical_band(node_id, &region);
+                    Rect::from_min_max(
+                        origin + Vec2::new(region.x, top) * scale,
+                        origin + Vec2::new(region.x + region.width.max(2.0), bottom) * scale,
+                    )
+                    .contains(position)
+                })
             })
-        })
     }
 
     /// Computes the ink-fitted vertical span `(top_pt, bottom_pt)` for `region` at `node_id`.
@@ -143,10 +148,10 @@ impl App {
 
     /// Resolves the renderer math style at the insertion node.
     pub(in crate::app::canvas) fn caret_math_style(&self, id: u64) -> CaretMathStyle {
-        let Some(path) = self.editor.path(id) else {
+        let Some(path) = self.document.editor.path(id) else {
             return CaretMathStyle::Display;
         };
-        let mut node = self.editor.root();
+        let mut node = self.document.editor.root();
         let mut style = CaretMathStyle::Display;
         for &child_idx in &path {
             let ds = node_attr(node, "displaystyle");
@@ -241,8 +246,8 @@ impl App {
 
     /// Computes the screen-space caret bar rectangle for the active editor selection/cursor.
     pub(in crate::app) fn caret_rect(&self, origin: Pos2, scale: f32) -> Option<Rect> {
-        let caret = self.editor.caret();
-        let node = self.editor.node(caret.node)?;
+        let caret = self.document.editor.caret();
+        let node = self.document.editor.node(caret.node)?;
         if let Some(slot_region) = self.placeholder_region(caret.node) {
             return Some(Self::placeholder_caret_rect(&slot_region, origin, scale));
         }
@@ -265,7 +270,7 @@ impl App {
         scale: f32,
         caret_x: f32,
     ) -> Option<(f32, f32)> {
-        if !self.caret_underline || self.editor.selection_span().is_some() {
+        if !self.persisted.caret_underline || self.document.editor.selection_span().is_some() {
             return None;
         }
         let (left_pt, right_pt) = self.caret_active_horizontal_band()?;
@@ -276,13 +281,13 @@ impl App {
 
     /// Resolves the node ID defining the active insertion region's vertical bounds for `caret_node_id`.
     fn active_caret_region_id(&self, caret_node_id: u64) -> Option<u64> {
-        let mut path = self.editor.path(caret_node_id)?;
-        let node = self.editor.node(caret_node_id)?;
+        let mut path = self.document.editor.path(caret_node_id)?;
+        let node = self.document.editor.node(caret_node_id)?;
         let mut active_id = if node.is_token() {
             let mut resolved = caret_node_id;
             while path.pop().is_some() {
-                let ancestor_id = self.editor.id_at_path(&path)?;
-                let ancestor = self.editor.node(ancestor_id)?;
+                let ancestor_id = self.document.editor.id_at_path(&path)?;
+                let ancestor = self.document.editor.node(ancestor_id)?;
                 if matches!(ancestor.tag.as_str(), "mstyle" | "mpadded" | "mphantom") {
                     continue;
                 }
@@ -294,29 +299,29 @@ impl App {
             resolved
         } else {
             let mut current_id = caret_node_id;
-            while let Some(current) = self.editor.node(current_id) {
+            while let Some(current) = self.document.editor.node(current_id) {
                 if !matches!(current.tag.as_str(), "mstyle" | "mpadded" | "mphantom") {
                     break;
                 }
                 if path.pop().is_none() {
                     break;
                 }
-                current_id = self.editor.id_at_path(&path)?;
+                current_id = self.document.editor.id_at_path(&path)?;
             }
             current_id
         };
 
         // Climb through transparent non-fence `<mrow>` wrappers inside an enclosing baseline row
         // (such as trailing body slots created by `\sum`/`\bigcup`/`\int` templates).
-        while let Some(current) = self.editor.node(active_id) {
+        while let Some(current) = self.document.editor.node(active_id) {
             if !is_transparent_row_wrapper(current) {
                 break;
             }
             let mut next_path = path.clone();
             let mut climbed = None;
             while next_path.pop().is_some() {
-                let ancestor_id = self.editor.id_at_path(&next_path)?;
-                let ancestor = self.editor.node(ancestor_id)?;
+                let ancestor_id = self.document.editor.id_at_path(&next_path)?;
+                let ancestor = self.document.editor.node(ancestor_id)?;
                 if matches!(ancestor.tag.as_str(), "mstyle" | "mpadded" | "mphantom") {
                     continue;
                 }
@@ -337,7 +342,7 @@ impl App {
     /// Computes the vertical `(top_pt, bottom_pt)` band for a non-placeholder caret at `caret_node_id`.
     fn caret_vertical_band(&self, caret_node_id: u64) -> Option<(f32, f32)> {
         let target_id = self.active_caret_region_id(caret_node_id)?;
-        let target_node = self.editor.node(target_id)?;
+        let target_node = self.document.editor.node(target_id)?;
         if target_node.tag == "msqrt" && !target_node.children.is_empty() {
             let mut band: Option<(f32, f32)> = None;
             for child in &target_node.children {
@@ -360,12 +365,12 @@ impl App {
 
     /// Resolves the horizontal `(left_pt, right_pt)` bounds of the active insertion region.
     fn caret_active_horizontal_band(&self) -> Option<(f32, f32)> {
-        let caret = self.editor.caret();
+        let caret = self.document.editor.caret();
         if self.placeholder_region(caret.node).is_some() {
             return None;
         }
         let target_id = self.active_caret_region_id(caret.node)?;
-        let target_node = self.editor.node(target_id)?;
+        let target_node = self.document.editor.node(target_id)?;
         if target_node.tag == "msqrt" && !target_node.children.is_empty() {
             let mut span: Option<(f32, f32)> = None;
             for child in &target_node.children {

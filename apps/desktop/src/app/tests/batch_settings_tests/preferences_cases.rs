@@ -1,4 +1,6 @@
 use super::*;
+use crate::app::AppTab;
+use crate::settings::DocumentTarget;
 
 #[test]
 fn with_settings_path_restores_all_persisted_preferences() {
@@ -14,7 +16,7 @@ fn with_settings_path_restores_all_persisted_preferences() {
         caret_underline: true,
         font_pt: 18.5,
         latex_font_pt: 21.5,
-        target: "mathtype".into(),
+        target: DocumentTarget::Mathtype,
         category: "Scripts".into(),
         batch_target: 1,
         batch_overwrite: true,
@@ -23,30 +25,39 @@ fn with_settings_path_restores_all_persisted_preferences() {
     saved.save_to_path(&path).unwrap();
 
     let isolated = crate::app::tests::helpers::app();
-    assert!(isolated.settings_path.is_none());
-    assert_eq!(isolated.zoom, settings::DEFAULT_ZOOM);
-    assert_eq!(isolated.font_pt, settings::DEFAULT_FONT_PT);
-    assert_eq!(isolated.latex_font_pt, settings::DEFAULT_LATEX_FONT_PT);
+    assert!(isolated.preferences.settings_path.is_none());
+    assert_eq!(isolated.persisted.zoom, settings::DEFAULT_ZOOM);
+    assert_eq!(isolated.font_pt(), settings::DEFAULT_FONT_PT);
+    assert_eq!(
+        isolated.persisted.latex_font_pt,
+        settings::DEFAULT_LATEX_FONT_PT
+    );
 
     let ctx = egui::Context::default();
     let restored = crate::app::tests::helpers::app().with_settings_path(path, Some(&ctx));
-    assert_eq!(restored.zoom, 3.0);
-    assert!((restored.canvas_opacity - 0.65).abs() < 1e-6);
+    assert_eq!(restored.persisted.zoom, 3.0);
+    assert!((restored.persisted.canvas_opacity - 0.65).abs() < 1e-6);
     assert_eq!(ctx.theme(), egui::Theme::Dark);
-    assert_eq!(restored.icon_style, crate::settings::IconStyle::Outline);
-    assert_eq!(restored.symbol_notation, eqntide::SymbolNotation::Textbook);
-    assert_eq!(restored.startup_focus, StartupFocus::Latex);
-    assert!(restored.caret_underline);
-    assert_eq!(restored.font_pt, 18.5);
-    assert_eq!(restored.saved_font, 18.5);
-    assert_eq!(restored.latex_font_pt, 21.5);
-    assert_eq!(restored.target, "mathtype");
-    assert_eq!(restored.saved_mode, "mathtype");
-    assert_eq!(restored.category, "Scripts");
-    assert_eq!(restored.batch_target, 1);
-    assert!(restored.batch_overwrite);
+    assert_eq!(
+        restored.persisted.icon_style,
+        crate::settings::IconStyle::Outline
+    );
+    assert_eq!(
+        restored.persisted.symbol_notation,
+        eqntide::SymbolNotation::Textbook
+    );
+    assert_eq!(restored.persisted.startup_focus, StartupFocus::Latex);
+    assert!(restored.persisted.caret_underline);
+    assert_eq!(restored.font_pt(), 18.5);
+    assert_eq!(restored.document.saved_font, 18.5);
+    assert_eq!(restored.persisted.latex_font_pt, 21.5);
+    assert_eq!(restored.target(), DocumentTarget::Mathtype);
+    assert_eq!(restored.document.saved_mode, DocumentTarget::Mathtype);
+    assert_eq!(restored.persisted.category, "Scripts");
+    assert_eq!(restored.persisted.batch_target, 1);
+    assert!(restored.persisted.batch_overwrite);
     assert!(!restored.is_dirty());
-    assert!(!restored.settings_dirty);
+    assert!(!restored.preferences.settings_dirty);
 }
 
 #[test]
@@ -58,7 +69,7 @@ fn presentation_hosts_restrict_omml_only_while_their_session_is_active() {
         ("powerpoint", Some("powerpoint"), true),
         ("writer", None, false),
     ] {
-        app.loading_session = Some(id.into());
+        app.office.loading_session = Some(id.into());
         app.tx
             .send(Event::Session(
                 id.into(),
@@ -70,16 +81,25 @@ fn presentation_hosts_restrict_omml_only_while_their_session_is_active() {
             .unwrap();
         app.process_events(&ctx);
         assert_eq!(app.omml_disabled_reason().is_some(), restricted);
-        assert_eq!(app.target, if restricted { "mathtype" } else { "omml" });
-        assert!(!app.settings_dirty);
+        assert_eq!(
+            app.target(),
+            if restricted {
+                DocumentTarget::Mathtype
+            } else {
+                DocumentTarget::Omml
+            }
+        );
+        assert!(!app.preferences.settings_dirty);
         if restricted {
-            app.target = "omml".into();
+            app.office.output_overrides.target = Some(DocumentTarget::Omml);
             app.finish_session(true);
-            assert!(!app.busy);
-            assert!(app.status.contains("OMML insertion is not supported"));
+            assert!(!app.office.busy);
+            assert!(app
+                .status_text()
+                .contains("OMML insertion is not supported"));
         }
     }
-    app.session = None;
+    app.office.session = None;
     assert!(app.omml_disabled_reason().is_none());
 }
 
@@ -90,7 +110,7 @@ fn office_session_overrides_do_not_overwrite_saved_defaults() {
     Settings {
         font_pt: 16.0,
         latex_font_pt: 17.5,
-        target: "mathtype".into(),
+        target: DocumentTarget::Mathtype,
         ..Settings::default()
     }
     .save_to_path(&path)
@@ -101,10 +121,10 @@ fn office_session_overrides_do_not_overwrite_saved_defaults() {
 
     // Standalone load_math with font=None keeps the persisted font_pt.
     assert!(app.load_math("<math><mi>y</mi></math>", None, None));
-    assert_eq!(app.font_pt, 16.0);
+    assert_eq!(app.font_pt(), 16.0);
 
     // Office session overrides live font_pt and target without dirtying persisted settings.
-    app.loading_session = Some("office-1".into());
+    app.office.loading_session = Some("office-1".into());
     app.tx
         .send(Event::Session(
             "office-1".into(),
@@ -118,10 +138,10 @@ fn office_session_overrides_do_not_overwrite_saved_defaults() {
         .unwrap();
     app.process_events(&ctx);
 
-    assert_eq!(app.font_pt, 24.0);
-    assert_eq!(app.target, "omml");
-    assert_eq!(app.session.as_deref(), Some("office-1"));
-    assert!(!app.settings_dirty);
+    assert_eq!(app.font_pt(), 24.0);
+    assert_eq!(app.target(), DocumentTarget::Omml);
+    assert_eq!(app.office.session.as_deref(), Some("office-1"));
+    assert!(!app.preferences.settings_dirty);
 
     // Completing/closing the session leaves the saved defaults intact on disk.
     run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -131,7 +151,7 @@ fn office_session_overrides_do_not_overwrite_saved_defaults() {
     let on_disk = Settings::load_from_path(&path);
     assert_eq!(on_disk.font_pt, 16.0);
     assert_eq!(on_disk.latex_font_pt, 17.5);
-    assert_eq!(on_disk.target, "mathtype");
+    assert_eq!(on_disk.target, DocumentTarget::Mathtype);
 }
 
 #[test]
@@ -164,11 +184,12 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
         })
         .expect("Scripts sidebar icon");
     let out = run_ui_pass_frame(&ctx, &mut app, click_events(scripts_pos));
-    assert_eq!(app.category, "Scripts");
+    assert_eq!(app.persisted.category, "Scripts");
     assert_eq!(Settings::load_from_path(&path).category, "Scripts");
 
     // 2. Click a palette item in "Scripts".
     let scripts_tex = app
+        .palette
         .palette_atlas
         .as_ref()
         .expect("shared palette atlas")
@@ -191,14 +212,17 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
         .expect("Scripts palette button");
     let preferences_before_insert = std::fs::read(&path).unwrap();
     let out = run_ui_pass_frame(&ctx, &mut app, click_events(item_pos));
-    assert!(!app.editor.math().children.is_empty());
+    assert!(!app.document.editor.math().children.is_empty());
     assert_eq!(std::fs::read(&path).unwrap(), preferences_before_insert);
 
     // 3. Click footer "MathType" radio button.
     let mathtype_pos = find_text_center(&out, |text| text == "MathType");
     let out = run_ui_pass_frame(&ctx, &mut app, click_events(mathtype_pos));
-    assert_eq!(app.target, "mathtype");
-    assert_eq!(Settings::load_from_path(&path).target, "mathtype");
+    assert_eq!(app.target(), DocumentTarget::Mathtype);
+    assert_eq!(
+        Settings::load_from_path(&path).target,
+        DocumentTarget::Mathtype
+    );
 
     // 4. Drag footer Font size DragValue while pointer is down, then release.
     let font_pos = find_text_center(&out, |text| text.ends_with(" pt"));
@@ -217,8 +241,8 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
         ],
     );
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(drag_to)]);
-    assert!(app.font_pt > settings::DEFAULT_FONT_PT);
-    assert!(app.settings_dirty);
+    assert!(app.font_pt() > settings::DEFAULT_FONT_PT);
+    assert!(app.preferences.settings_dirty);
     // Disk write is deferred until pointer drag releases.
     assert_eq!(
         Settings::load_from_path(&path).font_pt,
@@ -234,8 +258,8 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
             modifiers: egui::Modifiers::NONE,
         }],
     );
-    assert!(!app.settings_dirty);
-    let dragged_font = app.font_pt;
+    assert!(!app.preferences.settings_dirty);
+    let dragged_font = app.font_pt();
     assert_eq!(Settings::load_from_path(&path).font_pt, dragged_font);
 
     // 5. Drag footer Zoom DragValue while pointer is down, then release.
@@ -259,7 +283,7 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
         &mut app,
         vec![egui::Event::PointerMoved(zoom_drag_end)],
     );
-    assert!(app.settings_dirty);
+    assert!(app.preferences.settings_dirty);
     assert_eq!(Settings::load_from_path(&path).zoom, settings::DEFAULT_ZOOM);
     let out = run_ui_pass_frame(
         &ctx,
@@ -271,15 +295,15 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
             modifiers: egui::Modifiers::NONE,
         }],
     );
-    assert!(!app.settings_dirty);
-    let dragged_zoom = app.zoom;
+    assert!(!app.preferences.settings_dirty);
+    let dragged_zoom = app.persisted.zoom;
     assert!((dragged_zoom - settings::DEFAULT_ZOOM).abs() > 0.05);
     assert_eq!(Settings::load_from_path(&path).zoom, dragged_zoom);
 
     // Open Settings tab and toggle theme (Dark -> Light).
     let settings_pos = find_icon_center(&out, &app, "settings");
     run_ui_pass_frame(&ctx, &mut app, click_events(settings_pos));
-    assert_eq!(app.tab, 2);
+    assert_eq!(app.navigation.tab, AppTab::Settings);
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let light_pos = find_text_center(&out, |text| text == "Light");
     let out = run_ui_pass_frame(&ctx, &mut app, click_events(light_pos));
@@ -292,12 +316,12 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let batch_pos = find_icon_center(&out, &app, "file-type-docx");
     run_ui_pass_frame(&ctx, &mut app, click_events(batch_pos));
-    assert_eq!(app.tab, 1);
+    assert_eq!(app.navigation.tab, AppTab::Batch);
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
 
     let overwrite_pos = find_text_center(&out, |text| text.starts_with("Overwrite original"));
     let out = run_ui_pass_frame(&ctx, &mut app, click_events(overwrite_pos));
-    assert!(app.batch_overwrite);
+    assert!(app.persisted.batch_overwrite);
     assert!(Settings::load_from_path(&path).batch_overwrite);
 
     let combo_pos = find_text_center(&out, |text| text == batch::TARGETS[0].1);
@@ -305,23 +329,23 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let option_pos = find_text_center(&out, |text| text == batch::TARGETS[1].1);
     run_ui_pass_frame(&ctx, &mut app, click_events(option_pos));
-    assert_eq!(app.batch_target, 1);
+    assert_eq!(app.persisted.batch_target, 1);
     assert_eq!(Settings::load_from_path(&path).batch_target, 1);
 
     // 7. Reload in a brand new App instance and confirm full restoration.
     let fresh_ctx = egui::Context::default();
     let mut reloaded =
         crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&fresh_ctx));
-    assert_eq!(reloaded.category, "Scripts");
-    assert_eq!(reloaded.target, "mathtype");
-    assert_eq!(reloaded.font_pt, dragged_font);
-    assert_eq!(reloaded.zoom, dragged_zoom);
+    assert_eq!(reloaded.persisted.category, "Scripts");
+    assert_eq!(reloaded.target(), DocumentTarget::Mathtype);
+    assert_eq!(reloaded.font_pt(), dragged_font);
+    assert_eq!(reloaded.persisted.zoom, dragged_zoom);
     assert_eq!(fresh_ctx.theme(), egui::Theme::Light);
-    assert!(reloaded.batch_overwrite);
-    assert_eq!(reloaded.batch_target, 1);
+    assert!(reloaded.persisted.batch_overwrite);
+    assert_eq!(reloaded.persisted.batch_target, 1);
 
     // 8. Verify hover wheel over footer Zoom adjusts by 10% and persists immediately.
-    reloaded.tab = 0;
+    reloaded.navigation.tab = AppTab::Editor;
     let out = run_ui_pass_frame(&fresh_ctx, &mut reloaded, vec![]);
     let reloaded_zoom_pos = find_text_center(&out, |text| {
         text == format!("{:.0}%", (dragged_zoom * 100.0).round())
@@ -341,7 +365,7 @@ fn user_ui_edits_persist_atomically_and_coalesce_pointer_drag() {
         ],
     );
     let expected_wheel_zoom = ((dragged_zoom + 0.1) * 10.0).round() / 10.0;
-    assert_eq!(reloaded.zoom, expected_wheel_zoom);
+    assert_eq!(reloaded.persisted.zoom, expected_wheel_zoom);
     reloaded.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).zoom, expected_wheel_zoom);
 }
@@ -353,21 +377,21 @@ fn settings_ui_startup_focus_selector_persists_preference() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
-    assert_eq!(app.startup_focus, StartupFocus::Canvas);
+    assert_eq!(app.persisted.startup_focus, StartupFocus::Canvas);
 
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     let tall = Vec2::new(MIN_WINDOW_SIZE[0], 900.0);
     let out = run_ui_pass_sized(&ctx, &mut app, tall);
     let latex_btn = find_text_center(&out, |text| text == "LaTeX source");
     run_ui_pass_sized_events(&ctx, &mut app, tall, click_events(latex_btn));
 
-    assert_eq!(app.startup_focus, StartupFocus::Latex);
+    assert_eq!(app.persisted.startup_focus, StartupFocus::Latex);
     let on_disk = Settings::load_from_path(&path);
     assert_eq!(on_disk.startup_focus, StartupFocus::Latex);
 
     let fresh_ctx = egui::Context::default();
     let reloaded = crate::app::tests::helpers::app().with_settings_path(path, Some(&fresh_ctx));
-    assert_eq!(reloaded.startup_focus, StartupFocus::Latex);
+    assert_eq!(reloaded.persisted.startup_focus, StartupFocus::Latex);
 }
 
 #[test]
@@ -406,11 +430,11 @@ fn startup_focus_applies_on_launch_and_return_to_editor() {
     let out = run_ui_pass_frame(&latex_ctx, &mut latex_app, vec![]);
     let settings_btn = find_icon_center(&out, &latex_app, "settings");
     run_ui_pass_frame(&latex_ctx, &mut latex_app, click_events(settings_btn));
-    assert_eq!(latex_app.tab, 2);
+    assert_eq!(latex_app.navigation.tab, AppTab::Settings);
     let out = run_ui_pass_frame(&latex_ctx, &mut latex_app, vec![]);
     let back_btn = find_text_center(&out, |text| text == "Back");
     run_ui_pass_frame(&latex_ctx, &mut latex_app, click_events(back_btn));
-    assert_eq!(latex_app.tab, 0);
+    assert_eq!(latex_app.navigation.tab, AppTab::Editor);
     run_ui_pass_frame(&latex_ctx, &mut latex_app, vec![]);
     assert!(latex_ctx.memory(|mem| mem.has_focus(latex_id)));
 }
@@ -422,7 +446,7 @@ fn settings_cards_span_full_central_panel_width() {
     ctx.set_theme(egui::Theme::Dark);
     let tokens = ThemeTokens::for_mode(true);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
 
     for width in [MIN_WINDOW_SIZE[0], 1400.0] {
         let size = Vec2::new(width, 900.0);
@@ -460,7 +484,7 @@ fn latex_font_pt_ctrl_wheel_persists_and_restores_across_restart() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
-    app.latex = "restored-latex".into();
+    app.source.latex = "restored-latex".into();
 
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -497,15 +521,15 @@ fn latex_font_pt_ctrl_wheel_persists_and_restores_across_restart() {
             ],
         );
     }
-    assert_eq!(app.latex_font_pt, 14.5);
+    assert_eq!(app.persisted.latex_font_pt, 14.5);
     app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).latex_font_pt, 14.5);
 
     let fresh_ctx = egui::Context::default();
     ThemeTokens::apply_style(&fresh_ctx);
     let mut reloaded = crate::app::tests::helpers::app().with_settings_path(path, Some(&fresh_ctx));
-    reloaded.latex = "restored-latex".into();
-    assert_eq!(reloaded.latex_font_pt, 14.5);
+    reloaded.source.latex = "restored-latex".into();
+    assert_eq!(reloaded.persisted.latex_font_pt, 14.5);
     let reloaded_out = run_ui_pass_frame(&fresh_ctx, &mut reloaded, vec![]);
     let rendered_font = reloaded_out
         .shapes
@@ -534,21 +558,21 @@ fn settings_ui_active_region_underline_selector_persists_preference() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
-    assert!(!app.caret_underline);
+    assert!(!app.persisted.caret_underline);
 
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     let tall = Vec2::new(MIN_WINDOW_SIZE[0], 900.0);
     let out = run_ui_pass_sized(&ctx, &mut app, tall);
     let on_btn = find_text_center(&out, |text| text == "On");
     run_ui_pass_sized_events(&ctx, &mut app, tall, click_events(on_btn));
 
-    assert!(app.caret_underline);
+    assert!(app.persisted.caret_underline);
     let on_disk = Settings::load_from_path(&path);
     assert!(on_disk.caret_underline);
 
     let fresh_ctx = egui::Context::default();
     let reloaded = crate::app::tests::helpers::app().with_settings_path(path, Some(&fresh_ctx));
-    assert!(reloaded.caret_underline);
+    assert!(reloaded.persisted.caret_underline);
 }
 
 fn emitted_window_themes(output: &egui::FullOutput) -> Vec<egui::SystemTheme> {
@@ -635,7 +659,7 @@ fn window_theme_command_syncs_on_startup_and_settings_clicks_without_idle_redund
         vec![egui::SystemTheme::Light]
     );
 
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     let settings_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(emitted_window_themes(&settings_out).is_empty());
 
@@ -643,7 +667,7 @@ fn window_theme_command_syncs_on_startup_and_settings_clicks_without_idle_redund
     let light_pos = find_text_center(&settings_out, |text| text == "Light");
     let noop_out = run_ui_pass_frame(&ctx, &mut app, click_events(light_pos));
     assert!(emitted_window_themes(&noop_out).is_empty());
-    assert!(!app.settings_dirty);
+    assert!(!app.preferences.settings_dirty);
 
     // Clicking Dark emits SetTheme(Dark) once and persists Dark.
     let dark_pos = find_text_center(&noop_out, |text| text == "Dark");
@@ -741,23 +765,27 @@ fn symbol_notation_toggle_persists_invalidates_caches_and_updates_views() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
-    app.editor
+    app.document
+        .editor
         .replace(&eqntide::latex::parse_latex_to_mathml(r"A \backsim B \parallel C").unwrap());
     app.mark_canvas_changed();
-    app.category = "OperatorsAndRelations".into();
+    app.persisted.category = "OperatorsAndRelations".into();
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(app.palette_atlas.is_some());
-    assert_eq!(app.symbol_notation, eqntide::SymbolNotation::Textbook);
+    assert!(app.palette.palette_atlas.is_some());
+    assert_eq!(
+        app.persisted.symbol_notation,
+        eqntide::SymbolNotation::Textbook
+    );
     app.load_pins(dir.path());
-    app.editor.select_all();
+    app.document.editor.select_all();
     app.pin_selection();
     app.open_pins();
     let (textbook_pin_id, textbook_pin_image) = pin_preview(&ctx, &mut app);
     app.dismiss_pin_navigation();
     let textbook_palette_ids = app.palette_texture_ids();
-    let textbook_render_key = app.render_key;
-    let editor_math = app.editor.math();
-    let textbook_math = eqntide::apply_symbol_notation(&editor_math, app.symbol_notation);
+    let textbook_render_key = app.canvas_render.render_key;
+    let editor_math = app.document.editor.math();
+    let textbook_math = eqntide::apply_symbol_notation(&editor_math, app.persisted.symbol_notation);
     let (textbook_mask, _) = eqntide::render::render_interactive_alpha_bounded(
         &textbook_math,
         CANVAS_FONT_PT,
@@ -767,17 +795,18 @@ fn symbol_notation_toggle_persists_invalidates_caches_and_updates_views() {
     .unwrap();
 
     // Switch to AMS in Settings tab and verify immediate persistence + cache invalidation.
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     let settings_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let ams_pos = find_text_center(&settings_out, |text| text == "AMS");
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(ams_pos));
 
-    assert_eq!(app.symbol_notation, eqntide::SymbolNotation::Ams);
     assert_eq!(app.persisted.symbol_notation, eqntide::SymbolNotation::Ams);
-    assert!(app.render_key > textbook_render_key);
-    assert!(app.previous_palette_atlas.is_none());
+    assert_eq!(app.persisted.symbol_notation, eqntide::SymbolNotation::Ams);
+    assert!(app.canvas_render.render_key > textbook_render_key);
+    assert!(app.palette.previous_palette_atlas.is_none());
     assert_eq!(
-        app.palette_atlas
+        app.palette
+            .palette_atlas
             .as_ref()
             .map(|atlas| atlas.symbol_notation),
         Some(eqntide::SymbolNotation::Ams)
@@ -792,11 +821,14 @@ fn symbol_notation_toggle_persists_invalidates_caches_and_updates_views() {
         .to_xml()
         .contains("data-eqntide-textbook-backsim=\"true\""));
     // Keep canonical LaTeX unchanged.
-    assert_eq!(app.editor.math().to_latex(), r"A \backsim B \parallel C");
+    assert_eq!(
+        app.document.editor.math().to_latex(),
+        r"A \backsim B \parallel C"
+    );
 
     // Re-rendering canvas produces different pixels under AMS notation.
-    let ams_editor_math = app.editor.math();
-    let ams_math = eqntide::apply_symbol_notation(&ams_editor_math, app.symbol_notation);
+    let ams_editor_math = app.document.editor.math();
+    let ams_math = eqntide::apply_symbol_notation(&ams_editor_math, app.persisted.symbol_notation);
     let ams_xml = ams_math.to_xml();
     assert!(!ams_xml.contains("data-eqntide-textbook-backsim"));
     assert!(ams_xml.contains('∽'));
@@ -821,7 +853,7 @@ fn symbol_notation_toggle_persists_invalidates_caches_and_updates_views() {
     let atlas = app.ensure_palette_atlas(&ctx);
     assert_eq!(atlas.symbol_notation, eqntide::SymbolNotation::Ams);
     assert_ne!(app.palette_texture_ids(), textbook_palette_ids);
-    app.tab = 0;
+    app.navigation.tab = AppTab::Editor;
     app.open_pins();
     let (ams_pin_id, ams_pin_image) = pin_preview(&ctx, &mut app);
     assert_ne!(textbook_pin_id, ams_pin_id);
@@ -838,14 +870,14 @@ fn icon_style_setting_persists_and_hot_swaps_sidebar_palette_and_shortcuts() {
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
 
-    assert_eq!(app.icon_style, IconStyle::Math);
+    assert_eq!(app.persisted.icon_style, IconStyle::Math);
     let editor_math_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let math_fractions_tex = app
         .sidebar_icon_texture_id(palette::ui_group("Fractions").unwrap().icons[0])
         .expect("Math sidebar icon");
     let math_palette_ids = app.palette_texture_ids();
     assert_eq!(
-        app.palette_atlas.as_ref().unwrap().icon_style,
+        app.palette.palette_atlas.as_ref().unwrap().icon_style,
         IconStyle::Math
     );
     assert!(editor_math_out.shapes.iter().any(|clipped| matches!(
@@ -859,13 +891,13 @@ fn icon_style_setting_persists_and_hot_swaps_sidebar_palette_and_shortcuts() {
 
     // Open Settings in a tall viewport so Keyboard Shortcuts preview rows are visible.
     let tall_size = Vec2::new(1100.0, 960.0);
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     let settings_out = run_ui_pass_sized(&ctx, &mut app, tall_size);
     let outline_pos = find_text_center(&settings_out, |text| text == "Outline");
     let after_outline_out =
         run_ui_pass_sized_events(&ctx, &mut app, tall_size, click_events(outline_pos));
 
-    assert_eq!(app.icon_style, IconStyle::Outline);
+    assert_eq!(app.persisted.icon_style, IconStyle::Outline);
     assert_eq!(app.persisted.icon_style, IconStyle::Outline);
     assert_eq!(
         Settings::load_from_path(&path).icon_style,
@@ -875,7 +907,7 @@ fn icon_style_setting_persists_and_hot_swaps_sidebar_palette_and_shortcuts() {
     let outline_shortcut_atlas_ids = app.palette_texture_ids();
     assert_ne!(outline_shortcut_atlas_ids, math_palette_ids);
     assert_eq!(
-        app.palette_atlas.as_ref().unwrap().icon_style,
+        app.palette.palette_atlas.as_ref().unwrap().icon_style,
         IconStyle::Outline
     );
     assert!(after_outline_out.shapes.iter().any(|clipped| matches!(
@@ -888,14 +920,14 @@ fn icon_style_setting_persists_and_hot_swaps_sidebar_palette_and_shortcuts() {
     )));
 
     // Returning to Editor renders Outline sidebar and palette artwork.
-    app.tab = 0;
+    app.navigation.tab = AppTab::Editor;
     let editor_outline_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let outline_fractions_tex = app
         .sidebar_icon_texture_id(palette::ui_group("Fractions").unwrap().icons[0])
         .expect("Outline sidebar icon");
     assert_ne!(outline_fractions_tex, math_fractions_tex);
     assert_eq!(
-        app.palette_atlas.as_ref().unwrap().icon_style,
+        app.palette.palette_atlas.as_ref().unwrap().icon_style,
         IconStyle::Outline
     );
     assert!(editor_outline_out.shapes.iter().any(|clipped| matches!(
@@ -908,14 +940,14 @@ fn icon_style_setting_persists_and_hot_swaps_sidebar_palette_and_shortcuts() {
     )));
 
     // Switching back to Math persists and restores Math sidebar + palette artwork.
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     let settings_outline_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let math_pos = find_text_center(&settings_outline_out, |text| text == "Math");
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(math_pos));
-    assert_eq!(app.icon_style, IconStyle::Math);
+    assert_eq!(app.persisted.icon_style, IconStyle::Math);
     assert_eq!(Settings::load_from_path(&path).icon_style, IconStyle::Math);
     assert_eq!(
-        app.palette_atlas.as_ref().unwrap().icon_style,
+        app.palette.palette_atlas.as_ref().unwrap().icon_style,
         IconStyle::Math
     );
 }
@@ -931,10 +963,10 @@ fn shutdown_drains_the_last_snapshot_and_explicit_saves_win() {
             app.save_wheel_zoom();
         }
         assert!(app.zoom_writer.is_some());
-        assert!(!app.settings_dirty);
+        assert!(!app.preferences.settings_dirty);
         if explicit {
             app.persisted.zoom = 1.5;
-            app.settings_dirty = true;
+            app.preferences.settings_dirty = true;
             app.flush_settings();
         }
         drop(app);

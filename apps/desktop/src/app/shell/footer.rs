@@ -1,5 +1,6 @@
 //! Editor output format, zoom and session actions.
 
+use crate::settings::DocumentTarget;
 use crate::{app::App, i18n::TextKey, settings, theme, ui};
 use eframe::egui::{self, Vec2};
 use std::time::Instant;
@@ -13,11 +14,11 @@ impl App {
     pub(super) fn draw_editor_footer(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
         ui.add_enabled_ui(
-            !self.busy
-                && self.pending.is_none()
+            !self.office.busy
+                && self.office.pending.is_none()
                 && self.matrix_dialog.is_none()
-                && self.shortcut_conflict.is_none()
-                && self.batch_details.is_none(),
+                && self.shortcut_ui.shortcut_conflict.is_none()
+                && self.batch.batch_details.is_none(),
             |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = theme::SPACE_MD;
@@ -26,11 +27,12 @@ impl App {
                     let caption =
                         |text: &str| egui::RichText::new(text).font(font.clone()).color(color);
                     for (choice, label) in [
-                        ("mathtype", self.tr(TextKey::ShellMathtype)),
-                        ("omml", self.tr(TextKey::ShellOmml)),
+                        (DocumentTarget::Mathtype, self.tr(TextKey::ShellMathtype)),
+                        (DocumentTarget::Omml, self.tr(TextKey::ShellOmml)),
                     ] {
-                        let selected = self.target == choice;
-                        let enabled = choice != "omml" || self.omml_disabled_reason().is_none();
+                        let selected = self.target() == choice;
+                        let enabled =
+                            choice != DocumentTarget::Omml || self.omml_disabled_reason().is_none();
                         let resp = ui
                             .add_enabled_ui(enabled, |ui| {
                                 ui::controls::with_selectable_style(ui, tokens, selected, |ui| {
@@ -43,18 +45,20 @@ impl App {
                         }
                         if resp.clicked() {
                             if !selected {
-                                self.target = choice.into();
-                                self.persisted.target = self.target.clone();
-                                self.settings_dirty = true;
+                                self.office.output_overrides.target = None;
+                                self.persisted.target = choice;
+                                self.preferences.settings_dirty = true;
                                 self.sync_bridge_target();
                             }
-                            self.pending_focus_restore = Some(self.active_editor_focus);
+                            self.navigation.pending_focus_restore =
+                                Some(self.navigation.active_editor_focus);
                         }
                     }
                     ui::layout::section_separator(ui, tokens);
                     ui.label(caption(self.tr(TextKey::ShellFontSize)));
                     let adjust_tooltip = self.tr(TextKey::ShellAdjustTooltip);
                     let point_suffix = self.tr(TextKey::CommonPointSuffix);
+                    let mut font_pt = self.font_pt();
                     let (font_resp, font_wheel_changed) = ui::controls::level_drag_value(
                         ui,
                         tokens,
@@ -62,7 +66,7 @@ impl App {
                         f64::from(4.0 / FOOTER_NUMERIC_CONTROL_WIDTH),
                         Some(1.0),
                         settings::FONT_PT_RANGE,
-                        &mut self.font_pt,
+                        &mut font_pt,
                         adjust_tooltip,
                         |ui, font_pt, speed| {
                             ui.add(
@@ -84,12 +88,12 @@ impl App {
                         },
                     );
                     if font_resp.changed() || font_wheel_changed {
-                        self.render_key += 1;
-                        self.persisted.font_pt = self.font_pt;
-                        self.settings_dirty = true;
+                        self.canvas_render.render_key += 1;
+                        self.set_output_font_size(font_pt);
                     }
                     if font_resp.drag_stopped() && !font_resp.has_focus() {
-                        self.pending_focus_restore = Some(self.active_editor_focus);
+                        self.navigation.pending_focus_restore =
+                            Some(self.navigation.active_editor_focus);
                     }
                     ui.label(caption(self.tr(TextKey::ShellZoom)));
                     let (zoom_resp, zoom_wheel_changed) = ui::controls::level_drag_value(
@@ -99,7 +103,7 @@ impl App {
                         f64::from(1.0 / FOOTER_NUMERIC_CONTROL_WIDTH),
                         Some(10.0),
                         settings::ZOOM_RANGE,
-                        &mut self.zoom,
+                        &mut self.persisted.zoom,
                         adjust_tooltip,
                         |ui, zoom, speed| {
                             ui.add(
@@ -130,26 +134,26 @@ impl App {
                         },
                     );
                     if zoom_resp.changed() || zoom_wheel_changed {
-                        self.persisted.zoom = self.zoom;
                         if zoom_wheel_changed {
                             self.save_wheel_zoom();
                         } else {
-                            self.settings_dirty = true;
+                            self.preferences.settings_dirty = true;
                         }
                         self.schedule_zoom_reraster(ui.ctx(), Instant::now());
                     }
                     if crate::perf::diagnostics::enabled() {
                         let rect = zoom_resp.rect;
-                        self.footer_zoom_rect =
+                        self.navigation.footer_zoom_rect =
                             Some([rect.left(), rect.top(), rect.right(), rect.bottom()]);
                     }
                     if zoom_resp.drag_stopped() && !zoom_resp.has_focus() {
-                        self.pending_focus_restore = Some(self.active_editor_focus);
+                        self.navigation.pending_focus_restore =
+                            Some(self.navigation.active_editor_focus);
                     }
                     ui::layout::section_separator(ui, tokens);
                     let source_pins = self.is_source_pin_context()
                         || ui.memory(|memory| memory.has_focus(egui::Id::unique("latex-source")));
-                    ui.add_enabled_ui(!self.draft_dirty || source_pins, |ui| {
+                    ui.add_enabled_ui(!self.source.draft_dirty || source_pins, |ui| {
                         ui.allocate_ui(
                             Vec2::new(crate::app::pins::PIN_BUTTON_WIDTH, FOOTER_CONTROL_HEIGHT),
                             |ui| self.draw_pin_toolbar(ui),

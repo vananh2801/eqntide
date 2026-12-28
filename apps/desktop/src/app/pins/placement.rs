@@ -30,7 +30,7 @@ impl App {
 
     /// Pins the canvas context selection without reusing source focus or dismissing its opening click.
     pub(in crate::app) fn pin_canvas_context_selection(&mut self, context: &egui::Context) {
-        self.active_editor_focus = StartupFocus::Canvas;
+        self.navigation.active_editor_focus = StartupFocus::Canvas;
         self.pin_selection_at_caret();
         context.memory_mut(|memory| {
             memory.request_focus(Self::editor_focus_id(StartupFocus::Canvas));
@@ -42,7 +42,7 @@ impl App {
 
     /// Pins or opens navigation beside the active editor's caret.
     pub(in crate::app) fn pin_selection_at_caret(&mut self) {
-        self.pins.placement = if self.active_editor_focus == StartupFocus::Latex {
+        self.pins.placement = if self.navigation.active_editor_focus == StartupFocus::Latex {
             Placement::Source
         } else {
             Placement::Canvas

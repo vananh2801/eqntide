@@ -1,4 +1,4 @@
-//! Model conversion stages.
+//! Batch inputs, queue state, conversion outcomes and row outputs.
 
 use super::*;
 use crate::i18n::{self, Language, TextKey};
@@ -174,7 +174,7 @@ pub(crate) enum BatchOutcome {
         output_path: PathBuf,
     },
     /// Whole-document conversion failed.
-    Failed(String),
+    Failed(StatusMessage),
     /// Scheduled conversion did not complete before cancellation.
     Stopped,
 }
@@ -199,32 +199,12 @@ impl BatchOutcome {
         i18n::text(language, key)
     }
 
-    /// Translate known worker diagnostics while retaining unstructured engine errors.
+    /// Resolves a worker diagnostic in the active interface language.
     pub(crate) fn localized_error(&self, language: Language) -> Option<String> {
-        let Self::Failed(error) = self else {
-            return None;
-        };
-        for (key, argument) in [
-            (TextKey::BatchWorkerFailed, "err"),
-            (TextKey::BatchWorkerMissing, "status"),
-            (TextKey::BatchOutputExists, "path"),
-            (TextKey::BatchEquationsFailed, "count"),
-        ] {
-            let template = i18n::text(Language::En, key);
-            let placeholder = format!("{{{argument}}}");
-            if let Some((prefix, suffix)) = template.split_once(&placeholder) {
-                if let Some(value) = error
-                    .strip_prefix(prefix)
-                    .and_then(|rest| rest.strip_suffix(suffix))
-                {
-                    return Some(i18n::format_text(language, key, &[(argument, value)]));
-                }
-            }
+        match self {
+            Self::Failed(error) => Some(error.localized(language)),
+            _ => None,
         }
-        if error == i18n::text(Language::En, TextKey::BatchCancelled) {
-            return Some(i18n::text(language, TextKey::BatchCancelled).into());
-        }
-        Some(error.clone())
     }
 
     /// Return whether the outcome needs error emphasis.
@@ -281,16 +261,17 @@ mod tests {
                 "2",
             ),
         ] {
-            let outcome = BatchOutcome::Failed(message.into());
+            let outcome = BatchOutcome::Failed(StatusMessage::with_detail(key, argument, value));
             assert_eq!(
                 outcome.localized_error(Language::En).as_deref(),
                 Some(message)
             );
-            assert_eq!(
-                outcome.localized_error(Language::Vi),
-                Some(i18n::format_text(Language::Vi, key, &[(argument, value)]))
-            );
-            assert_eq!(outcome, BatchOutcome::Failed(message.into()));
+            for language in [Language::Vi, Language::Ru] {
+                assert_eq!(
+                    outcome.localized_error(language),
+                    Some(i18n::format_text(language, key, &[(argument, value)]))
+                );
+            }
         }
         let outcome = BatchOutcome::Failed("Engine diagnostic: raw details".into());
         assert_eq!(

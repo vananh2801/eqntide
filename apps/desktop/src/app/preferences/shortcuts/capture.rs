@@ -10,14 +10,14 @@ use eframe::egui;
 impl App {
     /// Persists active palette shortcut overrides and triggers an immediate settings flush.
     pub(in crate::app) fn sync_shortcut_overrides(&mut self) {
-        self.persisted.palette_shortcuts = self.shortcuts.to_overrides();
-        self.settings_dirty = true;
+        self.persisted.palette_shortcuts = self.shortcut_ui.shortcuts.to_overrides();
+        self.preferences.settings_dirty = true;
         self.flush_settings();
     }
 
     /// Processes pending keyboard input for the active shortcut.
     pub(super) fn process_shortcut_capture(&mut self, ctx: &egui::Context) {
-        let Some(target_source) = self.shortcut_capture else {
+        let Some(target_source) = self.shortcut_ui.shortcut_capture else {
             return;
         };
 
@@ -82,34 +82,42 @@ impl App {
         match outcome {
             CaptureOutcome::None => {}
             CaptureOutcome::Cancel => {
-                self.shortcut_capture = None;
-                self.shortcut_capture_error = None;
+                self.shortcut_ui.shortcut_capture = None;
+                self.shortcut_ui.shortcut_capture_error = None;
             }
             CaptureOutcome::Clear => {
-                self.shortcuts.clear_binding(target_source);
+                self.shortcut_ui.shortcuts.clear_binding(target_source);
                 self.sync_shortcut_overrides();
-                self.shortcut_capture = None;
-                self.shortcut_capture_error = None;
+                self.shortcut_ui.shortcut_capture = None;
+                self.shortcut_ui.shortcut_capture_error = None;
             }
             CaptureOutcome::Invalid => {
-                self.shortcut_capture_error = Some(self.tr(TextKey::ShortcutsCaptureHint).into());
+                self.shortcut_ui.shortcut_capture_error =
+                    Some(self.tr(TextKey::ShortcutsCaptureHint).into());
             }
             CaptureOutcome::Reserved => {
-                self.shortcut_capture_error = Some(self.tr(TextKey::ShortcutsReservedHint).into());
+                self.shortcut_ui.shortcut_capture_error =
+                    Some(self.tr(TextKey::ShortcutsReservedHint).into());
             }
             CaptureOutcome::Chord(chord) => {
-                self.shortcut_capture = None;
-                self.shortcut_capture_error = None;
-                match self.shortcuts.check_assignment(target_source, chord) {
+                self.shortcut_ui.shortcut_capture = None;
+                self.shortcut_ui.shortcut_capture_error = None;
+                match self
+                    .shortcut_ui
+                    .shortcuts
+                    .check_assignment(target_source, chord)
+                {
                     Ok(()) => {
-                        self.shortcuts.replace_binding(target_source, chord);
+                        self.shortcut_ui
+                            .shortcuts
+                            .replace_binding(target_source, chord);
                         self.sync_shortcut_overrides();
                     }
                     Err(conflict) => {
-                        self.shortcut_conflict = Some(ShortcutConflictDialog {
+                        self.shortcut_ui.shortcut_conflict = Some(ShortcutConflictDialog {
                             target_source,
                             attempted_chord: chord,
-                            target_previous: self.shortcuts.binding_for(target_source),
+                            target_previous: self.shortcut_ui.shortcuts.binding_for(target_source),
                             conflict,
                         });
                     }

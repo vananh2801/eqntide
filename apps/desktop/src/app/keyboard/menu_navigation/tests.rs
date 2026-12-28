@@ -98,8 +98,12 @@ fn ownership_focus_edits_and_direction_changes_reset_the_hold() {
 fn focused_popup_and_canvas_routes_share_one_timed_selection() {
     let (sender, receiver) = std::sync::mpsc::channel();
     let mut app = App::from_parts(None, crate::EventSender::new(sender), receiver, vec![]);
-    app.command_input = Some(crate::commands::Input::opened());
-    app.command_input.as_mut().unwrap().set_name_end("lef");
+    app.canvas_input.command_input = Some(crate::commands::Input::opened());
+    app.canvas_input
+        .command_input
+        .as_mut()
+        .unwrap()
+        .set_name_end("lef");
     let context = egui::Context::default();
     let frame = |app: &mut App, time, events| {
         let mut output = context.run_ui(
@@ -118,7 +122,7 @@ fn focused_popup_and_canvas_routes_share_one_timed_selection() {
             },
         );
         output.textures_delta.clear();
-        app.command_input.as_ref().unwrap().selected
+        app.canvas_input.command_input.as_ref().unwrap().selected
     };
     assert_eq!(frame(&mut app, 0.0, vec![]), 0);
     assert_eq!(
@@ -137,7 +141,11 @@ fn focused_popup_and_canvas_routes_share_one_timed_selection() {
         3
     );
     assert_eq!(frame(&mut app, 1.0, vec![]), 3);
-    app.command_input.as_mut().unwrap().set_name_end("left");
+    app.canvas_input
+        .command_input
+        .as_mut()
+        .unwrap()
+        .set_name_end("left");
     assert_eq!(frame(&mut app, 1.1, vec![]), 0);
     assert_eq!(
         frame(&mut app, 1.2, vec![arrow(Key::ArrowUp, true, false)]),
@@ -174,7 +182,7 @@ fn closed_suggestions_release_menu_ownership_and_nested_token_edits_reset_hold()
     let mut app = App::from_parts(None, crate::EventSender::new(sender), receiver, vec![]);
     let mut input = crate::commands::Input::opened();
     input.set_name_end(r"lim_{x \l");
-    app.command_input = Some(input);
+    app.canvas_input.command_input = Some(input);
 
     let context = egui::Context::default();
     let frame = |app: &mut App, time, events| {
@@ -193,7 +201,7 @@ fn closed_suggestions_release_menu_ownership_and_nested_token_edits_reset_hold()
             },
         );
         output.textures_delta.clear();
-        app.command_input.as_ref().unwrap().selected
+        app.canvas_input.command_input.as_ref().unwrap().selected
     };
 
     // Nested `\l` owns MenuNavigation and advances on ArrowDown.
@@ -204,11 +212,19 @@ fn closed_suggestions_release_menu_ownership_and_nested_token_edits_reset_hold()
     );
 
     // Editing the nested token (`\l` -> `\le`) resets hold and selection.
-    app.command_input.as_mut().unwrap().insert_char('e');
+    app.canvas_input
+        .command_input
+        .as_mut()
+        .unwrap()
+        .insert_char('e');
     assert_eq!(frame(&mut app, 0.45, vec![]), 0);
 
     // Closing suggestions releases MenuNavigation ownership so ArrowDown does not advance selection.
-    app.command_input.as_mut().unwrap().suggestions_open = false;
+    app.canvas_input
+        .command_input
+        .as_mut()
+        .unwrap()
+        .suggestions_open = false;
     assert_eq!(
         frame(&mut app, 0.5, vec![arrow(Key::ArrowDown, true, false)]),
         0

@@ -18,7 +18,7 @@ impl App {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-                ui.add_enabled_ui(!self.draft_dirty, |ui| {
+                ui.add_enabled_ui(!self.source.draft_dirty, |ui| {
                     self.draw_canvas(ui);
                 });
             });
@@ -33,10 +33,10 @@ impl App {
         self.sync_render(ui.ctx());
         // Keep the preview legible while editing an invalid/pending LaTeX draft,
         // but dim uniformly when disabled by a modal or blocking operation.
-        if self.busy
-            || self.pending.is_some()
+        if self.office.busy
+            || self.office.pending.is_some()
             || self.matrix_dialog.is_some()
-            || self.shortcut_conflict.is_some()
+            || self.shortcut_ui.shortcut_conflict.is_some()
         {
             ui.set_opacity(ui.visuals().disabled_alpha());
         } else {
@@ -72,8 +72,9 @@ impl App {
                             (old_zoom, old_offset, cursor)
                         });
 
-                let scale = self.zoom * 96.0 / 72.0;
+                let scale = self.persisted.zoom * 96.0 / 72.0;
                 let size = self
+                    .canvas_render
                     .rendered
                     .as_ref()
                     .map(|rendered| {
@@ -113,7 +114,7 @@ impl App {
                     );
                     let next_offset = anchored_canvas_scroll_offset(
                         old_zoom,
-                        self.zoom,
+                        self.persisted.zoom,
                         old_offset,
                         cursor_in_viewport.min(effective_viewport),
                         content_size,
@@ -137,7 +138,7 @@ impl App {
                     if allow_pointer {
                         let pin_selection_label = self.tr(crate::i18n::TextKey::CanvasPinSelection);
                         response.context_menu(|ui| {
-                            if self.editor.selected_math().is_some()
+                            if self.document.editor.selected_math().is_some()
                                 && ui.button(pin_selection_label).clicked()
                             {
                                 self.pin_canvas_context_selection(ui.ctx());
@@ -151,9 +152,9 @@ impl App {
                     });
                     let ppp = ui.ctx().pixels_per_point();
                     let origin = (rect.min + Vec2::new(4.0, 8.0)).round_to_pixels(ppp);
-                    if let Some(texture) = &self.texture {
+                    if let Some(texture) = &self.canvas_render.texture {
                         let tex_size = texture.size();
-                        let is_pixel_matched = self.zoom_reraster_deadline.is_none()
+                        let is_pixel_matched = self.canvas_render.zoom_reraster_deadline.is_none()
                             && (tex_size[0] as f32 - size.x * ppp).abs() <= 2.0
                             && (tex_size[1] as f32 - size.y * ppp).abs() <= 2.0;
                         let paint_size = if is_pixel_matched {
@@ -168,7 +169,7 @@ impl App {
                             pal.ink,
                         );
                     }
-                    if let Some(rendered) = &self.rendered {
+                    if let Some(rendered) = &self.canvas_render.rendered {
                         for slot in &rendered.placeholders {
                             let slot_rect = Rect::from_min_size(
                                 origin + Vec2::new(slot.x, slot.y) * scale,
@@ -189,33 +190,33 @@ impl App {
                         allow_pointer && response.clicked_by(egui::PointerButton::Primary);
                     if pointer_clicked || (allow_pointer && response.drag_started()) {
                         self.dismiss_command_input();
-                        self.latex_groups.clear();
-                        self.expects_latex_group = false;
+                        self.canvas_input.latex_groups.clear();
+                        self.canvas_input.expects_latex_group = false;
                     }
                     if allow_pointer && response.drag_started() {
                         if let Some(pos) = ui.input(|input| input.pointer.press_origin()) {
                             if let Some(caret) = self.hit_test_caret(pos, origin, scale) {
-                                self.editor.set_caret(caret, false);
+                                self.document.editor.set_caret(caret, false);
                             }
                         }
                     }
-                    if allow_pointer && (pointer_clicked || response.dragged()) && !self.render_busy
-                    {
+                    if allow_pointer && (pointer_clicked || response.dragged()) {
                         if let Some(pos) = response.interact_pointer_pos() {
                             if let Some(caret) = self.hit_test_caret(pos, origin, scale) {
                                 let extend =
                                     ui.input(|input| input.modifiers.shift) || response.dragged();
                                 if self
+                                    .document
                                     .editor
                                     .node(caret.node)
                                     .is_some_and(|node| node.is_opaque())
                                 {
-                                    self.editor.select_node(caret.node);
+                                    self.document.editor.select_node(caret.node);
                                 } else {
-                                    self.editor.set_caret(caret, extend);
+                                    self.document.editor.set_caret(caret, extend);
                                 }
                                 if response.double_clicked() {
-                                    self.editor.select_node(caret.node);
+                                    self.document.editor.select_node(caret.node);
                                 }
                             }
                         }
@@ -241,7 +242,7 @@ impl App {
                                 },
                             )
                         });
-                        if !self.keyboard_handled {
+                        if !self.navigation.keyboard_handled {
                             self.handle_canvas_keyboard(ui);
                             self.sync_render(ui.ctx());
                         }
@@ -286,20 +287,20 @@ impl App {
                                 should_interrupt_composition: false,
                             })
                         });
-                        if !self.ime.is_empty() {
+                        if !self.canvas_input.ime.is_empty() {
                             ui.painter().text(
                                 cursor.right_bottom(),
                                 egui::Align2::LEFT_TOP,
-                                &self.ime,
+                                &self.canvas_input.ime,
                                 egui::FontId::proportional(18.0),
                                 pal.ime_fg,
                             );
                         }
                     } else {
-                        self.caret_blink = None;
+                        self.canvas_input.caret_blink = None;
                     }
                     self.draw_mode_popup(ui, origin, scale);
-                    self.keyboard_handled = false;
+                    self.navigation.keyboard_handled = false;
                     let canvas_viewport = ui.clip_rect();
                     let cursor = self
                         .caret_rect(origin, scale)
@@ -314,7 +315,7 @@ impl App {
         // Render floating foreground popups outside `formula-scroll` so their internal
         // widgets (such as `TextEdit` cursor tracking) never emit scroll targets into the canvas.
         if let Some(cursor) = command_cursor {
-            if self.command_input.is_some() && ui.is_enabled() {
+            if self.canvas_input.command_input.is_some() && ui.is_enabled() {
                 self.draw_command_popup(ui, cursor);
             }
         }
@@ -328,7 +329,7 @@ impl App {
         self.apply_source_pin_edit(ui.ctx());
         self.handle_source_pin_shortcut(ui);
         if self.is_pin_picker_open() || self.is_source_pin_picker_open() {
-            self.source_completion.dismiss();
+            self.source.source_completion.dismiss();
         }
         let pre_input = self.prepare_source_completion_before_edit(ui, latex_id);
         let source_interactive = !self.is_source_pin_picker_open();
@@ -342,13 +343,12 @@ impl App {
             let steps = ctrl_wheel_steps(ui, latex_id.with("ctrl-wheel-accum"));
             if steps != 0 {
                 let next_font = step_snapped_value(
-                    self.latex_font_pt,
+                    self.persisted.latex_font_pt,
                     steps,
                     2.0,
                     crate::settings::LATEX_FONT_PT_RANGE,
                 );
-                if (next_font - self.latex_font_pt).abs() > f32::EPSILON {
-                    self.latex_font_pt = next_font;
+                if (next_font - self.persisted.latex_font_pt).abs() > f32::EPSILON {
                     self.persisted.latex_font_pt = next_font;
                     self.save_wheel_zoom();
                 }
@@ -371,7 +371,7 @@ impl App {
                     .show(ui, |ui| {
                         let width = ui.available_width();
                         let placeholder = self.tr(crate::i18n::TextKey::CanvasLatexPlaceholder);
-                        let output = egui::TextEdit::multiline(&mut self.latex)
+                        let output = egui::TextEdit::multiline(&mut self.source.latex)
                             .interactive(source_interactive)
                             .id(latex_id)
                             .frame(egui::Frame::NONE.inner_margin(egui::Margin {
@@ -383,18 +383,18 @@ impl App {
                             .desired_rows(1)
                             .desired_width(f32::INFINITY)
                             .min_size(Vec2::new(width, box_height))
-                            .font(egui::FontId::monospace(self.latex_font_pt))
+                            .font(egui::FontId::monospace(self.persisted.latex_font_pt))
                             .text_color(pal.ink)
                             .hint_text(
                                 egui::RichText::new(placeholder)
-                                    .font(egui::FontId::monospace(self.latex_font_pt)),
+                                    .font(egui::FontId::monospace(self.persisted.latex_font_pt)),
                             )
                             .show(ui);
                         let source_viewport = ui.clip_rect();
-                        let shared_caret = self.source_completion.sync_caret(
+                        let shared_caret = self.source.source_completion.sync_caret(
                             &output,
                             source_viewport,
-                            self.latex_font_pt,
+                            self.persisted.latex_font_pt,
                         );
                         self.sync_source_pin_caret(&output, source_viewport, shared_caret);
                         output.response

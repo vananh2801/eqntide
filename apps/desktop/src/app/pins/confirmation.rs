@@ -1,6 +1,7 @@
 //! Formula removal confirmation using the shared desktop modal presentation.
 
 use super::App;
+use crate::app::AppTab;
 use crate::i18n::TextKey;
 use crate::ui::modal;
 use eframe::egui;
@@ -21,7 +22,7 @@ impl App {
             return;
         };
         let slot = (index + 1) % 10;
-        if self.pending.is_some() || self.tab != 0 {
+        if self.office.pending.is_some() || self.navigation.tab != AppTab::Editor {
             self.pins.removal = None;
             modal::clear_focus_state(context, modal_id);
             return;
@@ -29,7 +30,7 @@ impl App {
         let Some(input) = modal::ModalInput::begin(context, modal_id, true) else {
             self.pins.removal = None;
 
-            self.pending_focus_restore = Some(self.pin_focus_target());
+            self.navigation.pending_focus_restore = Some(self.pin_focus_target());
             return;
         };
         let tokens = self.theme_tokens_for_mode(context.theme() == egui::Theme::Dark);
@@ -70,7 +71,7 @@ impl App {
         if self.pins.removal.is_none() {
             modal::clear_focus_state(context, modal_id);
             self.pins.needs_scroll = true;
-            self.pending_focus_restore = Some(self.pin_focus_target());
+            self.navigation.pending_focus_restore = Some(self.pin_focus_target());
         } else {
             input.store(modal::ModalFocusState {
                 layer_id: Some(response.response.layer_id),

@@ -1,4 +1,4 @@
-//! Tree conversion stages.
+//! Folder tree construction and row expansion for the batch view.
 
 use super::*;
 

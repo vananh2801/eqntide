@@ -1,5 +1,7 @@
 //! Bounded stable-slot storage with atomic persistence.
 
+use crate::i18n::TextKey;
+use crate::status::StatusMessage;
 use eqntide::mathml::MathNode;
 use serde_json::json;
 use std::{fs, io::Write, path::PathBuf};
@@ -17,7 +19,7 @@ pub(super) struct Store {
 
 impl Store {
     /// Loads valid entries independently while preserving invalid entries as gaps.
-    pub(super) fn load(path: PathBuf) -> Result<Self, String> {
+    pub(super) fn load(path: PathBuf) -> Result<Self, StatusMessage> {
         let mut store = Self {
             path: Some(path.clone()),
             ..Self::default()
@@ -32,7 +34,7 @@ impl Store {
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.to_string()),
+            Err(error) => return Err(error.to_string().into()),
         }
         Ok(store)
     }
@@ -47,23 +49,18 @@ impl Store {
     }
 
     /// Persists before publishing so errors never alter the active collection.
-    pub(super) fn commit(&mut self, slots: [Option<MathNode>; 10]) -> Result<(), String> {
+    pub(super) fn commit(&mut self, slots: [Option<MathNode>; 10]) -> Result<(), StatusMessage> {
         if self.blocked {
-            return Err(
-                "Pinned formulas file could not be loaded. Repair it before saving.".into(),
-            );
+            return Err(TextKey::PinsLoadError.into());
         }
         if let Some(path) = &self.path {
             let current = match fs::read(path) {
                 Ok(bytes) => Some(bytes),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error.to_string()),
+                Err(error) => return Err(error.to_string().into()),
             };
             if current != self.baseline {
-                return Err(
-                    "Pinned formulas changed in another window. Reopen the app before saving."
-                        .into(),
-                );
+                return Err(TextKey::PinsConcurrentChange.into());
             }
             let entries: Vec<_> = slots
                 .iter()
@@ -71,7 +68,7 @@ impl Store {
                 .collect();
             let bytes = serde_json::to_vec_pretty(&json!({"version":1,"slots":entries}))
                 .map_err(|error| error.to_string())?;
-            let parent = path.parent().ok_or("Missing pin directory")?;
+            let parent = path.parent().ok_or(TextKey::PinsMissingDirectory)?;
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             let mut temporary =
                 tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
@@ -89,18 +86,16 @@ impl Store {
         Ok(())
     }
 
-    fn decode(&mut self, bytes: &[u8]) -> Result<(), String> {
+    fn decode(&mut self, bytes: &[u8]) -> Result<(), StatusMessage> {
         if bytes.len() > 2_000_000 {
-            return Err("Pinned formulas file is too large".into());
+            return Err(TextKey::PinsTooLarge.into());
         }
         let value: serde_json::Value =
             serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
         if value["version"] != 1 {
-            return Err("Unsupported pinned formulas version".into());
+            return Err(TextKey::PinsUnsupportedVersion.into());
         }
-        let entries = value["slots"]
-            .as_array()
-            .ok_or("Invalid pinned formulas slots")?;
+        let entries = value["slots"].as_array().ok_or(TextKey::PinsInvalidSlots)?;
         for (index, entry) in entries.iter().take(10).enumerate() {
             let Some(source) = entry.as_str().filter(|source| source.len() <= 100_000) else {
                 continue;

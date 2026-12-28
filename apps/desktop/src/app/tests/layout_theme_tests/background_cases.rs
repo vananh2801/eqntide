@@ -1,4 +1,6 @@
 use super::*;
+use crate::app::AppTab;
+use crate::settings::DocumentTarget;
 
 #[test]
 fn status_bar_readiness_dot_uses_active_accent_while_text_keeps_neutral_or_error_colors() {
@@ -13,7 +15,7 @@ fn status_bar_readiness_dot_uses_active_accent_while_text_keeps_neutral_or_error
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app().with_settings_path(settings_path, Some(&ctx));
-    app.bridge_ready = true;
+    app.office.bridge_ready = true;
     app.status = "Saved.".into();
 
     let collect_status_dot = |out: &egui::FullOutput| -> egui::epaint::CircleShape {
@@ -31,7 +33,7 @@ fn status_bar_readiness_dot_uses_active_accent_while_text_keeps_neutral_or_error
         ctx.set_theme(theme);
         let default_tokens = ThemeTokens::for_mode(dark_mode);
 
-        app.bridge_ready = true;
+        app.office.bridge_ready = true;
         let mut ready_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_status_bar(ui));
         ready_out.textures_delta.clear();
         assert_eq!(collect_status_dot(&ready_out).fill, default_tokens.accent);
@@ -42,7 +44,7 @@ fn status_bar_readiness_dot_uses_active_accent_while_text_keeps_neutral_or_error
                     && text_shape.override_text_color != Some(default_tokens.accent)
         )));
 
-        app.bridge_ready = false;
+        app.office.bridge_ready = false;
         let mut off_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_status_bar(ui));
         off_out.textures_delta.clear();
         let off_dot = collect_status_dot(&off_out);
@@ -50,7 +52,7 @@ fn status_bar_readiness_dot_uses_active_accent_while_text_keeps_neutral_or_error
         assert_eq!(off_dot.stroke.color, default_tokens.accent);
     }
 
-    app.latex_error = Some("unexpected token".into());
+    app.source.latex_error = Some("unexpected token".into());
     ctx.set_theme(egui::Theme::Dark);
     let mut err_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_status_bar(ui));
     err_out.textures_delta.clear();
@@ -61,11 +63,11 @@ fn status_bar_readiness_dot_uses_active_accent_while_text_keeps_neutral_or_error
             if text_shape.galley.text().starts_with("LaTeX error:")
                 && text_shape.galley.job.sections.iter().all(|sec| sec.format.color == dark_tokens.error_fg)
     )));
-    app.latex_error = None;
+    app.source.latex_error = None;
 
     app.set_background_image_from_path(&img_path, &ctx);
-    let seed = app.background_accent.expect("cyan accent seed");
-    app.bridge_ready = true;
+    let seed = app.persisted.background_accent.expect("cyan accent seed");
+    app.office.bridge_ready = true;
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let dark_mode = theme == egui::Theme::Dark;
         ctx.set_theme(theme);
@@ -73,7 +75,7 @@ fn status_bar_readiness_dot_uses_active_accent_while_text_keeps_neutral_or_error
         let adaptive_tokens = ThemeTokens::for_mode_with_accent(dark_mode, Some(seed));
         assert_ne!(adaptive_tokens.accent, default_tokens.accent);
 
-        app.background_accent_enabled = true;
+        app.persisted.background_accent_enabled = true;
         let mut adaptive_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_status_bar(ui));
         adaptive_out.textures_delta.clear();
         assert_eq!(
@@ -81,7 +83,7 @@ fn status_bar_readiness_dot_uses_active_accent_while_text_keeps_neutral_or_error
             adaptive_tokens.accent
         );
 
-        app.background_accent_enabled = false;
+        app.persisted.background_accent_enabled = false;
         let mut fallback_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_status_bar(ui));
         fallback_out.textures_delta.clear();
         assert_eq!(
@@ -105,19 +107,22 @@ fn adaptive_background_accent_propagates_to_controls_and_global_style() {
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app().with_settings_path(settings_path, Some(&ctx));
     app.set_background_image_from_path(&img_path, &ctx);
-    let seed = app.background_accent.expect("emerald accent seed");
+    let seed = app
+        .persisted
+        .background_accent
+        .expect("emerald accent seed");
 
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let dark_mode = theme == egui::Theme::Dark;
         ctx.set_theme(theme);
-        app.background_mode = BackgroundMode::Image;
-        app.background_accent_enabled = true;
+        app.persisted.background_mode = BackgroundMode::Image;
+        app.persisted.background_accent_enabled = true;
 
         let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let adaptive_tokens = ThemeTokens::for_mode_with_accent(dark_mode, Some(seed));
         let default_tokens = ThemeTokens::for_mode(dark_mode);
         assert_ne!(adaptive_tokens.primary_bg, default_tokens.primary_bg);
-        let pin_texture = app.ui_icons.texture_id("pin").unwrap();
+        let pin_texture = app.palette.ui_icons.texture_id("pin").unwrap();
         let pin_tint = |output: &egui::FullOutput| {
             output
                 .shapes
@@ -159,11 +164,11 @@ fn adaptive_background_accent_propagates_to_controls_and_global_style() {
                     && rect_shape.stroke == Stroke::NONE
         )));
 
-        app.background_accent_enabled = false;
+        app.persisted.background_accent_enabled = false;
         let no_accent_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
         assert_eq!(pin_tint(&no_accent_out), default_tokens.text_primary);
-        app.background_accent_enabled = true;
-        app.background_mode = BackgroundMode::Solid;
+        app.persisted.background_accent_enabled = true;
+        app.persisted.background_mode = BackgroundMode::Solid;
         let solid_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
         assert_eq!(pin_tint(&solid_out), default_tokens.text_primary);
         let style_after = ctx.style_of(theme);
@@ -253,8 +258,8 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app().with_settings_path(settings_path, Some(&ctx));
     app.set_background_image_from_path(&img_path, &ctx);
-    let seed = app.background_accent.expect("cyan accent seed");
-    app.batch_entries = vec![
+    let seed = app.persisted.background_accent.expect("cyan accent seed");
+    app.batch.batch_entries = vec![
         batch::BatchItem::from_folder(folder.join("a.docx"), folder.clone()),
         batch::BatchItem::from_folder(folder.join("b.docx"), folder),
     ]
@@ -283,22 +288,22 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
         (BackgroundMode::Solid, false),
         (BackgroundMode::Image, true),
     ] {
-        app.background_mode = mode;
-        app.background_accent_enabled = use_adaptive;
+        app.persisted.background_mode = mode;
+        app.persisted.background_accent_enabled = use_adaptive;
         for theme in [egui::Theme::Light, egui::Theme::Dark] {
             let dark_mode = theme == egui::Theme::Dark;
             ctx.set_theme(theme);
             let expected = ThemeTokens::for_mode_with_background_and_accent(
                 dark_mode,
                 mode == BackgroundMode::Image,
-                app.background_opacity,
+                app.persisted.background_opacity,
                 if use_adaptive { Some(seed) } else { None },
             );
 
             // 1. Enabled footer target buttons use borderless selectable styling matching Settings.
-            app.tab = 0;
-            app.target = "omml".into();
-            app.draft_dirty = false;
+            app.navigation.tab = AppTab::Editor;
+            app.persisted.target = DocumentTarget::Omml;
+            app.source.draft_dirty = false;
             let _ = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
             let editor_out = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
 
@@ -321,7 +326,7 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
 
             // Clicking MathType switches selectable styling cleanly.
             let _ = run_frame(&mut app, click_events(mt_rect.center()));
-            assert_eq!(app.target, "mathtype");
+            assert_eq!(app.target(), DocumentTarget::Mathtype);
             let switched_out = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
             let (switched_mt_rect, switched_mt_color) =
                 find_caption_text(&switched_out, "MathType");
@@ -337,7 +342,7 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
             assert_eq!(switched_omml.stroke, Stroke::NONE);
 
             // 2. Target buttons stay enabled while draft_dirty == true, and disable when a modal is open.
-            app.draft_dirty = true;
+            app.source.draft_dirty = true;
             let dirty_out = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
             let (dirty_mt_rect, dirty_mt_color) = find_caption_text(&dirty_out, "MathType");
             let (dirty_omml_rect, dirty_omml_color) = find_caption_text(&dirty_out, "OMML");
@@ -348,9 +353,9 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
             assert_eq!(dirty_omml.fill, expected.control_bg);
             assert_eq!(dirty_omml_color, expected.text_primary);
             let _ = run_frame(&mut app, click_events(dirty_omml_rect.center()));
-            assert_eq!(app.target, "omml");
+            assert_eq!(app.target(), DocumentTarget::Omml);
             let _ = run_frame(&mut app, click_events(dirty_mt_rect.center()));
-            assert_eq!(app.target, "mathtype");
+            assert_eq!(app.target(), DocumentTarget::Mathtype);
 
             app.matrix_dialog = Some(MatrixDialog::default());
             let disabled_out = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
@@ -365,9 +370,9 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
             assert_ne!(dis_omml.fill, expected.control_hover_bg);
             assert_ne!(dis_omml_color, expected.text_primary);
             let _ = run_frame(&mut app, click_events(dis_omml_rect.center()));
-            assert_eq!(app.target, "mathtype");
+            assert_eq!(app.target(), DocumentTarget::Mathtype);
             app.matrix_dialog = None;
-            app.draft_dirty = false;
+            app.source.draft_dirty = false;
             let _ = run_frame(&mut app, vec![]);
 
             // 3. Hovered non-selected control stays borderless with control_hover_bg while Batch tree guides stay faint and neutral.
@@ -387,7 +392,7 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
             );
             let _ = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
 
-            app.tab = 1;
+            app.navigation.tab = AppTab::Batch;
             let _ = run_frame(&mut app, vec![]);
             let batch_out = run_frame(&mut app, vec![]);
             let expected_row_divider = expected.border.gamma_multiply(0.85);
@@ -420,7 +425,7 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
                         && rect_shape.stroke == Stroke::NONE
             )));
             // 4. Footer DragValue enters edit focus with active accent stroke and updates when mode changes.
-            app.tab = 0;
+            app.navigation.tab = AppTab::Editor;
             let _ = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
             let pre_focus_out = run_frame(&mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
             let font_pos = find_text_center(&pre_focus_out, |text| text.ends_with(" pt"));
@@ -447,12 +452,12 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
                 BackgroundMode::Solid
             };
             let alt_adaptive = alt_mode == BackgroundMode::Image;
-            app.background_mode = alt_mode;
-            app.background_accent_enabled = alt_adaptive;
+            app.persisted.background_mode = alt_mode;
+            app.persisted.background_accent_enabled = alt_adaptive;
             let alt_expected = ThemeTokens::for_mode_with_background_and_accent(
                 dark_mode,
                 alt_mode == BackgroundMode::Image,
-                app.background_opacity,
+                app.persisted.background_opacity,
                 if alt_adaptive { Some(seed) } else { None },
             );
             assert_ne!(alt_expected.accent, expected.accent);
@@ -474,8 +479,8 @@ fn footer_radios_hover_borders_and_drag_value_focus_reflect_active_accent() {
             );
 
             // Exit DragValue edit focus cleanly before next iteration.
-            app.background_mode = mode;
-            app.background_accent_enabled = use_adaptive;
+            app.persisted.background_mode = mode;
+            app.persisted.background_accent_enabled = use_adaptive;
             let _ = run_frame(
                 &mut app,
                 vec![egui::Event::Key {
@@ -502,8 +507,8 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
         let mut app =
             crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
         ctx.set_theme(theme);
-        app.font_pt = 39.0; // midpoint of 6.0..=72.0 (50%)
-        app.zoom = 2.75; // midpoint of 1.5..=4.0 (50%)
+        app.persisted.font_pt = 39.0; // midpoint of 6.0..=72.0 (50%)
+        app.persisted.zoom = 2.75; // midpoint of 1.5..=4.0 (50%)
 
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -571,7 +576,7 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
                 },
             ],
         );
-        assert_eq!(app.font_pt, 40.0);
+        assert_eq!(app.font_pt(), 40.0);
         assert_eq!(Settings::load_from_path(&path).font_pt, 40.0);
         let hover_fill_color = tokens.soft_accent_fill(true, true);
         let _ = find_track_and_fill(
@@ -596,7 +601,7 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
             ],
         );
         // 2.75 stepped down by 10% (0.1) snaps onto the 10% grid at 2.7 (270%).
-        assert_eq!(app.zoom, 2.7);
+        assert_eq!(app.persisted.zoom, 2.7);
         app.finish_zoom_saves();
         assert_eq!(Settings::load_from_path(&path).zoom, 2.7);
         let _ = run_ui_pass_frame(
@@ -613,7 +618,7 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
                 },
             ],
         );
-        assert_eq!(app.zoom, 2.6);
+        assert_eq!(app.persisted.zoom, 2.6);
         app.finish_zoom_saves();
         assert_eq!(Settings::load_from_path(&path).zoom, 2.6);
 
@@ -621,9 +626,9 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
         assert!(ctx.memory(|mem| mem.has_focus(egui::Id::unique("equation-canvas"))));
 
         // Dirty drafts keep Zoom wheel stepping active and disable Save; modals disable Zoom.
-        app.editor.insert_text("x");
+        app.document.editor.insert_text("x");
         app.mark_canvas_changed();
-        app.draft_dirty = true;
+        app.source.draft_dirty = true;
         let dirty_zoom_out = run_ui_pass_frame(
             &ctx,
             &mut app,
@@ -638,11 +643,11 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
                 },
             ],
         );
-        assert_eq!(app.zoom, 2.7);
+        assert_eq!(app.persisted.zoom, 2.7);
         let save_pos = find_text_center(&dirty_zoom_out, |text| text == "Save PNG");
         let _ = run_ui_pass_frame(&ctx, &mut app, click_events(save_pos));
-        assert!(!app.save_clicked);
-        assert_eq!(app.editor.math().to_latex(), "x");
+        assert!(!app.office.save_clicked);
+        assert_eq!(app.document.editor.math().to_latex(), "x");
         let _ = run_ui_pass_frame(
             &ctx,
             &mut app,
@@ -657,8 +662,8 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
                 },
             ],
         );
-        assert_eq!(app.zoom, 2.6);
-        app.draft_dirty = false;
+        assert_eq!(app.persisted.zoom, 2.6);
+        app.source.draft_dirty = false;
 
         // Disabling via active modal suppresses wheel stepping and renders disabled track/fill.
         app.matrix_dialog = Some(MatrixDialog::default());
@@ -676,7 +681,7 @@ fn footer_font_and_zoom_render_soft_accent_left_fill_and_adjust_on_wheel() {
                 },
             ],
         );
-        assert_eq!(app.zoom, 2.6);
+        assert_eq!(app.persisted.zoom, 2.6);
         let disabled_fill_color = tokens.soft_accent_fill(false, false);
         let _ = find_track_and_fill(
             &disabled_out,
@@ -776,8 +781,8 @@ fn footer_level_fills_preserve_rounded_corners_across_narrow_and_near_full_value
             (72.0, "72.0", 4.0, "400%"),
         ];
         for (font_pt, font_label, zoom, zoom_label) in cases {
-            app.font_pt = font_pt;
-            app.zoom = zoom;
+            app.persisted.font_pt = font_pt;
+            app.persisted.zoom = zoom;
             let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
             let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
 

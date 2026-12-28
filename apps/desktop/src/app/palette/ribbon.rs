@@ -34,8 +34,8 @@ const MATRIX_ACTIONS: [(TextKey, bool, bool); 4] = [
 impl App {
     /// Renders the fixed-height, three-row palette ribbon inside the top chrome panel.
     pub(in crate::app) fn draw_palette(&mut self, ui: &mut egui::Ui) {
-        let layout = prepared_layout(&self.category);
-        ui.add_enabled_ui(!self.draft_dirty, |ui| {
+        let layout = prepared_layout(&self.persisted.category);
+        ui.add_enabled_ui(!self.source.draft_dirty, |ui| {
             self.draw_palette_grid(ui, &layout);
         });
     }
@@ -50,7 +50,7 @@ impl App {
         style.spacing.scroll.kinetic.decay_time = 0.0;
         style.spacing.scroll.fade.strength = 0.0;
 
-        let salt = ("palette", &self.category);
+        let salt = ("palette", &self.persisted.category);
         let scroll_id = grid_ui.make_persistent_id(egui::IdSalt::new(salt));
         let scroll_area = egui::ScrollArea::horizontal()
             .id_salt(salt)
@@ -96,11 +96,11 @@ impl App {
                     let &(_, label, source) = placement.item;
                     let rect = Rect::from_min_size(origin + placement.offset, PALETTE_BUTTON_SIZE);
                     if self.draw_palette_tile(ui, rect, label, source, icon_color) {
-                        self.command_input = None;
-                        self.latex_groups.clear();
-                        self.expects_latex_group = false;
+                        self.canvas_input.command_input = None;
+                        self.canvas_input.latex_groups.clear();
+                        self.canvas_input.expects_latex_group = false;
                         self.insert_template(source);
-                        self.pending_focus_restore = Some(self.active_editor_focus);
+                        self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
                     }
                 }
                 ui.skip_ahead_auto_ids(layout.tiles.len() - range.end);
@@ -110,7 +110,7 @@ impl App {
             });
         record_horizontal_wheel(
             &grid_ui,
-            &self.category,
+            &self.persisted.category,
             viewport,
             output.state.clamped_offset().x.clamp(0.0, max_offset),
             max_offset,
@@ -163,7 +163,7 @@ impl App {
             self.dismiss_command_input();
             self.matrix_dialog = Some(MatrixDialog::default());
             ui.memory_mut(|mem| {
-                mem.surrender_focus(Self::editor_focus_id(self.active_editor_focus))
+                mem.surrender_focus(Self::editor_focus_id(self.navigation.active_editor_focus))
             });
         }
 
@@ -176,16 +176,17 @@ impl App {
                 let label = self.tr(key);
                 if labeled_palette_button(ui, rect, egui::Button::new(label), label).clicked() {
                     let changed = if grow {
-                        self.editor.grow_matrix(column)
+                        self.document.editor.grow_matrix(column)
                     } else {
-                        self.editor.shrink_matrix(column)
+                        self.document.editor.shrink_matrix(column)
                     };
                     if changed {
                         self.mark_canvas_changed();
                     } else {
-                        self.status = self.tr(TextKey::MatrixCaretRequired).into();
+                        self.status = TextKey::MatrixCaretRequired.into();
                     }
-                    self.pending_focus_restore = Some(self.active_editor_focus);
+                    self.navigation.pending_focus_restore =
+                        Some(self.navigation.active_editor_focus);
                 }
             }
         });
@@ -199,8 +200,9 @@ impl App {
         source: &str,
         icon_color: Color32,
     ) -> bool {
-        let label = crate::i18n::palette_item_label(self.language, label);
+        let label = crate::i18n::palette_item_label(self.persisted.language, label);
         let button = self
+            .palette
             .palette_atlas
             .as_ref()
             .and_then(|atlas| atlas.entries.get(source).map(|entry| (atlas, entry)))
@@ -218,7 +220,7 @@ impl App {
             );
         let response = labeled_palette_button(ui, rect, button, label);
         attach_hover_ui(response, |ui| {
-            if let Some(chord) = self.shortcuts.binding_for(source) {
+            if let Some(chord) = self.shortcut_ui.shortcuts.binding_for(source) {
                 ui.label(self.tr_fmt(
                     TextKey::ShortcutsWithChord,
                     &[("label", label), ("chord", &chord.to_string())],

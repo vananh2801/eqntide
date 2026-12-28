@@ -1699,3 +1699,27 @@ fn has_any_suggestion_for_token_matches_suggestions_and_preserves_catalog_order(
     assert_eq!(suggestions_for_context("int", true)[0].name, "int");
     assert_eq!(suggestions_for_context("big", true)[0].name, "bigcap");
 }
+
+#[test]
+fn validation_metadata_preserves_completion_and_diagnostic_boundaries() {
+    use eqntide::latex::validation::command_arguments;
+
+    for (name, arity) in [("text", 1), ("mathbb", 1), ("enclose", 2), ("frac", 0)] {
+        assert_eq!(command_arguments(name).required_arity(), arity);
+        assert_eq!(is_argument_requiring_command(name), arity > 0);
+    }
+    for tail in [r"( x \right)", r"\{x \right\}", r"\langle x \right\rangle"] {
+        assert!(has_fence_delimiter_tail(tail), "{tail}");
+    }
+    assert!(!has_fence_delimiter_tail(r"\langlex \right\rangle"));
+    assert!(validate_desktop_latex(r"\left⟨ x \middle| y \right⟩").is_ok());
+    assert!(validate_desktop_latex(r"\text{ } \mathbb{Rk} \mathcal{Al}").is_ok());
+    assert_eq!(
+        validate_desktop_latex(r"\enclose{box}{}").unwrap_err(),
+        r"Invalid LaTeX command. Use \enclose{notation}{...} with non-empty notation and body arguments.",
+    );
+    assert_eq!(
+        validate_desktop_latex(r"\left(x\middle a\right)").unwrap_err(),
+        r"Invalid LaTeX command. \middle requires a delimiter token.",
+    );
+}

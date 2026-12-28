@@ -1,6 +1,7 @@
 //! Physical-pixel painting regressions for cached SVG artwork.
 
 use super::super::*;
+use crate::app::AppTab;
 
 #[test]
 fn cached_svg_pixels_match_painted_bounds_at_fractional_scales() {
@@ -11,7 +12,7 @@ fn cached_svg_pixels_match_painted_bounds_at_fractional_scales() {
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui));
         output.textures_delta.clear();
         assert_matching_painted_pixels(&ctx, &app, &output, scale);
-        app.tab = 3;
+        app.navigation.tab = AppTab::About;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui));
         output.textures_delta.clear();
         assert_matching_painted_pixels(&ctx, &app, &output, scale);
@@ -52,7 +53,7 @@ fn assert_matching_painted_pixels(
             continue;
         };
         let expected = if metadata.name.starts_with("palette-") {
-            app.palette_atlas.as_ref().unwrap().pixel_size
+            app.palette.palette_atlas.as_ref().unwrap().pixel_size
         } else if metadata.name.starts_with("tabler-icon-")
             || metadata.name.starts_with("sidebar-math-icon-")
             || metadata.name == "eqntide-logo"

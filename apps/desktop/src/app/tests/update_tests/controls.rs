@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 const PRERELEASE_LABEL: &str = "Include prerelease updates";
 
@@ -27,23 +28,23 @@ fn prerelease_checkbox_saves_both_directions_and_invalidates_completed_results_o
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.settings_path = Some(path.clone());
-    app.tab = 3;
+    app.preferences.settings_path = Some(path.clone());
+    app.navigation.tab = AppTab::About;
     assert!(!app.persisted.include_prerelease_updates);
     for enabled in [true, false] {
         let mut release = eligible_update_release();
         release.version = "1.14.0-beta.10".into();
-        app.update_state = UpdateState::Available(release);
-        app.update_notice = Some("old notice".into());
-        let sequence = app.update_check_seq;
+        app.updates.update_state = UpdateState::Available(release);
+        app.updates.update_notice = Some("old notice".into());
+        let sequence = app.updates.update_check_seq;
         let _ = draw_about(&ctx, &mut app, 800.0, vec![]);
         let output = draw_about(&ctx, &mut app, 800.0, vec![]);
         let toggle = find_text_center(&output, |text| text == PRERELEASE_LABEL);
         let _ = draw_about(&ctx, &mut app, 800.0, click_events(toggle));
         assert_eq!(app.persisted.include_prerelease_updates, enabled);
-        assert_eq!(app.update_state, UpdateState::Idle);
-        assert_eq!(app.update_notice, None);
-        assert_eq!(app.update_check_seq, sequence + 1);
+        assert_eq!(app.updates.update_state, UpdateState::Idle);
+        assert_eq!(app.updates.update_notice, None);
+        assert_eq!(app.updates.update_check_seq, sequence + 1);
         let restored = crate::settings::Settings::load_from_path(&path);
         assert_eq!(restored.include_prerelease_updates, enabled);
         app.apply_settings(restored, None);
@@ -58,7 +59,7 @@ fn prerelease_checkbox_saves_both_directions_and_invalidates_completed_results_o
             ))
             .unwrap();
         app.process_events(&ctx);
-        assert_eq!(app.update_state, UpdateState::Idle);
+        assert_eq!(app.updates.update_state, UpdateState::Idle);
         assert!(app.rx.try_recv().is_err());
     }
 }
@@ -81,14 +82,14 @@ fn prerelease_checkbox_remains_visible_and_disabled_during_each_busy_state() {
         UpdateState::Verifying(release.clone()),
         UpdateState::Installing(release),
     ] {
-        app.update_state = state.clone();
+        app.updates.update_state = state.clone();
         let _ = draw_about(&ctx, &mut app, 800.0, vec![]);
         let output = draw_about(&ctx, &mut app, 800.0, vec![]);
         let toggle = find_text_center(&output, |text| text == PRERELEASE_LABEL);
         let _ = draw_about(&ctx, &mut app, 800.0, click_events(toggle));
         assert!(!app.persisted.include_prerelease_updates);
-        assert_eq!(app.update_state, state);
-        assert_eq!(app.update_check_seq, 0);
+        assert_eq!(app.updates.update_state, state);
+        assert_eq!(app.updates.update_check_seq, 0);
     }
 }
 
@@ -105,13 +106,13 @@ fn prerelease_checkbox_appears_in_every_completed_state_without_starting_a_worke
         UpdateState::Available(release.clone()),
         UpdateState::ConfirmRestart(release),
     ] {
-        app.update_state = state;
+        app.updates.update_state = state;
         let _ = draw_about(&ctx, &mut app, 800.0, vec![]);
         let output = draw_about(&ctx, &mut app, 800.0, vec![]);
         assert!(all_texts(&output)
             .iter()
             .any(|text| text == PRERELEASE_LABEL));
-        assert_eq!(app.update_check_seq, 0);
+        assert_eq!(app.updates.update_check_seq, 0);
     }
 }
 
@@ -129,7 +130,7 @@ fn download_counts_are_megabytes_and_cancel_is_centered_without_a_progress_bar()
         (512 * 1024, Some(1024 * 1024), "50% (0.5 MB / 1.0 MB)"),
         (12_345_678, None, "(11.8 MB)"),
     ] {
-        app.update_state = UpdateState::Downloading {
+        app.updates.update_state = UpdateState::Downloading {
             release: release.clone(),
             progress: crate::update::UpdateProgress { downloaded, total },
         };
@@ -156,7 +157,8 @@ fn download_counts_are_megabytes_and_cancel_is_centered_without_a_progress_bar()
             .iter()
             .any(|(_, node)| node.role() == egui::Role::ProgressIndicator));
     }
-    app.update_cancel
+    app.updates
+        .update_cancel
         .store(false, std::sync::atomic::Ordering::Release);
     let _ = draw_about(&ctx, &mut app, 320.0, vec![]);
     let output = draw_about(&ctx, &mut app, 320.0, vec![]);
@@ -165,5 +167,8 @@ fn download_counts_are_megabytes_and_cancel_is_centered_without_a_progress_bar()
     let status = output.shapes.iter().find(|clipped| matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().starts_with("Downloading"))).unwrap();
     assert!(status.shape.visual_bounding_rect().right() <= 320.0);
     let _ = draw_about(&ctx, &mut app, 320.0, click_events(cancel.center()));
-    assert!(app.update_cancel.load(std::sync::atomic::Ordering::Acquire));
+    assert!(app
+        .updates
+        .update_cancel
+        .load(std::sync::atomic::Ordering::Acquire));
 }

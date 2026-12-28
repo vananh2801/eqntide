@@ -101,7 +101,7 @@ impl App {
         self.pins.store = match Store::load(path.clone()) {
             Ok(store) => store,
             Err(error) => {
-                self.status = self.localize_status_message(&error);
+                self.status = error;
                 Store::protected(path)
             }
         };
@@ -109,7 +109,7 @@ impl App {
 
     /// Dismisses pin navigation without changing the canvas or saved formulas.
     pub(super) fn dismiss_pin_navigation(&mut self) {
-        self.menu_navigation.reset();
+        self.navigation.menu_navigation.reset();
         self.finish_source_pin(None);
         self.pins.open = false;
         self.pins.pending = None;
@@ -124,7 +124,7 @@ impl App {
         self.dismiss_pin_navigation();
         self.pins.dismissed_frame = Some(context.cumulative_frame_nr());
         self.dismiss_command_input();
-        self.pending_focus_restore = Some(target);
+        self.navigation.pending_focus_restore = Some(target);
     }
 
     /// Opens stable-slot navigation with the first occupied position selected.
@@ -156,12 +156,12 @@ impl App {
         if self.pins.source.is_some() {
             return;
         }
-        if self.active_editor_focus == crate::settings::StartupFocus::Latex {
+        if self.navigation.active_editor_focus == crate::settings::StartupFocus::Latex {
             self.pin_source_selection();
             return;
         }
-        self.pending_focus_restore = Some(crate::settings::StartupFocus::Canvas);
-        let Some(math) = self.editor.selected_math().map(normalize) else {
+        self.navigation.pending_focus_restore = Some(crate::settings::StartupFocus::Canvas);
+        let Some(math) = self.document.editor.selected_math().map(normalize) else {
             self.open_pins();
             return;
         };
@@ -191,7 +191,7 @@ impl App {
                         let target = self.pin_focus_target();
                         self.dismiss_pin_navigation();
                         self.dismiss_command_input();
-                        self.pending_focus_restore = Some(target);
+                        self.navigation.pending_focus_restore = Some(target);
                     }
                 }
                 egui::Key::ArrowDown => {
@@ -211,9 +211,9 @@ impl App {
                         self.pins.moving = Some(self.pins.selected);
                     }
                 }
-                egui::Key::Backspace if self.command_input.is_some() => {
+                egui::Key::Backspace if self.canvas_input.command_input.is_some() => {
                     self.pins.open = false;
-                    if let Some(input) = &mut self.command_input {
+                    if let Some(input) = &mut self.canvas_input.command_input {
                         input.set_name_end("pi");
                     }
                 }
@@ -234,6 +234,7 @@ impl App {
             return;
         }
         let name = self
+            .canvas_input
             .command_input
             .as_ref()
             .map(|input| input.name.clone())
@@ -251,7 +252,7 @@ impl App {
             self.pins.placement = Placement::Canvas;
             self.open_pins();
             self.pins.selected = (digit as usize + 9) % 10;
-            if let Some(input) = &mut self.command_input {
+            if let Some(input) = &mut self.canvas_input.command_input {
                 input.set_name_end("pin");
             }
             self.activate_pin(self.pins.selected);
@@ -283,7 +284,7 @@ impl App {
         let mut slots = self.pins.store.slots.clone();
         if let Some(index) = slots.iter().position(|slot| slot.as_ref() == Some(&math)) {
             self.pins.selected = index;
-            self.status = self.tr_fmt(
+            self.status = crate::status::StatusMessage::format(
                 TextKey::PinsAlreadyPinned,
                 &[("slot", &((index + 1) % 10).to_string())],
             );
@@ -307,7 +308,7 @@ impl App {
                 true
             }
             Err(error) => {
-                self.status = self.localize_status_message(&error);
+                self.status = error;
                 false
             }
         }
@@ -325,35 +326,42 @@ impl App {
                 let target = self.pin_focus_target();
                 self.dismiss_pin_navigation();
                 self.dismiss_command_input();
-                self.pending_focus_restore = Some(target);
+                self.navigation.pending_focus_restore = Some(target);
             }
         } else if let Some(math) = self.pins.store.slots[index].clone() {
             if self.finish_source_pin(Some(math.to_latex())) {
                 return;
             }
             let previous: std::collections::HashSet<_> = self
+                .document
                 .editor
                 .canonical_stops()
                 .into_iter()
                 .map(|caret| caret.node)
                 .collect();
-            self.editor.insert_math(&math);
-            if let Some(caret) = self.editor.canonical_stops().into_iter().find(|caret| {
-                !previous.contains(&caret.node)
-                    && self.editor.node(caret.node).is_some_and(|node| {
-                        node.text.is_empty()
-                            && node.children.is_empty()
-                            && (node.is_row() || node.is_token())
-                    })
-            }) {
-                self.editor.set_caret(caret, false);
+            self.document.editor.insert_math(&math);
+            if let Some(caret) = self
+                .document
+                .editor
+                .canonical_stops()
+                .into_iter()
+                .find(|caret| {
+                    !previous.contains(&caret.node)
+                        && self.document.editor.node(caret.node).is_some_and(|node| {
+                            node.text.is_empty()
+                                && node.children.is_empty()
+                                && (node.is_row() || node.is_token())
+                        })
+                })
+            {
+                self.document.editor.set_caret(caret, false);
             }
             self.mark_canvas_changed();
             self.dismiss_command_input();
             self.pins.open = false;
-            self.pending_focus_restore = Some(crate::settings::StartupFocus::Canvas);
+            self.navigation.pending_focus_restore = Some(crate::settings::StartupFocus::Canvas);
         } else {
-            self.status = self.tr_fmt(
+            self.status = crate::status::StatusMessage::format(
                 TextKey::PinsEmptySlot,
                 &[("slot", &((index + 1) % 10).to_string())],
             );
@@ -366,7 +374,7 @@ impl App {
         }
         if let Some(math) = self.pins.store.slots[index].clone() {
             self.pins.removal = Some((index, math));
-            self.pending_focus_restore = None;
+            self.navigation.pending_focus_restore = None;
         }
     }
 
@@ -375,7 +383,7 @@ impl App {
             return false;
         };
         if self.pins.store.slots[index].as_ref() != Some(&math) {
-            self.status = self.tr(TextKey::PinsFormulaChanged).into();
+            self.status = TextKey::PinsFormulaChanged.into();
             return false;
         }
         let mut slots = self.pins.store.slots.clone();

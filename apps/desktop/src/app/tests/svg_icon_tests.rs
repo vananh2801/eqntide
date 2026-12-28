@@ -1,6 +1,7 @@
 //! DPI, bounded-resource, and warm-rendering regressions for SVG-backed icons.
 
 use super::super::*;
+use crate::app::AppTab;
 use crate::palette;
 use crate::{theme::ThemeTokens, ui::svg};
 
@@ -10,8 +11,8 @@ fn warm_icon_frames_reuse_pixels_across_themes_and_equation_zoom() {
         let ctx = egui::Context::default();
         ThemeTokens::apply_style(&ctx);
         let mut app = crate::app::tests::helpers::app();
-        app.bridge_ready = true;
-        app.icon_style = style;
+        app.office.bridge_ready = true;
+        app.persisted.icon_style = style;
         for _ in 0..3 {
             ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui))
                 .textures_delta
@@ -25,7 +26,7 @@ fn warm_icon_frames_reuse_pixels_across_themes_and_equation_zoom() {
             } else {
                 egui::Theme::Light
             });
-            app.zoom += 0.1;
+            app.persisted.zoom += 0.1;
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui));
             assert_eq!(svg::rasterization_count(), misses);
             assert_eq!(app.palette_texture_ids(), texture_ids);
@@ -47,13 +48,13 @@ fn category_lru_and_dpi_transitions_release_obsolete_textures() {
     for scale in [1.0_f32, 1.25, 1.5, 2.0, 3.0, 1.0] {
         ctx.set_pixels_per_point(scale);
         for group in palette::UI_GROUPS {
-            app.category = group.id.into();
+            app.persisted.category = group.id.into();
             ctx.run_ui(egui::RawInput::default(), |ui| {
                 app.ensure_palette_atlas(ui.ctx());
             })
             .textures_delta
             .clear();
-            let atlas = app.palette_atlas.as_ref().unwrap();
+            let atlas = app.palette.palette_atlas.as_ref().unwrap();
             assert_eq!(
                 atlas.pixel_size,
                 svg::physical_size(Vec2::new(40.0, 26.0), scale)
@@ -63,7 +64,7 @@ fn category_lru_and_dpi_transitions_release_obsolete_textures() {
                 palette::items_for_ui_group(group.id).len()
             );
             let retained_pages = std::iter::once(atlas)
-                .chain(app.previous_palette_atlas.iter())
+                .chain(app.palette.previous_palette_atlas.iter())
                 .map(|cached| 1 + cached.extra_pages.len())
                 .sum::<usize>();
             let allocated = ctx.tex_manager();
@@ -76,8 +77,14 @@ fn category_lru_and_dpi_transitions_release_obsolete_textures() {
                 retained_pages
             );
         }
-        let current = app.category.clone();
-        let previous = app.previous_palette_atlas.as_ref().unwrap().sources.clone();
+        let current = app.persisted.category.clone();
+        let previous = app
+            .palette
+            .previous_palette_atlas
+            .as_ref()
+            .unwrap()
+            .sources
+            .clone();
         let misses = svg::rasterization_count();
         ctx.run_ui(egui::RawInput::default(), |ui| {
             app.ensure_palette_sources(ui.ctx(), previous.clone(), Vec2::new(40.0, 26.0));
@@ -89,7 +96,7 @@ fn category_lru_and_dpi_transitions_release_obsolete_textures() {
             misses,
             "previous category was rebuilt"
         );
-        app.category = current;
+        app.persisted.category = current;
     }
 }
 
@@ -133,7 +140,7 @@ fn ui_icon_sizes_colors_and_variants_share_bounded_current_scale_cache() {
 fn constrained_atlas_pages_cover_every_icon_without_clipping() {
     let ctx = egui::Context::default();
     let mut app = crate::app::tests::helpers::app();
-    app.category = palette::UI_GROUPS.last().unwrap().id.into();
+    app.persisted.category = palette::UI_GROUPS.last().unwrap().id.into();
     let mut input = egui::RawInput {
         max_texture_side: Some(1024),
         ..Default::default()
@@ -152,7 +159,7 @@ fn constrained_atlas_pages_cover_every_icon_without_clipping() {
     })
     .textures_delta
     .clear();
-    let atlas = app.palette_atlas.as_ref().unwrap();
+    let atlas = app.palette.palette_atlas.as_ref().unwrap();
     assert!(!atlas.extra_pages.is_empty());
     assert_eq!(atlas.entries.len(), palette::PALETTE.len());
     let pages = std::iter::once(&atlas.texture)
@@ -174,12 +181,12 @@ fn about_logo_rasterizes_at_display_size_and_preserves_color() {
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(scale);
         let mut app = crate::app::tests::helpers::app();
-        app.tab = 3;
+        app.navigation.tab = AppTab::About;
         ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui))
             .textures_delta
             .clear();
         assert_eq!(
-            app.logo_texture.as_ref().unwrap().size(),
+            app.updates.logo_texture.as_ref().unwrap().size(),
             [(80.0 * scale) as usize; 2]
         );
     }
@@ -205,7 +212,7 @@ fn icon_style_switch_updates_sidebar_and_palette_textures_and_releases_obsolete_
         .sidebar_icon_texture_id("arrows-left-right")
         .expect("math sidebar arrows icon");
     assert_eq!(
-        app.palette_atlas.as_ref().unwrap().icon_style,
+        app.palette.palette_atlas.as_ref().unwrap().icon_style,
         IconStyle::Math
     );
     {
@@ -225,7 +232,7 @@ fn icon_style_switch_updates_sidebar_and_palette_textures_and_releases_obsolete_
     }
 
     // Batch tab 16px "arrows-left-right" stays Tabler even in Math mode.
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui))
         .textures_delta
         .clear();
@@ -243,11 +250,11 @@ fn icon_style_switch_updates_sidebar_and_palette_textures_and_releases_obsolete_
 
     // Switch to Outline: obsolete sidebar-math textures are evicted, batch 16px Tabler stays,
     // and palette atlas rebuilds for Outline.
-    app.tab = 0;
-    app.icon_style = IconStyle::Outline;
-    app.ui_icons.set_sidebar_style(IconStyle::Outline);
-    app.palette_atlas = None;
-    app.previous_palette_atlas = None;
+    app.navigation.tab = AppTab::Editor;
+    app.persisted.icon_style = IconStyle::Outline;
+    app.palette.ui_icons.set_sidebar_style(IconStyle::Outline);
+    app.palette.palette_atlas = None;
+    app.palette.previous_palette_atlas = None;
     ctx.run_ui(egui::RawInput::default(), |ui| app.draw_shell(ui))
         .textures_delta
         .clear();
@@ -255,7 +262,7 @@ fn icon_style_switch_updates_sidebar_and_palette_textures_and_releases_obsolete_
     let outline_palette_ids = app.palette_texture_ids();
     assert_ne!(outline_palette_ids, math_palette_ids);
     assert_eq!(
-        app.palette_atlas.as_ref().unwrap().icon_style,
+        app.palette.palette_atlas.as_ref().unwrap().icon_style,
         IconStyle::Outline
     );
     let outline_sidebar_id = app

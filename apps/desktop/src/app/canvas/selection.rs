@@ -10,16 +10,16 @@ impl App {
         origin: Pos2,
         scale: f32,
     ) -> Option<f32> {
-        let anchor = self.editor.anchor()?;
-        let head = self.editor.caret();
+        let anchor = self.document.editor.anchor()?;
+        let head = self.document.editor.caret();
         if anchor == head {
             return None;
         }
-        let (container_id, start, end) = self.editor.selection_span()?;
+        let (container_id, start, end) = self.document.editor.selection_span()?;
         let selection_rect = self.selection_rect(origin, scale)?;
-        let anchor_path = self.editor.path(anchor.node)?;
-        let head_path = self.editor.path(head.node)?;
-        let container_depth = self.editor.path(container_id)?.len();
+        let anchor_path = self.document.editor.path(anchor.node)?;
+        let head_path = self.document.editor.path(head.node)?;
+        let container_depth = self.document.editor.path(container_id)?.len();
         let is_forward = self.is_caret_at_or_before(anchor, &anchor_path, head, &head_path);
         let is_on_outer_boundary = if head.node == container_id {
             true
@@ -36,7 +36,7 @@ impl App {
             return None;
         }
         if head.node != container_id {
-            let container = self.editor.node(container_id)?;
+            let container = self.document.editor.node(container_id)?;
             if let Some(child_idx) = head_path.get(container_depth).copied() {
                 if let Some(child) = container.children.get(child_idx) {
                     if matches!(
@@ -86,9 +86,10 @@ impl App {
         match (left_path.get(common), right_path.get(common)) {
             (Some(&left_idx), Some(&right_idx)) => {
                 if let Some(parent) = self
+                    .document
                     .editor
                     .id_at_path(&left_path[..common])
-                    .and_then(|id| self.editor.node(id))
+                    .and_then(|id| self.document.editor.node(id))
                 {
                     visual_child_order(parent, left_idx) <= visual_child_order(parent, right_idx)
                 } else {
@@ -106,12 +107,12 @@ impl App {
         &self,
         id: u64,
     ) -> Option<eqntide::render::HitRegion> {
-        let node = self.editor.node(id)?;
+        let node = self.document.editor.node(id)?;
         if !node.text.is_empty() || !node.children.is_empty() {
             return None;
         }
-        let path = self.editor.path(id)?;
-        let rendered = self.rendered.as_ref()?;
+        let path = self.document.editor.path(id)?;
+        let rendered = self.canvas_render.rendered.as_ref()?;
         rendered
             .placeholders
             .iter()
@@ -132,7 +133,7 @@ impl App {
         region: &eqntide::render::HitRegion,
     ) -> f32 {
         if let Some(slot_region) = self.placeholder_region(caret.node) {
-            let scale = self.zoom * 96.0 / 72.0;
+            let scale = self.persisted.zoom * 96.0 / 72.0;
             return Self::placeholder_caret_rect(&slot_region, Pos2::ZERO, scale).left() / scale;
         }
         if node.is_token() {

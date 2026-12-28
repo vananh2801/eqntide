@@ -15,11 +15,13 @@ mod runtime;
 mod settings;
 mod shortcuts;
 mod software_painter;
+mod status;
 mod theme;
 mod ui;
 mod update;
 mod version;
 mod wgpu_runner;
+mod window;
 
 mod bootstrap;
 mod events;

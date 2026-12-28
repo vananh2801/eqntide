@@ -4,11 +4,15 @@ mod validation;
 
 #[cfg(test)]
 use crate::palette;
-use std::sync::OnceLock;
 #[cfg(test)]
-use validation::MAX_DEPTH;
+use eqntide::latex::validation::MAX_DEPTH;
+use std::sync::OnceLock;
 
-pub use validation::{is_argument_requiring_command, validate_desktop_latex};
+use eqntide::latex::validation::has_completion_fence_delimiter;
+use validation::is_argument_requiring_command;
+
+/// Validate a desktop LaTeX source or command buffer.
+pub use validation::validate_desktop_latex;
 
 const COMMANDS: &[(&str, &str, &str)] = eqntide::catalog::COMMANDS;
 const CONTEXTUAL_COMMANDS: &[(&str, &str, &str)] = eqntide::catalog::CONTEXTUAL_COMMANDS;
@@ -1006,17 +1010,7 @@ fn is_left_fence_word(prefix: &str) -> bool {
 
 fn has_fence_delimiter_tail(tail: &str) -> bool {
     let trimmed = tail.trim_start();
-    let starts_with_delim = trimmed.starts_with('(')
-        || trimmed.starts_with('[')
-        || trimmed.starts_with('|')
-        || trimmed.starts_with('.')
-        || trimmed.starts_with(r"\{")
-        || starts_with_command_word(trimmed, r"\Vert")
-        || starts_with_command_word(trimmed, r"\langle")
-        || starts_with_command_word(trimmed, r"\lfloor")
-        || starts_with_command_word(trimmed, r"\lceil")
-        || starts_with_command_word(trimmed, r"\llbracket");
-    starts_with_delim && contains_unescaped_command(trimmed, r"\right")
+    has_completion_fence_delimiter(trimmed) && contains_unescaped_command(trimmed, r"\right")
 }
 
 fn has_closing_or_continuing_frame_tail(prefix: &str, after_caret: &str) -> bool {

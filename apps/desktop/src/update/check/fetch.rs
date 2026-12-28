@@ -1,6 +1,7 @@
 //! Release API requests, paginated candidate selection, and inline transport errors.
 
 use super::{evaluate_release_payload, parse_release_version, InstallMode, UpdateCheckOutcome};
+use crate::{i18n::TextKey, status::StatusMessage};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -19,7 +20,7 @@ pub(in crate::update) fn check_latest_release(
     install_mode: InstallMode,
     is_windows: bool,
     include_prerelease: bool,
-) -> Result<UpdateCheckOutcome, String> {
+) -> Result<UpdateCheckOutcome, StatusMessage> {
     check_with_timeout(
         api_url,
         current_version,
@@ -37,9 +38,14 @@ fn check_with_timeout(
     is_windows: bool,
     include_prerelease: bool,
     timeout: Duration,
-) -> Result<UpdateCheckOutcome, String> {
-    let current = parse_release_version(current_version)
-        .ok_or_else(|| format!("Invalid application version: '{current_version}'."))?;
+) -> Result<UpdateCheckOutcome, StatusMessage> {
+    let current = parse_release_version(current_version).ok_or_else(|| {
+        StatusMessage::with_detail(
+            TextKey::UpdateInvalidVersion,
+            "current_version",
+            current_version,
+        )
+    })?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
@@ -53,34 +59,34 @@ fn check_with_timeout(
     let mut selected = None;
     while let Some(url) = next_url.take() {
         if !visited.insert(url.clone()) {
-            return Err("GitHub release pagination repeated a page.".into());
+            return Err(TextKey::UpdatePaginationRepeated.into());
         }
         let mut response = agent
             .get(&url)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", &user_agent)
             .call()
-            .map_err(|err| format!("Could not reach GitHub: {err}"))?;
+            .map_err(|err| {
+                StatusMessage::with_detail(TextKey::UpdateGithubUnreachable, "err", err)
+            })?;
         match response.status().as_u16() {
             200 => {}
-            403 | 429 => {
-                return Err(
-                    "GitHub API rate limit reached. Try again later or open GitHub Releases."
-                        .into(),
-                )
+            403 | 429 => return Err(TextKey::UpdateApiRateLimit.into()),
+            404 if !include_prerelease => return Err(TextKey::UpdateNoStable.into()),
+            status => {
+                return Err(StatusMessage::with_detail(
+                    TextKey::UpdateCheckFailed,
+                    "status",
+                    status,
+                ))
             }
-            404 if !include_prerelease => {
-                return Err("No published stable release found yet.".into())
-            }
-            status => return Err(format!("Update check failed (HTTP {status}).")),
         }
         if include_prerelease {
             next_url = parse_next_page(response.headers(), api_url)?;
         }
-        let payload: serde_json::Value = response
-            .body_mut()
-            .read_json()
-            .map_err(|err| format!("Invalid GitHub release response: {err}"))?;
+        let payload: serde_json::Value = response.body_mut().read_json().map_err(|err| {
+            StatusMessage::with_detail(TextKey::UpdateInvalidResponse, "err", err)
+        })?;
         if !include_prerelease {
             return evaluate_release_payload(
                 &payload,
@@ -90,9 +96,9 @@ fn check_with_timeout(
                 false,
             );
         }
-        let releases = payload.as_array().ok_or_else(|| {
-            "Invalid GitHub release response: expected a release list.".to_string()
-        })?;
+        let releases = payload
+            .as_array()
+            .ok_or_else(|| StatusMessage::from(TextKey::UpdateExpectedList))?;
         for release in releases {
             if release["draft"].as_bool() == Some(true) {
                 continue;
@@ -116,11 +122,11 @@ fn check_with_timeout(
 fn parse_next_page(
     headers: &ureq::http::HeaderMap,
     api_url: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, StatusMessage> {
     for header in headers.get_all("link") {
         let header = header
             .to_str()
-            .map_err(|_| "Invalid GitHub pagination header.".to_string())?;
+            .map_err(|_| StatusMessage::from(TextKey::UpdatePaginationHeader))?;
         for link in header.split(',') {
             let mut parts = link.trim().split(';');
             let target = parts.next().unwrap_or_default().trim();
@@ -138,20 +144,20 @@ fn parse_next_page(
             let url = target
                 .strip_prefix('<')
                 .and_then(|text| text.strip_suffix('>'))
-                .ok_or_else(|| "Invalid GitHub pagination URL.".to_string())?;
+                .ok_or_else(|| StatusMessage::from(TextKey::UpdatePaginationUrl))?;
             let base: ureq::http::Uri = api_url
                 .parse()
-                .map_err(|_| "Invalid GitHub API URL.".to_string())?;
+                .map_err(|_| StatusMessage::from(TextKey::UpdateApiUrl))?;
             let next: ureq::http::Uri = url
                 .parse()
-                .map_err(|_| "Invalid GitHub pagination URL.".to_string())?;
+                .map_err(|_| StatusMessage::from(TextKey::UpdatePaginationUrl))?;
             if next.scheme() != base.scheme()
                 || next.authority() != base.authority()
                 || next.path() != base.path()
                 || url.chars().any(char::is_whitespace)
                 || url.contains('#')
             {
-                return Err("GitHub pagination URL failed validation.".into());
+                return Err(TextKey::UpdatePaginationRejected.into());
             }
             return Ok(Some(url.to_owned()));
         }

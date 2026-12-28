@@ -1,4 +1,4 @@
-//! Protocol conversion stages.
+//! Serialized requests and result events exchanged with the batch worker.
 
 use super::*;
 
@@ -47,7 +47,7 @@ pub(super) struct WorkerRequest {
 pub(super) enum WorkerEvent {
     Item {
         orig_idx: usize,
-        result: Result<crate::batch::ConvertDocumentResponse, String>,
+        result: Result<crate::batch::ConvertDocumentResponse, StatusMessage>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         diagnostics: Vec<eqntide::docx::EquationDiagnostic>,
     },

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 
 #[test]
@@ -23,13 +24,13 @@ fn batch_workspace_renders_with_software_in_both_themes_and_background_modes() {
                 let pixel_width = (width as f32 * scale).round() as usize;
                 let pixel_height = (570.0 * scale).round() as usize;
                 let mut app = crate::app::tests::helpers::app();
-                app.tab = 1;
-                app.batch_target = 1;
-                app.batch_font_pt = Some(14.0);
+                app.navigation.tab = AppTab::Batch;
+                app.persisted.batch_target = 1;
+                app.persisted.batch_font_pt = Some(14.0);
                 if background {
                     app.set_background_image_from_path(&wallpaper, &ctx);
-                    app.background_opacity = 0.81;
-                    app.background_accent_enabled = true;
+                    app.persisted.background_opacity = 0.81;
+                    app.persisted.background_accent_enabled = true;
                 }
                 let mut renderer = EguiSoftwareRender::new(ColorFieldOrder::Rgba);
                 let mut pixels = vec![[0_u8; 4]; pixel_width * pixel_height];
@@ -57,27 +58,30 @@ fn batch_workspace_renders_with_software_in_both_themes_and_background_modes() {
                                 PathBuf::from("Documents"),
                             ));
                         }
-                        app.batch_entries[2].state.selected = false;
-                        app.batch_collapsed_dirs
+                        app.batch.batch_entries[2].state.selected = false;
+                        app.batch
+                            .batch_collapsed_dirs
                             .insert("root:Documents/archive".into());
                         app.push_batch_item(batch::BatchItem::file(PathBuf::from(
                             "standalone.docx",
                         )));
-                        app.batch_entries[4].state.selected = false;
+                        app.batch.batch_entries[4].state.selected = false;
                         for index in 0..8 {
                             app.push_batch_item(batch::BatchItem::file(PathBuf::from(format!(
                                 "additional-{index}.docx",
                             ))));
-                            app.batch_entries.last_mut().unwrap().state.selected = false;
+                            app.batch.batch_entries.last_mut().unwrap().state.selected = false;
                         }
                     }
-                    app.batch_run.running = matches!(phase, "running" | "stopping");
-                    app.batch_run
+                    app.batch.batch_run.running = matches!(phase, "running" | "stopping");
+                    app.batch
+                        .batch_run
                         .stop
                         .store(phase == "stopping", std::sync::atomic::Ordering::Relaxed);
                     if phase == "running" {
-                        app.batch_run.total = 3;
+                        app.batch.batch_run.total = 3;
                         for entry in app
+                            .batch
                             .batch_entries
                             .iter_mut()
                             .filter(|entry| entry.state.selected)
@@ -86,18 +90,19 @@ fn batch_workspace_renders_with_software_in_both_themes_and_background_modes() {
                         }
                     }
                     if phase == "completed" {
-                        app.batch_run.completed = 2;
-                        app.batch_run.document_failures = 1;
-                        app.batch_run.totals = [10, 9, 1, 0];
-                        app.batch_entries[0].outcome = batch::BatchOutcome::Completed {
+                        app.batch.batch_run.completed = 2;
+                        app.batch.batch_run.document_failures = 1;
+                        app.batch.batch_run.totals = [10, 9, 1, 0];
+                        app.batch.batch_entries[0].outcome = batch::BatchOutcome::Completed {
                             counts: [10, 9, 1, 0],
                             output_path: PathBuf::from("Documents_mathtype/chapter-01.docx"),
                         };
-                        app.batch_entries[0].state.last_output = Some(batch::BatchRowOutput {
-                            file_dir: PathBuf::from("Documents_mathtype"),
-                            root_output_dir: Some(PathBuf::from("Documents_mathtype")),
-                        });
-                        app.batch_entries[1].outcome =
+                        app.batch.batch_entries[0].state.last_output =
+                            Some(batch::BatchRowOutput {
+                                file_dir: PathBuf::from("Documents_mathtype"),
+                                root_output_dir: Some(PathBuf::from("Documents_mathtype")),
+                            });
+                        app.batch.batch_entries[1].outcome =
                             batch::BatchOutcome::Failed("Document cannot be read".into());
                     }
                     let mut hover_position = Pos2::new(500.0, 290.0);

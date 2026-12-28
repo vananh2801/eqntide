@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 
 #[test]
@@ -20,7 +21,7 @@ fn drop_overlay_renders_in_both_themes_backgrounds_and_display_scales() {
                 });
                 ctx.set_pixels_per_point(scale);
                 let mut app = crate::app::tests::helpers::app();
-                app.tab = 1;
+                app.navigation.tab = AppTab::Batch;
                 if background {
                     app.set_background_image_from_path(&wallpaper, &ctx);
                 }
@@ -65,7 +66,7 @@ fn drop_overlay_renders_in_both_themes_backgrounds_and_display_scales() {
                         );
                         output.textures_delta.clear();
                     }
-                    let workspace = app.file_drag.target.unwrap();
+                    let workspace = app.batch.file_drag.target.unwrap();
                     if phase != "idle" {
                         let sample = |position: Pos2| {
                             pixels[(position.y * scale) as usize * width

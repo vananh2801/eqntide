@@ -1,6 +1,8 @@
 //! Update availability, download and installation controls.
 
 use crate::app::App;
+use crate::status::StatusMessage;
+use crate::update::UpdateCheckOutcome;
 use crate::{
     i18n::TextKey,
     theme::{self, ThemeTokens},
@@ -9,15 +11,15 @@ use crate::{
     version::app_version,
 };
 use eframe::egui::{self, Vec2};
-
-use std::sync::atomic::Ordering;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 impl App {
     /// Renders available update actions.
     pub(super) fn draw_about_updates(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
         ui.label(theme::section_heading_text(self.tr(TextKey::AboutUpdates)));
         ui.add_space(theme::SPACE_XS);
-        match self.update_state.clone() {
+        match self.updates.update_state.clone() {
             UpdateState::Idle => {
                 if ui::buttons::standard_button(ui, self.tr(TextKey::AboutCheckUpdates)).clicked() {
                     self.start_update_check();
@@ -61,7 +63,7 @@ impl App {
                 {
                     ui.label(self.tr(TextKey::AboutMacosNotice));
                 }
-                if let Some(notice) = &self.update_notice {
+                if let Some(notice) = &self.updates.update_notice {
                     ui.add_space(theme::SPACE_XS);
                     ui.label(egui::RichText::new(notice).small().color(tokens.text_muted));
                 }
@@ -82,9 +84,13 @@ impl App {
                         })
                         .clicked()
                         {
-                            if self.session.is_some() || self.draft_dirty || self.is_dirty() {
-                                self.update_notice = None;
-                                self.update_state = UpdateState::ConfirmRestart(release.clone());
+                            if self.office.session.is_some()
+                                || self.source.draft_dirty
+                                || self.is_dirty()
+                            {
+                                self.updates.update_notice = None;
+                                self.updates.update_state =
+                                    UpdateState::ConfirmRestart(release.clone());
                             } else {
                                 self.start_update_install(release.clone());
                             }
@@ -170,7 +176,7 @@ impl App {
                         self.start_update_install(release.clone());
                     }
                     if ui::buttons::standard_button(ui, self.tr(TextKey::CommonCancel)).clicked() {
-                        self.update_state = UpdateState::Available(release);
+                        self.updates.update_state = UpdateState::Available(release);
                     }
                 });
             }
@@ -205,7 +211,7 @@ impl App {
                         if ui::buttons::standard_button(ui, self.tr(TextKey::CommonCancel))
                             .clicked()
                         {
-                            self.update_cancel.store(true, Ordering::Release);
+                            self.updates.update_cancel.store(true, Ordering::Release);
                         }
                     },
                 );
@@ -248,7 +254,11 @@ impl App {
                 });
             }
             UpdateState::Error(err) => {
-                ui.label(egui::RichText::new(err).small().color(tokens.error_fg));
+                ui.label(
+                    egui::RichText::new(err.localized(self.persisted.language))
+                        .small()
+                        .color(tokens.error_fg),
+                );
                 ui.add_space(theme::SPACE_XS);
                 ui.horizontal_wrapped(|ui| {
                     if ui::buttons::standard_button(ui, self.tr(TextKey::CommonRetry)).clicked() {
@@ -265,7 +275,7 @@ impl App {
         }
         ui.add_space(theme::SPACE_XS);
         let is_busy = matches!(
-            self.update_state,
+            self.updates.update_state,
             UpdateState::Checking
                 | UpdateState::Downloading { .. }
                 | UpdateState::Verifying(_)
@@ -285,10 +295,10 @@ impl App {
             .inner
             .changed()
         {
-            self.update_check_seq = self.update_check_seq.wrapping_add(1);
-            self.update_state = UpdateState::Idle;
-            self.update_notice = None;
-            self.settings_dirty = true;
+            self.updates.update_check_seq = self.updates.update_check_seq.wrapping_add(1);
+            self.updates.update_state = UpdateState::Idle;
+            self.updates.update_notice = None;
+            self.preferences.settings_dirty = true;
             self.flush_settings();
         }
     }
@@ -299,5 +309,173 @@ impl App {
             TextKey::AboutMegabytes,
             &[("size", &format!("{:.1}", bytes as f64 / MIB))],
         )
+    }
+}
+
+impl App {
+    /// Applies the latest release check result.
+    pub(in crate::app) fn handle_update_check(
+        &mut self,
+        seq: u64,
+        result: Result<UpdateCheckOutcome, StatusMessage>,
+    ) {
+        if seq == self.updates.update_check_seq {
+            self.updates.update_notice = None;
+            self.updates.update_state = match result {
+                Ok(UpdateCheckOutcome::UpToDate) => UpdateState::UpToDate,
+                Ok(UpdateCheckOutcome::Available(release)) => UpdateState::Available(release),
+                Err(err) => UpdateState::Error(err),
+            };
+        }
+    }
+
+    /// Updates the active download progress.
+    pub(in crate::app) fn handle_update_progress(
+        &mut self,
+        seq: u64,
+        progress: update::UpdateProgress,
+    ) {
+        if seq == self.updates.update_check_seq {
+            if let UpdateState::Downloading { release, .. } = &self.updates.update_state {
+                self.updates.update_state = UpdateState::Downloading {
+                    release: release.clone(),
+                    progress,
+                };
+            }
+        }
+    }
+
+    /// Marks the current downloaded package as verifying.
+    pub(in crate::app) fn handle_update_verifying(&mut self, seq: u64) {
+        if seq == self.updates.update_check_seq {
+            if let UpdateState::Downloading { release, .. } = &self.updates.update_state {
+                self.updates.update_state = UpdateState::Verifying(release.clone());
+            }
+        }
+    }
+
+    /// Marks the verified package as installing.
+    pub(in crate::app) fn handle_update_installing(&mut self, seq: u64) {
+        if seq == self.updates.update_check_seq {
+            let active_release = match &self.updates.update_state {
+                UpdateState::Downloading { release, .. } | UpdateState::Verifying(release) => {
+                    Some(release.clone())
+                }
+                _ => None,
+            };
+            if let Some(release) = active_release {
+                self.updates.update_state = UpdateState::Installing(release);
+            }
+        }
+    }
+
+    /// Completes the active installation and handles restart.
+    pub(in crate::app) fn handle_update_finished(
+        &mut self,
+        seq: u64,
+        result: Result<update::UpdateInstallOutcome, StatusMessage>,
+        ctx: &egui::Context,
+    ) {
+        if seq == self.updates.update_check_seq {
+            let active_release = match &self.updates.update_state {
+                UpdateState::Downloading { release, .. }
+                | UpdateState::Verifying(release)
+                | UpdateState::Installing(release) => Some(release.clone()),
+                _ => None,
+            };
+            match result {
+                Ok(update::UpdateInstallOutcome::Cancelled) => {
+                    self.updates.update_notice = Some(self.tr(TextKey::UpdateCancelled).into());
+                    if let Some(release) = active_release {
+                        self.updates.update_state = UpdateState::Available(release);
+                    } else {
+                        self.updates.update_state = UpdateState::Idle;
+                    }
+                }
+                Ok(update::UpdateInstallOutcome::InstallerOpened) => {
+                    self.perform_update_restart(ctx, None);
+                }
+                Ok(update::UpdateInstallOutcome::ReadyToRestart(maybe_exe)) => {
+                    self.perform_update_restart(ctx, maybe_exe);
+                }
+                Err(err) => {
+                    self.updates.update_notice = None;
+                    self.updates.update_state = UpdateState::Error(err);
+                }
+            }
+        }
+    }
+
+    /// Starts a manual GitHub Release check off-thread unless one is already in flight.
+    pub(in crate::app) fn start_update_check(&mut self) {
+        if matches!(
+            self.updates.update_state,
+            UpdateState::Checking
+                | UpdateState::Downloading { .. }
+                | UpdateState::Verifying(_)
+                | UpdateState::Installing(_)
+        ) {
+            return;
+        }
+        self.updates.update_check_seq = self.updates.update_check_seq.wrapping_add(1);
+        self.updates.update_notice = None;
+        self.updates.update_state = UpdateState::Checking;
+        update::spawn_update_check(
+            self.tx.clone(),
+            self.updates.update_check_seq,
+            self.persisted.include_prerelease_updates,
+        );
+    }
+
+    /// Starts downloading, verifying, and installing `release` on a background thread.
+    pub(super) fn start_update_install(&mut self, release: update::UpdateRelease) {
+        if matches!(
+            self.updates.update_state,
+            UpdateState::Checking
+                | UpdateState::Downloading { .. }
+                | UpdateState::Verifying(_)
+                | UpdateState::Installing(_)
+        ) {
+            return;
+        }
+        self.updates.update_check_seq = self.updates.update_check_seq.wrapping_add(1);
+        self.updates.update_notice = None;
+        self.updates.update_cancel = std::sync::Arc::new(AtomicBool::new(false));
+        self.updates.update_state = UpdateState::Downloading {
+            release: release.clone(),
+            progress: update::UpdateProgress {
+                downloaded: 0,
+                total: None,
+            },
+        };
+        update::spawn_update_download_and_install(
+            self.tx.clone(),
+            self.updates.update_check_seq,
+            release,
+            self.updates.update_cancel.clone(),
+        );
+    }
+
+    /// Drops the single-instance lock, spawns `maybe_exe` on Linux, and exits cleanly.
+    pub(in crate::app) fn perform_update_restart(
+        &mut self,
+        ctx: &egui::Context,
+        maybe_exe: Option<PathBuf>,
+    ) {
+        self.flush_settings();
+        self.office.bridge.take();
+        self._instance.take();
+        if let Some(exe_path) = maybe_exe {
+            if let Err(err) = std::process::Command::new(&exe_path).spawn() {
+                self.updates.update_state = UpdateState::Error(StatusMessage::with_detail(
+                    TextKey::UpdateRestartFailed,
+                    "err",
+                    err,
+                ));
+                return;
+            }
+        }
+        self.office.allow_close = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 }

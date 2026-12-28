@@ -11,16 +11,16 @@ impl App {
         matched: &eqntide::render::HitRegion,
         point_x: f32,
     ) -> Option<Caret> {
-        let node = self.editor.node(id)?;
+        let node = self.document.editor.node(id)?;
         let Some(&child_idx) = path.last() else {
-            return self.editor.canonicalize_caret(Caret {
+            return self.document.editor.canonicalize_caret(Caret {
                 node: id,
                 offset: 0,
             });
         };
         let parent_path = &path[..path.len() - 1];
-        let parent_id = self.editor.id_at_path(parent_path)?;
-        let parent = self.editor.node(parent_id)?;
+        let parent_id = self.document.editor.id_at_path(parent_path)?;
+        let parent = self.document.editor.node(parent_id)?;
         let form = node_attr(node, "form");
         let is_left_half = point_x < matched.x + matched.width * 0.5;
         let is_prefix = form == Some("prefix") || (form.is_none() && child_idx == 0);
@@ -55,13 +55,16 @@ impl App {
                 offset: (child_idx + 1).min(parent.children.len()),
             }
         };
-        self.editor.canonicalize_caret(candidate).or_else(|| {
-            self.nearest_canonical_stop(
-                &self.editor.canonical_stops(),
-                Some(parent_path),
-                Pos2::new(point_x, matched.baseline),
-            )
-        })
+        self.document
+            .editor
+            .canonicalize_caret(candidate)
+            .or_else(|| {
+                self.nearest_canonical_stop(
+                    &self.document.editor.canonical_stops(),
+                    Some(parent_path),
+                    Pos2::new(point_x, matched.baseline),
+                )
+            })
     }
 
     pub(in crate::app::canvas) fn enclosing_boundary_caret(
@@ -71,7 +74,11 @@ impl App {
         fallback_offset: usize,
     ) -> Caret {
         if let Some(&row_idx) = row_path.last() {
-            if let Some(grandparent_id) = self.editor.id_at_path(&row_path[..row_path.len() - 1]) {
+            if let Some(grandparent_id) = self
+                .document
+                .editor
+                .id_at_path(&row_path[..row_path.len() - 1])
+            {
                 let offset = if fallback_offset == 0 {
                     row_idx
                 } else {
@@ -101,7 +108,8 @@ impl App {
                 .iter()
                 .copied()
                 .filter(|stop| {
-                    self.editor
+                    self.document
+                        .editor
                         .path(stop.node)
                         .is_some_and(|stop_path| stop_path.starts_with(prefix))
                 })
@@ -112,9 +120,11 @@ impl App {
         if scoped.is_empty() {
             if let Some(prefix) = prefix_path {
                 if let Some(&child_idx) = prefix.last() {
-                    if let Some(parent_id) = self.editor.id_at_path(&prefix[..prefix.len() - 1]) {
+                    if let Some(parent_id) =
+                        self.document.editor.id_at_path(&prefix[..prefix.len() - 1])
+                    {
                         for offset in [child_idx, child_idx + 1] {
-                            if let Some(stop) = self.editor.canonicalize_caret(Caret {
+                            if let Some(stop) = self.document.editor.canonicalize_caret(Caret {
                                 node: parent_id,
                                 offset,
                             }) {
@@ -132,7 +142,7 @@ impl App {
             .iter()
             .copied()
             .filter_map(|stop| {
-                let node = self.editor.node(stop.node)?;
+                let node = self.document.editor.node(stop.node)?;
                 let region = self
                     .placeholder_region(stop.node)
                     .or_else(|| self.hit_region(stop.node))?;

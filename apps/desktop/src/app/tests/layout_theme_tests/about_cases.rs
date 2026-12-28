@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 use crate::update::{UpdateRelease, UpdateState};
 
 #[test]
@@ -38,7 +39,7 @@ fn about_long_paths_and_update_feedback_stay_inside_their_cards() {
             UpdateState::Idle,
             UpdateState::Checking,
             UpdateState::UpToDate,
-            UpdateState::Error("Network unavailable: ".repeat(90)),
+            UpdateState::Error("Network unavailable: ".repeat(90).into()),
             UpdateState::Available(UpdateRelease {
                 version: "99.0.0".into(),
                 release_url: "https://github.com/vananh2801/eqntide/releases/tag/v99.0.0".into(),
@@ -53,13 +54,13 @@ fn about_long_paths_and_update_feedback_stay_inside_their_cards() {
             ctx.set_theme(theme);
             let tokens = ThemeTokens::for_mode(theme == egui::Theme::Dark);
             let mut app = crate::app::tests::helpers::app();
-            app.tab = 3;
+            app.navigation.tab = AppTab::About;
             app.persisted.error_report_dir = Some(report_path.clone());
             assert_eq!(
                 app.persisted.resolved_error_report_dir(),
                 Some(report_dir.clone())
             );
-            app.update_state = state;
+            app.updates.update_state = state;
             let size = Vec2::new(MIN_WINDOW_SIZE[0], 1600.0);
             run_ui_pass_sized(&ctx, &mut app, size);
             let output = run_ui_pass_sized(&ctx, &mut app, size);
@@ -91,7 +92,7 @@ fn about_long_paths_and_update_feedback_stay_inside_their_cards() {
             assert!(folder.y < open.y && reset.y < issue.y);
             assert!(open.x < choose.x && choose.x < reset.x);
             assert!(cards[1].contains(reset));
-            assert_eq!(app.update_check_seq, 0);
+            assert_eq!(app.updates.update_check_seq, 0);
         }
     }
 }

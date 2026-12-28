@@ -1,4 +1,4 @@
-//! Worker client conversion stages.
+//! Subprocess startup, cancellation and JSON result forwarding.
 
 use super::*;
 
@@ -113,8 +113,8 @@ pub(super) fn run_via_worker_subprocess(
     let exit_status = child.wait();
     if !stop.load(Ordering::Relaxed) && completed.len() != items.len() {
         let reason = match exit_status {
-            Ok(status) => format!("Batch worker exited with missing results ({status})"),
-            Err(err) => format!("Batch worker failed: {err}"),
+            Ok(status) => StatusMessage::with_detail(TextKey::BatchWorkerMissing, "status", status),
+            Err(err) => StatusMessage::with_detail(TextKey::BatchWorkerFailed, "err", err),
         };
         report_missing_results(items, &completed, &reason, tx, report);
     }
@@ -124,7 +124,7 @@ pub(super) fn run_via_worker_subprocess(
 fn report_missing_results(
     items: &[(usize, BatchItem)],
     completed: &HashSet<usize>,
-    reason: &str,
+    reason: &StatusMessage,
     tx: &Sender<Event>,
     report: &mut Option<eqntide::diagnostics::BatchReportSession>,
 ) {
@@ -132,7 +132,7 @@ fn report_missing_results(
         if completed.contains(orig_idx) {
             continue;
         }
-        let failure = Err(reason.to_owned());
+        let failure = Err(reason.clone());
         record_batch_item_outcome(report, item, &failure, &[]);
         let _ = tx.send(Event::Batch(*orig_idx, failure));
     }
@@ -152,12 +152,12 @@ mod tests {
         report_missing_results(
             &items,
             &HashSet::from([7]),
-            "worker stopped",
+            &"worker stopped".into(),
             &Sender::new(sender),
             &mut None,
         );
         assert!(
-            matches!(receiver.try_recv(), Ok(Event::Batch(12, Err(reason))) if reason == "worker stopped")
+            matches!(receiver.try_recv(), Ok(Event::Batch(12, Err(reason))) if reason.to_string() == "worker stopped")
         );
         assert!(receiver.try_recv().is_err());
     }

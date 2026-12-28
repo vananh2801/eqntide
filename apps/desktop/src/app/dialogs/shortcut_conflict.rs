@@ -1,5 +1,6 @@
 //! Shortcut conflict dialog actions and layout.
 
+use crate::app::AppTab;
 use crate::shortcuts::{self, ShortcutConflict};
 use crate::{app::App, i18n::TextKey, theme, ui::modal};
 use eframe::egui;
@@ -10,11 +11,11 @@ impl App {
     /// Renders the modal dialog for resolving a shortcut collision with a system or palette binding.
     pub(in crate::app) fn draw_shortcut_conflict_dialog(&mut self, ctx: &egui::Context) {
         let modal_id = egui::Id::unique("shortcut-conflict-dialog");
-        let Some(dialog) = self.shortcut_conflict.take() else {
+        let Some(dialog) = self.shortcut_ui.shortcut_conflict.take() else {
             modal::clear_focus_state(ctx, modal_id);
             return;
         };
-        if self.pending.is_some() || self.tab != 2 {
+        if self.office.pending.is_some() || self.navigation.tab != AppTab::Settings {
             modal::clear_focus_state(ctx, modal_id);
             return;
         }
@@ -45,26 +46,22 @@ impl App {
             modal::add_vertical_gap(ui, modal::MODAL_HEADING_SPACING);
 
             let target_label = crate::i18n::palette_item_label(
-                self.language,
+                self.persisted.language,
                 shortcuts::palette_label(dialog.target_source),
             );
             match dialog.conflict {
                 ShortcutConflict::System(system_action) => {
-                    let command = shortcuts::SYSTEM_SHORTCUTS
-                        .iter()
-                        .find(|entry| entry.label == system_action)
-                        .map_or(system_action, |entry| self.tr(entry.text_key));
                     ui.label(self.tr_fmt(
                         TextKey::ShortcutsReservedMessage,
                         &[
                             ("chord", &dialog.attempted_chord.to_string()),
-                            ("command", command),
+                            ("command", self.tr(system_action)),
                         ],
                     ));
                 }
                 ShortcutConflict::Palette(existing_source) => {
                     let existing_label = crate::i18n::palette_item_label(
-                        self.language,
+                        self.persisted.language,
                         shortcuts::palette_label(existing_source),
                     );
                     ui.label(self.tr_fmt(
@@ -151,14 +148,16 @@ impl App {
                 ctx.request_repaint();
             }
             Some(ConflictAction::Replace) => {
-                self.shortcuts
+                self.shortcut_ui
+                    .shortcuts
                     .replace_binding(dialog.target_source, dialog.attempted_chord);
                 self.sync_shortcut_overrides();
                 modal::clear_focus_state(ctx, modal_id);
                 ctx.request_repaint();
             }
             Some(ConflictAction::Swap(existing_source)) => {
-                self.shortcuts
+                self.shortcut_ui
+                    .shortcuts
                     .swap_bindings(dialog.target_source, existing_source);
                 self.sync_shortcut_overrides();
                 modal::clear_focus_state(ctx, modal_id);
@@ -172,7 +171,7 @@ impl App {
                     default_id,
                 };
                 input.store(next_state);
-                self.shortcut_conflict = Some(dialog);
+                self.shortcut_ui.shortcut_conflict = Some(dialog);
             }
         }
     }

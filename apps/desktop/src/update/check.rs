@@ -3,6 +3,7 @@
 mod fetch;
 
 use super::{InstallMode, UpdateAsset, UpdateRelease};
+use crate::{i18n::TextKey, status::StatusMessage};
 use eqntide::version::SemVer;
 
 pub(super) use self::fetch::{
@@ -62,9 +63,14 @@ pub(super) fn evaluate_release_payload(
     install_mode: InstallMode,
     is_windows: bool,
     include_prerelease: bool,
-) -> Result<UpdateCheckOutcome, String> {
-    let current_semver = parse_release_version(current_version)
-        .ok_or_else(|| format!("Invalid application version: '{current_version}'."))?;
+) -> Result<UpdateCheckOutcome, StatusMessage> {
+    let current_semver = parse_release_version(current_version).ok_or_else(|| {
+        StatusMessage::with_detail(
+            TextKey::UpdateInvalidVersion,
+            "current_version",
+            current_version,
+        )
+    })?;
     if payload["draft"].as_bool() == Some(true)
         || (!include_prerelease && payload["prerelease"].as_bool() == Some(true))
     {
@@ -72,9 +78,9 @@ pub(super) fn evaluate_release_payload(
     }
     let raw_tag = payload["tag_name"]
         .as_str()
-        .ok_or_else(|| "GitHub release response is missing tag_name.".to_string())?;
+        .ok_or_else(|| StatusMessage::from(TextKey::UpdateMissingTag))?;
     let remote_semver = parse_release_version(raw_tag)
-        .ok_or_else(|| format!("Unexpected release tag format: '{raw_tag}'."))?;
+        .ok_or_else(|| StatusMessage::with_detail(TextKey::UpdateInvalidTag, "raw_tag", raw_tag))?;
     if (!include_prerelease && remote_semver.is_prerelease()) || remote_semver <= current_semver {
         return Ok(UpdateCheckOutcome::UpToDate);
     }
@@ -82,7 +88,7 @@ pub(super) fn evaluate_release_payload(
     let release_url = payload["html_url"]
         .as_str()
         .filter(|url| is_trusted_release_url(url))
-        .ok_or_else(|| "GitHub release URL failed validation.".to_string())?
+        .ok_or_else(|| StatusMessage::from(TextKey::UpdateReleaseUrlRejected))?
         .to_string();
 
     let windows_setup = select_matching_asset(payload, "-windows-x64-setup.exe")

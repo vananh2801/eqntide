@@ -2,12 +2,13 @@ use super::super::*;
 use super::helpers::{
     app, canvas_key, canvas_key_with_modifiers, parsed, source_request, type_canvas,
 };
+use crate::settings::DocumentTarget;
 
 fn start_test_bridge() -> (eqntide_bridge::ServerHandle, String, String) {
-    let server = eqntide_bridge::start_bridge_server_with_window_requests(
-        "127.0.0.1:0",
-        Some(std::sync::Arc::new(|_| {})),
-    )
+    let server = eqntide_bridge::start_bridge_server(eqntide_bridge::BridgeServerConfig {
+        window_callback: Some(std::sync::Arc::new(|_| {})),
+        ..eqntide_bridge::BridgeServerConfig::new("127.0.0.1:0")
+    })
     .expect("start isolated bridge");
     let base_url = format!("http://{}", server.addr());
     let token = server.auth_token().to_owned();
@@ -26,7 +27,7 @@ fn save_via_bridge(
             "data": "",
             "format": "latex",
             "target_mode": "mathtype",
-            "font_pt": editor_app.font_pt,
+            "font_pt": editor_app.font_pt(),
             "operation": "insert"
         }),
         token,
@@ -37,11 +38,11 @@ fn save_via_bridge(
         base_url,
         &format!("/session/{session_id}/update"),
         &serde_json::json!({
-            "mathml": editor_app.editor.math().to_xml(),
-            "latex": editor_app.editor.committed_source(),
+            "mathml": editor_app.document.editor.math().to_xml(),
+            "latex": editor_app.document.editor.committed_source(),
             "target_mode": "mathtype",
-            "font_pt": editor_app.font_pt,
-            "symbol_notation": editor_app.symbol_notation,
+            "font_pt": editor_app.font_pt(),
+            "symbol_notation": editor_app.persisted.symbol_notation,
         }),
         token,
     )
@@ -98,14 +99,14 @@ fn task_4_1_desktop_bridge_integration_matrix() {
         r"\triangle ABC \backsim \triangle DEF\text{ (c.g.c)}",
     ] {
         let mut insert_app = app();
-        insert_app.target = "mathtype".into();
+        insert_app.persisted.target = DocumentTarget::Mathtype;
         let (generation, _) = source_request(&mut insert_app, source, Instant::now());
         parsed(
             &mut insert_app,
             generation,
             App::parse_desktop_latex(source),
         );
-        assert_eq!(insert_app.editor.committed_source(), Some(source));
+        assert_eq!(insert_app.document.editor.committed_source(), Some(source));
 
         let (flat_opc, ole_bytes, emf_bytes, wait_latex) =
             save_via_bridge(&base_url, &token, &insert_app);
@@ -152,13 +153,13 @@ fn task_4_1_desktop_bridge_integration_matrix() {
             reopen["latex"].as_str(),
             Some(12.0),
         ));
-        assert_eq!(edit_app.editor.committed_source(), Some(source));
-        assert_eq!(edit_app.latex, source);
+        assert_eq!(edit_app.document.editor.committed_source(), Some(source));
+        assert_eq!(edit_app.source.latex, source);
     }
 
     // 2. Insert Equation from canvas + palette only (`\frac{1}{2}`).
     let mut canvas_app = app();
-    canvas_app.target = "mathtype".into();
+    canvas_app.persisted.target = DocumentTarget::Mathtype;
     canvas_app.insert_template(r"\frac{#?}{#?}");
     type_canvas(&mut canvas_app, "1");
     canvas_key_with_modifiers(
@@ -184,10 +185,10 @@ fn task_4_1_desktop_bridge_integration_matrix() {
     // 3. Insert Equation with Vietnamese text: safe comment omission (`None`), exact body + preview MTEF.
     for vi_source in [r"x\text{ (điều kiện 1)}", r"x\text{ Bước 1}"] {
         let mut vi_app = app();
-        vi_app.target = "mathtype".into();
+        vi_app.persisted.target = DocumentTarget::Mathtype;
         let (generation, _) = source_request(&mut vi_app, vi_source, Instant::now());
         parsed(&mut vi_app, generation, App::parse_desktop_latex(vi_source));
-        assert_eq!(vi_app.editor.committed_source(), Some(vi_source));
+        assert_eq!(vi_app.document.editor.committed_source(), Some(vi_source));
 
         let (flat_opc, ole_bytes, emf_bytes, _) = save_via_bridge(&base_url, &token, &vi_app);
         let ole_mtef = eqntide::extract_mtef_from_ole(&ole_bytes).unwrap();
@@ -218,7 +219,7 @@ fn task_4_1_desktop_bridge_integration_matrix() {
 
     // 4. Edit Equation with partial canvas edit, undo, and invalid draft exclusion.
     let mut edit_app = app();
-    edit_app.target = "mathtype".into();
+    edit_app.persisted.target = DocumentTarget::Mathtype;
     let base_source = r"\mathbf{x^2-2x+1=0}+\mathit{ABC}";
     let (generation, _) = source_request(&mut edit_app, base_source, Instant::now());
     parsed(
@@ -232,17 +233,20 @@ fn task_4_1_desktop_bridge_integration_matrix() {
         bad_gen,
         App::parse_desktop_latex(&bad_source),
     );
-    assert!(edit_app.draft_dirty);
-    assert_eq!(edit_app.editor.committed_source(), Some(base_source));
-    edit_app.session = Some("guard-check".into());
+    assert!(edit_app.source.draft_dirty);
+    assert_eq!(
+        edit_app.document.editor.committed_source(),
+        Some(base_source)
+    );
+    edit_app.office.session = Some("guard-check".into());
     edit_app.finish_session(true);
-    assert!(!edit_app.busy);
+    assert!(!edit_app.office.busy);
 
     canvas_key(&mut edit_app, egui::Key::End);
     type_canvas(&mut edit_app, "+3");
-    assert!(!edit_app.draft_dirty);
+    assert!(!edit_app.source.draft_dirty);
     assert_eq!(
-        edit_app.editor.committed_source(),
+        edit_app.document.editor.committed_source(),
         Some(r"\mathbf{x^2-2x+1=0}+\mathit{ABC}+3")
     );
     let (_, edited_ole, edited_emf, _) = save_via_bridge(&base_url, &token, &edit_app);
@@ -259,12 +263,12 @@ fn task_4_1_desktop_bridge_integration_matrix() {
         Some(r"\mathbf{x^2-2x+1=0}+\mathit{ABC}+3")
     );
 
-    edit_app.editor.undo();
-    edit_app.editor.undo();
+    edit_app.document.editor.undo();
+    edit_app.document.editor.undo();
     edit_app.mark_canvas_changed();
-    assert_eq!(edit_app.latex, base_source);
-    edit_app.editor.redo();
-    edit_app.editor.redo();
+    assert_eq!(edit_app.source.latex, base_source);
+    edit_app.document.editor.redo();
+    edit_app.document.editor.redo();
     edit_app.mark_canvas_changed();
-    assert_eq!(edit_app.latex, r"\mathbf{x^2-2x+1=0}+\mathit{ABC}+3");
+    assert_eq!(edit_app.source.latex, r"\mathbf{x^2-2x+1=0}+\mathit{ABC}+3");
 }

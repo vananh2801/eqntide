@@ -5,6 +5,7 @@ mod sidebar;
 mod status_bar;
 mod window;
 
+use crate::app::AppTab;
 use crate::{app::App, theme};
 use eframe::egui::{self, Stroke, Vec2};
 
@@ -47,15 +48,15 @@ impl App {
     /// Renders the window chrome (status bar, sidebar, palette ribbon, footer) and active tab content.
     pub(super) fn draw_shell(&mut self, ui: &mut egui::Ui) {
         self.sync_selection_pin_drag(ui);
-        self.keyboard_handled = self.save_format_menu_open;
+        self.navigation.keyboard_handled = self.office.save_format_menu_open;
         self.sync_save_format_menu(ui);
         self.route_menu_navigation(ui);
         self.sync_icon_scale(ui.ctx());
-        self.save_clicked = false;
+        self.office.save_clicked = false;
         self.route_source_paste(ui);
         self.reset_mode_popup_if_inactive(ui);
         if self.is_editor_interactive()
-            && !self.keyboard_handled
+            && !self.navigation.keyboard_handled
             && ui.is_enabled()
             && ui.memory(|mem| mem.has_focus(egui::Id::unique("equation-canvas")))
             && !ui.input(|input| {
@@ -65,7 +66,7 @@ impl App {
             })
         {
             self.handle_canvas_keyboard(ui);
-            self.keyboard_handled = true;
+            self.navigation.keyboard_handled = true;
         }
         self.prepare_canvas_zoom(ui);
         self.sync_render(ui.ctx());
@@ -83,7 +84,7 @@ impl App {
                 .show(ui, |ui| self.draw_status_bar(ui))
                 .response
                 .rect;
-        let sidebar_rect = if self.tab == 0 {
+        let sidebar_rect = if self.navigation.tab == AppTab::Editor {
             Some(
                 egui::Panel::left("app-sidebar")
                     .exact_size(if self.persisted.sidebar_collapsed {
@@ -105,7 +106,7 @@ impl App {
         } else {
             None
         };
-        let footer_rect = if matches!(self.tab, 0 | 1) {
+        let footer_rect = if matches!(self.navigation.tab, AppTab::Editor | AppTab::Batch) {
             Some(
                 egui::Panel::bottom("app-footer")
                     .exact_size(56.0)
@@ -114,7 +115,7 @@ impl App {
                     ))
                     .show_separator_line(false)
                     .show(ui, |ui| {
-                        if self.tab == 1 {
+                        if self.navigation.tab == AppTab::Batch {
                             self.draw_batch_footer(ui);
                         } else {
                             self.draw_editor_footer(ui);
@@ -126,7 +127,7 @@ impl App {
         } else {
             None
         };
-        let palette_rect = if self.tab == 0 {
+        let palette_rect = if self.navigation.tab == AppTab::Editor {
             Some(
                 egui::Panel::top("templates-panel")
                     .exact_size(PALETTE_HEIGHT)
@@ -135,14 +136,7 @@ impl App {
                     ))
                     .show_separator_line(false)
                     .show(ui, |ui| {
-                        ui.add_enabled_ui(
-                            !self.busy
-                                && self.pending.is_none()
-                                && self.matrix_dialog.is_none()
-                                && self.shortcut_conflict.is_none()
-                                && self.batch_details.is_none(),
-                            |ui| self.draw_palette(ui),
-                        );
+                        ui.add_enabled_ui(!self.has_blocking_modal(), |ui| self.draw_palette(ui));
                     })
                     .response
                     .rect,
@@ -156,7 +150,7 @@ impl App {
                     .fill(tokens.app_bg)
                     .inner_margin(egui::Margin::symmetric(
                         theme::SPACE_LG as i8,
-                        if self.tab != 0 {
+                        if self.navigation.tab != AppTab::Editor {
                             theme::SPACE_LG as i8
                         } else {
                             CONTENT_PADDING
@@ -164,20 +158,12 @@ impl App {
                     )),
             )
             .show(ui, |ui| {
-                ui.add_enabled_ui(
-                    !self.busy
-                        && self.pending.is_none()
-                        && self.matrix_dialog.is_none()
-                        && self.shortcut_conflict.is_none()
-                        && self.batch_details.is_none(),
-                    |ui| match self.tab {
-                        0 => self.draw_editor(ui),
-                        1 => self.draw_batch_tab(ui),
-                        2 => self.draw_settings_tab(ui),
-                        3 => self.draw_about_tab(ui),
-                        _ => self.draw_editor(ui),
-                    },
-                );
+                ui.add_enabled_ui(!self.has_blocking_modal(), |ui| match self.navigation.tab {
+                    AppTab::Editor => self.draw_editor(ui),
+                    AppTab::Batch => self.draw_batch_tab(ui),
+                    AppTab::Settings => self.draw_settings_tab(ui),
+                    AppTab::About => self.draw_about_tab(ui),
+                });
             });
         self.finish_selection_pin_drag(ui);
         self.sync_save_format_menu(ui);

@@ -24,6 +24,7 @@ mod download;
 mod install;
 mod portable;
 
+use crate::{i18n::TextKey, status::StatusMessage};
 use crate::{Event, EventSender as Sender};
 use std::path::{Path, PathBuf};
 use std::sync::{atomic::AtomicBool, Arc};
@@ -144,7 +145,7 @@ pub(crate) enum UpdateState {
     /// Executing the elevated platform installer or portable archive swap.
     Installing(UpdateRelease),
     /// The most recent check or update step failed with a human-readable error message.
-    Error(String),
+    Error(StatusMessage),
 }
 
 /// Spawns a background thread that checks GitHub for a newer eligible release.
@@ -206,21 +207,21 @@ fn download_verify_and_install(
     seq: u64,
     release: &UpdateRelease,
     cancel: &Arc<AtomicBool>,
-) -> Result<UpdateInstallOutcome, String> {
+) -> Result<UpdateInstallOutcome, StatusMessage> {
     if release.install_mode == InstallMode::ManualFallback {
-        return Err("In-app updates are unavailable for this installation.".into());
+        return Err(TextKey::UpdateUnavailable.into());
     }
     let asset = release
         .asset
         .as_ref()
-        .ok_or_else(|| "Release is missing a matching platform asset.".to_string())?;
+        .ok_or_else(|| StatusMessage::from(TextKey::UpdateMissingAsset))?;
     let checksums_url = release
         .checksums_url
         .as_deref()
-        .ok_or_else(|| "Release is missing SHA256SUMS.txt.".to_string())?;
+        .ok_or_else(|| StatusMessage::from(TextKey::UpdateMissingChecksums))?;
     let updates_dir = eqntide::config::data_local_dir()
         .map(|dir| dir.join("updates"))
-        .ok_or_else(|| "Could not locate local application data directory.".to_string())?;
+        .ok_or_else(|| StatusMessage::from(TextKey::UpdateMissingDataDirectory))?;
 
     let manifest = match download::fetch_checksums_manifest(checksums_url, &release.version, cancel)
     {

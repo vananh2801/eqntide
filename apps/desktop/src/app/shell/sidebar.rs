@@ -16,12 +16,12 @@ impl App {
             .show(ui, |ui| {
                 ui.spacing_mut().button_padding = Vec2::new(theme::SPACE_LG, theme::SPACE_XS);
                 for group in palette::UI_GROUPS {
-                    let selected = self.category == group.id;
+                    let selected = self.persisted.category == group.id;
                     let icon_color = tokens.icon_tint(selected, enabled);
-                    let image = self.ui_icons.sidebar_image(
+                    let image = self.palette.ui_icons.sidebar_image(
                         ui.ctx(),
                         group.icons[0],
-                        self.icon_style,
+                        self.persisted.icon_style,
                         SIDEBAR_CATEGORY_ICON_SIZE,
                         icon_color,
                     );
@@ -31,7 +31,11 @@ impl App {
                         egui::Button::new((
                             image,
                             egui::Atom::default().atom_size(Vec2::new(theme::SPACE_LG, 0.0)),
-                            crate::i18n::palette_group_label(self.language, group.id, group.label),
+                            crate::i18n::palette_group_label(
+                                self.persisted.language,
+                                group.id,
+                                group.label,
+                            ),
                             egui::Atom::grow(),
                         ))
                     };
@@ -50,12 +54,16 @@ impl App {
                             egui::Role::Button,
                             enabled,
                             selected,
-                            crate::i18n::palette_group_label(self.language, group.id, group.label),
+                            crate::i18n::palette_group_label(
+                                self.persisted.language,
+                                group.id,
+                                group.label,
+                            ),
                         )
                     });
                     let response = if self.persisted.sidebar_collapsed {
                         response.on_hover_text(crate::i18n::palette_group_label(
-                            self.language,
+                            self.persisted.language,
                             group.id,
                             group.label,
                         ))
@@ -64,11 +72,12 @@ impl App {
                     };
                     if response.clicked() {
                         if !selected {
-                            self.category = group.id.into();
-                            self.persisted.category = self.category.clone();
-                            self.settings_dirty = true;
+                            self.persisted.category = group.id.into();
+
+                            self.preferences.settings_dirty = true;
                         }
-                        self.pending_focus_restore = Some(self.active_editor_focus);
+                        self.navigation.pending_focus_restore =
+                            Some(self.navigation.active_editor_focus);
                     }
                     ui.end_row();
                 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 #[test]
 fn batch_tree_icon_hover_squares_are_uniform_and_inset_from_row_edges() {
@@ -11,7 +12,7 @@ fn batch_tree_icon_hover_squares_are_uniform_and_inset_from_row_edges() {
             ctx.set_pixels_per_point(scale);
             let tokens = ThemeTokens::for_mode(mode == egui::Theme::Dark);
             let mut app = crate::app::tests::helpers::app();
-            app.tab = 1;
+            app.navigation.tab = AppTab::Batch;
             app.push_batch_item(batch::BatchItem::from_folder(
                 PathBuf::from("Documents/lesson.docx"),
                 PathBuf::from("Documents"),
@@ -59,7 +60,7 @@ fn batch_tree_icon_hover_squares_are_uniform_and_inset_from_row_edges() {
             }
             for target in [folder, file] {
                 run_ui_pass_frame(&ctx, &mut app, click_events(target.center()));
-                assert!(app.batch_collapsed_dirs.is_empty());
+                assert!(app.batch.batch_collapsed_dirs.is_empty());
                 assert_eq!(app.selected_batch_count(), 1);
             }
         }

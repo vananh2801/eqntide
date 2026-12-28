@@ -23,7 +23,7 @@ fn icon_rendering_benchmark() {
                 egui::Theme::Light
             });
             let mut app = crate::app::tests::helpers::app();
-            app.bridge_ready = true;
+            app.office.bridge_ready = true;
             let mut renderer = EguiSoftwareRender::new(ColorFieldOrder::Rgba);
             let width = (MIN_WINDOW_SIZE[0] * dpi).round() as usize;
             let height = (MIN_WINDOW_SIZE[1] * dpi).round() as usize;
@@ -33,9 +33,13 @@ fn icon_rendering_benchmark() {
                 .map(|group| group.id)
                 .chain(["About"])
             {
-                app.tab = if category == "About" { 3 } else { 0 };
+                app.navigation.tab = if category == "About" {
+                    AppTab::About
+                } else {
+                    AppTab::Editor
+                };
                 if category != "About" {
-                    app.category = category.into();
+                    app.persisted.category = category.into();
                 }
                 let mut cold_us = 0;
                 let mut warm_us = Vec::new();

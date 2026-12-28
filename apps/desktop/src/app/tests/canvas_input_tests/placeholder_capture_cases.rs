@@ -32,18 +32,18 @@ fn placeholder_carets_render_in_both_themes_across_zoom_and_display_scale() {
                         let math = MathNode::parse(source).unwrap();
                         assert!(app.load_math(&math.to_xml(), None, None));
                     }
-                    app.zoom = zoom;
+                    app.persisted.zoom = zoom;
                     if exterior {
-                        app.editor.move_caret(Move::End, false);
+                        app.document.editor.move_caret(Move::End, false);
                     } else if name.starts_with("hat-body") {
-                        let node = app.editor.root().children[0].children[0].children[0].id;
-                        app.editor.set_caret(Caret { node, offset: 1 }, false);
+                        let node = app.document.editor.root().children[0].children[0].children[0].id;
+                        app.document.editor.set_caret(Caret { node, offset: 1 }, false);
                     } else {
-                        let slot = app.editor.canonical_stops().into_iter().find(|stop| {
-                            let node = app.editor.node(stop.node).unwrap();
+                        let slot = app.document.editor.canonical_stops().into_iter().find(|stop| {
+                            let node = app.document.editor.node(stop.node).unwrap();
                             node.text.is_empty() && node.children.is_empty()
                         }).unwrap();
-                        app.editor.set_caret(slot, false);
+                        app.document.editor.set_caret(slot, false);
                     }
                     app.sync_render(&ctx);
                     let ink = app.active_canvas_palette(dark).caret;

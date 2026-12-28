@@ -11,7 +11,7 @@ impl App {
         from_above: bool,
         stops: &[Caret],
     ) -> Option<Caret> {
-        let node = self.editor.node(id)?;
+        let node = self.document.editor.node(id)?;
         if is_vertical_target_node(node, stops) {
             let region = self
                 .placeholder_region(id)

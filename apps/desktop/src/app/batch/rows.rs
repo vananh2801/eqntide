@@ -95,11 +95,11 @@ impl App {
         let total_desc = descendant_indices.len();
         let selected_desc = descendant_indices
             .iter()
-            .filter(|&&idx| self.batch_entries[idx].state.selected)
+            .filter(|&&idx| self.batch.batch_entries[idx].state.selected)
             .count();
         let mut all_checked = total_desc > 0 && selected_desc == total_desc;
         let partial = selected_desc > 0 && selected_desc < total_desc;
-        let folder_icon = self.ui_icons.image(
+        let folder_icon = self.palette.ui_icons.image(
             ui.ctx(),
             if collapsed { "folder" } else { "folder-open" },
             UI_ICON_SIZE,
@@ -122,19 +122,19 @@ impl App {
                     .clicked()
                 {
                     if collapsed {
-                        self.batch_collapsed_dirs.remove(key);
+                        self.batch.batch_collapsed_dirs.remove(key);
                     } else {
-                        self.batch_collapsed_dirs.insert(key.to_owned());
+                        self.batch.batch_collapsed_dirs.insert(key.to_owned());
                     }
                 }
-                ui.add_enabled_ui(!self.batch_run.running, |ui| {
+                ui.add_enabled_ui(!self.batch.batch_run.running, |ui| {
                     if self
                         .draw_batch_checkbox(ui, tokens, &mut all_checked, partial, label)
                         .changed()
                     {
                         let target = all_checked;
                         for &idx in descendant_indices {
-                            self.batch_entries[idx].state.selected = target;
+                            self.batch.batch_entries[idx].state.selected = target;
                         }
                     }
                 });
@@ -148,9 +148,10 @@ impl App {
                 ui.spacing_mut().item_spacing.x = item_spacing;
                 let group_output_dir = hover_path.and_then(|source_dir| {
                     descendant_indices.iter().find_map(|&idx| {
-                        let out = self.batch_entries[idx].state.last_output.as_ref()?;
+                        let out = self.batch.batch_entries[idx].state.last_output.as_ref()?;
                         let root_out = out.root_output_dir.as_deref()?;
-                        let source_root = self.batch_entries[idx].item.source_root.as_deref()?;
+                        let source_root =
+                            self.batch.batch_entries[idx].item.source_root.as_deref()?;
                         let rel = Path::new(source_dir)
                             .strip_prefix(source_root)
                             .unwrap_or(Path::new(""));
@@ -199,9 +200,9 @@ impl App {
         row_height: f32,
         guide: Option<&batch::TreeGuide>,
     ) {
-        let outcome = self.batch_entries[idx].outcome.clone();
-        let mut checked = self.batch_entries[idx].state.selected;
-        let output_meta = self.batch_entries[idx].state.last_output.clone();
+        let outcome = self.batch.batch_entries[idx].outcome.clone();
+        let mut checked = self.batch.batch_entries[idx].state.selected;
+        let output_meta = self.batch.batch_entries[idx].state.last_output.clone();
 
         let hover_background = ui.painter().add(egui::Shape::Noop);
         let resp = ui.allocate_ui_with_layout(
@@ -218,16 +219,17 @@ impl App {
                     Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
                     egui::Sense::hover(),
                 );
-                ui.add_enabled_ui(!self.batch_run.running, |ui| {
+                ui.add_enabled_ui(!self.batch.batch_run.running, |ui| {
                     if self
                         .draw_batch_checkbox(ui, tokens, &mut checked, false, display_str)
                         .changed()
                     {
-                        self.batch_entries[idx].state.selected = checked;
+                        self.batch.batch_entries[idx].state.selected = checked;
                     }
                 });
                 let file_icon =
-                    self.ui_icons
+                    self.palette
+                        .ui_icons
                         .image(ui.ctx(), "file", UI_ICON_SIZE, tokens.text_muted);
                 let (icon_slot, icon_response) = ui.allocate_exact_size(
                     Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
@@ -247,7 +249,7 @@ impl App {
                         let details =
                             ui::buttons::compact_button(ui, self.tr(TextKey::BatchDetails));
                         if details.clicked() {
-                            self.batch_details = Some((idx, details.id));
+                            self.batch.batch_details = Some((idx, details.id));
                         }
                     }
                     let status_color = if outcome.has_errors() {
@@ -255,7 +257,7 @@ impl App {
                     } else {
                         tokens.text_muted
                     };
-                    let status = outcome.localized_label(self.language);
+                    let status = outcome.localized_label(self.persisted.language);
                     let status_width = ui
                         .painter()
                         .layout_no_wrap(
@@ -292,7 +294,11 @@ impl App {
                                 .truncate(),
                         );
                         attach_hover_text_with(name_response, || {
-                            self.batch_entries[idx].item.input.display().to_string()
+                            self.batch.batch_entries[idx]
+                                .item
+                                .input
+                                .display()
+                                .to_string()
                         });
                     });
                 });
@@ -364,7 +370,8 @@ impl App {
         } else {
             "square"
         };
-        self.ui_icons
+        self.palette
+            .ui_icons
             .image(ui.ctx(), icon, UI_ICON_SIZE, tint)
             .paint_at(ui, rect);
         attach_hover_text(
@@ -413,7 +420,8 @@ impl App {
         } else {
             "chevron-down"
         };
-        self.ui_icons
+        self.palette
+            .ui_icons
             .image(ui.ctx(), icon, UI_ICON_SIZE, tokens.text_muted)
             .paint_at(ui, rect);
         attach_hover_text(response, &accessible_name)
@@ -426,7 +434,7 @@ impl App {
         tokens: ThemeTokens,
         directory: &Path,
     ) {
-        let icon = self.ui_icons.image(
+        let icon = self.palette.ui_icons.image(
             ui.ctx(),
             "folder-open",
             UI_ICON_SIZE,
@@ -445,7 +453,7 @@ impl App {
         );
         if response.clicked() {
             if let Err(error) = runtime::open_folder(directory) {
-                self.status = error;
+                self.status = error.into();
             }
         }
     }

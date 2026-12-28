@@ -1,5 +1,6 @@
 //! Desktop event contracts and repaint-aware delivery.
 
+use crate::status::StatusMessage;
 use crate::{settings, update};
 use eqntide::render::InteractivePreview;
 use eqntide_bridge::{DesktopWindowRequest, ServerHandle};
@@ -12,7 +13,7 @@ type NativeWake = Box<dyn Fn() + Send + Sync>;
 
 /// Thread-safe event sender that optionally triggers an egui repaint upon delivery.
 pub(crate) struct EventSender<T = Event> {
-    pub(crate) channel: mpsc::Sender<T>,
+    channel: mpsc::Sender<T>,
     repaint: Arc<std::sync::OnceLock<eframe::egui::Context>>,
     native_wake: Arc<std::sync::OnceLock<NativeWake>>,
     native_pending: Arc<AtomicBool>,
@@ -53,11 +54,6 @@ impl<T> EventSender<T> {
         Ok(())
     }
 
-    /// Deliver events or configure repaint notifications.
-    pub(crate) fn send_local(&self, event: T) -> Result<(), mpsc::SendError<T>> {
-        self.channel.send(event)
-    }
-
     /// A UI pass may already have drained the batch before the wake reaches winit.
     pub(crate) fn has_native_wake(&self) -> bool {
         self.native_pending.load(Ordering::Acquire)
@@ -90,29 +86,31 @@ pub(crate) struct Rendered {
 pub(crate) enum Event {
     Launch(Vec<String>),
     Window(DesktopWindowRequest),
-    Bridge(Result<Option<ServerHandle>, String>),
+    Bridge(Result<Option<ServerHandle>, StatusMessage>),
     /// Per-user WPS startup result, independent of bridge availability.
     #[cfg(target_os = "macos")]
-    WpsNotice(String),
-    Render(u64, Result<Rendered, String>),
+    WpsNotice(StatusMessage),
     Latex(u64, Result<eqntide::MathNode, String>),
-    Session(String, Result<serde_json::Value, String>),
-    Finished(Result<(), String>),
+    Session(String, Result<serde_json::Value, StatusMessage>),
+    Finished(Result<(), StatusMessage>),
     Paths(Vec<std::path::PathBuf>),
     #[cfg(target_os = "linux")]
     FileDrag(smithay_clipboard::file_drag::Event),
     #[cfg(test)]
     BackgroundImage(std::path::PathBuf),
     BackgroundImportStarted(u64),
-    BackgroundImported(u64, Result<settings::PreparedBackground, String>),
-    Batch(usize, Result<crate::batch::ConvertDocumentResponse, String>),
+    BackgroundImported(u64, Result<settings::PreparedBackground, StatusMessage>),
+    Batch(
+        usize,
+        Result<crate::batch::ConvertDocumentResponse, StatusMessage>,
+    ),
     BatchReportSaved(std::path::PathBuf),
     BatchDone,
-    UpdateCheck(u64, Result<update::UpdateCheckOutcome, String>),
+    UpdateCheck(u64, Result<update::UpdateCheckOutcome, StatusMessage>),
     UpdateDownloadProgress(u64, update::UpdateProgress),
     UpdateVerifying(u64),
     UpdateInstalling(u64),
-    UpdateInstallFinished(u64, Result<update::UpdateInstallOutcome, String>),
+    UpdateInstallFinished(u64, Result<update::UpdateInstallOutcome, StatusMessage>),
     ErrorReportDir(std::path::PathBuf),
     /// An interactive zoom preference write failed.
     SettingsSaveError(std::path::PathBuf, std::io::Error),
@@ -146,8 +144,5 @@ mod tests {
         assert_eq!(receiver.recv().unwrap(), 1);
         assert_eq!(receiver.recv().unwrap(), 2);
         assert_eq!(receiver.recv().unwrap(), 4);
-        sender.send_local(3).unwrap();
-        assert_eq!(wakes.load(Ordering::SeqCst), 2);
-        assert_eq!(receiver.recv().unwrap(), 3);
     }
 }

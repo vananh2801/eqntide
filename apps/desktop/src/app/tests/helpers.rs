@@ -84,7 +84,7 @@ pub(super) fn canvas_key_with_modifiers(app: &mut App, key: egui::Key, modifiers
 }
 
 pub(super) fn source_request(app: &mut App, source: &str, now: Instant) -> (u64, String) {
-    app.latex = source.into();
+    app.source.latex = source.into();
     app.mark_source_changed(now);
     app.take_latex_request(now + Duration::from_millis(180))
         .unwrap()

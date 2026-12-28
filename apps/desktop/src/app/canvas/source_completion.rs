@@ -1,7 +1,16 @@
 //! Caret-anchored LaTeX source box command autocomplete and placeholder `Ctrl+Arrow` navigation.
 
 use super::{App, StartupFocus};
-use crate::{commands, i18n::TextKey};
+use crate::{
+    app::completion::{
+        active_token, cycle_selection,
+        keys::{self, CompletionKeyConfig},
+        popup::{PopupOutcome, SuggestionListLayout, SuggestionPopup},
+        CompletionPopupState, Suggestions,
+    },
+    commands,
+    i18n::TextKey,
+};
 use eframe::egui::{
     self,
     text::{CCursor, CCursorRange},
@@ -35,8 +44,7 @@ pub(in crate::app) struct SourceCompletionState {
     locked_placement: Option<(Pos2, Align2)>,
     /// Start byte offset of the `\token` whose placement is currently locked.
     locked_token_start: Option<usize>,
-    /// Cached suggestion list keyed by source text and caret index to skip idle catalog scans.
-    cached_suggestions: Option<CachedSourceSuggestions>,
+    completion: CompletionPopupState,
     /// Cached active-row caret bounds keyed by galley identity, cursor, viewport, and font size.
     cached_caret: Option<CachedSourceCaret>,
     /// Last rendered popup rectangle exposed to UI tests.
@@ -55,7 +63,7 @@ impl SourceCompletionState {
         self.last_frame = None;
         self.locked_placement = None;
         self.locked_token_start = None;
-        self.cached_suggestions = None;
+        self.completion.clear_candidates();
         #[cfg(test)]
         {
             self.popup_rect = None;
@@ -91,12 +99,20 @@ impl SourceCompletionState {
             let rect = self.resolve_caret_rect(output, cursor.primary, viewport, font_pt);
             return Some(rect);
         }
-        if self.open {
-            if let Some(cursor) = self.last_cursor {
-                self.resolve_caret_rect(output, cursor.primary, viewport, font_pt);
-            }
+        if let Some(cursor) = self.last_cursor.filter(|_| self.open) {
+            self.resolve_caret_rect(output, cursor.primary, viewport, font_pt);
         }
         None
+    }
+
+    fn caret_chars(&self, ctx: &egui::Context, id: egui::Id, latex: &str) -> usize {
+        egui::TextEdit::load_state(ctx, id)
+            .and_then(|state| state.cursor.char_range())
+            .or(self.last_cursor)
+            .map_or_else(
+                || latex.chars().count(),
+                |range| usize::from(range.primary.index),
+            )
     }
 
     fn resolve_caret_rect(
@@ -134,31 +150,10 @@ impl SourceCompletionState {
         rect
     }
 
-    fn resolve_suggestions(
-        &mut self,
-        latex: &str,
-        caret_chars: usize,
-        force_refresh: bool,
-    ) -> Option<(commands::ActiveToken, Arc<Vec<commands::Command>>)> {
-        if !force_refresh {
-            if let Some(cached) = &self.cached_suggestions {
-                if cached.caret_chars == caret_chars && cached.latex == latex {
-                    return Some((cached.token.clone(), Arc::clone(&cached.candidates)));
-                }
-            }
-        }
-        let Some((token, candidates)) = active_source_suggestions(latex, caret_chars) else {
-            self.cached_suggestions = None;
-            return None;
-        };
-        let candidates = Arc::new(candidates);
-        self.cached_suggestions = Some(CachedSourceSuggestions {
-            latex: latex.to_owned(),
-            caret_chars,
-            token: token.clone(),
-            candidates: Arc::clone(&candidates),
-        });
-        Some((token, candidates))
+    fn active_suggestions(&mut self, latex: &str, caret_chars: usize) -> Option<Suggestions> {
+        self.completion
+            .resolve_suggestions(latex, caret_chars, false)
+            .filter(|(_, candidates)| !candidates.is_empty())
     }
 
     fn open_for(&mut self, token: &commands::ActiveToken) {
@@ -171,8 +166,11 @@ impl SourceCompletionState {
 
 /// Pre-`TextEdit` input classification captured before `TextEdit` consumes key events.
 pub(super) struct SourcePreInput {
+    /// Whether the source may contain a newly typed pin command.
     pub(super) typed_for_pin: bool,
+    /// Whether the user typed or deleted text directly.
     pub(super) user_edited_text: bool,
+    /// Caret range before the text editor handled this frame's input.
     pub(super) prev_cursor: Option<CCursorRange>,
 }
 
@@ -183,36 +181,30 @@ impl App {
         ctx: &egui::Context,
         key: egui::Key,
     ) -> bool {
-        if !self.source_completion.open || !matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown)
+        if !self.source.source_completion.open
+            || !matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown)
         {
             return false;
         }
         let latex_id = Self::editor_focus_id(StartupFocus::Latex);
-        let caret_chars = source_caret_chars(
-            ctx,
-            latex_id,
-            &self.latex,
-            self.source_completion.last_cursor,
-        );
-        let Some((_, candidates)) =
-            self.source_completion
-                .resolve_suggestions(&self.latex, caret_chars, false)
+        let caret_chars =
+            self.source
+                .source_completion
+                .caret_chars(ctx, latex_id, &self.source.latex);
+        let Some((_, candidates)) = self
+            .source
+            .source_completion
+            .active_suggestions(&self.source.latex, caret_chars)
         else {
-            self.source_completion.dismiss();
+            self.source.source_completion.dismiss();
             return false;
         };
-        let count = candidates.len();
-        if count == 0 {
-            self.source_completion.dismiss();
-            return false;
-        }
-        self.source_completion.selected = if key == egui::Key::ArrowDown {
-            (self.source_completion.selected + 1) % count
-        } else {
-            (self.source_completion.selected + count - 1) % count
-        };
-        self.source_completion.needs_scroll = true;
-        true
+        cycle_selection(
+            &mut self.source.source_completion.selected,
+            &mut self.source.source_completion.needs_scroll,
+            candidates.len(),
+            key,
+        )
     }
 
     /// Processes `Ctrl+Space`, suggestion keys, `Ctrl+Arrow` placeholder jumps, and `Tab` lock before `TextEdit`.
@@ -223,24 +215,28 @@ impl App {
     ) -> SourcePreInput {
         let frame_nr = ui.ctx().cumulative_frame_nr();
         if !ui.is_enabled()
-            || self.busy
-            || self.pending.is_some()
+            || self.office.busy
+            || self.office.pending.is_some()
             || self.is_source_pin_picker_open()
             || self.is_pin_picker_open()
-            || (self.source_completion.open
+            || (self.source.source_completion.open
                 && self
+                    .source
                     .source_completion
                     .last_frame
                     .is_some_and(|prev| prev + 1 < frame_nr))
         {
-            self.source_completion.dismiss();
+            self.source.source_completion.dismiss();
         }
 
         let has_focus = ui.memory(|mem| mem.has_focus(latex_id));
-        if self.source_completion.open && !has_focus && !self.source_completion.popup_interacted {
-            self.source_completion.dismiss();
+        if self.source.source_completion.open
+            && !has_focus
+            && !self.source.source_completion.popup_interacted
+        {
+            self.source.source_completion.dismiss();
         }
-        self.source_completion.popup_interacted = false;
+        self.source.source_completion.popup_interacted = false;
 
         let prev_cursor = egui::TextEdit::load_state(ui.ctx(), latex_id)
             .and_then(|state| state.cursor.char_range());
@@ -250,96 +246,55 @@ impl App {
             && !self.is_source_pin_picker_open()
             && !self.is_pin_picker_open()
         {
-            ui.memory_mut(|mem| {
-                mem.set_focus_lock_filter(
-                    latex_id,
-                    egui::EventFilter {
-                        tab: true,
-                        vertical_arrows: self.source_completion.open,
-                        escape: self.source_completion.open,
-                        horizontal_arrows: false,
-                    },
-                );
-                // Clear any focus_direction queued by begin_pass before frame-1 filter took effect.
-                mem.move_focus(egui::FocusDirection::None);
-            });
-
-            if consume_ctrl_space(ui) {
-                let caret_chars = source_caret_chars(
+            let keys = source_key_config(self.source.source_completion.open).intercept(
+                ui,
+                latex_id,
+                &mut self.source.source_completion.completion,
+            );
+            if keys.reopen && !self.source.source_completion.open {
+                let caret_chars = self.source.source_completion.caret_chars(
                     ui.ctx(),
                     latex_id,
-                    &self.latex,
-                    self.source_completion.last_cursor,
+                    &self.source.latex,
                 );
-                if !self.source_completion.open {
-                    if let Some(token) = active_source_token(&self.latex, caret_chars) {
-                        if commands::has_any_suggestion_for_token(&token, true) {
-                            self.source_completion.open_for(&token);
-                        }
+                if let Some(token) = active_token(&self.source.latex, caret_chars, false) {
+                    if commands::has_any_suggestion_for_token(&token, true) {
+                        self.source.source_completion.open_for(&token);
                     }
                 }
             }
 
-            ui.input_mut(|input| {
-                // Match Shift+Tab before Tab because egui ignores extra Shift in NONE.
-                let _ = input.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab);
-                let _ = input.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
-                strip_tab_text_events(input);
-            });
-
-            if let Some(direction) = crate::app::keyboard::consume_placeholder_nav_key(ui) {
-                let caret_chars = source_caret_chars(
+            if let Some(direction) = keys::consume_placeholder_nav_key(ui) {
+                let caret_chars = self.source.source_completion.caret_chars(
                     ui.ctx(),
                     latex_id,
-                    &self.latex,
-                    self.source_completion.last_cursor,
+                    &self.source.latex,
                 );
-                let target = if direction.is_previous() {
-                    commands::previous_empty_placeholder(&self.latex, caret_chars)
-                } else {
-                    commands::next_empty_placeholder(&self.latex, caret_chars)
-                };
-                if let Some(slot_chars) = target {
-                    let range = CCursorRange::one(CCursor::new(slot_chars));
-                    let mut state =
-                        egui::TextEdit::load_state(ui.ctx(), latex_id).unwrap_or_default();
-                    state.cursor.set_char_range(Some(range));
-                    state.store(ui.ctx(), latex_id);
-                    self.source_completion.last_cursor = Some(range);
+                if let Some(slot_chars) =
+                    direction.empty_placeholder(&self.source.latex, caret_chars)
+                {
+                    let range = keys::set_text_cursor(ui.ctx(), latex_id, slot_chars);
+                    self.source.source_completion.last_cursor = Some(range);
                 }
             }
 
-            if self.source_completion.open {
+            if self.source.source_completion.open {
                 self.route_menu_navigation(ui);
-                let down = ui.input_mut(|input| {
-                    input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
-                });
-                let up = ui.input_mut(|input| {
-                    input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
-                });
-                if down {
-                    self.handle_source_completion_key(ui.ctx(), egui::Key::ArrowDown);
+                for key in [egui::Key::ArrowDown, egui::Key::ArrowUp] {
+                    if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {
+                        self.handle_source_completion_key(ui.ctx(), key);
+                    }
                 }
-                if up {
-                    self.handle_source_completion_key(ui.ctx(), egui::Key::ArrowUp);
-                }
-
                 if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
                 {
-                    self.source_completion.dismiss();
-                    self.menu_navigation.reset();
-                } else {
-                    let enter_pressed = ui.input_mut(|input| {
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
-                            || input.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter)
-                    });
-                    if enter_pressed {
-                        self.accept_source_completion(
-                            ui.ctx(),
-                            latex_id,
-                            self.source_completion.selected,
-                        );
-                    }
+                    self.source.source_completion.dismiss();
+                    self.navigation.menu_navigation.reset();
+                } else if keys::consume_enter(ui) {
+                    self.accept_source_completion(
+                        ui.ctx(),
+                        latex_id,
+                        self.source.source_completion.selected,
+                    );
                 }
             }
         }
@@ -362,68 +317,47 @@ impl App {
         pre_input: SourcePreInput,
     ) {
         if self.is_source_pin_picker_open() || self.is_pin_picker_open() {
-            self.source_completion.dismiss();
+            self.source.source_completion.dismiss();
             return;
         }
         let cursor = egui::TextEdit::load_state(ui.ctx(), latex_id)
             .and_then(|state| state.cursor.char_range());
         let Some(cursor) = cursor.filter(|range| range.is_empty()) else {
-            self.source_completion.dismiss();
+            self.source.source_completion.dismiss();
             return;
         };
         let caret_chars = usize::from(cursor.primary.index);
-        let mut draw_state = None;
-
-        if changed && pre_input.user_edited_text {
-            if let Some((token, candidates)) = self
-                .source_completion
-                .resolve_suggestions(&self.latex, caret_chars, true)
-                .filter(|(_, candidates)| !candidates.is_empty())
-            {
-                self.source_completion.open_for(&token);
-                draw_state = Some((token, candidates));
+        let should_draw = if changed {
+            pre_input.user_edited_text
+        } else {
+            self.source.source_completion.open
+        };
+        if let Some((token, candidates)) = should_draw
+            .then(|| {
+                self.source
+                    .source_completion
+                    .active_suggestions(&self.source.latex, caret_chars)
+            })
+            .flatten()
+        {
+            if changed {
+                self.source.source_completion.open_for(&token);
             } else {
-                self.source_completion.dismiss();
-            }
-        } else if changed {
-            self.source_completion.dismiss();
-        } else if self.source_completion.open {
-            if let Some((token, candidates)) = self
-                .source_completion
-                .resolve_suggestions(&self.latex, caret_chars, false)
-                .filter(|(_, candidates)| !candidates.is_empty())
-            {
+                let source = &mut self.source.source_completion;
                 let next_owner = token_owner_key(&token);
-                if self.source_completion.token_owner.as_deref() != Some(next_owner.as_str()) {
-                    self.source_completion.selected = 0;
-                    self.source_completion.token_owner = Some(next_owner);
+                if source.token_owner.as_deref() != Some(next_owner.as_str()) {
+                    source.selected = 0;
+                    source.token_owner = Some(next_owner);
                 } else if pre_input.prev_cursor != Some(cursor) {
-                    self.source_completion.selected = self
-                        .source_completion
-                        .selected
-                        .min(candidates.len().saturating_sub(1));
+                    source.selected = source.selected.min(candidates.len() - 1);
                 }
-                draw_state = Some((token, candidates));
-            } else {
-                self.source_completion.dismiss();
             }
-        }
-
-        if let Some((token, candidates)) = draw_state {
             self.draw_source_completion_popup(ui, latex_id, latex_response, &token, &candidates);
+        } else if changed || self.source.source_completion.open {
+            self.source.source_completion.dismiss();
         }
         if ui.memory(|mem| mem.has_focus(latex_id)) {
-            ui.memory_mut(|mem| {
-                mem.set_focus_lock_filter(
-                    latex_id,
-                    egui::EventFilter {
-                        tab: true,
-                        vertical_arrows: self.source_completion.open,
-                        escape: self.source_completion.open,
-                        horizontal_arrows: false,
-                    },
-                );
-            });
+            source_key_config(self.source.source_completion.open).lock_focus(ui, latex_id);
         }
     }
 
@@ -435,12 +369,8 @@ impl App {
         token: &commands::ActiveToken,
         candidates: &[commands::Command],
     ) {
-        if candidates.is_empty() {
-            self.source_completion.dismiss();
-            return;
-        }
-        let Some(caret) = self.source_completion.caret_rect else {
-            self.source_completion.dismiss();
+        let Some(caret) = self.source.source_completion.caret_rect else {
+            self.source.source_completion.dismiss();
             return;
         };
 
@@ -448,11 +378,8 @@ impl App {
         let popup_frame = egui::Frame::popup(ui.style());
         let margin = popup_frame.total_margin().sum();
         let width = crate::ui::popup::latex_popup_width(bounds, margin);
-        let row_height = crate::ui::scroll::button_row_height(ui);
+        let list_layout = SuggestionListLayout::new(ui, width);
         let item_spacing_y = ui.spacing().item_spacing.y;
-        let is_tall = candidates.len() > crate::ui::popup::LATEX_POPUP_MAX_VISIBLE_ROWS;
-        let list_max_height =
-            crate::ui::popup::latex_popup_list_max_height(row_height, item_spacing_y);
         let hint_text = self.tr(TextKey::CompletionSourceSelectHint);
         let hint_height = egui::WidgetText::from(egui::RichText::new(hint_text).weak())
             .into_galley(
@@ -463,12 +390,12 @@ impl App {
             )
             .size()
             .y;
-        let max_inner_height = list_max_height + item_spacing_y + hint_height;
+        let max_inner_height = list_layout.max_height() + item_spacing_y + hint_height;
         let max_height = max_inner_height + margin.y;
         let ppp = ui.ctx().pixels_per_point();
-        let (anchor, pivot) = match self.source_completion.locked_placement {
+        let (anchor, pivot) = match self.source.source_completion.locked_placement {
             Some((locked_anchor, locked_pivot))
-                if self.source_completion.locked_token_start == Some(token.start_byte) =>
+                if self.source.source_completion.locked_token_start == Some(token.start_byte) =>
             {
                 let clamped = crate::ui::popup::clamp_locked_placement(
                     locked_anchor,
@@ -483,21 +410,15 @@ impl App {
             }
             _ => {
                 let placement = self.caret_popup_position(ui, caret, width, max_inner_height);
-                self.source_completion.locked_placement = Some(placement);
-                self.source_completion.locked_token_start = Some(token.start_byte);
+                self.source.source_completion.locked_placement = Some(placement);
+                self.source.source_completion.locked_token_start = Some(token.start_byte);
                 placement
             }
         };
 
-        let list_height = if is_tall {
-            list_max_height
-        } else {
-            candidates.len() as f32 * row_height
-                + candidates.len().saturating_sub(1) as f32 * item_spacing_y
-        };
         let exact_outer_size = egui::Vec2::new(
             width + margin.x,
-            list_height + item_spacing_y + hint_height + margin.y,
+            list_layout.height(candidates.len()) + item_spacing_y + hint_height + margin.y,
         );
         let top_left = crate::ui::popup::exact_top_left_for_anchor(
             anchor,
@@ -508,14 +429,15 @@ impl App {
             ppp,
         );
 
-        let tokens = self.theme_tokens(ui);
-        let selected = self
-            .source_completion
-            .selected
-            .min(candidates.len().saturating_sub(1));
-        let scroll_to_selected = std::mem::take(&mut self.source_completion.needs_scroll);
-        let mut accept = None;
-
+        let popup = SuggestionPopup {
+            layout: list_layout,
+            scroll_id: "source-command-suggestions",
+            tokens: self.theme_tokens(ui),
+            language: self.persisted.language,
+            hint: hint_text,
+        };
+        let selected = self.source.source_completion.selected;
+        let scroll_to_selected = std::mem::take(&mut self.source.source_completion.needs_scroll);
         let output = crate::ui::popup::exact_size_area(
             ui.ctx(),
             egui::Id::unique("source-command-popup"),
@@ -523,82 +445,26 @@ impl App {
             exact_outer_size,
         )
         .show(ui.ctx(), |ui| {
-            popup_frame.show(ui, |ui| {
-                ui.set_width(width);
-                ui.set_max_width(width);
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                let mut render_row = |ui: &mut egui::Ui,
-                                      index: usize,
-                                      command: commands::Command,
-                                      row_width: f32| {
-                    let resp = crate::ui::popup::latex_suggestion_row(
-                        ui,
-                        tokens,
-                        index == selected,
-                        row_width,
-                        row_height,
-                        command.name,
-                        crate::i18n::palette_item_label(self.language, command.label),
-                    );
-                    if resp.clicked() {
-                        accept = Some(index);
-                    }
-                    resp
-                };
-                if is_tall {
-                    let scroll_row_width = crate::ui::popup::latex_popup_row_width(width, true);
-                    crate::ui::scroll::show_styled_scroll_rows(
-                        ui,
-                        tokens,
-                        egui::ScrollArea::vertical()
-                            .id_salt("source-command-suggestions")
-                            .min_scrolled_height(list_max_height)
-                            .max_height(list_max_height)
-                            .scroll_bar_visibility(
-                                egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                            )
-                            .auto_shrink([false, false]),
-                        row_height,
-                        candidates.len(),
-                        |ui, row_range| {
-                            let row_width = scroll_row_width.min(ui.available_width()).max(1.0);
-                            ui.set_max_width(row_width);
-                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                            if scroll_to_selected {
-                                crate::ui::scroll::scroll_to_virtual_row(
-                                    ui,
-                                    row_range.start,
-                                    selected,
-                                    row_height,
-                                );
-                            }
-                            for index in row_range {
-                                render_row(ui, index, candidates[index], row_width);
-                            }
-                        },
-                    );
-                } else {
-                    let row_width = crate::ui::popup::latex_popup_row_width(width, false)
-                        .min(ui.available_width())
-                        .max(1.0);
-                    for (index, &command) in candidates.iter().enumerate() {
-                        render_row(ui, index, command, row_width);
-                    }
-                }
-                ui.add(egui::Label::new(egui::RichText::new(hint_text).weak()).truncate());
-            });
+            popup_frame
+                .show(ui, |ui| {
+                    ui.set_width(width);
+                    ui.set_max_width(width);
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                    popup.draw(ui, candidates, selected, scroll_to_selected)
+                })
+                .inner
         });
 
         #[cfg(test)]
         {
-            self.source_completion.popup_rect = Some(output.response.rect);
+            self.source.source_completion.popup_rect = Some(output.response.rect);
         }
-        self.source_completion.last_frame = Some(ui.ctx().cumulative_frame_nr());
+        self.source.source_completion.last_frame = Some(ui.ctx().cumulative_frame_nr());
 
-        if let Some(index) = accept {
+        if let PopupOutcome::Accept(index) = output.inner {
             self.accept_source_completion(ui.ctx(), latex_id, index);
             ui.memory_mut(|mem| mem.request_focus(latex_id));
-            self.pending_focus_restore = Some(StartupFocus::Latex);
+            self.navigation.pending_focus_restore = Some(StartupFocus::Latex);
             ui.ctx().request_repaint();
             return;
         }
@@ -614,83 +480,68 @@ impl App {
                     || input.pointer.any_released()
             });
         if interacting_with_popup {
-            self.source_completion.popup_interacted = true;
+            self.source.source_completion.popup_interacted = true;
             ui.memory_mut(|mem| mem.request_focus(latex_id));
-            self.pending_focus_restore = Some(StartupFocus::Latex);
+            self.navigation.pending_focus_restore = Some(StartupFocus::Latex);
         } else {
-            self.source_completion.popup_interacted = false;
+            self.source.source_completion.popup_interacted = false;
             let latex_has_focus =
                 latex_response.has_focus() || ui.memory(|mem| mem.has_focus(latex_id));
             if !latex_has_focus
                 || (output.response.clicked_elsewhere() && !latex_response.clicked())
             {
-                self.source_completion.dismiss();
-                self.menu_navigation.reset();
+                self.source.source_completion.dismiss();
+                self.navigation.menu_navigation.reset();
             }
         }
     }
 
     fn accept_source_completion(&mut self, ctx: &egui::Context, latex_id: egui::Id, index: usize) {
-        let caret_chars = source_caret_chars(
-            ctx,
-            latex_id,
-            &self.latex,
-            self.source_completion.last_cursor,
-        );
-        let Some((token, candidates)) =
-            self.source_completion
-                .resolve_suggestions(&self.latex, caret_chars, false)
+        let caret_chars =
+            self.source
+                .source_completion
+                .caret_chars(ctx, latex_id, &self.source.latex);
+        let Some((token, candidates)) = self
+            .source
+            .source_completion
+            .active_suggestions(&self.source.latex, caret_chars)
         else {
-            self.source_completion.dismiss();
-            self.menu_navigation.reset();
+            self.source.source_completion.dismiss();
+            self.navigation.menu_navigation.reset();
             return;
         };
-        let Some(command) = candidates
-            .get(index)
-            .or_else(|| candidates.first())
-            .copied()
-        else {
-            self.source_completion.dismiss();
-            self.menu_navigation.reset();
-            return;
-        };
+        let command = candidates.get(index).copied().unwrap_or(candidates[0]);
         let expansion = commands::expand_command_for_replace(
             command,
             false,
-            &self.latex[token.replace_end_byte..],
+            &self.source.latex[token.replace_end_byte..],
         );
-        let before = self.latex.clone();
+        let before = self.source.latex.clone();
         let mut state = egui::TextEdit::load_state(ctx, latex_id).unwrap_or_default();
         let before_cursor = state
             .cursor
             .char_range()
-            .or(self.source_completion.last_cursor)
+            .or(self.source.source_completion.last_cursor)
             .unwrap_or_else(|| CCursorRange::one(CCursor::new(caret_chars)));
-        let prefix_chars = self.latex[..token.start_byte].chars().count();
-        self.latex
+        let prefix_chars = self.source.latex[..token.start_byte].chars().count();
+        self.source
+            .latex
             .replace_range(token.start_byte..token.replace_end_byte, &expansion.text);
         let after_cursor =
             CCursorRange::one(CCursor::new(prefix_chars + expansion.cursor_char_offset));
-        if before != self.latex {
+        if before != self.source.latex {
             let mut undoer = state.undoer();
             undoer.add_undo(&(before_cursor, before));
-            undoer.add_undo(&(after_cursor, self.latex.clone()));
+            undoer.add_undo(&(after_cursor, self.source.latex.clone()));
             state.set_undoer(undoer);
         }
         state.cursor.set_char_range(Some(after_cursor));
         state.store(ctx, latex_id);
         self.mark_source_changed(Instant::now());
-        self.source_completion.dismiss();
-        self.source_completion.last_cursor = Some(after_cursor);
-        self.menu_navigation.reset();
+        self.source.source_completion.dismiss();
+        self.source.source_completion.last_cursor = Some(after_cursor);
+        self.navigation.menu_navigation.reset();
     }
-}
-
-struct CachedSourceSuggestions {
-    latex: String,
-    caret_chars: usize,
-    token: commands::ActiveToken,
-    candidates: Arc<Vec<commands::Command>>,
 }
 
 struct CachedSourceCaret {
@@ -701,26 +552,11 @@ struct CachedSourceCaret {
     galley: Weak<egui::Galley>,
 }
 
-fn active_source_token(latex: &str, caret_chars: usize) -> Option<commands::ActiveToken> {
-    let token = commands::active_command_token(latex, caret_chars, false)?;
-    if is_reserved_pin_prefix(&token.prefix) {
-        return None;
+fn source_key_config(open: bool) -> CompletionKeyConfig {
+    CompletionKeyConfig {
+        lock_horizontal_arrows: false,
+        lock_menu_keys: open,
     }
-    Some(token)
-}
-
-fn active_source_suggestions(
-    latex: &str,
-    caret_chars: usize,
-) -> Option<(commands::ActiveToken, Vec<commands::Command>)> {
-    let token = active_source_token(latex, caret_chars)?;
-    let candidates = commands::suggestions_for_token(&token, true);
-    Some((token, candidates))
-}
-
-fn is_reserved_pin_prefix(prefix: &str) -> bool {
-    prefix == "pin"
-        || (prefix.len() == 4 && prefix.starts_with("pin") && prefix.as_bytes()[3].is_ascii_digit())
 }
 
 fn token_owner_key(token: &commands::ActiveToken) -> String {
@@ -732,56 +568,6 @@ fn token_owner_key(token: &commands::ActiveToken) -> String {
         token.trailing_context,
         token.prefix
     )
-}
-
-fn source_caret_chars(
-    ctx: &egui::Context,
-    latex_id: egui::Id,
-    latex: &str,
-    fallback_cursor: Option<CCursorRange>,
-) -> usize {
-    egui::TextEdit::load_state(ctx, latex_id)
-        .and_then(|state| state.cursor.char_range())
-        .or(fallback_cursor)
-        .map_or_else(
-            || latex.chars().count(),
-            |range| usize::from(range.primary.index),
-        )
-}
-
-fn consume_ctrl_space(ui: &mut egui::Ui) -> bool {
-    ui.input_mut(|input| {
-        let matched = input.events.iter().any(|event| {
-            matches!(
-                event,
-                egui::Event::Key {
-                    key: egui::Key::Space,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } if modifiers.ctrl && !modifiers.alt && !modifiers.shift
-            )
-        });
-        if matched {
-            input.events.retain(|event| {
-                !matches!(
-                    event,
-                    egui::Event::Key {
-                        key: egui::Key::Space,
-                        modifiers,
-                        ..
-                    } if modifiers.ctrl && !modifiers.alt && !modifiers.shift
-                ) && !matches!(event, egui::Event::Text(text) if text == " ")
-            });
-        }
-        matched
-    })
-}
-
-fn strip_tab_text_events(input: &mut egui::InputState) {
-    input
-        .events
-        .retain(|event| !matches!(event, egui::Event::Text(text) if text == "\t"));
 }
 
 fn classify_source_input(ui: &egui::Ui) -> (bool, bool) {

@@ -7,51 +7,63 @@ fn session_app() -> App {
 }
 
 #[test]
-fn standard_bridge_status_tracks_language_changes() {
+fn structured_worker_failures_follow_the_active_language() {
     let mut app = session_app();
-    app.language = Language::Vi;
-    app.refresh_bridge_status_language();
-    assert_eq!(app.bridge_status, app.tr(TextKey::SessionBridgeConnecting));
-    app.bridge_ready = true;
-    app.refresh_bridge_status_language();
-    assert_eq!(app.bridge_status, app.tr(TextKey::SessionBridgeExternal));
-    app.language = Language::En;
-    app.refresh_bridge_status_language();
-    assert_eq!(app.bridge_status, app.tr(TextKey::SessionBridgeExternal));
-    app.bridge_ready = false;
-    app.bridge_status = "Custom bridge failure".into();
-    app.refresh_bridge_status_language();
-    assert_eq!(app.bridge_status, "Custom bridge failure");
-}
+    let ctx = egui::Context::default();
+    for language in [Language::En, Language::Vi, Language::Ru] {
+        app.persisted.language = language;
+        assert_eq!(
+            app.office.bridge_status.localized(language),
+            app.tr(TextKey::SessionBridgeConnecting),
+        );
 
-#[test]
-fn worker_messages_translate_known_wrappers_and_preserve_details() {
-    let mut app = session_app();
-    app.language = Language::Vi;
+        app.office.loading_session = Some("office-1".into());
+        let token_error = StatusMessage::format(
+            TextKey::BridgeTokenReadError,
+            &[("path", "/tmp/token"), ("err", "permission denied")],
+        );
+        app.tx
+            .send(Event::Session("office-1".into(), Err(token_error)))
+            .unwrap();
+        app.process_events(&ctx);
+        let detail = app.tr_fmt(
+            TextKey::BridgeTokenReadError,
+            &[("path", "/tmp/token"), ("err", "permission denied")],
+        );
+        assert_eq!(
+            app.status_text(),
+            app.tr_fmt(
+                TextKey::SessionUnavailable,
+                &[("id", "office-1"), ("err", &detail)],
+            ),
+        );
+
+        let background =
+            StatusMessage::with_detail(TextKey::SettingsBackgroundOpenError, "err", "missing.png");
+        app.tx
+            .send(Event::BackgroundImported(0, Err(background)))
+            .unwrap();
+        app.process_events(&ctx);
+        assert_eq!(
+            app.status_text(),
+            app.tr_fmt(
+                TextKey::SettingsBackgroundOpenError,
+                &[("err", "missing.png")]
+            ),
+        );
+    }
+
+    app.persisted.language = Language::Vi;
     assert_eq!(
-        app.localize_status_message("Cannot pin selection: Select a non-empty LaTeX formula."),
-        app.tr_fmt(
-            TextKey::PinsCannotPin,
-            &[("error", app.tr(TextKey::PinsEmptySelection))]
-        ),
-    );
-    assert_eq!(
-        app.localize_status_message("Could not open background image: missing.png"),
+        app.status_text(),
         app.tr_fmt(
             TextKey::SettingsBackgroundOpenError,
             &[("err", "missing.png")]
         ),
     );
     assert_eq!(
-        app.localize_status_message("Failed to read bridge token '/tmp/token': permission denied"),
-        app.tr_fmt(
-            TextKey::BridgeTokenReadError,
-            &[("path", "/tmp/token"), ("err", "permission denied")]
-        ),
-    );
-    assert_eq!(
-        app.localize_status_message("Unknown worker failure"),
-        "Unknown worker failure"
+        StatusMessage::from("Could not open background image: missing.png").localized(Language::Vi),
+        "Could not open background image: missing.png",
     );
 }
 
@@ -86,15 +98,15 @@ fn standalone_dialog_uses_active_format_and_success_completes_pending_close() {
         ),
     ] {
         app.persisted.save_format = format;
-        app.pending = (format == StandaloneSaveFormat::Mathml).then_some(Intent::Close);
-        app.font_pt += 1.0;
+        app.office.pending = (format == StandaloneSaveFormat::Mathml).then_some(Intent::Close);
+        app.persisted.font_pt += 1.0;
         assert!(app.is_dirty());
         let expected_filter = app.tr(filter);
         app.finish_session_with_dialog(true, |label, ext, name| {
             assert_eq!((label, ext, name), (expected_filter, extension, filename));
             Some(dir.path().join("equation"))
         });
-        assert!(app.busy);
+        assert!(app.office.busy);
         let event = app.rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(matches!(event, Event::Finished(Ok(()))));
         app.tx.send(event).unwrap();
@@ -104,7 +116,7 @@ fn standalone_dialog_uses_active_format_and_success_completes_pending_close() {
             .starts_with(prefix));
         assert!(!app.is_dirty());
         assert_eq!(
-            app.close_deadline.is_some(),
+            app.office.close_deadline.is_some(),
             format == StandaloneSaveFormat::Mathml
         );
     }
@@ -115,13 +127,13 @@ fn canceled_or_failed_standalone_export_keeps_dirty_equation() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = session_app();
     assert!(app.load_math("", Some("x"), None));
-    app.font_pt += 1.0;
-    app.pending = Some(Intent::Close);
-    let math = app.editor.math();
+    app.persisted.font_pt += 1.0;
+    app.office.pending = Some(Intent::Close);
+    let math = app.document.editor.math();
 
     app.finish_session_with_dialog(true, |_, _, _| None);
-    assert!(!app.busy);
-    assert!(matches!(app.pending, Some(Intent::Close)));
+    assert!(!app.office.busy);
+    assert!(matches!(app.office.pending, Some(Intent::Close)));
 
     app.finish_session_with_dialog(true, |_, _, _| Some(dir.path().join("missing/formula")));
     let event = app.rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -131,10 +143,12 @@ fn canceled_or_failed_standalone_export_keeps_dirty_equation() {
     let message = message.clone();
     app.tx.send(event).unwrap();
     app.process_events(&egui::Context::default());
-    assert!(app.status.contains(&message));
-    assert!(!app.busy);
-    assert!(app.pending.is_none());
-    assert!(app.close_deadline.is_none());
+    assert!(app
+        .status_text()
+        .contains(&message.localized(app.persisted.language)));
+    assert!(!app.office.busy);
+    assert!(app.office.pending.is_none());
+    assert!(app.office.close_deadline.is_none());
     assert!(app.is_dirty());
-    assert_eq!(app.editor.math(), math);
+    assert_eq!(app.document.editor.math(), math);
 }

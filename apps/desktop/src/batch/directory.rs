@@ -1,4 +1,4 @@
-//! Directory conversion stages.
+//! Batch input path identity and folder grouping.
 
 use super::*;
 

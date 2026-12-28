@@ -1,6 +1,7 @@
 //! Streaming HTTPS downloader with redirect host allowlisting, cancellation, and SHA-256 verification.
 
 use super::UpdateProgress;
+use crate::{i18n::TextKey, status::StatusMessage};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -32,7 +33,7 @@ const PRODUCTION_POLICY: DownloadPolicy = DownloadPolicy {
 #[derive(Debug)]
 pub(super) enum DownloadError {
     Cancelled,
-    Failed(String),
+    Failed(StatusMessage),
 }
 
 /// Parameters for downloading and SHA-256-verifying a release asset into `updates_dir`.
@@ -55,7 +56,10 @@ pub(super) fn fetch_checksums_manifest(
 }
 
 /// Parses `SHA256SUMS.txt` and returns the lowercase 64-hex SHA-256 digest for `expected_name`.
-pub(super) fn parse_sha256sums(manifest: &str, expected_name: &str) -> Result<String, String> {
+pub(super) fn parse_sha256sums(
+    manifest: &str,
+    expected_name: &str,
+) -> Result<String, StatusMessage> {
     let mut entries: HashMap<&str, String> = HashMap::new();
     for (line_idx, raw_line) in manifest.lines().enumerate() {
         let trimmed = raw_line.trim();
@@ -63,37 +67,46 @@ pub(super) fn parse_sha256sums(manifest: &str, expected_name: &str) -> Result<St
             continue;
         }
         let Some((digest_raw, name_raw)) = split_checksum_line(trimmed) else {
-            return Err(format!(
-                "Malformed entry in SHA256SUMS.txt at line {}.",
-                line_idx + 1
+            return Err(StatusMessage::with_detail(
+                TextKey::UpdateChecksumMalformedEntry,
+                "line",
+                line_idx + 1,
             ));
         };
         if digest_raw.len() != 64 || !digest_raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(format!(
-                "Invalid SHA-256 digest in SHA256SUMS.txt at line {}.",
-                line_idx + 1
+            return Err(StatusMessage::with_detail(
+                TextKey::UpdateChecksumInvalidDigest,
+                "line",
+                line_idx + 1,
             ));
         }
         let digest = digest_raw.to_ascii_lowercase();
         let file_name = name_raw.strip_prefix('*').unwrap_or(name_raw);
         if file_name.is_empty() || file_name.contains('/') || file_name.contains('\\') {
-            return Err(format!(
-                "Invalid asset name in SHA256SUMS.txt at line {}.",
-                line_idx + 1
+            return Err(StatusMessage::with_detail(
+                TextKey::UpdateChecksumInvalidAsset,
+                "line",
+                line_idx + 1,
             ));
         }
         if let Some(previous) = entries.insert(file_name, digest.clone()) {
             if previous != digest {
-                return Err(format!(
-                    "Conflicting SHA-256 entries for '{file_name}' in SHA256SUMS.txt."
+                return Err(StatusMessage::with_detail(
+                    TextKey::UpdateChecksumConflict,
+                    "file_name",
+                    file_name,
                 ));
             }
         }
     }
 
-    entries
-        .remove(expected_name)
-        .ok_or_else(|| format!("SHA256SUMS.txt does not contain an entry for '{expected_name}'."))
+    entries.remove(expected_name).ok_or_else(|| {
+        StatusMessage::with_detail(
+            TextKey::UpdateChecksumMissing,
+            "expected_name",
+            expected_name,
+        )
+    })
 }
 
 /// Streams `request.url` into `updates_dir`, verifies SHA-256 against `expected_hex`, and persists atomically.
@@ -330,20 +343,29 @@ fn fetch_checksums_manifest_with_policy(
             return Err(DownloadError::Cancelled);
         }
         let read_count = reader.read(&mut chunk).map_err(|err| {
-            DownloadError::Failed(format!("Failed reading SHA256SUMS.txt: {err}"))
+            DownloadError::Failed(StatusMessage::with_detail(
+                TextKey::UpdateChecksumReadFailed,
+                "err",
+                err,
+            ))
         })?;
         if read_count == 0 {
             break;
         }
         if bytes.len() + read_count > MAX_MANIFEST_BYTES {
             return Err(DownloadError::Failed(
-                "SHA256SUMS.txt exceeded maximum supported size.".into(),
+                TextKey::UpdateChecksumTooLarge.into(),
             ));
         }
         bytes.extend_from_slice(&chunk[..read_count]);
     }
-    String::from_utf8(bytes)
-        .map_err(|err| DownloadError::Failed(format!("SHA256SUMS.txt is not valid UTF-8: {err}")))
+    String::from_utf8(bytes).map_err(|err| {
+        DownloadError::Failed(StatusMessage::with_detail(
+            TextKey::UpdateChecksumInvalidUtf8,
+            "err",
+            err,
+        ))
+    })
 }
 
 fn download_and_verify_with_policy<OnProgress, OnVerifying>(
@@ -361,13 +383,22 @@ where
     }
     let safe_name = sanitize_asset_filename(request.asset_name).map_err(DownloadError::Failed)?;
     eqntide::config::ensure_private_dir(request.updates_dir).map_err(|err| {
-        DownloadError::Failed(format!("Could not prepare updates directory: {err}"))
+        DownloadError::Failed(StatusMessage::with_detail(
+            TextKey::UpdatePrepareDirectory,
+            "err",
+            err,
+        ))
     })?;
 
     let (mut reader, total) =
         open_allowlisted_stream(request.url, request.user_version, request.cancel, policy)?;
-    let mut temp_file = NamedTempFile::new_in(request.updates_dir)
-        .map_err(|err| DownloadError::Failed(format!("Could not stage update file: {err}")))?;
+    let mut temp_file = NamedTempFile::new_in(request.updates_dir).map_err(|err| {
+        DownloadError::Failed(StatusMessage::with_detail(
+            TextKey::UpdateStageFile,
+            "err",
+            err,
+        ))
+    })?;
 
     let mut sha256 = Sha256::new();
     let mut buffer = vec![0_u8; STREAM_CHUNK_BYTES];
@@ -381,9 +412,13 @@ where
         if request.cancel.load(Ordering::Acquire) {
             return Err(DownloadError::Cancelled);
         }
-        let read_count = reader
-            .read(&mut buffer)
-            .map_err(|err| DownloadError::Failed(format!("Update download failed: {err}")))?;
+        let read_count = reader.read(&mut buffer).map_err(|err| {
+            DownloadError::Failed(StatusMessage::with_detail(
+                TextKey::UpdateDownloadFailed,
+                "err",
+                err,
+            ))
+        })?;
         if request.cancel.load(Ordering::Acquire) {
             return Err(DownloadError::Cancelled);
         }
@@ -391,9 +426,13 @@ where
             break;
         }
         let slice = &buffer[..read_count];
-        temp_file
-            .write_all(slice)
-            .map_err(|err| DownloadError::Failed(format!("Failed writing update file: {err}")))?;
+        temp_file.write_all(slice).map_err(|err| {
+            DownloadError::Failed(StatusMessage::with_detail(
+                TextKey::UpdateWriteFailed,
+                "err",
+                err,
+            ))
+        })?;
         sha256.update(slice);
         downloaded = downloaded.saturating_add(read_count as u64);
 
@@ -414,20 +453,32 @@ where
         .as_file_mut()
         .flush()
         .and_then(|()| temp_file.as_file().sync_all())
-        .map_err(|err| DownloadError::Failed(format!("Failed flushing staged update: {err}")))?;
+        .map_err(|err| {
+            DownloadError::Failed(StatusMessage::with_detail(
+                TextKey::UpdateFlushFailed,
+                "err",
+                err,
+            ))
+        })?;
 
     let actual_hex = sha256.finalize_hex();
     if !actual_hex.eq_ignore_ascii_case(request.expected_hex) {
         // Drop `temp_file` without persisting so corrupt payloads never reach the target path.
-        return Err(DownloadError::Failed(format!(
-            "SHA-256 verification failed for {safe_name}."
+        return Err(DownloadError::Failed(StatusMessage::with_detail(
+            TextKey::UpdateVerificationFailed,
+            "safe_name",
+            safe_name,
         )));
     }
 
     let final_path = request.updates_dir.join(&safe_name);
-    temp_file
-        .persist(&final_path)
-        .map_err(|err| DownloadError::Failed(format!("Failed saving verified update: {err}")))?;
+    temp_file.persist(&final_path).map_err(|err| {
+        DownloadError::Failed(StatusMessage::with_detail(
+            TextKey::UpdateSaveFailed,
+            "err",
+            err,
+        ))
+    })?;
     Ok(final_path)
 }
 
@@ -457,7 +508,13 @@ fn open_allowlisted_stream(
             .get(&current_url)
             .header("User-Agent", &user_agent)
             .call()
-            .map_err(|err| DownloadError::Failed(format!("Could not reach update host: {err}")))?;
+            .map_err(|err| {
+                DownloadError::Failed(StatusMessage::with_detail(
+                    TextKey::UpdateHostUnreachable,
+                    "err",
+                    err,
+                ))
+            })?;
 
         let status = response.status().as_u16();
         match status {
@@ -472,55 +529,58 @@ fn open_allowlisted_stream(
             301 | 302 | 303 | 307 | 308 => {
                 if hop == MAX_REDIRECTS {
                     return Err(DownloadError::Failed(
-                        "Too many redirects while downloading update.".into(),
+                        TextKey::UpdateTooManyRedirects.into(),
                     ));
                 }
                 let location = response
                     .headers()
                     .get("location")
                     .and_then(|val| val.to_str().ok())
-                    .ok_or_else(|| {
-                        DownloadError::Failed("Redirect response missing Location header.".into())
-                    })?;
+                    .ok_or_else(|| DownloadError::Failed(TextKey::UpdateMissingLocation.into()))?;
                 validate_url_against_policy(location, policy).map_err(DownloadError::Failed)?;
                 current_url = location.to_string();
             }
             403 | 429 => {
                 return Err(DownloadError::Failed(
-                    "GitHub rate limit reached while downloading. Try again later or open Releases."
-                        .into(),
+                    TextKey::UpdateDownloadRateLimit.into(),
                 ));
             }
             other => {
-                return Err(DownloadError::Failed(format!(
-                    "Update download failed (HTTP {other})."
+                return Err(DownloadError::Failed(StatusMessage::with_detail(
+                    TextKey::UpdateDownloadHttp,
+                    "other",
+                    other,
                 )));
             }
         }
     }
 
     Err(DownloadError::Failed(
-        "Too many redirects while downloading update.".into(),
+        TextKey::UpdateTooManyRedirects.into(),
     ))
 }
 
-fn validate_url_against_policy(raw_url: &str, policy: DownloadPolicy) -> Result<(), String> {
+fn validate_url_against_policy(raw_url: &str, policy: DownloadPolicy) -> Result<(), StatusMessage> {
     if raw_url.is_empty() || raw_url.chars().any(char::is_whitespace) {
-        return Err("Update URL is empty or contains whitespace.".into());
+        return Err(TextKey::UpdateEmptyUrl.into());
     }
     let rest = if let Some(after_https) = raw_url.strip_prefix("https://") {
         after_https
     } else if !policy.require_https {
         raw_url
             .strip_prefix("http://")
-            .ok_or_else(|| "Untrusted update URL scheme.".to_string())?
+            .ok_or_else(|| StatusMessage::from(TextKey::UpdateUntrustedScheme))?
     } else {
-        return Err(format!("Rejected non-HTTPS update URL: {raw_url}"));
+        return Err(StatusMessage::with_detail(
+            TextKey::UpdateNonHttps,
+            "raw_url",
+            raw_url,
+        ));
     };
 
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() || authority.contains('@') {
-        return Err("Rejected malformed update URL authority.".into());
+        return Err(TextKey::UpdateInvalidAuthority.into());
     }
     let host = extract_host(authority, policy.require_https)?;
     let normalized = host.to_ascii_lowercase();
@@ -531,19 +591,23 @@ fn validate_url_against_policy(raw_url: &str, policy: DownloadPolicy) -> Result<
     {
         Ok(())
     } else {
-        Err(format!("Rejected untrusted redirect host: '{host}'."))
+        Err(StatusMessage::with_detail(
+            TextKey::UpdateUntrustedHost,
+            "host",
+            host,
+        ))
     }
 }
 
-fn extract_host(authority: &str, require_https: bool) -> Result<&str, String> {
+fn extract_host(authority: &str, require_https: bool) -> Result<&str, StatusMessage> {
     if let Some(after_bracket) = authority.strip_prefix('[') {
         let Some((host, remainder)) = after_bracket.split_once(']') else {
-            return Err("Malformed IPv6 host in update URL.".into());
+            return Err(TextKey::UpdateInvalidIpv6.into());
         };
         if !remainder.is_empty() {
             let port_str = remainder
                 .strip_prefix(':')
-                .ok_or_else(|| "Invalid authority suffix in update URL.".to_string())?;
+                .ok_or_else(|| StatusMessage::from(TextKey::UpdateInvalidAuthoritySuffix))?;
             validate_port(port_str, require_https)?;
         }
         return Ok(host);
@@ -555,19 +619,27 @@ fn extract_host(authority: &str, require_https: bool) -> Result<&str, String> {
     Ok(authority)
 }
 
-fn validate_port(port_str: &str, require_https: bool) -> Result<(), String> {
+fn validate_port(port_str: &str, require_https: bool) -> Result<(), StatusMessage> {
     let port: u16 = port_str
         .parse()
-        .map_err(|_| "Invalid port in update URL.".to_string())?;
+        .map_err(|_| StatusMessage::from(TextKey::UpdateInvalidPort))?;
     if require_https && port != 443 {
-        return Err(format!("Rejected non-443 HTTPS port in update URL: {port}"));
+        return Err(StatusMessage::with_detail(
+            TextKey::UpdateNonstandardPort,
+            "port",
+            port,
+        ));
     }
     Ok(())
 }
 
-fn sanitize_asset_filename(name: &str) -> Result<String, String> {
+fn sanitize_asset_filename(name: &str) -> Result<String, StatusMessage> {
     if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
-        return Err(format!("Invalid update asset filename: '{name}'."));
+        return Err(StatusMessage::with_detail(
+            TextKey::UpdateInvalidFilename,
+            "name",
+            name,
+        ));
     }
     Ok(name.to_string())
 }
@@ -760,7 +832,7 @@ mod tests {
             || {},
         )
         .unwrap_err();
-        assert!(matches!(err, DownloadError::Failed(msg) if msg.contains("SHA-256")));
+        assert!(matches!(err, DownloadError::Failed(msg) if msg.to_string().contains("SHA-256")));
         assert_eq!(std::fs::read_dir(&mismatch_dir).unwrap().count(), 0);
 
         let redirect_url = format!("http://{addr}/evil-redirect");
@@ -778,7 +850,9 @@ mod tests {
             || {},
         )
         .unwrap_err();
-        assert!(matches!(redirect_err, DownloadError::Failed(msg) if msg.contains("untrusted")));
+        assert!(
+            matches!(redirect_err, DownloadError::Failed(msg) if msg.to_string().contains("untrusted"))
+        );
 
         server.join().unwrap();
     }
@@ -895,7 +969,9 @@ mod tests {
             || {},
         )
         .unwrap_err();
-        assert!(matches!(err, DownloadError::Failed(msg) if msg.contains("Too many redirects")));
+        assert!(
+            matches!(err, DownloadError::Failed(msg) if msg.to_string().contains("Too many redirects"))
+        );
         server.join().unwrap();
     }
 }

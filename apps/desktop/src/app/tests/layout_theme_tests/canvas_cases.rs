@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 #[test]
 fn canvas_scrolls_only_for_formula_overflow_across_dpi_changes() {
@@ -27,11 +28,11 @@ fn canvas_scrolls_only_for_formula_overflow_across_dpi_changes() {
         ] {
             let mut preview = eqntide::render::render_interactive(math, CANVAS_FONT_PT).unwrap();
             if near_fit {
-                let scale = app.zoom * 96.0 / 72.0;
+                let scale = app.persisted.zoom * 96.0 / 72.0;
                 preview.preview.width_pt = (full_size.x - 12.0 - 4.0) / scale;
                 preview.preview.height_pt = (full_size.y - 20.0 - 4.0) / scale;
             }
-            app.rendered = Some(Rendered {
+            app.canvas_render.rendered = Some(Rendered {
                 placeholders: vec![],
                 image: egui::ColorImage::from_rgba_unmultiplied([1, 1], &[0, 0, 0, 255]),
                 preview,
@@ -113,9 +114,12 @@ fn ayu_canvas_surfaces_adapt_by_theme_and_hide_preset_pickers_in_settings() {
     app.load_math("<math><mi>x</mi></math>", None, None);
 
     // Render preview texture for ink verification.
-    let (mask, preview) =
-        eqntide::render::render_interactive_alpha_scaled(&app.editor.math(), CANVAS_FONT_PT, 1.0)
-            .unwrap();
+    let (mask, preview) = eqntide::render::render_interactive_alpha_scaled(
+        &app.document.editor.math(),
+        CANVAS_FONT_PT,
+        1.0,
+    )
+    .unwrap();
     let img = egui::ColorImage {
         size: [mask.width as usize, mask.height as usize],
         source_size: Vec2::new(mask.width as f32, mask.height as f32),
@@ -125,13 +129,14 @@ fn ayu_canvas_surfaces_adapt_by_theme_and_hide_preset_pickers_in_settings() {
             .map(Color32::from_white_alpha)
             .collect(),
     };
-    app.texture = Some(ctx.load_texture("eq-test", img, egui::TextureOptions::LINEAR));
-    app.rendered = Some(Rendered {
+    app.canvas_render.texture =
+        Some(ctx.load_texture("eq-test", img, egui::TextureOptions::LINEAR));
+    app.canvas_render.rendered = Some(Rendered {
         placeholders: Vec::new(),
         preview,
         image: egui::ColorImage::filled([1, 1], Color32::WHITE),
     });
-    app.requested_key = app.render_key;
+    app.canvas_render.requested_key = app.canvas_render.render_key;
 
     let has_formula_ink = |output: &egui::FullOutput, tex_id: egui::TextureId, ink: Color32| {
         output.shapes.iter().any(|clipped| match &clipped.shape {
@@ -152,7 +157,7 @@ fn ayu_canvas_surfaces_adapt_by_theme_and_hide_preset_pickers_in_settings() {
     // Dark mode defaults directly to Ayu Dark surface + light ink on both canvas and LaTeX source.
     ctx.set_theme(egui::Theme::Dark);
     let dark_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    let tex_id = app.texture.as_ref().unwrap().id();
+    let tex_id = app.canvas_render.texture.as_ref().unwrap().id();
     let latex_rect = ctx
         .read_response(egui::Id::unique("latex-source"))
         .unwrap()
@@ -189,7 +194,7 @@ fn ayu_canvas_surfaces_adapt_by_theme_and_hide_preset_pickers_in_settings() {
     assert!(has_formula_ink(&light_out, tex_id, ayu_light_pal.ink));
 
     // Settings no longer exposes the multi-option canvas preset pickers.
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     let settings_out = run_ui_pass_sized(&ctx, &mut app, Vec2::from(MIN_WINDOW_SIZE));
     for removed in [
         "Light mode canvas",
@@ -260,7 +265,7 @@ fn multiline_latex_scrolls_within_bounds_without_canvas_overlap() {
     assert!((canvas_single.left() - latex_single.left()).abs() <= 1.0);
     assert!((canvas_single.right() - latex_single.right()).abs() <= 1.0);
     // Empty LaTeX box renders muted "Type LaTeX here…" hint in monospace matching latex_font_pt.
-    assert!(app.latex.is_empty());
+    assert!(app.source.latex.is_empty());
     let (hint_pos, hint_color, hint_font) = out
         .shapes
         .iter()
@@ -295,7 +300,10 @@ fn multiline_latex_scrolls_within_bounds_without_canvas_overlap() {
         hint_color,
         ctx.style_of(ctx.theme()).visuals.weak_text_color()
     );
-    assert_eq!(hint_font, egui::FontId::monospace(app.latex_font_pt));
+    assert_eq!(
+        hint_font,
+        egui::FontId::monospace(app.persisted.latex_font_pt)
+    );
     assert!(hint_color.a() < 255);
     assert!(latex_single.contains(hint_pos));
 
@@ -383,7 +391,7 @@ fn multiline_latex_scrolls_within_bounds_without_canvas_overlap() {
             })
     }));
 
-    app.latex.clear();
+    app.source.latex.clear();
     for _ in 0..12 {
         run_ui_pass_frame(&ctx, &mut app, vec![]);
     }
@@ -397,13 +405,13 @@ fn settings_and_about_scrollbars_keep_their_geometry_on_hover_and_drag() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let tokens = ThemeTokens::for_mode(theme == egui::Theme::Dark);
         let scroll_colors = tokens.scrollbar_colors();
-        for tab in [2, 3] {
+        for tab in [AppTab::Settings, AppTab::About] {
             let ctx = egui::Context::default();
             ThemeTokens::apply_style(&ctx);
             ctx.set_theme(theme);
             ctx.style_mut_of(theme, |style| style.animation_time = 0.0);
             let mut app = crate::app::tests::helpers::app();
-            app.tab = tab;
+            app.navigation.tab = tab;
             let size = Vec2::new(MIN_WINDOW_SIZE[0], 180.0);
             for _ in 0..2 {
                 run_ui_pass_sized(&ctx, &mut app, size);
@@ -429,7 +437,7 @@ fn settings_and_about_scrollbars_keep_their_geometry_on_hover_and_drag() {
                 scroll_tracks(&hovered, scroll_colors.track, theme::EDITOR_SCROLLBAR_WIDTH);
             assert!(
                 hovered_tracks.contains(&track),
-                "{theme:?} tab {tab}: {track:?} -> {hovered_tracks:?}"
+                "{theme:?} tab {tab:?}: {track:?} -> {hovered_tracks:?}"
             );
             assert!(
                 scroll_tracks(&hovered, scroll_colors.hover, theme::EDITOR_SCROLLBAR_WIDTH)
@@ -497,7 +505,7 @@ fn about_tab_hides_scrollbar_on_first_frame_after_visiting_settings_and_back() {
     let editor_out = run_frame(&mut app, vec![]);
     let settings_btn = find_icon_center(&editor_out, &app, "settings");
     let _ = run_frame(&mut app, click_events(settings_btn));
-    assert_eq!(app.tab, 2);
+    assert_eq!(app.navigation.tab, AppTab::Settings);
 
     let mut settings_out = egui::FullOutput::default();
     for _ in 0..4 {
@@ -515,12 +523,12 @@ fn about_tab_hides_scrollbar_on_first_frame_after_visiting_settings_and_back() {
 
     let back_btn = find_text_center(&settings_out, |text| text == "Back");
     let _ = run_frame(&mut app, click_events(back_btn));
-    assert_eq!(app.tab, 0);
+    assert_eq!(app.navigation.tab, AppTab::Editor);
     let editor_back_out = run_frame(&mut app, vec![]);
 
     let about_btn = find_icon_center(&editor_back_out, &app, "info-circle");
     let about_first_frame = run_frame(&mut app, click_events(about_btn));
-    assert_eq!(app.tab, 3);
+    assert_eq!(app.navigation.tab, AppTab::About);
     let expected_title = format!("EqnTide {}", crate::version::app_version());
     assert!(
         about_first_frame.shapes.iter().any(|clipped| {
@@ -554,16 +562,16 @@ fn canvas_opacity_updates_equation_canvas_and_latex_box_without_affecting_solid_
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
     let img = egui::ColorImage::filled([32, 32], Color32::from_rgb(40, 120, 210));
-    app.background_texture =
+    app.background.background_texture =
         Some(ctx.load_texture("bg-canvas-op", img, egui::TextureOptions::LINEAR));
-    app.background_mode = BackgroundMode::Image;
-    app.background_opacity = 0.70;
+    app.persisted.background_mode = BackgroundMode::Image;
+    app.persisted.background_opacity = 0.70;
 
     for (theme, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
         ctx.set_theme(theme);
 
         // 100% default keeps Equation Canvas and LaTeX box opaque.
-        app.canvas_opacity = 1.0;
+        app.persisted.canvas_opacity = 1.0;
         let full_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let latex_rect = ctx
             .read_response(egui::Id::unique("latex-source"))
@@ -585,7 +593,7 @@ fn canvas_opacity_updates_equation_canvas_and_latex_box_without_affecting_solid_
 
         // Lowering canvas_opacity applies 38%..=100% directly to both surfaces independently of panel_bg.
         for opacity in [0.65_f32, 0.38_f32] {
-            app.canvas_opacity = opacity;
+            app.persisted.canvas_opacity = opacity;
             let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
             let pal = app.active_canvas_palette(dark);
             let expected_alpha = (opacity * 255.0_f32).round() as u8;
@@ -604,7 +612,7 @@ fn canvas_opacity_updates_equation_canvas_and_latex_box_without_affecting_solid_
         }
 
         // Switching to Solid mode keeps both surfaces 100% opaque even if canvas_opacity < 1.0.
-        app.background_mode = BackgroundMode::Solid;
+        app.persisted.background_mode = BackgroundMode::Solid;
         let solid_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let solid_pal = app.active_canvas_palette(dark);
         assert_eq!(solid_pal.bg.a(), 255);
@@ -619,7 +627,7 @@ fn canvas_opacity_updates_equation_canvas_and_latex_box_without_affecting_solid_
             &clipped.shape,
             egui::Shape::Rect(rect_shape) if rect_shape.fill == solid_pal.bg && rect_shape.rect == latex_rect
         )));
-        app.background_mode = BackgroundMode::Image;
+        app.persisted.background_mode = BackgroundMode::Image;
     }
 }
 
@@ -629,7 +637,7 @@ fn equation_canvas_dims_behind_modals_but_stays_opaque_for_draft_dirty() {
     ThemeTokens::apply_style(&ctx);
     ctx.set_theme(egui::Theme::Dark);
     let mut app = crate::app::tests::helpers::app();
-    app.editor.insert_text("x");
+    app.document.editor.insert_text("x");
     app.mark_canvas_changed();
 
     let pal = app.active_canvas_palette(true);
@@ -663,17 +671,17 @@ fn equation_canvas_dims_behind_modals_but_stays_opaque_for_draft_dirty() {
     assert!(has_full_canvas_frame(&normal_out));
 
     // Pending LaTeX draft disables canvas interaction while keeping the preview fully opaque.
-    app.draft_dirty = true;
+    app.source.draft_dirty = true;
     let draft_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(has_full_canvas_frame(&draft_out));
-    app.draft_dirty = false;
+    app.source.draft_dirty = false;
 
     // Modal dialogs dim the Equation Canvas uniformly with surrounding panels.
-    app.pending = Some(Intent::Close);
+    app.office.pending = Some(Intent::Close);
     let pending_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(!has_full_canvas_frame(&pending_out));
     assert!(has_dimmed_canvas_frame(&pending_out));
-    app.pending = None;
+    app.office.pending = None;
 
     app.matrix_dialog = Some(MatrixDialog::default());
     let matrix_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -737,7 +745,7 @@ fn equation_canvas_ctrl_wheel_zooms_syncs_footer_persists_and_respects_disable_g
             },
         ],
     );
-    assert_eq!(app.zoom, 2.0);
+    assert_eq!(app.persisted.zoom, 2.0);
 
     // Ctrl+Wheel up steps by +10% (200% -> 210%), persists, and syncs footer without changing latex_font_pt.
     let zoomed = run_ui_pass_frame(
@@ -747,8 +755,8 @@ fn equation_canvas_ctrl_wheel_zooms_syncs_footer_persists_and_respects_disable_g
     );
     assert!(has_rendered_text(&zoomed, "210%"));
     assert_eq!(zoomed.platform_output.num_completed_passes, 1);
-    assert_eq!(app.zoom, 2.1);
-    assert_eq!(app.latex_font_pt, settings::DEFAULT_LATEX_FONT_PT);
+    assert_eq!(app.persisted.zoom, 2.1);
+    assert_eq!(app.persisted.latex_font_pt, settings::DEFAULT_LATEX_FONT_PT);
     app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).zoom, 2.1);
     let settled = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -760,13 +768,13 @@ fn equation_canvas_ctrl_wheel_zooms_syncs_footer_persists_and_respects_disable_g
         &mut app,
         ctrl_wheel(canvas_rect.center(), egui::MouseWheelUnit::Point, 8.0),
     );
-    assert_eq!(app.zoom, 2.1);
+    assert_eq!(app.persisted.zoom, 2.1);
     let _ = run_ui_pass_frame(
         &ctx,
         &mut app,
         ctrl_wheel(canvas_rect.center(), egui::MouseWheelUnit::Point, 8.0),
     );
-    assert_eq!(app.zoom, 2.2);
+    assert_eq!(app.persisted.zoom, 2.2);
 
     // Clamps cleanly to 150%..=400% (1.5..=4.0).
     for _ in 0..10 {
@@ -776,7 +784,7 @@ fn equation_canvas_ctrl_wheel_zooms_syncs_footer_persists_and_respects_disable_g
             ctrl_wheel(canvas_rect.center(), egui::MouseWheelUnit::Line, -1.0),
         );
     }
-    assert_eq!(app.zoom, 1.5);
+    assert_eq!(app.persisted.zoom, 1.5);
     app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).zoom, 1.5);
 
@@ -787,21 +795,20 @@ fn equation_canvas_ctrl_wheel_zooms_syncs_footer_persists_and_respects_disable_g
             ctrl_wheel(canvas_rect.center(), egui::MouseWheelUnit::Line, 1.0),
         );
     }
-    assert_eq!(app.zoom, 4.0);
+    assert_eq!(app.persisted.zoom, 4.0);
     app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).zoom, 4.0);
 
     // Dirty draft and active modal suppress Equation Canvas Ctrl+Wheel.
-    app.zoom = 2.0;
     app.persisted.zoom = 2.0;
-    app.draft_dirty = true;
+    app.source.draft_dirty = true;
     let _ = run_ui_pass_frame(
         &ctx,
         &mut app,
         ctrl_wheel(canvas_rect.center(), egui::MouseWheelUnit::Line, 1.0),
     );
-    assert_eq!(app.zoom, 2.0);
-    app.draft_dirty = false;
+    assert_eq!(app.persisted.zoom, 2.0);
+    app.source.draft_dirty = false;
 
     app.matrix_dialog = Some(MatrixDialog::default());
     let _ = run_ui_pass_frame(
@@ -809,7 +816,7 @@ fn equation_canvas_ctrl_wheel_zooms_syncs_footer_persists_and_respects_disable_g
         &mut app,
         ctrl_wheel(canvas_rect.center(), egui::MouseWheelUnit::Line, 1.0),
     );
-    assert_eq!(app.zoom, 2.0);
+    assert_eq!(app.persisted.zoom, 2.0);
     app.matrix_dialog = None;
 
     // Hovering over the open inline \command popup blocks canvas Ctrl+Wheel.
@@ -822,7 +829,7 @@ fn equation_canvas_ctrl_wheel_zooms_syncs_footer_persists_and_respects_disable_g
         &mut app,
         ctrl_wheel(popup_pos, egui::MouseWheelUnit::Line, -1.0),
     );
-    assert_eq!(app.zoom, 2.0);
+    assert_eq!(app.persisted.zoom, 2.0);
 }
 
 #[test]
@@ -858,6 +865,7 @@ fn equation_canvas_ctrl_wheel_anchors_zoom_at_pointer_and_avoids_plain_scroll() 
         })
         .expect("canvas frame");
     let tex_id = app
+        .canvas_render
         .texture
         .as_ref()
         .unwrap_or_else(|| panic!("equation texture missing; status={}", app.status))
@@ -908,7 +916,7 @@ fn equation_canvas_ctrl_wheel_anchors_zoom_at_pointer_and_avoids_plain_scroll() 
     }
     let before_out = run_ui_pass_sized(&ctx, &mut app, view_size);
     let origin_before = eq_rect(&before_out).min;
-    let old_scale = app.zoom * 96.0 / 72.0;
+    let old_scale = app.persisted.zoom * 96.0 / 72.0;
     let eq_point = (anchor_pos - origin_before) / old_scale;
 
     // Ctrl+Wheel up keeps the equation point directly beneath anchor_pos in the same frame.
@@ -927,8 +935,8 @@ fn equation_canvas_ctrl_wheel_anchors_zoom_at_pointer_and_avoids_plain_scroll() 
             },
         ],
     );
-    assert_eq!(app.zoom, 2.1);
-    let new_scale = app.zoom * 96.0 / 72.0;
+    assert_eq!(app.persisted.zoom, 2.1);
+    let new_scale = app.persisted.zoom * 96.0 / 72.0;
     let origin_after_in = eq_rect(&zoom_in_out).min;
     let screen_after_in = origin_after_in + eq_point * new_scale;
     assert!(
@@ -952,7 +960,7 @@ fn equation_canvas_ctrl_wheel_anchors_zoom_at_pointer_and_avoids_plain_scroll() 
             },
         ],
     );
-    assert_eq!(app.zoom, 2.0);
+    assert_eq!(app.persisted.zoom, 2.0);
     let origin_after_out = eq_rect(&zoom_out_out).min;
     let screen_after_out = origin_after_out + eq_point * old_scale;
     assert!(
@@ -961,7 +969,7 @@ fn equation_canvas_ctrl_wheel_anchors_zoom_at_pointer_and_avoids_plain_scroll() 
     );
 
     // At the minimum zoom clamp, Ctrl+Wheel does not accidentally scroll the canvas.
-    app.zoom = 1.5;
+    app.persisted.zoom = 1.5;
     for _ in 0..10 {
         let _ = run_ui_pass_sized(&ctx, &mut app, view_size);
     }
@@ -982,7 +990,7 @@ fn equation_canvas_ctrl_wheel_anchors_zoom_at_pointer_and_avoids_plain_scroll() 
             },
         ],
     );
-    assert_eq!(app.zoom, 1.5);
+    assert_eq!(app.persisted.zoom, 1.5);
     assert_eq!(eq_rect(&clamped_after).min, origin_clamped_before);
 }
 
@@ -991,11 +999,11 @@ fn ctrl_wheel_and_footer_zoom_reraster_at_physical_pixels_after_settle() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.bridge_ready = true;
-    app.zoom = 1.5;
+    app.office.bridge_ready = true;
+    app.persisted.zoom = 1.5;
     let math = eqntide::latex::parse_latex_to_mathml(r"\frac{x}{2}").unwrap();
-    app.editor.replace(&math);
-    app.render_key += 1;
+    app.document.editor.replace(&math);
+    app.canvas_render.render_key += 1;
 
     let dpi = 2.0_f32;
     let run_dpi_frame = |app: &mut App, time_sec: f64, events: Vec<egui::Event>| {
@@ -1013,9 +1021,13 @@ fn ctrl_wheel_and_footer_zoom_reraster_at_physical_pixels_after_settle() {
     warmup.textures_delta.clear();
     let mut initial = run_dpi_frame(&mut app, 1.0, Vec::new());
     initial.textures_delta.clear();
-    let initial_tex = app.texture.as_ref().expect("initial equation texture");
+    let initial_tex = app
+        .canvas_render
+        .texture
+        .as_ref()
+        .expect("initial equation texture");
     let initial_size = initial_tex.size();
-    let preview = &app.rendered.as_ref().unwrap().preview.preview;
+    let preview = &app.canvas_render.rendered.as_ref().unwrap().preview.preview;
     let expected_w_15 = preview.width_pt * 1.5 * (96.0 / 72.0) * dpi;
     assert!(
         (initial_size[0] as f32 - expected_w_15).abs() <= 2.0,
@@ -1064,18 +1076,22 @@ fn ctrl_wheel_and_footer_zoom_reraster_at_physical_pixels_after_settle() {
         ],
     );
     wheel_out.textures_delta.clear();
-    assert_eq!(app.zoom, 1.6);
-    assert!(app.zoom_reraster_deadline.is_some());
-    assert_eq!(app.texture.as_ref().unwrap().size(), initial_size);
+    assert_eq!(app.persisted.zoom, 1.6);
+    assert!(app.canvas_render.zoom_reraster_deadline.is_some());
+    assert_eq!(
+        app.canvas_render.texture.as_ref().unwrap().size(),
+        initial_size
+    );
 
     // Settling triggers re-rasterization at the new target density and stops idle wakeups.
-    let settled_at = app.zoom_reraster_deadline.unwrap() + std::time::Duration::from_millis(5);
+    let settled_at =
+        app.canvas_render.zoom_reraster_deadline.unwrap() + std::time::Duration::from_millis(5);
     app.poll_zoom_reraster(&ctx, settled_at);
     app.sync_render(&ctx);
-    assert!(app.zoom_reraster_deadline.is_none());
-    let size_after_wheel = app.texture.as_ref().unwrap().size();
+    assert!(app.canvas_render.zoom_reraster_deadline.is_none());
+    let size_after_wheel = app.canvas_render.texture.as_ref().unwrap().size();
     assert!(size_after_wheel[0] > initial_size[0]);
-    let key_after_settle = app.render_key;
+    let key_after_settle = app.canvas_render.render_key;
     // Drain the settle frame's texture upload delta, then verify subsequent idle frames upload nothing.
     let mut settle_drain = run_dpi_frame(&mut app, 1.25, Vec::new());
     settle_drain.textures_delta.clear();
@@ -1083,10 +1099,10 @@ fn ctrl_wheel_and_footer_zoom_reraster_at_physical_pixels_after_settle() {
     let had_eq_upload = idle_out
         .textures_delta
         .set
-        .contains_key(&app.texture.as_ref().unwrap().id());
+        .contains_key(&app.canvas_render.texture.as_ref().unwrap().id());
     idle_out.textures_delta.clear();
-    assert_eq!(app.render_key, key_after_settle);
-    assert!(app.zoom_reraster_deadline.is_none());
+    assert_eq!(app.canvas_render.render_key, key_after_settle);
+    assert!(app.canvas_render.zoom_reraster_deadline.is_none());
     assert!(!had_eq_upload);
 
     // Footer Zoom wheel adjustment also schedules debounced re-rasterization.
@@ -1106,14 +1122,14 @@ fn ctrl_wheel_and_footer_zoom_reraster_at_physical_pixels_after_settle() {
         ],
     );
     footer_wheel.textures_delta.clear();
-    assert!(app.zoom > 1.6);
-    assert!(app.zoom_reraster_deadline.is_some());
+    assert!(app.persisted.zoom > 1.6);
+    assert!(app.canvas_render.zoom_reraster_deadline.is_some());
     let footer_settled_at =
-        app.zoom_reraster_deadline.unwrap() + std::time::Duration::from_millis(5);
+        app.canvas_render.zoom_reraster_deadline.unwrap() + std::time::Duration::from_millis(5);
     app.poll_zoom_reraster(&ctx, footer_settled_at);
     app.sync_render(&ctx);
-    assert!(app.zoom_reraster_deadline.is_none());
-    assert!(app.texture.as_ref().unwrap().size()[0] > size_after_wheel[0]);
+    assert!(app.canvas_render.zoom_reraster_deadline.is_none());
+    assert!(app.canvas_render.texture.as_ref().unwrap().size()[0] > size_after_wheel[0]);
 }
 
 #[test]
@@ -1121,11 +1137,11 @@ fn dpi_change_triggers_debounced_reraster_at_new_density() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.bridge_ready = true;
-    app.zoom = 2.0;
+    app.office.bridge_ready = true;
+    app.persisted.zoom = 2.0;
     let math = eqntide::latex::parse_latex_to_mathml(r"\frac{x+1}{y}").unwrap();
-    app.editor.replace(&math);
-    app.render_key += 1;
+    app.document.editor.replace(&math);
+    app.canvas_render.render_key += 1;
 
     let run_with_dpi = |app: &mut App, dpi: f32, time_sec: f64| {
         ctx.set_pixels_per_point(dpi);
@@ -1140,22 +1156,23 @@ fn dpi_change_triggers_debounced_reraster_at_new_density() {
     };
 
     run_with_dpi(&mut app, 1.0, 1.0);
-    let size_1x = app.texture.as_ref().unwrap().size();
-    assert!(app.zoom_reraster_deadline.is_none());
+    let size_1x = app.canvas_render.texture.as_ref().unwrap().size();
+    assert!(app.canvas_render.zoom_reraster_deadline.is_none());
 
     run_with_dpi(&mut app, 2.0, 1.1);
     assert!(
-        app.zoom_reraster_deadline.is_some(),
+        app.canvas_render.zoom_reraster_deadline.is_some(),
         "ppp={}, rendered_scale={:?}, target_scale={}",
         ctx.pixels_per_point(),
-        app.rendered_raster_scale,
+        app.canvas_render.rendered_raster_scale,
         app.target_canvas_raster_scale(&ctx)
     );
-    let settled_at = app.zoom_reraster_deadline.unwrap() + std::time::Duration::from_millis(5);
+    let settled_at =
+        app.canvas_render.zoom_reraster_deadline.unwrap() + std::time::Duration::from_millis(5);
     app.poll_zoom_reraster(&ctx, settled_at);
     app.sync_render(&ctx);
-    assert!(app.zoom_reraster_deadline.is_none());
-    let size_2x = app.texture.as_ref().unwrap().size();
+    assert!(app.canvas_render.zoom_reraster_deadline.is_none());
+    let size_2x = app.canvas_render.texture.as_ref().unwrap().size();
     assert!(size_2x[0] >= size_1x[0] * 2 - 2);
 }
 
@@ -1164,12 +1181,12 @@ fn oversized_equation_clamps_to_max_texture_side_without_reraster_loop() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.bridge_ready = true;
-    app.zoom = 4.0;
+    app.office.bridge_ready = true;
+    app.persisted.zoom = 4.0;
     let wide =
         MathNode::with_children("math", (0..60).map(|_| MathNode::leaf("mi", "M")).collect());
-    app.editor.replace(&wide);
-    app.render_key += 1;
+    app.document.editor.replace(&wide);
+    app.canvas_render.render_key += 1;
 
     let run_bounded = |app: &mut App, time_sec: f64| {
         ctx.set_pixels_per_point(2.0);
@@ -1186,17 +1203,18 @@ fn oversized_equation_clamps_to_max_texture_side_without_reraster_loop() {
 
     run_bounded(&mut app, 1.0);
     let tex_size = app
+        .canvas_render
         .texture
         .as_ref()
         .expect("clamped equation texture")
         .size();
     assert!(tex_size[0] <= 1024 && tex_size[1] <= 1024);
-    assert!(app.zoom_reraster_deadline.is_none());
+    assert!(app.canvas_render.zoom_reraster_deadline.is_none());
 
-    let key_after = app.render_key;
+    let key_after = app.canvas_render.render_key;
     run_bounded(&mut app, 1.2);
-    assert_eq!(app.render_key, key_after);
-    assert!(app.zoom_reraster_deadline.is_none());
+    assert_eq!(app.canvas_render.render_key, key_after);
+    assert!(app.canvas_render.zoom_reraster_deadline.is_none());
 }
 
 #[test]
@@ -1204,16 +1222,23 @@ fn canvas_edit_at_zoom_deadline_rasterizes_only_the_edited_equation() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.bridge_ready = true;
+    app.office.bridge_ready = true;
     assert!(app.load_math("<math><mi>x</mi></math>", None, None));
     for _ in 0..3 {
         run_ui_pass_frame(&ctx, &mut app, vec![]);
     }
-    let previous_key = app.render_key;
-    let previous_width = app.rendered.as_ref().unwrap().preview.preview.width_pt;
-    let texture_id = app.texture.as_ref().unwrap().id();
-    app.zoom = 4.0;
-    app.zoom_reraster_deadline = Some(Instant::now());
+    let previous_key = app.canvas_render.render_key;
+    let previous_width = app
+        .canvas_render
+        .rendered
+        .as_ref()
+        .unwrap()
+        .preview
+        .preview
+        .width_pt;
+    let texture_id = app.canvas_render.texture.as_ref().unwrap().id();
+    app.persisted.zoom = 4.0;
+    app.canvas_render.zoom_reraster_deadline = Some(Instant::now());
     let mut output = ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
@@ -1228,16 +1253,28 @@ fn canvas_edit_at_zoom_deadline_rasterizes_only_the_edited_equation() {
         .get(&texture_id)
         .map_or(0, |deltas| deltas.len());
     output.textures_delta.clear();
-    assert!(app.latex.contains('y'));
-    assert_eq!(app.render_key, previous_key + 1);
-    assert_eq!(app.requested_key, app.render_key);
-    assert_eq!(uploads, 1);
-    assert!(app.zoom_reraster_deadline.is_none());
+    assert!(app.source.latex.contains('y'));
+    assert_eq!(app.canvas_render.render_key, previous_key + 1);
     assert_eq!(
-        app.rendered_raster_scale,
+        app.canvas_render.requested_key,
+        app.canvas_render.render_key
+    );
+    assert_eq!(uploads, 1);
+    assert!(app.canvas_render.zoom_reraster_deadline.is_none());
+    assert_eq!(
+        app.canvas_render.rendered_raster_scale,
         Some(app.target_canvas_raster_scale(&ctx))
     );
-    assert!(app.rendered.as_ref().unwrap().preview.preview.width_pt > previous_width);
+    assert!(
+        app.canvas_render
+            .rendered
+            .as_ref()
+            .unwrap()
+            .preview
+            .preview
+            .width_pt
+            > previous_width
+    );
 }
 
 #[test]
@@ -1245,7 +1282,7 @@ fn canvas_zoom_uses_current_hit_area_after_resize() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.bridge_ready = true;
+    app.office.bridge_ready = true;
     let render = |app: &mut App, height: f32, events: Vec<egui::Event>| {
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -1272,8 +1309,8 @@ fn canvas_zoom_uses_current_hit_area_after_resize() {
     };
     render(&mut app, 900.0, vec![]);
     render(&mut app, 570.0, wheel());
-    assert_eq!(app.zoom, 2.0);
+    assert_eq!(app.persisted.zoom, 2.0);
     let enlarged = render(&mut app, 900.0, wheel());
-    assert_eq!(app.zoom, 2.1);
+    assert_eq!(app.persisted.zoom, 2.1);
     assert!(has_rendered_text(&enlarged, "210%"));
 }

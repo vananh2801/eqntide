@@ -1,5 +1,7 @@
 //! Blocking I/O adapters. All bridge requests run off the GUI thread.
 
+use crate::i18n::TextKey;
+use crate::status::StatusMessage;
 use crate::Event;
 use crate::EventSender as Sender;
 use eqntide_bridge::{DesktopWindowRequest, HealthResponse, WindowRequestCallback};
@@ -16,14 +18,20 @@ pub fn agent() -> ureq::Agent {
 }
 
 /// Loads the per-user authentication token used to talk to the local bridge server.
-pub fn bridge_token() -> Result<String, String> {
-    let path = eqntide_bridge::bridge_token_path()
-        .ok_or_else(|| "Could not resolve per-user bridge token path".to_string())?;
-    let raw = std::fs::read_to_string(&path)
-        .map_err(|err| format!("Failed to read bridge token '{}': {err}", path.display()))?;
+fn bridge_token() -> Result<String, StatusMessage> {
+    let path = eqntide_bridge::bridge_token_path().ok_or(TextKey::BridgeTokenPathError)?;
+    let raw = std::fs::read_to_string(&path).map_err(|err| {
+        StatusMessage::format(
+            TextKey::BridgeTokenReadError,
+            &[
+                ("path", &path.display().to_string()),
+                ("err", &err.to_string()),
+            ],
+        )
+    })?;
     let token = raw.trim();
     if token.is_empty() {
-        return Err("Bridge authentication token is empty".into());
+        return Err(TextKey::BridgeEmptyToken.into());
     }
     Ok(token.to_owned())
 }
@@ -58,15 +66,18 @@ pub fn post_with_base(
 }
 
 /// Performs an authenticated GET request against the local EqnTide bridge.
-pub fn get(path: &str) -> Result<serde_json::Value, String> {
+pub(crate) fn get(path: &str) -> Result<serde_json::Value, StatusMessage> {
     let token = bridge_token()?;
-    get_with_base("http://127.0.0.1:17890", path, &token)
+    get_with_base("http://127.0.0.1:17890", path, &token).map_err(StatusMessage::from)
 }
 
 /// Performs an authenticated JSON POST request against the local EqnTide bridge.
-pub fn post(path: &str, body: &impl serde::Serialize) -> Result<serde_json::Value, String> {
+pub(crate) fn post(
+    path: &str,
+    body: &impl serde::Serialize,
+) -> Result<serde_json::Value, StatusMessage> {
     let token = bridge_token()?;
-    post_with_base("http://127.0.0.1:17890", path, body, &token)
+    post_with_base("http://127.0.0.1:17890", path, body, &token).map_err(StatusMessage::from)
 }
 
 /// Spawns or attaches to the local EqnTide bridge HTTP server on port 17890.
@@ -76,14 +87,17 @@ pub fn start_bridge(tx: Sender<Event>) {
         let callback: WindowRequestCallback = Arc::new(move |req: DesktopWindowRequest| {
             let _ = events.send(Event::Window(req));
         });
-        let result = match eqntide_bridge::start_bridge_server_with_window_requests(
-            "127.0.0.1:17890",
-            Some(callback),
-        ) {
+        let result = match eqntide_bridge::start_bridge_server(eqntide_bridge::BridgeServerConfig {
+            window_callback: Some(callback),
+            ..eqntide_bridge::BridgeServerConfig::new("127.0.0.1:17890")
+        }) {
             Ok(handle) => Ok(Some(handle)),
-            Err(err) => healthy()
-                .map(|_| None)
-                .map_err(|reason| format!("Bridge unavailable: {err} ({reason})")),
+            Err(err) => healthy().map(|_| None).map_err(|reason| {
+                StatusMessage::with_messages(
+                    TextKey::BridgeUnavailable,
+                    [("err", err.to_string().into()), ("reason", reason)],
+                )
+            }),
         };
         #[cfg(target_os = "macos")]
         let connected = result.is_ok();
@@ -94,13 +108,13 @@ pub fn start_bridge(tx: Sender<Event>) {
             match configure(Action::Startup) {
                 Ok(0) => {}
                 Ok(_) => {
-                    let _ = tx.send(Event::WpsNotice(
-                        "WPS add-ins updated. Quit and reopen WPS.".into(),
-                    ));
+                    let _ = tx.send(Event::WpsNotice(TextKey::BridgeWpsUpdated.into()));
                 }
                 Err(error) => {
-                    let _ = tx.send(Event::WpsNotice(format!(
-                        "WPS setup failed: {error}. Retry with eqntide-cli --wps repair."
+                    let _ = tx.send(Event::WpsNotice(StatusMessage::with_detail(
+                        TextKey::BridgeWpsSetupFailed,
+                        "error",
+                        error,
                     )));
                 }
             }
@@ -128,7 +142,7 @@ pub fn open_folder(path: &std::path::Path) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
-fn healthy() -> Result<(), String> {
+fn healthy() -> Result<(), StatusMessage> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(2)))
         .proxy(None)
@@ -160,12 +174,12 @@ fn healthy() -> Result<(), String> {
                 .status()
                 .map_err(|err| err.to_string())?;
             if !status.success() || get("/target")?["status"] != "ok" {
-                return Err("Bridge does not belong to this login".into());
+                return Err(TextKey::BridgeWrongLogin.into());
             }
         }
         Ok(())
     } else {
-        Err("Port 17890 is occupied by another service".into())
+        Err(TextKey::BridgePortOccupied.into())
     }
 }
 
@@ -176,15 +190,19 @@ mod tests {
     #[test]
     fn runtime_client_authenticates_against_token_protected_bridge() {
         let token = "test-bridge-token-0123456789abcdef".to_string();
-        let server =
-            eqntide_bridge::start_bridge_server_with_token("127.0.0.1:0", None, token.clone())
-                .unwrap();
+        let server = eqntide_bridge::start_bridge_server(eqntide_bridge::BridgeServerConfig {
+            auth_token: Some(token.clone()),
+            ..eqntide_bridge::BridgeServerConfig::new("127.0.0.1:0")
+        })
+        .unwrap();
         let base = format!("http://{}", server.addr());
-        let sid = server.session_manager().create_session(
-            "<math><mi>x</mi></math>".into(),
-            None,
-            Some(12.0),
-        );
+        let sid = server
+            .session_manager()
+            .create_session(eqntide_bridge::NewSessionRequest {
+                initial_mathml: "<math><mi>x</mi></math>".into(),
+                initial_font_pt: Some(12.0),
+                ..eqntide_bridge::NewSessionRequest::default()
+            });
 
         assert!(get_with_base(&base, &format!("/session/{sid}"), "wrong-token").is_err());
         let fetched =

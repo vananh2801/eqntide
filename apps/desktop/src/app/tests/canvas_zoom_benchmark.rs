@@ -41,10 +41,10 @@ fn read_proc_memory_kb() -> (u64, u64) {
 
 fn load_equation(app: &mut App, latex: &str) {
     let math = eqntide::latex::parse_latex_to_mathml(latex).expect("benchmark equation parses");
-    app.editor.replace(&math);
-    app.latex = latex.to_owned();
-    app.draft_dirty = false;
-    app.render_key += 1;
+    app.document.editor.replace(&math);
+    app.source.latex = latex.to_owned();
+    app.source.draft_dirty = false;
+    app.canvas_render.render_key += 1;
 }
 
 fn make_input(dpi: f32, time_sec: f64, events: Vec<egui::Event>) -> egui::RawInput {
@@ -89,7 +89,7 @@ fn canvas_zoom_benchmark() {
                     let ctx = egui::Context::default();
                     ThemeTokens::apply_style(&ctx);
                     let mut app = crate::app::tests::helpers::app();
-                    app.bridge_ready = true;
+                    app.office.bridge_ready = true;
                     app.gpu_profile = profile;
                     load_equation(&mut app, latex);
 
@@ -108,8 +108,8 @@ fn canvas_zoom_benchmark() {
                     );
                     warmup_out.textures_delta.clear();
 
-                    app.zoom = zoom;
-                    app.render_key += 1;
+                    app.persisted.zoom = zoom;
+                    app.canvas_render.render_key += 1;
 
                     let render_started = Instant::now();
                     app.sync_render(&ctx);
@@ -178,9 +178,9 @@ fn canvas_zoom_benchmark() {
                 let ctx = egui::Context::default();
                 ThemeTokens::apply_style(&ctx);
                 let mut app = crate::app::tests::helpers::app();
-                app.bridge_ready = true;
+                app.office.bridge_ready = true;
                 app.gpu_profile = profile;
-                app.zoom = 1.5;
+                app.persisted.zoom = 1.5;
                 load_equation(&mut app, latex);
                 let mut renderer = EguiSoftwareRender::new(ColorFieldOrder::Rgba);
 
@@ -222,7 +222,7 @@ fn canvas_zoom_benchmark() {
                     let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
                     sweep_ui_us += ui_started.elapsed().as_micros() as u64;
 
-                    let eq_id = app.texture.as_ref().map(|tex| tex.id());
+                    let eq_id = app.canvas_render.texture.as_ref().map(|tex| tex.id());
                     for (tex_id, deltas) in &output.textures_delta.set {
                         for delta in deltas {
                             let bytes = delta.image.size().iter().product::<usize>() * 4;
@@ -252,7 +252,7 @@ fn canvas_zoom_benchmark() {
                 let settle_prims = ctx.tessellate(settle_out.shapes, settle_out.pixels_per_point);
                 sweep_ui_us += ui_started.elapsed().as_micros() as u64;
 
-                let eq_id = app.texture.as_ref().map(|tex| tex.id());
+                let eq_id = app.canvas_render.texture.as_ref().map(|tex| tex.id());
                 for (tex_id, deltas) in &settle_out.textures_delta.set {
                     for delta in deltas {
                         let bytes = delta.image.size().iter().product::<usize>() * 4;
@@ -272,12 +272,16 @@ fn canvas_zoom_benchmark() {
                 settle_out.textures_delta.clear();
                 sweep_software_us += paint_started.elapsed().as_micros() as u64;
 
-                let final_eq_size = app.texture.as_ref().map_or([0, 0], |tex| tex.size());
+                let final_eq_size = app
+                    .canvas_render
+                    .texture
+                    .as_ref()
+                    .map_or([0, 0], |tex| tex.size());
                 sweep_records.push(serde_json::json!({
                     "equation": eq_name,
                     "profile": profile_name,
                     "dpi": dpi,
-                    "final_zoom": app.zoom,
+                    "final_zoom": app.persisted.zoom,
                     "final_equation_texture_size": final_eq_size,
                     "sweep_ui_us": sweep_ui_us,
                     "sweep_software_us": sweep_software_us,

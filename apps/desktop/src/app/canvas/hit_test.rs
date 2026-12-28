@@ -10,7 +10,7 @@ impl App {
         origin: Pos2,
         scale: f32,
     ) -> Option<Caret> {
-        let rendered = self.rendered.as_ref()?;
+        let rendered = self.canvas_render.rendered.as_ref()?;
         let point = ((pos - origin) / scale).to_pos2();
         let contains = |region: &eqntide::render::HitRegion, margin: f32| {
             point.x >= region.x - margin
@@ -33,7 +33,7 @@ impl App {
                     .max_by_key(|region| region.path.len())
             });
         let Some(matched) = matched else {
-            let root_id = self.editor.root().id;
+            let root_id = self.document.editor.root().id;
             let root_region = self.hit_region(root_id).or_else(|| {
                 rendered
                     .preview
@@ -43,25 +43,27 @@ impl App {
                     .cloned()
             });
             if root_region.is_some_and(|root| point.x < root.x) {
-                return self.editor.canonical_stops().into_iter().next();
+                return self.document.editor.canonical_stops().into_iter().next();
             }
             return self
+                .document
                 .editor
                 .trailing_caret_in(root_id)
-                .and_then(|caret| self.editor.canonicalize_caret(caret))
-                .or_else(|| self.editor.canonical_stops().into_iter().last());
+                .and_then(|caret| self.document.editor.canonicalize_caret(caret))
+                .or_else(|| self.document.editor.canonical_stops().into_iter().last());
         };
         let mut path = matched.path.clone();
         let id = loop {
-            if let Some(id) = self.editor.id_at_path(&path) {
+            if let Some(id) = self.document.editor.id_at_path(&path) {
                 break id;
             }
             path.pop()?;
         };
         let mut id = id;
         for depth in 0..=path.len() {
-            if let Some(ancestor) = self.editor.id_at_path(&path[..depth]) {
+            if let Some(ancestor) = self.document.editor.id_at_path(&path[..depth]) {
                 if self
+                    .document
                     .editor
                     .node(ancestor)
                     .is_some_and(|node| node.is_opaque())
@@ -72,7 +74,7 @@ impl App {
                 }
             }
         }
-        let node = self.editor.node(id)?;
+        let node = self.document.editor.node(id)?;
         // Unknown elements are selected atomically, never flattened into text.
         if node.is_opaque() {
             return Some(Caret {
@@ -84,12 +86,12 @@ impl App {
             return self.fence_delimiter_click_caret(id, &path, matched, point.x);
         }
         if node.is_token() {
-            let stops = self.editor.canonical_stops();
+            let stops = self.document.editor.canonical_stops();
             if !stops.iter().any(|stop| stop.node == id) {
                 return self
                     .nearest_canonical_stop(&stops, Some(&path), point)
                     .or_else(|| {
-                        self.editor.canonicalize_caret(Caret {
+                        self.document.editor.canonicalize_caret(Caret {
                             node: id,
                             offset: 0,
                         })
@@ -121,6 +123,7 @@ impl App {
                     offset: 0,
                 };
                 return self
+                    .document
                     .editor
                     .canonicalize_caret(candidate)
                     .or(Some(candidate));
@@ -139,6 +142,7 @@ impl App {
                     offset: 0,
                 };
                 return self
+                    .document
                     .editor
                     .canonicalize_caret(candidate)
                     .or(Some(candidate));
@@ -161,6 +165,7 @@ impl App {
                             offset: prev_child.text.chars().count(),
                         };
                         return self
+                            .document
                             .editor
                             .canonicalize_caret(candidate)
                             .or(Some(candidate));
@@ -169,25 +174,31 @@ impl App {
             }
             if offset == node.children.len() {
                 let trailing = self
+                    .document
                     .editor
                     .trailing_caret_in(id)
                     .unwrap_or(Caret { node: id, offset });
-                return self.editor.canonicalize_caret(trailing).or(Some(trailing));
+                return self
+                    .document
+                    .editor
+                    .canonicalize_caret(trailing)
+                    .or(Some(trailing));
             }
             let candidate = Caret { node: id, offset };
             let next_child = &node.children[offset];
             if next_child.is_fence_delimiter() || self.hit_region(next_child.id).is_none() {
                 return self
+                    .document
                     .editor
                     .canonicalize_caret(candidate)
                     .or(Some(candidate));
             }
             return Some(candidate);
         }
-        let stops = self.editor.canonical_stops();
+        let stops = self.document.editor.canonical_stops();
         self.nearest_canonical_stop(&stops, Some(&path), point)
             .or_else(|| {
-                self.editor.canonicalize_caret(Caret {
+                self.document.editor.canonicalize_caret(Caret {
                     node: id,
                     offset: 0,
                 })

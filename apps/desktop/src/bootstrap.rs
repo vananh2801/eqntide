@@ -14,17 +14,8 @@ pub(crate) fn log_file_path(filename: &str) -> Option<std::path::PathBuf> {
 }
 
 fn desktop_viewport() -> eframe::egui::ViewportBuilder {
-    let icon =
-        eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/brand/icon.png")).ok();
-    let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_app_id("eqntide")
-        .with_title("EqnTide — Equation Editor")
-        .with_inner_size(app::MIN_WINDOW_SIZE)
-        .with_min_inner_size(app::MIN_WINDOW_SIZE);
-    if let Some(icon) = icon {
-        viewport = viewport.with_icon(icon);
-    }
-    viewport
+    crate::window::viewport("EqnTide — Equation Editor", app::MIN_WINDOW_SIZE)
+        .with_min_inner_size(app::MIN_WINDOW_SIZE)
 }
 
 fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
@@ -96,9 +87,7 @@ fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         config
     };
 
-    let selected = select_renderer(use_software, use_wgpu, use_glow, || {
-        probe_wgpu_adapter(&wgpu_options)
-    });
+    let selected = select_renderer(use_software, use_wgpu, use_glow);
 
     match selected {
         SelectedRenderer::Wgpu => {
@@ -216,30 +205,13 @@ mod tests {
     }
 
     #[test]
-    fn renderer_selection_prefers_explicit_overrides_and_falls_back_on_cpu_adapters() {
+    fn renderer_selection_respects_explicit_overrides() {
         assert_eq!(
-            select_renderer(true, true, true, || AdapterProbe::HardwareWgpu),
+            select_renderer(true, true, true),
             SelectedRenderer::Software
         );
-        assert_eq!(
-            select_renderer(false, true, true, || AdapterProbe::SoftwareWgpu),
-            SelectedRenderer::Wgpu
-        );
-        assert_eq!(
-            select_renderer(false, false, true, || AdapterProbe::HardwareWgpu),
-            SelectedRenderer::Glow
-        );
-        assert_eq!(
-            select_renderer(false, false, false, || AdapterProbe::HardwareWgpu),
-            SelectedRenderer::Wgpu
-        );
-        assert_eq!(
-            select_renderer(false, false, false, || AdapterProbe::SoftwareWgpu),
-            SelectedRenderer::Software
-        );
-        assert_eq!(
-            select_renderer(false, false, false, || AdapterProbe::Unavailable),
-            SelectedRenderer::Software
-        );
+        assert_eq!(select_renderer(false, true, true), SelectedRenderer::Wgpu);
+        assert_eq!(select_renderer(false, false, true), SelectedRenderer::Glow);
+        assert_eq!(select_renderer(false, false, false), SelectedRenderer::Wgpu);
     }
 }

@@ -59,7 +59,7 @@ impl App {
                         (search_has_focus, search_activated) =
                             self.draw_palette_shortcut_filters(ui, tokens);
 
-                        let can_reset = !self.shortcuts.is_default();
+                        let can_reset = !self.shortcut_ui.shortcuts.is_default();
                         if attach_tooltip(
                             ui.add_enabled(
                                 can_reset,
@@ -70,10 +70,10 @@ impl App {
                         )
                         .clicked()
                         {
-                            self.shortcuts = ShortcutMap::default_map();
-                            self.shortcut_capture = None;
-                            self.shortcut_capture_error = None;
-                            self.shortcut_conflict = None;
+                            self.shortcut_ui.shortcuts = ShortcutMap::default_map();
+                            self.shortcut_ui.shortcut_capture = None;
+                            self.shortcut_ui.shortcut_capture_error = None;
+                            self.shortcut_ui.shortcut_conflict = None;
                             self.sync_shortcut_overrides();
                         }
                     });
@@ -81,14 +81,14 @@ impl App {
             );
 
             if search_activated {
-                self.shortcut_capture = None;
-                self.shortcut_capture_error = None;
+                self.shortcut_ui.shortcut_capture = None;
+                self.shortcut_ui.shortcut_capture_error = None;
             }
 
-            if self.shortcut_capture.is_some()
+            if self.shortcut_ui.shortcut_capture.is_some()
                 && !search_has_focus
                 && ui.is_enabled()
-                && self.shortcut_conflict.is_none()
+                && self.shortcut_ui.shortcut_conflict.is_none()
                 && !egui::Popup::is_any_open(ui.ctx())
             {
                 self.process_shortcut_capture(ui.ctx());
@@ -104,7 +104,13 @@ impl App {
             ui.horizontal_top(|ui| {
                 let item_spacing_x = ui.spacing().item_spacing.x;
                 ui.spacing_mut().item_spacing.x = 0.0;
-                draw_system_shortcuts_group(ui, tokens, self.language, left_width, item_spacing_x);
+                draw_system_shortcuts_group(
+                    ui,
+                    tokens,
+                    self.persisted.language,
+                    left_width,
+                    item_spacing_x,
+                );
                 ui.add_space(SHORTCUT_COLUMN_GAP);
                 ui.allocate_ui_with_layout(
                     Vec2::new(right_width, 0.0),
@@ -112,8 +118,8 @@ impl App {
                     |ui| {
                         ui.spacing_mut().item_spacing.x = item_spacing_x;
                         ui.set_width(right_width);
-                        if let Some(target_source) = self.shortcut_capture {
-                            if let Some(error_msg) = &self.shortcut_capture_error {
+                        if let Some(target_source) = self.shortcut_ui.shortcut_capture {
+                            if let Some(error_msg) = &self.shortcut_ui.shortcut_capture_error {
                                 ui.label(
                                     egui::RichText::new(error_msg)
                                         .small()
@@ -121,7 +127,7 @@ impl App {
                                 );
                             } else {
                                 let target_label = crate::i18n::palette_item_label(
-                                    self.language,
+                                    self.persisted.language,
                                     shortcuts::palette_label(target_source),
                                 );
                                 ui.label(
@@ -151,21 +157,22 @@ impl App {
         ui: &mut egui::Ui,
         tokens: ThemeTokens,
     ) -> (bool, bool) {
-        let selected_text = match self.shortcut_filter {
+        let selected_text = match self.shortcut_ui.shortcut_filter {
             ShortcutCategoryFilter::All => self.tr(TextKey::ShortcutsAllCategories),
             ShortcutCategoryFilter::AssignedOnly => self.tr(TextKey::ShortcutsAssignedOnly),
-            ShortcutCategoryFilter::Group(group_id) => palette::ui_group(group_id)
-                .map_or(group_id, |group| {
-                    crate::i18n::palette_group_label(self.language, group.id, group.label)
-                }),
+            ShortcutCategoryFilter::Group(group_id) => {
+                palette::ui_group(group_id).map_or(group_id, |group| {
+                    crate::i18n::palette_group_label(self.persisted.language, group.id, group.label)
+                })
+            }
         };
         let all_categories = self.tr(TextKey::ShortcutsAllCategories);
         let assigned_only = self.tr(TextKey::ShortcutsAssignedOnly);
-        let language = self.language;
-        let before_filter = self.shortcut_filter;
+        let language = self.persisted.language;
+        let before_filter = self.shortcut_ui.shortcut_filter;
         let combo_resp = ui::dropdown::Selector::new(
             ui,
-            &mut self.ui_icons,
+            &mut self.palette.ui_icons,
             tokens,
             "shortcut-category-filter",
             196.0,
@@ -174,7 +181,13 @@ impl App {
         .show(egui::RectAlign::BOTTOM_START, |ui| {
             let mut render_option = |value: ShortcutCategoryFilter, label: &str| {
                 attach_tooltip(
-                    ui::dropdown::select_value(ui, tokens, &mut self.shortcut_filter, value, label),
+                    ui::dropdown::select_value(
+                        ui,
+                        tokens,
+                        &mut self.shortcut_ui.shortcut_filter,
+                        value,
+                        label,
+                    ),
                     label,
                 );
             };
@@ -191,12 +204,13 @@ impl App {
             serde_json::json!([combo_resp.rect.center().x, combo_resp.rect.center().y])
         });
         attach_tooltip(combo_resp, self.tr(TextKey::ShortcutsCategoryFilterTooltip));
-        let mut search_activated = self.shortcut_filter != before_filter;
+        let mut search_activated = self.shortcut_ui.shortcut_filter != before_filter;
 
         let search_hint = self.tr(TextKey::ShortcutsSearch);
         let search_resp = ui.add_sized(
             [240.0, theme::BUTTON_HEIGHT],
-            egui::TextEdit::singleline(&mut self.shortcut_search).hint_text(search_hint),
+            egui::TextEdit::singleline(&mut self.shortcut_ui.shortcut_search)
+                .hint_text(search_hint),
         );
         let search_resp = attach_tooltip(search_resp, self.tr(TextKey::ShortcutsSearchTooltip));
         let search_has_focus = search_resp.has_focus();
@@ -247,9 +261,10 @@ impl App {
                         let sources = rows[first..end].iter().map(|row| row.source).collect();
                         self.ensure_palette_sources(ui.ctx(), sources, SHORTCUT_ICON_SIZE);
                         for row in visible_rows {
-                            let is_recording = self.shortcut_capture == Some(row.source);
-                            let binding = self.shortcuts.binding_for(row.source);
-                            let atlas_uv = self.palette_atlas.as_ref().and_then(|atlas| {
+                            let is_recording =
+                                self.shortcut_ui.shortcut_capture == Some(row.source);
+                            let binding = self.shortcut_ui.shortcuts.binding_for(row.source);
+                            let atlas_uv = self.palette.palette_atlas.as_ref().and_then(|atlas| {
                                 atlas.entries.get(row.source).map(|entry| (atlas, entry))
                             });
 
@@ -272,7 +287,7 @@ impl App {
                                         attach_hover_text(
                                             preview,
                                             crate::i18n::palette_item_label(
-                                                self.language,
+                                                self.persisted.language,
                                                 row.label,
                                             ),
                                         );
@@ -361,7 +376,7 @@ impl App {
                                                     attach_hover_text(
                                                         source_label,
                                                         crate::i18n::palette_item_label(
-                                                            self.language,
+                                                            self.persisted.language,
                                                             row.label,
                                                         ),
                                                     );
@@ -391,20 +406,20 @@ impl App {
         }
 
         if let Some(clear_source) = clicked_clear {
-            self.shortcuts.clear_binding(clear_source);
+            self.shortcut_ui.shortcuts.clear_binding(clear_source);
             self.sync_shortcut_overrides();
-            if self.shortcut_capture == Some(clear_source) {
-                self.shortcut_capture = None;
-                self.shortcut_capture_error = None;
+            if self.shortcut_ui.shortcut_capture == Some(clear_source) {
+                self.shortcut_ui.shortcut_capture = None;
+                self.shortcut_ui.shortcut_capture_error = None;
             }
             ui.ctx().request_repaint();
         } else if let Some((record_source, was_recording)) = clicked_record {
             if was_recording {
-                self.shortcut_capture = None;
-                self.shortcut_capture_error = None;
+                self.shortcut_ui.shortcut_capture = None;
+                self.shortcut_ui.shortcut_capture_error = None;
             } else {
-                self.shortcut_capture = Some(record_source);
-                self.shortcut_capture_error = None;
+                self.shortcut_ui.shortcut_capture = Some(record_source);
+                self.shortcut_ui.shortcut_capture_error = None;
                 ui.ctx().memory_mut(|mem| {
                     if let Some(focused) = mem.focused() {
                         mem.surrender_focus(focused);

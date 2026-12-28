@@ -1,6 +1,7 @@
 //! Runtime install-mode detection and platform-specific update execution.
 
 use super::{portable, InstallMode, UpdateInstallOutcome};
+use crate::{i18n::TextKey, status::StatusMessage};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -43,7 +44,7 @@ pub(crate) fn format_nsis_update_args(install_dir: &Path) -> String {
 pub(super) fn install_verified_update(
     staged_path: &Path,
     mode: &InstallMode,
-) -> Result<UpdateInstallOutcome, String> {
+) -> Result<UpdateInstallOutcome, StatusMessage> {
     match mode {
         InstallMode::WindowsNsis { install_dir } => {
             run_windows_nsis_install(staged_path, install_dir)
@@ -59,9 +60,7 @@ pub(super) fn install_verified_update(
                 .arg(path)
                 .status()
         }),
-        InstallMode::ManualFallback => {
-            Err("In-app update installation is unavailable for this installation.".into())
-        }
+        InstallMode::ManualFallback => Err(TextKey::UpdateInstallUnavailable.into()),
     }
 }
 
@@ -76,14 +75,17 @@ fn macos_install_mode(path: &Path, arm64: bool) -> InstallMode {
 fn open_macos_installer(
     path: &Path,
     launch: impl FnOnce(&Path) -> std::io::Result<std::process::ExitStatus>,
-) -> Result<UpdateInstallOutcome, String> {
+) -> Result<UpdateInstallOutcome, StatusMessage> {
     if !path.is_absolute() || path.extension() != Some(OsStr::new("pkg")) {
-        return Err("Expected an absolute installer package path.".into());
+        return Err(TextKey::UpdateAbsolutePackageRequired.into());
     }
-    let status = launch(path).map_err(|err| format!("Could not open macOS Installer: {err}"))?;
+    let status = launch(path)
+        .map_err(|err| StatusMessage::with_detail(TextKey::UpdateOpenMacosInstaller, "err", err))?;
     if !status.success() {
-        return Err(format!(
-            "macOS Installer could not open the package ({status})."
+        return Err(StatusMessage::with_detail(
+            TextKey::UpdateMacosPackageFailed,
+            "status",
+            status,
         ));
     }
     Ok(UpdateInstallOutcome::InstallerOpened)
@@ -224,7 +226,7 @@ fn resolve_verified_powershell_exe(system_root: Option<&OsStr>) -> Option<PathBu
 fn run_windows_nsis_install(
     staged_exe: &Path,
     install_dir: &Path,
-) -> Result<UpdateInstallOutcome, String> {
+) -> Result<UpdateInstallOutcome, StatusMessage> {
     let system_root = std::env::var_os("SystemRoot").or_else(|| std::env::var_os("SYSTEMROOT"));
     let Some(powershell_exe) = resolve_verified_powershell_exe(system_root.as_deref()) else {
         return Err(
@@ -252,9 +254,9 @@ fn run_windows_nsis_install(
         command.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let output = command
-        .output()
-        .map_err(|err| format!("Failed to launch elevated installer: {err}"))?;
+    let output = command.output().map_err(|err| {
+        StatusMessage::with_detail(TextKey::UpdateElevatedLaunchFailed, "err", err)
+    })?;
     map_windows_runas_exit_code(
         output.status.code(),
         &String::from_utf8_lossy(&output.stderr),
@@ -318,19 +320,24 @@ fn encode_base64(input: &[u8]) -> String {
 fn map_windows_runas_exit_code(
     status_code: Option<i32>,
     stderr: &str,
-) -> Result<UpdateInstallOutcome, String> {
+) -> Result<UpdateInstallOutcome, StatusMessage> {
     match status_code {
         Some(0) => Ok(UpdateInstallOutcome::ReadyToRestart(None)),
         Some(1223) => Ok(UpdateInstallOutcome::Cancelled),
         other => {
             let detail = summarize_stderr(stderr);
             if detail.is_empty() {
-                Err(format!(
-                    "Installer elevation failed (exit code {}).",
-                    other.map_or_else(|| "unknown".to_string(), |code| code.to_string())
+                Err(StatusMessage::with_detail(
+                    TextKey::UpdateElevationExit,
+                    "code",
+                    other.map_or_else(|| "unknown".to_string(), |code| code.to_string()),
                 ))
             } else {
-                Err(format!("Installer elevation failed: {detail}"))
+                Err(StatusMessage::with_detail(
+                    TextKey::UpdateElevationFailed,
+                    "detail",
+                    detail,
+                ))
             }
         }
     }
@@ -339,7 +346,7 @@ fn map_windows_runas_exit_code(
 fn run_linux_deb_install(
     staged_deb: &Path,
     exe_path: &Path,
-) -> Result<UpdateInstallOutcome, String> {
+) -> Result<UpdateInstallOutcome, StatusMessage> {
     let args = build_linux_deb_pkexec_args(staged_deb, command_exists("apt-get"));
     run_pkexec_args(&args, exe_path)
 }
@@ -347,7 +354,7 @@ fn run_linux_deb_install(
 fn run_linux_rpm_install(
     staged_rpm: &Path,
     exe_path: &Path,
-) -> Result<UpdateInstallOutcome, String> {
+) -> Result<UpdateInstallOutcome, StatusMessage> {
     let args = build_linux_rpm_pkexec_args(staged_rpm);
     run_pkexec_args(&args, exe_path)
 }
@@ -378,11 +385,14 @@ fn build_linux_rpm_pkexec_args(rpm_path: &Path) -> Vec<String> {
     ]
 }
 
-fn run_pkexec_args(args: &[String], exe_path: &Path) -> Result<UpdateInstallOutcome, String> {
+fn run_pkexec_args(
+    args: &[String],
+    exe_path: &Path,
+) -> Result<UpdateInstallOutcome, StatusMessage> {
     let output = Command::new("pkexec")
         .args(args)
         .output()
-        .map_err(|err| format!("Failed to invoke pkexec: {err}"))?;
+        .map_err(|err| StatusMessage::with_detail(TextKey::UpdatePkexecFailed, "err", err))?;
     map_pkexec_exit_code(
         output.status.code(),
         &String::from_utf8_lossy(&output.stderr),
@@ -394,7 +404,7 @@ fn map_pkexec_exit_code(
     status_code: Option<i32>,
     stderr: &str,
     exe_path: &Path,
-) -> Result<UpdateInstallOutcome, String> {
+) -> Result<UpdateInstallOutcome, StatusMessage> {
     match status_code {
         Some(0) => Ok(UpdateInstallOutcome::ReadyToRestart(Some(
             exe_path.to_path_buf(),
@@ -403,12 +413,17 @@ fn map_pkexec_exit_code(
         other => {
             let detail = summarize_stderr(stderr);
             if detail.is_empty() {
-                Err(format!(
-                    "Package installation failed (exit code {}).",
-                    other.map_or_else(|| "unknown".to_string(), |code| code.to_string())
+                Err(StatusMessage::with_detail(
+                    TextKey::UpdatePackageExit,
+                    "code",
+                    other.map_or_else(|| "unknown".to_string(), |code| code.to_string()),
                 ))
             } else {
-                Err(format!("Package installation failed: {detail}"))
+                Err(StatusMessage::with_detail(
+                    TextKey::UpdatePackageFailed,
+                    "detail",
+                    detail,
+                ))
             }
         }
     }

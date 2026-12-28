@@ -191,7 +191,7 @@ struct RunningState {
     last_surface_dims: Option<[u32; 2]>,
     last_ppp: Option<f32>,
     last_clear_color: Option<[f32; 4]>,
-    last_ime_state: Option<ime::ImeState>,
+    last_ime_state: ime::ImeState,
     force_paint: bool,
     shown: bool,
     should_close: bool,
@@ -342,14 +342,16 @@ impl RunningState {
 
         self.pending_deltas.append(textures_delta);
 
-        let ime_state = ime::ime_state(platform_output.ime.as_ref(), pixels_per_point);
-        ime::prepare_platform_input(&self.egui_ctx, ime_state == self.last_ime_state);
-        crate::perf::diagnostics::count(if self.last_ime_state == ime_state {
+        let unchanged = self.last_ime_state.prepare(
+            &self.egui_ctx,
+            platform_output.ime.as_ref(),
+            pixels_per_point,
+        );
+        crate::perf::diagnostics::count(if unchanged {
             "ime-output-unchanged"
         } else {
             "ime-output-changed"
         });
-        self.last_ime_state = ime_state;
 
         self.egui_winit.handle_platform_output_with_event_loop(
             &self.window,
@@ -642,7 +644,7 @@ impl DesktopRunner {
             last_surface_dims: None,
             last_ppp: None,
             last_clear_color: None,
-            last_ime_state: None,
+            last_ime_state: ime::ImeState::default(),
             force_paint: true,
             shown: false,
             should_close: false,

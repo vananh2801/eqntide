@@ -36,7 +36,7 @@ fn pin_holds_are_paced_across_origins_and_management_modes() {
             let mut app = app();
             app.pins.store.slots[0] = Some(formula("x"));
             if source {
-                app.active_editor_focus = crate::settings::StartupFocus::Latex;
+                app.navigation.active_editor_focus = crate::settings::StartupFocus::Latex;
                 app.pin_selection();
             } else {
                 app.open_pins();
@@ -186,19 +186,19 @@ fn footer_pin_button_toggles_open_footer_picker_and_restores_focus() {
     for source_focus in [false, true] {
         let mut app = app();
         app.pins.store.slots[0] = Some(formula("x"));
-        app.editor.replace(&formula("y"));
-        let equation = app.editor.math();
+        app.document.editor.replace(&formula("y"));
+        let equation = app.document.editor.math();
         let snapshot = app.pins.store.slots.clone();
         let context = egui::Context::default();
         if source_focus {
             prepare_source(&mut app, &context, "y", 1, 1);
-            app.active_editor_focus = crate::settings::StartupFocus::Latex;
+            app.navigation.active_editor_focus = crate::settings::StartupFocus::Latex;
         } else {
             full_frame(&mut app, &context, vec![]);
             context.memory_mut(|memory| memory.request_focus(egui::Id::unique("equation-canvas")));
             full_frame(&mut app, &context, vec![]);
         }
-        let latex_before = app.latex.clone();
+        let latex_before = app.source.latex.clone();
 
         click_footer_pin_button(&mut app, &context);
         assert!(app.pins.open);
@@ -209,8 +209,8 @@ fn footer_pin_button_toggles_open_footer_picker_and_restores_focus() {
         assert!(!app.pins.open);
         assert_eq!(app.pins.dismissed_frame, Some(dismiss_frame));
         assert_eq!(app.pins.store.slots, snapshot);
-        assert_eq!(app.editor.math(), equation);
-        assert_eq!(app.latex, latex_before);
+        assert_eq!(app.document.editor.math(), equation);
+        assert_eq!(app.source.latex, latex_before);
 
         full_frame(&mut app, &context, vec![]);
         assert!(!app.pins.open);
@@ -229,11 +229,12 @@ fn footer_pin_button_dismisses_canvas_and_source_caret_pickers_without_repositio
         // Canvas caret-anchored picker (\pin or Ctrl+D).
         let mut canvas_app = app();
         canvas_app.pins.store.slots[0] = Some(formula("x"));
-        canvas_app.editor.replace(&formula("z"));
+        canvas_app.document.editor.replace(&formula("z"));
         canvas_app
+            .document
             .editor
             .move_caret(eqntide_editor::Move::End, false);
-        let equation = canvas_app.editor.math();
+        let equation = canvas_app.document.editor.math();
         let snapshot = canvas_app.pins.store.slots.clone();
         let canvas_ctx = egui::Context::default();
         full_frame(&mut canvas_app, &canvas_ctx, vec![]);
@@ -251,10 +252,10 @@ fn footer_pin_button_dismisses_canvas_and_source_caret_pickers_without_repositio
         let canvas_dismiss_frame = click_footer_pin_button(&mut canvas_app, &canvas_ctx);
         assert!(!canvas_app.pins.open);
         assert!(canvas_app.pins.placement == Placement::Canvas);
-        assert!(canvas_app.command_input.is_none());
+        assert!(canvas_app.canvas_input.command_input.is_none());
         assert_eq!(canvas_app.pins.dismissed_frame, Some(canvas_dismiss_frame));
         assert_eq!(canvas_app.pins.store.slots, snapshot);
-        assert_eq!(canvas_app.editor.math(), equation);
+        assert_eq!(canvas_app.document.editor.math(), equation);
 
         full_frame(&mut canvas_app, &canvas_ctx, vec![]);
         assert!(canvas_ctx.memory(|memory| memory.has_focus(egui::Id::unique("equation-canvas"))));
@@ -262,7 +263,7 @@ fn footer_pin_button_dismisses_canvas_and_source_caret_pickers_without_repositio
         // Source caret-anchored picker (\pin or Ctrl+D).
         let mut source_app = app();
         source_app.pins.store.slots[0] = Some(formula("x"));
-        let source_equation = source_app.editor.math();
+        let source_equation = source_app.document.editor.math();
         let source_snapshot = source_app.pins.store.slots.clone();
         let source_ctx = egui::Context::default();
         prepare_source(&mut source_app, &source_ctx, "α+", 2, 2);
@@ -280,10 +281,10 @@ fn footer_pin_button_dismisses_canvas_and_source_caret_pickers_without_repositio
         assert!(!source_app.pins.open);
         assert!(source_app.pins.placement == Placement::Source);
         assert!(source_app.pins.source.is_none());
-        assert_eq!(source_app.latex, "α+");
+        assert_eq!(source_app.source.latex, "α+");
         assert_eq!(source_app.pins.dismissed_frame, Some(source_dismiss_frame));
         assert_eq!(source_app.pins.store.slots, source_snapshot);
-        assert_eq!(source_app.editor.math(), source_equation);
+        assert_eq!(source_app.document.editor.math(), source_equation);
 
         full_frame(&mut source_app, &source_ctx, vec![]);
         assert!(source_ctx.memory(|memory| memory.has_focus(egui::Id::unique("latex-source"))));
@@ -297,9 +298,9 @@ fn footer_pin_button_cancels_replacement_and_move_modes_and_respects_removal_mod
     for (slot_index, slot) in replace_app.pins.store.slots.iter_mut().enumerate() {
         *slot = Some(formula(&format!("x_{{{slot_index}}}")));
     }
-    replace_app.editor.replace(&formula("y"));
-    replace_app.editor.select_all();
-    let replace_equation = replace_app.editor.math();
+    replace_app.document.editor.replace(&formula("y"));
+    replace_app.document.editor.select_all();
+    let replace_equation = replace_app.document.editor.math();
     let replace_snapshot = replace_app.pins.store.slots.clone();
     let replace_ctx = egui::Context::default();
     full_frame(&mut replace_app, &replace_ctx, vec![]);
@@ -313,7 +314,7 @@ fn footer_pin_button_cancels_replacement_and_move_modes_and_respects_removal_mod
     assert!(!replace_app.pins.open);
     assert!(replace_app.pins.pending.is_none());
     assert_eq!(replace_app.pins.store.slots, replace_snapshot);
-    assert_eq!(replace_app.editor.math(), replace_equation);
+    assert_eq!(replace_app.document.editor.math(), replace_equation);
     full_frame(&mut replace_app, &replace_ctx, vec![]);
     assert!(replace_ctx.memory(|memory| memory.has_focus(egui::Id::unique("equation-canvas"))));
 
@@ -321,7 +322,7 @@ fn footer_pin_button_cancels_replacement_and_move_modes_and_respects_removal_mod
     let mut move_app = app();
     move_app.pins.store.slots[0] = Some(formula("x"));
     move_app.pins.store.slots[1] = Some(formula("z"));
-    let move_equation = move_app.editor.math();
+    let move_equation = move_app.document.editor.math();
     let move_snapshot = move_app.pins.store.slots.clone();
     let move_ctx = egui::Context::default();
     full_frame(&mut move_app, &move_ctx, vec![]);
@@ -344,7 +345,7 @@ fn footer_pin_button_cancels_replacement_and_move_modes_and_respects_removal_mod
     assert!(!move_app.pins.open);
     assert!(move_app.pins.moving.is_none());
     assert_eq!(move_app.pins.store.slots, move_snapshot);
-    assert_eq!(move_app.editor.math(), move_equation);
+    assert_eq!(move_app.document.editor.math(), move_equation);
     full_frame(&mut move_app, &move_ctx, vec![]);
     assert!(move_ctx.memory(|memory| memory.has_focus(egui::Id::unique("equation-canvas"))));
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 #[test]
 fn settings_opacity_level_controls_reflect_accent_and_interactions() {
@@ -17,8 +18,8 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
         ctx.set_theme(theme);
         let mut app = crate::app::tests::helpers::app();
         app.set_background_image_from_path(&bg_png, &ctx);
-        app.background_accent_enabled = false;
-        app.tab = 2;
+        app.persisted.background_accent_enabled = false;
+        app.navigation.tab = AppTab::Settings;
 
         let run_tall_frame = |ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>| {
             let mut output = ctx.run_ui(
@@ -94,7 +95,7 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
             );
         assert_eq!(overlay_track_stroke, Stroke::NONE);
         assert_eq!(overlay_fill_stroke, Stroke::NONE);
-        let expected_fraction = (app.background_opacity - 0.38) / 0.62;
+        let expected_fraction = (app.persisted.background_opacity - 0.38) / 0.62;
         assert!((overlay_fill.width() - 220.0 * expected_fraction).abs() <= 1.0);
         let overlay_pct_pos = find_text_center(&out, |text| text == "81%");
         assert!(overlay_track.contains(overlay_pct_pos));
@@ -160,7 +161,7 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
                 },
             ],
         );
-        assert!((app.background_opacity - 0.81).abs() < 1e-6);
+        assert!((app.persisted.background_opacity - 0.81).abs() < 1e-6);
         let _ = run_tall_frame(
             &ctx,
             &mut app,
@@ -175,7 +176,7 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
                 },
             ],
         );
-        assert!((app.canvas_opacity - 1.0).abs() < 1e-6);
+        assert!((app.persisted.canvas_opacity - 1.0).abs() < 1e-6);
 
         // Horizontal dragging updates Overlay opacity across 38%..=100% cleanly.
         let drag_start = overlay_track.center();
@@ -204,7 +205,9 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
                 modifiers: egui::Modifiers::NONE,
             }],
         );
-        assert!(app.background_opacity < 0.81 && app.background_opacity >= 0.38);
+        assert!(
+            app.persisted.background_opacity < 0.81 && app.persisted.background_opacity >= 0.38
+        );
 
         // Clicking enters text-edit focus with a 1px accent border and accepts numeric entry.
         let _ = run_tall_frame(&ctx, &mut app, click_events(overlay_track.center()));
@@ -234,7 +237,7 @@ fn settings_opacity_level_controls_reflect_accent_and_interactions() {
                 },
             ],
         );
-        assert!((app.background_opacity - 0.50).abs() < 1e-6);
+        assert!((app.persisted.background_opacity - 0.50).abs() < 1e-6);
     }
 }
 
@@ -256,8 +259,8 @@ fn missing_or_corrupt_background_falls_back_gracefully_and_preserves_state() {
         crate::app::tests::helpers::app().with_settings_path(settings_path.clone(), Some(&ctx));
     ctx.set_theme(egui::Theme::Light);
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(app.background_texture.is_none());
-    assert_eq!(app.zoom, 2.75);
+    assert!(app.background.background_texture.is_none());
+    assert_eq!(app.persisted.zoom, 2.75);
     let opaque_tokens = ThemeTokens::for_mode(false);
     assert!(out.shapes.iter().any(|clipped| match &clipped.shape {
         egui::Shape::Rect(rect_shape) => rect_shape.fill == opaque_tokens.panel_bg,
@@ -271,16 +274,23 @@ fn missing_or_corrupt_background_falls_back_gracefully_and_preserves_state() {
         .save_with_format(&valid_png, image::ImageFormat::Png)
         .unwrap();
     app.set_background_image_from_path(&valid_png, &ctx);
-    let active_name = app.background_image.clone().expect("active background");
-    assert!(app.background_texture.is_some());
+    let active_name = app
+        .persisted
+        .background_image
+        .clone()
+        .expect("active background");
+    assert!(app.background.background_texture.is_some());
 
     let corrupt = dir.path().join("bad.webp");
     std::fs::write(&corrupt, b"corrupt image bytes").unwrap();
     app.tx.send(Event::BackgroundImage(corrupt)).unwrap();
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.background_image.as_deref(), Some(active_name.as_str()));
-    assert!(app.background_texture.is_some());
-    assert!(app.background_error.is_some());
+    assert_eq!(
+        app.persisted.background_image.as_deref(),
+        Some(active_name.as_str())
+    );
+    assert!(app.background.background_texture.is_some());
+    assert!(app.background.background_error.is_some());
 }
 
 #[test]
@@ -298,20 +308,21 @@ fn settings_app_background_controls_persist_opacity_and_clear_managed_file() {
     ThemeTokens::apply_style(&ctx);
     let mut app =
         crate::app::tests::helpers::app().with_settings_path(settings_path.clone(), Some(&ctx));
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     app.set_background_image_from_path(&img_path, &ctx);
-    let managed_name = app.background_image.clone().unwrap();
+    let managed_name = app.persisted.background_image.clone().unwrap();
     let managed_path =
         settings::resolve_managed_background_path(&settings_path, &managed_name).unwrap();
     assert!(managed_path.exists());
 
     // Adjust overlay and canvas opacity via Settings UI / persisted state.
-    assert_eq!(app.canvas_opacity, settings::DEFAULT_CANVAS_OPACITY);
-    app.background_opacity = 0.45;
+    assert_eq!(
+        app.persisted.canvas_opacity,
+        settings::DEFAULT_CANVAS_OPACITY
+    );
     app.persisted.background_opacity = 0.45;
-    app.canvas_opacity = 0.62;
     app.persisted.canvas_opacity = 0.62;
-    app.settings_dirty = true;
+    app.preferences.settings_dirty = true;
     let out = run_ui_pass_sized(&ctx, &mut app, Vec2::new(MIN_WINDOW_SIZE[0], 900.0));
     let on_disk = Settings::load_from_path(&settings_path);
     assert!((on_disk.background_opacity - 0.45).abs() < 1e-6);
@@ -395,8 +406,8 @@ fn settings_app_background_controls_persist_opacity_and_clear_managed_file() {
         Vec2::new(MIN_WINDOW_SIZE[0], 900.0),
         click_events(clear_pos),
     );
-    assert_eq!(app.background_image, None);
-    assert!(app.background_texture.is_none());
+    assert_eq!(app.persisted.background_image, None);
+    assert!(app.background.background_texture.is_none());
     assert!(!managed_path.exists());
     let after_clear = Settings::load_from_path(&settings_path);
     assert_eq!(after_clear.background_image, None);
@@ -416,13 +427,13 @@ fn async_background_import_events_apply_and_discard_stale_results() {
     ThemeTokens::apply_style(&ctx);
     let mut app =
         crate::app::tests::helpers::app().with_settings_path(settings_path.clone(), Some(&ctx));
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
 
     // Current sequence displays importing indicator in the bottom status bar and applies result upon completion.
-    app.background_import_seq = 1;
+    app.background.background_import_seq = 1;
     app.tx.send(Event::BackgroundImportStarted(1)).unwrap();
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(app.background_importing);
+    assert!(app.background.background_importing);
     let importing_pos = find_text_center(&out, |text| text == "Importing background image…");
     assert!(
         importing_pos.y >= MIN_WINDOW_SIZE[1] - STATUS_BAR_HEIGHT,
@@ -436,23 +447,23 @@ fn async_background_import_events_apply_and_discard_stale_results() {
     assert!(stale_path.exists());
 
     // Clearing while an import is in flight in Image mode supersedes seq=1 so late result is discarded and cleaned up.
-    app.background_mode = BackgroundMode::Image;
+    app.persisted.background_mode = BackgroundMode::Image;
     let image_mode_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let clear_pos = find_text_center(&image_mode_out, |text| text == "Clear");
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(clear_pos));
-    assert!(!app.background_importing);
+    assert!(!app.background.background_importing);
 
     app.tx
         .send(Event::BackgroundImported(1, Ok(prepared)))
         .unwrap();
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.background_image, None);
-    assert!(app.background_texture.is_none());
+    assert_eq!(app.persisted.background_image, None);
+    assert!(app.background.background_texture.is_none());
     assert!(!stale_path.exists());
 
     // Matching sequence applies immediately.
-    let seq = app.background_import_seq + 1;
-    app.background_import_seq = seq;
+    let seq = app.background.background_import_seq + 1;
+    app.background.background_import_seq = seq;
     let fresh = settings::prepare_background_import(&img_path, Some(&settings_path)).unwrap();
     let fresh_name = fresh.filename.clone();
     app.tx.send(Event::BackgroundImportStarted(seq)).unwrap();
@@ -460,9 +471,12 @@ fn async_background_import_events_apply_and_discard_stale_results() {
         .send(Event::BackgroundImported(seq, Ok(fresh)))
         .unwrap();
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(!app.background_importing);
-    assert_eq!(app.background_image.as_deref(), Some(fresh_name.as_str()));
-    assert!(app.background_texture.is_some());
+    assert!(!app.background.background_importing);
+    assert_eq!(
+        app.persisted.background_image.as_deref(),
+        Some(fresh_name.as_str())
+    );
+    assert!(app.background.background_texture.is_some());
 }
 
 #[test]
@@ -479,8 +493,8 @@ fn settings_background_mode_toggle_is_non_destructive_and_gates_accent_checkbox(
     ThemeTokens::apply_style(&ctx);
     let mut app =
         crate::app::tests::helpers::app().with_settings_path(settings_path.clone(), Some(&ctx));
-    app.native_software_background = true;
-    app.tab = 2;
+    app.background.native_software_background = true;
+    app.navigation.tab = AppTab::Settings;
 
     // In Solid mode, Image-only background controls stay hidden while background_error remains visible.
     let min_out = run_ui_pass_sized(&ctx, &mut app, Vec2::from(MIN_WINDOW_SIZE));
@@ -500,23 +514,27 @@ fn settings_background_mode_toggle_is_non_destructive_and_gates_accent_checkbox(
             "{hidden_label} must be hidden when Solid mode is selected"
         );
     }
-    app.background_error = Some("Background import failed test".into());
+    app.background.background_error = Some("Background import failed test".into());
     let err_out = run_ui_pass_sized(&ctx, &mut app, Vec2::from(MIN_WINDOW_SIZE));
     let err_pos = find_text_center(&err_out, |text| text == "Background import failed test");
     assert!(err_pos.y > solid_toggle_pos.y);
-    app.background_error = None;
+    app.background.background_error = None;
 
     // Import an image: switches to Image mode, extracts chromatic accent, and persists.
     app.set_background_image_from_path(&img_path, &ctx);
     let managed_name = app
+        .persisted
         .background_image
         .clone()
         .expect("managed background name");
     let managed_path =
         settings::resolve_managed_background_path(&settings_path, &managed_name).unwrap();
     assert!(managed_path.exists());
-    assert_eq!(app.background_mode, BackgroundMode::Image);
-    let extracted_seed = app.background_accent.expect("extracted background accent");
+    assert_eq!(app.persisted.background_mode, BackgroundMode::Image);
+    let extracted_seed = app
+        .persisted
+        .background_accent
+        .expect("extracted background accent");
     assert_eq!(app.active_accent_seed(), Some(extracted_seed));
     assert!(app.software_background(&egui::Visuals::dark()).is_some());
 
@@ -525,9 +543,12 @@ fn settings_background_mode_toggle_is_non_destructive_and_gates_accent_checkbox(
     let image_out = run_ui_pass_sized(&ctx, &mut app, tall);
     let solid_pos = find_text_center(&image_out, |text| text == "Solid");
     let solid_out = run_ui_pass_sized_events(&ctx, &mut app, tall, click_events(solid_pos));
-    assert_eq!(app.background_mode, BackgroundMode::Solid);
-    assert_eq!(app.background_image.as_deref(), Some(managed_name.as_str()));
-    assert_eq!(app.background_accent, Some(extracted_seed));
+    assert_eq!(app.persisted.background_mode, BackgroundMode::Solid);
+    assert_eq!(
+        app.persisted.background_image.as_deref(),
+        Some(managed_name.as_str())
+    );
+    assert_eq!(app.persisted.background_accent, Some(extracted_seed));
     assert_eq!(app.active_accent_seed(), None);
     assert!(managed_path.exists());
     assert!(app.software_background(&egui::Visuals::dark()).is_none());
@@ -588,8 +609,8 @@ fn settings_background_mode_toggle_is_non_destructive_and_gates_accent_checkbox(
                 })
                 .unwrap_or_else(|| panic!("missing {name}"))
         };
-    let saved_texture = app.background_texture.take();
-    app.background_mode = BackgroundMode::Image;
+    let saved_texture = app.background.background_texture.take();
+    app.persisted.background_mode = BackgroundMode::Image;
     let no_tex_out = run_ui_pass_sized(&ctx, &mut app, tall);
     let opacity_y = find_text_center(&no_tex_out, |text| text == "Overlay opacity").y;
     let disabled_tokens = ThemeTokens::for_mode(ctx.theme() == egui::Theme::Dark);
@@ -647,12 +668,15 @@ fn settings_background_mode_toggle_is_non_destructive_and_gates_accent_checkbox(
             },
         ],
     );
-    assert_eq!(app.canvas_opacity, settings::DEFAULT_CANVAS_OPACITY);
+    assert_eq!(
+        app.persisted.canvas_opacity,
+        settings::DEFAULT_CANVAS_OPACITY
+    );
     let cb_pos_disabled = find_text_center(&no_tex_out, |text| text == checkbox_label);
     let _ = run_ui_pass_sized_events(&ctx, &mut app, tall, click_events(cb_pos_disabled));
-    assert!(app.background_accent_enabled);
-    app.background_texture = saved_texture;
-    app.background_mode = BackgroundMode::Solid;
+    assert!(app.persisted.background_accent_enabled);
+    app.background.background_texture = saved_texture;
+    app.persisted.background_mode = BackgroundMode::Solid;
     let solid_out = run_ui_pass_sized(&ctx, &mut app, tall);
 
     // Switch back to Image via Settings button: immediately restores image + extracted accent.
@@ -662,7 +686,7 @@ fn settings_background_mode_toggle_is_non_destructive_and_gates_accent_checkbox(
     let image_tokens = ThemeTokens::for_mode_with_background_and_accent(
         ctx.theme() == egui::Theme::Dark,
         true,
-        app.background_opacity,
+        app.persisted.background_opacity,
         Some(extracted_seed),
     );
     let canvas_row_y = find_text_center(&back_to_img_out, |text| text == "Canvas opacity").y;
@@ -705,33 +729,35 @@ fn settings_background_mode_toggle_is_non_destructive_and_gates_accent_checkbox(
             modifiers: egui::Modifiers::NONE,
         }],
     );
-    assert!(app.canvas_opacity < 0.95);
+    assert!(app.persisted.canvas_opacity < 0.95);
     assert!(
-        (Settings::load_from_path(&settings_path).canvas_opacity - app.canvas_opacity).abs() < 1e-6
+        (Settings::load_from_path(&settings_path).canvas_opacity - app.persisted.canvas_opacity)
+            .abs()
+            < 1e-6
     );
-    assert_eq!(app.background_mode, BackgroundMode::Image);
+    assert_eq!(app.persisted.background_mode, BackgroundMode::Image);
     assert_eq!(app.active_accent_seed(), Some(extracted_seed));
     assert!(app.software_background(&egui::Visuals::dark()).is_some());
 
     // Unchecking and re-checking the accent checkbox toggles active_accent_seed and persists.
     let cb_pos_img = find_text_center(&back_to_img_out, |text| text == checkbox_label);
     let unchecked_out = run_ui_pass_sized_events(&ctx, &mut app, tall, click_events(cb_pos_img));
-    assert!(!app.background_accent_enabled);
+    assert!(!app.persisted.background_accent_enabled);
     assert_eq!(app.active_accent_seed(), None);
     assert!(!Settings::load_from_path(&settings_path).background_accent_enabled);
 
     let cb_pos_recheck = find_text_center(&unchecked_out, |text| text == checkbox_label);
     let _ = run_ui_pass_sized_events(&ctx, &mut app, tall, click_events(cb_pos_recheck));
-    assert!(app.background_accent_enabled);
+    assert!(app.persisted.background_accent_enabled);
     assert_eq!(app.active_accent_seed(), Some(extracted_seed));
     assert!(Settings::load_from_path(&settings_path).background_accent_enabled);
 
     // Clicking Clear removes the managed PNG, clears accent seed, and resets mode to Solid.
     let clear_pos = find_text_center(&unchecked_out, |text| text == "Clear");
     let _ = run_ui_pass_sized_events(&ctx, &mut app, tall, click_events(clear_pos));
-    assert_eq!(app.background_mode, BackgroundMode::Solid);
-    assert_eq!(app.background_image, None);
-    assert_eq!(app.background_accent, None);
+    assert_eq!(app.persisted.background_mode, BackgroundMode::Solid);
+    assert_eq!(app.persisted.background_image, None);
+    assert_eq!(app.persisted.background_accent, None);
     assert!(!managed_path.exists());
     let cleared = Settings::load_from_path(&settings_path);
     assert_eq!(cleared.background_mode, BackgroundMode::Solid);
@@ -812,8 +838,8 @@ fn batch_status_combobox_and_checkboxes_use_active_accent() {
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app().with_settings_path(settings_path, Some(&ctx));
     app.set_background_image_from_path(&img_path, &ctx);
-    let seed = app.background_accent.expect("cyan accent seed");
-    app.batch_entries = vec![
+    let seed = app.persisted.background_accent.expect("cyan accent seed");
+    app.batch.batch_entries = vec![
         batch::BatchItem::from_folder(doc_one, folder.clone()),
         batch::BatchItem::from_folder(doc_two, folder),
     ]
@@ -821,8 +847,8 @@ fn batch_status_combobox_and_checkboxes_use_active_accent() {
     .map(batch::BatchEntry::new)
     .collect();
 
-    app.batch_entries[1].state.selected = false;
-    app.batch_overwrite = true;
+    app.batch.batch_entries[1].state.selected = false;
+    app.persisted.batch_overwrite = true;
 
     let size = Vec2::new(1056.0, 900.0);
     let mut frame_time = 0.0_f64;
@@ -845,26 +871,26 @@ fn batch_status_combobox_and_checkboxes_use_active_accent() {
         (BackgroundMode::Solid, false),
         (BackgroundMode::Image, true),
     ] {
-        app.background_mode = mode;
-        app.background_accent_enabled = use_adaptive;
+        app.persisted.background_mode = mode;
+        app.persisted.background_accent_enabled = use_adaptive;
         for theme in [egui::Theme::Light, egui::Theme::Dark] {
             let dark_mode = theme == egui::Theme::Dark;
             ctx.set_theme(theme);
             let expected = ThemeTokens::for_mode_with_background_and_accent(
                 dark_mode,
                 mode == BackgroundMode::Image,
-                app.background_opacity,
+                app.persisted.background_opacity,
                 if use_adaptive { Some(seed) } else { None },
             );
 
             // 1. Batch status uses neutral text; checked and indeterminate boxes use accent.
-            app.tab = 1;
-            app.batch_run.total = 1;
-            app.batch_run.completed = 0;
+            app.navigation.tab = AppTab::Batch;
+            app.batch.batch_run.total = 1;
+            app.batch.batch_run.completed = 0;
             let _ = run_frame(&mut app, vec![]);
             let zero_out = run_frame(&mut app, vec![]);
 
-            let zero_summary = app.batch_run.summary().unwrap();
+            let zero_summary = app.batch.batch_run.summary(app.persisted.language).unwrap();
             let zero_labels = text_colors_for(&zero_out, &zero_summary);
             assert_eq!(zero_labels.len(), 1);
             assert_eq!(zero_labels[0].0, expected.text_primary);
@@ -887,7 +913,7 @@ fn batch_status_combobox_and_checkboxes_use_active_accent() {
 
             // Partial batch selections use the square-minus SVG with the active accent.
             let group_y = find_text_center(&zero_out, |text| text == "course").y;
-            let partial_texture = app.ui_icons.texture_id("square-minus").unwrap();
+            let partial_texture = app.palette.ui_icons.texture_id("square-minus").unwrap();
             let partial_icon = zero_out
                 .shapes
                 .iter()
@@ -908,12 +934,12 @@ fn batch_status_combobox_and_checkboxes_use_active_accent() {
             assert_eq!(partial_icon.size(), Vec2::splat(16.0));
 
             // 2. Status summary remains visible as the run advances without a progress bar.
-            app.batch_run.total = 2;
-            app.batch_run.completed = 1;
+            app.batch.batch_run.total = 2;
+            app.batch.batch_run.completed = 1;
             let half_out = run_frame(&mut app, vec![]);
             assert!(has_rendered_text(
                 &half_out,
-                &app.batch_run.summary().unwrap()
+                &app.batch.batch_run.summary(app.persisted.language).unwrap()
             ));
 
             // 3. Batch target ComboBox popup highlights the selected row using selected_* tokens.
@@ -971,7 +997,7 @@ fn batch_status_combobox_and_checkboxes_use_active_accent() {
             );
 
             // 4. Settings checkbox "Match accent color to background" hides in Solid mode and styles enabled/disabled in Image mode.
-            app.tab = 2;
+            app.navigation.tab = AppTab::Settings;
             let _ = run_frame(&mut app, vec![]);
             let settings_out = run_frame(&mut app, vec![]);
             let cb_label = "Match accent color to background";
@@ -984,8 +1010,8 @@ fn batch_status_combobox_and_checkboxes_use_active_accent() {
                 assert_eq!(cb_stroke.color, expected.selected_border);
 
                 // Disabled + unchecked/checked in Image mode (without a loaded texture).
-                let saved_tex = app.background_texture.take();
-                app.background_accent_enabled = false;
+                let saved_tex = app.background.background_texture.take();
+                app.persisted.background_accent_enabled = false;
                 let unchecked_disabled_out = run_frame(&mut app, vec![]);
                 let unchecked_colors = text_colors_for(&unchecked_disabled_out, cb_label);
                 let (_, unchecked_fill, unchecked_stroke) = checkbox_box_near_y(
@@ -997,7 +1023,7 @@ fn batch_status_combobox_and_checkboxes_use_active_accent() {
                 assert_eq!(unchecked_fill, expected.control_disabled_bg);
                 assert_eq!(unchecked_stroke.color, expected.border);
 
-                app.background_accent_enabled = true;
+                app.persisted.background_accent_enabled = true;
                 let checked_disabled_out = run_frame(&mut app, vec![]);
                 let checked_colors = text_colors_for(&checked_disabled_out, cb_label);
                 let (_, checked_fill, checked_stroke) = checkbox_box_near_y(
@@ -1009,8 +1035,8 @@ fn batch_status_combobox_and_checkboxes_use_active_accent() {
                 assert_eq!(checked_colors[0].0, no_bg_tokens.text_disabled);
                 assert_eq!(checked_fill, no_bg_tokens.control_disabled_bg);
                 assert_eq!(checked_stroke.color, no_bg_tokens.disabled_accent());
-                app.background_texture = saved_tex;
-                app.background_accent_enabled = use_adaptive;
+                app.background.background_texture = saved_tex;
+                app.persisted.background_accent_enabled = use_adaptive;
             } else {
                 assert!(!has_rendered_text(&settings_out, cb_label));
             }
@@ -1035,8 +1061,8 @@ fn settings_opacity_level_fills_preserve_rounded_corners_at_boundaries() {
         ctx.set_theme(theme);
         let mut app = crate::app::tests::helpers::app();
         app.set_background_image_from_path(&bg_png, &ctx);
-        app.background_accent_enabled = false;
-        app.tab = 2;
+        app.persisted.background_accent_enabled = false;
+        app.navigation.tab = AppTab::Settings;
         let fill_color = tokens.soft_accent_fill(false, true);
 
         let run_tall_frame = |ctx: &egui::Context, app: &mut App| {
@@ -1112,8 +1138,8 @@ fn settings_opacity_level_fills_preserve_rounded_corners_at_boundaries() {
         };
 
         for opacity in [0.38_f32, 0.39, 0.99, 1.0] {
-            app.background_opacity = opacity;
-            app.canvas_opacity = opacity;
+            app.persisted.background_opacity = opacity;
+            app.persisted.canvas_opacity = opacity;
             let _ = run_tall_frame(&ctx, &mut app);
             let out = run_tall_frame(&ctx, &mut app);
             let fraction = (opacity - 0.38) / 0.62;

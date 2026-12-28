@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 #[test]
 fn batch_tree_aligns_mixed_siblings_and_uses_quiet_guides() {
@@ -11,7 +12,7 @@ fn batch_tree_aligns_mixed_siblings_and_uses_quiet_guides() {
             ctx.set_pixels_per_point(scale);
             let tokens = ThemeTokens::for_mode(mode == egui::Theme::Dark);
             let mut app = crate::app::tests::helpers::app();
-            app.tab = 1;
+            app.navigation.tab = AppTab::Batch;
             for name in ["chapter/lesson.docx", "intro.docx"] {
                 app.push_batch_item(batch::BatchItem::from_folder(
                     PathBuf::from("Documents").join(name),
@@ -43,7 +44,7 @@ fn batch_tree_aligns_mixed_siblings_and_uses_quiet_guides() {
             assert_eq!(root_check.width(), 24.0);
             assert_eq!(root_check.center().x - root_toggle.center().x, 24.0);
             assert_eq!(child_toggle.center().x, root_check.center().x);
-            let folder_texture = app.ui_icons.texture_id("folder-open").unwrap();
+            let folder_texture = app.palette.ui_icons.texture_id("folder-open").unwrap();
             let folder_center = output
                 .shapes
                 .iter()
@@ -85,12 +86,12 @@ fn batch_tree_aligns_mixed_siblings_and_uses_quiet_guides() {
                 .iter()
                 .any(|points| points[0].x == points[1].x
                     && (points[1].y - file_center.y).abs() <= 2.0));
-            assert!(app.ui_icons.get("folder-open").is_some());
+            assert!(app.palette.ui_icons.get("folder-open").is_some());
             assert_eq!(
-                app.ui_icons.get("chevron-down").unwrap().size(),
+                app.palette.ui_icons.get("chevron-down").unwrap().size(),
                 [(16.0 * scale).round() as usize; 2]
             );
-            let icon = app.ui_icons.get("file").unwrap();
+            let icon = app.palette.ui_icons.get("file").unwrap();
             assert_eq!(icon.size(), [(16.0 * scale).round() as usize; 2]);
         }
     }
@@ -102,7 +103,7 @@ fn batch_tree_chevrons_support_pointer_keyboard_and_active_runs() {
     ctx.enable_accesskit();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     app.push_batch_item(batch::BatchItem::from_folder(
         PathBuf::from("Documents/lesson.docx"),
         PathBuf::from("Documents"),
@@ -115,7 +116,7 @@ fn batch_tree_chevrons_support_pointer_keyboard_and_active_runs() {
         egui::Shape::Rect(rect) if rect.rect == disclosure && rect.fill.a() > 0
     )));
     run_ui_pass_frame(&ctx, &mut app, click_events(disclosure.center()));
-    assert!(app.batch_collapsed_dirs.contains("root:Documents"));
+    assert!(app.batch.batch_collapsed_dirs.contains("root:Documents"));
     assert_eq!(app.selected_batch_count(), 1);
     let disclosure_id = egui::Id::unique(("batch-disclosure", "root:Documents"));
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(Pos2::ZERO)]);
@@ -131,12 +132,15 @@ fn batch_tree_chevrons_support_pointer_keyboard_and_active_runs() {
     )));
     ctx.memory_mut(|memory| memory.request_focus(disclosure_id));
     let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(app.ui_icons.get("folder").is_some());
-    assert_eq!(app.ui_icons.get("chevron-right").unwrap().size(), [16; 2]);
+    assert!(app.palette.ui_icons.get("folder").is_some());
+    assert_eq!(
+        app.palette.ui_icons.get("chevron-right").unwrap().size(),
+        [16; 2]
+    );
     assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
         egui::Shape::Rect(rect) if rect.rect == disclosure && rect.stroke.width > 0.0
     )));
-    app.batch_run.running = true;
+    app.batch.batch_run.running = true;
     run_ui_pass_frame(
         &ctx,
         &mut app,
@@ -148,7 +152,7 @@ fn batch_tree_chevrons_support_pointer_keyboard_and_active_runs() {
             modifiers: egui::Modifiers::NONE,
         }],
     );
-    assert!(app.batch_collapsed_dirs.is_empty());
+    assert!(app.batch.batch_collapsed_dirs.is_empty());
     assert_eq!(ctx.memory(|memory| memory.focused()), Some(disclosure_id));
     assert_eq!(app.selected_batch_count(), 1);
     run_ui_pass_frame(&ctx, &mut app, click_events(disclosure.center()));
@@ -173,7 +177,7 @@ fn batch_tree_row_hover_does_not_capture_selection_or_expansion() {
         ctx.set_theme(mode);
         let tokens = ThemeTokens::for_mode(mode == egui::Theme::Dark);
         let mut app = crate::app::tests::helpers::app();
-        app.tab = 1;
+        app.navigation.tab = AppTab::Batch;
         app.push_batch_item(batch::BatchItem::file(PathBuf::from("lesson.docx")));
         run_ui_pass_frame(&ctx, &mut app, vec![]);
         let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -182,7 +186,7 @@ fn batch_tree_row_hover_does_not_capture_selection_or_expansion() {
             run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(position)]);
             let output = run_ui_pass_frame(&ctx, &mut app, click_events(position));
             assert_eq!(app.selected_batch_count(), 1);
-            assert!(app.batch_collapsed_dirs.is_empty());
+            assert!(app.batch.batch_collapsed_dirs.is_empty());
             assert_eq!(
                 find_text_center(&output, |text| text.ends_with("lesson.docx")),
                 label

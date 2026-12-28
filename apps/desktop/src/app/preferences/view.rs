@@ -34,7 +34,7 @@ impl App {
                             self.tr(TextKey::SettingsIconStyleOutlineTooltip),
                         ),
                     ],
-                    &mut self.icon_style,
+                    &mut self.persisted.icon_style,
                 ) {
                     self.apply_icon_style();
                 }
@@ -58,7 +58,7 @@ impl App {
                             self.tr(TextKey::SettingsSymbolNotationAmsTooltip),
                         ),
                     ],
-                    &mut self.symbol_notation,
+                    &mut self.persisted.symbol_notation,
                 ) {
                     self.apply_symbol_notation();
                 }
@@ -79,10 +79,9 @@ impl App {
                             self.tr(TextKey::SettingsStartupFocusLatexTooltip),
                         ),
                     ],
-                    &mut self.startup_focus,
+                    &mut self.persisted.startup_focus,
                 ) {
-                    self.persisted.startup_focus = self.startup_focus;
-                    self.settings_dirty = true;
+                    self.preferences.settings_dirty = true;
                 }
                 ui.add_space(theme::SPACE_MD);
                 if ui::cards::draw_binary_choice_card(
@@ -101,10 +100,9 @@ impl App {
                             self.tr(TextKey::SettingsUnderlineOnTooltip),
                         ),
                     ],
-                    &mut self.caret_underline,
+                    &mut self.persisted.caret_underline,
                 ) {
-                    self.persisted.caret_underline = self.caret_underline;
-                    self.settings_dirty = true;
+                    self.preferences.settings_dirty = true;
                 }
                 ui.add_space(theme::SPACE_MD);
                 self.draw_keyboard_shortcuts_card(ui, tokens);

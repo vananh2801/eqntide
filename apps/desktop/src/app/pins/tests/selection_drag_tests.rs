@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 fn find_node(node: &eqntide_editor::Node, tag: &str) -> Option<u64> {
     if node.tag == tag {
@@ -9,15 +10,15 @@ fn find_node(node: &eqntide_editor::Node, tag: &str) -> Option<u64> {
 
 fn prepared() -> (App, egui::Context, egui::Pos2) {
     let mut app = app();
-    app.editor.replace(&formula(r"x+\frac{a}{b}+z"));
-    let fraction = find_node(app.editor.root(), "mfrac").unwrap();
-    app.editor.select_node(fraction);
-    app.rendered = Some(crate::Rendered {
-        preview: eqntide::render::render_interactive(&app.editor.math(), 12.0).unwrap(),
+    app.document.editor.replace(&formula(r"x+\frac{a}{b}+z"));
+    let fraction = find_node(app.document.editor.root(), "mfrac").unwrap();
+    app.document.editor.select_node(fraction);
+    app.canvas_render.rendered = Some(crate::Rendered {
+        preview: eqntide::render::render_interactive(&app.document.editor.math(), 12.0).unwrap(),
         placeholders: vec![],
         image: egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
     });
-    app.requested_key = app.render_key;
+    app.canvas_render.requested_key = app.canvas_render.render_key;
     let context = egui::Context::default();
     crate::theme::ThemeTokens::apply_style(&context);
     for _ in 0..2 {
@@ -29,7 +30,7 @@ fn prepared() -> (App, egui::Context, egui::Pos2) {
         .rect;
     let origin = canvas.min + egui::vec2(4.0, 8.0);
     let position = app
-        .selection_rect(origin, app.zoom * 96.0 / 72.0)
+        .selection_rect(origin, app.persisted.zoom * 96.0 / 72.0)
         .unwrap()
         .center();
     (app, context, position)
@@ -64,34 +65,34 @@ fn release(app: &mut App, context: &egui::Context, position: egui::Pos2) {
 #[test]
 fn dragging_a_partial_selection_saves_once_and_preserves_equation_history() {
     let (mut app, context, position) = prepared();
-    let snapshot = normalize(app.editor.selected_math().unwrap());
-    let original = app.editor.math();
-    let caret = app.editor.caret();
-    let selected = app.editor.selected_math();
-    let revision = app.editor.revision();
+    let snapshot = normalize(app.document.editor.selected_math().unwrap());
+    let original = app.document.editor.math();
+    let caret = app.document.editor.caret();
+    let selected = app.document.editor.selected_math();
+    let revision = app.document.editor.revision();
     start_drag(&mut app, &context, position);
-    assert_eq!(app.editor.math(), original);
-    assert_eq!(app.editor.caret(), caret);
-    assert_eq!(app.editor.selected_math(), selected);
+    assert_eq!(app.document.editor.math(), original);
+    assert_eq!(app.document.editor.caret(), caret);
+    assert_eq!(app.document.editor.selected_math(), selected);
     let target = app.pins.toolbar.unwrap().center();
     release(&mut app, &context, target);
     assert_eq!(app.pins.store.slots[0], Some(snapshot));
     assert_eq!(app.pins.store.slots.iter().flatten().count(), 1);
-    assert_eq!(app.editor.math(), original);
-    assert_eq!(app.editor.caret(), caret);
-    assert_eq!(app.editor.selected_math(), selected);
-    assert_eq!(app.editor.revision(), revision);
+    assert_eq!(app.document.editor.math(), original);
+    assert_eq!(app.document.editor.caret(), caret);
+    assert_eq!(app.document.editor.selected_math(), selected);
+    assert_eq!(app.document.editor.revision(), revision);
     assert!(!app.is_selection_pin_dragging() && !app.pins.open);
     full_frame(&mut app, &context, vec![]);
     assert_eq!(app.pins.store.slots.iter().flatten().count(), 1);
-    app.editor.undo();
-    assert!(app.editor.math().children.is_empty());
+    app.document.editor.undo();
+    assert!(app.document.editor.math().children.is_empty());
 }
 
 #[test]
 fn clicking_below_threshold_and_dragging_outside_selection_keep_normal_selection() {
     let (mut app, context, position) = prepared();
-    let original = app.editor.math();
+    let original = app.document.editor.math();
     full_frame(
         &mut app,
         &context,
@@ -100,7 +101,7 @@ fn clicking_below_threshold_and_dragging_outside_selection_keep_normal_selection
     release(&mut app, &context, position);
     assert!(app.pins.selection_drag.is_none());
     assert!(app.pins.store.slots.iter().all(Option::is_none));
-    assert_eq!(app.editor.math(), original);
+    assert_eq!(app.document.editor.math(), original);
     let canvas = context
         .read_response(egui::Id::unique("equation-canvas"))
         .unwrap()
@@ -117,7 +118,7 @@ fn clicking_below_threshold_and_dragging_outside_selection_keep_normal_selection
         vec![egui::Event::PointerMoved(position + egui::vec2(50.0, 0.0))],
     );
     assert!(!app.is_selection_pin_dragging());
-    assert!(app.editor.selected_math().is_some());
+    assert!(app.document.editor.selected_math().is_some());
 }
 
 #[test]
@@ -148,7 +149,7 @@ fn shift_selection_does_not_start_a_pin_drag() {
 fn drag_duplicate_gap_and_full_replacement_use_existing_pin_rules() {
     for mode in 0..3 {
         let (mut app, context, position) = prepared();
-        let snapshot = normalize(app.editor.selected_math().unwrap());
+        let snapshot = normalize(app.document.editor.selected_math().unwrap());
         match mode {
             0 => app.pins.store.slots[4] = Some(snapshot.clone()),
             1 => app.pins.store.slots[0] = Some(formula("q")),
@@ -182,8 +183,8 @@ fn drag_duplicate_gap_and_full_replacement_use_existing_pin_rules() {
 fn cancelled_and_outside_drags_never_save_or_change_the_original_selection() {
     for mode in 0..5 {
         let (mut app, context, position) = prepared();
-        let selected = app.editor.selected_math();
-        let caret = app.editor.caret();
+        let selected = app.document.editor.selected_math();
+        let caret = app.document.editor.caret();
         start_drag(&mut app, &context, position);
         match mode {
             0 => release(&mut app, &context, position),
@@ -194,14 +195,14 @@ fn cancelled_and_outside_drags_never_save_or_change_the_original_selection() {
                 full_frame(&mut app, &context, vec![egui::Event::PointerGone]);
             }
             3 => {
-                app.tab = 1;
+                app.navigation.tab = AppTab::Batch;
                 full_frame(&mut app, &context, vec![]);
-                app.tab = 0;
+                app.navigation.tab = AppTab::Editor;
             }
             _ => {
-                app.busy = true;
+                app.office.busy = true;
                 full_frame(&mut app, &context, vec![]);
-                app.busy = false;
+                app.office.busy = false;
             }
         }
         assert!(!app.is_selection_pin_dragging());
@@ -209,27 +210,30 @@ fn cancelled_and_outside_drags_never_save_or_change_the_original_selection() {
         release(&mut app, &context, target);
         full_frame(&mut app, &context, vec![]);
         assert!(app.pins.store.slots.iter().all(Option::is_none));
-        assert_eq!(app.editor.selected_math(), selected);
-        assert_eq!(app.editor.caret(), caret);
+        assert_eq!(app.document.editor.selected_math(), selected);
+        assert_eq!(app.document.editor.caret(), caret);
     }
 }
 
 #[test]
 fn nested_selection_drag_keeps_only_the_nested_fragment() {
     let (mut app, context, _) = prepared();
-    let fraction = find_node(app.editor.root(), "mfrac").unwrap();
-    let numerator = app.editor.node(fraction).unwrap().children[0].id;
-    app.editor.select_node(numerator);
+    let fraction = find_node(app.document.editor.root(), "mfrac").unwrap();
+    let numerator = app.document.editor.node(fraction).unwrap().children[0].id;
+    app.document.editor.select_node(numerator);
     full_frame(&mut app, &context, vec![]);
     let canvas = context
         .read_response(egui::Id::unique("equation-canvas"))
         .unwrap()
         .rect;
     let position = app
-        .selection_rect(canvas.min + egui::vec2(4.0, 8.0), app.zoom * 96.0 / 72.0)
+        .selection_rect(
+            canvas.min + egui::vec2(4.0, 8.0),
+            app.persisted.zoom * 96.0 / 72.0,
+        )
         .unwrap()
         .center();
-    let snapshot = normalize(app.editor.selected_math().unwrap());
+    let snapshot = normalize(app.document.editor.selected_math().unwrap());
     start_drag(&mut app, &context, position);
     let target = app.pins.toolbar.unwrap().center();
     release(&mut app, &context, target);
@@ -249,8 +253,8 @@ fn failed_drag_save_and_full_replacement_cancel_preserve_slots() {
         } else {
             app.pins.store = Store::protected(directory.path().join("protected.json"));
         }
-        let original = app.editor.math();
-        let selected = app.editor.selected_math();
+        let original = app.document.editor.math();
+        let selected = app.document.editor.selected_math();
         let slots = app.pins.store.slots.clone();
         start_drag(&mut app, &context, position);
         let target = app.pins.toolbar.unwrap().center();
@@ -262,8 +266,8 @@ fn failed_drag_save_and_full_replacement_cancel_preserve_slots() {
             assert!(!app.status.is_empty());
         }
         assert_eq!(app.pins.store.slots, slots);
-        assert_eq!(app.editor.math(), original);
-        assert_eq!(app.editor.selected_math(), selected);
+        assert_eq!(app.document.editor.math(), original);
+        assert_eq!(app.document.editor.selected_math(), selected);
     }
 }
 
@@ -293,7 +297,7 @@ fn focus_loss_modal_and_revision_changes_cancel_without_replaying_the_drop() {
                 app.matrix_dialog = None;
             }
             _ => {
-                app.editor.replace(&formula("new"));
+                app.document.editor.replace(&formula("new"));
                 full_frame(&mut app, &context, vec![]);
             }
         }
@@ -327,11 +331,11 @@ fn combined_command_hold_drag_replacement_and_source_recall_keep_focus_and_conte
     frame(&mut app, 0.1, vec![egui::Event::Text(r"\l".into())]);
     assert!(crate::commands::suggestions("l").len() > 8);
     frame(&mut app, 0.2, vec![key_event(egui::Key::ArrowDown)]);
-    assert_eq!(app.command_input.as_ref().unwrap().selected, 1);
+    assert_eq!(app.canvas_input.command_input.as_ref().unwrap().selected, 1);
     frame(&mut app, 0.549, vec![]);
-    assert_eq!(app.command_input.as_ref().unwrap().selected, 1);
+    assert_eq!(app.canvas_input.command_input.as_ref().unwrap().selected, 1);
     frame(&mut app, 0.55, vec![]);
-    assert_eq!(app.command_input.as_ref().unwrap().selected, 2);
+    assert_eq!(app.canvas_input.command_input.as_ref().unwrap().selected, 2);
     let release_key = egui::Event::Key {
         key: egui::Key::ArrowDown,
         physical_key: None,
@@ -340,15 +344,16 @@ fn combined_command_hold_drag_replacement_and_source_recall_keep_focus_and_conte
         modifiers: egui::Modifiers::NONE,
     };
     frame(&mut app, 0.56, vec![release_key]);
-    app.command_input
+    app.canvas_input
+        .command_input
         .as_mut()
         .unwrap()
         .set_name_end(r"frac{1}{2}");
     frame(&mut app, 0.6, vec![key_event(egui::Key::Enter)]);
-    assert!(app.command_input.is_none());
-    app.editor.select_all();
-    let equation = app.editor.math();
-    let selected = app.editor.selected_math();
+    assert!(app.canvas_input.command_input.is_none());
+    app.document.editor.select_all();
+    let equation = app.document.editor.math();
+    let selected = app.document.editor.selected_math();
     for (index, slot) in app.pins.store.slots.iter_mut().enumerate() {
         *slot = Some(formula(&format!("x_{index}")));
     }
@@ -358,7 +363,10 @@ fn combined_command_hold_drag_replacement_and_source_recall_keep_focus_and_conte
         .unwrap()
         .rect;
     let position = app
-        .selection_rect(canvas.min + egui::vec2(4.0, 8.0), app.zoom * 96.0 / 72.0)
+        .selection_rect(
+            canvas.min + egui::vec2(4.0, 8.0),
+            app.persisted.zoom * 96.0 / 72.0,
+        )
         .unwrap()
         .center();
     frame(
@@ -381,14 +389,14 @@ fn combined_command_hold_drag_replacement_and_source_recall_keep_focus_and_conte
     assert!(app.pins.pending.is_some());
     frame(&mut app, 1.1, vec![key_event(egui::Key::Enter)]);
     assert!(!app.pins.open);
-    assert_eq!(app.editor.math(), equation);
-    assert_eq!(app.editor.selected_math(), selected);
+    assert_eq!(app.document.editor.math(), equation);
+    assert_eq!(app.document.editor.selected_math(), selected);
     frame(&mut app, 1.2, vec![]);
     assert!(context.memory(|memory| memory.has_focus(egui::Id::unique("equation-canvas"))));
     prepare_source(&mut app, &context, "x+", 2, 2);
     full_frame(&mut app, &context, vec![egui::Event::Text(r"\pin".into())]);
     full_frame(&mut app, &context, vec![key_event(egui::Key::Enter)]);
     assert!(!app.pins.open);
-    assert_eq!(app.latex, r"x+\frac{1}{2}");
+    assert_eq!(app.source.latex, r"x+\frac{1}{2}");
     assert!(context.memory(|memory| memory.has_focus(egui::Id::unique("latex-source"))));
 }

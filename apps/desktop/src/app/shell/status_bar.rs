@@ -1,5 +1,7 @@
 //! Navigation, session status and warnings.
 
+use crate::app::AppTab;
+use crate::settings::DocumentTarget;
 use crate::{
     app::{App, Intent},
     i18n::TextKey,
@@ -20,80 +22,81 @@ impl App {
                 ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
             if ui.is_rect_visible(dot_rect) {
                 let center = dot_rect.center();
-                if self.bridge_ready {
+                if self.office.bridge_ready {
                     ui.painter().circle_filled(center, 4.0, dot_color);
                 } else {
                     ui.painter()
                         .circle_stroke(center, 3.5, Stroke::new(1.5, dot_color));
                 }
             }
-            self.refresh_bridge_status_language();
-            dot_response.on_hover_text(self.localize_status_message(&self.bridge_status));
-            if !self.bridge_ready
+            dot_response
+                .on_hover_text(self.office.bridge_status.localized(self.persisted.language));
+            if !self.office.bridge_ready
                 && ui::buttons::compact_button(ui, self.tr(TextKey::CommonRetry)).clicked()
             {
                 runtime::start_bridge(self.tx.clone());
-                self.pending_focus_restore = Some(self.active_editor_focus);
+                self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
             }
-            if !self.queue.is_empty()
+            if !self.office.queue.is_empty()
                 && ui::buttons::compact_button(
                     ui,
                     &self.tr_fmt(
                         TextKey::ShellNextSession,
-                        &[("count", &self.queue.len().to_string())],
+                        &[("count", &self.office.queue.len().to_string())],
                     ),
                 )
                 .clicked()
             {
-                self.pending = Some(Intent::Next);
-                self.pending_focus_restore = Some(self.active_editor_focus);
+                self.office.pending = Some(Intent::Next);
+                self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
             }
-            let target_warning = if self.tab == 0 {
-                let cache_hit = self.warning_cache.as_ref().is_some_and(
+            let target_warning = if self.navigation.tab == AppTab::Editor {
+                let cache_hit = self.document.warning_cache.as_ref().is_some_and(
                     |(cached_key, cached_gen, cached_target, _)| {
-                        *cached_key == self.render_key
-                            && *cached_gen == self.latex_generation
-                            && *cached_target == self.target
+                        *cached_key == self.canvas_render.render_key
+                            && *cached_gen == self.source.latex_generation
+                            && *cached_target == self.target()
                     },
                 );
                 if !cache_hit {
-                    let math = self.editor.math();
-                    let computed = if self.target == "mathtype" {
+                    let math = self.document.editor.math();
+                    let computed = if self.target() == DocumentTarget::Mathtype {
                         eqntide::check_mathtype_unsupported(&math)
-                            .or_else(|| eqntide::check_mathtype_unsupported_latex(&self.latex))
+                            .or_else(|| {
+                                eqntide::check_mathtype_unsupported_latex(&self.source.latex)
+                            })
                             .map(|unsupported| unsupported.to_string())
                     } else {
                         eqntide::check_omml_unsupported(&math)
-                            .or_else(|| eqntide::check_omml_unsupported_latex(&self.latex))
+                            .or_else(|| eqntide::check_omml_unsupported_latex(&self.source.latex))
                             .map(|unsupported| unsupported.to_string())
                     };
-                    self.warning_cache = Some((
-                        self.render_key,
-                        self.latex_generation,
-                        self.target.clone(),
+                    self.document.warning_cache = Some((
+                        self.canvas_render.render_key,
+                        self.source.latex_generation,
+                        self.target(),
                         computed,
                     ));
                 }
-                self.warning_cache
+                self.document
+                    .warning_cache
                     .as_ref()
                     .and_then(|(_, _, _, cached_msg)| cached_msg.clone())
             } else {
                 None
             };
-            let active_latex_error = if self.tab == 0 {
+            let active_latex_error = if self.navigation.tab == AppTab::Editor {
                 self.source_pin_error().or(self
+                    .canvas_input
                     .command_error
                     .as_deref()
-                    .filter(|_| self.command_input.is_some())
-                    .or(self.latex_error.as_deref()))
+                    .filter(|_| self.canvas_input.command_input.is_some())
+                    .or(self.source.latex_error.as_deref()))
             } else {
                 None
             };
             if let Some(latex_error) = active_latex_error {
-                let error = self.tr_fmt(
-                    TextKey::ShellLatexError,
-                    &[("latex_error", &self.localize_status_message(latex_error))],
-                );
+                let error = self.tr_fmt(TextKey::ShellLatexError, &[("latex_error", latex_error)]);
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(&error).color(ui.visuals().error_fg_color),
@@ -101,15 +104,15 @@ impl App {
                     .truncate(),
                 )
                 .on_hover_text(error);
-            } else if self.tab == 0 && self.draft_dirty {
+            } else if self.navigation.tab == AppTab::Editor && self.source.draft_dirty {
                 ui.label(self.tr(TextKey::ShellUpdating));
-            } else if self.background_importing {
+            } else if self.background.background_importing {
                 ui.label(self.tr(TextKey::ShellImportingBackground));
             } else if let Some(unsupported) = target_warning {
-                let key = if self.target == "mathtype" {
+                let key = if self.target() == DocumentTarget::Mathtype {
                     TextKey::ShellWarningMathtype
-                } else if eqntide::check_mathtype_unsupported(&self.editor.math())
-                    .or_else(|| eqntide::check_mathtype_unsupported_latex(&self.latex))
+                } else if eqntide::check_mathtype_unsupported(&self.document.editor.math())
+                    .or_else(|| eqntide::check_mathtype_unsupported_latex(&self.source.latex))
                     .is_some()
                 {
                     TextKey::ShellWarningBoth
@@ -124,13 +127,14 @@ impl App {
                     .truncate(),
                 )
                 .on_hover_text(warning);
-            } else if let Some(summary) =
-                (self.tab == 1).then(|| self.batch_run.summary()).flatten()
+            } else if let Some(summary) = (self.navigation.tab == AppTab::Batch)
+                .then(|| self.batch.batch_run.summary(self.persisted.language))
+                .flatten()
             {
                 ui.add(egui::Label::new(&summary).truncate())
                     .on_hover_text(summary);
             } else if !self.status.is_empty() {
-                let status = self.localize_status_message(&self.status);
+                let status = self.status_text();
                 ui.add(egui::Label::new(&status).truncate())
                     .on_hover_text(status);
             }
@@ -140,13 +144,13 @@ impl App {
     /// Renders sidebar and secondary-view navigation at the start of the status row.
     fn draw_status_navigation(&mut self, ui: &mut egui::Ui) {
         ui.add_enabled_ui(
-            !self.busy
-                && self.pending.is_none()
+            !self.office.busy
+                && self.office.pending.is_none()
                 && self.matrix_dialog.is_none()
-                && self.shortcut_conflict.is_none()
-                && self.batch_details.is_none(),
+                && self.shortcut_ui.shortcut_conflict.is_none()
+                && self.batch.batch_details.is_none(),
             |ui| {
-                let (icon, label) = if self.tab != 0 {
+                let (icon, label) = if self.navigation.tab != AppTab::Editor {
                     ("pencil", self.tr(TextKey::ShellBackEditor))
                 } else if self.persisted.sidebar_collapsed {
                     (
@@ -162,42 +166,51 @@ impl App {
                 if ui::buttons::navigation_icon_button(
                     ui,
                     self.theme_tokens(ui),
-                    &mut self.ui_icons,
+                    &mut self.palette.ui_icons,
                     icon,
                     label,
                     false,
                 )
                 .clicked()
                 {
-                    if self.tab != 0 {
+                    if self.navigation.tab != AppTab::Editor {
                         self.return_to_editor();
                     } else {
                         self.persisted.sidebar_collapsed = !self.persisted.sidebar_collapsed;
-                        self.settings_dirty = true;
-                        self.pending_focus_restore = Some(self.active_editor_focus);
+                        self.preferences.settings_dirty = true;
+                        self.navigation.pending_focus_restore =
+                            Some(self.navigation.active_editor_focus);
                     }
                 }
                 ui::layout::vertical_separator(ui, self.theme_tokens(ui));
                 for (tab, icon, label) in [
-                    (1, "file-type-docx", self.tr(TextKey::ShellBatch)),
-                    (2, "settings", self.tr(TextKey::ShellSettings)),
-                    (3, "info-circle", self.tr(TextKey::ShellAbout)),
+                    (
+                        AppTab::Batch,
+                        "file-type-docx",
+                        self.tr(TextKey::ShellBatch),
+                    ),
+                    (
+                        AppTab::Settings,
+                        "settings",
+                        self.tr(TextKey::ShellSettings),
+                    ),
+                    (AppTab::About, "info-circle", self.tr(TextKey::ShellAbout)),
                 ] {
                     let button = ui::buttons::navigation_icon_button(
                         ui,
                         self.theme_tokens(ui),
-                        &mut self.ui_icons,
+                        &mut self.palette.ui_icons,
                         icon,
                         label,
-                        self.tab == tab,
+                        self.navigation.tab == tab,
                     );
-                    if tab == 2 {
+                    if tab == AppTab::Settings {
                         crate::perf::diagnostics::scroll_sample("settings-button", || {
                             serde_json::json!([button.rect.center().x, button.rect.center().y])
                         });
                     }
                     if button.clicked() {
-                        self.tab = tab;
+                        self.navigation.tab = tab;
                     }
                 }
             },

@@ -1,6 +1,6 @@
 //! Keyboard shortcut handling, canvas text/IME input, and inline LaTeX command popup.
 
-use super::{App, Intent, StartupFocus};
+use super::{completion::keys::placeholder_nav_direction, App, Intent, StartupFocus};
 use crate::{commands, palette, theme};
 use eframe::egui::{self, Color32};
 use eqntide_editor::{Caret, Move};
@@ -10,84 +10,16 @@ mod menu_navigation;
 
 pub(in crate::app) use menu_navigation::MenuNavigation;
 
-/// Direction for placeholder navigation across Equation canvas, `\command` popup, and `LaTeX source`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::app) enum PlaceholderNavDirection {
-    /// Advance forward to the next placeholder (`Ctrl+ArrowRight`).
-    Next,
-    /// Move backward to the previous placeholder (`Ctrl+ArrowLeft`).
-    Previous,
-}
-
-impl PlaceholderNavDirection {
-    /// Maps this direction to the corresponding canvas editor movement.
-    pub(in crate::app) const fn into_move(self) -> Move {
-        match self {
-            Self::Next => Move::NextPlaceholder,
-            Self::Previous => Move::PreviousPlaceholder,
-        }
-    }
-
-    /// Returns `true` when moving backward (`Ctrl+ArrowLeft`).
-    pub(in crate::app) const fn is_previous(self) -> bool {
-        matches!(self, Self::Previous)
-    }
-}
-
-/// Returns the placeholder navigation direction for an exact `Ctrl+ArrowRight` or
-/// `Ctrl+ArrowLeft` key press, excluding `Shift`, `Alt`, and macOS `Cmd`.
-pub(in crate::app) const fn placeholder_nav_direction(
-    key: egui::Key,
-    modifiers: egui::Modifiers,
-) -> Option<PlaceholderNavDirection> {
-    let ctrl = modifiers.ctrl || (!cfg!(target_os = "macos") && modifiers.command);
-    if !ctrl || modifiers.alt || modifiers.shift || modifiers.mac_cmd {
-        return None;
-    }
-    match key {
-        egui::Key::ArrowRight => Some(PlaceholderNavDirection::Next),
-        egui::Key::ArrowLeft => Some(PlaceholderNavDirection::Previous),
-        _ => None,
-    }
-}
-
-/// Consumes matching `Ctrl+ArrowLeft` / `Ctrl+ArrowRight` key-press events from `ui` before
-/// `egui::TextEdit` runs and returns the last direction, preserving `Ctrl+Shift+Arrow*` and
-/// macOS `Cmd+Arrow*`.
-pub(in crate::app) fn consume_placeholder_nav_key(
-    ui: &mut egui::Ui,
-) -> Option<PlaceholderNavDirection> {
-    ui.input_mut(|input| {
-        let mut matched = None;
-        input.events.retain(|event| {
-            if let egui::Event::Key {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            } = *event
-            {
-                if let Some(direction) = placeholder_nav_direction(key, modifiers) {
-                    matched = Some(direction);
-                    return false;
-                }
-            }
-            true
-        });
-        matched
-    })
-}
-
 impl App {
     /// Strips `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` key presses before `egui::TextEdit`
     /// handles them as Emacs/Readline deletions when focus is outside the Equation Canvas.
     pub(in crate::app) fn suppress_text_edit_readline_chords(&self, ctx: &egui::Context) {
-        if self.shortcut_capture.is_some() {
+        if self.shortcut_ui.shortcut_capture.is_some() {
             return;
         }
         let canvas_focused =
             ctx.memory(|mem| mem.has_focus(Self::editor_focus_id(StartupFocus::Canvas)));
-        let command_input_focused = self.command_input.is_some()
+        let command_input_focused = self.canvas_input.command_input.is_some()
             && ctx.memory(|mem| mem.has_focus(egui::Id::unique("canvas-command-input")));
         if canvas_focused && !command_input_focused {
             return;
@@ -111,7 +43,7 @@ impl App {
     pub(in crate::app) fn handle_canvas_keyboard(&mut self, ui: &mut egui::Ui) {
         let pins_enabled = self.sync_pin_availability(ui);
         let events = ui.input(|input| input.events.clone());
-        let before = self.editor.revision();
+        let before = self.document.editor.revision();
         for event in events {
             if let egui::Event::Key {
                 key,
@@ -130,8 +62,8 @@ impl App {
             match event {
                 egui::Event::Copy => self.copy_selection_latex(ui.ctx()),
                 egui::Event::Cut | egui::Event::Paste(_) if self.is_pin_picker_open() => {}
-                egui::Event::Paste(text) if self.command_input.is_some() => {
-                    if let Some(input) = &mut self.command_input {
+                egui::Event::Paste(text) if self.canvas_input.command_input.is_some() => {
+                    if let Some(input) = &mut self.canvas_input.command_input {
                         let pasted = if input.cursor == 0 {
                             text.strip_prefix('\\').unwrap_or(&text)
                         } else {
@@ -151,48 +83,50 @@ impl App {
                     });
                 }
                 egui::Event::Cut => {
-                    self.command_input = None;
-                    self.latex_groups.clear();
-                    self.expects_latex_group = false;
-                    if self.editor.selected_math().is_some() {
+                    self.canvas_input.command_input = None;
+                    self.canvas_input.latex_groups.clear();
+                    self.canvas_input.expects_latex_group = false;
+                    if self.document.editor.selected_math().is_some() {
                         self.copy_selection_latex(ui.ctx());
-                        self.editor.delete(true);
+                        self.document.editor.delete(true);
                     }
                 }
                 egui::Event::Paste(text) => {
-                    self.command_input = None;
-                    self.latex_groups.clear();
-                    self.expects_latex_group = false;
+                    self.canvas_input.command_input = None;
+                    self.canvas_input.latex_groups.clear();
+                    self.canvas_input.expects_latex_group = false;
                     if self.is_caret_in_text() {
-                        self.editor.insert_text(&text);
+                        self.document.editor.insert_text(&text);
                     } else if text.trim_start().starts_with('<') {
                         match eqntide::service::decode_input_to_mathml(&text, "auto") {
-                            Ok(math) => self.editor.insert_math(&math),
-                            Err(err) => self.status = err.to_string(),
+                            Ok(math) => self.document.editor.insert_math(&math),
+                            Err(err) => self.status = err.to_string().into(),
                         }
                     } else if text.contains('\\') {
                         match eqntide::latex::parse_latex_to_mathml(&text) {
-                            Ok(math) => self.editor.insert_math(&math),
-                            Err(err) => self.status = err.to_string(),
+                            Ok(math) => self.document.editor.insert_math(&math),
+                            Err(err) => self.status = err.to_string().into(),
                         }
                     } else if text.contains('{') && text.contains('}') {
                         match eqntide::latex::parse_latex_to_mathml(&text) {
-                            Ok(math) => self.editor.insert_math(&math),
-                            Err(_) => self.editor.insert_text(&text),
+                            Ok(math) => self.document.editor.insert_math(&math),
+                            Err(_) => self.document.editor.insert_text(&text),
                         }
                     } else {
-                        self.editor.insert_text(&text);
+                        self.document.editor.insert_text(&text);
                     }
                 }
                 egui::Event::Text(text) => {
-                    if self.ime.is_empty() {
+                    if self.canvas_input.ime.is_empty() {
                         self.handle_canvas_text(&text);
                     }
                 }
-                egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => self.ime = text,
-                egui::Event::WindowFocused(false) => self.ime.clear(),
+                egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => {
+                    self.canvas_input.ime = text
+                }
+                egui::Event::WindowFocused(false) => self.canvas_input.ime.clear(),
                 egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
-                    self.ime.clear();
+                    self.canvas_input.ime.clear();
                     self.handle_canvas_text(&text);
                 }
                 egui::Event::Ime(egui::ImeEvent::DeleteSurrounding {
@@ -200,10 +134,10 @@ impl App {
                     after_chars,
                 }) => {
                     for _ in 0..before_chars {
-                        self.editor.delete(true);
+                        self.document.editor.delete(true);
                     }
                     for _ in 0..after_chars {
-                        self.editor.delete(false);
+                        self.document.editor.delete(false);
                     }
                 }
                 egui::Event::Key {
@@ -215,55 +149,64 @@ impl App {
                     use egui::Key;
                     if modifiers.command && !modifiers.alt && key == Key::Z {
                         if modifiers.shift {
-                            self.editor.redo();
+                            self.document.editor.redo();
                         } else {
-                            self.editor.undo();
+                            self.document.editor.undo();
                         }
                     } else if modifiers.command
                         && !modifiers.alt
                         && !modifiers.shift
                         && key == Key::Y
                     {
-                        self.editor.redo();
+                        self.document.editor.redo();
                     } else if modifiers.command
                         && !modifiers.alt
                         && !modifiers.shift
                         && key == Key::A
                     {
-                        self.editor.select_all();
+                        self.document.editor.select_all();
                     } else if let Some(source) =
                         crate::shortcuts::ShortcutChord::from_egui_event(key, modifiers)
                             .filter(|chord| chord.is_valid_palette_chord())
-                            .and_then(|chord| self.shortcuts.source_for(chord))
+                            .and_then(|chord| self.shortcut_ui.shortcuts.source_for(chord))
                     {
-                        self.command_input = None;
-                        self.latex_groups.clear();
-                        self.expects_latex_group = false;
+                        self.canvas_input.command_input = None;
+                        self.canvas_input.latex_groups.clear();
+                        self.canvas_input.expects_latex_group = false;
                         self.insert_template(source);
-                    } else if let Some(direction) =
-                        placeholder_nav_direction(key, modifiers).filter(|_| self.ime.is_empty())
+                    } else if let Some(direction) = placeholder_nav_direction(key, modifiers)
+                        .filter(|_| self.canvas_input.ime.is_empty())
                     {
-                        self.editor.move_caret(direction.into_move(), false);
-                    } else if !modifiers.command && self.ime.is_empty() {
+                        self.document
+                            .editor
+                            .move_caret(direction.into_move(), false);
+                    } else if !modifiers.command && self.canvas_input.ime.is_empty() {
                         match key {
-                            Key::ArrowLeft => self.editor.move_caret(Move::Left, modifiers.shift),
-                            Key::ArrowRight => self.editor.move_caret(Move::Right, modifiers.shift),
+                            Key::ArrowLeft => {
+                                self.document.editor.move_caret(Move::Left, modifiers.shift)
+                            }
+                            Key::ArrowRight => self
+                                .document
+                                .editor
+                                .move_caret(Move::Right, modifiers.shift),
                             Key::ArrowUp => self.move_caret_vertically(false, modifiers.shift),
                             Key::ArrowDown => self.move_caret_vertically(true, modifiers.shift),
-                            Key::Home => self.editor.move_caret(Move::Home, modifiers.shift),
-                            Key::End => self.editor.move_caret(Move::End, modifiers.shift),
+                            Key::Home => {
+                                self.document.editor.move_caret(Move::Home, modifiers.shift)
+                            }
+                            Key::End => self.document.editor.move_caret(Move::End, modifiers.shift),
                             Key::Enter if !modifiers.alt => {
-                                if !self.exit_text_run(self.editor.caret().node)
-                                    && self.editor.insert_row_or_promote_fence()
+                                if !self.exit_text_run(self.document.editor.caret().node)
+                                    && self.document.editor.insert_row_or_promote_fence()
                                 {
-                                    self.latex_groups.clear();
-                                    self.expects_latex_group = false;
+                                    self.canvas_input.latex_groups.clear();
+                                    self.canvas_input.expects_latex_group = false;
                                 }
                             }
-                            Key::Backspace => self.editor.delete(true),
-                            Key::Delete => self.editor.delete(false),
+                            Key::Backspace => self.document.editor.delete(true),
+                            Key::Delete => self.document.editor.delete(false),
                             Key::Escape => {
-                                self.pending = Some(Intent::Close);
+                                self.office.pending = Some(Intent::Close);
                                 ui.ctx().input_mut(|input| {
                                     let _ = input.consume_key(modifiers, Key::Escape);
                                 });
@@ -275,15 +218,16 @@ impl App {
                 _ => {}
             }
         }
-        if self.editor.revision() != before {
+        if self.document.editor.revision() != before {
             self.mark_canvas_changed();
         }
     }
 
     /// Returns `true` when the caret is currently positioned inside an `<mtext>` run.
     pub(in crate::app) fn is_caret_in_text(&self) -> bool {
-        self.editor
-            .node(self.editor.caret().node)
+        self.document
+            .editor
+            .node(self.document.editor.caret().node)
             .is_some_and(|node| node.tag == "mtext")
     }
 
@@ -293,7 +237,7 @@ impl App {
             return;
         }
         for ch in text.chars() {
-            if let Some(input) = &mut self.command_input {
+            if let Some(input) = &mut self.canvas_input.command_input {
                 if ch.is_whitespace() && input.suggestions_open && input.is_alphabetic_prefix() {
                     continue;
                 }
@@ -305,24 +249,26 @@ impl App {
             }
             if self.is_caret_in_text() {
                 if !ch.is_control() {
-                    self.editor.insert_text(&ch.to_string());
+                    self.document.editor.insert_text(&ch.to_string());
                 }
                 continue;
             }
             match ch {
                 '\\' => {
-                    self.expects_latex_group = false;
+                    self.canvas_input.expects_latex_group = false;
                     self.status.clear();
-                    self.command_input = Some(commands::Input::opened());
+                    self.canvas_input.command_input = Some(commands::Input::opened());
                 }
-                '{' if self.expects_latex_group => {
-                    self.latex_groups.push(self.editor.caret().node);
-                    self.expects_latex_group = false;
+                '{' if self.canvas_input.expects_latex_group => {
+                    self.canvas_input
+                        .latex_groups
+                        .push(self.document.editor.caret().node);
+                    self.canvas_input.expects_latex_group = false;
                 }
-                '}' if self.editor.try_collapse_braced_ordinary_operator() => {
-                    self.expects_latex_group = false;
+                '}' if self.document.editor.try_collapse_braced_ordinary_operator() => {
+                    self.canvas_input.expects_latex_group = false;
                 }
-                '}' if !self.latex_groups.is_empty() => self.close_latex_group(),
+                '}' if !self.canvas_input.latex_groups.is_empty() => self.close_latex_group(),
                 '^' | '_' | '/' => {
                     let source = match ch {
                         '^' => "^{#?}",
@@ -330,17 +276,19 @@ impl App {
                         _ => r"\frac{#?}{#?}",
                     };
                     if let Ok(template) = palette::template(source) {
-                        self.editor.insert_template_wrapping_previous(&template);
+                        self.document
+                            .editor
+                            .insert_template_wrapping_previous(&template);
                         self.mark_canvas_changed();
                     }
                     if ch != '/' {
-                        self.expects_latex_group = true;
+                        self.canvas_input.expects_latex_group = true;
                     }
                 }
                 ch if ch.is_whitespace() => {}
                 _ => {
-                    self.expects_latex_group = false;
-                    self.editor.insert_text(&ch.to_string());
+                    self.canvas_input.expects_latex_group = false;
+                    self.document.editor.insert_text(&ch.to_string());
                 }
             }
         }
@@ -348,32 +296,38 @@ impl App {
 
     /// Moves the caret outside the `<mtext>` node `id` if it points to a text run.
     pub(in crate::app) fn exit_text_run(&mut self, id: u64) -> bool {
-        if !self.editor.node(id).is_some_and(|node| node.tag == "mtext") {
+        if !self
+            .document
+            .editor
+            .node(id)
+            .is_some_and(|node| node.tag == "mtext")
+        {
             return false;
         }
-        let Some(mut path) = self.editor.path(id) else {
+        let Some(mut path) = self.document.editor.path(id) else {
             return false;
         };
         while let Some(index) = path.pop() {
-            let Some(parent_id) = self.editor.id_at_path(&path) else {
+            let Some(parent_id) = self.document.editor.id_at_path(&path) else {
                 return false;
             };
             if self
+                .document
                 .editor
                 .node(parent_id)
                 .is_some_and(|node| node.is_row())
             {
-                self.editor.set_caret(
+                self.document.editor.set_caret(
                     Caret {
                         node: parent_id,
                         offset: index + 1,
                     },
                     false,
                 );
-                if self.latex_groups.last() == Some(&id) {
-                    self.latex_groups.pop();
+                if self.canvas_input.latex_groups.last() == Some(&id) {
+                    self.canvas_input.latex_groups.pop();
                 }
-                self.expects_latex_group = false;
+                self.canvas_input.expects_latex_group = false;
                 return true;
             }
         }
@@ -382,20 +336,20 @@ impl App {
 
     /// Advances or exits the enclosing `{...}` scope captured on the canvas.
     pub(in crate::app) fn close_latex_group(&mut self) {
-        let Some(start) = self.latex_groups.pop() else {
+        let Some(start) = self.canvas_input.latex_groups.pop() else {
             return;
         };
         if self.exit_text_run(start) {
             return;
         }
-        let Some(mut path) = self.editor.path(start) else {
+        let Some(mut path) = self.document.editor.path(start) else {
             return;
         };
         while let Some(index) = path.pop() {
-            let Some(parent_id) = self.editor.id_at_path(&path) else {
+            let Some(parent_id) = self.document.editor.id_at_path(&path) else {
                 return;
             };
-            let Some(parent) = self.editor.node(parent_id) else {
+            let Some(parent) = self.document.editor.node(parent_id) else {
                 return;
             };
             if !matches!(
@@ -414,8 +368,8 @@ impl App {
             }
             if parent.tag == "mfrac" && index == 0 {
                 if let Some(denom) = parent.children.get(1) {
-                    self.expects_latex_group = true;
-                    self.editor.set_caret(
+                    self.canvas_input.expects_latex_group = true;
+                    self.document.editor.set_caret(
                         Caret {
                             node: denom.id,
                             offset: 0,
@@ -426,11 +380,16 @@ impl App {
                 return;
             }
             while let Some(index) = path.pop() {
-                let Some(id) = self.editor.id_at_path(&path) else {
+                let Some(id) = self.document.editor.id_at_path(&path) else {
                     return;
                 };
-                if self.editor.node(id).is_some_and(|node| node.is_row()) {
-                    self.editor.set_caret(
+                if self
+                    .document
+                    .editor
+                    .node(id)
+                    .is_some_and(|node| node.is_row())
+                {
+                    self.document.editor.set_caret(
                         Caret {
                             node: id,
                             offset: index + 1,

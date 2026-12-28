@@ -52,7 +52,7 @@ fn fitting_and_boundary_wheels_stop_smoothing_without_moving_the_pointer() {
                     let ctx = egui::Context::default();
                     ctx.set_pixels_per_point(dpi);
                     let mut app = crate::app::tests::helpers::app();
-                    app.category = category.into();
+                    app.persisted.category = category.into();
                     frame(&mut app, &ctx, 0.0, vec![]);
                     let mut layout = region(&ctx);
                     if right_edge {
@@ -94,7 +94,7 @@ fn fitting_and_boundary_wheels_stop_smoothing_without_moving_the_pointer() {
 fn reaching_an_edge_cancels_old_motion_before_accepting_the_first_inward_event() {
     let ctx = egui::Context::default();
     let mut app = crate::app::tests::helpers::app();
-    app.category = "LogicSetsSymbols".into();
+    app.persisted.category = "LogicSetsSymbols".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let mut layout = region(&ctx);
     assert!(layout.max_offset > 0.0);
@@ -143,7 +143,7 @@ fn reaching_an_edge_cancels_old_motion_before_accepting_the_first_inward_event()
 fn unrelated_input_and_stale_or_disabled_palette_geometry_are_preserved() {
     let ctx = egui::Context::default();
     let mut app = crate::app::tests::helpers::app();
-    app.category = "Fractions".into();
+    app.persisted.category = "Fractions".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let layout = region(&ctx);
     let event = wheel(
@@ -172,16 +172,16 @@ fn unrelated_input_and_stale_or_disabled_palette_geometry_are_preserved() {
         };
         match state {
             0 => raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0))),
-            1 => app.category = "Greek".into(),
-            2 => app.draft_dirty = true,
-            3 => app.busy = true,
+            1 => app.persisted.category = "Greek".into(),
+            2 => app.source.draft_dirty = true,
+            3 => app.office.busy = true,
             _ => raw.focused = false,
         }
         app.prepare_wheel_input(&ctx, &mut raw);
         assert_eq!(raw.events[1], event);
-        app.category = "Fractions".into();
-        app.draft_dirty = false;
-        app.busy = false;
+        app.persisted.category = "Fractions".into();
+        app.source.draft_dirty = false;
+        app.office.busy = false;
     }
 }
 
@@ -189,7 +189,7 @@ fn unrelated_input_and_stale_or_disabled_palette_geometry_are_preserved() {
 fn repeated_fitting_wheels_and_idle_frames_do_not_retain_scroll_motion() {
     let ctx = egui::Context::default();
     let mut app = crate::app::tests::helpers::app();
-    app.category = "Fractions".into();
+    app.persisted.category = "Fractions".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let position = region(&ctx).viewport.center();
     for index in 1..30 {
@@ -208,7 +208,7 @@ fn repeated_fitting_wheels_and_idle_frames_do_not_retain_scroll_motion() {
         );
         assert!(!ctx.input(|input| input.is_scrolling()));
         assert_eq!(region(&ctx).offset, 0.0);
-        assert!(app.editor.math().children.is_empty());
+        assert!(app.document.editor.math().children.is_empty());
     }
     frame(&mut app, &ctx, 4.0, vec![]);
     assert_eq!(ctx.input(|input| input.smooth_scroll_delta()), Vec2::ZERO);
@@ -218,7 +218,7 @@ fn repeated_fitting_wheels_and_idle_frames_do_not_retain_scroll_motion() {
 fn overlay_disabled_region_and_terminal_phases_keep_their_original_events() {
     let ctx = egui::Context::default();
     let mut app = crate::app::tests::helpers::app();
-    app.category = "Fractions".into();
+    app.persisted.category = "Fractions".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let mut layout = region(&ctx);
     layout.enabled = false;
@@ -284,7 +284,7 @@ fn overlay_disabled_region_and_terminal_phases_keep_their_original_events() {
 fn wheel_motion_started_outside_the_palette_is_never_cancelled_by_a_fitting_category() {
     let ctx = egui::Context::default();
     let mut app = crate::app::tests::helpers::app();
-    app.category = "Fractions".into();
+    app.persisted.category = "Fractions".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let position = Pos2::new(400.0, 300.0);
     frame(
@@ -310,7 +310,7 @@ fn wheel_motion_started_outside_the_palette_is_never_cancelled_by_a_fitting_cate
 fn tooltip_resumes_after_a_blocked_wheel_without_pointer_motion() {
     let ctx = egui::Context::default();
     let mut app = crate::app::tests::helpers::app();
-    app.category = "Fractions".into();
+    app.persisted.category = "Fractions".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let position = region(&ctx).viewport.min + Vec2::new(23.0, 16.0);
     frame(
@@ -328,6 +328,7 @@ fn tooltip_resumes_after_a_blocked_wheel_without_pointer_motion() {
     );
     let &(_, label, source) = crate::palette::items_for_ui_group("Fractions")[0];
     let tooltip_label = app
+        .shortcut_ui
         .shortcuts
         .binding_for(source)
         .map_or_else(|| label.to_owned(), |chord| format!("{label} ({chord})"));
@@ -356,7 +357,7 @@ fn tooltip_resumes_after_a_blocked_wheel_without_pointer_motion() {
 fn a_batch_can_reverse_motion_accepted_away_from_a_boundary() {
     let ctx = egui::Context::default();
     let mut app = crate::app::tests::helpers::app();
-    app.category = "LogicSetsSymbols".into();
+    app.persisted.category = "LogicSetsSymbols".into();
     frame(&mut app, &ctx, 0.0, vec![]);
     let layout = region(&ctx);
     assert_eq!(layout.offset, 0.0);

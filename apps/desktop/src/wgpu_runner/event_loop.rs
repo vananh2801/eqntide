@@ -41,7 +41,7 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
         };
         match event {
             RunnerUserEvent::BackgroundWake => {
-                if !running.app.tx.has_native_wake() {
+                if !running.app.has_background_wake() {
                     crate::perf::diagnostics::count("background-already-drained");
                     return;
                 }
@@ -246,14 +246,13 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
             if event_loop.exiting() {
                 return;
             }
-            // On Windows, invisible or minimized windows never receive `RedrawRequested` from
-            // `window.request_redraw()`. Render directly so the initial frame calls `set_visible(true)`
-            // and background events can un-minimize the window.
-            let invisible_or_minimized = !running.shown
-                || running.window.is_visible() == Some(false)
-                || running.window.is_minimized() == Some(true);
+            let render_directly = crate::window::should_render_directly(
+                running.shown,
+                running.window.is_visible(),
+                running.window.is_minimized(),
+            );
             let queue = running.schedule.queue_redraw(running.viewport_dirty);
-            if invisible_or_minimized {
+            if render_directly {
                 running.render_frame(event_loop);
                 if event_loop.exiting() {
                     return;

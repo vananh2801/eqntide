@@ -1,6 +1,7 @@
 //! Batch workspace geometry and transient native file drop guidance.
 
 use crate::app::App;
+use crate::app::AppTab;
 use crate::i18n::TextKey;
 use crate::theme;
 use eframe::egui::{self, emath::GuiRounding as _, Color32, Pos2, Rect, Stroke, Vec2};
@@ -13,20 +14,22 @@ impl App {
         ui.spacing_mut().item_spacing.y = 0.0;
         self.draw_back_to_editor_button(ui);
         let workspace = ui.available_rect_before_wrap();
-        self.file_drag.target = Some(workspace);
-        let enabled = ui.is_enabled() && self.tab == 1 && !self.batch_run.running;
-        let paths = self.file_drag.take_paths(Some(workspace), enabled);
+        self.batch.file_drag.target = Some(workspace);
+        let enabled = ui.is_enabled()
+            && self.navigation.tab == AppTab::Batch
+            && !self.batch.batch_run.running;
+        let paths = self.batch.file_drag.take_paths(Some(workspace), enabled);
         if !paths.is_empty() {
             self.add_files(paths);
         }
-        if enabled && self.file_drag.active {
-            if self.file_drag.covered_focus.is_none() {
-                self.file_drag.covered_focus = ui.memory(|memory| memory.focused());
+        if enabled && self.batch.file_drag.active {
+            if self.batch.file_drag.covered_focus.is_none() {
+                self.batch.file_drag.covered_focus = ui.memory(|memory| memory.focused());
             }
             self.draw_batch_drop_overlay(ui, workspace);
             ui.allocate_rect(workspace, egui::Sense::hover());
         } else {
-            if let Some(focus) = self.file_drag.covered_focus.take() {
+            if let Some(focus) = self.batch.file_drag.covered_focus.take() {
                 ui.memory_mut(|memory| memory.request_focus(focus));
             }
             self.draw_batch_contents(ui);
@@ -37,6 +40,7 @@ impl App {
     fn draw_batch_drop_overlay(&mut self, ui: &egui::Ui, workspace: Rect) {
         let tokens = self.theme_tokens(ui);
         let ready = self
+            .batch
             .file_drag
             .position
             .is_some_and(|position| workspace.contains(position));
@@ -85,7 +89,8 @@ impl App {
             Pos2::new(origin.x, content.center().y - UPLOAD_ICON_SIZE * 0.5),
             Vec2::splat(UPLOAD_ICON_SIZE),
         );
-        self.ui_icons
+        self.palette
+            .ui_icons
             .image(ui.ctx(), "file-upload", UPLOAD_ICON_SIZE, tokens.accent)
             .paint_at(ui, icon);
         painter.galley(

@@ -24,7 +24,7 @@ fn frame(
 }
 
 fn tile(output: &egui::FullOutput, app: &App, source: &str) -> (Rect, Rect) {
-    let atlas = app.palette_atlas.as_ref().expect("palette atlas");
+    let atlas = app.palette.palette_atlas.as_ref().expect("palette atlas");
     let uv = atlas.entries[source].uv;
     output
         .shapes
@@ -93,14 +93,14 @@ fn directional_integral_tiles_insert_the_operator_and_limit_their_icon_depicts()
         ] {
             let source = format!("{command}{suffix}");
             let ctx = egui::Context::default();
-            let mut app = super::helpers::app();
-            app.category = "Integrals".into();
+            let mut app = crate::app::tests::helpers::app();
+            app.persisted.category = "Integrals".into();
             let output = frame(&ctx, &mut app, width, vec![]);
             let (icon, clip) = tile(&output, &app, &source);
             assert!(clip.contains(icon.center()));
             let _ = frame(&ctx, &mut app, width, click_events(icon.center()));
 
-            let math = app.editor.math();
+            let math = app.document.editor.math();
             let entry = &math.children[0];
             let operator = if let Some(tag) = limit_tag {
                 let script = if entry.tag == "mrow" {
@@ -124,9 +124,9 @@ fn directional_integral_tiles_insert_the_operator_and_limit_their_icon_depicts()
 #[test]
 fn palette_fills_columns_in_catalog_order() {
     let ctx = egui::Context::default();
-    let mut app = super::helpers::app();
-    app.category = "MatricesAndBoxes".into();
-    let items = palette::items_for_ui_group(&app.category);
+    let mut app = crate::app::tests::helpers::app();
+    app.persisted.category = "MatricesAndBoxes".into();
+    let items = palette::items_for_ui_group(&app.persisted.category);
 
     let check_first_four = |out: &egui::FullOutput, app: &App, sources: [&str; 4]| {
         let [first, second, third, fourth] =
@@ -184,8 +184,8 @@ fn palette_fills_columns_in_catalog_order() {
 #[test]
 fn matrix_tool_block_edits_active_matrix_from_trailing_palette_column() {
     let ctx = egui::Context::default();
-    let mut app = super::helpers::app();
-    app.category = "MatricesAndBoxes".into();
+    let mut app = crate::app::tests::helpers::app();
+    app.persisted.category = "MatricesAndBoxes".into();
     let width = 1400.0;
     let out = frame(&ctx, &mut app, width, vec![]);
     let two_by_two = tile(
@@ -196,26 +196,31 @@ fn matrix_tool_block_edits_active_matrix_from_trailing_palette_column() {
     .0
     .center();
     let _ = frame(&ctx, &mut app, width, click_events(two_by_two));
-    assert_eq!(app.editor.math().children[0].children.len(), 2);
+    assert_eq!(app.document.editor.math().children[0].children.len(), 2);
 
     let plus_row = text_button_rect(&out, "+ row").center();
     let _ = frame(&ctx, &mut app, width, click_events(plus_row));
-    assert_eq!(app.editor.math().children[0].children.len(), 3);
+    assert_eq!(app.document.editor.math().children[0].children.len(), 3);
 
     let minus_col = text_button_rect(&out, "− col").center();
     let _ = frame(&ctx, &mut app, width, click_events(minus_col));
-    assert_eq!(app.editor.math().children[0].children[0].children.len(), 1);
+    assert_eq!(
+        app.document.editor.math().children[0].children[0]
+            .children
+            .len(),
+        1
+    );
 }
 
 #[test]
 fn subgroup_column_breaks_align_five_item_families_and_two_item_pairs() {
     let ctx = egui::Context::default();
-    let mut app = super::helpers::app();
+    let mut app = crate::app::tests::helpers::app();
     let row_stride = PALETTE_BUTTON_SIZE.y + PALETTE_GAP;
     let column_stride = PALETTE_BUTTON_SIZE.x + PALETTE_GAP;
     let subgroup_stride = PALETTE_BUTTON_SIZE.x + theme::SPACE_LG;
 
-    app.category = "Fractions".into();
+    app.persisted.category = "Fractions".into();
     let frac_out = frame(&ctx, &mut app, MIN_WINDOW_SIZE[0], vec![]);
     let frac = tile(&frac_out, &app, r"\frac{#?}{#?}").0.center();
     let linear = tile(&frac_out, &app, r"{#?}/{#?}").0.center();
@@ -231,7 +236,7 @@ fn subgroup_column_breaks_align_five_item_families_and_two_item_pairs() {
     assert_eq!(long_div.x - sqrt.x, subgroup_stride);
     assert_eq!(binom - long_div, Vec2::new(0.0, row_stride));
 
-    app.category = "Scripts".into();
+    app.persisted.category = "Scripts".into();
     let scripts_out = frame(&ctx, &mut app, MIN_WINDOW_SIZE[0], vec![]);
     let sup = tile(&scripts_out, &app, "^{#?}").0.center();
     let pre_sup = tile(&scripts_out, &app, r"\prescript{#?}{}{#?}").0.center();
@@ -273,7 +278,7 @@ fn subgroup_column_breaks_align_five_item_families_and_two_item_pairs() {
     assert_eq!(overset.y, sup.y);
     assert_eq!(overset.x - pre_both_post_both.x, subgroup_stride);
 
-    app.category = "SumsAndBigOps".into();
+    app.persisted.category = "SumsAndBigOps".into();
     let width = 1600.0;
     let sums_out = frame(&ctx, &mut app, width, vec![]);
     let sum = tile(&sums_out, &app, r"\sum").0.center();
@@ -302,7 +307,7 @@ fn subgroup_column_breaks_align_five_item_families_and_two_item_pairs() {
     assert!(clip.contains_rect(last_bigodot));
     assert!(clip.right() - last_bigodot.right() <= 6.0);
 
-    app.category = "MatricesAndBoxes".into();
+    app.persisted.category = "MatricesAndBoxes".into();
     let boxes_out = frame(&ctx, &mut app, 1400.0, vec![]);
     let full_box = tile(&boxes_out, &app, r"\enclose{box}{#?}").0.center();
     let rounded_box = tile(&boxes_out, &app, r"\enclose{roundedbox}{#?}")
@@ -340,7 +345,7 @@ fn subgroup_column_breaks_align_five_item_families_and_two_item_pairs() {
     assert_eq!(open_bottom - open_right, Vec2::new(column_stride, 0.0));
     assert_eq!(open_top - open_bottom, Vec2::new(0.0, row_stride));
 
-    app.category = "AccentsAndBars".into();
+    app.persisted.category = "AccentsAndBars".into();
     let bars_out = frame(&ctx, &mut app, 2400.0, vec![]);
     let undertilde_tile = tile(&bars_out, &app, r"\undertilde{#?}").0.center();
     let check_tile = tile(&bars_out, &app, r"\check{#?}").0.center();
@@ -388,15 +393,15 @@ fn overflowing_palette_has_the_same_height_as_a_fitting_category() {
     for dpi in [1.0, 1.25, 2.0] {
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(dpi);
-        let mut app = super::helpers::app();
-        app.category = "Fractions".into();
+        let mut app = crate::app::tests::helpers::app();
+        app.persisted.category = "Fractions".into();
         let _ = super::helpers::run_ui_pass_frame(&ctx, &mut app, vec![]);
         let canvas_id = egui::Id::unique("equation-canvas");
         let top = ctx.read_response(canvas_id).expect("canvas").rect.top();
 
-        app.category = "LogicSetsSymbols".into();
+        app.persisted.category = "LogicSetsSymbols".into();
         let overflow = super::helpers::run_ui_pass_frame(&ctx, &mut app, vec![]);
-        let items = palette::items_for_ui_group(&app.category);
+        let items = palette::items_for_ui_group(&app.persisted.category);
         let (_, first_clip) = tile(&overflow, &app, items[0].2);
         let (third, _) = tile(&overflow, &app, items[2].2);
         assert!(first_clip.contains_rect(third));
@@ -411,9 +416,9 @@ fn overflowing_palette_has_the_same_height_as_a_fitting_category() {
 #[test]
 fn palette_uses_the_full_width_and_resets_scroll_when_resized_to_fit() {
     let ctx = egui::Context::default();
-    let mut app = super::helpers::app();
-    app.category = "MatricesAndBoxes".into();
-    let items = palette::items_for_ui_group(&app.category);
+    let mut app = crate::app::tests::helpers::app();
+    app.persisted.category = "MatricesAndBoxes".into();
+    let items = palette::items_for_ui_group(&app.persisted.category);
     let width = 240.0;
     let initial = frame(&ctx, &mut app, width, vec![]);
     let (first, clip) = tile(&initial, &app, items[0].2);
@@ -433,9 +438,9 @@ fn palette_uses_the_full_width_and_resets_scroll_when_resized_to_fit() {
 #[test]
 fn palette_drag_from_a_tile_cancels_its_click_and_shares_the_scroll_offset() {
     let ctx = egui::Context::default();
-    let mut app = super::helpers::app();
-    app.category = "MatricesAndBoxes".into();
-    let items = palette::items_for_ui_group(&app.category);
+    let mut app = crate::app::tests::helpers::app();
+    app.persisted.category = "MatricesAndBoxes".into();
+    let items = palette::items_for_ui_group(&app.persisted.category);
     let width = 240.0;
     let initial = frame(&ctx, &mut app, width, vec![]);
     let source = items[6].2;
@@ -455,7 +460,7 @@ fn palette_drag_from_a_tile_cancels_its_click_and_shares_the_scroll_offset() {
     );
     assert_eq!(tile(&dragged, &app, source).0.center().x, moved.x);
     let _ = frame(&ctx, &mut app, width, vec![press(moved, false)]);
-    assert!(app.editor.math().children.is_empty());
+    assert!(app.document.editor.math().children.is_empty());
 
     let wheel = egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
@@ -490,14 +495,14 @@ fn palette_drag_from_a_tile_cancels_its_click_and_shares_the_scroll_offset() {
         width,
         vec![egui::Event::PointerMoved(click), press(click, false)],
     );
-    assert!(!app.editor.math().children.is_empty());
+    assert!(!app.document.editor.math().children.is_empty());
 }
 
 #[test]
 fn palette_custom_matrix_drag_does_not_open_the_dialog() {
     let ctx = egui::Context::default();
-    let mut app = super::helpers::app();
-    app.category = "MatricesAndBoxes".into();
+    let mut app = crate::app::tests::helpers::app();
+    app.persisted.category = "MatricesAndBoxes".into();
     let width = 240.0;
     let _ = frame(&ctx, &mut app, width, vec![]);
     let out = scroll_to_palette_end(&ctx, &mut app, width);
@@ -530,9 +535,9 @@ fn palette_custom_matrix_drag_does_not_open_the_dialog() {
 #[test]
 fn palette_drag_from_a_gap_finishes_on_release_and_disabled_palette_stays_still() {
     let ctx = egui::Context::default();
-    let mut app = super::helpers::app();
-    app.category = "MatricesAndBoxes".into();
-    let items = palette::items_for_ui_group(&app.category);
+    let mut app = crate::app::tests::helpers::app();
+    app.persisted.category = "MatricesAndBoxes".into();
+    let items = palette::items_for_ui_group(&app.persisted.category);
     let width = 240.0;
     let initial = frame(&ctx, &mut app, width, vec![]);
     let source = items[6].2;
@@ -554,9 +559,9 @@ fn palette_drag_from_a_gap_finishes_on_release_and_disabled_palette_stays_still(
     );
     let scrolled_tile = tile(&released, &app, source).0.center();
     assert_eq!(scrolled_tile.x, start.x - 22.0);
-    assert!(app.editor.math().children.is_empty());
+    assert!(app.document.editor.math().children.is_empty());
 
-    app.draft_dirty = true;
+    app.source.draft_dirty = true;
     let _ = frame(&ctx, &mut app, width, vec![]);
     let _ = frame(
         &ctx,
@@ -691,8 +696,8 @@ fn hover_tooltips_match_canonical_latex_exported_on_click() {
             style.interaction.tooltip_delay = 0.0;
             style.interaction.show_tooltips_only_when_still = false;
         });
-        let mut app = super::helpers::app();
-        app.category = category.into();
+        let mut app = crate::app::tests::helpers::app();
+        app.persisted.category = category.into();
         let width = 4200.0;
         let out = frame(&ctx, &mut app, width, vec![]);
         let pos = tile(&out, &app, source).0.center();
@@ -705,10 +710,10 @@ fn hover_tooltips_match_canonical_latex_exported_on_click() {
 
         let _ = frame(&ctx, &mut app, width, click_events(pos));
         assert_eq!(
-            strip_ws(&app.latex),
+            strip_ws(&app.source.latex),
             strip_ws(&expected_tooltip.replace("#?", "")),
             "clicked {source} exported `{}` vs tooltip `{expected_tooltip}`",
-            app.latex
+            app.source.latex
         );
     }
 
@@ -719,8 +724,8 @@ fn hover_tooltips_match_canonical_latex_exported_on_click() {
         style.interaction.tooltip_delay = 0.0;
         style.interaction.show_tooltips_only_when_still = false;
     });
-    let mut app = super::helpers::app();
-    app.category = "LogicSetsSymbols".into();
+    let mut app = crate::app::tests::helpers::app();
+    app.persisted.category = "LogicSetsSymbols".into();
     let width = 4200.0;
     let out = frame(&ctx, &mut app, width, vec![]);
     let bot_pos = tile(&out, &app, r"\bot").0.center();
@@ -790,10 +795,10 @@ fn palette_overflow_fades_appear_only_on_clipped_edges() {
     }
 
     let ctx = egui::Context::default();
-    let mut app = super::helpers::app();
+    let mut app = crate::app::tests::helpers::app();
 
     // Fitting category renders no edge fades or overflow chevrons.
-    app.category = "Fractions".into();
+    app.persisted.category = "Fractions".into();
     let fitting = frame(&ctx, &mut app, 1400.0, vec![]);
     assert!(palette_fade_meshes(&fitting).is_empty());
     assert!(palette_fade_chevrons(&fitting).is_empty());
@@ -818,7 +823,7 @@ fn palette_overflow_fades_appear_only_on_clipped_edges() {
     }
 
     // Overflowing category at offset 0 renders only the right fade + solid backing strip + right chevron.
-    app.category = "MatricesAndBoxes".into();
+    app.persisted.category = "MatricesAndBoxes".into();
     let width = 240.0;
     let at_start = frame(&ctx, &mut app, width, vec![]);
     let start_fades = palette_fade_meshes(&at_start);
@@ -839,7 +844,7 @@ fn palette_overflow_fades_appear_only_on_clipped_edges() {
     assert!(start_chevrons[0].2.a() < 255);
 
     // Mid-scroll renders both left and right solid strips, fades, and directional chevrons inside viewport.
-    let items = palette::items_for_ui_group(&app.category);
+    let items = palette::items_for_ui_group(&app.persisted.category);
     let start_pos = tile(&at_start, &app, items[6].2).0.center();
     let moved_pos = start_pos - Vec2::new(28.0, 0.0);
     let _ = frame(
@@ -896,7 +901,7 @@ fn palette_overflow_fades_appear_only_on_clipped_edges() {
     let shell_ctx = egui::Context::default();
     theme::ThemeTokens::apply_style(&shell_ctx);
     let mut shell_app = super::helpers::app();
-    shell_app.category = "MatricesAndBoxes".into();
+    shell_app.persisted.category = "MatricesAndBoxes".into();
     let mut shell_out = shell_ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(
@@ -962,13 +967,13 @@ fn palette_solid_overflow_strips_block_hover_tooltips_and_clicks_underneath() {
         style.interaction.tooltip_delay = 0.0;
         style.interaction.show_tooltips_only_when_still = false;
     });
-    let mut app = super::helpers::app();
-    app.category = "LogicSetsSymbols".into();
+    let mut app = crate::app::tests::helpers::app();
+    app.persisted.category = "LogicSetsSymbols".into();
     let width = 240.0;
 
     // Scroll mid-way so both the left and right 12px solid strips sit directly over underlying tiles.
     let at_start = frame(&ctx, &mut app, width, vec![]);
-    let items = palette::items_for_ui_group(&app.category);
+    let items = palette::items_for_ui_group(&app.persisted.category);
     let probe_pos = tile(&at_start, &app, items[6].2).0.center();
     let _ = frame(
         &ctx,
@@ -1006,7 +1011,7 @@ fn palette_solid_overflow_strips_block_hover_tooltips_and_clicks_underneath() {
         egui::CursorIcon::PointingHand
     );
     let _ = frame(&ctx, &mut app, width, click_events(right_strip_pt));
-    assert!(app.latex.is_empty());
+    assert!(app.source.latex.is_empty());
 
     // Hovering and clicking inside the left 12px solid strip blocks the clipped first column underneath (`items[0]`).
     let left_strip_pt = egui::Pos2::new(6.0, first_col_y);
@@ -1029,7 +1034,7 @@ fn palette_solid_overflow_strips_block_hover_tooltips_and_clicks_underneath() {
     assert!(!super::helpers::has_rendered_text(&hover_left, items[0].1));
     assert!(!super::helpers::has_rendered_text(&hover_left, items[0].2));
     let _ = frame(&ctx, &mut app, width, click_events(left_strip_pt));
-    assert!(app.latex.is_empty());
+    assert!(app.source.latex.is_empty());
 
     // Mouse-wheel scrolling while hovered inside the 12px strip still scrolls the palette.
     let before_wheel = tile(&hover_left, &app, items[6].2).0.left();

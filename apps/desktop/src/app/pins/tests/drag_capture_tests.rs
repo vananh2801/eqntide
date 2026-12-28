@@ -17,13 +17,14 @@ fn fragment_drag_feedback_renders_without_layout_changes_across_theme_accent_and
                 });
                 context.set_pixels_per_point(scale);
                 let mut app = app();
-                app.editor
+                app.document
+                    .editor
                     .replace(&crate::palette::template(r"\frac{#?}{\sqrt{#?}}+x").unwrap());
-                app.editor.select_all();
-                app.latex = app.editor.math().to_latex();
+                app.document.editor.select_all();
+                app.source.latex = app.document.editor.math().to_latex();
                 if adaptive {
-                    app.background_mode = crate::settings::BackgroundMode::Image;
-                    app.background_accent = Some([40, 140, 190]);
+                    app.persisted.background_mode = crate::settings::BackgroundMode::Image;
+                    app.persisted.background_accent = Some([40, 140, 190]);
                     app.upload_background_image(
                         &context,
                         egui::ColorImage::filled([16, 16], egui::Color32::from_rgb(40, 100, 120)),
@@ -35,8 +36,8 @@ fn fragment_drag_feedback_renders_without_layout_changes_across_theme_accent_and
                 let mut pixels = vec![[0_u8; 4]; width * height];
                 let mut position = egui::Pos2::ZERO;
                 let mut toolbar = None;
-                let original = app.editor.math();
-                let selection = app.editor.selected_math();
+                let original = app.document.editor.math();
+                let selection = app.document.editor.selected_math();
                 for phase in 0..8 {
                     let target = app
                         .pins
@@ -79,7 +80,7 @@ fn fragment_drag_feedback_renders_without_layout_changes_across_theme_accent_and
                         position = app
                             .selection_rect(
                                 canvas.min + egui::vec2(4.0, 8.0),
-                                app.zoom * 96.0 / 72.0,
+                                app.persisted.zoom * 96.0 / 72.0,
                             )
                             .unwrap()
                             .center();
@@ -90,9 +91,9 @@ fn fragment_drag_feedback_renders_without_layout_changes_across_theme_accent_and
                         let tokens = crate::theme::ThemeTokens::for_mode_with_background_and_accent(
                             dark,
                             adaptive,
-                            app.background_opacity,
+                            app.persisted.background_opacity,
                             if adaptive {
-                                app.background_accent
+                                app.persisted.background_accent
                             } else {
                                 None
                             },
@@ -123,8 +124,8 @@ fn fragment_drag_feedback_renders_without_layout_changes_across_theme_accent_and
                             _ => false,
                         }));
                     }
-                    assert_eq!(app.editor.math(), original);
-                    assert_eq!(app.editor.selected_math(), selection);
+                    assert_eq!(app.document.editor.math(), original);
+                    assert_eq!(app.document.editor.selected_math(), selection);
                     let primitives = context.tessellate(output.shapes, output.pixels_per_point);
                     renderer.render(
                         &mut BufferMutRef::new(&mut pixels, width, height),

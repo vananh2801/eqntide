@@ -7,16 +7,17 @@ mod ui;
 use crate::settings::{self, BackgroundMode, Settings};
 use eqntide_bridge::DialogNotifyRequest;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
 
 /// Reads one sanitized notice before starting any graphical services.
 pub(crate) fn run_stdio() -> Result<(), Box<dyn std::error::Error>> {
     let request = read_request(io::stdin().lock())?;
-    let (loaded_settings, settings_path) = load_settings();
-    let accent_seed = resolve_active_accent(&loaded_settings, settings_path.as_deref());
-    runner::run(request, loaded_settings, accent_seed)
+    let settings_path = eqntide::config::resolve_settings_path_for_read();
+    let settings = load_settings(settings_path.as_deref());
+    let accent_seed = resolve_active_accent(&settings, settings_path.as_deref());
+    runner::run(request, settings, accent_seed)
 }
 
 pub(super) fn resolve_active_accent(
@@ -29,18 +30,8 @@ pub(super) fn resolve_active_accent(
         return None;
     }
     let filename = loaded_settings.background_image.as_deref()?;
-    if let Some(path) = settings_path {
-        let image_path = settings::resolve_managed_background_path(path, filename)?;
-        if !image_path.is_file() {
-            return None;
-        }
-        return loaded_settings.background_accent.or_else(|| {
-            settings::load_managed_background(path, filename)
-                .ok()
-                .and_then(|loaded| loaded.accent)
-        });
-    }
-    loaded_settings.background_accent
+    let image = settings::load_managed_background(settings_path?, filename).ok()?;
+    loaded_settings.active_background_accent(true, image.accent)
 }
 
 fn read_request(reader: impl Read) -> io::Result<DialogNotifyRequest> {
@@ -67,15 +58,11 @@ fn read_request(reader: impl Read) -> io::Result<DialogNotifyRequest> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-fn load_settings() -> (Settings, Option<PathBuf>) {
-    // Read directly: the normal desktop loader can migrate and write settings.
-    let path = eqntide::config::resolve_settings_path_for_read();
-    let loaded = path
-        .as_deref()
-        .and_then(|file_path| std::fs::read(file_path).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    (loaded, path)
+fn load_settings(path: Option<&Path>) -> Settings {
+    // Dialogs read the active settings without performing a migration or writing to disk.
+    path.map(Settings::load_from_path)
+        .unwrap_or_default()
+        .sanitized()
 }
 
 #[cfg(test)]

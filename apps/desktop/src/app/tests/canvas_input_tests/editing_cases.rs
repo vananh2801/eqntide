@@ -1,33 +1,37 @@
 use super::*;
+use crate::app::AppTab;
 
 #[test]
 fn canvas_inserts_text_only_when_enter_confirms_a_complete_argument() {
     use egui::Key;
     let mut app = crate::app::tests::helpers::app();
     type_canvas(&mut app, "x + 1");
-    let before = app.editor.math();
+    let before = app.document.editor.math();
 
     type_canvas(&mut app, r"\text ");
     canvas_key(&mut app, Key::Escape);
     canvas_key(&mut app, Key::Enter);
-    assert!(app.status.contains("Invalid LaTeX command"));
-    assert_eq!(app.editor.math(), before);
+    assert!(app.status_text().contains("Invalid LaTeX command"));
+    assert_eq!(app.document.editor.math(), before);
 
     type_canvas(&mut app, "{5 cm ");
-    assert_eq!(app.editor.math(), before);
+    assert_eq!(app.document.editor.math(), before);
     type_canvas(&mut app, "} ");
-    assert_eq!(app.editor.math(), before);
-    assert!(app.command_input.is_some());
+    assert_eq!(app.document.editor.math(), before);
+    assert!(app.canvas_input.command_input.is_some());
     canvas_key(&mut app, Key::Enter);
-    assert!(app.command_input.is_none());
+    assert!(app.canvas_input.command_input.is_none());
     assert!(!app.is_caret_in_text());
-    assert_eq!(app.editor.math().find_all("mtext")[0].text, "5 cm ");
+    assert_eq!(
+        app.document.editor.math().find_all("mtext")[0].text,
+        "5 cm "
+    );
 
-    let before = app.editor.math();
+    let before = app.document.editor.math();
     type_canvas(&mut app, r"\text+");
     canvas_key(&mut app, Key::Enter);
-    assert!(app.status.contains("Invalid LaTeX command"));
-    assert_eq!(app.editor.math(), before);
+    assert!(app.status_text().contains("Invalid LaTeX command"));
+    assert_eq!(app.document.editor.math(), before);
 }
 
 #[test]
@@ -40,34 +44,37 @@ fn canvas_arrows_and_space_distinguish_text_and_math_at_both_edges() {
     canvas_key(&mut app, Key::ArrowLeft);
     assert!(!app.is_caret_in_text());
     type_canvas(&mut app, " ");
-    assert_eq!(app.editor.math().to_latex(), r"\text{cm}x");
+    assert_eq!(app.document.editor.math().to_latex(), r"\text{cm}x");
     canvas_key(&mut app, Key::ArrowLeft);
     assert!(app.is_caret_in_text());
-    assert_eq!(app.editor.caret().offset, 2);
+    assert_eq!(app.document.editor.caret().offset, 2);
     canvas_key(&mut app, Key::ArrowLeft);
-    assert_eq!(app.editor.caret().offset, 1);
+    assert_eq!(app.document.editor.caret().offset, 1);
     canvas_key(&mut app, Key::ArrowRight);
     assert!(app.is_caret_in_text());
-    assert_eq!(app.editor.caret().offset, 2);
+    assert_eq!(app.document.editor.caret().offset, 2);
     canvas_key(&mut app, Key::ArrowRight);
     assert!(!app.is_caret_in_text());
     canvas_key(&mut app, Key::ArrowLeft);
     type_canvas(&mut app, " ");
-    assert_eq!(app.editor.math().to_latex(), r"\text{cm }x");
+    assert_eq!(app.document.editor.math().to_latex(), r"\text{cm }x");
 
     canvas_key(&mut app, Key::Home);
     assert!(!app.is_caret_in_text());
     canvas_key(&mut app, Key::ArrowRight);
     assert!(app.is_caret_in_text());
-    assert_eq!(app.editor.caret().offset, 0);
+    assert_eq!(app.document.editor.caret().offset, 0);
     canvas_key(&mut app, Key::ArrowLeft);
     assert!(!app.is_caret_in_text());
     type_canvas(&mut app, " ");
-    assert_eq!(app.editor.math().find_all("mtext")[0].text, "cm ");
+    assert_eq!(app.document.editor.math().find_all("mtext")[0].text, "cm ");
     canvas_key(&mut app, Key::ArrowRight);
     type_canvas(&mut app, r" \/_^");
-    assert!(app.command_input.is_none());
-    assert_eq!(app.editor.math().find_all("mtext")[0].text, r" \/_^cm ");
+    assert!(app.canvas_input.command_input.is_none());
+    assert_eq!(
+        app.document.editor.math().find_all("mtext")[0].text,
+        r" \/_^cm "
+    );
 }
 
 #[test]
@@ -78,13 +85,16 @@ fn enter_leaves_canvas_text_and_resumes_math_input() {
     canvas_key(&mut app, Key::Enter);
     canvas_key(&mut app, Key::ArrowLeft);
     assert!(app.is_caret_in_text());
-    let before = app.editor.math();
+    let before = app.document.editor.math();
 
     canvas_key(&mut app, Key::Enter);
-    assert_eq!(app.editor.math(), before);
+    assert_eq!(app.document.editor.math(), before);
     assert!(!app.is_caret_in_text());
     type_canvas(&mut app, "x+1");
-    assert_eq!(app.editor.math().to_latex(), r"\text{ngày mà em đến}x+1");
+    assert_eq!(
+        app.document.editor.math().to_latex(),
+        r"\text{ngày mà em đến}x+1"
+    );
 }
 
 #[test]
@@ -94,11 +104,11 @@ fn canvas_arrows_keep_decomposed_vietnamese_letters_together() {
     type_canvas(&mut app, "\\text{e\u{0302}\u{0301}x}");
     canvas_key(&mut app, Key::Enter);
     canvas_key(&mut app, Key::ArrowLeft);
-    assert_eq!(app.editor.caret().offset, 4);
+    assert_eq!(app.document.editor.caret().offset, 4);
     canvas_key(&mut app, Key::ArrowLeft);
-    assert_eq!(app.editor.caret().offset, 3);
+    assert_eq!(app.document.editor.caret().offset, 3);
     canvas_key(&mut app, Key::ArrowLeft);
-    assert_eq!(app.editor.caret().offset, 0);
+    assert_eq!(app.document.editor.caret().offset, 0);
     assert!(app.is_caret_in_text());
 }
 
@@ -110,8 +120,8 @@ fn canvas_exit_from_text_in_fraction_stays_in_the_same_slot() {
         None,
         None
     ));
-    let id = app.editor.root().children[0].children[0].children[0].id;
-    app.editor.set_caret(
+    let id = app.document.editor.root().children[0].children[0].children[0].id;
+    app.document.editor.set_caret(
         Caret {
             node: id,
             offset: 2,
@@ -121,22 +131,28 @@ fn canvas_exit_from_text_in_fraction_stays_in_the_same_slot() {
     canvas_key(&mut app, egui::Key::ArrowRight);
     assert!(!app.is_caret_in_text());
     type_canvas(&mut app, "x");
-    assert_eq!(app.editor.math().to_latex(), r"\frac{\text{cm}x}{2}");
+    assert_eq!(
+        app.document.editor.math().to_latex(),
+        r"\frac{\text{cm}x}{2}"
+    );
 }
 
 #[test]
 fn typed_fraction_groups_fill_slots_and_exit_back_to_the_outer_equation() {
     let mut app = crate::app::tests::helpers::app();
     type_canvas(&mut app, r"\frac{1}{\sqrt{2}}");
-    assert!(app.command_input.is_some());
+    assert!(app.canvas_input.command_input.is_some());
     assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
     type_canvas(&mut app, "+x");
-    assert_eq!(app.editor.math().to_latex(), r"\frac{1}{\sqrt{2}}+x");
-    assert!(app.command_input.is_none());
-    assert!(app.latex_groups.is_empty());
+    assert_eq!(
+        app.document.editor.math().to_latex(),
+        r"\frac{1}{\sqrt{2}}+x"
+    );
+    assert!(app.canvas_input.command_input.is_none());
+    assert!(app.canvas_input.latex_groups.is_empty());
     type_canvas(&mut app, "{y}");
     assert!(
-        app.editor.math().to_xml().contains('{'),
+        app.document.editor.math().to_xml().contains('{'),
         "literal braces still work outside LaTeX groups"
     );
 }
@@ -145,13 +161,13 @@ fn typed_fraction_groups_fill_slots_and_exit_back_to_the_outer_equation() {
 fn standardized_latex_roundtrip_on_desktop_editor() {
     let mut app = crate::app::tests::helpers::app();
     assert!(app.load_math("<math><mi>A</mi><mo>\\</mo><mi>B</mi></math>", None, None));
-    assert_eq!(app.latex, r"A \setminus B");
+    assert_eq!(app.source.latex, r"A \setminus B");
 
     let mut second_app = crate::app::tests::helpers::app();
     type_canvas(&mut second_app, r"90\degree");
     assert!(second_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
     assert!(second_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
-    assert_eq!(second_app.latex, r"90^\circ");
+    assert_eq!(second_app.source.latex, r"90^\circ");
 }
 
 #[test]
@@ -177,12 +193,14 @@ fn backspace_and_delete_on_canvas_remove_empty_system_rows() {
     })
     .textures_delta
     .clear();
-    app.editor
+    app.document
+        .editor
         .move_caret(eqntide_editor::Move::NextPlaceholder, false);
     app.handle_canvas_text("y=2");
     app.mark_canvas_changed();
     assert_eq!(
-        app.editor
+        app.document
+            .editor
             .math()
             .iter()
             .into_iter()
@@ -194,8 +212,8 @@ fn backspace_and_delete_on_canvas_remove_empty_system_rows() {
     );
 
     // Move caret into the empty middle row (row 1) and press Backspace.
-    let row1_cell = app.editor.root().children[0].children[1].children[1].children[0].id;
-    app.editor.set_caret(
+    let row1_cell = app.document.editor.root().children[0].children[1].children[1].children[0].id;
+    app.document.editor.set_caret(
         eqntide_editor::Caret {
             node: row1_cell,
             offset: 0,
@@ -207,7 +225,7 @@ fn backspace_and_delete_on_canvas_remove_empty_system_rows() {
     })
     .textures_delta
     .clear();
-    let after_bs = app.editor.math();
+    let after_bs = app.document.editor.math();
     assert_eq!(
         after_bs
             .iter()
@@ -218,13 +236,14 @@ fn backspace_and_delete_on_canvas_remove_empty_system_rows() {
             .len(),
         2
     );
-    assert_eq!(app.latex, after_bs.to_latex());
+    assert_eq!(app.source.latex, after_bs.to_latex());
 
     // Undo restores the empty middle row, then Delete removes it as well.
-    app.editor.undo();
+    app.document.editor.undo();
     app.mark_canvas_changed();
     assert_eq!(
-        app.editor
+        app.document
+            .editor
             .math()
             .iter()
             .into_iter()
@@ -239,7 +258,7 @@ fn backspace_and_delete_on_canvas_remove_empty_system_rows() {
     })
     .textures_delta
     .clear();
-    let after_del = app.editor.math();
+    let after_del = app.document.editor.math();
     assert_eq!(
         after_del
             .iter()
@@ -250,7 +269,7 @@ fn backspace_and_delete_on_canvas_remove_empty_system_rows() {
             .len(),
         2
     );
-    assert_eq!(app.latex, after_del.to_latex());
+    assert_eq!(app.source.latex, after_del.to_latex());
 }
 
 #[test]
@@ -263,9 +282,9 @@ fn palette_accents_wrap_only_active_selection_and_keep_empty_slots() {
     ] {
         // Without a selection, inserting after `x` keeps `x` as a sibling and adds an empty slot.
         let mut app = crate::app::tests::helpers::app();
-        app.editor.insert_text("x");
+        app.document.editor.insert_text("x");
         app.insert_template(source);
-        let without_selection = app.editor.math();
+        let without_selection = app.document.editor.math();
         assert_eq!(without_selection.children.len(), 2, "{source}");
         assert!(without_selection.children[0]
             .to_xml()
@@ -276,17 +295,17 @@ fn palette_accents_wrap_only_active_selection_and_keep_empty_slots() {
 
         // With an explicit selection, the same template wraps `x` in one undo step.
         let mut selected_app = crate::app::tests::helpers::app();
-        selected_app.editor.insert_text("x");
-        let before = selected_app.editor.math();
-        selected_app.editor.select_all();
+        selected_app.document.editor.insert_text("x");
+        let before = selected_app.document.editor.math();
+        selected_app.document.editor.select_all();
         selected_app.insert_template(source);
-        let math = selected_app.editor.math();
+        let math = selected_app.document.editor.math();
         assert_eq!(math.children.len(), 1, "{source}");
         assert!(math.to_xml().contains("<mi>x</mi>"));
-        assert_eq!(selected_app.latex, expected_latex, "{source}");
-        assert_eq!(selected_app.latex, math.to_latex());
-        selected_app.editor.undo();
-        assert_eq!(selected_app.editor.math(), before, "{source}");
+        assert_eq!(selected_app.source.latex, expected_latex, "{source}");
+        assert_eq!(selected_app.source.latex, math.to_latex());
+        selected_app.document.editor.undo();
+        assert_eq!(selected_app.document.editor.math(), before, "{source}");
     }
 }
 
@@ -300,20 +319,26 @@ fn placeholder_decoration_uses_render_geometry_without_changing_equations() {
     ] {
         let mut app = crate::app::tests::helpers::app();
         app.load_math(xml, None, None);
-        let before = app.editor.math();
+        let before = app.document.editor.math();
         let ctx = egui::Context::default();
         app.request_render(&ctx);
-        let Event::Render(_, result) = app.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
-            panic!("expected equation render")
-        };
-        let rendered = result.unwrap();
+        let rendered = app
+            .canvas_render
+            .rendered
+            .as_ref()
+            .expect("equation render");
         assert_eq!(rendered.placeholders.len(), slots, "{xml}");
         assert!(rendered
             .placeholders
             .iter()
             .all(|rect| rect.width > 0.0 && rect.height > 0.0));
-        assert_eq!(app.editor.math(), before);
-        assert!(!app.editor.math().to_xml().contains(PLACEHOLDER_ATTR));
+        assert_eq!(app.document.editor.math(), before);
+        assert!(!app
+            .document
+            .editor
+            .math()
+            .to_xml()
+            .contains(PLACEHOLDER_ATTR));
     }
 }
 
@@ -322,7 +347,7 @@ fn canvas_does_not_underline_text_runs() {
     let mut app = crate::app::tests::helpers::app();
     let xml = r#"<math><mi>x</mi><mi mathvariant="normal">d</mi><mtext>với </mtext><mtext> </mtext><mtext/></math>"#;
     app.load_math(xml, None, None);
-    let original = app.editor.math();
+    let original = app.document.editor.math();
     let ctx = egui::Context::default();
     let mut color = Color32::TRANSPARENT;
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -334,22 +359,22 @@ fn canvas_does_not_underline_text_runs() {
         matches!(&shape.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == color)
     });
     assert_eq!(underlines.count(), 0);
-    assert_eq!(app.editor.math(), original);
+    assert_eq!(app.document.editor.math(), original);
 }
 
 #[test]
 fn selected_token_exports_as_a_renderable_math_equation() {
     let mut app = crate::app::tests::helpers::app();
     app.load_math("<math><mi>xyz</mi></math>", None, None);
-    let id = app.editor.root().children[0].id;
-    app.editor.set_caret(
+    let id = app.document.editor.root().children[0].id;
+    app.document.editor.set_caret(
         Caret {
             node: id,
             offset: 0,
         },
         false,
     );
-    app.editor.set_caret(
+    app.document.editor.set_caret(
         Caret {
             node: id,
             offset: 1,
@@ -484,7 +509,7 @@ fn canvas_selection_renders_contiguous_lightly_rounded_highlight() {
     let pal = app.active_canvas_palette(ctx.theme() == egui::Theme::Dark);
 
     // 1) Selecting the full multi-term expression renders one contiguous 2px-rounded selection rect.
-    app.editor.select_all();
+    app.document.editor.select_all();
     let mut all_out = ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 300.0))),
@@ -510,10 +535,10 @@ fn canvas_selection_renders_contiguous_lightly_rounded_highlight() {
     assert_eq!(sel_rects[0].corner_radius, theme::MICRO_CORNER_RADIUS);
 
     // 2) Selecting `-` alone spans x-height above baseline instead of hanging downward.
-    let minus_id = app.editor.root().children[5].id;
+    let minus_id = app.document.editor.root().children[5].id;
     let minus_region = app.hit_region(minus_id).unwrap();
-    let scale = app.zoom * 96.0 / 72.0;
-    app.editor.select_node(minus_id);
+    let scale = app.persisted.zoom * 96.0 / 72.0;
+    app.document.editor.select_node(minus_id);
     let minus_rect = app.selection_rect(Pos2::ZERO, scale).unwrap();
     let expected_top = (minus_region.baseline - 0.45 * CANVAS_FONT_PT) * scale;
     let expected_bottom = minus_region.baseline * scale;
@@ -522,9 +547,9 @@ fn canvas_selection_renders_contiguous_lightly_rounded_highlight() {
     assert!(minus_rect.top() < minus_region.y * scale);
 
     // Selecting `2` in `\frac{1}{2}` fits snugly to `2`'s ink bounds without descender overhang.
-    let two_id = app.editor.root().children[0].children[1].id;
+    let two_id = app.document.editor.root().children[0].children[1].id;
     let two_region = app.hit_region(two_id).unwrap();
-    app.editor.select_node(two_id);
+    app.document.editor.select_node(two_id);
     let two_rect = app.selection_rect(Pos2::ZERO, scale).unwrap();
     assert!((two_rect.top() - two_region.y * scale).abs() < 0.1);
     assert!((two_rect.bottom() - (two_region.y + two_region.height) * scale).abs() < 0.1);
@@ -532,16 +557,16 @@ fn canvas_selection_renders_contiguous_lightly_rounded_highlight() {
     // 3) Selecting a substring inside a token highlights only the [start..end] caret span.
     app.load_math("<math><mi>abc</mi></math>", None, None);
     app.sync_render(&ctx);
-    let token_id = app.editor.root().children[0].id;
+    let token_id = app.document.editor.root().children[0].id;
     let token_region = app.hit_region(token_id).unwrap();
-    app.editor.set_caret(
+    app.document.editor.set_caret(
         Caret {
             node: token_id,
             offset: 0,
         },
         false,
     );
-    app.editor.set_caret(
+    app.document.editor.set_caret(
         Caret {
             node: token_id,
             offset: 2,
@@ -565,14 +590,14 @@ fn canvas_drag_selection_excludes_character_before_midpoint() {
     );
     app.sync_render(&ctx);
 
-    let msup_id = app.editor.root().children[1].id;
-    let base_x_id = app.editor.root().children[1].children[0].id;
-    let minus_id = app.editor.root().children[2].id;
-    let two_id = app.editor.root().children[3].id;
+    let msup_id = app.document.editor.root().children[1].id;
+    let base_x_id = app.document.editor.root().children[1].children[0].id;
+    let minus_id = app.document.editor.root().children[2].id;
+    let two_id = app.document.editor.root().children[3].id;
 
     let x_region = app.hit_region(base_x_id).unwrap();
     let two_region = app.hit_region(two_id).unwrap();
-    let scale = app.zoom * 96.0 / 72.0;
+    let scale = app.persisted.zoom * 96.0 / 72.0;
 
     // Initial pass registers the canvas widget and its origin.
     ctx.run_ui(
@@ -639,26 +664,29 @@ fn canvas_drag_selection_excludes_character_before_midpoint() {
     );
     run_pointer(&mut app, vec![egui::Event::PointerMoved(drag_before_half)]);
     assert_eq!(
-        app.editor.caret(),
+        app.document.editor.caret(),
         Caret {
             node: two_id,
             offset: 0,
         }
     );
-    assert_eq!(app.editor.selected_ids(), vec![msup_id, minus_id]);
+    assert_eq!(app.document.editor.selected_ids(), vec![msup_id, minus_id]);
     let selection_before = app.selection_rect(origin, scale).unwrap();
     assert!(selection_before.right() < origin.x + two_region.x * scale);
 
     // Continue dragging past the midpoint of `2` -> caret moves after `2` and `2` is included.
     run_pointer(&mut app, vec![egui::Event::PointerMoved(drag_after_half)]);
     assert_eq!(
-        app.editor.caret(),
+        app.document.editor.caret(),
         Caret {
             node: two_id,
             offset: 1,
         }
     );
-    assert_eq!(app.editor.selected_ids(), vec![msup_id, minus_id, two_id]);
+    assert_eq!(
+        app.document.editor.selected_ids(),
+        vec![msup_id, minus_id, two_id]
+    );
     let selection_after = app.selection_rect(origin, scale).unwrap();
     assert!(selection_after.right() >= origin.x + (two_region.x + two_region.width) * scale - 0.5);
 }
@@ -670,11 +698,11 @@ fn canvas_preview_and_geometry_ignore_output_font_size() {
     for session in [None, Some("office".to_owned())] {
         for zoom in [1.5, 2.0, 4.0] {
             let mut app = crate::app::tests::helpers::app();
-            app.session = session.clone();
-            app.zoom = zoom;
+            app.office.session = session.clone();
+            app.persisted.zoom = zoom;
             assert!(app.load_math(xml, None, Some(12.0)));
             app.sync_render(&ctx);
-            let rendered = app.rendered.as_ref().unwrap();
+            let rendered = app.canvas_render.rendered.as_ref().unwrap();
             let before = Rendered {
                 image: rendered.image.clone(),
                 preview: rendered.preview.clone(),
@@ -683,14 +711,14 @@ fn canvas_preview_and_geometry_ignore_output_font_size() {
             let origin = Pos2::new(20.0, 30.0);
             let scale = zoom * 96.0 / 72.0;
             let caret_before = app.caret_rect(origin, scale);
-            let caret_font_before = app.caret_font_pt(app.editor.caret().node);
+            let caret_font_before = app.caret_font_pt(app.document.editor.caret().node);
             assert!(!before.placeholders.is_empty());
-            app.font_pt = 36.0;
+            app.set_output_font_size(36.0);
             app.mark_canvas_changed();
             app.sync_render(&ctx);
             assert!(app.is_dirty());
-            assert_eq!(app.font_pt, 36.0);
-            let after = app.rendered.as_ref().unwrap();
+            assert_eq!(app.font_pt(), 36.0);
+            let after = app.canvas_render.rendered.as_ref().unwrap();
             assert_eq!(before.image, after.image);
             assert_eq!(
                 before.preview.preview.width_pt,
@@ -703,7 +731,7 @@ fn canvas_preview_and_geometry_ignore_output_font_size() {
             assert_eq!(caret_before, app.caret_rect(origin, scale));
             assert_eq!(
                 caret_font_before,
-                app.caret_font_pt(app.editor.caret().node)
+                app.caret_font_pt(app.document.editor.caret().node)
             );
             for (previous, current) in before.preview.regions.iter().zip(&after.preview.regions) {
                 assert_eq!(previous.carets, current.carets);
@@ -714,7 +742,10 @@ fn canvas_preview_and_geometry_ignore_output_font_size() {
             }
             assert!(app.load_math(xml, None, Some(36.0)));
             app.sync_render(&ctx);
-            assert_eq!(before.image, app.rendered.as_ref().unwrap().image);
+            assert_eq!(
+                before.image,
+                app.canvas_render.rendered.as_ref().unwrap().image
+            );
         }
     }
 }
@@ -733,8 +764,12 @@ fn canvas_arrow_right_in_big_operator_keeps_math_variables_out_of_mathrm() {
     canvas_key(&mut app, egui::Key::ArrowRight);
     type_canvas(&mut app, "asdasd");
 
-    assert!(!app.latex.contains(r"\mathrm"), "{}", app.latex);
-    assert_eq!(app.latex, r"\sum_{a}^{a}ahasdasd+aasdasd");
+    assert!(
+        !app.source.latex.contains(r"\mathrm"),
+        "{}",
+        app.source.latex
+    );
+    assert_eq!(app.source.latex, r"\sum_{a}^{a}ahasdasd+aasdasd");
 }
 
 #[test]
@@ -743,16 +778,20 @@ fn canvas_backspace_and_delete_in_big_op_trailing_placeholder_select_then_delete
     for key in [Key::Backspace, Key::Delete] {
         let mut app = crate::app::tests::helpers::app();
         app.insert_template(r"\sum\limits_{#?}^{#?} #?");
-        let wrapper_id = app.editor.root().children[0].id;
+        let wrapper_id = app.document.editor.root().children[0].id;
         canvas_key(&mut app, Key::ArrowRight);
         canvas_key(&mut app, Key::ArrowRight);
 
         canvas_key(&mut app, key);
-        assert_eq!(app.editor.selected_ids(), vec![wrapper_id], "{key:?}");
+        assert_eq!(
+            app.document.editor.selected_ids(),
+            vec![wrapper_id],
+            "{key:?}"
+        );
 
         canvas_key(&mut app, key);
-        assert!(app.editor.math().children.is_empty(), "{key:?}");
-        assert!(app.latex.is_empty(), "{key:?}");
+        assert!(app.document.editor.math().children.is_empty(), "{key:?}");
+        assert!(app.source.latex.is_empty(), "{key:?}");
     }
 }
 
@@ -764,22 +803,46 @@ fn canvas_deleting_content_in_evaluation_bar_keeps_left_placeholder_box() {
     type_canvas(&mut app, "f(x)=");
     app.insert_template(r"\left. #? \right|_{#?}^{#?}");
     app.sync_render(&ctx);
-    assert_eq!(app.rendered.as_ref().unwrap().placeholders.len(), 3);
+    assert_eq!(
+        app.canvas_render
+            .rendered
+            .as_ref()
+            .unwrap()
+            .placeholders
+            .len(),
+        3
+    );
 
     type_canvas(&mut app, "a");
     app.sync_render(&ctx);
-    assert_eq!(app.rendered.as_ref().unwrap().placeholders.len(), 2);
+    assert_eq!(
+        app.canvas_render
+            .rendered
+            .as_ref()
+            .unwrap()
+            .placeholders
+            .len(),
+        2
+    );
 
     canvas_key(&mut app, Key::Backspace);
     app.sync_render(&ctx);
-    assert_eq!(app.rendered.as_ref().unwrap().placeholders.len(), 3);
+    assert_eq!(
+        app.canvas_render
+            .rendered
+            .as_ref()
+            .unwrap()
+            .placeholders
+            .len(),
+        3
+    );
 
     // Next Backspace selects the entire evaluation bar; second deletes it leaving `f(x)=`.
-    let eval_id = app.editor.root().children[5].id;
+    let eval_id = app.document.editor.root().children[5].id;
     canvas_key(&mut app, Key::Backspace);
-    assert_eq!(app.editor.selected_ids(), vec![eval_id]);
+    assert_eq!(app.document.editor.selected_ids(), vec![eval_id]);
     canvas_key(&mut app, Key::Backspace);
-    assert_eq!(app.latex, "f(x)=");
+    assert_eq!(app.source.latex, "f(x)=");
 }
 
 #[test]
@@ -795,14 +858,19 @@ fn explicit_template_wrapping_across_palette_commands_and_shorthands() {
         let mut app = crate::app::tests::helpers::app();
         type_canvas(&mut app, "x");
         app.insert_template(source);
-        let math = app.editor.math();
+        let math = app.document.editor.math();
         assert_eq!(
             math.children.len(),
             expected_children,
             "{source}: {}",
             math.to_xml()
         );
-        assert_eq!(app.latex, expected_latex, "{source}: {}", math.to_xml());
+        assert_eq!(
+            app.source.latex,
+            expected_latex,
+            "{source}: {}",
+            math.to_xml()
+        );
     }
 
     // 2. `\command` popup insertions after a token never wrap the token without a selection.
@@ -815,9 +883,9 @@ fn explicit_template_wrapping_across_palette_commands_and_shorthands() {
         type_canvas(&mut app, typed_cmd);
         assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
         assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
-        let math = app.editor.math();
+        let math = app.document.editor.math();
         assert_eq!(math.children.len(), 2, "{typed_cmd}");
-        assert_eq!(app.latex, expected_latex, "{typed_cmd}");
+        assert_eq!(app.source.latex, expected_latex, "{typed_cmd}");
     }
 
     // 3. Inline keyboard shorthands (`^`, `_`, `/`) still wrap the preceding expression.
@@ -828,42 +896,46 @@ fn explicit_template_wrapping_across_palette_commands_and_shorthands() {
     ] {
         let mut app = crate::app::tests::helpers::app();
         type_canvas(&mut app, typed);
-        assert_eq!(app.latex, expected_latex, "{typed}");
-        assert_eq!(app.latex, app.editor.math().to_latex(), "{typed}");
+        assert_eq!(app.source.latex, expected_latex, "{typed}");
+        assert_eq!(
+            app.source.latex,
+            app.document.editor.math().to_latex(),
+            "{typed}"
+        );
     }
 
     // 4. Active selections wrap templates, push big-op selections right, keep `\lim` in lower limit,
     // and let bare `\int` replace the selection.
     let mut hat_app = crate::app::tests::helpers::app();
     type_canvas(&mut hat_app, "x");
-    hat_app.editor.select_all();
+    hat_app.document.editor.select_all();
     hat_app.insert_template(r"\widehat{#?}");
-    assert_eq!(hat_app.latex, r"\widehat{x}");
+    assert_eq!(hat_app.source.latex, r"\widehat{x}");
 
     let mut sum_app = crate::app::tests::helpers::app();
     type_canvas(&mut sum_app, "x");
-    sum_app.editor.select_all();
+    sum_app.document.editor.select_all();
     sum_app.insert_template(r"\sum\limits_{#?}^{#?} #?");
-    let sum_math = sum_app.editor.math();
+    let sum_math = sum_app.document.editor.math();
     assert_eq!(sum_math.children.len(), 1);
     let sum_row = &sum_math.children[0];
     assert_eq!(sum_row.children.len(), 2);
     assert!(sum_row.children[0].children[1].children.is_empty());
     assert!(sum_row.children[1].to_xml().contains("<mi>x</mi>"));
     type_canvas(&mut sum_app, "i=1");
-    assert_eq!(sum_app.latex, r"\sum_{i=1}^{}x");
+    assert_eq!(sum_app.source.latex, r"\sum_{i=1}^{}x");
 
     let mut lim_app = crate::app::tests::helpers::app();
     type_canvas(&mut lim_app, "x");
-    lim_app.editor.select_all();
+    lim_app.document.editor.select_all();
     lim_app.insert_template(r"\lim_{#? \to #?}");
-    assert_eq!(lim_app.latex, r"\lim_{x \rightarrow }");
+    assert_eq!(lim_app.source.latex, r"\lim_{x \rightarrow }");
 
     let mut int_app = crate::app::tests::helpers::app();
     type_canvas(&mut int_app, "x");
-    int_app.editor.select_all();
+    int_app.document.editor.select_all();
     int_app.insert_template(r"\int");
-    assert_eq!(int_app.latex, r"\int");
+    assert_eq!(int_app.source.latex, r"\int");
 }
 
 #[test]
@@ -872,7 +944,7 @@ fn ime_window_blur_and_tab_switch_clear_preedit_without_locking_out_input() {
     let mut app = crate::app::tests::helpers::app();
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
 
-    // 1. Preedit sets `app.ime`; losing window focus must clear it so typing works again.
+    // 1. Preedit sets `app.canvas_input.ime`; losing window focus must clear it so typing works again.
     let _ = run_ui_pass_frame(
         &ctx,
         &mut app,
@@ -881,7 +953,7 @@ fn ime_window_blur_and_tab_switch_clear_preedit_without_locking_out_input() {
             active_range_chars: None,
         })],
     );
-    assert_eq!(app.ime, "a");
+    assert_eq!(app.canvas_input.ime, "a");
     let _ = run_ui_pass_frame(
         &ctx,
         &mut app,
@@ -890,14 +962,14 @@ fn ime_window_blur_and_tab_switch_clear_preedit_without_locking_out_input() {
             egui::Event::Text("x".into()),
         ],
     );
-    assert!(app.ime.is_empty());
-    assert_eq!(app.latex, "x");
+    assert!(app.canvas_input.ime.is_empty());
+    assert_eq!(app.source.latex, "x");
 
     // 2. Switching away from the Editor tab also clears any stale IME preedit.
-    app.ime = "stale".into();
-    app.tab = 1;
+    app.canvas_input.ime = "stale".into();
+    app.navigation.tab = AppTab::Batch;
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(app.ime.is_empty());
+    assert!(app.canvas_input.ime.is_empty());
 }
 
 #[test]
@@ -912,7 +984,7 @@ fn canvas_typing_braced_ordinary_operators_collapses_and_supports_undo() {
     ] {
         let mut app = crate::app::tests::helpers::app();
         type_canvas(&mut app, typed);
-        let math = app.editor.math();
+        let math = app.document.editor.math();
         let ordinary: Vec<_> = math
             .iter()
             .into_iter()
@@ -923,7 +995,7 @@ fn canvas_typing_braced_ordinary_operators_collapses_and_supports_undo() {
             [&MathNode::ordinary_mo(expected_glyph)],
             "{typed}"
         );
-        assert_eq!(app.latex, expected_latex, "{typed}");
+        assert_eq!(app.source.latex, expected_latex, "{typed}");
         assert!(eqntide::render::render_interactive(&math, 12.0).is_ok());
     }
 
@@ -933,18 +1005,18 @@ fn canvas_typing_braced_ordinary_operators_collapses_and_supports_undo() {
     assert!(times_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
     assert!(times_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
     type_canvas(&mut times_app, "}b");
-    let times_math = times_app.editor.math();
+    let times_math = times_app.document.editor.math();
     assert!(times_math
         .children
         .iter()
         .any(|node| node == &MathNode::ordinary_mo("×")));
-    assert_eq!(times_app.latex, r"a{\times}b");
+    assert_eq!(times_app.source.latex, r"a{\times}b");
     assert!(eqntide::render::render_interactive(&times_math, 12.0).is_ok());
 
     // Ctrl+Z immediately after collapsing `3{,}14`'s `}` restores `{,` cleanly.
     let mut undo_app = crate::app::tests::helpers::app();
     type_canvas(&mut undo_app, "3{,}");
-    assert_eq!(undo_app.latex, "3{,}");
+    assert_eq!(undo_app.source.latex, "3{,}");
     let ctx = egui::Context::default();
     ctx.run_ui(
         egui::RawInput {
@@ -961,7 +1033,7 @@ fn canvas_typing_braced_ordinary_operators_collapses_and_supports_undo() {
     )
     .textures_delta
     .clear();
-    let restored = undo_app.editor.math();
+    let restored = undo_app.document.editor.math();
     assert_eq!(restored.children.len(), 3);
     assert_eq!(restored.children[1].text, "{");
     assert_eq!(restored.children[2].text, ",");
@@ -970,7 +1042,7 @@ fn canvas_typing_braced_ordinary_operators_collapses_and_supports_undo() {
     // Literal set braces like `{y}` and `{1, 2}` remain literal braces.
     let mut set_app = crate::app::tests::helpers::app();
     type_canvas(&mut set_app, "{1, 2}");
-    let set_math = set_app.editor.math();
+    let set_math = set_app.document.editor.math();
     assert!(!set_math
         .iter()
         .into_iter()
@@ -997,33 +1069,33 @@ fn canvas_paste_parses_braced_latex_without_backslash_and_falls_back_on_unmatche
     let mut app = crate::app::tests::helpers::app();
     paste(&mut app, "3{,}14");
     assert_eq!(
-        app.editor.math().children,
+        app.document.editor.math().children,
         vec![
             MathNode::leaf("mn", "3"),
             MathNode::ordinary_mo(","),
             MathNode::leaf("mn", "14"),
         ]
     );
-    assert_eq!(app.latex, "3{,}14");
+    assert_eq!(app.source.latex, "3{,}14");
     assert!(app.status.is_empty());
 
     let mut dot_app = crate::app::tests::helpers::app();
     paste(&mut dot_app, "1{.}000");
     assert_eq!(
-        dot_app.editor.math().children,
+        dot_app.document.editor.math().children,
         vec![
             MathNode::leaf("mn", "1"),
             MathNode::ordinary_mo("."),
             MathNode::leaf("mn", "000"),
         ]
     );
-    assert_eq!(dot_app.latex, "1{.}000");
+    assert_eq!(dot_app.source.latex, "1{.}000");
     assert!(dot_app.status.is_empty());
 
     let mut unmatched_app = crate::app::tests::helpers::app();
     paste(&mut unmatched_app, "{a");
     assert_eq!(
-        unmatched_app.editor.math().children,
+        unmatched_app.document.editor.math().children,
         vec![MathNode::leaf("mo", "{"), MathNode::leaf("mi", "a")]
     );
     assert!(unmatched_app.status.is_empty());
@@ -1031,7 +1103,7 @@ fn canvas_paste_parses_braced_latex_without_backslash_and_falls_back_on_unmatche
     let mut bad_braces_app = crate::app::tests::helpers::app();
     paste(&mut bad_braces_app, "}a{");
     assert_eq!(
-        bad_braces_app.editor.math().children,
+        bad_braces_app.document.editor.math().children,
         vec![
             MathNode::leaf("mo", "}"),
             MathNode::leaf("mi", "a"),
@@ -1045,20 +1117,23 @@ fn canvas_paste_parses_braced_latex_without_backslash_and_falls_back_on_unmatche
 fn canvas_command_popup_accepts_mathord_on_enter() {
     let mut app = crate::app::tests::helpers::app();
     type_canvas(&mut app, r"\mathord{,}");
-    assert!(app.command_input.is_some());
+    assert!(app.canvas_input.command_input.is_some());
     assert!(app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
-    assert!(app.command_input.is_none());
+    assert!(app.canvas_input.command_input.is_none());
     assert!(app.status.is_empty());
-    assert_eq!(app.editor.math().children, vec![MathNode::ordinary_mo(",")]);
-    assert_eq!(app.latex, "{,}");
+    assert_eq!(
+        app.document.editor.math().children,
+        vec![MathNode::ordinary_mo(",")]
+    );
+    assert_eq!(app.source.latex, "{,}");
 
     let mut times_app = crate::app::tests::helpers::app();
     type_canvas(&mut times_app, r"\mathord{\times}");
     assert!(times_app.handle_command_key(egui::Key::Enter, egui::Modifiers::NONE));
-    assert!(times_app.command_input.is_none());
+    assert!(times_app.canvas_input.command_input.is_none());
     assert_eq!(
-        times_app.editor.math().children,
+        times_app.document.editor.math().children,
         vec![MathNode::ordinary_mo("×")]
     );
-    assert_eq!(times_app.latex, r"{\times}");
+    assert_eq!(times_app.source.latex, r"{\times}");
 }

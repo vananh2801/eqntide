@@ -1,4 +1,5 @@
 use super::helpers::*;
+use crate::app::AppTab;
 use crate::{
     app::App,
     i18n::{Language, TextKey},
@@ -12,7 +13,7 @@ fn all_save_formats_and_office_fit_the_minimum_footer_in_each_language() {
     for language in [Language::En, Language::Vi, Language::Ru] {
         let ctx = test_context();
         let mut app = crate::app::tests::helpers::app();
-        app.language = language;
+        app.persisted.language = language;
         ctx.set_theme(if language == Language::Vi {
             egui::Theme::Light
         } else {
@@ -46,7 +47,7 @@ fn all_save_formats_and_office_fit_the_minimum_footer_in_each_language() {
             assert!(menu_rect.contains(find_icon_center(&closed, &app, "caret-down")));
         }
 
-        app.session = Some("office".into());
+        app.office.session = Some("office".into());
         let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
         assert_footer_fit(
             &output,
@@ -117,7 +118,7 @@ fn split_segments_and_popup_use_theme_geometry_and_hover_colors() {
             )
         );
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![release]);
-        assert!(app.save_format_menu_open);
+        assert!(app.office.save_format_menu_open);
         let popup = run_ui_pass_frame(&ctx, &mut app, vec![]);
         assert!(menu.contains(find_icon_center(&popup, &app, "caret-up")));
         let selected = find_text_center(&popup, |text| text == "PNG");
@@ -179,8 +180,8 @@ fn choosing_a_format_updates_and_persists_without_saving_the_equation() {
         let popup = open_menu(&ctx, &mut app, menu);
         let row = find_text_center(&popup, |text| text == row);
         let _ = run_ui_pass_frame(&ctx, &mut app, click_events(row));
-        assert!(!app.save_format_menu_open);
-        assert!(!app.save_clicked && !app.busy);
+        assert!(!app.office.save_format_menu_open);
+        assert!(!app.office.save_clicked && !app.office.busy);
         assert_eq!(app.persisted.save_format, format);
         assert_eq!(Settings::load_from_path(&path).save_format, format);
         let updated = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -198,7 +199,7 @@ fn choosing_a_format_updates_and_persists_without_saving_the_equation() {
     let popup = open_menu(&ctx, &mut app, menu);
     let png = find_text_center(&popup, |text| text == "PNG");
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(png));
-    assert!(!app.save_format_menu_open);
+    assert!(!app.office.save_format_menu_open);
     assert_eq!(
         std::fs::metadata(&path).unwrap().modified().unwrap(),
         saved_at
@@ -213,9 +214,9 @@ fn format_menu_dismisses_and_keeps_canvas_keyboard_input_out() {
     open_menu(&ctx, &mut app, menu);
     let canvas = egui::Id::unique("equation-canvas");
     ctx.memory_mut(|memory| memory.request_focus(canvas));
-    let math = app.editor.math();
+    let math = app.document.editor.math();
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text("x".into())]);
-    assert_eq!(app.editor.math(), math);
+    assert_eq!(app.document.editor.math(), math);
 
     let _ = run_ui_pass_frame(
         &ctx,
@@ -228,32 +229,32 @@ fn format_menu_dismisses_and_keeps_canvas_keyboard_input_out() {
             modifiers: egui::Modifiers::NONE,
         }],
     );
-    assert!(!app.save_format_menu_open);
-    assert!(app.pending.is_none() && !app.allow_close);
+    assert!(!app.office.save_format_menu_open);
+    assert!(app.office.pending.is_none() && !app.office.allow_close);
     assert!(ctx.memory(|memory| memory.has_focus(canvas)));
 
     for position in [Pos2::new(2.0, 2.0), menu] {
         open_menu(&ctx, &mut app, menu);
         let _ = run_ui_pass_frame(&ctx, &mut app, click_events(position));
-        assert!(!app.save_format_menu_open);
+        assert!(!app.office.save_format_menu_open);
     }
 
     open_menu(&ctx, &mut app, menu);
-    app.draft_dirty = true;
+    app.source.draft_dirty = true;
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(!app.save_format_menu_open);
-    app.draft_dirty = false;
-    let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-
-    open_menu(&ctx, &mut app, menu);
-    app.tab = 2;
-    let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(!app.save_format_menu_open);
-    app.tab = 0;
+    assert!(!app.office.save_format_menu_open);
+    app.source.draft_dirty = false;
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
 
     open_menu(&ctx, &mut app, menu);
-    app.loading_session = Some("office".into());
+    app.navigation.tab = AppTab::Settings;
+    let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    assert!(!app.office.save_format_menu_open);
+    app.navigation.tab = AppTab::Editor;
+    let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
+
+    open_menu(&ctx, &mut app, menu);
+    app.office.loading_session = Some("office".into());
     app.tx
         .send(crate::Event::Session(
             "office".into(),
@@ -261,7 +262,7 @@ fn format_menu_dismisses_and_keeps_canvas_keyboard_input_out() {
         ))
         .unwrap();
     let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(!app.save_format_menu_open);
+    assert!(!app.office.save_format_menu_open);
     assert!(has_rendered_text(&output, "Save & Return to Document"));
     assert_eq!(app.persisted.save_format, StandaloneSaveFormat::Png);
 }
@@ -282,7 +283,7 @@ fn menu_center(ctx: &egui::Context, app: &mut App) -> Pos2 {
 #[track_caller]
 fn open_menu(ctx: &egui::Context, app: &mut App, menu: Pos2) -> egui::FullOutput {
     let _ = run_ui_pass_frame(ctx, app, click_events(menu));
-    assert!(app.save_format_menu_open);
+    assert!(app.office.save_format_menu_open);
     run_ui_pass_frame(ctx, app, vec![])
 }
 
@@ -291,9 +292,9 @@ fn assert_footer_fit(output: &egui::FullOutput, app: &App, save: Rect) {
     assert!(
         save.left() + 0.5 >= pin.x + super::super::pins::PIN_BUTTON_WIDTH / 2.0,
         "pin at {pin:?}, save at {save:?}, language {:?}, format {:?}, office {}",
-        app.language,
+        app.persisted.language,
         app.persisted.save_format,
-        app.session.is_some()
+        app.office.session.is_some()
     );
     assert!((save.center().y - pin.y).abs() <= 1.0);
     assert!((save.right() - (super::super::MIN_WINDOW_SIZE[0] - theme::SPACE_LG)).abs() <= 1.0);
@@ -330,7 +331,7 @@ fn fitting_save_menu_stops_wheel_without_changing_format() {
         };
         let current = run_ui_pass_frame(&ctx, &mut app, vec![event]);
         assert_eq!(find_text_center(&current, |text| text == "EMF"), position);
-        assert!(app.save_format_menu_open);
+        assert!(app.office.save_format_menu_open);
         assert_eq!(app.persisted.save_format, initial);
         let mut raw = egui::RawInput::default();
         app.prepare_wheel_input(&ctx, &mut raw);

@@ -4,9 +4,9 @@ use super::*;
 fn custom_matrix_dialog_cancels_without_changes_and_inserts_one_transaction() {
     let ctx = egui::Context::default();
     let mut app = crate::app::tests::helpers::app();
-    app.editor.insert_text("x");
+    app.document.editor.insert_text("x");
     app.mark_canvas_changed();
-    let before = app.editor.math();
+    let before = app.document.editor.math();
     app.matrix_dialog = Some(MatrixDialog::default());
     assert!(!app.can_save());
     for _ in 0..2 {
@@ -32,14 +32,14 @@ fn custom_matrix_dialog_cancels_without_changes_and_inserts_one_transaction() {
     .textures_delta
     .clear();
     assert!(app.matrix_dialog.is_none());
-    assert_eq!(app.editor.math(), before);
+    assert_eq!(app.document.editor.math(), before);
     assert!(app.can_save());
     app.insert_custom_matrix(&MatrixDialog {
         rows: 3,
         columns: 4,
         fence: "brackets",
     });
-    let math = app.editor.math();
+    let math = app.document.editor.math();
     let table = math
         .iter()
         .into_iter()
@@ -48,16 +48,17 @@ fn custom_matrix_dialog_cancels_without_changes_and_inserts_one_transaction() {
     assert_eq!(table.children.len(), 3);
     assert!(table.children.iter().all(|row| row.children.len() == 4));
     assert_eq!(table.attr("columnalign"), None);
-    assert_eq!(app.latex, math.to_latex());
+    assert_eq!(app.source.latex, math.to_latex());
     assert!(
-        app.latex.contains(r"\begin{matrix}") && !app.latex.contains(r"\begin{array}"),
+        app.source.latex.contains(r"\begin{matrix}")
+            && !app.source.latex.contains(r"\begin{array}"),
         "expected matrix environment, got {}",
-        app.latex
+        app.source.latex
     );
-    app.editor.undo();
-    assert_eq!(app.editor.math(), before);
-    app.editor.redo();
-    assert_eq!(app.editor.math(), math);
+    app.document.editor.undo();
+    assert_eq!(app.document.editor.math(), before);
+    app.document.editor.redo();
+    assert_eq!(app.document.editor.math(), math);
 
     for (fence, open_ch) in [("left-brace", "{"), ("left-bracket", "[")] {
         let mut fence_app = crate::app::tests::helpers::app();
@@ -82,7 +83,7 @@ fn custom_matrix_dialog_cancels_without_changes_and_inserts_one_transaction() {
             columns: 1,
             fence,
         });
-        let sys = fence_app.editor.math();
+        let sys = fence_app.document.editor.math();
         let row = &sys.children[0].children;
         assert_eq!(row[0].text, open_ch);
         assert_eq!(row[1].tag, "mtable");
@@ -90,11 +91,12 @@ fn custom_matrix_dialog_cancels_without_changes_and_inserts_one_transaction() {
         assert!(row[1].children.iter().all(|cell| cell.children.len() == 1));
         assert_eq!(row[1].attr("columnalign"), Some("left"));
         assert_eq!(row[2].text, "");
-        assert_eq!(fence_app.latex, sys.to_latex());
+        assert_eq!(fence_app.source.latex, sys.to_latex());
         assert!(
-            fence_app.latex.contains(r"\begin{aligned}") && fence_app.latex.ends_with(r"\right."),
+            fence_app.source.latex.contains(r"\begin{aligned}")
+                && fence_app.source.latex.ends_with(r"\right."),
             "expected aligned system latex, got {}",
-            fence_app.latex
+            fence_app.source.latex
         );
 
         let mut multi_app = crate::app::tests::helpers::app();
@@ -103,17 +105,17 @@ fn custom_matrix_dialog_cancels_without_changes_and_inserts_one_transaction() {
             columns: 2,
             fence,
         });
-        let multi_sys = multi_app.editor.math();
+        let multi_sys = multi_app.document.editor.math();
         assert_eq!(
             multi_sys.children[0].children[1].attr("columnalign"),
             Some("left")
         );
         assert!(
-            multi_app.latex.contains(r"\begin{aligned}")
-                && multi_app.latex.contains(" & ")
-                && multi_app.latex.ends_with(r"\right."),
+            multi_app.source.latex.contains(r"\begin{aligned}")
+                && multi_app.source.latex.contains(" & ")
+                && multi_app.source.latex.ends_with(r"\right."),
             "expected multi-column aligned latex, got {}",
-            multi_app.latex
+            multi_app.source.latex
         );
     }
 }
@@ -127,9 +129,9 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
         ctx.global_style_mut(|style| style.animation_time = 0.001);
         use crate::ui::modal::tests::assert_action;
         let mut app = crate::app::tests::helpers::app();
-        app.editor.insert_text("x");
+        app.document.editor.insert_text("x");
         app.mark_canvas_changed();
-        let before = app.editor.math();
+        let before = app.document.editor.math();
         app.matrix_dialog = Some(MatrixDialog::default());
 
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -262,7 +264,7 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
             vec![matrix_modal_key_event(egui::Key::Enter, false)],
         );
         assert!(app.matrix_dialog.is_none());
-        assert_eq!(app.editor.math(), before);
+        assert_eq!(app.document.editor.math(), before);
     }
 
     // 2. Pressing Enter right after opening inserts the default 2x2 matrix.
@@ -279,7 +281,7 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
             vec![matrix_modal_key_event(egui::Key::Enter, false)],
         );
         assert!(app.matrix_dialog.is_none());
-        let math = app.editor.math();
+        let math = app.document.editor.math();
         let table = math
             .iter()
             .into_iter()
@@ -288,7 +290,10 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
         assert_eq!(table.children.len(), 2);
         assert_eq!(table.children[0].children.len(), 2);
         assert_eq!(table.attr("columnalign"), None);
-        assert!(app.latex.contains(r"\begin{matrix}") && !app.latex.contains(r"\begin{array}"));
+        assert!(
+            app.source.latex.contains(r"\begin{matrix}")
+                && !app.source.latex.contains(r"\begin{array}")
+        );
     }
 
     // 3. Tab cycles into DragValue where ArrowUp adjusts rows, then Shift+Tab + ArrowLeft + Enter inserts 3x2.
@@ -353,7 +358,7 @@ fn custom_matrix_dialog_ignores_backdrop_clicks_and_supports_keyboard_navigation
             vec![matrix_modal_key_event(egui::Key::Enter, false)],
         );
         assert!(app.matrix_dialog.is_none());
-        let math = app.editor.math();
+        let math = app.document.editor.math();
         let table = math
             .iter()
             .into_iter()

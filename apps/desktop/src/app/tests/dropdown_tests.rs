@@ -1,5 +1,6 @@
 use super::super::*;
 use super::helpers::*;
+use crate::app::AppTab;
 use crate::i18n::{Language, TextKey};
 use crate::{batch, theme};
 use egui::Shape;
@@ -54,7 +55,7 @@ fn trigger(output: &egui::FullOutput, app: &App, label: &str, width: f32) -> Rec
 
 #[track_caller]
 fn assert_caret(output: &egui::FullOutput, app: &App, button: Rect, name: &str) {
-    let texture = app.ui_icons.get(name).unwrap().id();
+    let texture = app.palette.ui_icons.get(name).unwrap().id();
     let icons: Vec<_> = output
         .shapes
         .iter()
@@ -87,9 +88,9 @@ fn batch_dropdown_geometry_selection_and_disabled_state() {
         for language in [Language::En, Language::Vi, Language::Ru] {
             let ctx = context(mode);
             let mut app = crate::app::tests::helpers::app();
-            app.tab = 1;
-            app.language = language;
-            app.batch_target = 0;
+            app.navigation.tab = AppTab::Batch;
+            app.persisted.language = language;
+            app.persisted.batch_target = 0;
             let frame = run_ui_pass_frame(&ctx, &mut app, vec![]);
             let target = trigger(&frame, &app, batch::target_label(language, 0), 185.0);
             let size = trigger(&frame, &app, app.tr(TextKey::BatchAuto), 85.0);
@@ -140,8 +141,11 @@ fn batch_dropdown_geometry_selection_and_disabled_state() {
                 assert_eq!(button, trigger(&closed, &app, next, button.width()));
             }
             assert_eq!(app.persisted.batch_target, 1);
-            assert_eq!(app.persisted.batch_font_pt, Some(app.batch_fixed_font_pt));
-            app.batch_run.running = true;
+            assert_eq!(
+                app.persisted.batch_font_pt,
+                Some(app.batch.batch_fixed_font_pt)
+            );
+            app.batch.batch_run.running = true;
             run_ui_pass_frame(&ctx, &mut app, vec![]);
             for button in [target, size] {
                 run_ui_pass_frame(&ctx, &mut app, click_events(button.center()));
@@ -159,7 +163,7 @@ fn matrix_dropdown_escape_only_dismisses_list() {
     ] {
         let ctx = context(mode);
         let mut app = crate::app::tests::helpers::app();
-        app.language = language;
+        app.persisted.language = language;
         app.matrix_dialog = Some(MatrixDialog::default());
         run_ui_pass_frame(&ctx, &mut app, vec![]);
         let frame = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -196,8 +200,8 @@ fn shortcut_dropdown_escape_and_selection() {
     ] {
         let ctx = context(mode);
         let mut app = crate::app::tests::helpers::app();
-        app.language = language;
-        app.tab = 2;
+        app.persisted.language = language;
+        app.navigation.tab = AppTab::Settings;
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE));
         let mut time = 0.2;
         let left = Pos2::new(120.0, 280.0);
@@ -240,7 +244,7 @@ fn shortcut_dropdown_escape_and_selection() {
         );
         run_ui_pass_frame(&ctx, &mut app, vec![press(egui::Key::Escape)]);
         assert!(!egui::Popup::is_any_open(&ctx));
-        assert!(app.shortcut_filter == ShortcutCategoryFilter::All);
+        assert!(app.shortcut_ui.shortcut_filter == ShortcutCategoryFilter::All);
         let closed = run_ui_pass_frame(&ctx, &mut app, vec![]);
         assert!(button.contains(find_icon_center(&closed, &app, "caret-down")));
         run_ui_pass_frame(&ctx, &mut app, click_events(button.center()));
@@ -248,7 +252,7 @@ fn shortcut_dropdown_escape_and_selection() {
         let assigned =
             find_text_center(&open, |text| text == app.tr(TextKey::ShortcutsAssignedOnly));
         run_ui_pass_frame(&ctx, &mut app, click_events(assigned));
-        assert!(app.shortcut_filter == ShortcutCategoryFilter::AssignedOnly);
+        assert!(app.shortcut_ui.shortcut_filter == ShortcutCategoryFilter::AssignedOnly);
     }
 }
 
@@ -267,7 +271,7 @@ fn dropdown_caret_follows_the_list_when_it_flips_above_the_trigger() {
                 ui.add_space(245.0);
                 crate::ui::dropdown::Selector::new(
                     ui,
-                    &mut app.ui_icons,
+                    &mut app.palette.ui_icons,
                     ThemeTokens::for_mode(false),
                     "edge",
                     150.0,

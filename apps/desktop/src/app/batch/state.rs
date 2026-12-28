@@ -9,8 +9,6 @@ use std::{
 /// Transient run state, separate from persisted defaults and queued entries.
 #[derive(Default)]
 pub(in crate::app) struct BatchRun {
-    /// Active presentation language, refreshed when drawing batch controls.
-    pub(in crate::app) language: Language,
     /// Aggregate batch counters `[found, converted, skipped, errors]`.
     pub(in crate::app) totals: [usize; 4],
     /// Whole-document failures, separate from equation errors.
@@ -35,10 +33,10 @@ pub(in crate::app) struct BatchRun {
 
 impl BatchRun {
     /// Rebuild tab-local status text from retained counters, independent of transient app notices.
-    pub(in crate::app) fn summary(&self) -> Option<String> {
+    pub(in crate::app) fn summary(&self, language: Language) -> Option<String> {
         (self.total > 0).then(|| {
             i18n::format_text(
-                self.language,
+                language,
                 TextKey::BatchSummary,
                 &[
                     ("found", &self.totals[0].to_string()),

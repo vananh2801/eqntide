@@ -499,24 +499,28 @@ fn dialog_theme_uses_ayu_default_and_image_accent_only_when_image_background_is_
     assert!(runner::resolve_dark_mode(ThemeMode::System, None));
 
     // Hidden windows on Windows never receive WM_PAINT from request_redraw(), so about_to_wait must render directly.
-    assert!(runner::should_render_directly_in_about_to_wait(
+    assert!(crate::window::should_render_directly(
         false,
-        Some(false)
+        Some(false),
+        None
     ));
-    assert!(runner::should_render_directly_in_about_to_wait(false, None));
-    assert!(runner::should_render_directly_in_about_to_wait(
+    assert!(crate::window::should_render_directly(false, None, None));
+    assert!(crate::window::should_render_directly(
         false,
-        Some(true)
+        Some(true),
+        None
     ));
-    assert!(runner::should_render_directly_in_about_to_wait(
+    assert!(crate::window::should_render_directly(
         true,
-        Some(false)
+        Some(false),
+        None
     ));
-    assert!(!runner::should_render_directly_in_about_to_wait(
+    assert!(!crate::window::should_render_directly(
         true,
-        Some(true)
+        Some(true),
+        None
     ));
-    assert!(!runner::should_render_directly_in_about_to_wait(true, None));
+    assert!(!crate::window::should_render_directly(true, None, None));
 
     let temp_dir = tempfile::tempdir().unwrap();
     let settings_path = temp_dir.path().join("settings.1.14.0.json");
@@ -630,4 +634,44 @@ fn notice_actions_move_accent_and_icon_tint_with_keyboard_focus() {
     );
     assert!(focused.shapes.iter().any(|item| matches!(&item.shape,
         egui::Shape::Rect(shape) if copy.contains_rect(shape.rect) && shape.stroke == egui::Stroke::new(1.5, tokens.selected_fg))));
+}
+
+#[test]
+fn standalone_settings_apply_field_validation_before_rendering() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("settings.json");
+    std::fs::write(
+        &path,
+        r#"{
+            "language": "vi",
+            "background_mode": "image",
+            "background_image": "../wallpaper.png",
+            "background_opacity": 8.0,
+            "canvas_opacity": -4.0,
+            "background_accent": "invalid",
+            "theme": "invalid",
+            "startup_focus": "invalid",
+            "target": "invalid"
+        }"#,
+    )
+    .unwrap();
+
+    let loaded = load_settings(Some(&path));
+    let defaults = Settings::default();
+    assert_eq!(loaded.language, Language::Vi);
+    assert_eq!(loaded.theme, defaults.theme);
+    assert_eq!(loaded.startup_focus, defaults.startup_focus);
+    assert_eq!(loaded.target, defaults.target);
+    assert_eq!(loaded.background_mode, defaults.background_mode);
+    assert_eq!(loaded.background_image, None);
+    assert_eq!(loaded.background_accent, None);
+    assert_eq!(loaded.background_opacity, 1.0);
+    assert_eq!(
+        loaded.canvas_opacity,
+        *crate::settings::CANVAS_OPACITY_RANGE.start()
+    );
+    assert_eq!(resolve_active_accent(&loaded, Some(&path)), None);
+
+    std::fs::write(&path, "{broken json").unwrap();
+    assert_eq!(load_settings(Some(&path)), defaults);
 }

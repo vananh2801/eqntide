@@ -1,6 +1,7 @@
 //! Transient Text/Math mode feedback, lifetime, and passive caret-anchored painting.
 
 use super::*;
+use crate::app::AppTab;
 
 const FADE_IN: f64 = 0.080;
 const HOLD_END: f64 = 0.780;
@@ -59,21 +60,28 @@ impl App {
     /// Clears feedback when the canvas is inactive, including frames that skip canvas drawing.
     pub(in crate::app) fn reset_mode_popup_if_inactive(&mut self, ui: &egui::Ui) {
         if !self.can_show_mode_popup(ui) {
-            self.mode_popup.reset();
+            self.canvas_input.mode_popup.reset();
         }
     }
 
     /// Paints feedback at a fixed position captured when the input mode changes.
     pub(in crate::app) fn draw_mode_popup(&mut self, ui: &egui::Ui, origin: Pos2, scale: f32) {
         if !self.can_show_mode_popup(ui) {
-            self.mode_popup.reset();
+            self.canvas_input.mode_popup.reset();
             return;
         }
         let now = ui.input(|input| input.time);
-        if self.mode_popup.observe(self.is_caret_in_text(), now) {
-            self.mode_popup.anchor = Some((self.editor.caret(), self.editor.revision()));
+        if self
+            .canvas_input
+            .mode_popup
+            .observe(self.is_caret_in_text(), now)
+        {
+            self.canvas_input.mode_popup.anchor = Some((
+                self.document.editor.caret(),
+                self.document.editor.revision(),
+            ));
         }
-        let Some((label, opacity, delay)) = self.mode_popup.presentation(now) else {
+        let Some((label, opacity, delay)) = self.canvas_input.mode_popup.presentation(now) else {
             return;
         };
         let label = self.tr(if label == "Text" {
@@ -82,7 +90,7 @@ impl App {
             crate::i18n::TextKey::CanvasModeMath
         });
         ui.ctx().request_repaint_after(delay);
-        if self.render_busy || self.requested_key != self.render_key {
+        if self.canvas_render.requested_key != self.canvas_render.render_key {
             return;
         }
         let Some(caret) = self.caret_rect(origin, scale) else {
@@ -98,26 +106,30 @@ impl App {
             egui::FontId::proportional(theme::UI_FONT_SIZE),
             tokens.text_primary,
         );
-        let preedit = (!self.ime.is_empty()).then(|| {
+        let preedit = (!self.canvas_input.ime.is_empty()).then(|| {
             let galley = painter.layout_no_wrap(
-                self.ime.clone(),
+                self.canvas_input.ime.clone(),
                 egui::FontId::proportional(18.0),
                 tokens.text_primary,
             );
             Rect::from_min_size(caret.right_bottom(), galley.size())
         });
         let padding = Vec2::new(theme::SPACE_MD, theme::SPACE_XS);
-        if self.mode_popup.rect.is_none()
-            && self.mode_popup.anchor == Some((self.editor.caret(), self.editor.revision()))
+        if self.canvas_input.mode_popup.rect.is_none()
+            && self.canvas_input.mode_popup.anchor
+                == Some((
+                    self.document.editor.caret(),
+                    self.document.editor.revision(),
+                ))
         {
-            self.mode_popup.rect = mode_popup_rect(
+            self.canvas_input.mode_popup.rect = mode_popup_rect(
                 caret,
                 galley.size() + 2.0 * padding,
                 ui.clip_rect(),
                 preedit,
             );
         }
-        let Some(rect) = self.mode_popup.rect else {
+        let Some(rect) = self.canvas_input.mode_popup.rect else {
             return;
         };
         if !ui.clip_rect().intersects(caret)
@@ -138,14 +150,14 @@ impl App {
     }
 
     fn can_show_mode_popup(&self, ui: &egui::Ui) -> bool {
-        self.tab == 0
+        self.navigation.tab == AppTab::Editor
             && ui.is_enabled()
-            && !self.draft_dirty
-            && !self.busy
-            && self.pending.is_none()
+            && !self.source.draft_dirty
+            && !self.office.busy
+            && self.office.pending.is_none()
             && self.matrix_dialog.is_none()
-            && self.shortcut_conflict.is_none()
-            && self.command_input.is_none()
+            && self.shortcut_ui.shortcut_conflict.is_none()
+            && self.canvas_input.command_input.is_none()
             && ui.input(|input| input.focused)
             && ui.memory(|memory| memory.has_focus(Self::editor_focus_id(StartupFocus::Canvas)))
     }

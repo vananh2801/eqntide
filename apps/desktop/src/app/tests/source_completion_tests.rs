@@ -1,5 +1,5 @@
 use super::super::*;
-use super::helpers::{app, click_events, run_ui_pass_frame};
+use super::helpers::{click_events, run_ui_pass_frame};
 use eframe::egui::{self, Pos2, Rect, Vec2};
 
 fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
@@ -72,7 +72,7 @@ fn sized_frame(
 fn focus_source_with_text(app: &mut App, ctx: &egui::Context, text: &str, cursor_chars: usize) {
     ThemeTokens::apply_style(ctx);
     run_ui_pass_frame(ctx, app, vec![]);
-    app.latex = text.into();
+    app.source.latex = text.into();
     let latex_id = App::editor_focus_id(StartupFocus::Latex);
     ctx.memory_mut(|mem| mem.request_focus(latex_id));
     run_ui_pass_frame(ctx, app, vec![]);
@@ -116,14 +116,14 @@ fn find_rendered_text_center(
 #[test]
 fn typing_command_in_source_accepts_via_enter_and_click_with_undo_redo() {
     for mode in ["enter", "click"] {
-        let mut app = app();
+        let mut app = crate::app::tests::helpers::app();
         let ctx = egui::Context::default();
         focus_source_with_text(&mut app, &ctx, "", 0);
 
         run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"α + \fra".into())]);
         let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
-        assert_eq!(app.latex, r"α + \fra");
-        assert!(app.source_completion.open);
+        assert_eq!(app.source.latex, r"α + \fra");
+        assert!(app.source.source_completion.open);
         assert!(
             find_rendered_text_center(&output, |text| text
                 == "↑↓ select · Enter complete · Esc hide")
@@ -131,6 +131,7 @@ fn typing_command_in_source_accepts_via_enter_and_click_with_undo_redo() {
             "expected source completion hint"
         );
         let popup_rect = app
+            .source
             .source_completion
             .popup_rect
             .expect("expected caret-anchored popup rect");
@@ -146,8 +147,8 @@ fn typing_command_in_source_accepts_via_enter_and_click_with_undo_redo() {
                 egui::Event::Text("\t".into()),
             ],
         );
-        assert_eq!(app.latex, r"α + \fra");
-        assert!(app.source_completion.open);
+        assert_eq!(app.source.latex, r"α + \fra");
+        assert!(app.source.source_completion.open);
         assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
 
         match mode {
@@ -167,9 +168,9 @@ fn typing_command_in_source_accepts_via_enter_and_click_with_undo_redo() {
             _ => unreachable!(),
         }
 
-        assert_eq!(app.latex, r"α + \frac{}{}");
-        assert!(!app.source_completion.open);
-        assert!(app.draft_dirty);
+        assert_eq!(app.source.latex, r"α + \frac{}{}");
+        assert!(!app.source.source_completion.open);
+        assert!(app.source.draft_dirty);
         assert_eq!(source_caret_index(&ctx), r"α + \frac{".chars().count());
         assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
 
@@ -179,22 +180,22 @@ fn typing_command_in_source_accepts_via_enter_and_click_with_undo_redo() {
             &mut app,
             vec![key_event(egui::Key::Z, egui::Modifiers::COMMAND)],
         );
-        assert_eq!(app.latex, r"α + \fra");
-        assert!(!app.source_completion.open);
+        assert_eq!(app.source.latex, r"α + \fra");
+        assert!(!app.source.source_completion.open);
 
         run_ui_pass_frame(
             &ctx,
             &mut app,
             vec![key_event(egui::Key::Y, egui::Modifiers::COMMAND)],
         );
-        assert_eq!(app.latex, r"α + \frac{}{}");
-        assert!(!app.source_completion.open);
+        assert_eq!(app.source.latex, r"α + \frac{}{}");
+        assert!(!app.source.source_completion.open);
     }
 }
 
 #[test]
 fn multislot_and_environment_snippets_position_caret_at_first_slot() {
-    let mut nth_app = app();
+    let mut nth_app = crate::app::tests::helpers::app();
     let nth_ctx = egui::Context::default();
     focus_source_with_text(&mut nth_app, &nth_ctx, "", 0);
     run_ui_pass_frame(
@@ -202,17 +203,17 @@ fn multislot_and_environment_snippets_position_caret_at_first_slot() {
         &mut nth_app,
         vec![egui::Event::Text(r"\sqrt[".into())],
     );
-    assert!(nth_app.source_completion.open);
+    assert!(nth_app.source.source_completion.open);
     run_ui_pass_frame(
         &nth_ctx,
         &mut nth_app,
         vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
-    assert_eq!(nth_app.latex, r"\sqrt[]{}");
+    assert_eq!(nth_app.source.latex, r"\sqrt[]{}");
     assert_eq!(source_caret_index(&nth_ctx), r"\sqrt[".chars().count());
-    assert!(!nth_app.source_completion.open);
+    assert!(!nth_app.source.source_completion.open);
 
-    let mut env_app = app();
+    let mut env_app = crate::app::tests::helpers::app();
     let env_ctx = egui::Context::default();
     focus_source_with_text(&mut env_app, &env_ctx, "", 0);
     run_ui_pass_frame(
@@ -220,7 +221,7 @@ fn multislot_and_environment_snippets_position_caret_at_first_slot() {
         &mut env_app,
         vec![egui::Event::Text(r"\begin{p".into())],
     );
-    assert!(env_app.source_completion.open);
+    assert!(env_app.source.source_completion.open);
     let expected = crate::commands::expand_snippet(
         crate::commands::suggestions_for_context("begin{p", true)[0].source,
         false,
@@ -230,27 +231,27 @@ fn multislot_and_environment_snippets_position_caret_at_first_slot() {
         &mut env_app,
         vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
-    assert_eq!(env_app.latex, expected.text);
+    assert_eq!(env_app.source.latex, expected.text);
     assert_eq!(source_caret_index(&env_ctx), expected.cursor_char_offset);
-    assert!(!env_app.source_completion.open);
+    assert!(!env_app.source.source_completion.open);
 }
 
 #[test]
 fn escape_closes_source_popup_preserving_text_and_multiline_editing() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, "", 0);
 
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\int".into())]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
 
     run_ui_pass_frame(
         &ctx,
         &mut app,
         vec![key_event(egui::Key::Escape, egui::Modifiers::NONE)],
     );
-    assert!(!app.source_completion.open);
-    assert_eq!(app.latex, r"\int");
+    assert!(!app.source.source_completion.open);
+    assert_eq!(app.source.latex, r"\int");
     assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
 
     // Subsequent Enter inserts a newline and Up/Down move between lines normally.
@@ -259,33 +260,108 @@ fn escape_closes_source_popup_preserving_text_and_multiline_editing() {
         &mut app,
         vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.latex, "\\int\n");
-    assert!(!app.source_completion.open);
+    assert_eq!(app.source.latex, "\\int\n");
+    assert!(!app.source.source_completion.open);
 
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text("y".into())]);
-    assert_eq!(app.latex, "\\int\ny");
+    assert_eq!(app.source.latex, "\\int\ny");
     run_ui_pass_frame(
         &ctx,
         &mut app,
         vec![key_event(egui::Key::ArrowUp, egui::Modifiers::NONE)],
     );
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
     assert!(source_caret_index(&ctx) <= 4);
     run_ui_pass_frame(
         &ctx,
         &mut app,
         vec![key_event(egui::Key::ArrowDown, egui::Modifiers::NONE)],
     );
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
     assert!(source_caret_index(&ctx) >= 5);
 }
 
 #[test]
+fn source_completion_consumes_ctrl_space_text_on_press_and_release() {
+    let mut app = crate::app::tests::helpers::app();
+    let ctx = egui::Context::default();
+    let source = r"\int + x";
+    for (cursor, on_token) in [(source.len(), false), (4, true)] {
+        focus_source_with_text(&mut app, &ctx, source, cursor);
+        assert!(!app.source.source_completion.open);
+
+        for (pressed, modifiers) in [
+            (true, egui::Modifiers::CTRL),
+            (false, egui::Modifiers::CTRL),
+            (true, egui::Modifiers::CTRL),
+            (false, egui::Modifiers::NONE),
+        ] {
+            run_ui_pass_frame(
+                &ctx,
+                &mut app,
+                vec![
+                    egui::Event::Key {
+                        key: egui::Key::Space,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    },
+                    egui::Event::Text(" ".into()),
+                ],
+            );
+            assert_eq!(app.source.latex, source, "pressed={pressed}");
+            assert_eq!(source_caret_index(&ctx), cursor, "pressed={pressed}");
+            assert_eq!(
+                app.source.source_completion.open, on_token,
+                "pressed={pressed}"
+            );
+        }
+    }
+}
+
+#[test]
+fn source_completion_excludes_reserved_pin_commands_and_keeps_pi() {
+    let mut app = crate::app::tests::helpers::app();
+    let ctx = egui::Context::default();
+
+    for source in [
+        r"\pin", r"\pin0", r"\pin1", r"\pin2", r"\pin3", r"\pin4", r"\pin5", r"\pin6", r"\pin7",
+        r"\pin8", r"\pin9",
+    ] {
+        for cursor in [source.len(), 3] {
+            focus_source_with_text(&mut app, &ctx, source, cursor);
+            run_ui_pass_frame(
+                &ctx,
+                &mut app,
+                vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
+            );
+            assert!(!app.source.source_completion.open, "{source}");
+            assert!(
+                app.source.source_completion.popup_rect.is_none(),
+                "{source}"
+            );
+            assert_eq!(app.source.latex, source);
+        }
+    }
+
+    focus_source_with_text(&mut app, &ctx, r"\pi", 3);
+    run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
+    );
+    let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    assert!(app.source.source_completion.open);
+    assert!(find_rendered_text_center(&output, |text| text.starts_with(r"\pi   ")).is_some());
+}
+
+#[test]
 fn movement_and_clicks_never_reopen_while_ctrl_space_reopens_only_on_token() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, r"\int + x", 4);
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
 
     // Arrow movement onto/across \int never opens suggestions.
     for key in [
@@ -295,7 +371,7 @@ fn movement_and_clicks_never_reopen_while_ctrl_space_reopens_only_on_token() {
         egui::Key::End,
     ] {
         run_ui_pass_frame(&ctx, &mut app, vec![key_event(key, egui::Modifiers::NONE)]);
-        assert!(!app.source_completion.open);
+        assert!(!app.source.source_completion.open);
     }
 
     // Ctrl+Space off-token at end (`\int + x|`) does nothing and inserts no space.
@@ -304,8 +380,8 @@ fn movement_and_clicks_never_reopen_while_ctrl_space_reopens_only_on_token() {
         &mut app,
         vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
     );
-    assert!(!app.source_completion.open);
-    assert_eq!(app.latex, r"\int + x");
+    assert!(!app.source.source_completion.open);
+    assert_eq!(app.source.latex, r"\int + x");
 
     // Move caret onto `\int|` and press Ctrl+Space -> reopens for `\int`.
     let latex_id = App::editor_focus_id(StartupFocus::Latex);
@@ -317,15 +393,15 @@ fn movement_and_clicks_never_reopen_while_ctrl_space_reopens_only_on_token() {
         )));
     state.store(&ctx, latex_id);
     run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
 
     run_ui_pass_frame(
         &ctx,
         &mut app,
         vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
     );
-    assert!(app.source_completion.open);
-    assert_eq!(app.latex, r"\int + x");
+    assert!(app.source.source_completion.open);
+    assert_eq!(app.source.latex, r"\int + x");
 
     // Moving the caret off the token (past ` +`) while open closes the popup.
     for _ in 0..2 {
@@ -335,18 +411,18 @@ fn movement_and_clicks_never_reopen_while_ctrl_space_reopens_only_on_token() {
             vec![key_event(egui::Key::ArrowRight, egui::Modifiers::NONE)],
         );
     }
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
 }
 
 #[test]
 fn paste_does_not_open_while_backspace_edits_keep_completion_active() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, "", 0);
 
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Paste(r"\frac".into())]);
-    assert_eq!(app.latex, r"\frac");
-    assert!(!app.source_completion.open);
+    assert_eq!(app.source.latex, r"\frac");
+    assert!(!app.source.source_completion.open);
 
     // Editing the token with Backspace opens suggestions for `\fra`.
     run_ui_pass_frame(
@@ -354,17 +430,17 @@ fn paste_does_not_open_while_backspace_edits_keep_completion_active() {
         &mut app,
         vec![key_event(egui::Key::Backspace, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.latex, r"\fra");
-    assert!(app.source_completion.open);
+    assert_eq!(app.source.latex, r"\fra");
+    assert!(app.source.source_completion.open);
 
     // Clicking outside onto the canvas closes the popup.
     run_ui_pass_frame(&ctx, &mut app, click_events(Pos2::new(400.0, 250.0)));
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
 }
 
 #[test]
 fn contextual_commands_appear_in_source_while_pin_opens_pin_picker() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, "", 0);
 
@@ -377,7 +453,7 @@ fn contextual_commands_appear_in_source_while_pin_opens_pin_picker() {
         focus_source_with_text(&mut app, &ctx, "", 0);
         run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(prefix.into())]);
         let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
-        assert!(app.source_completion.open);
+        assert!(app.source.source_completion.open);
         let prefix_row = format!("{expected_cmd}   ");
         assert!(
             find_rendered_text_center(&output, |text| text.starts_with(&prefix_row)).is_some(),
@@ -388,23 +464,23 @@ fn contextual_commands_appear_in_source_while_pin_opens_pin_picker() {
     // Typing exact \pin opens the shared pin picker and dismisses source completion.
     focus_source_with_text(&mut app, &ctx, "a+", 2);
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\pi".into())]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text("n".into())]);
     assert!(app.is_pin_picker_open());
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
 }
 
 #[test]
 fn source_completion_arrow_navigation_cycles_and_paces_held_arrows() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, "", 0);
 
     timed_frame(&ctx, &mut app, 0.0, vec![egui::Event::Text(r"\a".into())]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     let count = crate::commands::suggestions_for_context("a", true).len();
     assert!(count > crate::ui::popup::LATEX_POPUP_MAX_VISIBLE_ROWS);
-    assert_eq!(app.source_completion.selected, 0);
+    assert_eq!(app.source.source_completion.selected, 0);
 
     // Initial ArrowDown steps immediately; OS repeat before 350 ms is ignored.
     timed_frame(
@@ -413,15 +489,15 @@ fn source_completion_arrow_navigation_cycles_and_paces_held_arrows() {
         1.0,
         vec![key_event(egui::Key::ArrowDown, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.source_completion.selected, 1);
+    assert_eq!(app.source.source_completion.selected, 1);
     timed_frame(&ctx, &mut app, 1.1, vec![key_repeat(egui::Key::ArrowDown)]);
-    assert_eq!(app.source_completion.selected, 1);
+    assert_eq!(app.source.source_completion.selected, 1);
 
     // Held repeat fires after 350 ms initial delay, then every 100 ms until released.
     timed_frame(&ctx, &mut app, 1.35, vec![]);
-    assert_eq!(app.source_completion.selected, 2);
+    assert_eq!(app.source.source_completion.selected, 2);
     timed_frame(&ctx, &mut app, 1.45, vec![]);
-    assert_eq!(app.source_completion.selected, 3);
+    assert_eq!(app.source.source_completion.selected, 3);
     timed_frame(
         &ctx,
         &mut app,
@@ -429,7 +505,7 @@ fn source_completion_arrow_navigation_cycles_and_paces_held_arrows() {
         vec![key_release(egui::Key::ArrowDown)],
     );
     timed_frame(&ctx, &mut app, 2.0, vec![]);
-    assert_eq!(app.source_completion.selected, 3);
+    assert_eq!(app.source.source_completion.selected, 3);
 
     // Pressing ArrowUp steps back; releasing and pressing ArrowUp at index 0 wraps around.
     timed_frame(
@@ -438,28 +514,28 @@ fn source_completion_arrow_navigation_cycles_and_paces_held_arrows() {
         2.1,
         vec![key_event(egui::Key::ArrowUp, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.source_completion.selected, 2);
+    assert_eq!(app.source.source_completion.selected, 2);
     timed_frame(&ctx, &mut app, 2.15, vec![key_release(egui::Key::ArrowUp)]);
 
-    app.source_completion.selected = 0;
+    app.source.source_completion.selected = 0;
     timed_frame(
         &ctx,
         &mut app,
         2.2,
         vec![key_event(egui::Key::ArrowUp, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.source_completion.selected, count - 1);
+    assert_eq!(app.source.source_completion.selected, count - 1);
     timed_frame(&ctx, &mut app, 2.25, vec![key_release(egui::Key::ArrowUp)]);
 }
 
 #[test]
 fn ctrl_arrow_cycles_empty_placeholders_with_wraparound_and_locks_tab_as_noop() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     let source = r"\sqrt[]{} + \frac{1}{}";
     // Start inside `\sqrt[|]{}` (char index 6).
     focus_source_with_text(&mut app, &ctx, source, 6);
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
 
     // Tab and Shift+Tab stay locked no-ops without inserting `\t` or moving the caret.
     for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
@@ -472,7 +548,7 @@ fn ctrl_arrow_cycles_empty_placeholders_with_wraparound_and_locks_tab_as_noop() 
             ],
         );
         assert_eq!(source_caret_index(&ctx), 6);
-        assert_eq!(app.latex, source);
+        assert_eq!(app.source.latex, source);
         assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
     }
 
@@ -483,7 +559,7 @@ fn ctrl_arrow_cycles_empty_placeholders_with_wraparound_and_locks_tab_as_noop() 
         vec![key_event(egui::Key::ArrowRight, egui::Modifiers::CTRL)],
     );
     assert_eq!(source_caret_index(&ctx), 8);
-    assert_eq!(app.latex, source);
+    assert_eq!(app.source.latex, source);
 
     // Ctrl+ArrowRight -> `\frac{1}{|}` (index 21)
     run_ui_pass_frame(
@@ -513,22 +589,22 @@ fn ctrl_arrow_cycles_empty_placeholders_with_wraparound_and_locks_tab_as_noop() 
     // Jumping off an open `\token` (`\frac{\al|}{}`) closes suggestions and lands in `{}`.
     focus_source_with_text(&mut app, &ctx, r"\frac{}{}", 6);
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\al".into())]);
-    assert_eq!(app.latex, r"\frac{\al}{}");
-    assert!(app.source_completion.open);
+    assert_eq!(app.source.latex, r"\frac{\al}{}");
+    assert!(app.source.source_completion.open);
     run_ui_pass_frame(
         &ctx,
         &mut app,
         vec![key_event(egui::Key::ArrowRight, egui::Modifiers::CTRL)],
     );
     assert_eq!(source_caret_index(&ctx), 11);
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
     assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
 }
 
 #[test]
 fn placeholder_nav_skips_escaped_delimiters_and_text_spaces_without_word_jump_and_preserves_ctrl_shift_selection(
 ) {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     let source = r"\{\} + \[\] + \text{ } + \frac{1}{2}";
     focus_source_with_text(&mut app, &ctx, source, 4);
@@ -544,8 +620,8 @@ fn placeholder_nav_skips_escaped_delimiters_and_text_spaces_without_word_jump_an
             events.push(egui::Event::Text(tab_text.into()));
         }
         run_ui_pass_frame(&ctx, &mut app, events);
-        assert_eq!(app.latex, source);
-        assert!(!app.latex.contains('\t'));
+        assert_eq!(app.source.latex, source);
+        assert!(!app.source.latex.contains('\t'));
         assert_eq!(source_caret_index(&ctx), 4);
         assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
     }
@@ -568,7 +644,7 @@ fn placeholder_nav_skips_escaped_delimiters_and_text_spaces_without_word_jump_an
 
 #[test]
 fn midword_ctrl_space_replaces_control_word_preserves_braces_and_supports_undo() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
 
     // 1. `\to|k` -> Ctrl+Space -> select `\top` -> Enter => `\top|` and Ctrl+Z restores `\tok`.
@@ -578,7 +654,7 @@ fn midword_ctrl_space_replaces_control_word_preserves_braces_and_supports_undo()
         &mut app,
         vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
     );
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     let top_index = crate::commands::suggestions_for_context("to", true)
         .iter()
         .position(|cmd| cmd.name == "top")
@@ -598,15 +674,15 @@ fn midword_ctrl_space_replaces_control_word_preserves_braces_and_supports_undo()
         &mut app,
         vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.latex, r"\top");
+    assert_eq!(app.source.latex, r"\top");
     assert_eq!(source_caret_index(&ctx), 4);
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
     run_ui_pass_frame(
         &ctx,
         &mut app,
         vec![key_event(egui::Key::Z, egui::Modifiers::COMMAND)],
     );
-    assert_eq!(app.latex, r"\tok");
+    assert_eq!(app.source.latex, r"\tok");
 
     // 2. `\in|t` -> Ctrl+Space -> select `\infty` -> Enter => `\infty|` and Ctrl+Z restores `\int`.
     focus_source_with_text(&mut app, &ctx, r"\int", 3);
@@ -615,7 +691,7 @@ fn midword_ctrl_space_replaces_control_word_preserves_braces_and_supports_undo()
         &mut app,
         vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
     );
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     let infty_index = crate::commands::suggestions_for_context("in", true)
         .iter()
         .position(|cmd| cmd.name == "infty")
@@ -635,15 +711,15 @@ fn midword_ctrl_space_replaces_control_word_preserves_braces_and_supports_undo()
         &mut app,
         vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.latex, r"\infty");
+    assert_eq!(app.source.latex, r"\infty");
     assert_eq!(source_caret_index(&ctx), 6);
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
     run_ui_pass_frame(
         &ctx,
         &mut app,
         vec![key_event(egui::Key::Z, egui::Modifiers::COMMAND)],
     );
-    assert_eq!(app.latex, r"\int");
+    assert_eq!(app.source.latex, r"\int");
 
     // 3. `\|frac{1}{2}` -> Ctrl+Space -> select `\dfrac` -> Enter => `\dfrac|{1}{2}` + Ctrl+Z -> `\frac{1}{2}`.
     focus_source_with_text(&mut app, &ctx, r"\frac{1}{2}", 1);
@@ -652,26 +728,27 @@ fn midword_ctrl_space_replaces_control_word_preserves_braces_and_supports_undo()
         &mut app,
         vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
     );
-    assert!(app.source_completion.open);
-    let dfrac_tok = crate::commands::active_command_token(&app.latex, 1, false).unwrap();
-    app.source_completion.selected = crate::commands::suggestions_for_token(&dfrac_tok, true)
-        .iter()
-        .position(|cmd| cmd.name == "dfrac")
-        .expect("expected dfrac suggestion");
+    assert!(app.source.source_completion.open);
+    let dfrac_tok = crate::commands::active_command_token(&app.source.latex, 1, false).unwrap();
+    app.source.source_completion.selected =
+        crate::commands::suggestions_for_token(&dfrac_tok, true)
+            .iter()
+            .position(|cmd| cmd.name == "dfrac")
+            .expect("expected dfrac suggestion");
     run_ui_pass_frame(
         &ctx,
         &mut app,
         vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.latex, r"\dfrac{1}{2}");
+    assert_eq!(app.source.latex, r"\dfrac{1}{2}");
     assert_eq!(source_caret_index(&ctx), 6);
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
     run_ui_pass_frame(
         &ctx,
         &mut app,
         vec![key_event(egui::Key::Z, egui::Modifiers::COMMAND)],
     );
-    assert_eq!(app.latex, r"\frac{1}{2}");
+    assert_eq!(app.source.latex, r"\frac{1}{2}");
 
     // 4. `\fra|c{1}{2}` -> Ctrl+Space -> accept `\frac` -> `\frac|{1}{2}` (no duplicate `{}{}`).
     focus_source_with_text(&mut app, &ctx, r"\frac{1}{2}", 4);
@@ -680,20 +757,20 @@ fn midword_ctrl_space_replaces_control_word_preserves_braces_and_supports_undo()
         &mut app,
         vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
     );
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     run_ui_pass_frame(
         &ctx,
         &mut app,
         vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.latex, r"\frac{1}{2}");
+    assert_eq!(app.source.latex, r"\frac{1}{2}");
     assert_eq!(source_caret_index(&ctx), 5);
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
 }
 
 #[test]
 fn ctrl_space_empty_frame_replacement_and_trailing_context_filtering() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
 
     // 1. `\int_{|}^{}` -> Ctrl+Space -> pick `\int_{}` -> `\int_{|}` and Ctrl+Z restores `\int_{}^{}`.
@@ -704,7 +781,7 @@ fn ctrl_space_empty_frame_replacement_and_trailing_context_filtering() {
         vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
     );
     let open_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     assert!(find_rendered_text_center(&open_out, |text| text.starts_with(r"\int_{}   ")).is_some());
     assert!(
         find_rendered_text_center(&open_out, |text| text.starts_with(r"\int_{}^{}   ")).is_some()
@@ -714,15 +791,15 @@ fn ctrl_space_empty_frame_replacement_and_trailing_context_filtering() {
         &mut app,
         vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.latex, r"\int_{}");
+    assert_eq!(app.source.latex, r"\int_{}");
     assert_eq!(source_caret_index(&ctx), 6);
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
     run_ui_pass_frame(
         &ctx,
         &mut app,
         vec![key_event(egui::Key::Z, egui::Modifiers::COMMAND)],
     );
-    assert_eq!(app.latex, r"\int_{}^{}");
+    assert_eq!(app.source.latex, r"\int_{}^{}");
 
     // 2. `\in|t_{1}^{2}` and `\i|nt_{1}^{2}` -> Ctrl+Space hides bound templates while keeping `\int` / `\iint`.
     focus_source_with_text(&mut app, &ctx, r"\int_{1}^{2}", 3);
@@ -732,7 +809,7 @@ fn ctrl_space_empty_frame_replacement_and_trailing_context_filtering() {
         vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
     );
     let in_script_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     assert!(
         find_rendered_text_center(&in_script_out, |text| text.starts_with(r"\int   Integral"))
             .is_some()
@@ -754,14 +831,14 @@ fn ctrl_space_empty_frame_replacement_and_trailing_context_filtering() {
         &mut app,
         vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
     );
-    assert!(app.source_completion.open);
-    let token = crate::commands::active_command_token(&app.latex, 2, false).unwrap();
+    assert!(app.source.source_completion.open);
+    let token = crate::commands::active_command_token(&app.source.latex, 2, false).unwrap();
     let candidates = crate::commands::suggestions_for_token(&token, true);
     assert!(candidates.iter().any(|cmd| cmd.name == "int"));
     assert!(!candidates.iter().any(|cmd| cmd.name == "int_{}"));
     assert!(!candidates.iter().any(|cmd| cmd.name == "int_{}^{}"));
     assert!(!candidates.iter().any(|cmd| cmd.name == r"int\nolimits_{}"));
-    app.source_completion.selected = candidates
+    app.source.source_completion.selected = candidates
         .iter()
         .position(|cmd| cmd.name == "iint")
         .expect("expected iint suggestion");
@@ -770,9 +847,9 @@ fn ctrl_space_empty_frame_replacement_and_trailing_context_filtering() {
         &mut app,
         vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.latex, r"\iint_{1}^{2}");
+    assert_eq!(app.source.latex, r"\iint_{1}^{2}");
     assert_eq!(source_caret_index(&ctx), 5);
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
 
     // 3. `\sq|rt[3]{x}` -> Ctrl+Space hides `\sqrt[]{}`, keeps `\sqrt`, yields `\sqrt|[3]{x}`.
     focus_source_with_text(&mut app, &ctx, r"\sqrt[3]{x}", 3);
@@ -782,7 +859,7 @@ fn ctrl_space_empty_frame_replacement_and_trailing_context_filtering() {
         vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
     );
     let delim_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     assert!(
         find_rendered_text_center(&delim_out, |text| text.starts_with(r"\sqrt   Square root"))
             .is_some()
@@ -795,21 +872,21 @@ fn ctrl_space_empty_frame_replacement_and_trailing_context_filtering() {
         &mut app,
         vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.latex, r"\sqrt[3]{x}");
+    assert_eq!(app.source.latex, r"\sqrt[3]{x}");
     assert_eq!(source_caret_index(&ctx), 5);
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
 }
 
 #[test]
 fn tab_and_ctrl_arrow_without_slots_keep_open_source_completion_and_default_braces_are_preserved() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, "", 0);
 
     // Tab, Shift+Tab, and Ctrl+Arrow* (when no empty slots exist) must not accept `\frac`,
     // move the caret, insert `\t`, or lose focus while the popup is open.
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\fra".into())]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     for (key, modifiers, extra_text) in [
         (egui::Key::Tab, egui::Modifiers::NONE, Some("\t")),
         (egui::Key::Tab, egui::Modifiers::SHIFT, Some("\t")),
@@ -821,24 +898,24 @@ fn tab_and_ctrl_arrow_without_slots_keep_open_source_completion_and_default_brac
             events.push(egui::Event::Text(tab_text.into()));
         }
         run_ui_pass_frame(&ctx, &mut app, events);
-        assert_eq!(app.latex, r"\fra");
-        assert!(!app.latex.contains('\t'));
+        assert_eq!(app.source.latex, r"\fra");
+        assert!(!app.source.latex.contains('\t'));
         assert_eq!(source_caret_index(&ctx), 4);
-        assert!(app.source_completion.open);
+        assert!(app.source.source_completion.open);
         assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Latex))));
     }
 
     // Nested contextual command `\int\nol` accepts `\nolimits` cleanly.
     focus_source_with_text(&mut app, &ctx, "", 0);
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\int\nol".into())]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     run_ui_pass_frame(
         &ctx,
         &mut app,
         vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.latex, r"\int\nolimits");
-    assert!(!app.source_completion.open);
+    assert_eq!(app.source.latex, r"\int\nolimits");
+    assert!(!app.source.source_completion.open);
 
     // Mid-word Ctrl+Space on `\opera|torname{foo}` and `\hsp|ace{2em}` does not duplicate default braces.
     for (source, cursor) in [(r"\operatorname{foo}", 6), (r"\hspace{2em}", 4)] {
@@ -848,14 +925,14 @@ fn tab_and_ctrl_arrow_without_slots_keep_open_source_completion_and_default_brac
             &mut app,
             vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
         );
-        assert!(app.source_completion.open, "{source}");
+        assert!(app.source.source_completion.open, "{source}");
         run_ui_pass_frame(
             &ctx,
             &mut app,
             vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
         );
-        assert_eq!(app.latex, source);
-        assert!(!app.source_completion.open);
+        assert_eq!(app.source.latex, source);
+        assert!(!app.source.source_completion.open);
     }
 }
 
@@ -894,7 +971,7 @@ fn source_popup_claims_full_height_without_ratchet_after_frac_and_wraps_scroll()
             })
     };
 
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, "", 0);
 
@@ -906,15 +983,16 @@ fn source_popup_claims_full_height_without_ratchet_after_frac_and_wraps_scroll()
         &mut app,
         vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
     );
-    assert_eq!(app.latex, r"\frac{}{}");
-    assert!(!app.source_completion.open);
+    assert_eq!(app.source.latex, r"\frac{}{}");
+    assert!(!app.source.source_completion.open);
 
     // Typing `\` inside `\frac{\|}{}` runs a one-shot sizing pass and opens at the exact 5-row height without ratcheting or snapping.
     let (_, expected_list_height, _) = expected_list_metrics();
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\".into())]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     let visible0 = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let rect0 = app
+        .source
         .source_completion
         .popup_rect
         .expect("expected visible source popup rect");
@@ -926,6 +1004,7 @@ fn source_popup_claims_full_height_without_ratchet_after_frac_and_wraps_scroll()
 
     let visible1 = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let rect1 = app
+        .source
         .source_completion
         .popup_rect
         .expect("expected settled source popup rect");
@@ -952,7 +1031,7 @@ fn source_popup_claims_full_height_without_ratchet_after_frac_and_wraps_scroll()
             key_release(egui::Key::ArrowUp),
         ],
     );
-    assert_eq!(app.source_completion.selected, candidates.len() - 1);
+    assert_eq!(app.source.source_completion.selected, candidates.len() - 1);
     let mut after_up = run_ui_pass_frame(&ctx, &mut app, vec![]);
     for _ in 0..24 {
         after_up = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -1006,7 +1085,7 @@ fn source_popup_claims_full_height_without_ratchet_after_frac_and_wraps_scroll()
             key_release(egui::Key::ArrowDown),
         ],
     );
-    assert_eq!(app.source_completion.selected, 0);
+    assert_eq!(app.source.source_completion.selected, 0);
     let mut after_down = run_ui_pass_frame(&ctx, &mut app, vec![]);
     for _ in 0..24 {
         after_down = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -1033,24 +1112,27 @@ fn source_popup_claims_full_height_without_ratchet_after_frac_and_wraps_scroll()
 
 #[test]
 fn narrowing_and_backspacing_source_popup_stays_above_source_line() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, "", 0);
 
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\".into())]);
     run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     let caret_top = app
+        .source
         .source_completion
         .caret_rect()
         .expect("expected caret rect")
         .top();
     let open_rect = app
+        .source
         .source_completion
         .popup_rect
         .expect("expected opening source popup rect");
     assert_eq!(
-        app.source_completion
+        app.source
+            .source_completion
             .locked_placement()
             .map(|(_, pivot)| pivot),
         Some(egui::Align2::LEFT_BOTTOM)
@@ -1059,13 +1141,15 @@ fn narrowing_and_backspacing_source_popup_stays_above_source_line() {
 
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text("fr".into())]);
     run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     let narrow_rect = app
+        .source
         .source_completion
         .popup_rect
         .expect("expected narrowed source popup rect");
     assert_eq!(
-        app.source_completion
+        app.source
+            .source_completion
             .locked_placement()
             .map(|(_, pivot)| pivot),
         Some(egui::Align2::LEFT_BOTTOM)
@@ -1083,14 +1167,16 @@ fn narrowing_and_backspacing_source_popup_stays_above_source_line() {
         vec![key_event(egui::Key::Backspace, egui::Modifiers::NONE)],
     );
     run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.latex, r"\f");
-    assert!(app.source_completion.open);
+    assert_eq!(app.source.latex, r"\f");
+    assert!(app.source.source_completion.open);
     let back_rect = app
+        .source
         .source_completion
         .popup_rect
         .expect("expected widened source popup rect");
     assert_eq!(
-        app.source_completion
+        app.source
+            .source_completion
             .locked_placement()
             .map(|(_, pivot)| pivot),
         Some(egui::Align2::LEFT_BOTTOM)
@@ -1101,10 +1187,10 @@ fn narrowing_and_backspacing_source_popup_stays_above_source_line() {
 
 #[test]
 fn ctrl_space_on_short_match_in_source_opens_above_via_max_height() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, r"\frac", 5);
-    assert!(!app.source_completion.open);
+    assert!(!app.source.source_completion.open);
     assert!(
         crate::commands::suggestions_for_context("frac", true).len()
             <= crate::ui::popup::LATEX_POPUP_MAX_VISIBLE_ROWS
@@ -1116,18 +1202,21 @@ fn ctrl_space_on_short_match_in_source_opens_above_via_max_height() {
         vec![key_event(egui::Key::Space, egui::Modifiers::CTRL)],
     );
     run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     let caret_top = app
+        .source
         .source_completion
         .caret_rect()
         .expect("expected caret rect")
         .top();
     let popup_rect = app
+        .source
         .source_completion
         .popup_rect
         .expect("expected source popup rect");
     assert_eq!(
-        app.source_completion
+        app.source
+            .source_completion
             .locked_placement()
             .map(|(_, pivot)| pivot),
         Some(egui::Align2::LEFT_BOTTOM)
@@ -1141,13 +1230,14 @@ fn ctrl_space_on_short_match_in_source_opens_above_via_max_height() {
 
 #[test]
 fn typing_within_source_token_keeps_popup_left_edge_stationary() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, "", 0);
 
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\".into())]);
     run_ui_pass_frame(&ctx, &mut app, vec![]);
     let open_left = app
+        .source
         .source_completion
         .popup_rect
         .expect("expected opening source popup rect")
@@ -1157,6 +1247,7 @@ fn typing_within_source_token_keeps_popup_left_edge_stationary() {
         run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(typed.into())]);
         run_ui_pass_frame(&ctx, &mut app, vec![]);
         let rect = app
+            .source
             .source_completion
             .popup_rect
             .expect("expected popup rect while typing within token");
@@ -1170,15 +1261,16 @@ fn typing_within_source_token_keeps_popup_left_edge_stationary() {
 
 #[test]
 fn source_popup_viewport_resize_reclamps_without_flipping_side() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     let prefix = "a + b + c + d + e + f + g + h + i + j + ";
     focus_source_with_text(&mut app, &ctx, prefix, prefix.chars().count());
 
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\".into())]);
     run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     let open_rect = app
+        .source
         .source_completion
         .popup_rect
         .expect("expected opening source popup rect");
@@ -1188,7 +1280,8 @@ fn source_popup_viewport_resize_reclamps_without_flipping_side() {
         open_rect.right()
     );
     assert_eq!(
-        app.source_completion
+        app.source
+            .source_completion
             .locked_placement()
             .map(|(_, pivot)| pivot),
         Some(egui::Align2::LEFT_BOTTOM)
@@ -1202,8 +1295,9 @@ fn source_popup_viewport_resize_reclamps_without_flipping_side() {
     );
     sized_frame(&ctx, &mut app, shrunk_size, vec![]);
     sized_frame(&ctx, &mut app, shrunk_size, vec![]);
-    assert!(app.source_completion.open);
+    assert!(app.source.source_completion.open);
     let shrunk_rect = app
+        .source
         .source_completion
         .popup_rect
         .expect("expected re-clamped source popup rect");
@@ -1215,7 +1309,8 @@ fn source_popup_viewport_resize_reclamps_without_flipping_side() {
     assert!(shrunk_rect.left() < open_rect.left());
     assert!(shrunk_rect.bottom() < open_rect.bottom());
     assert_eq!(
-        app.source_completion
+        app.source
+            .source_completion
             .locked_placement()
             .map(|(_, pivot)| pivot),
         Some(egui::Align2::LEFT_BOTTOM)
@@ -1224,7 +1319,7 @@ fn source_popup_viewport_resize_reclamps_without_flipping_side() {
 
 #[test]
 fn source_popup_uses_fixed_width_across_list_transitions() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, "", 0);
     let expected_width = crate::ui::popup::LATEX_POPUP_WIDTH
@@ -1236,6 +1331,7 @@ fn source_popup_uses_fixed_width_across_list_transitions() {
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\".into())]);
     run_ui_pass_frame(&ctx, &mut app, vec![]);
     let base_rect = app
+        .source
         .source_completion
         .popup_rect
         .expect("expected source popup rect on \\");
@@ -1268,6 +1364,7 @@ fn source_popup_uses_fixed_width_across_list_transitions() {
         run_ui_pass_frame(&ctx, &mut app, events);
         run_ui_pass_frame(&ctx, &mut app, vec![]);
         let current_rect = app
+            .source
             .source_completion
             .popup_rect
             .expect("expected source popup rect");
@@ -1284,6 +1381,7 @@ fn source_popup_uses_fixed_width_across_list_transitions() {
     sized_frame(&ctx, &mut app, narrow_size, vec![]);
     sized_frame(&ctx, &mut app, narrow_size, vec![]);
     let narrow_rect = app
+        .source
         .source_completion
         .popup_rect
         .expect("expected narrow source popup rect");
@@ -1330,7 +1428,7 @@ fn collect_source_suggestion_galleys(
 
 #[test]
 fn source_popup_truncates_long_rows_single_line_and_caps_visible_rows_at_five() {
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, "", 0);
     let (row_height, expected_list_height, item_spacing_y) = expected_list_metrics();
@@ -1345,7 +1443,7 @@ fn source_popup_truncates_long_rows_single_line_and_caps_visible_rows_at_five() 
         focus_source_with_text(&mut app, &ctx, "", 0);
         run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(prefix.into())]);
         let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
-        let popup_rect = app.source_completion.popup_rect.expect("popup_rect");
+        let popup_rect = app.source.source_completion.popup_rect.expect("popup_rect");
         let rows = collect_source_suggestion_galleys(&output);
         assert!(!rows.is_empty(), "expected rows for {prefix}");
         assert!(
@@ -1469,7 +1567,7 @@ fn source_popup_truncates_long_rows_single_line_and_caps_visible_rows_at_five() 
             "expected standard stride {expected_stride}, got {actual_stride}"
         );
     }
-    let tall_anchor = app.source_completion.locked_placement();
+    let tall_anchor = app.source.source_completion.locked_placement();
 
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text("fr".into())]);
     let short_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -1486,7 +1584,7 @@ fn source_popup_truncates_long_rows_single_line_and_caps_visible_rows_at_five() 
             _ => false,
         })
     );
-    assert_eq!(app.source_completion.locked_placement(), tall_anchor);
+    assert_eq!(app.source.source_completion.locked_placement(), tall_anchor);
 }
 
 #[test]
@@ -1520,8 +1618,8 @@ fn source_popup_clears_active_row_across_latex_font_pt_and_dpi_scales() {
 
     for scale in [1.0_f32, 1.25, 1.5, 2.0] {
         for font_pt in [min_pt, crate::theme::UI_FONT_SIZE, 24.0, max_pt] {
-            let mut app = app();
-            app.latex_font_pt = font_pt;
+            let mut app = crate::app::tests::helpers::app();
+            app.persisted.latex_font_pt = font_pt;
             let ctx = egui::Context::default();
             ctx.set_pixels_per_point(scale);
             let prefix = "line1\nline2 g y p q α ∫ ";
@@ -1529,13 +1627,15 @@ fn source_popup_clears_active_row_across_latex_font_pt_and_dpi_scales() {
 
             run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\".into())]);
             let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
-            assert!(app.source_completion.open);
+            assert!(app.source.source_completion.open);
 
             let popup_rect = app
+                .source
                 .source_completion
                 .popup_rect
                 .expect("expected source popup rect");
             let caret_rect = app
+                .source
                 .source_completion
                 .caret_rect()
                 .expect("expected source caret rect");
@@ -1544,7 +1644,8 @@ fn source_popup_clears_active_row_across_latex_font_pt_and_dpi_scales() {
                 .union(caret_rect);
 
             assert_eq!(
-                app.source_completion
+                app.source
+                    .source_completion
                     .locked_placement()
                     .map(|(_, pivot)| pivot),
                 Some(egui::Align2::LEFT_BOTTOM),
@@ -1560,11 +1661,13 @@ fn source_popup_clears_active_row_across_latex_font_pt_and_dpi_scales() {
                 run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(typed.into())]);
                 run_ui_pass_frame(&ctx, &mut app, vec![]);
                 let narrowed_rect = app
+                    .source
                     .source_completion
                     .popup_rect
                     .expect("expected narrowed source popup rect");
                 assert_eq!(
-                    app.source_completion
+                    app.source
+                        .source_completion
                         .locked_placement()
                         .map(|(_, pivot)| pivot),
                     Some(egui::Align2::LEFT_BOTTOM)
@@ -1624,21 +1727,26 @@ fn source_popup_first_frame_and_row_transitions_align_bottom_without_sizing_pass
 
     for scale in [1.0_f32, 1.25, 1.5, 2.0] {
         // 1. Opening `\` in a fresh Context paints rows immediately on Frame 0 aligned to anchor.y.
-        let mut app = app();
+        let mut app = crate::app::tests::helpers::app();
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(scale);
         focus_source_with_text(&mut app, &ctx, "", 0);
 
         let open_frame = run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\".into())]);
-        assert!(app.source_completion.open);
+        assert!(app.source.source_completion.open);
         assert!(
             find_rendered_text_center(&open_frame, |text| text.starts_with('\\')
                 && text.contains("   "))
             .is_some(),
             "scale={scale}: rows must render immediately on Frame 0 without invisible sizing pass"
         );
-        let open_rect = app.source_completion.popup_rect.expect("open popup_rect");
+        let open_rect = app
+            .source
+            .source_completion
+            .popup_rect
+            .expect("open popup_rect");
         let (locked_anchor, locked_pivot) = app
+            .source
             .source_completion
             .locked_placement()
             .expect("locked_placement");
@@ -1650,6 +1758,7 @@ fn source_popup_first_frame_and_row_transitions_align_bottom_without_sizing_pass
             locked_anchor.y
         );
         let caret_top = app
+            .source
             .source_completion
             .caret_rect()
             .expect("caret_rect")
@@ -1662,13 +1771,17 @@ fn source_popup_first_frame_and_row_transitions_align_bottom_without_sizing_pass
         assert!(
             find_rendered_text_center(&f_frame, |text| text.starts_with(r"\frac   ")).is_some()
         );
-        let f_anchor = app.source_completion.locked_placement().unwrap().0;
+        let f_anchor = app.source.source_completion.locked_placement().unwrap().0;
         let fr_frame = run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text("r".into())]);
         assert!(
             find_rendered_text_center(&fr_frame, |text| text.starts_with(r"\frac   ")).is_some(),
             "scale={scale}: narrowing \\f -> \\fr must render rows immediately"
         );
-        let fr_rect = app.source_completion.popup_rect.expect("fr popup_rect");
+        let fr_rect = app
+            .source
+            .source_completion
+            .popup_rect
+            .expect("fr popup_rect");
         assert!(
             (fr_rect.bottom() - f_anchor.y).abs() <= 1.5,
             "scale={scale}: fr bottom {} != anchor {}",
@@ -1676,7 +1789,7 @@ fn source_popup_first_frame_and_row_transitions_align_bottom_without_sizing_pass
             f_anchor.y
         );
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-        let fr_settled = app.source_completion.popup_rect.expect("fr settled");
+        let fr_settled = app.source.source_completion.popup_rect.expect("fr settled");
         assert!((fr_rect.top() - fr_settled.top()).abs() <= 0.5);
         assert!((fr_rect.bottom() - fr_settled.bottom()).abs() <= 0.5);
 
@@ -1684,9 +1797,9 @@ fn source_popup_first_frame_and_row_transitions_align_bottom_without_sizing_pass
         //    both align bottom to anchor.y on the immediate edit frame without floating or overlapping.
         focus_source_with_text(&mut app, &ctx, "", 0);
         run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\al".into())]);
-        let (al_anchor, _) = app.source_completion.locked_placement().unwrap();
-        let al_caret_top = app.source_completion.caret_rect().unwrap().top();
-        let al_rect = app.source_completion.popup_rect.unwrap();
+        let (al_anchor, _) = app.source.source_completion.locked_placement().unwrap();
+        let al_caret_top = app.source.source_completion.caret_rect().unwrap().top();
+        let al_rect = app.source.source_completion.popup_rect.unwrap();
         assert!((al_rect.bottom() - al_anchor.y).abs() <= 1.5);
 
         let alp_frame = run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text("p".into())]);
@@ -1694,7 +1807,7 @@ fn source_popup_first_frame_and_row_transitions_align_bottom_without_sizing_pass
             find_rendered_text_center(&alp_frame, |text| text.starts_with(r"\alpha   ")).is_some(),
             "scale={scale}: shrinking to 1 item must keep row visible immediately"
         );
-        let alp_rect = app.source_completion.popup_rect.unwrap();
+        let alp_rect = app.source.source_completion.popup_rect.unwrap();
         assert!(
             (alp_rect.bottom() - al_anchor.y).abs() <= 1.5,
             "scale={scale}: 1-row popup floated: bottom {} vs anchor {}",
@@ -1703,7 +1816,7 @@ fn source_popup_first_frame_and_row_transitions_align_bottom_without_sizing_pass
         );
         assert!(alp_rect.bottom() < al_caret_top);
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-        let alp_settled = app.source_completion.popup_rect.unwrap();
+        let alp_settled = app.source.source_completion.popup_rect.unwrap();
         assert!((alp_rect.top() - alp_settled.top()).abs() <= 0.5);
 
         let back_frame = run_ui_pass_frame(
@@ -1711,12 +1824,12 @@ fn source_popup_first_frame_and_row_transitions_align_bottom_without_sizing_pass
             &mut app,
             vec![key_event(egui::Key::Backspace, egui::Modifiers::NONE)],
         );
-        assert_eq!(app.latex, r"\al");
+        assert_eq!(app.source.latex, r"\al");
         assert!(
             find_rendered_text_center(&back_frame, |text| text.starts_with(r"\alpha   ")).is_some(),
             "scale={scale}: growing via Backspace must render rows immediately"
         );
-        let back_rect = app.source_completion.popup_rect.unwrap();
+        let back_rect = app.source.source_completion.popup_rect.unwrap();
         assert!(
             (back_rect.bottom() - al_anchor.y).abs() <= 1.5,
             "scale={scale}: grown popup overlapped downward: bottom {} vs anchor {}",
@@ -1725,7 +1838,7 @@ fn source_popup_first_frame_and_row_transitions_align_bottom_without_sizing_pass
         );
         assert!(back_rect.bottom() < al_caret_top);
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-        let back_settled = app.source_completion.popup_rect.unwrap();
+        let back_settled = app.source.source_completion.popup_rect.unwrap();
         assert!((back_rect.top() - back_settled.top()).abs() <= 0.5);
     }
 }
@@ -1733,7 +1846,7 @@ fn source_popup_first_frame_and_row_transitions_align_bottom_without_sizing_pass
 #[test]
 fn completion_popups_settle_to_zero_immediate_idle_repaints() {
     // 1. LaTeX source completion settles after fade_in without continuous repaints.
-    let mut source_app = app();
+    let mut source_app = crate::app::tests::helpers::app();
     let source_ctx = egui::Context::default();
     focus_source_with_text(&mut source_app, &source_ctx, "", 0);
     let mut time = 1.0_f64;
@@ -1743,7 +1856,7 @@ fn completion_popups_settle_to_zero_immediate_idle_repaints() {
         time,
         vec![egui::Event::Text(r"\a".into())],
     );
-    assert!(source_app.source_completion.open);
+    assert!(source_app.source.source_completion.open);
     if let Some((generation, source)) = source_app
         .take_latex_request(std::time::Instant::now() + std::time::Duration::from_millis(250))
     {
@@ -1767,7 +1880,7 @@ fn completion_popups_settle_to_zero_immediate_idle_repaints() {
     );
 
     // 2. Canvas `\command` popup settles after fade_in without continuous repaints.
-    let mut canvas_app = app();
+    let mut canvas_app = crate::app::tests::helpers::app();
     let canvas_ctx = egui::Context::default();
     ThemeTokens::apply_style(&canvas_ctx);
     let mut canvas_time = 1.0_f64;
@@ -1782,7 +1895,7 @@ fn completion_popups_settle_to_zero_immediate_idle_repaints() {
         canvas_time,
         vec![egui::Event::Text(r"\a".into())],
     );
-    assert!(canvas_app.command_input.is_some());
+    assert!(canvas_app.canvas_input.command_input.is_some());
     for _ in 0..12 {
         canvas_time += 0.02;
         timed_frame(&canvas_ctx, &mut canvas_app, canvas_time, vec![]);
@@ -1799,12 +1912,12 @@ fn completion_popups_settle_to_zero_immediate_idle_repaints() {
 #[test]
 fn blocked_source_suggestions_stop_at_first_row() {
     let ctx = egui::Context::default();
-    let mut app = app();
+    let mut app = crate::app::tests::helpers::app();
     focus_source_with_text(&mut app, &ctx, "", 0);
     run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\".into())]);
     run_ui_pass_frame(&ctx, &mut app, vec![]);
-    let popup = app.source_completion.popup_rect.unwrap();
+    let popup = app.source.source_completion.popup_rect.unwrap();
     super::scroll_tests::check_top(&ctx, &mut app, popup.center());
-    assert!(app.source_completion.open);
-    assert_eq!(app.source_completion.selected, 0);
+    assert!(app.source.source_completion.open);
+    assert_eq!(app.source.source_completion.selected, 0);
 }

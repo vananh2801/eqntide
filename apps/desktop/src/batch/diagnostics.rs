@@ -1,8 +1,8 @@
-//! Diagnostics conversion stages.
+//! Batch diagnostic report setup and per-document recording.
 
 use super::*;
 
-/// Internal conversion stage helper.
+/// Opens the diagnostic report for a conversion run.
 pub(super) fn batch_report_session(
     target: &str,
     font_pt: Option<f32>,
@@ -27,11 +27,11 @@ pub(super) fn batch_report_session(
     ))
 }
 
-/// Internal conversion stage helper.
+/// Records per-equation diagnostics or a document-level failure.
 pub(super) fn record_batch_item_outcome(
     report: &mut Option<eqntide::diagnostics::BatchReportSession>,
     item: &BatchItem,
-    result: &Result<crate::batch::ConvertDocumentResponse, String>,
+    result: &Result<crate::batch::ConvertDocumentResponse, StatusMessage>,
     diagnostics: &[eqntide::docx::EquationDiagnostic],
 ) {
     let Some(session) = report.as_mut() else {
@@ -60,7 +60,7 @@ pub(super) fn record_batch_item_outcome(
         Err(err) => {
             session.record(eqntide::diagnostics::ReportEntry {
                 stage: "convert_document".to_owned(),
-                message: err.clone(),
+                message: err.to_string(),
                 document_name: Some(eqntide::diagnostics::safe_document_name(&item.input)),
                 part_name: None,
                 equation_index: None,

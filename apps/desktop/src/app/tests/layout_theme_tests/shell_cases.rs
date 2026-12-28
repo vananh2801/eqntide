@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 #[test]
 fn fixed_layout_keeps_save_and_source_visible_across_sizes_and_themes() {
@@ -13,10 +14,10 @@ fn fixed_layout_keeps_save_and_source_visible_across_sizes_and_themes() {
         ] {
             for theme in [egui::Theme::Light, egui::Theme::Dark] {
                 let mut app = crate::app::tests::helpers::app();
-                app.bridge_ready = true;
-                app.latex = "source-marker".into();
+                app.office.bridge_ready = true;
+                app.source.latex = "source-marker".into();
                 if office {
-                    app.session = Some("office".into());
+                    app.office.session = Some("office".into());
                 }
                 let ctx = egui::Context::default();
                 gpu::register_fonts(&ctx);
@@ -151,7 +152,7 @@ fn fixed_layout_keeps_save_and_source_visible_across_sizes_and_themes() {
                     };
                     for icon in ["arrow-back-up", "arrow-forward-up"] {
                         assert!(
-                            app.ui_icons.get(icon).is_none(),
+                            app.palette.ui_icons.get(icon).is_none(),
                             "removed footer icon {icon}"
                         );
                     }
@@ -225,7 +226,7 @@ fn button_height_tiers_align_footer_tabs_and_compact_controls() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.category = "MatricesAndBoxes".into();
+    app.persisted.category = "MatricesAndBoxes".into();
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
 
     let button_rect_in = |frame: &egui::FullOutput, label: &str| -> Rect {
@@ -339,28 +340,32 @@ fn status_navigation_handles_drafts_blocking_states_and_secondary_views() {
         let mut app = crate::app::tests::helpers::app();
         app.persisted.sidebar_collapsed = session.is_some();
         let sidebar_collapsed = app.persisted.sidebar_collapsed;
-        app.startup_focus = StartupFocus::Latex;
-        app.session = session;
-        app.editor.insert_text("x");
+        app.persisted.startup_focus = StartupFocus::Latex;
+        app.office.session = session;
+        app.document.editor.insert_text("x");
         app.mark_canvas_changed();
-        app.latex = r"rac{".into();
-        app.draft_dirty = true;
-        let equation = app.editor.math();
-        for (tab, icon) in [(1, "file-type-docx"), (2, "settings"), (3, "info-circle")] {
+        app.source.latex = r"rac{".into();
+        app.source.draft_dirty = true;
+        let equation = app.document.editor.math();
+        for (tab, icon) in [
+            (AppTab::Batch, "file-type-docx"),
+            (AppTab::Settings, "settings"),
+            (AppTab::About, "info-circle"),
+        ] {
             let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
             let pos = find_icon_center(&output, &app, icon);
-            app.busy = true;
+            app.office.busy = true;
             let _ = run_ui_pass_frame(&ctx, &mut app, click_events(pos));
-            assert_eq!(app.tab, 0);
-            app.busy = false;
+            assert_eq!(app.navigation.tab, AppTab::Editor);
+            app.office.busy = false;
             app.matrix_dialog = Some(MatrixDialog::default());
             let _ = run_ui_pass_frame(&ctx, &mut app, click_events(pos));
-            assert_eq!(app.tab, 0);
+            assert_eq!(app.navigation.tab, AppTab::Editor);
             app.matrix_dialog = None;
             let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
 
             let secondary = run_ui_pass_frame(&ctx, &mut app, click_events(pos));
-            assert_eq!(app.tab, tab);
+            assert_eq!(app.navigation.tab, tab);
             for nav_icon in ["file-type-docx", "settings", "info-circle"] {
                 let shape = find_icon_shape(&secondary, &app, nav_icon);
                 assert!(shape
@@ -370,15 +375,15 @@ fn status_navigation_handles_drafts_blocking_states_and_secondary_views() {
             let secondary = run_ui_pass_frame(&ctx, &mut app, vec![]);
             let back = find_icon_center(&secondary, &app, "pencil");
             let _ = run_ui_pass_frame(&ctx, &mut app, click_events(back));
-            assert_eq!(app.tab, 0);
+            assert_eq!(app.navigation.tab, AppTab::Editor);
             let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
             assert!(
                 ctx.memory(|memory| memory.has_focus(App::editor_focus_id(StartupFocus::Latex)))
             );
             assert_eq!(app.persisted.sidebar_collapsed, sidebar_collapsed);
-            assert_eq!(app.editor.math(), equation);
-            assert_eq!(app.latex, r"rac{");
-            assert!(app.draft_dirty);
+            assert_eq!(app.document.editor.math(), equation);
+            assert_eq!(app.source.latex, r"rac{");
+            assert!(app.source.draft_dirty);
         }
     }
 }
@@ -390,7 +395,7 @@ fn about_cards_span_full_central_panel_width() {
     ctx.set_theme(egui::Theme::Dark);
     let tokens = ThemeTokens::for_mode(true);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 3;
+    app.navigation.tab = AppTab::About;
 
     for width in [MIN_WINDOW_SIZE[0], 1400.0] {
         let size = Vec2::new(width, MIN_WINDOW_SIZE[1]);
@@ -444,7 +449,12 @@ fn about_cards_span_full_central_panel_width() {
             rect.contains(github_pos),
             "About metadata should sit inside full-width card {rect:?}"
         );
-        let logo_tex = app.logo_texture.as_ref().expect("about logo texture").id();
+        let logo_tex = app
+            .updates
+            .logo_texture
+            .as_ref()
+            .expect("about logo texture")
+            .id();
         let logo_rect = out
             .shapes
             .iter()
@@ -547,7 +557,7 @@ fn desktop_ui_views_render_assigned_tabler_icons() {
         }
 
         // Batch DOCX view (empty drop-zone + buttons).
-        app.tab = 1;
+        app.navigation.tab = AppTab::Batch;
         let batch_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
         for icon in ["chevron-left", "file", "folder"] {
             assert_painted(&app, &batch_out, icon, tokens.text_primary);
@@ -562,12 +572,12 @@ fn desktop_ui_views_render_assigned_tabler_icons() {
         );
 
         // Settings view.
-        app.tab = 2;
+        app.navigation.tab = AppTab::Settings;
         let settings_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
         assert_painted(&app, &settings_out, "chevron-left", tokens.text_primary);
 
         // About view.
-        app.tab = 3;
+        app.navigation.tab = AppTab::About;
         let about_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
         assert_painted(&app, &about_out, "chevron-left", tokens.text_primary);
         for icon in ["user", "license", "brand-github"] {
@@ -683,7 +693,7 @@ fn status_bar_is_quiet_when_idle_or_busy_and_clears_stale_messages_on_edit() {
 
     // Idle launch has empty status and renders only the static vector bridge indicator dot.
     let mut app = crate::app::tests::helpers::app();
-    app.bridge_ready = true;
+    app.office.bridge_ready = true;
     assert!(app.status.is_empty());
 
     let ctx = egui::Context::default();
@@ -717,25 +727,25 @@ fn status_bar_is_quiet_when_idle_or_busy_and_clears_stale_messages_on_edit() {
     // Busy state does not animate or add "Working…" / spinner shapes in draw_status_bar.
     for profile in [GpuProfile::Native, GpuProfile::Software] {
         app.gpu_profile = profile;
-        app.busy = true;
+        app.office.busy = true;
         let mut busy_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_status_bar(ui));
         busy_out.textures_delta.clear();
         assert!(collect_texts(&busy_out).is_empty());
         assert_eq!(collect_circles(&busy_out).len(), 1);
         assert_eq!(busy_out.shapes.len(), idle_out.shapes.len());
     }
-    app.busy = false;
+    app.office.busy = false;
     app.gpu_profile = GpuProfile::Native;
 
     // Disconnected bridge renders a hollow stroked circle.
-    app.bridge_ready = false;
+    app.office.bridge_ready = false;
     let mut disconnected_out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_status_bar(ui));
     disconnected_out.textures_delta.clear();
     let disconnected_circles = collect_circles(&disconnected_out);
     assert_eq!(disconnected_circles.len(), 1);
     assert_eq!(disconnected_circles[0].fill, Color32::TRANSPARENT);
     assert!(disconnected_circles[0].stroke.width > 0.0);
-    app.bridge_ready = true;
+    app.office.bridge_ready = true;
 
     // Vector readiness dot and status text are vertically centered inside the status bar.
     app.status = "Saved.".into();
@@ -792,7 +802,7 @@ fn status_bar_is_quiet_when_idle_or_busy_and_clears_stale_messages_on_edit() {
     type_canvas(&mut app, r"\be");
     canvas_key(&mut app, Key::Escape);
     canvas_key(&mut app, Key::Escape);
-    assert!(app.command_input.is_none());
+    assert!(app.canvas_input.command_input.is_none());
     assert!(app.status.is_empty());
 
     app.insert_custom_matrix(&MatrixDialog {
@@ -813,14 +823,14 @@ fn status_bar_is_quiet_when_idle_or_busy_and_clears_stale_messages_on_edit() {
 
     app.status = "Saved.".into();
     type_canvas(&mut app, r"\");
-    assert!(app.command_input.is_some());
+    assert!(app.canvas_input.command_input.is_some());
     assert!(app.status.is_empty());
     canvas_key(&mut app, Key::Escape);
     canvas_key(&mut app, Key::Escape);
 
     // Office session sets the concise notice after load and clears on the next edit.
     let mut session_app = crate::app::tests::helpers::app();
-    session_app.loading_session = Some("office-1".into());
+    session_app.office.loading_session = Some("office-1".into());
     session_app
         .tx
         .send(Event::Session(
@@ -832,13 +842,15 @@ fn status_bar_is_quiet_when_idle_or_busy_and_clears_stale_messages_on_edit() {
         ))
         .unwrap();
     session_app.process_events(&egui::Context::default());
-    assert_eq!(session_app.status, "Office session — Save to return");
+    assert_eq!(session_app.status_text(), "Office session — Save to return");
     type_canvas(&mut session_app, "+1");
     assert!(session_app.status.is_empty());
 
     // Failed load_math retains its error message.
     assert!(!session_app.load_math("<math><unclosed>", None, None));
-    assert!(session_app.status.contains("Could not load equation"));
+    assert!(session_app
+        .status_text()
+        .contains("Could not load equation"));
 }
 
 #[test]
@@ -917,8 +929,8 @@ fn latex_box_ctrl_wheel_scales_font_size_independently_across_bounds() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app().with_settings_path(path.clone(), Some(&ctx));
-    app.latex = "alpha + beta\nline2\nline3".into();
-    app.draft_dirty = true;
+    app.source.latex = "alpha + beta\nline2\nline3".into();
+    app.source.draft_dirty = true;
 
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -979,9 +991,9 @@ fn latex_box_ctrl_wheel_scales_font_size_independently_across_bounds() {
 
     // Ctrl+Wheel up scales LaTeX source by +0.5 pt even while draft_dirty is true.
     let zoomed_out = run_ui_pass_frame(&ctx, &mut app, ctrl_wheel(latex_rect.center(), 1.0));
-    assert_eq!(app.latex_font_pt, 13.5);
-    assert_eq!(app.zoom, settings::DEFAULT_ZOOM);
-    assert_eq!(app.font_pt, settings::DEFAULT_FONT_PT);
+    assert_eq!(app.persisted.latex_font_pt, 13.5);
+    assert_eq!(app.persisted.zoom, settings::DEFAULT_ZOOM);
+    assert_eq!(app.font_pt(), settings::DEFAULT_FONT_PT);
     app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).latex_font_pt, 13.5);
     assert_eq!(
@@ -1010,14 +1022,14 @@ fn latex_box_ctrl_wheel_scales_font_size_independently_across_bounds() {
         let _ = run_ui_pass_frame(&ctx, &mut app, ctrl_wheel(latex_rect.center(), -1.0));
     }
     let min_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.latex_font_pt, 8.0);
+    assert_eq!(app.persisted.latex_font_pt, 8.0);
     assert_eq!(rendered_latex_font(&min_out), egui::FontId::monospace(8.0));
 
     for _ in 0..60 {
         let _ = run_ui_pass_frame(&ctx, &mut app, ctrl_wheel(latex_rect.center(), 1.0));
     }
     let max_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.latex_font_pt, 32.0);
+    assert_eq!(app.persisted.latex_font_pt, 32.0);
     assert_eq!(rendered_latex_font(&max_out), egui::FontId::monospace(32.0));
     app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).latex_font_pt, 32.0);
@@ -1025,11 +1037,11 @@ fn latex_box_ctrl_wheel_scales_font_size_independently_across_bounds() {
     // Modals suppress LaTeX box Ctrl+Wheel.
     app.matrix_dialog = Some(MatrixDialog::default());
     let _ = run_ui_pass_frame(&ctx, &mut app, ctrl_wheel(latex_rect.center(), -1.0));
-    assert_eq!(app.latex_font_pt, 32.0);
+    assert_eq!(app.persisted.latex_font_pt, 32.0);
     app.matrix_dialog = None;
 
     // Adjusting footer Font size and Zoom never alters latex_font_pt.
-    app.draft_dirty = false;
+    app.source.draft_dirty = false;
     let footer_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let font_pos = find_text_center(&footer_out, |text| text.ends_with(" pt") || text == "12.0");
     let zoom_pos = find_text_center(&footer_out, |text| text == "200%");
@@ -1049,14 +1061,14 @@ fn latex_box_ctrl_wheel_scales_font_size_independently_across_bounds() {
             ],
         );
     }
-    assert_eq!(app.font_pt, 13.0);
-    assert_eq!(app.zoom, 2.1);
-    assert_eq!(app.latex_font_pt, 32.0);
+    assert_eq!(app.font_pt(), 13.0);
+    assert_eq!(app.persisted.zoom, 2.1);
+    assert_eq!(app.persisted.latex_font_pt, 32.0);
     app.finish_zoom_saves();
     assert_eq!(Settings::load_from_path(&path).latex_font_pt, 32.0);
 
     // Inline \command popup keeps TextStyle::Monospace (UI_FONT_SIZE), isolated from latex_font_pt.
-    app.command_input = Some(commands::Input::opened());
+    app.canvas_input.command_input = Some(commands::Input::opened());
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let popup_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let popup_font = popup_out
@@ -1075,8 +1087,8 @@ fn latex_box_ctrl_wheel_scales_font_size_independently_across_bounds() {
     assert_eq!(popup_font, egui::FontId::monospace(theme::UI_FONT_SIZE));
 
     // Empty hint text also follows latex_font_pt monospace scaling on Ctrl+Wheel.
-    app.command_input = None;
-    app.latex.clear();
+    app.canvas_input.command_input = None;
+    app.source.latex.clear();
     let empty_hint_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let empty_hint_font = empty_hint_out
         .shapes

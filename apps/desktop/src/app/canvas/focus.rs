@@ -1,6 +1,7 @@
 //! Canvas focus behavior.
 
 use super::*;
+use crate::app::AppTab;
 
 impl App {
     /// Returns whether the canvas caret should be painted on this frame and schedules blink wakes.
@@ -11,29 +12,30 @@ impl App {
                 && input.viewport().occluded != Some(true)
         });
         if !active || self.is_pin_picker_open() || self.has_pin_removal_confirmation() {
-            self.caret_blink = None;
+            self.canvas_input.caret_blink = None;
             return false;
         }
         let style = ui.visuals().text_cursor.clone();
         if !style.blink {
-            self.caret_blink = None;
+            self.canvas_input.caret_blink = None;
             return true;
         }
         let now = ui.input(|input| input.time);
-        let caret = self.editor.caret();
-        let revision = self.editor.revision();
+        let caret = self.document.editor.caret();
+        let revision = self.document.editor.revision();
         let command_len = self
+            .canvas_input
             .command_input
             .as_ref()
             .map_or(0, |input| input.name.len() + 1);
-        let start = match self.caret_blink {
+        let start = match self.canvas_input.caret_blink {
             Some((prev_caret, prev_rev, prev_cmd, start))
                 if prev_caret == caret && prev_rev == revision && prev_cmd == command_len =>
             {
                 start
             }
             _ => {
-                self.caret_blink = Some((caret, revision, command_len, now));
+                self.canvas_input.caret_blink = Some((caret, revision, command_len, now));
                 now
             }
         };
@@ -51,12 +53,12 @@ impl App {
 
     /// Routes source-box paste before canvas keyboard dispatch can consume the clipboard.
     pub(in crate::app) fn route_source_paste(&mut self, ui: &egui::Ui) {
-        if self.tab != 0
+        if self.navigation.tab != AppTab::Editor
             || !ui.is_enabled()
-            || self.pending.is_some()
+            || self.office.pending.is_some()
             || self.matrix_dialog.is_some()
-            || self.shortcut_conflict.is_some()
-            || self.busy
+            || self.shortcut_ui.shortcut_conflict.is_some()
+            || self.office.busy
             || self.has_pin_removal_confirmation()
         {
             return;
@@ -81,35 +83,35 @@ impl App {
         if source_focused || source_hovered {
             self.dismiss_pin_navigation();
             self.dismiss_command_input();
-            self.pending_focus_restore = None;
-            self.active_editor_focus = StartupFocus::Latex;
+            self.navigation.pending_focus_restore = None;
+            self.navigation.active_editor_focus = StartupFocus::Latex;
             ui.memory_mut(|memory| memory.request_focus(source_id));
         }
     }
 
     /// Synchronizes keyboard focus tracking between the visual canvas and LaTeX source box.
     pub(in crate::app) fn sync_editor_focus(&mut self, ui: &mut egui::Ui) {
-        if self.tab != 0 || !ui.is_enabled() {
+        if self.navigation.tab != AppTab::Editor || !ui.is_enabled() {
             return;
         }
         let canvas_id = Self::editor_focus_id(StartupFocus::Canvas);
         let latex_id = Self::editor_focus_id(StartupFocus::Latex);
         let (has_canvas, has_latex) =
             ui.memory(|mem| (mem.has_focus(canvas_id), mem.has_focus(latex_id)));
-        if let Some(target) = self.pending_focus_restore.take() {
+        if let Some(target) = self.navigation.pending_focus_restore.take() {
             if has_canvas {
-                self.active_editor_focus = StartupFocus::Canvas;
+                self.navigation.active_editor_focus = StartupFocus::Canvas;
             } else if has_latex {
-                self.active_editor_focus = StartupFocus::Latex;
+                self.navigation.active_editor_focus = StartupFocus::Latex;
                 self.dismiss_command_input();
             } else {
                 ui.memory_mut(|mem| mem.request_focus(Self::editor_focus_id(target)));
-                self.active_editor_focus = target;
+                self.navigation.active_editor_focus = target;
             }
         } else if has_canvas {
-            self.active_editor_focus = StartupFocus::Canvas;
+            self.navigation.active_editor_focus = StartupFocus::Canvas;
         } else if has_latex {
-            self.active_editor_focus = StartupFocus::Latex;
+            self.navigation.active_editor_focus = StartupFocus::Latex;
             self.dismiss_command_input();
         }
     }

@@ -357,7 +357,7 @@ impl ThemeTokens {
     /// Install light and dark styles onto the `egui::Context` with an optional accent seed.
     pub(crate) fn apply_style_with_accent(egui_ctx: &egui::Context, accent_seed: Option<[u8; 3]>) {
         for theme in [egui::Theme::Light, egui::Theme::Dark] {
-            let tokens = Self::for_mode_with_accent(theme == egui::Theme::Dark, accent_seed);
+            let tokens = Self::for_mode(theme == egui::Theme::Dark);
             egui_ctx.style_mut_of(theme, |style| {
                 style.text_styles = [
                     (
@@ -410,11 +410,7 @@ impl ThemeTokens {
                 visuals.window_shadow = shadow;
                 visuals.popup_shadow = shadow;
 
-                visuals.selection.bg_fill = tokens.selected_bg;
-                visuals.selection.stroke = Stroke::new(1.0, tokens.accent);
-                visuals.hyperlink_color = tokens.accent;
                 visuals.error_fg_color = tokens.error_fg;
-                visuals.text_cursor.stroke = Stroke::new(1.5, tokens.accent);
                 visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
 
                 let widgets = &mut visuals.widgets;
@@ -430,17 +426,14 @@ impl ThemeTokens {
 
                 widgets.hovered.bg_fill = tokens.control_hover_bg;
                 widgets.hovered.weak_bg_fill = tokens.control_hover_bg;
-                widgets.hovered.bg_stroke = Stroke::NONE;
                 widgets.hovered.fg_stroke = Stroke::new(1.0, tokens.text_primary);
 
                 widgets.active.bg_fill = tokens.control_active_bg;
                 widgets.active.weak_bg_fill = tokens.control_active_bg;
-                widgets.active.bg_stroke = Stroke::new(1.0, tokens.accent);
                 widgets.active.fg_stroke = Stroke::new(1.0, tokens.text_primary);
 
                 widgets.open.bg_fill = tokens.control_hover_bg;
                 widgets.open.weak_bg_fill = tokens.control_hover_bg;
-                widgets.open.bg_stroke = Stroke::NONE;
                 widgets.open.fg_stroke = Stroke::new(1.0, tokens.text_primary);
 
                 for state in [
@@ -455,6 +448,7 @@ impl ThemeTokens {
                 }
             });
         }
+        Self::apply_accent_to_style(egui_ctx, accent_seed);
     }
 }
 

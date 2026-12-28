@@ -22,6 +22,7 @@ impl App {
         let logo_size =
             ui::svg::physical_size(Vec2::splat(ABOUT_LOGO_SIZE), ui.ctx().pixels_per_point());
         if self
+            .updates
             .logo_texture
             .as_ref()
             .is_none_or(|texture| texture.size() != logo_size)
@@ -30,13 +31,14 @@ impl App {
                 include_bytes!("../../../../../assets/brand/logo.svg"),
                 logo_size,
             );
-            self.logo_texture = Some(ui.ctx().load_texture(
+            self.updates.logo_texture = Some(ui.ctx().load_texture(
                 "eqntide-logo",
                 image,
                 egui::TextureOptions::LINEAR,
             ));
         }
         let logo_id = self
+            .updates
             .logo_texture
             .as_ref()
             .expect("logo texture is initialized")
@@ -134,7 +136,7 @@ impl App {
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = theme::SPACE_XS;
-                        ui.add(self.ui_icons.image(
+                        ui.add(self.palette.ui_icons.image(
                             ui.ctx(),
                             icon,
                             UI_ICON_SIZE,

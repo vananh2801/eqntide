@@ -11,3 +11,4 @@ pub(crate) mod modal;
 pub(crate) mod popup;
 pub(crate) mod scroll;
 pub(crate) mod svg;
+pub(crate) mod wallpaper;

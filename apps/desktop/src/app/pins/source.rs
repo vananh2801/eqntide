@@ -33,6 +33,7 @@ impl App {
         self.pins.source_error = None;
         if self
             .status
+            .localized(self.persisted.language)
             .starts_with(self.tr(TextKey::PinsCannotPinPrefix))
         {
             self.status.clear();
@@ -41,7 +42,7 @@ impl App {
 
     /// Identifies source-origin navigation even while its picker owns keyboard focus.
     pub(in crate::app) fn is_source_pin_context(&self) -> bool {
-        self.pins.source.is_some() || self.active_editor_focus == StartupFocus::Latex
+        self.pins.source.is_some() || self.navigation.active_editor_focus == StartupFocus::Latex
     }
 
     /// Reports whether the source widget must pause text editing for pin navigation.
@@ -60,11 +61,11 @@ impl App {
 
     /// Resolves the selected source fragment for the footer's saved-formula indicator.
     pub(super) fn selected_source_pin_math(&self) -> Option<eqntide::mathml::MathNode> {
-        let range = byte_range(&self.latex, self.pins.source_cursor?);
+        let range = byte_range(&self.source.latex, self.pins.source_cursor?);
         if range.is_empty() {
             return None;
         }
-        Self::parse_desktop_latex(&self.latex[range])
+        Self::parse_desktop_latex(&self.source.latex[range])
             .ok()
             .map(normalize)
     }
@@ -75,12 +76,12 @@ impl App {
             .pins
             .source_cursor
             .unwrap_or_else(|| CCursorRange::one(CCursor::new(0)));
-        let range = byte_range(&self.latex, cursor);
+        let range = byte_range(&self.source.latex, cursor);
         if range.is_empty() {
             self.start_source_picker(range, String::new(), cursor);
             return;
         }
-        let source = &self.latex[range];
+        let source = &self.source.latex[range];
         let result = if source.trim().is_empty() {
             Err(self.tr(TextKey::PinsEmptySelection).to_owned())
         } else {
@@ -89,18 +90,18 @@ impl App {
         match result {
             Ok(math) => {
                 self.pins.source_error = None;
-                self.pending_focus_restore = Some(StartupFocus::Latex);
+                self.navigation.pending_focus_restore = Some(StartupFocus::Latex);
                 self.save_pin_snapshot(normalize(math));
                 if self.pins.pending.is_some() {
-                    let index = char_byte(&self.latex, usize::from(cursor.primary.index));
+                    let index = char_byte(&self.source.latex, usize::from(cursor.primary.index));
                     self.start_source_picker(index..index, String::new(), cursor);
                 }
             }
             Err(error) => {
                 let message = self.tr_fmt(TextKey::PinsCannotPin, &[("error", &error)]);
-                self.status = message.clone();
+                self.status = message.clone().into();
                 self.pins.source_error = Some(message);
-                self.pending_focus_restore = Some(StartupFocus::Latex);
+                self.navigation.pending_focus_restore = Some(StartupFocus::Latex);
             }
         }
     }
@@ -111,25 +112,27 @@ impl App {
             return false;
         };
         let target = source.range;
-        if self.latex.get(target.clone()) != Some(source.trigger.as_str()) {
+        if self.source.latex.get(target.clone()) != Some(source.trigger.as_str()) {
             self.pins.open = false;
-            self.status = self.tr(TextKey::PinsSourceChanged).to_owned();
-            self.pending_focus_restore = Some(StartupFocus::Latex);
+            self.status = TextKey::PinsSourceChanged.into();
+            self.navigation.pending_focus_restore = Some(StartupFocus::Latex);
             return true;
         }
-        let original = self.latex.clone();
+        let original = self.source.latex.clone();
         let mut clean = original.clone();
         clean.replace_range(target.clone(), "");
         let before_cursor = CCursorRange::one(CCursor::new(clean[..target.start].chars().count()));
         let after_cursor = if let Some(text) = replacement.as_deref() {
-            self.latex.replace_range(target.clone(), text);
+            self.source.latex.replace_range(target.clone(), text);
             CCursorRange::one(CCursor::new(
-                self.latex[..target.start + text.len()].chars().count(),
+                self.source.latex[..target.start + text.len()]
+                    .chars()
+                    .count(),
             ))
         } else if source.trigger.is_empty() {
             source.cursor
         } else {
-            self.latex = clean.clone();
+            self.source.latex = clean.clone();
             before_cursor
         };
         let before = if replacement.is_some() {
@@ -137,7 +140,7 @@ impl App {
         } else {
             original
         };
-        if self.latex != before || !source.trigger.is_empty() {
+        if self.source.latex != before || !source.trigger.is_empty() {
             self.mark_source_changed(Instant::now());
         }
         self.pins.source_edit = Some(SourceEdit {
@@ -146,7 +149,7 @@ impl App {
             after_cursor,
         });
         self.pins.open = false;
-        self.pending_focus_restore = Some(StartupFocus::Latex);
+        self.navigation.pending_focus_restore = Some(StartupFocus::Latex);
         true
     }
 
@@ -157,10 +160,10 @@ impl App {
         };
         let source_id = Self::editor_focus_id(StartupFocus::Latex);
         let mut state = egui::TextEdit::load_state(context, source_id).unwrap_or_default();
-        if edit.before != self.latex {
+        if edit.before != self.source.latex {
             let mut undoer = state.undoer();
             undoer.add_undo(&(edit.before_cursor, edit.before));
-            undoer.add_undo(&(edit.after_cursor, self.latex.clone()));
+            undoer.add_undo(&(edit.after_cursor, self.source.latex.clone()));
             state.set_undoer(undoer);
         }
         state.cursor.set_char_range(Some(edit.after_cursor));
@@ -170,7 +173,11 @@ impl App {
 
     /// Captures source selection and opens the picker as soon as a typed pin command ends.
     pub(in crate::app) fn sync_source_pin_context(&mut self, ui: &egui::Ui, typed: bool) {
-        if !ui.is_enabled() || self.busy || self.pending.is_some() || self.pins.source.is_some() {
+        if !ui.is_enabled()
+            || self.office.busy
+            || self.office.pending.is_some()
+            || self.pins.source.is_some()
+        {
             return;
         }
         let source_id = Self::editor_focus_id(StartupFocus::Latex);
@@ -183,8 +190,8 @@ impl App {
         if !typed || !ui.memory(|memory| memory.has_focus(source_id)) || !cursor.is_empty() {
             return;
         }
-        let end = char_byte(&self.latex, usize::from(cursor.primary.index));
-        let prefix = &self.latex[..end];
+        let end = char_byte(&self.source.latex, usize::from(cursor.primary.index));
+        let prefix = &self.source.latex[..end];
         let (length, digit) = if prefix.ends_with(r"\pin") {
             (4, None)
         } else if prefix.len() >= 5
@@ -204,8 +211,8 @@ impl App {
         if preceding_backslashes % 2 == 1 {
             return;
         }
-        let trigger = self.latex[range.clone()].to_owned();
-        self.active_editor_focus = StartupFocus::Latex;
+        let trigger = self.source.latex[range.clone()].to_owned();
+        self.navigation.active_editor_focus = StartupFocus::Latex;
         self.pins.placement = Placement::Source;
         self.start_source_picker(range, trigger, cursor);
         if let Some(digit) = digit {
@@ -223,7 +230,7 @@ impl App {
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::D))
         {
             self.sync_pin_availability(ui);
-            self.active_editor_focus = StartupFocus::Latex;
+            self.navigation.active_editor_focus = StartupFocus::Latex;
             self.pin_selection_at_caret();
             ui.ctx().request_repaint();
         }
@@ -240,7 +247,7 @@ impl App {
         });
         self.pins.disabled = false;
         self.open_pins();
-        self.pending_focus_restore = None;
+        self.navigation.pending_focus_restore = None;
     }
 }
 

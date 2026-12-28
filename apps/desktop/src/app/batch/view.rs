@@ -17,10 +17,10 @@ impl App {
         let add_folder = self.tr(TextKey::BatchAddFolder);
         ui::cards::full_width_card(ui, tokens, |ui| {
             ui.horizontal(|ui| {
-                ui.add_enabled_ui(!self.batch_run.running, |ui| {
+                ui.add_enabled_ui(!self.batch.batch_run.running, |ui| {
                     if ui::buttons::icon_standard_button(
                         ui,
-                        &mut self.ui_icons,
+                        &mut self.palette.ui_icons,
                         tokens,
                         "file",
                         add_files,
@@ -40,7 +40,7 @@ impl App {
                     }
                     if ui::buttons::icon_standard_button(
                         ui,
-                        &mut self.ui_icons,
+                        &mut self.palette.ui_icons,
                         tokens,
                         "folder",
                         add_folder,
@@ -57,7 +57,7 @@ impl App {
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_enabled_ui(
-                        !self.batch_run.running && !self.batch_entries.is_empty(),
+                        !self.batch.batch_run.running && !self.batch.batch_entries.is_empty(),
                         |ui| {
                             if ui::buttons::compact_button(ui, self.tr(TextKey::BatchClearAll))
                                 .clicked()
@@ -79,7 +79,7 @@ impl App {
                 });
             });
         });
-        if self.batch_entries.is_empty() {
+        if self.batch.batch_entries.is_empty() {
             return;
         }
         ui.add_space(theme::SPACE_MD);
@@ -155,23 +155,24 @@ impl App {
     fn cached_batch_tree(&self, ui: &egui::Ui) -> Arc<BatchTreeCache> {
         let cache_id = ui.make_persistent_id("batch-tree-cache");
         if let Some(cached) = ui.data(|data| data.get_temp::<Arc<BatchTreeCache>>(cache_id)) {
-            if cached.matches(&self.batch_entries, &self.batch_collapsed_dirs) {
+            if cached.matches(&self.batch.batch_entries, &self.batch.batch_collapsed_dirs) {
                 return cached;
             }
         }
         crate::perf::diagnostics::count("batch-tree-build");
         let rows = batch::build_tree_rows(
-            self.batch_entries.iter().map(|entry| &entry.item),
-            &self.batch_collapsed_dirs,
+            self.batch.batch_entries.iter().map(|entry| &entry.item),
+            &self.batch.batch_collapsed_dirs,
         );
         let guides = batch::compute_tree_guides(&rows);
         let cache = Arc::new(BatchTreeCache {
             items: self
+                .batch
                 .batch_entries
                 .iter()
                 .map(|entry| entry.item.clone())
                 .collect(),
-            collapsed: self.batch_collapsed_dirs.clone(),
+            collapsed: self.batch.batch_collapsed_dirs.clone(),
             rows,
             guides,
         });
@@ -224,13 +225,13 @@ mod tests {
             assert!(Arc::ptr_eq(&initial, &app.cached_batch_tree(ui)));
 
             // Selection and outcome changes must not force a tree rebuild.
-            app.batch_entries[0].state.selected = false;
-            app.batch_entries[0].outcome = batch::BatchOutcome::Waiting;
+            app.batch.batch_entries[0].state.selected = false;
+            app.batch.batch_entries[0].outcome = batch::BatchOutcome::Waiting;
             assert!(Arc::ptr_eq(&initial, &app.cached_batch_tree(ui)));
 
             // Collapsing a folder invalidates the cache.
             let root_key = format!("root:{}", root.display());
-            app.batch_collapsed_dirs.insert(root_key);
+            app.batch.batch_collapsed_dirs.insert(root_key);
             let collapsed = app.cached_batch_tree(ui);
             assert!(!Arc::ptr_eq(&initial, &collapsed));
             assert_eq!(collapsed.rows.len(), 1);

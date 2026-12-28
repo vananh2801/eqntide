@@ -13,22 +13,22 @@ impl App {
         // An Office session alone is not an unsaved change. Cancel an
         // untouched session before closing/switching so its add-in wait ends
         // without replacing the equation in the document.
-        if self.pending.is_some() && !self.is_dirty() && !self.batch_run.running {
+        if self.office.pending.is_some() && !self.is_dirty() && !self.batch.batch_run.running {
             modal::clear_focus_state(ctx, modal_id);
-            if !self.busy {
+            if !self.office.busy {
                 self.finish_session(false);
             }
             return;
         }
-        if self.pending.is_none() {
+        if self.office.pending.is_none() {
             modal::clear_focus_state(ctx, modal_id);
             return;
         }
 
-        let Some(input) = modal::ModalInput::begin(ctx, modal_id, !self.busy) else {
-            self.pending = None;
+        let Some(input) = modal::ModalInput::begin(ctx, modal_id, !self.office.busy) else {
+            self.office.pending = None;
 
-            self.pending_focus_restore = Some(self.active_editor_focus);
+            self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
             return;
         };
 
@@ -42,13 +42,13 @@ impl App {
 
         let response = modal::centered_modal(ctx, modal_id, default_outer_width).show(ctx, |ui| {
             ui.set_min_width(FINISH_MIN_INNER_WIDTH);
-            if self.batch_run.running {
+            if self.batch.batch_run.running {
                 ui.set_max_width(320.0);
             }
             ui.vertical_centered(|ui| {
                 ui.heading(self.tr(TextKey::SessionFinishTitle));
             });
-            if self.batch_run.running {
+            if self.batch.batch_run.running {
                 modal::add_vertical_gap(ui, modal::MODAL_HEADING_SPACING);
                 ui.label(self.tr(TextKey::SessionBatchActive));
                 modal::add_vertical_gap(ui, modal::MODAL_ACTIONS_TOP_SPACE);
@@ -58,11 +58,11 @@ impl App {
                 button_ids.push(stop_resp.id);
                 default_id = Some(stop_resp.id);
                 if stop_resp.clicked() {
-                    self.batch_run.stop.store(true, Ordering::Relaxed);
+                    self.batch.batch_run.stop.store(true, Ordering::Relaxed);
                 }
             }
             modal::add_vertical_gap(ui, modal::MODAL_ACTIONS_TOP_SPACE);
-            let actions_enabled = !self.busy && !self.batch_run.running;
+            let actions_enabled = !self.office.busy && !self.batch.batch_run.running;
             let opacity = ui.opacity();
             ui.add_enabled_ui(actions_enabled, |ui| {
                 // Disabled buttons already use muted tokens.
@@ -104,13 +104,13 @@ impl App {
             Some(FinishAction::Save) => self.finish_session(true),
             Some(FinishAction::Discard) => self.finish_session(false),
             Some(FinishAction::Cancel) => {
-                self.pending = None;
-                self.pending_focus_restore = Some(self.active_editor_focus);
+                self.office.pending = None;
+                self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
             }
             None => {}
         }
 
-        if self.pending.is_none() {
+        if self.office.pending.is_none() {
             modal::clear_focus_state(ctx, modal_id);
         } else {
             let next_state = modal::ModalFocusState {

@@ -19,7 +19,7 @@ fn canvas_history_shortcuts_restore_equations_and_synchronize_source() {
             &mut time,
             vec![egui::Event::Text("y".into())],
         );
-        let edited = app.editor.math();
+        let edited = app.document.editor.math();
 
         history_frame(
             &ctx,
@@ -27,16 +27,16 @@ fn canvas_history_shortcuts_restore_equations_and_synchronize_source() {
             &mut time,
             vec![history_key(egui::Key::Z, false)],
         );
-        assert_eq!(app.editor.math().to_latex(), "x");
-        assert_eq!(app.latex, "x");
+        assert_eq!(app.document.editor.math().to_latex(), "x");
+        assert_eq!(app.source.latex, "x");
         history_frame(
             &ctx,
             &mut app,
             &mut time,
             vec![history_key(redo_key, shift)],
         );
-        assert_eq!(app.editor.math(), edited);
-        assert_eq!(app.latex, edited.to_latex());
+        assert_eq!(app.document.editor.math(), edited);
+        assert_eq!(app.source.latex, edited.to_latex());
         assert!(ctx.memory(|memory| memory.has_focus(App::editor_focus_id(StartupFocus::Canvas))));
     }
 }
@@ -57,8 +57,8 @@ fn source_history_shortcuts_preserve_drafts_and_follow_focus_switches() {
             vec![egui::Event::Text("x".into())],
         );
         parse_current_source(&mut app);
-        let original = app.editor.math();
-        let revision = app.editor.revision();
+        let original = app.document.editor.math();
+        let revision = app.document.editor.revision();
         history_frame(
             &ctx,
             &mut app,
@@ -73,17 +73,17 @@ fn source_history_shortcuts_preserve_drafts_and_follow_focus_switches() {
             &mut time,
             vec![egui::Event::Text(" ".into())],
         );
-        assert_eq!(app.latex, "x ");
+        assert_eq!(app.source.latex, "x ");
         parse_current_source(&mut app);
-        assert_eq!(app.editor.revision(), revision);
+        assert_eq!(app.document.editor.revision(), revision);
         history_frame(
             &ctx,
             &mut app,
             &mut time,
             vec![history_key(egui::Key::Z, false)],
         );
-        assert_eq!(app.latex, "x");
-        assert_eq!(app.editor.math(), original);
+        assert_eq!(app.source.latex, "x");
+        assert_eq!(app.document.editor.math(), original);
         parse_current_source(&mut app);
         history_frame(
             &ctx,
@@ -91,7 +91,7 @@ fn source_history_shortcuts_preserve_drafts_and_follow_focus_switches() {
             &mut time,
             vec![history_key(redo_key, shift)],
         );
-        assert_eq!(app.latex, "x ");
+        assert_eq!(app.source.latex, "x ");
         parse_current_source(&mut app);
 
         history_frame(
@@ -100,29 +100,29 @@ fn source_history_shortcuts_preserve_drafts_and_follow_focus_switches() {
             &mut time,
             vec![egui::Event::Text(r"\frac{".into())],
         );
-        let invalid_source = app.latex.clone();
+        let invalid_source = app.source.latex.clone();
         parse_current_source(&mut app);
-        assert!(app.draft_dirty);
-        assert!(app.latex_error.is_some());
+        assert!(app.source.draft_dirty);
+        assert!(app.source.latex_error.is_some());
         history_frame(
             &ctx,
             &mut app,
             &mut time,
             vec![history_key(egui::Key::Z, false)],
         );
-        assert_eq!(app.latex, "x ");
+        assert_eq!(app.source.latex, "x ");
         parse_current_source(&mut app);
-        assert!(!app.draft_dirty);
+        assert!(!app.source.draft_dirty);
         history_frame(
             &ctx,
             &mut app,
             &mut time,
             vec![history_key(redo_key, shift)],
         );
-        assert_eq!(app.latex, invalid_source);
+        assert_eq!(app.source.latex, invalid_source);
         parse_current_source(&mut app);
-        assert!(app.draft_dirty);
-        assert_eq!(app.editor.revision(), revision);
+        assert!(app.source.draft_dirty);
+        assert_eq!(app.document.editor.revision(), revision);
         assert!(ctx.memory(|memory| memory.has_focus(latex_id)));
 
         // Resolve the draft, then switch to the independent Canvas history.
@@ -140,16 +140,16 @@ fn source_history_shortcuts_preserve_drafts_and_follow_focus_switches() {
             &mut time,
             vec![history_key(egui::Key::Z, false)],
         );
-        assert!(app.editor.math().children.is_empty());
-        assert!(app.latex.is_empty());
+        assert!(app.document.editor.math().children.is_empty());
+        assert!(app.source.latex.is_empty());
         history_frame(
             &ctx,
             &mut app,
             &mut time,
             vec![history_key(redo_key, shift)],
         );
-        assert_eq!(app.editor.math(), original);
-        assert_eq!(app.latex, "x");
+        assert_eq!(app.document.editor.math(), original);
+        assert_eq!(app.source.latex, "x");
     }
 }
 
@@ -185,6 +185,6 @@ fn history_frame(ctx: &egui::Context, app: &mut App, time: &mut f64, events: Vec
 }
 
 fn parse_current_source(app: &mut App) {
-    let result = App::parse_desktop_latex(&app.latex);
-    parsed(app, app.latex_generation, result);
+    let result = App::parse_desktop_latex(&app.source.latex);
+    parsed(app, app.source.latex_generation, result);
 }

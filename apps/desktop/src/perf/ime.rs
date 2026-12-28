@@ -2,14 +2,30 @@
 
 use eframe::egui;
 
-/// Cached native IME geometry, purpose, composition interruption, and pixel scale.
-pub(crate) type ImeState = (egui::Rect, egui::IMEPurpose, bool, u32);
+type ImeGeometry = (egui::Rect, egui::IMEPurpose, bool, u32);
+
+/// Tracks native IME output so passive input does not echo back to the compositor.
+#[derive(Default)]
+pub(crate) struct ImeState(Option<ImeGeometry>);
+
+impl ImeState {
+    /// Prepares native event handling and reports whether the IME state stayed the same.
+    pub(crate) fn prepare(
+        &mut self,
+        ctx: &egui::Context,
+        ime: Option<&egui::output::IMEOutput>,
+        pixels_per_point: f32,
+    ) -> bool {
+        let state = ime_state(ime, pixels_per_point);
+        let unchanged = self.0 == state;
+        self.0 = state;
+        prepare_platform_input(ctx, unchanged);
+        unchanged
+    }
+}
 
 /// Projects output into the state that requires an updated native IME cursor.
-pub(crate) fn ime_state(
-    ime: Option<&egui::output::IMEOutput>,
-    pixels_per_point: f32,
-) -> Option<ImeState> {
+fn ime_state(ime: Option<&egui::output::IMEOutput>, pixels_per_point: f32) -> Option<ImeGeometry> {
     ime.map(|ime| {
         (
             ime.cursor_rect,

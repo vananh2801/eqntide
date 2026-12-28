@@ -1,6 +1,7 @@
 //! Opt-in native wgpu/glow screenshot verification using the real desktop UI.
 
 use super::super::*;
+use crate::app::AppTab;
 use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 #[test]
@@ -49,7 +50,7 @@ fn native_icon_capture() {
                 println!("Adapter: {:?}", state.adapter.get_info());
             }
             let mut app = crate::app::tests::helpers::app();
-            app.bridge_ready = true;
+            app.office.bridge_ready = true;
             Ok(Box::new(CaptureApp {
                 app,
                 directory,
@@ -103,9 +104,13 @@ impl eframe::App for CaptureApp {
             } else {
                 egui::Theme::Light
             });
-            self.app.tab = if category == "About" { 3 } else { 0 };
+            self.app.navigation.tab = if category == "About" {
+                AppTab::About
+            } else {
+                AppTab::Editor
+            };
             if category != "About" {
-                self.app.category = category.into();
+                self.app.persisted.category = category.into();
             }
         }
         if self.frames == 2 {

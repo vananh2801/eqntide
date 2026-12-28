@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 use crate::i18n::{self, Language, TextKey};
 
 fn run_settings_frame_tall(
@@ -56,7 +57,7 @@ fn settings_option_controls_show_tooltips_while_card_headings_remain_tooltip_fre
     app.set_background_image_from_path(&bg_png, &ctx);
     app.flush_settings();
     let before_bytes = std::fs::read(&settings_path).unwrap();
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
 
     let mut time = 1.0;
     let _ = run_settings_frame_tall(&ctx, &mut app, time, vec![]);
@@ -68,8 +69,8 @@ fn settings_option_controls_show_tooltips_while_card_headings_remain_tooltip_fre
     let active = find_text_center(&base_out, |text| text == "English");
     time += 0.1;
     let _ = run_settings_frame_tall(&ctx, &mut app, time, click_events(active));
-    assert!(!app.settings_dirty);
-    assert_eq!(app.language, english);
+    assert!(!app.preferences.settings_dirty);
+    assert_eq!(app.persisted.language, english);
     time += 0.1;
     let option_checks: &[(&str, String)] = &[
         (
@@ -179,9 +180,9 @@ fn settings_option_controls_show_tooltips_while_card_headings_remain_tooltip_fre
         );
     }
 
-    let texture = app.background_texture.take().unwrap();
+    let texture = app.background.background_texture.take().unwrap();
     for background in [None, Some(texture)] {
-        app.background_texture = background;
+        app.background.background_texture = background;
         let enabled = app.is_image_background_active();
         let frame = run_settings_frame_tall(&ctx, &mut app, time, vec![]);
         time += 0.1;
@@ -252,7 +253,7 @@ fn settings_option_controls_show_tooltips_while_card_headings_remain_tooltip_fre
         .is_zero());
 
     // Passive hovering must never mark settings dirty or rewrite settings.json.
-    assert!(!app.settings_dirty);
+    assert!(!app.preferences.settings_dirty);
     app.flush_settings();
     assert_eq!(std::fs::read(&settings_path).unwrap(), before_bytes);
 }
@@ -270,5 +271,5 @@ fn language_options_wrap_in_narrow_cards() {
     let first = find_text_center(&output, |text| text == "English");
     let last = find_text_center(&output, |text| text == "Русский");
     assert!(last.y > first.y);
-    assert!(!app.settings_dirty);
+    assert!(!app.preferences.settings_dirty);
 }

@@ -301,11 +301,13 @@ fn check_latest_release_handles_mock_http_success_and_errors() {
 
     let rate_err =
         check_latest_release(&url, "0.11.0", InstallMode::ManualFallback, true, false).unwrap_err();
-    assert!(rate_err.contains("rate limit"));
+    assert!(rate_err.to_string().contains("rate limit"));
 
     let missing_err =
         check_latest_release(&url, "0.11.0", InstallMode::ManualFallback, true, false).unwrap_err();
-    assert!(missing_err.contains("No published stable release"));
+    assert!(missing_err
+        .to_string()
+        .contains("No published stable release"));
 
     server.join().unwrap();
 }

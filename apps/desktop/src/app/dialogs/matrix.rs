@@ -1,5 +1,6 @@
 //! Matrix dialog actions and layout.
 
+use crate::app::AppTab;
 use crate::{app::App, i18n::TextKey, ui::modal};
 use crate::{app::MatrixDialog, ui::dropdown};
 use eframe::egui;
@@ -11,10 +12,10 @@ impl App {
     /// Inserts a custom matrix template into the editor and marks the canvas dirty.
     pub(in crate::app) fn insert_custom_matrix(&mut self, settings: &MatrixDialog) {
         let matrix = eqntide::catalog::matrix(settings.rows, settings.columns, settings.fence);
-        self.command_input = None;
-        self.latex_groups.clear();
-        self.expects_latex_group = false;
-        self.editor.insert_template(&matrix);
+        self.canvas_input.command_input = None;
+        self.canvas_input.latex_groups.clear();
+        self.canvas_input.expects_latex_group = false;
+        self.document.editor.insert_template(&matrix);
         self.mark_canvas_changed();
     }
 
@@ -25,12 +26,12 @@ impl App {
             modal::clear_focus_state(ctx, modal_id);
             return;
         };
-        if self.pending.is_some() || self.tab != 0 {
+        if self.office.pending.is_some() || self.navigation.tab != AppTab::Editor {
             modal::clear_focus_state(ctx, modal_id);
             return;
         }
         let Some(input) = modal::ModalInput::begin(ctx, modal_id, true) else {
-            self.pending_focus_restore = Some(self.active_editor_focus);
+            self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
             return;
         };
 
@@ -83,7 +84,7 @@ impl App {
                         });
                     fence_id = dropdown::Selector::new(
                         ui,
-                        &mut self.ui_icons,
+                        &mut self.palette.ui_icons,
                         tokens,
                         "matrix-fence",
                         MATRIX_COMBO_WIDTH,
@@ -126,10 +127,10 @@ impl App {
         if insert {
             self.insert_custom_matrix(&settings);
             modal::clear_focus_state(ctx, modal_id);
-            self.pending_focus_restore = Some(self.active_editor_focus);
+            self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
         } else if cancel {
             modal::clear_focus_state(ctx, modal_id);
-            self.pending_focus_restore = Some(self.active_editor_focus);
+            self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
         } else {
             let next_state = modal::ModalFocusState {
                 layer_id: Some(response.response.layer_id),

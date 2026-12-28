@@ -1,8 +1,8 @@
-//! Processing conversion stages.
+//! Cancellable document conversion with atomic output staging.
 
 use super::*;
 
-/// Internal conversion stage helper.
+/// Converts one document, committing the output only on success.
 pub(super) fn convert_item_with_cancel(
     item: &BatchItem,
     target: &str,
@@ -18,7 +18,11 @@ pub(super) fn convert_item_with_cancel(
     let output = item_output_path(item, target, overwrite, timestamp);
     if !overwrite && output.exists() {
         return BatchItemOutcome::Finished {
-            result: Err(format!("Output already exists: {}", output.display())),
+            result: Err(StatusMessage::with_detail(
+                TextKey::BatchOutputExists,
+                "path",
+                output.display(),
+            )),
             diagnostics: Vec::new(),
         };
     }
@@ -28,7 +32,7 @@ pub(super) fn convert_item_with_cancel(
         .unwrap_or_else(|| Path::new("."));
     if let Err(err) = std::fs::create_dir_all(parent) {
         return BatchItemOutcome::Finished {
-            result: Err(err.to_string()),
+            result: Err(err.to_string().into()),
             diagnostics: Vec::new(),
         };
     }
@@ -40,7 +44,7 @@ pub(super) fn convert_item_with_cancel(
         Ok(temp_file) => temp_file,
         Err(err) => {
             return BatchItemOutcome::Finished {
-                result: Err(err.to_string()),
+                result: Err(err.to_string().into()),
                 diagnostics: Vec::new(),
             };
         }
@@ -67,7 +71,7 @@ pub(super) fn convert_item_with_cancel(
             }
             Err(err) => {
                 return BatchItemOutcome::Finished {
-                    result: Err(err.to_string()),
+                    result: Err(err.to_string().into()),
                     diagnostics: Vec::new(),
                 };
             }
@@ -78,13 +82,13 @@ pub(super) fn convert_item_with_cancel(
     if overwrite {
         if let Err(err) = temp_path.persist(&output) {
             return BatchItemOutcome::Finished {
-                result: Err(err.to_string()),
+                result: Err(err.to_string().into()),
                 diagnostics,
             };
         }
     } else if let Err(err) = temp_path.persist_noclobber(&output) {
         return BatchItemOutcome::Finished {
-            result: Err(err.to_string()),
+            result: Err(err.to_string().into()),
             diagnostics,
         };
     }
@@ -95,7 +99,7 @@ pub(super) fn convert_item_with_cancel(
     }
 }
 
-/// Internal conversion stage helper.
+/// Converts selected inputs in order and reports each completed result.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn process_items_sequential(
     items: &[(usize, BatchItem)],
@@ -107,7 +111,7 @@ pub(super) fn process_items_sequential(
     stop: &AtomicBool,
     mut on_item: impl FnMut(
         usize,
-        Result<crate::batch::ConvertDocumentResponse, String>,
+        Result<crate::batch::ConvertDocumentResponse, StatusMessage>,
         Vec<eqntide::docx::EquationDiagnostic>,
     ),
 ) {

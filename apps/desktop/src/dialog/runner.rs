@@ -51,14 +51,6 @@ pub(super) fn resolve_dark_mode(theme: ThemeMode, system_theme: Option<WinitThem
     }
 }
 
-/// Returns whether a frame must render directly from `about_to_wait` rather than waiting for `WM_PAINT`.
-pub(super) fn should_render_directly_in_about_to_wait(
-    shown: bool,
-    window_visible: Option<bool>,
-) -> bool {
-    !shown || window_visible == Some(false)
-}
-
 struct DialogRunner {
     notice: ResolvedDialogNotice,
     settings: Settings,
@@ -97,20 +89,12 @@ impl DialogRunner {
         ThemeTokens::apply_style_with_accent(&ctx, self.accent_seed);
         let tokens = ThemeTokens::for_mode_with_accent(dark_mode, self.accent_seed);
 
-        let mut builder = egui::ViewportBuilder::default()
-            .with_app_id("eqntide")
-            .with_title("EqnTide")
-            .with_inner_size(size)
+        let builder = crate::window::viewport("EqnTide", size)
             .with_resizable(false)
             .with_minimize_button(false)
             .with_maximize_button(false)
             .with_always_on_top()
             .with_visible(false);
-        if let Ok(icon) =
-            eframe::icon_data::from_png_bytes(include_bytes!("../../../../assets/brand/icon.png"))
-        {
-            builder = builder.with_icon(icon);
-        }
 
         let window = egui_winit::create_window(&ctx, event_loop, &builder)
             .map_err(|error| error.to_string())?;
@@ -234,11 +218,10 @@ impl ApplicationHandler for DialogRunner {
             if let Some(deadline) = running.repaint_at {
                 if deadline <= Instant::now() {
                     running.repaint_at = None;
-                    // On Windows, hidden windows never receive `WM_PAINT` from `request_redraw()`.
-                    // Render directly so the initial pass resizes, paints, and calls `set_visible(true)`.
-                    if should_render_directly_in_about_to_wait(
+                    if crate::window::should_render_directly(
                         running.shown,
                         running.window.is_visible(),
+                        running.window.is_minimized(),
                     ) {
                         running.render_frame(&self.notice, self.settings.language, event_loop);
                         if event_loop.exiting() {

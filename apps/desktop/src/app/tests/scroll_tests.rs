@@ -1,5 +1,6 @@
 use super::super::*;
 use super::helpers::*;
+use crate::app::AppTab;
 use crate::theme;
 use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase};
 
@@ -43,7 +44,7 @@ fn blocked_settings_and_shortcuts_stop_without_moving_parent() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     let left = Pos2::new(120.0, 280.0);
     frame(&ctx, &mut app, vec![]);
     check_top(&ctx, &mut app, left);
@@ -90,7 +91,7 @@ fn dropdown_scrollbar_drag_dismiss_and_reopen_preserve_selection() {
     ctx.set_theme(egui::Theme::Light);
     ctx.all_styles_mut(|style| style.animation_time = 0.0);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     let left = Pos2::new(120.0, 280.0);
     frame(&ctx, &mut app, vec![Event::PointerMoved(left)]);
     let mut time = 0.2;
@@ -144,7 +145,7 @@ fn dropdown_scrollbar_drag_dismiss_and_reopen_preserve_selection() {
     frame(&ctx, &mut app, click_events(trigger));
     frame(&ctx, &mut app, vec![]);
     assert!(egui::Popup::is_any_open(&ctx));
-    assert!(app.shortcut_filter == ShortcutCategoryFilter::All);
+    assert!(app.shortcut_ui.shortcut_filter == ShortcutCategoryFilter::All);
     assert!(!ctx.input(|input| input.is_scrolling()));
 }
 
@@ -154,7 +155,7 @@ fn shortcut_preview_pages_survive_small_scrolls_and_reversals() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     frame(&ctx, &mut app, vec![]);
     let mut time = 1.0;
     let screen = Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE));
@@ -214,7 +215,7 @@ fn dropdown_keyboard_and_programmatic_dismissal_stop_residual_wheel_motion() {
     ctx.set_theme(egui::Theme::Light);
     ctx.all_styles_mut(|style| style.animation_time = 0.0);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     let mut time = 0.2;
     let left = Pos2::new(120.0, 280.0);
     timed_frame(&ctx, &mut app, &mut time, vec![Event::PointerMoved(left)]);
@@ -284,7 +285,7 @@ fn dropdown_keyboard_and_programmatic_dismissal_stop_residual_wheel_motion() {
     );
 
     // 2. Programmatic dismissal while wheel smoothing is active.
-    app.shortcut_filter = ShortcutCategoryFilter::All;
+    app.shortcut_ui.shortcut_filter = ShortcutCategoryFilter::All;
     timed_frame(&ctx, &mut app, &mut time, click_events(trigger));
     let reopened = timed_frame(&ctx, &mut app, &mut time, vec![]);
     assert!(egui::Popup::is_any_open(&ctx));

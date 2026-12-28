@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 use crate::i18n::{self, Language, TextKey};
 
 fn run_tall_frame(
@@ -30,8 +31,8 @@ fn language_card_sits_after_appearance_switches_live_and_persists() {
     ThemeTokens::apply_style(&ctx);
     let mut app =
         crate::app::tests::helpers::app().with_settings_path(settings_path.clone(), Some(&ctx));
-    assert_eq!(app.language, Language::En);
-    app.tab = 2;
+    assert_eq!(app.persisted.language, Language::En);
+    app.navigation.tab = AppTab::Settings;
 
     let _ = run_tall_frame(&ctx, &mut app, vec![]);
     let en_settings = run_tall_frame(&ctx, &mut app, vec![]);
@@ -45,7 +46,7 @@ fn language_card_sits_after_appearance_switches_live_and_persists() {
     // Click "Tiếng Việt" to switch live without restart.
     let vi_pos = find_text_center(&en_settings, |text| text == "Tiếng Việt");
     let switch_out = run_tall_frame(&ctx, &mut app, click_events(vi_pos));
-    assert_eq!(app.language, Language::Vi);
+    assert_eq!(app.persisted.language, Language::Vi);
     assert_eq!(app.persisted.language, Language::Vi);
     let expected_vi_title = i18n::text(Language::Vi, TextKey::StartupWindowTitle);
     assert!(switch_out
@@ -75,7 +76,7 @@ fn language_card_sits_after_appearance_switches_live_and_persists() {
         .any(|text| text == i18n::text(Language::Vi, TextKey::ShortcutsTitle)));
 
     // Verify Editor shell, palette group names, status bar controls, and LaTeX placeholder render in Vietnamese.
-    app.tab = 0;
+    app.navigation.tab = AppTab::Editor;
     let vi_editor = run_tall_frame(&ctx, &mut app, vec![]);
     let vi_editor_texts = painted_texts(&vi_editor);
     assert!(vi_editor_texts
@@ -98,7 +99,7 @@ fn language_card_sits_after_appearance_switches_live_and_persists() {
         .any(|text| text == i18n::palette_group_label(Language::Vi, "Integrals", "Integrals")));
 
     // Verify Batch DOCX view renders in Vietnamese.
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     let vi_batch = run_tall_frame(&ctx, &mut app, vec![]);
     let vi_batch_texts = painted_texts(&vi_batch);
     assert!(vi_batch_texts
@@ -109,7 +110,7 @@ fn language_card_sits_after_appearance_switches_live_and_persists() {
         .any(|text| text == i18n::text(Language::Vi, TextKey::BatchOverwrite)));
 
     // Verify About view renders in Vietnamese.
-    app.tab = 3;
+    app.navigation.tab = AppTab::About;
     let vi_about = run_tall_frame(&ctx, &mut app, vec![]);
     let vi_about_texts = painted_texts(&vi_about);
     assert!(vi_about_texts
@@ -124,14 +125,14 @@ fn language_card_sits_after_appearance_switches_live_and_persists() {
     ThemeTokens::apply_style(&restart_ctx);
     let restored = crate::app::tests::helpers::app()
         .with_settings_path(settings_path.clone(), Some(&restart_ctx));
-    assert_eq!(restored.language, Language::Vi);
+    assert_eq!(restored.persisted.language, Language::Vi);
 
     // Switching back to English restores English immediately and persists "en".
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     let back_settings = run_tall_frame(&ctx, &mut app, vec![]);
     let en_btn_pos = find_text_center(&back_settings, |text| text == "English");
     let en_switch_out = run_tall_frame(&ctx, &mut app, click_events(en_btn_pos));
-    assert_eq!(app.language, Language::En);
+    assert_eq!(app.persisted.language, Language::En);
     assert_eq!(
         crate::settings::Settings::load_from_path(&settings_path).language,
         Language::En
@@ -152,15 +153,15 @@ fn vietnamese_and_russian_shortcut_search_matches_localized_english_and_latex_qu
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
 
     for (language, queries) in [
         (Language::Vi, ["Phân số", "phân số", "Fraction", r"\frac"]),
         (Language::Ru, ["Дробь", "дробь", "Fraction", r"\frac"]),
     ] {
-        app.language = language;
+        app.persisted.language = language;
         for query in queries {
-            app.shortcut_search = query.into();
+            app.shortcut_ui.shortcut_search = query.into();
             let out = run_tall_frame(&ctx, &mut app, vec![]);
             let texts = painted_texts(&out);
             assert!(
@@ -181,13 +182,13 @@ fn russian_switches_live_translates_views_and_persists() {
     ThemeTokens::apply_style(&ctx);
     let mut app =
         crate::app::tests::helpers::app().with_settings_path(settings_path.clone(), Some(&ctx));
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
 
     let _ = run_tall_frame(&ctx, &mut app, vec![]);
     let en_settings = run_tall_frame(&ctx, &mut app, vec![]);
     let ru_pos = find_text_center(&en_settings, |text| text == "Русский");
     let switch_out = run_tall_frame(&ctx, &mut app, click_events(ru_pos));
-    assert_eq!(app.language, Language::Ru);
+    assert_eq!(app.persisted.language, Language::Ru);
     assert_eq!(
         crate::settings::Settings::load_from_path(&settings_path).language,
         Language::Ru
@@ -211,7 +212,7 @@ fn russian_switches_live_translates_views_and_persists() {
         .iter()
         .any(|text| text == i18n::text(Language::Ru, TextKey::ShortcutsTitle)));
 
-    app.tab = 0;
+    app.navigation.tab = AppTab::Editor;
     let ru_editor = run_tall_frame(&ctx, &mut app, vec![]);
     let ru_editor_texts = painted_texts(&ru_editor);
     assert!(ru_editor_texts
@@ -221,13 +222,13 @@ fn russian_switches_live_translates_views_and_persists() {
         .iter()
         .any(|text| text == i18n::palette_group_label(Language::Ru, "Fractions", "Fractions")));
 
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     let ru_batch = run_tall_frame(&ctx, &mut app, vec![]);
     assert!(painted_texts(&ru_batch)
         .iter()
         .any(|text| text == i18n::text(Language::Ru, TextKey::BatchAddFiles)));
 
-    app.tab = 3;
+    app.navigation.tab = AppTab::About;
     let ru_about = run_tall_frame(&ctx, &mut app, vec![]);
     assert!(painted_texts(&ru_about)
         .iter()
@@ -249,8 +250,8 @@ fn language_startup_and_saves_sync_only_to_explicit_temporary_targets() {
         .unwrap();
 
     let mut app = crate::app::tests::helpers::app();
-    assert!(app.ui_language_sync_target.is_none());
-    app.ui_language_sync_target = Some(crate::app::UiLanguageSyncTarget::Directory(
+    assert!(app.preferences.ui_language_sync_target.is_none());
+    app.preferences.ui_language_sync_target = Some(crate::app::UiLanguageSyncTarget::Directory(
         data_dir.clone(),
     ));
     let mut app = app.with_settings_in_dir(&config_dir, eqntide::version::release_version(), None);
@@ -258,22 +259,24 @@ fn language_startup_and_saves_sync_only_to_explicit_temporary_targets() {
     assert_language_indicator_file(&data_dir, "vi");
 
     for language in [Language::En, Language::Vi, Language::Ru, Language::En] {
-        app.language = language;
         app.persisted.language = language;
-        app.settings_dirty = true;
+        app.preferences.settings_dirty = true;
         app.flush_settings();
         assert_language_indicator_file(&data_dir, language.code());
         assert_eq!(
-            crate::settings::Settings::load_from_path(app.settings_path.as_ref().unwrap()).language,
+            crate::settings::Settings::load_from_path(
+                app.preferences.settings_path.as_ref().unwrap()
+            )
+            .language,
             language
         );
     }
 
     let mut isolated = crate::app::tests::helpers::app()
-        .with_settings_path(app.settings_path.clone().unwrap(), None);
-    assert!(isolated.ui_language_sync_target.is_none());
+        .with_settings_path(app.preferences.settings_path.clone().unwrap(), None);
+    assert!(isolated.preferences.ui_language_sync_target.is_none());
     isolated.persisted.language = Language::Ru;
-    isolated.settings_dirty = true;
+    isolated.preferences.settings_dirty = true;
     isolated.flush_settings();
     assert_language_indicator_file(&data_dir, "en");
 }

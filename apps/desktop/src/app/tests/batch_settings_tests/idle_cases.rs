@@ -75,10 +75,10 @@ fn versioned_startup_migration_and_matching_relaunch_preserve_idle_zero_write_in
     assert!(!legacy_path.exists());
     assert!(directory.path().join("settings.1.9.0.json").is_file());
     assert!(active_path.is_file());
-    assert_eq!(first_app.zoom, 2.75);
-    assert_eq!(first_app.category, "Scripts");
-    assert!(first_app.caret_underline);
-    assert!(!first_app.settings_dirty);
+    assert_eq!(first_app.persisted.zoom, 2.75);
+    assert_eq!(first_app.persisted.category, "Scripts");
+    assert!(first_app.persisted.caret_underline);
+    assert!(!first_app.preferences.settings_dirty);
 
     // Relaunching 1.10.0 and running idle UI frames performs zero disk writes to settings.1.10.0.json.
     let before_file = std::fs::File::open(&active_path).unwrap();

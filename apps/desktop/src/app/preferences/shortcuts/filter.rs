@@ -11,12 +11,12 @@ impl App {
     /// Compare exact inputs so replacing bindings also invalidates the result.
     pub(super) fn cached_palette_rows(&self, ui: &eframe::egui::Ui) -> Arc<[PaletteShortcutRow]> {
         let id = ui.make_persistent_id("shortcut-results");
-        let query = self.shortcut_search.trim();
+        let query = self.shortcut_ui.shortcut_search.trim();
         if let Some(result) = ui.data(|data| data.get_temp::<Arc<FilterResult>>(id)) {
-            if result.filter == self.shortcut_filter
-                && result.language == self.language
+            if result.filter == self.shortcut_ui.shortcut_filter
+                && result.language == self.persisted.language
                 && result.query == query
-                && result.bindings == self.shortcuts
+                && result.bindings == self.shortcut_ui.shortcuts
             {
                 return result.rows.clone();
             }
@@ -24,9 +24,9 @@ impl App {
         let rows: Arc<[_]> = self.filtered_palette_rows().into();
         let result = FilterResult {
             query: query.into(),
-            filter: self.shortcut_filter,
-            language: self.language,
-            bindings: self.shortcuts.clone(),
+            filter: self.shortcut_ui.shortcut_filter,
+            language: self.persisted.language,
+            bindings: self.shortcut_ui.shortcuts.clone(),
             rows: rows.clone(),
         };
         ui.data_mut(|data| data.insert_temp(id, Arc::new(result)));
@@ -36,22 +36,24 @@ impl App {
     /// Collects rows matching the selected filters.
     pub(super) fn filtered_palette_rows(&self) -> Vec<PaletteShortcutRow> {
         crate::perf::diagnostics::count("shortcut-filter");
-        let query = self.shortcut_search.trim().to_lowercase();
+        let query = self.shortcut_ui.shortcut_search.trim().to_lowercase();
         let mut rows = Vec::new();
         for group in palette::UI_GROUPS {
-            if let ShortcutCategoryFilter::Group(selected_group) = self.shortcut_filter {
+            if let ShortcutCategoryFilter::Group(selected_group) = self.shortcut_ui.shortcut_filter
+            {
                 if group.id != selected_group {
                     continue;
                 }
             }
             for &(_, label, source) in palette::items_for_ui_group(group.id) {
-                let binding = self.shortcuts.binding_for(source);
-                if self.shortcut_filter == ShortcutCategoryFilter::AssignedOnly && binding.is_none()
+                let binding = self.shortcut_ui.shortcuts.binding_for(source);
+                if self.shortcut_ui.shortcut_filter == ShortcutCategoryFilter::AssignedOnly
+                    && binding.is_none()
                 {
                     continue;
                 }
                 if !query.is_empty()
-                    && !matches_query(self.language, &query, label, source, binding)
+                    && !matches_query(self.persisted.language, &query, label, source, binding)
                 {
                     continue;
                 }
@@ -111,14 +113,14 @@ mod tests {
         ctx.run_ui(Default::default(), |ui| {
             let all = app.cached_palette_rows(ui);
             assert!(Arc::ptr_eq(&all, &app.cached_palette_rows(ui)));
-            app.shortcut_filter = ShortcutCategoryFilter::AssignedOnly;
+            app.shortcut_ui.shortcut_filter = ShortcutCategoryFilter::AssignedOnly;
             let assigned = app.cached_palette_rows(ui);
             assert!(assigned.len() < all.len());
-            app.shortcuts.clear_binding(assigned[0].source);
+            app.shortcut_ui.shortcuts.clear_binding(assigned[0].source);
             assert_eq!(app.cached_palette_rows(ui).len() + 1, assigned.len());
-            app.shortcuts = crate::shortcuts::ShortcutMap::default_map();
+            app.shortcut_ui.shortcuts = crate::shortcuts::ShortcutMap::default_map();
             assert_eq!(app.cached_palette_rows(ui).len(), assigned.len());
-            app.shortcut_search = "__no_match__".into();
+            app.shortcut_ui.shortcut_search = "__no_match__".into();
             assert!(app.cached_palette_rows(ui).is_empty());
         })
         .textures_delta

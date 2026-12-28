@@ -5,8 +5,8 @@ use super::*;
 impl App {
     /// Moves the caret up or down across stacked fractions, scripts, roots, matrix rows, or baselines.
     pub(in crate::app) fn move_caret_vertically(&mut self, down: bool, extend: bool) {
-        let caret = self.editor.caret();
-        let Some(node) = self.editor.node(caret.node) else {
+        let caret = self.document.editor.caret();
+        let Some(node) = self.document.editor.node(caret.node) else {
             return;
         };
         let Some(current) = self
@@ -16,13 +16,13 @@ impl App {
             return;
         };
         let x = self.resolve_caret_x(caret, node, &current);
-        let stops = self.editor.canonical_stops();
-        if let Some(mut path) = self.editor.path(caret.node) {
+        let stops = self.document.editor.canonical_stops();
+        if let Some(mut path) = self.document.editor.path(caret.node) {
             while let Some(index) = path.pop() {
-                let Some(parent_id) = self.editor.id_at_path(&path) else {
+                let Some(parent_id) = self.document.editor.id_at_path(&path) else {
                     break;
                 };
-                let Some(parent) = self.editor.node(parent_id) else {
+                let Some(parent) = self.document.editor.node(parent_id) else {
                     break;
                 };
                 let target_index = match (parent.tag.as_str(), index, down) {
@@ -72,9 +72,10 @@ impl App {
                     let column = index;
                     if let Some(row) = path.pop() {
                         if let Some(table) = self
+                            .document
                             .editor
                             .id_at_path(&path)
-                            .and_then(|id| self.editor.node(id))
+                            .and_then(|id| self.document.editor.node(id))
                         {
                             if table.tag == "mtable" {
                                 let other = if down {
@@ -98,7 +99,7 @@ impl App {
                 }
             }
         }
-        let Some(rendered) = &self.rendered else {
+        let Some(rendered) = &self.canvas_render.rendered else {
             return;
         };
         let candidate = rendered
@@ -113,8 +114,8 @@ impl App {
                 }
             })
             .filter_map(|region| {
-                let id = self.editor.id_at_path(&region.path)?;
-                let target_node = self.editor.node(id)?;
+                let id = self.document.editor.id_at_path(&region.path)?;
+                let target_node = self.document.editor.node(id)?;
                 if !is_vertical_target_node(target_node, &stops) {
                     return None;
                 }
@@ -128,7 +129,7 @@ impl App {
             })
             .min_by(|first, second| first.0.total_cmp(&second.0));
         if let Some((_, next_caret)) = candidate {
-            self.editor.set_caret(next_caret, extend);
+            self.document.editor.set_caret(next_caret, extend);
         }
     }
 
@@ -144,14 +145,14 @@ impl App {
     ) -> bool {
         if let Some(down) = from_above {
             if let Some(caret) = self.directed_subtree_caret(id, x, down, stops) {
-                self.editor.set_caret(caret, extend);
+                self.document.editor.set_caret(caret, extend);
                 return true;
             }
         }
-        let Some(path) = self.editor.path(id) else {
+        let Some(path) = self.document.editor.path(id) else {
             return false;
         };
-        let Some(rendered) = &self.rendered else {
+        let Some(rendered) = &self.canvas_render.rendered else {
             return false;
         };
         let target = rendered
@@ -160,8 +161,8 @@ impl App {
             .iter()
             .filter(|region| region.path.starts_with(&path))
             .filter_map(|region| {
-                let node_id = self.editor.id_at_path(&region.path)?;
-                let node = self.editor.node(node_id)?;
+                let node_id = self.document.editor.id_at_path(&region.path)?;
+                let node = self.document.editor.node(node_id)?;
                 if !is_vertical_target_node(node, stops) {
                     return None;
                 }
@@ -179,7 +180,7 @@ impl App {
             })
             .min_by(|first, second| first.0.total_cmp(&second.0));
         if let Some((_, caret)) = target {
-            self.editor.set_caret(caret, extend);
+            self.document.editor.set_caret(caret, extend);
             true
         } else {
             false

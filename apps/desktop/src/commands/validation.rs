@@ -1,27 +1,13 @@
 //! Desktop LaTeX validation for Equation Canvas command buffers and `LaTeX source`.
 
-pub(super) const MAX_DEPTH: usize = 64;
+use eqntide::latex::validation::{
+    command_arguments, fence_delimiter_token, CommandArguments, SpecializedAlphabet, MAX_DEPTH,
+    STYLE_DECLARATIONS,
+};
 
-/// Returns `true` for desktop LaTeX commands that require non-empty braced arguments.
-pub fn is_argument_requiring_command(name: &str) -> bool {
-    matches!(
-        name,
-        "text"
-            | "mathbb"
-            | "mathfrak"
-            | "mathcal"
-            | "mathscr"
-            | "mathrm"
-            | "mathbf"
-            | "mathit"
-            | "boldsymbol"
-            | "operatorname"
-            | "mathord"
-            | "hspace"
-            | "textstyle"
-            | "displaystyle"
-            | "enclose"
-    )
+/// Returns whether the command requires non-empty braced arguments.
+pub(super) fn is_argument_requiring_command(name: &str) -> bool {
+    command_arguments(name).required_arity() > 0
 }
 
 /// Validates desktop LaTeX input (both Equation Canvas command buffers and `LaTeX source`)
@@ -56,50 +42,11 @@ impl<'a> Scanner<'a> {
     }
 
     fn read_delimiter_token(&mut self) -> bool {
-        let Some(ch) = self.peek_char() else {
+        let Some(token) = fence_delimiter_token(self.rest()) else {
             return false;
         };
-        if ch == '\\' {
-            self.pos += 1;
-            let Some(next) = self.peek_char() else {
-                return false;
-            };
-            if next.is_ascii_alphabetic() {
-                while self
-                    .peek_char()
-                    .is_some_and(|next_ch| next_ch.is_ascii_alphabetic())
-                {
-                    self.pos += 1;
-                }
-            } else {
-                self.pos += next.len_utf8();
-            }
-            return true;
-        }
-        if matches!(
-            ch,
-            '(' | ')'
-                | '['
-                | ']'
-                | '|'
-                | '.'
-                | '/'
-                | '<'
-                | '>'
-                | '⟨'
-                | '⟩'
-                | '⌊'
-                | '⌋'
-                | '⌈'
-                | '⌉'
-                | '⟦'
-                | '⟧'
-                | '‖'
-        ) {
-            self.pos += ch.len_utf8();
-            return true;
-        }
-        false
+        self.pos += token.len();
+        true
     }
 
     fn read_braced(&mut self, base_depth: usize) -> Result<Option<&'a str>, String> {
@@ -295,108 +242,7 @@ fn validate_desktop_latex_depth(source: &str, depth: usize) -> Result<(), String
                 "end" => {
                     env_depth = env_depth.saturating_sub(1);
                 }
-                "text" => {
-                    scanner.skip_ws();
-                    let Some(inner) = scanner.read_braced(atom_base_depth)? else {
-                        return Err(bare_command_error("text"));
-                    };
-                    if inner.is_empty() {
-                        return Err(bare_command_error("text"));
-                    }
-                }
-                "mathbb" | "mathcal" | "mathscr" | "mathfrak" => {
-                    scanner.skip_ws();
-                    let Some(inner) = scanner.read_braced(atom_base_depth)? else {
-                        return Err(bare_command_error(cmd));
-                    };
-                    let trimmed = inner.trim();
-                    if trimmed.is_empty() {
-                        return Err(bare_command_error(cmd));
-                    }
-                    validate_specialized_alphabet(cmd, trimmed)?;
-                }
-                "mathrm" | "mathbf" | "mathit" | "boldsymbol" | "operatorname" | "textstyle"
-                | "displaystyle" | "mathord" => {
-                    scanner.skip_ws();
-                    let Some(inner) = scanner.read_braced(atom_base_depth)? else {
-                        return Err(bare_command_error(cmd));
-                    };
-                    if inner.trim().is_empty() {
-                        return Err(bare_command_error(cmd));
-                    }
-                    validate_desktop_latex_depth(inner, atom_base_depth + 1)?;
-                }
-                "hspace" => {
-                    scanner.skip_ws();
-                    let Some(inner) = scanner.read_braced(atom_base_depth)? else {
-                        return Err(bare_command_error("hspace"));
-                    };
-                    if inner.trim().is_empty() {
-                        return Err(bare_command_error("hspace"));
-                    }
-                }
-                "enclose" => {
-                    scanner.skip_ws();
-                    let Some(notation) = scanner.read_braced(atom_base_depth)? else {
-                        return Err(bare_command_error("enclose"));
-                    };
-                    if notation.trim().is_empty() {
-                        return Err(bare_command_error("enclose"));
-                    }
-                    scanner.skip_ws();
-                    let Some(body) = scanner.read_braced(atom_base_depth)? else {
-                        return Err(bare_command_error("enclose"));
-                    };
-                    if body.trim().is_empty() {
-                        return Err(bare_command_error("enclose"));
-                    }
-                    validate_desktop_latex_depth(body, atom_base_depth + 1)?;
-                }
-                "sqrt" => {
-                    let saved = scanner.pos;
-                    scanner.skip_ws();
-                    if let Some(degree) = scanner.read_bracketed(atom_base_depth)? {
-                        validate_desktop_latex_depth(degree, atom_base_depth + 1)?;
-                    } else if scanner.rest().starts_with('[') {
-                        scanner.pos = saved;
-                        continue;
-                    }
-                    let arg_saved = scanner.pos;
-                    scanner.skip_ws();
-                    if let Some(radicand) = scanner.read_braced(atom_base_depth)? {
-                        validate_desktop_latex_depth(radicand, atom_base_depth + 1)?;
-                    } else {
-                        scanner.pos = arg_saved;
-                    }
-                }
-                "frac" | "dfrac" | "tfrac" | "binom" | "dbinom" | "tbinom" | "overset"
-                | "underset" => {
-                    let first_saved = scanner.pos;
-                    scanner.skip_ws();
-                    if let Some(first) = scanner.read_braced(atom_base_depth)? {
-                        validate_desktop_latex_depth(first, atom_base_depth + 1)?;
-                        let second_saved = scanner.pos;
-                        scanner.skip_ws();
-                        if let Some(second) = scanner.read_braced(atom_base_depth)? {
-                            validate_desktop_latex_depth(second, atom_base_depth + 1)?;
-                        } else {
-                            scanner.pos = second_saved;
-                        }
-                    } else {
-                        scanner.pos = first_saved;
-                    }
-                }
-                "underline" | "overline" | "slashed" | "bm" | "symbf" | "mathsf" | "texttt"
-                | "textit" | "textbf" => {
-                    let arg_saved = scanner.pos;
-                    scanner.skip_ws();
-                    if let Some(inner) = scanner.read_braced(atom_base_depth)? {
-                        validate_desktop_latex_depth(inner, atom_base_depth + 1)?;
-                    } else {
-                        scanner.pos = arg_saved;
-                    }
-                }
-                _ => {}
+                _ => validate_command_arguments(&mut scanner, cmd, atom_base_depth)?,
             }
             continue;
         }
@@ -421,11 +267,84 @@ fn validate_desktop_latex_depth(source: &str, depth: usize) -> Result<(), String
     Ok(())
 }
 
+fn validate_command_arguments(
+    scanner: &mut Scanner<'_>,
+    cmd: &str,
+    depth: usize,
+) -> Result<(), String> {
+    let arguments = command_arguments(cmd);
+    match arguments {
+        CommandArguments::None => {}
+        CommandArguments::Text
+        | CommandArguments::Literal
+        | CommandArguments::Math
+        | CommandArguments::StyleDeclaration
+        | CommandArguments::Alphabet(_)
+        | CommandArguments::Enclosure => {
+            for idx in 0..arguments.required_arity() {
+                scanner.skip_ws();
+                let Some(inner) = scanner.read_braced(depth)? else {
+                    return Err(bare_command_error(cmd));
+                };
+                let content = if arguments == CommandArguments::Text {
+                    inner
+                } else {
+                    inner.trim()
+                };
+                if content.is_empty() {
+                    return Err(bare_command_error(cmd));
+                }
+                match arguments {
+                    CommandArguments::Alphabet(alphabet) => {
+                        validate_specialized_alphabet(alphabet, content)?
+                    }
+                    CommandArguments::Math | CommandArguments::StyleDeclaration => {
+                        validate_desktop_latex_depth(inner, depth + 1)?
+                    }
+                    CommandArguments::Enclosure if idx == 1 => {
+                        validate_desktop_latex_depth(inner, depth + 1)?
+                    }
+                    _ => {}
+                }
+            }
+        }
+        CommandArguments::MathIfBraced(arity) => {
+            for _ in 0..arity {
+                let saved = scanner.pos;
+                scanner.skip_ws();
+                let Some(inner) = scanner.read_braced(depth)? else {
+                    scanner.pos = saved;
+                    break;
+                };
+                validate_desktop_latex_depth(inner, depth + 1)?;
+            }
+        }
+        CommandArguments::Root => {
+            let saved = scanner.pos;
+            scanner.skip_ws();
+            if let Some(degree) = scanner.read_bracketed(depth)? {
+                validate_desktop_latex_depth(degree, depth + 1)?;
+            } else if scanner.rest().starts_with('[') {
+                scanner.pos = saved;
+                return Ok(());
+            }
+            let arg_saved = scanner.pos;
+            scanner.skip_ws();
+            if let Some(radicand) = scanner.read_braced(depth)? {
+                validate_desktop_latex_depth(radicand, depth + 1)?;
+            } else {
+                scanner.pos = arg_saved;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn bare_command_error(name: &str) -> String {
     match name {
         "text" => r"Invalid LaTeX command. Use \text{...} to insert text.".into(),
         "enclose" => r"Invalid LaTeX command. Use \enclose{notation}{...} with non-empty notation and body arguments.".into(),
-        "textstyle" | "displaystyle" => format!(
+        _ if STYLE_DECLARATIONS.contains(&name) => format!(
             r"Invalid LaTeX command. Use \{name}{{...}} or {{\{name} ...}} with a non-empty body."
         ),
         _ => format!(
@@ -438,32 +357,24 @@ fn nesting_depth_error() -> String {
     format!("Invalid LaTeX command: nesting depth exceeds maximum allowed ({MAX_DEPTH}).")
 }
 
-fn validate_specialized_alphabet(cmd: &str, trimmed: &str) -> Result<(), String> {
-    let valid = match cmd {
-        "mathbb" => trimmed
-            .chars()
-            .all(|ch| ch.is_ascii_uppercase() || ch == 'k'),
-        "mathcal" => trimmed
-            .chars()
-            .all(|ch| ch.is_ascii_uppercase() || ch == 'l'),
-        "mathscr" | "mathfrak" => trimmed.chars().all(|ch| ch.is_ascii_alphabetic()),
-        _ => true,
-    };
-    if valid {
+fn validate_specialized_alphabet(
+    alphabet: SpecializedAlphabet,
+    trimmed: &str,
+) -> Result<(), String> {
+    if alphabet.accepts(trimmed) {
         return Ok(());
     }
-    Err(match cmd {
-        "mathbb" => r"Invalid LaTeX command: \mathbb{...} supports only uppercase A-Z and k (no digits, operators, or nested scripts; place exponents outside like \mathbb{R}^2).".into(),
-        "mathcal" => r"Invalid LaTeX command: \mathcal{...} supports only uppercase A-Z and l (no digits, operators, or nested scripts; place exponents outside like \mathcal{A}^2).".into(),
-        "mathscr" => r"Invalid LaTeX command: \mathscr{...} supports only letters A-Z and a-z (no digits, operators, or nested scripts; place exponents outside like \mathscr{A}^2).".into(),
-        "mathfrak" => r"Invalid LaTeX command: \mathfrak{...} supports only letters A-Z and a-z (no digits, operators, or nested scripts; place exponents outside like \mathfrak{g}^2).".into(),
-        _ => bare_command_error(cmd),
+    Err(match alphabet {
+        SpecializedAlphabet::DoubleStruck => r"Invalid LaTeX command: \mathbb{...} supports only uppercase A-Z and k (no digits, operators, or nested scripts; place exponents outside like \mathbb{R}^2).".into(),
+        SpecializedAlphabet::Calligraphic => r"Invalid LaTeX command: \mathcal{...} supports only uppercase A-Z and l (no digits, operators, or nested scripts; place exponents outside like \mathcal{A}^2).".into(),
+        SpecializedAlphabet::Script => r"Invalid LaTeX command: \mathscr{...} supports only letters A-Z and a-z (no digits, operators, or nested scripts; place exponents outside like \mathscr{A}^2).".into(),
+        SpecializedAlphabet::Fraktur => r"Invalid LaTeX command: \mathfrak{...} supports only letters A-Z and a-z (no digits, operators, or nested scripts; place exponents outside like \mathfrak{g}^2).".into(),
     })
 }
 
 fn match_style_group_prefix(inner: &str) -> Option<(&'static str, &str)> {
     let trimmed = inner.trim_start();
-    for cmd in ["textstyle", "displaystyle"] {
+    for &cmd in STYLE_DECLARATIONS {
         if let Some(after_cmd) = trimmed
             .strip_prefix('\\')
             .and_then(|rest| rest.strip_prefix(cmd))

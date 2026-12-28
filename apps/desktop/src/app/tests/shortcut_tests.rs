@@ -1,5 +1,6 @@
 use super::super::*;
 use super::helpers::*;
+use crate::app::AppTab;
 use crate::palette;
 use crate::shortcuts::{ShortcutChord, ShortcutConflict, ShortcutKey, DEFAULT_PALETTE_SHORTCUTS};
 use crate::theme;
@@ -162,16 +163,16 @@ pub(super) fn run_wheel_and_settle(
 fn default_and_customized_shortcuts_dispatch_on_canvas_and_respect_latex_focus() {
     // 1. All 15 default palette shortcuts insert their canonical template.
     for &(source, chord) in DEFAULT_PALETTE_SHORTCUTS {
-        let mut app = super::helpers::app();
+        let mut app = crate::app::tests::helpers::app();
         let ctx = egui::Context::default();
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![chord_key_event(chord)]);
         assert!(
-            !app.editor.math().children.is_empty(),
+            !app.document.editor.math().children.is_empty(),
             "default chord {chord} for {source} should insert template"
         );
         assert_eq!(
-            app.editor.math().to_latex(),
+            app.document.editor.math().to_latex(),
             palette::template(source).unwrap().to_latex()
         );
     }
@@ -180,10 +181,12 @@ fn default_and_customized_shortcuts_dispatch_on_canvas_and_respect_latex_focus()
     let dir = tempfile::tempdir().expect("tempdir");
     let settings_path = dir.path().join("settings.json");
     {
-        let mut app = super::helpers::app().with_settings_path(settings_path.clone(), None);
-        app.shortcuts
+        let mut app =
+            crate::app::tests::helpers::app().with_settings_path(settings_path.clone(), None);
+        app.shortcut_ui
+            .shortcuts
             .replace_binding(r"\frac{#?}{#?}", ShortcutChord::cmd_shift(ShortcutKey::F));
-        app.shortcuts.clear_binding(r"\sqrt{#?}");
+        app.shortcut_ui.shortcuts.clear_binding(r"\sqrt{#?}");
         app.sync_shortcut_overrides();
     }
 
@@ -197,13 +200,13 @@ fn default_and_customized_shortcuts_dispatch_on_canvas_and_respect_latex_focus()
         &mut reloaded,
         vec![chord_key_event(ShortcutChord::cmd(ShortcutKey::F))],
     );
-    assert!(reloaded.editor.math().children.is_empty());
+    assert!(reloaded.document.editor.math().children.is_empty());
     let _ = run_ui_pass_frame(
         &ctx,
         &mut reloaded,
         vec![chord_key_event(ShortcutChord::cmd(ShortcutKey::R))],
     );
-    assert!(reloaded.editor.math().children.is_empty());
+    assert!(reloaded.document.editor.math().children.is_empty());
 
     // Rebound Ctrl+Shift+F inserts a fraction.
     let _ = run_ui_pass_frame(
@@ -211,10 +214,10 @@ fn default_and_customized_shortcuts_dispatch_on_canvas_and_respect_latex_focus()
         &mut reloaded,
         vec![chord_key_event(ShortcutChord::cmd_shift(ShortcutKey::F))],
     );
-    assert_eq!(reloaded.editor.math().children[0].tag, "mfrac");
+    assert_eq!(reloaded.document.editor.math().children[0].tag, "mfrac");
 
     // 3. Pressing a custom palette shortcut while LaTeX source has focus does not mutate canvas state.
-    let before_math = reloaded.editor.math();
+    let before_math = reloaded.document.editor.math();
     let latex_id = App::editor_focus_id(StartupFocus::Latex);
     ctx.memory_mut(|mem| mem.request_focus(latex_id));
     let _ = run_ui_pass_frame(&ctx, &mut reloaded, vec![]);
@@ -224,7 +227,7 @@ fn default_and_customized_shortcuts_dispatch_on_canvas_and_respect_latex_focus()
         &mut reloaded,
         vec![chord_key_event(ShortcutChord::cmd(ShortcutKey::H))],
     );
-    assert_eq!(reloaded.editor.math(), before_math);
+    assert_eq!(reloaded.document.editor.math(), before_math);
 }
 
 #[test]
@@ -236,9 +239,9 @@ fn save_and_palette_buttons_show_shortcuts_only_in_tooltips() {
             style.interaction.tooltip_delay = 0.0;
             style.interaction.show_tooltips_only_when_still = false;
         });
-        let mut app = super::helpers::app();
+        let mut app = crate::app::tests::helpers::app();
         if office_mode {
-            app.session = Some("office-1".into());
+            app.office.session = Some("office-1".into());
         }
 
         let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -263,12 +266,12 @@ fn save_and_palette_buttons_show_shortcuts_only_in_tooltips() {
         style.interaction.tooltip_delay = 0.0;
         style.interaction.show_tooltips_only_when_still = false;
     });
-    let mut app = super::helpers::app();
-    app.category = "Fractions".into();
+    let mut app = crate::app::tests::helpers::app();
+    app.persisted.category = "Fractions".into();
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(!has_rendered_text(&out, "Ctrl+F"));
 
-    let atlas = app.palette_atlas.as_ref().expect("palette atlas");
+    let atlas = app.palette.palette_atlas.as_ref().expect("palette atlas");
     let atlas_tex = atlas.texture.id();
     let frac_uv = atlas.entries[r"\frac{#?}{#?}"].uv;
     let frac_pos = out
@@ -293,14 +296,15 @@ fn save_and_palette_buttons_show_shortcuts_only_in_tooltips() {
         run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(frac_pos)]);
     assert!(has_rendered_text(&hover_default, "Fraction (Ctrl+F)"));
 
-    app.shortcuts
+    app.shortcut_ui
+        .shortcuts
         .replace_binding(r"\frac{#?}{#?}", ShortcutChord::cmd_shift(ShortcutKey::F));
     let hover_rebound =
         run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(frac_pos)]);
     assert!(has_rendered_text(&hover_rebound, "Fraction (Ctrl+Shift+F)"));
     assert!(!has_rendered_text(&hover_rebound, "Fraction (Ctrl+F)"));
 
-    app.shortcuts.clear_binding(r"\frac{#?}{#?}");
+    app.shortcut_ui.shortcuts.clear_binding(r"\frac{#?}{#?}");
     let hover_cleared =
         run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(frac_pos)]);
     assert!(has_rendered_text(&hover_cleared, "Fraction"));
@@ -314,8 +318,9 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
 
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
-    let mut app = super::helpers::app().with_settings_path(settings_path.clone(), Some(&ctx));
-    app.tab = 2;
+    let mut app =
+        crate::app::tests::helpers::app().with_settings_path(settings_path.clone(), Some(&ctx));
+    app.navigation.tab = AppTab::Settings;
 
     for _ in 0..10 {
         run_settings_frame(&ctx, &mut app, vec![]);
@@ -327,7 +332,7 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
     let compact_ctx = egui::Context::default();
     ThemeTokens::apply_style(&compact_ctx);
     let mut compact_app = super::helpers::app();
-    compact_app.tab = 2;
+    compact_app.navigation.tab = AppTab::Settings;
     let outer_hover_pos = Pos2::new(120.0, 280.0);
     let mut time = 0.0;
     let compact_screen = Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE));
@@ -566,8 +571,8 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
     }
 
     // 1. Search & Assigned-only filter narrow rows cleanly.
-    app.shortcut_filter = ShortcutCategoryFilter::AssignedOnly;
-    app.shortcut_search = "Binomial".into();
+    app.shortcut_ui.shortcut_filter = ShortcutCategoryFilter::AssignedOnly;
+    app.shortcut_ui.shortcut_search = "Binomial".into();
     let empty_filtered = run_settings_frame(&ctx, &mut app, vec![]);
     assert!(has_rendered_text(
         &empty_filtered,
@@ -590,7 +595,7 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
         "clear [×] button at {clear_pos_unfiltered:?} overlaps track {track:?}"
     );
 
-    app.shortcut_filter = ShortcutCategoryFilter::All;
+    app.shortcut_ui.shortcut_filter = ShortcutCategoryFilter::All;
     for _ in 0..10 {
         run_settings_frame(&ctx, &mut app, vec![]);
     }
@@ -609,7 +614,7 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
     let set_pos = find_text_center(&filtered, |text| text == "Set shortcut");
     let _ = run_settings_frame(&ctx, &mut app, click_events(set_pos));
     let recording_out = run_settings_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.shortcut_capture, Some(r"\binom{#?}{#?}"));
+    assert_eq!(app.shortcut_ui.shortcut_capture, Some(r"\binom{#?}{#?}"));
     assert!(has_rendered_text(&recording_out, "Press shortcut…"));
 
     for bad_event in [
@@ -619,13 +624,16 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
         plain_key_event(egui::Key::ArrowLeft, false),
     ] {
         let invalid_out = run_settings_frame(&ctx, &mut app, vec![bad_event]);
-        assert_eq!(app.shortcut_capture, Some(r"\binom{#?}{#?}"));
-        assert!(app.shortcut_capture_error.is_some());
+        assert_eq!(app.shortcut_ui.shortcut_capture, Some(r"\binom{#?}{#?}"));
+        assert!(app.shortcut_ui.shortcut_capture_error.is_some());
         assert!(has_rendered_text(
             &invalid_out,
             "Press Ctrl, Alt, or F1–F12"
         ));
-        assert_eq!(app.shortcuts.binding_for(r"\binom{#?}{#?}"), None);
+        assert_eq!(
+            app.shortcut_ui.shortcuts.binding_for(r"\binom{#?}{#?}"),
+            None
+        );
     }
 
     let _ = run_settings_frame(
@@ -633,16 +641,22 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
         &mut app,
         vec![plain_key_event(egui::Key::Escape, false)],
     );
-    assert_eq!(app.shortcut_capture, None);
-    assert_eq!(app.shortcuts.binding_for(r"\binom{#?}{#?}"), None);
+    assert_eq!(app.shortcut_ui.shortcut_capture, None);
+    assert_eq!(
+        app.shortcut_ui.shortcuts.binding_for(r"\binom{#?}{#?}"),
+        None
+    );
 
     // Re-enter capture and bind Ctrl+Alt+V cleanly.
     let _ = run_settings_frame(&ctx, &mut app, click_events(set_pos));
     let alt_v = ShortcutChord::new(true, true, false, ShortcutKey::V);
     let _ = run_settings_frame(&ctx, &mut app, vec![chord_key_event(alt_v)]);
-    assert_eq!(app.shortcut_capture, None);
-    assert_eq!(app.shortcut_conflict.as_ref().map(|_| ()), None);
-    assert_eq!(app.shortcuts.binding_for(r"\binom{#?}{#?}"), Some(alt_v));
+    assert_eq!(app.shortcut_ui.shortcut_capture, None);
+    assert_eq!(app.shortcut_ui.shortcut_conflict.as_ref().map(|_| ()), None);
+    assert_eq!(
+        app.shortcut_ui.shortcuts.binding_for(r"\binom{#?}{#?}"),
+        Some(alt_v)
+    );
 
     // Verify immediate disk persistence.
     let persisted = Settings::load_from_path(&settings_path);
@@ -663,40 +677,54 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
         &mut app,
         vec![plain_key_event(egui::Key::Backspace, false)],
     );
-    assert_eq!(app.shortcut_capture, None);
-    assert_eq!(app.shortcuts.binding_for(r"\binom{#?}{#?}"), None);
+    assert_eq!(app.shortcut_ui.shortcut_capture, None);
+    assert_eq!(
+        app.shortcut_ui.shortcuts.binding_for(r"\binom{#?}{#?}"),
+        None
+    );
 
     // 4. Clicking clear [×] on Fraction clears its default Ctrl+F, and Reset to defaults restores it.
-    app.shortcut_search = "Fraction".into();
+    app.shortcut_ui.shortcut_search = "Fraction".into();
     let frac_out = run_settings_frame(&ctx, &mut app, vec![]);
     let clear_pos = find_text_center(&frac_out, |text| text == "×");
     let _ = run_settings_frame(&ctx, &mut app, click_events(clear_pos));
-    assert_eq!(app.shortcuts.binding_for(r"\frac{#?}{#?}"), None);
+    assert_eq!(
+        app.shortcut_ui.shortcuts.binding_for(r"\frac{#?}{#?}"),
+        None
+    );
 
     let reset_out = run_settings_frame(&ctx, &mut app, vec![]);
     let reset_pos = find_text_center(&reset_out, |text| text == "Reset to defaults");
     let _ = run_settings_frame(&ctx, &mut app, click_events(reset_pos));
-    assert!(app.shortcuts.is_default());
+    assert!(app.shortcut_ui.shortcuts.is_default());
     assert!(Settings::load_from_path(&settings_path)
         .palette_shortcuts
         .is_empty());
 
     // 5. Pressing Ctrl+S while recording suppresses global Save and opens Shortcut reserved modal.
-    app.session = Some("office-1".into());
-    app.editor.insert_text("x");
+    app.office.session = Some("office-1".into());
+    app.document.editor.insert_text("x");
     app.mark_canvas_changed();
     let frac_default_out = run_settings_frame(&ctx, &mut app, vec![]);
     let frac_btn_pos = find_text_center(&frac_default_out, |text| text == "Ctrl+F");
     let _ = run_settings_frame(&ctx, &mut app, click_events(frac_btn_pos));
-    assert_eq!(app.shortcut_capture, Some(r"\frac{#?}{#?}"));
+    assert_eq!(app.shortcut_ui.shortcut_capture, Some(r"\frac{#?}{#?}"));
 
     let _ = run_settings_frame(&ctx, &mut app, vec![save_key(false)]);
     let conflict_out = run_settings_frame(&ctx, &mut app, vec![]);
-    assert!(!app.busy, "Ctrl+S during capture must NOT trigger Save");
-    assert_eq!(app.shortcut_capture, None);
+    assert!(
+        !app.office.busy,
+        "Ctrl+S during capture must NOT trigger Save"
+    );
+    assert_eq!(app.shortcut_ui.shortcut_capture, None);
     assert!(matches!(
-        app.shortcut_conflict.as_ref().map(|dialog| dialog.conflict),
-        Some(ShortcutConflict::System("Save equation"))
+        app.shortcut_ui
+            .shortcut_conflict
+            .as_ref()
+            .map(|dialog| dialog.conflict),
+        Some(ShortcutConflict::System(
+            crate::i18n::TextKey::ShortcutsSystemSave
+        ))
     ));
     assert!(has_rendered_text(&conflict_out, "Shortcut reserved"));
 }
@@ -712,9 +740,10 @@ fn shortcut_conflict_modal_supports_system_cancel_replace_swap_and_keyboard_navi
         ThemeTokens::apply_style(&ctx);
         ctx.global_style_mut(|style| style.animation_time = 0.001);
         use crate::ui::modal::tests::assert_action;
-        let mut app = super::helpers::app().with_settings_path(settings_path.clone(), Some(&ctx));
-        app.tab = 2;
-        app.shortcut_search = "Binomial".into();
+        let mut app =
+            crate::app::tests::helpers::app().with_settings_path(settings_path.clone(), Some(&ctx));
+        app.navigation.tab = AppTab::Settings;
+        app.shortcut_ui.shortcut_search = "Binomial".into();
 
         let out = run_settings_frame(&ctx, &mut app, vec![]);
         let set_pos = find_text_center(&out, |text| text == "Set shortcut");
@@ -722,8 +751,13 @@ fn shortcut_conflict_modal_supports_system_cancel_replace_swap_and_keyboard_navi
         let _ = run_settings_frame(&ctx, &mut app, vec![egui::Event::Copy]);
         let modal_out = run_settings_frame(&ctx, &mut app, vec![]);
         assert!(matches!(
-            app.shortcut_conflict.as_ref().map(|dialog| dialog.conflict),
-            Some(ShortcutConflict::System("Copy"))
+            app.shortcut_ui
+                .shortcut_conflict
+                .as_ref()
+                .map(|dialog| dialog.conflict),
+            Some(ShortcutConflict::System(
+                crate::i18n::TextKey::ShortcutsSystemCopy
+            ))
         ));
         assert!(has_rendered_text(&modal_out, "Shortcut reserved"));
         assert!(!has_rendered_text(&modal_out, "Replace"));
@@ -733,7 +767,7 @@ fn shortcut_conflict_modal_supports_system_cancel_replace_swap_and_keyboard_navi
         assert_action(&modal_out, "Cancel", tokens.selected_bg, tokens.selected_fg);
         // Backdrop click outside modal keeps it open.
         let _ = run_settings_frame(&ctx, &mut app, click_events(Pos2::new(8.0, 8.0)));
-        assert!(app.shortcut_conflict.is_some());
+        assert!(app.shortcut_ui.shortcut_conflict.is_some());
 
         // Escape dismisses modal cleanly.
         let _ = run_settings_frame(
@@ -741,17 +775,21 @@ fn shortcut_conflict_modal_supports_system_cancel_replace_swap_and_keyboard_navi
             &mut app,
             vec![plain_key_event(egui::Key::Escape, false)],
         );
-        assert!(app.shortcut_conflict.is_none());
-        assert_eq!(app.shortcuts.binding_for(r"\binom{#?}{#?}"), None);
+        assert!(app.shortcut_ui.shortcut_conflict.is_none());
+        assert_eq!(
+            app.shortcut_ui.shortcuts.binding_for(r"\binom{#?}{#?}"),
+            None
+        );
     }
 
     // 2. Palette conflict on unassigned entry offers Replace + Cancel (no Swap); Cancel keeps old binding, Replace reassigns.
     {
         let ctx = egui::Context::default();
         ThemeTokens::apply_style(&ctx);
-        let mut app = super::helpers::app().with_settings_path(settings_path.clone(), Some(&ctx));
-        app.tab = 2;
-        app.shortcut_search = "Binomial".into();
+        let mut app =
+            crate::app::tests::helpers::app().with_settings_path(settings_path.clone(), Some(&ctx));
+        app.navigation.tab = AppTab::Settings;
+        app.shortcut_ui.shortcut_search = "Binomial".into();
 
         let out = run_settings_frame(&ctx, &mut app, vec![]);
         let set_pos = find_text_center(&out, |text| text == "Set shortcut");
@@ -771,12 +809,15 @@ fn shortcut_conflict_modal_supports_system_cancel_replace_swap_and_keyboard_navi
         let cancel_pos = find_text_center(&modal_out, |text| text == "Cancel");
         let _ = run_settings_frame(&ctx, &mut app, click_events(cancel_pos));
         let _ = run_settings_frame(&ctx, &mut app, vec![]);
-        assert!(app.shortcut_conflict.is_none());
+        assert!(app.shortcut_ui.shortcut_conflict.is_none());
         assert_eq!(
-            app.shortcuts.binding_for(r"\frac{#?}{#?}"),
+            app.shortcut_ui.shortcuts.binding_for(r"\frac{#?}{#?}"),
             Some(ShortcutChord::cmd(ShortcutKey::F))
         );
-        assert_eq!(app.shortcuts.binding_for(r"\binom{#?}{#?}"), None);
+        assert_eq!(
+            app.shortcut_ui.shortcuts.binding_for(r"\binom{#?}{#?}"),
+            None
+        );
 
         // Re-trigger conflict and confirm with Enter (initial focus is Replace).
         let _ = run_settings_frame(&ctx, &mut app, click_events(set_pos));
@@ -791,22 +832,25 @@ fn shortcut_conflict_modal_supports_system_cancel_replace_swap_and_keyboard_navi
             &mut app,
             vec![plain_key_event(egui::Key::Enter, false)],
         );
-        assert!(app.shortcut_conflict.is_none());
+        assert!(app.shortcut_ui.shortcut_conflict.is_none());
         assert_eq!(
-            app.shortcuts.binding_for(r"\binom{#?}{#?}"),
+            app.shortcut_ui.shortcuts.binding_for(r"\binom{#?}{#?}"),
             Some(ShortcutChord::cmd(ShortcutKey::F))
         );
-        assert_eq!(app.shortcuts.binding_for(r"\frac{#?}{#?}"), None);
+        assert_eq!(
+            app.shortcut_ui.shortcuts.binding_for(r"\frac{#?}{#?}"),
+            None
+        );
     }
 
     // 3. Palette conflict between two assigned entries supports Swap and traps Tab/Arrow keyboard focus.
     {
         let ctx = egui::Context::default();
         ThemeTokens::apply_style(&ctx);
-        let mut app = super::helpers::app();
-        app.shortcuts = crate::shortcuts::ShortcutMap::default_map();
-        app.tab = 2;
-        app.shortcut_search = "Fraction".into();
+        let mut app = crate::app::tests::helpers::app();
+        app.shortcut_ui.shortcuts = crate::shortcuts::ShortcutMap::default_map();
+        app.navigation.tab = AppTab::Settings;
+        app.shortcut_ui.shortcut_search = "Fraction".into();
 
         let out = run_settings_frame(&ctx, &mut app, vec![]);
         let frac_pos = find_text_center(&out, |text| text == "Ctrl+F");
@@ -881,13 +925,13 @@ fn shortcut_conflict_modal_supports_system_cancel_replace_swap_and_keyboard_navi
             &mut app,
             vec![plain_key_event(egui::Key::Enter, false)],
         );
-        assert!(app.shortcut_conflict.is_none());
+        assert!(app.shortcut_ui.shortcut_conflict.is_none());
         assert_eq!(
-            app.shortcuts.binding_for(r"\frac{#?}{#?}"),
+            app.shortcut_ui.shortcuts.binding_for(r"\frac{#?}{#?}"),
             Some(ShortcutChord::cmd(ShortcutKey::R))
         );
         assert_eq!(
-            app.shortcuts.binding_for(r"\sqrt{#?}"),
+            app.shortcut_ui.shortcuts.binding_for(r"\sqrt{#?}"),
             Some(ShortcutChord::cmd(ShortcutKey::F))
         );
     }
@@ -903,8 +947,8 @@ fn global_egui_zoom_and_quit_shortcuts_are_disabled_and_rebindable() {
     });
 
     let ctx = egui::Context::default();
-    let mut app = super::helpers::app();
-    app.editor.insert_text("x");
+    let mut app = crate::app::tests::helpers::app();
+    app.document.editor.insert_text("x");
     app.mark_canvas_changed();
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     ctx.options(|opts| {
@@ -952,16 +996,19 @@ fn global_egui_zoom_and_quit_shortcuts_are_disabled_and_rebindable() {
                 .all(|viewport| !viewport.commands.contains(&egui::ViewportCommand::Close)),
             "Ctrl+Q (shift={shift}, alt={alt}) must not emit ViewportCommand::Close"
         );
-        assert!(app.pending.is_none());
-        assert!(!app.allow_close);
+        assert!(app.office.pending.is_none());
+        assert!(!app.office.allow_close);
     }
 
     // Custom bindings on Ctrl+Minus, Ctrl+Equals, and Ctrl+Q execute on focused Equation Canvas.
-    app.shortcuts
+    app.shortcut_ui
+        .shortcuts
         .replace_binding(r"\alpha", ShortcutChord::cmd(ShortcutKey::Minus));
-    app.shortcuts
+    app.shortcut_ui
+        .shortcuts
         .replace_binding(r"\beta", ShortcutChord::cmd(ShortcutKey::Equals));
-    app.shortcuts
+    app.shortcut_ui
+        .shortcuts
         .replace_binding(r"\gamma", ShortcutChord::cmd(ShortcutKey::Q));
 
     for (key, expected_source) in [
@@ -976,6 +1023,7 @@ fn global_egui_zoom_and_quit_shortcuts_are_disabled_and_rebindable() {
             .values()
             .all(|viewport| !viewport.commands.contains(&egui::ViewportCommand::Close)));
         assert!(app
+            .document
             .editor
             .math()
             .to_latex()
@@ -985,8 +1033,8 @@ fn global_egui_zoom_and_quit_shortcuts_are_disabled_and_rebindable() {
     // Ctrl+Minus, Ctrl+Equals, and Ctrl+Q can still be recorded in Settings.
     let capture_ctx = egui::Context::default();
     let mut capture_app = super::helpers::app();
-    capture_app.tab = 2;
-    capture_app.shortcut_search = "Binomial".into();
+    capture_app.navigation.tab = AppTab::Settings;
+    capture_app.shortcut_ui.shortcut_search = "Binomial".into();
     let _ = run_settings_frame(&capture_ctx, &mut capture_app, vec![]);
     for (key, expected_key) in [
         (egui::Key::Minus, ShortcutKey::Minus),
@@ -995,12 +1043,16 @@ fn global_egui_zoom_and_quit_shortcuts_are_disabled_and_rebindable() {
     ] {
         let out = run_settings_frame(&capture_ctx, &mut capture_app, vec![]);
         let btn_label = capture_app
+            .shortcut_ui
             .shortcuts
             .binding_for(r"\binom{#?}{#?}")
             .map_or_else(|| "Set shortcut".to_owned(), |chord| chord.to_string());
         let btn_pos = find_text_center(&out, |text| text == btn_label);
         let _ = run_settings_frame(&capture_ctx, &mut capture_app, click_events(btn_pos));
-        assert_eq!(capture_app.shortcut_capture, Some(r"\binom{#?}{#?}"));
+        assert_eq!(
+            capture_app.shortcut_ui.shortcut_capture,
+            Some(r"\binom{#?}{#?}")
+        );
         let rec_out = run_settings_frame(
             &capture_ctx,
             &mut capture_app,
@@ -1012,7 +1064,10 @@ fn global_egui_zoom_and_quit_shortcuts_are_disabled_and_rebindable() {
             .all(|viewport| !viewport.commands.contains(&egui::ViewportCommand::Close)));
         assert!((capture_ctx.zoom_factor() - 1.0).abs() < f32::EPSILON);
         assert_eq!(
-            capture_app.shortcuts.binding_for(r"\binom{#?}{#?}"),
+            capture_app
+                .shortcut_ui
+                .shortcuts
+                .binding_for(r"\binom{#?}{#?}"),
             Some(ShortcutChord::cmd(expected_key))
         );
     }
@@ -1046,9 +1101,9 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
     // 1. LaTeX source: Ctrl+H/K/U/W leave text & cursor unchanged; word navigation still works.
     {
         let ctx = egui::Context::default();
-        let mut app = super::helpers::app();
+        let mut app = crate::app::tests::helpers::app();
         let latex_id = App::editor_focus_id(StartupFocus::Latex);
-        app.latex = "alpha beta".into();
+        app.source.latex = "alpha beta".into();
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
         ctx.memory_mut(|mem| mem.request_focus(latex_id));
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -1063,7 +1118,10 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
 
         for key in [egui::Key::H, egui::Key::K, egui::Key::U, egui::Key::W] {
             let _ = run_ui_pass_frame(&ctx, &mut app, vec![ctrl_letter(key)]);
-            assert_eq!(app.latex, "alpha beta", "Ctrl+{key:?} mutated LaTeX source");
+            assert_eq!(
+                app.source.latex, "alpha beta",
+                "Ctrl+{key:?} mutated LaTeX source"
+            );
             let cursor_after = egui::TextEdit::load_state(&ctx, latex_id)
                 .and_then(|loaded| loaded.cursor.char_range())
                 .map(|range| usize::from(range.primary.index));
@@ -1109,22 +1167,22 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
             )));
         end_state.store(&ctx, latex_id);
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![word_key(egui::Key::Backspace)]);
-        assert_eq!(app.latex, "alpha ");
+        assert_eq!(app.source.latex, "alpha ");
     }
 
     // 2. Settings shortcut_search: Ctrl+H/K/U/W leave query unchanged and word navigation works.
     {
         let ctx = egui::Context::default();
-        let mut app = super::helpers::app();
-        app.tab = 2;
-        app.shortcut_search = "alpha beta".into();
+        let mut app = crate::app::tests::helpers::app();
+        app.navigation.tab = AppTab::Settings;
+        app.shortcut_ui.shortcut_search = "alpha beta".into();
         let out = run_settings_frame(&ctx, &mut app, vec![]);
         let search_pos = find_text_center(&out, |text| text == "alpha beta");
         let _ = run_settings_frame(&ctx, &mut app, click_events(search_pos));
         for key in [egui::Key::H, egui::Key::K, egui::Key::U, egui::Key::W] {
             let _ = run_settings_frame(&ctx, &mut app, vec![ctrl_letter(key)]);
             assert_eq!(
-                app.shortcut_search, "alpha beta",
+                app.shortcut_ui.shortcut_search, "alpha beta",
                 "Ctrl+{key:?} mutated shortcut_search"
             );
         }
@@ -1148,14 +1206,17 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
     // 3. Inline \command popup input: Ctrl+H/K/U/W leave command buffer unchanged.
     {
         let ctx = egui::Context::default();
-        let mut app = super::helpers::app();
+        let mut app = crate::app::tests::helpers::app();
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(r"\alpha".into())]);
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let cmd_id = egui::Id::unique("canvas-command-input");
         assert!(ctx.memory(|mem| mem.has_focus(cmd_id)));
         assert_eq!(
-            app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+            app.canvas_input
+                .command_input
+                .as_ref()
+                .map(|cmd| cmd.name.as_str()),
             Some("alpha")
         );
 
@@ -1170,7 +1231,10 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
         for key in [egui::Key::H, egui::Key::K, egui::Key::U, egui::Key::W] {
             let _ = run_ui_pass_frame(&ctx, &mut app, vec![ctrl_letter(key)]);
             assert_eq!(
-                app.command_input.as_ref().map(|cmd| cmd.name.as_str()),
+                app.canvas_input
+                    .command_input
+                    .as_ref()
+                    .map(|cmd| cmd.name.as_str()),
                 Some("alpha"),
                 "Ctrl+{key:?} mutated inline command input"
             );
@@ -1180,17 +1244,20 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
     // 4. Focused Equation Canvas still dispatches default Ctrl+H and custom Ctrl+K/U/W bindings.
     {
         let ctx = egui::Context::default();
-        let mut app = super::helpers::app();
-        app.shortcuts
+        let mut app = crate::app::tests::helpers::app();
+        app.shortcut_ui
+            .shortcuts
             .replace_binding(r"\alpha", ShortcutChord::cmd(ShortcutKey::K));
-        app.shortcuts
+        app.shortcut_ui
+            .shortcuts
             .replace_binding(r"\beta", ShortcutChord::cmd(ShortcutKey::U));
-        app.shortcuts
+        app.shortcut_ui
+            .shortcuts
             .replace_binding(r"\gamma", ShortcutChord::cmd(ShortcutKey::W));
 
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![ctrl_letter(egui::Key::H)]);
-        assert_eq!(app.editor.math().children[0].tag, "msup");
+        assert_eq!(app.document.editor.math().children[0].tag, "msup");
 
         for (key, expected_source) in [
             (egui::Key::K, r"\alpha"),
@@ -1199,6 +1266,7 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
         ] {
             let _ = run_ui_pass_frame(&ctx, &mut app, vec![ctrl_letter(key)]);
             assert!(app
+                .document
                 .editor
                 .math()
                 .to_latex()
@@ -1209,9 +1277,9 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
     // 5. Settings shortcut recorder still captures Ctrl+H, Ctrl+K, Ctrl+U, and Ctrl+W.
     {
         let ctx = egui::Context::default();
-        let mut app = super::helpers::app();
-        app.tab = 2;
-        app.shortcut_search = "Binomial".into();
+        let mut app = crate::app::tests::helpers::app();
+        app.navigation.tab = AppTab::Settings;
+        app.shortcut_ui.shortcut_search = "Binomial".into();
         let _ = run_settings_frame(&ctx, &mut app, vec![]);
 
         for (key, expected_key) in [
@@ -1221,15 +1289,16 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
         ] {
             let out = run_settings_frame(&ctx, &mut app, vec![]);
             let btn_label = app
+                .shortcut_ui
                 .shortcuts
                 .binding_for(r"\binom{#?}{#?}")
                 .map_or_else(|| "Set shortcut".to_owned(), |chord| chord.to_string());
             let btn_pos = find_text_center(&out, |text| text == btn_label);
             let _ = run_settings_frame(&ctx, &mut app, click_events(btn_pos));
-            assert_eq!(app.shortcut_capture, Some(r"\binom{#?}{#?}"));
+            assert_eq!(app.shortcut_ui.shortcut_capture, Some(r"\binom{#?}{#?}"));
             let _ = run_settings_frame(&ctx, &mut app, vec![ctrl_letter(key)]);
             assert_eq!(
-                app.shortcuts.binding_for(r"\binom{#?}{#?}"),
+                app.shortcut_ui.shortcuts.binding_for(r"\binom{#?}{#?}"),
                 Some(ShortcutChord::cmd(expected_key))
             );
         }
@@ -1238,11 +1307,14 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
         let out = run_settings_frame(&ctx, &mut app, vec![]);
         let btn_pos = find_text_center(&out, |text| text == "Ctrl+W");
         let _ = run_settings_frame(&ctx, &mut app, click_events(btn_pos));
-        assert_eq!(app.shortcut_capture, Some(r"\binom{#?}{#?}"));
+        assert_eq!(app.shortcut_ui.shortcut_capture, Some(r"\binom{#?}{#?}"));
         let _ = run_settings_frame(&ctx, &mut app, vec![ctrl_letter(egui::Key::H)]);
-        assert_eq!(app.shortcut_capture, None);
+        assert_eq!(app.shortcut_ui.shortcut_capture, None);
         assert!(matches!(
-            app.shortcut_conflict.as_ref().map(|dialog| dialog.conflict),
+            app.shortcut_ui
+                .shortcut_conflict
+                .as_ref()
+                .map(|dialog| dialog.conflict),
             Some(ShortcutConflict::Palette(r"^{#?}"))
         ));
     }
@@ -1251,14 +1323,14 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
 #[test]
 fn settings_recorder_rejects_preserved_editing_clipboard_and_navigation_shortcuts() {
     let ctx = egui::Context::default();
-    let mut app = super::helpers::app();
-    app.tab = 2;
-    app.shortcut_search = "Binomial".into();
+    let mut app = crate::app::tests::helpers::app();
+    app.navigation.tab = AppTab::Settings;
+    app.shortcut_ui.shortcut_search = "Binomial".into();
 
     let out = run_settings_frame(&ctx, &mut app, vec![]);
     let set_pos = find_text_center(&out, |text| text == "Set shortcut");
     let _ = run_settings_frame(&ctx, &mut app, click_events(set_pos));
-    assert_eq!(app.shortcut_capture, Some(r"\binom{#?}{#?}"));
+    assert_eq!(app.shortcut_ui.shortcut_capture, Some(r"\binom{#?}{#?}"));
 
     let key_event = |key: egui::Key, ctrl: bool, shift: bool| egui::Event::Key {
         key,
@@ -1287,16 +1359,19 @@ fn settings_recorder_rejects_preserved_editing_clipboard_and_navigation_shortcut
         (egui::Key::Space, false, false),
     ] {
         let invalid_out = run_settings_frame(&ctx, &mut app, vec![key_event(key, ctrl, shift)]);
-        assert_eq!(app.shortcut_capture, Some(r"\binom{#?}{#?}"));
+        assert_eq!(app.shortcut_ui.shortcut_capture, Some(r"\binom{#?}{#?}"));
         assert!(has_rendered_text(
             &invalid_out,
             "Reserved for text editing, clipboard, or navigation"
         ));
-        assert_eq!(app.shortcuts.binding_for(r"\binom{#?}{#?}"), None);
+        assert_eq!(
+            app.shortcut_ui.shortcuts.binding_for(r"\binom{#?}{#?}"),
+            None
+        );
     }
 
     for shift in [false, true] {
-        if app.shortcut_capture.is_none() {
+        if app.shortcut_ui.shortcut_capture.is_none() {
             let refresh_out = run_settings_frame(&ctx, &mut app, vec![]);
             let fresh_pos = find_text_center(&refresh_out, |text| text == "Set shortcut");
             let _ = run_settings_frame(&ctx, &mut app, click_events(fresh_pos));
@@ -1306,15 +1381,21 @@ fn settings_recorder_rejects_preserved_editing_clipboard_and_navigation_shortcut
             &mut app,
             vec![key_event(egui::Key::Tab, false, shift)],
         );
-        assert_eq!(app.shortcuts.binding_for(r"\binom{#?}{#?}"), None);
+        assert_eq!(
+            app.shortcut_ui.shortcuts.binding_for(r"\binom{#?}{#?}"),
+            None
+        );
     }
 
     for (clipboard_event, expected_label) in [
-        (egui::Event::Copy, "Copy"),
-        (egui::Event::Cut, "Cut"),
-        (egui::Event::Paste("x".into()), "Paste"),
+        (egui::Event::Copy, crate::i18n::TextKey::ShortcutsSystemCopy),
+        (egui::Event::Cut, crate::i18n::TextKey::ShortcutsSystemCut),
+        (
+            egui::Event::Paste("x".into()),
+            crate::i18n::TextKey::ShortcutsSystemPaste,
+        ),
     ] {
-        if app.shortcut_capture.is_none() {
+        if app.shortcut_ui.shortcut_capture.is_none() {
             let refresh_out = run_settings_frame(&ctx, &mut app, vec![]);
             let fresh_pos = find_text_center(&refresh_out, |text| text == "Set shortcut");
             let _ = run_settings_frame(&ctx, &mut app, click_events(fresh_pos));
@@ -1322,15 +1403,21 @@ fn settings_recorder_rejects_preserved_editing_clipboard_and_navigation_shortcut
         let _ = run_settings_frame(&ctx, &mut app, vec![clipboard_event]);
         assert!(
             matches!(
-                app.shortcut_conflict.as_ref().map(|dialog| dialog.conflict),
+                app.shortcut_ui.shortcut_conflict.as_ref().map(|dialog| dialog.conflict),
                 Some(ShortcutConflict::System(label)) if label == expected_label
             ),
-            "expected System({expected_label}), got {:?}, capture={:?}",
-            app.shortcut_conflict.as_ref().map(|dialog| dialog.conflict),
-            app.shortcut_capture
+            "expected System({expected_label:?}), got {:?}, capture={:?}",
+            app.shortcut_ui
+                .shortcut_conflict
+                .as_ref()
+                .map(|dialog| dialog.conflict),
+            app.shortcut_ui.shortcut_capture
         );
-        assert_eq!(app.shortcuts.binding_for(r"\binom{#?}{#?}"), None);
-        app.shortcut_conflict = None;
+        assert_eq!(
+            app.shortcut_ui.shortcuts.binding_for(r"\binom{#?}{#?}"),
+            None
+        );
+        app.shortcut_ui.shortcut_conflict = None;
     }
 }
 
@@ -1338,8 +1425,8 @@ fn settings_recorder_rejects_preserved_editing_clipboard_and_navigation_shortcut
 fn filtering_shortcuts_while_scrolled_past_new_row_count_does_not_panic() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
-    let mut app = super::helpers::app();
-    app.tab = 2;
+    let mut app = crate::app::tests::helpers::app();
+    app.navigation.tab = AppTab::Settings;
     let screen_rect = Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE));
     let outer_hover_pos = Pos2::new(120.0, 280.0);
     let mut time = 0.0;
@@ -1378,7 +1465,7 @@ fn filtering_shortcuts_while_scrolled_past_new_row_count_does_not_panic() {
         right_list_pos,
         -30000.0,
     );
-    app.shortcut_search = "Binomial".into();
+    app.shortcut_ui.shortcut_search = "Binomial".into();
     for _ in 0..3 {
         time += 0.05;
         ctx.run_ui(

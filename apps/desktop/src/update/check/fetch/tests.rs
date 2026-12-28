@@ -34,6 +34,7 @@ fn release(tag: &str) -> serde_json::Value {
 
 fn check(url: &str) -> Result<UpdateCheckOutcome, String> {
     check_latest_release(url, "1.13.2", InstallMode::ManualFallback, false, true)
+        .map_err(|err| err.to_string())
 }
 
 #[test]
@@ -182,6 +183,9 @@ fn listing_timeout_is_reported_without_waiting_for_another_page() {
         true,
         Duration::from_millis(30),
     );
-    assert!(result.unwrap_err().contains("Could not reach GitHub"));
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("Could not reach GitHub"));
     server.join().unwrap();
 }

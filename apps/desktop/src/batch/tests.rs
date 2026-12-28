@@ -1,4 +1,65 @@
+use super::worker_loop::run_worker_lines;
 use super::*;
+
+/// Convert into a temporary sibling before committing, preserving inputs on failure.
+fn convert_item(
+    item: &BatchItem,
+    target: &str,
+    font_pt: Option<f32>,
+    overwrite: bool,
+    timestamp: &str,
+) -> Result<crate::batch::ConvertDocumentResponse, StatusMessage> {
+    match convert_item_with_cancel(
+        item,
+        target,
+        font_pt,
+        eqntide::SymbolNotation::Textbook,
+        overwrite,
+        timestamp,
+        None,
+    ) {
+        BatchItemOutcome::Finished { result, .. } => result,
+        BatchItemOutcome::Cancelled => Err(TextKey::BatchCancelled.into()),
+    }
+}
+
+/// Convert a single standalone file path without folder-root grouping metadata.
+fn convert_one(
+    input: &Path,
+    target: &str,
+    font_pt: Option<f32>,
+    overwrite: bool,
+) -> Result<crate::batch::ConvertDocumentResponse, StatusMessage> {
+    convert_item(
+        &BatchItem::file(input.to_path_buf()),
+        target,
+        font_pt,
+        overwrite,
+        "",
+    )
+}
+/// Spawn a background worker thread (or subprocess outside tests) to convert `items`.
+fn run_items(
+    items: Vec<(usize, BatchItem)>,
+    target: String,
+    font_pt: Option<f32>,
+    overwrite: bool,
+    timestamp: String,
+    stop: Arc<AtomicBool>,
+    tx: Sender<Event>,
+) {
+    run_items_with_error_report_dir(
+        items,
+        target,
+        font_pt,
+        eqntide::SymbolNotation::Textbook,
+        overwrite,
+        timestamp,
+        stop,
+        tx,
+        None,
+    );
+}
 
 #[test]
 fn unicode_output_is_distinct_and_keeps_directory() {
@@ -27,6 +88,7 @@ fn existing_suffix_output_is_not_overwritten() {
     std::fs::write(&output, b"keep").unwrap();
     assert!(convert_one(&input, "omml", None, false)
         .unwrap_err()
+        .to_string()
         .contains("already exists"));
     assert_eq!(std::fs::read(output).unwrap(), b"keep");
 }

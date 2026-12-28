@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 #[test]
 fn batch_cards_and_empty_state_span_full_central_panel_width() {
@@ -7,14 +8,14 @@ fn batch_cards_and_empty_state_span_full_central_panel_width() {
     ctx.set_theme(egui::Theme::Dark);
     let tokens = ThemeTokens::for_mode(true);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
 
     for width in [MIN_WINDOW_SIZE[0], 1400.0] {
         let size = Vec2::new(width, MIN_WINDOW_SIZE[1]);
         let expected_width = width - 2.0 * theme::SPACE_LG;
 
         // Empty state: only controls card renders (no empty drop-zone frame).
-        app.batch_entries.clear();
+        app.batch.batch_entries.clear();
 
         let _ = run_ui_pass_sized(&ctx, &mut app, size);
         let out = run_ui_pass_sized(&ctx, &mut app, size);
@@ -45,7 +46,7 @@ fn batch_cards_and_empty_state_span_full_central_panel_width() {
         }
 
         // Populated state: controls card + queued file row card span the full panel width.
-        app.batch_entries = vec![batch::BatchItem::file(PathBuf::from(
+        app.batch.batch_entries = vec![batch::BatchItem::file(PathBuf::from(
             "/tmp/sample_document.docx",
         ))]
         .into_iter()
@@ -88,7 +89,7 @@ fn batch_folder_collapse_releases_the_scrollbar_gutter() {
     for index in 0..24 {
         std::fs::write(folder.join(format!("document-{index}.docx")), []).unwrap();
     }
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     app.add_files(vec![folder.clone()]);
     let track_color = ThemeTokens::for_mode(ctx.theme() == egui::Theme::Dark).extreme_bg;
     for _ in 0..10 {
@@ -100,7 +101,8 @@ fn batch_folder_collapse_releases_the_scrollbar_gutter() {
         1
     );
 
-    app.batch_collapsed_dirs
+    app.batch
+        .batch_collapsed_dirs
         .insert(format!("root:{}", folder.display()));
     for _ in 0..10 {
         run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -108,7 +110,7 @@ fn batch_folder_collapse_releases_the_scrollbar_gutter() {
     let collapsed = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(scroll_tracks(&collapsed, track_color, theme::EDITOR_SCROLLBAR_WIDTH).is_empty());
 
-    app.batch_collapsed_dirs.clear();
+    app.batch.batch_collapsed_dirs.clear();
     for _ in 0..10 {
         run_ui_pass_frame(&ctx, &mut app, vec![]);
     }
@@ -155,23 +157,23 @@ fn batch_tab_discovers_nested_folder_docx_files_and_targets_output_dir() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 1;
-    app.batch_target = 1; // "mathtype"
+    app.navigation.tab = AppTab::Batch;
+    app.persisted.batch_target = 1; // "mathtype"
     app.add_files(vec![folder.clone(), nested_doc.clone(), extra_doc.clone()]);
 
-    assert_eq!(app.batch_entries.len(), 3);
-    assert_eq!(app.batch_entries[0].item.input, nested_doc);
+    assert_eq!(app.batch.batch_entries.len(), 3);
+    assert_eq!(app.batch.batch_entries[0].item.input, nested_doc);
     assert_eq!(
-        app.batch_entries[0].item.source_root.as_deref(),
+        app.batch.batch_entries[0].item.source_root.as_deref(),
         Some(folder.as_path())
     );
-    assert_eq!(app.batch_entries[1].item.input, root_doc);
+    assert_eq!(app.batch.batch_entries[1].item.input, root_doc);
     assert_eq!(
-        app.batch_entries[1].item.source_root.as_deref(),
+        app.batch.batch_entries[1].item.source_root.as_deref(),
         Some(folder.as_path())
     );
-    assert_eq!(app.batch_entries[2].item.input, extra_doc);
-    assert_eq!(app.batch_entries[2].item.source_root, None);
+    assert_eq!(app.batch.batch_entries[2].item.input, extra_doc);
+    assert_eq!(app.batch.batch_entries[2].item.source_root, None);
 
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let add_folder_pos = find_text_center(&out, |text| text == "Add folder…");
@@ -181,13 +183,13 @@ fn batch_tab_discovers_nested_folder_docx_files_and_targets_output_dir() {
     run_ui_pass_frame(&ctx, &mut app, click_events(convert_pos));
 
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.batch_run.running && Instant::now() < deadline {
+    while app.batch.batch_run.running && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
         run_ui_pass_frame(&ctx, &mut app, vec![]);
     }
-    assert!(!app.batch_run.running);
+    assert!(!app.batch.batch_run.running);
 
-    let nested_out = app.batch_entries[0]
+    let nested_out = app.batch.batch_entries[0]
         .state
         .last_output
         .as_ref()
@@ -214,7 +216,7 @@ fn batch_tab_discovers_nested_folder_docx_files_and_targets_output_dir() {
         .is_file());
     assert!(dir.path().join("standalone_mathtype.docx").is_file());
     assert_eq!(
-        app.batch_entries[2]
+        app.batch.batch_entries[2]
             .state
             .last_output
             .as_ref()
@@ -223,7 +225,7 @@ fn batch_tab_discovers_nested_folder_docx_files_and_targets_output_dir() {
         None
     );
     assert_eq!(
-        app.batch_entries[2]
+        app.batch.batch_entries[2]
             .state
             .last_output
             .as_ref()
@@ -297,22 +299,22 @@ fn batch_subset_execution_upgrades_source_root_and_tracks_multi_folder_outputs()
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 1;
-    app.batch_target = 1; // "mathtype"
-                          // Add doc_a1 individually first, then add folder_a (should upgrade source_root), then folder_b.
+    app.navigation.tab = AppTab::Batch;
+    app.persisted.batch_target = 1; // "mathtype"
+                                    // Add doc_a1 individually first, then add folder_a (should upgrade source_root), then folder_b.
     app.add_files(vec![doc_a1.clone()]);
-    assert_eq!(app.batch_entries[0].item.source_root, None);
+    assert_eq!(app.batch.batch_entries[0].item.source_root, None);
     app.add_files(vec![folder_a.clone()]);
-    assert_eq!(app.batch_entries.len(), 2);
+    assert_eq!(app.batch.batch_entries.len(), 2);
     assert_eq!(
-        app.batch_entries[0].item.source_root.as_deref(),
+        app.batch.batch_entries[0].item.source_root.as_deref(),
         Some(folder_a.as_path())
     );
     app.add_files(vec![folder_b.clone()]);
-    assert_eq!(app.batch_entries.len(), 3);
+    assert_eq!(app.batch.batch_entries.len(), 3);
 
     // Uncheck doc_a1 (index 0) in the folder tree; run only doc_a2 (1) and doc_b1 (2).
-    app.batch_entries[0].state.selected = false;
+    app.batch.batch_entries[0].state.selected = false;
     assert_eq!(app.selected_batch_count(), 2);
 
     let out = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -320,17 +322,20 @@ fn batch_subset_execution_upgrades_source_root_and_tracks_multi_folder_outputs()
     run_ui_pass_frame(&ctx, &mut app, click_events(convert_pos));
 
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.batch_run.running && Instant::now() < deadline {
+    while app.batch.batch_run.running && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
         run_ui_pass_frame(&ctx, &mut app, vec![]);
     }
-    assert!(!app.batch_run.running);
-    assert_eq!(app.batch_run.total, 2);
-    assert_eq!(app.batch_run.completed, 2);
-    assert_eq!(app.batch_entries[0].state.last_output, None);
-    assert_eq!(app.batch_entries[0].outcome, batch::BatchOutcome::Ready);
+    assert!(!app.batch.batch_run.running);
+    assert_eq!(app.batch.batch_run.total, 2);
+    assert_eq!(app.batch.batch_run.completed, 2);
+    assert_eq!(app.batch.batch_entries[0].state.last_output, None);
+    assert_eq!(
+        app.batch.batch_entries[0].outcome,
+        batch::BatchOutcome::Ready
+    );
 
-    let out_a2 = app.batch_entries[1]
+    let out_a2 = app.batch.batch_entries[1]
         .state
         .last_output
         .as_ref()
@@ -344,7 +349,7 @@ fn batch_subset_execution_upgrades_source_root_and_tracks_multi_folder_outputs()
         Some(dir_a.path())
     );
 
-    let out_b1 = app.batch_entries[2]
+    let out_b1 = app.batch.batch_entries[2]
         .state
         .last_output
         .as_ref()
@@ -369,7 +374,7 @@ fn batch_toolbar_groups_and_disabled_states_are_consistent() {
     let expected_disabled_text = tokens.text_primary.gamma_multiply(disabled_alpha);
 
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let empty_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
 
@@ -411,12 +416,12 @@ fn batch_toolbar_groups_and_disabled_states_are_consistent() {
     );
 
     // Populated queue with all items unchecked: Clear all enabled, Convert disabled.
-    app.batch_entries = vec![batch::BatchItem::file(PathBuf::from("/tmp/doc1.docx"))]
+    app.batch.batch_entries = vec![batch::BatchItem::file(PathBuf::from("/tmp/doc1.docx"))]
         .into_iter()
         .map(batch::BatchEntry::new)
         .collect();
 
-    app.batch_entries[0].state.selected = false;
+    app.batch.batch_entries[0].state.selected = false;
     let unchecked_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert_eq!(
         text_color_for(&unchecked_out, "Clear all"),
@@ -428,7 +433,7 @@ fn batch_toolbar_groups_and_disabled_states_are_consistent() {
     );
 
     // Clicking Clear all clears everything; re-selecting enables Convert.
-    app.batch_entries[0].state.selected = true;
+    app.batch.batch_entries[0].state.selected = true;
     let ready_out = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert_eq!(
         text_color_for(&ready_out, "Convert 1 files"),
@@ -436,7 +441,7 @@ fn batch_toolbar_groups_and_disabled_states_are_consistent() {
     );
     let clear_pos = find_text_center(&ready_out, |text| text == "Clear all");
     let _ = run_ui_pass_frame(&ctx, &mut app, click_events(clear_pos));
-    assert!(app.batch_entries.is_empty());
+    assert!(app.batch.batch_entries.is_empty());
     let cleared = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(!has_rendered_text(&cleared, "Folders"));
     assert!(!has_rendered_text(&cleared, "Files"));
@@ -454,7 +459,7 @@ fn batch_smart_targets_and_persisted_index_bounds() {
         std::fs::write(&path, format!(r#"{{"batch_target":{saved_index}}}"#)).unwrap();
         let mut app = crate::app::tests::helpers::app();
         app = app.with_settings_path(path.clone(), None);
-        assert_eq!(app.batch_target, expected_index);
+        assert_eq!(app.persisted.batch_target, expected_index);
         assert_eq!(app.persisted.batch_target, expected_index);
     }
 }
@@ -462,30 +467,27 @@ fn batch_smart_targets_and_persisted_index_bounds() {
 #[test]
 fn batch_font_size_is_independent_and_persists() {
     let mut app = crate::app::tests::helpers::app();
-    app.font_pt = 72.0;
-    assert_eq!(app.batch_font_pt, None);
-    app.batch_fixed_font_pt = 14.0;
+    app.persisted.font_pt = 72.0;
+    assert_eq!(app.persisted.batch_font_pt, None);
+    app.batch.batch_fixed_font_pt = 14.0;
     for target in 0..batch::TARGETS.len() {
-        app.batch_target = target;
-        assert_eq!(app.batch_font_pt, None);
-        app.batch_font_pt = Some(14.0);
-        assert_eq!(app.font_pt, 72.0);
+        app.persisted.batch_target = target;
+        assert_eq!(app.persisted.batch_font_pt, None);
+        app.persisted.batch_font_pt = Some(14.0);
+        assert_eq!(app.font_pt(), 72.0);
         let ctx = egui::Context::default();
-        app.tab = 1;
+        app.navigation.tab = AppTab::Batch;
         let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
         assert!(has_rendered_text(&output, "Fixed"));
-        assert_eq!(app.batch_font_pt, Some(14.0));
-        assert_eq!(app.font_pt, 72.0);
-        app.batch_font_pt = None;
+        assert_eq!(app.persisted.batch_font_pt, Some(14.0));
+        assert_eq!(app.font_pt(), 72.0);
+        app.persisted.batch_font_pt = None;
     }
-    app.batch_fixed_font_pt = 14.0;
-    app.batch_font_pt = Some(app.batch_fixed_font_pt);
-    app.persisted.batch_font_pt = app.batch_font_pt;
-    assert_eq!(app.font_pt, 72.0);
+    app.persisted.batch_font_pt = Some(14.0);
+    assert_eq!(app.font_pt(), 72.0);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("settings.json");
     app.persisted.save_to_path(&path).unwrap();
     let restored = crate::app::tests::helpers::app().with_settings_path(path, None);
-    assert_eq!(restored.batch_font_pt, Some(14.0));
-    assert_eq!(restored.batch_fixed_font_pt, 14.0);
+    assert_eq!(restored.persisted.batch_font_pt, Some(14.0));
 }

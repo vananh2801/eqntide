@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 #[test]
 fn batch_footer_and_queue_fit_minimum_window_in_all_run_states_and_office() {
@@ -10,12 +11,11 @@ fn batch_footer_and_queue_fit_minimum_window_in_all_run_states_and_office() {
                     ThemeTokens::apply_style(&ctx);
                     ctx.set_theme(theme);
                     let mut app = crate::app::tests::helpers::app();
-                    app.tab = 1;
-                    app.batch_target = target;
-                    app.batch_font_pt = font;
-                    app.batch_fixed_font_pt = 72.0;
+                    app.navigation.tab = AppTab::Batch;
+                    app.persisted.batch_target = target;
+                    app.persisted.batch_font_pt = font;
                     if office {
-                        app.session = Some("office-session".into());
+                        app.office.session = Some("office-session".into());
                     }
                     for phase in ["empty", "ready", "running", "stopping", "completed"] {
                         if phase == "ready" {
@@ -23,15 +23,16 @@ fn batch_footer_and_queue_fit_minimum_window_in_all_run_states_and_office() {
                                 "a".repeat(300) + ".docx",
                             )));
                         }
-                        app.batch_run.running = matches!(phase, "running" | "stopping");
-                        app.batch_run
+                        app.batch.batch_run.running = matches!(phase, "running" | "stopping");
+                        app.batch
+                            .batch_run
                             .stop
                             .store(phase == "stopping", std::sync::atomic::Ordering::Relaxed);
                         if phase == "running" {
-                            app.batch_run.total = 1;
+                            app.batch.batch_run.total = 1;
                         }
                         if phase == "completed" {
-                            app.batch_run.completed = 1;
+                            app.batch.batch_run.completed = 1;
                         }
                         run_ui_pass_frame(&ctx, &mut app, vec![]);
                         let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
@@ -67,12 +68,12 @@ fn batch_footer_and_queue_fit_minimum_window_in_all_run_states_and_office() {
                         assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
                             egui::Shape::Text(text) if text.galley.text() == "Batch DOCX")));
                     }
-                    let math = app.editor.math();
-                    let latex = app.latex.clone();
+                    let math = app.document.editor.math();
+                    let latex = app.source.latex.clone();
                     app.return_to_editor();
-                    assert_eq!(app.editor.math(), math);
-                    assert_eq!(app.latex, latex);
-                    assert_eq!(app.session.is_some(), office);
+                    assert_eq!(app.document.editor.math(), math);
+                    assert_eq!(app.source.latex, latex);
+                    assert_eq!(app.office.session.is_some(), office);
                     let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
                     assert!(has_rendered_text(&output, "Zoom"));
                 }
@@ -86,17 +87,17 @@ fn batch_details_bound_long_diagnostics_and_restore_keyboard_focus() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     app.push_batch_item(batch::BatchItem::file(PathBuf::from(
         "source".repeat(80) + ".docx",
     )));
-    app.batch_entries[0].outcome =
-        batch::BatchOutcome::Failed("Complete diagnostic message ".repeat(300));
+    app.batch.batch_entries[0].outcome =
+        batch::BatchOutcome::Failed("Complete diagnostic message ".repeat(300).into());
     run_ui_pass_frame(&ctx, &mut app, vec![]);
     let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let details = find_text_center(&output, |text| text == "Details");
     run_ui_pass_frame(&ctx, &mut app, click_events(details));
-    let (_, return_id) = app.batch_details.unwrap();
+    let (_, return_id) = app.batch.batch_details.unwrap();
     assert!(!app.can_save());
     let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
     assert!(has_rendered_text(&output, "Document details"));
@@ -111,7 +112,7 @@ fn batch_details_bound_long_diagnostics_and_restore_keyboard_focus() {
         modifiers: egui::Modifiers::NONE,
     };
     run_ui_pass_frame(&ctx, &mut app, vec![escape]);
-    assert!(app.batch_details.is_none());
+    assert!(app.batch.batch_details.is_none());
     assert!(
         crate::ui::modal::read_focus_state(&ctx, egui::Id::unique("batch-outcome-details"))
             .is_none()
@@ -126,13 +127,13 @@ fn batch_details_actions_move_accent_from_close_to_open_folder() {
     ThemeTokens::apply_style(&ctx);
     ctx.global_style_mut(|style| style.animation_time = 0.001);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     app.push_batch_item(batch::BatchItem::file(PathBuf::from("source.docx")));
-    app.batch_entries[0].outcome = batch::BatchOutcome::Completed {
+    app.batch.batch_entries[0].outcome = batch::BatchOutcome::Completed {
         counts: [1, 1, 0, 0],
         output_path: PathBuf::from("output/source.docx"),
     };
-    app.batch_details = Some((0, egui::Id::NULL));
+    app.batch.batch_details = Some((0, egui::Id::NULL));
     run_ui_pass_frame(&ctx, &mut app, vec![]);
     let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
     let tokens = app.theme_tokens_for_mode(ctx.theme() == egui::Theme::Dark);

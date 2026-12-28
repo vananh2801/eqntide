@@ -19,43 +19,49 @@ fn empty_placeholder_carets_are_contained_and_clicks_keep_the_insertion_slot() {
                 ctx.set_pixels_per_point(dpi);
                 let mut app = crate::app::tests::helpers::app();
                 assert!(app.load_math(xml, None, None));
-                app.zoom = zoom;
+                app.persisted.zoom = zoom;
                 app.sync_render(&ctx);
-                let before = app.editor.math();
-                let slots = app.rendered.as_ref().unwrap().placeholders.clone();
+                let before = app.document.editor.math();
+                let slots = app
+                    .canvas_render
+                    .rendered
+                    .as_ref()
+                    .unwrap()
+                    .placeholders
+                    .clone();
                 assert!(!slots.is_empty(), "{xml}");
                 for slot in slots {
                     let mut path = slot.path.clone();
                     let node_id = loop {
-                        if let Some(node_id) = app.editor.id_at_path(&path) {
+                        if let Some(node_id) = app.document.editor.id_at_path(&path) {
                             break node_id;
                         }
                         path.pop().unwrap();
                     };
-                    app.editor.set_caret(
+                    app.document.editor.set_caret(
                         Caret {
                             node: node_id,
                             offset: 0,
                         },
                         false,
                     );
-                    assert_eq!(app.editor.caret().node, node_id, "{xml}");
+                    assert_eq!(app.document.editor.caret().node, node_id, "{xml}");
                     let rect = assert_contained(&app);
                     let scale = zoom * 96.0 / 72.0;
                     let clicked = app
                         .hit_test_caret(rect.center(), Pos2::ZERO, scale)
                         .unwrap();
                     assert_eq!(clicked.node, node_id, "{xml}, {zoom}, {dpi}");
-                    app.editor.set_caret(clicked, false);
-                    app.editor.insert_text("q");
+                    app.document.editor.set_caret(clicked, false);
+                    app.document.editor.insert_text("q");
                     assert!(
-                        app.editor.node(node_id).is_some_and(|node| {
+                        app.document.editor.node(node_id).is_some_and(|node| {
                             node.text == "q" || node.children.iter().any(|child| child.text == "q")
                         }),
                         "typing must stay in slot: {xml}"
                     );
-                    app.editor.undo();
-                    assert_eq!(app.editor.math(), before);
+                    app.document.editor.undo();
+                    assert_eq!(app.document.editor.math(), before);
                 }
             }
         }
@@ -68,20 +74,20 @@ fn startup_delete_cut_source_clear_and_history_share_empty_caret_geometry() {
     let mut app = crate::app::tests::helpers::app();
     app.sync_render(&ctx);
     let initial = assert_contained(&app);
-    app.editor.insert_text("x");
-    app.editor.delete(true);
+    app.document.editor.insert_text("x");
+    app.document.editor.delete(true);
     app.mark_canvas_changed();
     app.sync_render(&ctx);
     assert_eq!(assert_contained(&app), initial);
-    app.editor.undo();
-    assert_eq!(app.editor.math().to_latex(), "x");
-    app.editor.redo();
+    app.document.editor.undo();
+    assert_eq!(app.document.editor.math().to_latex(), "x");
+    app.document.editor.redo();
     app.mark_canvas_changed();
     app.sync_render(&ctx);
     assert_eq!(assert_contained(&app), initial);
 
     type_canvas(&mut app, "a+b");
-    app.editor.select_all();
+    app.document.editor.select_all();
     ctx.run_ui(
         egui::RawInput {
             events: vec![egui::Event::Cut],
@@ -99,8 +105,13 @@ fn startup_delete_cut_source_clear_and_history_share_empty_caret_geometry() {
     parsed(&mut app, generation, Ok(MathNode::new("math")));
     app.sync_render(&ctx);
     assert_eq!(assert_contained(&app), initial);
-    assert!(app.editor.math().children.is_empty());
-    assert!(!app.editor.math().to_xml().contains(PLACEHOLDER_ATTR));
+    assert!(app.document.editor.math().children.is_empty());
+    assert!(!app
+        .document
+        .editor
+        .math()
+        .to_xml()
+        .contains(PLACEHOLDER_ATTR));
 }
 
 #[test]
@@ -109,7 +120,8 @@ fn literal_square_is_content_and_missing_root_hit_region_still_uses_its_slot() {
     let mut app = crate::app::tests::helpers::app();
     app.sync_render(&ctx);
     let before = assert_contained(&app);
-    app.rendered
+    app.canvas_render
+        .rendered
         .as_mut()
         .unwrap()
         .preview
@@ -118,8 +130,14 @@ fn literal_square_is_content_and_missing_root_hit_region_still_uses_its_slot() {
     assert_eq!(assert_contained(&app), before);
     assert!(app.load_math("<math><mi>□</mi></math>", None, None));
     app.sync_render(&ctx);
-    assert!(app.rendered.as_ref().unwrap().placeholders.is_empty());
-    assert_eq!(app.editor.math().to_latex(), "□");
+    assert!(app
+        .canvas_render
+        .rendered
+        .as_ref()
+        .unwrap()
+        .placeholders
+        .is_empty());
+    assert_eq!(app.document.editor.math().to_latex(), "□");
 }
 
 #[test]
@@ -144,14 +162,14 @@ fn exterior_carets_match_enclosing_row_selection_bounds_beside_tall_structures()
             ctx.set_pixels_per_point(1.25);
             let mut app = crate::app::tests::helpers::app();
             assert!(app.load_math(&math.to_xml(), None, None));
-            app.zoom = zoom;
+            app.persisted.zoom = zoom;
             app.sync_render(&ctx);
-            let root_id = app.editor.root().id;
+            let root_id = app.document.editor.root().id;
             let root_region = app.hit_region(root_id).unwrap();
             let (expected_top, expected_bottom) = app.region_vertical_band(root_id, &root_region);
             let scale = zoom * 96.0 / 72.0;
             for direction in [Move::Home, Move::End] {
-                app.editor.move_caret(direction, false);
+                app.document.editor.move_caret(direction, false);
                 let caret = app.caret_rect(Pos2::ZERO, scale).unwrap();
                 assert!(
                     (caret.top() / scale - expected_top).abs() < 0.01,
@@ -185,20 +203,21 @@ fn nested_caret_vertical_bounds_match_active_slot_selection_band() {
         assert!(app.load_math(xml, None, None));
         app.sync_render(&ctx);
         let stop = app
+            .document
             .editor
             .canonical_stops()
             .into_iter()
-            .find(|stop| app.editor.node(stop.node).unwrap().text == "q")
+            .find(|stop| app.document.editor.node(stop.node).unwrap().text == "q")
             .unwrap();
-        let scale = app.zoom * 96.0 / 72.0;
-        app.editor.set_caret(
+        let scale = app.persisted.zoom * 96.0 / 72.0;
+        app.document.editor.set_caret(
             Caret {
                 node: stop.node,
                 offset: 0,
             },
             false,
         );
-        app.editor.set_caret(
+        app.document.editor.set_caret(
             Caret {
                 node: stop.node,
                 offset: 1,
@@ -206,7 +225,7 @@ fn nested_caret_vertical_bounds_match_active_slot_selection_band() {
             true,
         );
         let selection = app.selection_rect(Pos2::ZERO, scale).unwrap();
-        app.editor.set_caret(stop, false);
+        app.document.editor.set_caret(stop, false);
         let caret = app.caret_rect(Pos2::ZERO, scale).unwrap();
         assert!(
             (caret.top() - selection.top()).abs() < 0.01
@@ -227,10 +246,10 @@ fn placeholder_slots_are_cap_height_baseline_squares_across_zoom_and_accents() {
             let mut app = crate::app::tests::helpers::app();
             type_canvas(&mut app, "ABC+");
             app.insert_template(r"\widehat{#?}");
-            app.zoom = zoom;
+            app.persisted.zoom = zoom;
             app.sync_render(&ctx);
 
-            let rendered = app.rendered.as_ref().unwrap();
+            let rendered = app.canvas_render.rendered.as_ref().unwrap();
             assert_eq!(rendered.placeholders.len(), 1);
             let slot = &rendered.placeholders[0];
             assert!((slot.width - expected_width).abs() < 0.01);
@@ -285,9 +304,9 @@ fn placeholder_slots_are_cap_height_baseline_squares_across_zoom_and_accents() {
             })
             .collect()
     };
-    app.zoom = 1.5;
+    app.persisted.zoom = 1.5;
     let widths_small = collect_stroke_widths(&mut app);
-    app.zoom = 4.0;
+    app.persisted.zoom = 4.0;
     let widths_large = collect_stroke_widths(&mut app);
     assert!(widths_small.len() >= 8 && widths_large.len() >= 8);
     assert!(widths_large[0] > widths_small[0]);
@@ -336,10 +355,10 @@ fn placeholder_matches_uppercase_cap_height_and_square_footprint_across_script_l
             let ctx = egui::Context::default();
             let mut app = crate::app::tests::helpers::app();
             assert!(app.load_math(case.xml, None, None), "{}", case.label);
-            app.zoom = zoom;
+            app.persisted.zoom = zoom;
             app.sync_render(&ctx);
 
-            let rendered = app.rendered.as_ref().unwrap();
+            let rendered = app.canvas_render.rendered.as_ref().unwrap();
             let slot = rendered
                 .placeholders
                 .iter()
@@ -416,10 +435,15 @@ fn placeholder_matches_uppercase_cap_height_and_square_footprint_across_script_l
 
 #[track_caller]
 fn assert_contained(app: &App) -> Rect {
-    let scale = app.zoom * 96.0 / 72.0;
+    let scale = app.persisted.zoom * 96.0 / 72.0;
     let caret = app.caret_rect(Pos2::ZERO, scale).unwrap();
-    let path = app.editor.path(app.editor.caret().node).unwrap();
+    let path = app
+        .document
+        .editor
+        .path(app.document.editor.caret().node)
+        .unwrap();
     let slot = app
+        .canvas_render
         .rendered
         .as_ref()
         .unwrap()

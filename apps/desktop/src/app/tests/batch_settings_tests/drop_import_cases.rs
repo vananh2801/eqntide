@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 #[derive(Debug)]
 struct LocalFile(PathBuf);
@@ -57,12 +58,12 @@ fn dropped_folders_share_recursive_filtering_deduplication_and_retained_row_stat
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     app.add_files(vec![folder.join("first.docx")]);
-    app.batch_entries[0].state.selected = false;
-    app.batch_entries[0].outcome = batch::BatchOutcome::Failed("Retained result".into());
+    app.batch.batch_entries[0].state.selected = false;
+    app.batch.batch_entries[0].outcome = batch::BatchOutcome::Failed("Retained result".into());
     run_ui_pass_frame(&ctx, &mut app, vec![]);
-    let position = app.file_drag.target.unwrap().center();
+    let position = app.batch.file_drag.target.unwrap().center();
     drop_frame(
         &ctx,
         &mut app,
@@ -73,17 +74,17 @@ fn dropped_folders_share_recursive_filtering_deduplication_and_retained_row_stat
             folder.join("first.docx"),
         ],
     );
-    assert_eq!(app.batch_entries.len(), 3);
-    assert!(!app.batch_entries[0].state.selected);
+    assert_eq!(app.batch.batch_entries.len(), 3);
+    assert!(!app.batch.batch_entries[0].state.selected);
     assert!(
-        matches!(&app.batch_entries[0].outcome, batch::BatchOutcome::Failed(message) if message == "Retained result")
+        matches!(&app.batch.batch_entries[0].outcome, batch::BatchOutcome::Failed(message) if message.to_string() == "Retained result")
     );
-    assert_eq!(app.batch_entries[0].item.source_root, Some(folder));
-    assert!(app.batch_entries[1..]
+    assert_eq!(app.batch.batch_entries[0].item.source_root, Some(folder));
+    assert!(app.batch.batch_entries[1..]
         .iter()
         .all(|entry| entry.state.selected));
     drop_frame(&ctx, &mut app, None, &[]);
-    assert_eq!(app.batch_entries.len(), 3);
+    assert_eq!(app.batch.batch_entries.len(), 3);
 }
 
 #[test]
@@ -91,9 +92,9 @@ fn outside_or_missing_drop_positions_are_rejected_and_never_replayed() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     run_ui_pass_frame(&ctx, &mut app, vec![]);
-    let workspace = app.file_drag.target.unwrap();
+    let workspace = app.batch.file_drag.target.unwrap();
     for position in [
         Some(Pos2::new(30.0, 25.0)),
         Some(Pos2::new(500.0, 490.0)),
@@ -107,18 +108,18 @@ fn outside_or_missing_drop_positions_are_rejected_and_never_replayed() {
             vec![egui::Event::PointerMoved(workspace.center())],
         );
         drop_frame(&ctx, &mut app, position, &[PathBuf::from("ignored.docx")]);
-        assert!(app.batch_entries.is_empty());
+        assert!(app.batch.batch_entries.is_empty());
     }
-    app.tab = 2;
+    app.navigation.tab = AppTab::Settings;
     drop_frame(
         &ctx,
         &mut app,
         Some(workspace.center()),
         &[PathBuf::from("ignored.docx")],
     );
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     run_ui_pass_frame(&ctx, &mut app, vec![]);
-    assert!(app.batch_entries.is_empty());
+    assert!(app.batch.batch_entries.is_empty());
 }
 
 #[test]
@@ -127,9 +128,9 @@ fn every_part_of_empty_and_populated_workspaces_accepts_and_empty_folders_report
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     run_ui_pass_frame(&ctx, &mut app, vec![]);
-    let target = app.file_drag.target.unwrap();
+    let target = app.batch.file_drag.target.unwrap();
     for (index, position) in [
         target.left_top() + Vec2::splat(3.0),
         Pos2::new(500.0, target.top() + 56.0),
@@ -142,7 +143,7 @@ fn every_part_of_empty_and_populated_workspaces_accepts_and_empty_folders_report
         let file = directory.path().join(format!("sample-{index}.docx"));
         std::fs::write(&file, []).unwrap();
         drop_frame(&ctx, &mut app, Some(position), &[file]);
-        assert_eq!(app.batch_entries.len(), index + 1);
+        assert_eq!(app.batch.batch_entries.len(), index + 1);
     }
     drop_frame(
         &ctx,
@@ -150,11 +151,14 @@ fn every_part_of_empty_and_populated_workspaces_accepts_and_empty_folders_report
         Some(target.center()),
         &[directory.path().join("empty.docx.png")],
     );
-    assert_eq!(app.batch_entries.len(), 4);
+    assert_eq!(app.batch.batch_entries.len(), 4);
     let empty = directory.path().join("empty");
     std::fs::create_dir(&empty).unwrap();
     drop_frame(&ctx, &mut app, Some(target.center()), &[empty]);
-    assert_eq!(app.status, "No .docx files found in selected folder.");
+    assert_eq!(
+        app.status_text(),
+        "No .docx files found in selected folder."
+    );
 }
 
 #[cfg(unix)]
@@ -167,9 +171,9 @@ fn dropped_unreadable_folder_reports_scan_failure() {
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o0)).unwrap();
     let ctx = egui::Context::default();
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     run_ui_pass_frame(&ctx, &mut app, vec![]);
-    let position = app.file_drag.target.unwrap().center();
+    let position = app.batch.file_drag.target.unwrap().center();
     drop_frame(
         &ctx,
         &mut app,
@@ -178,9 +182,9 @@ fn dropped_unreadable_folder_reports_scan_failure() {
     );
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(
-        app.status.starts_with("Failed to scan folder "),
+        app.status_text().starts_with("Failed to scan folder "),
         "{}",
         app.status
     );
-    assert!(app.batch_entries.is_empty());
+    assert!(app.batch.batch_entries.is_empty());
 }

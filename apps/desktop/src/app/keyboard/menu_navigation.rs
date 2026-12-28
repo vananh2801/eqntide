@@ -1,7 +1,7 @@
 //! Shared application-timed arrow navigation for command and pinned menus.
 
 use super::super::App;
-use crate::commands;
+use crate::app::AppTab;
 use eframe::egui::{self, Event, Key};
 use std::time::Duration;
 
@@ -96,56 +96,49 @@ impl App {
     /// Routes each menu arrow once and schedules only the next held-key deadline.
     pub(in crate::app) fn route_menu_navigation(&mut self, ui: &egui::Ui) {
         let frame = ui.ctx().cumulative_frame_nr();
-        if self.menu_navigation.frame == Some(frame) {
+        if self.navigation.menu_navigation.frame == Some(frame) {
             return;
         }
         let owner = if !ui.is_enabled()
-            || self.tab != 0
-            || self.busy
-            || self.pending.is_some()
+            || self.navigation.tab != AppTab::Editor
+            || self.office.busy
+            || self.office.pending.is_some()
             || self.matrix_dialog.is_some()
-            || self.shortcut_conflict.is_some()
-            || self.batch_details.is_some()
+            || self.shortcut_ui.shortcut_conflict.is_some()
+            || self.batch.batch_details.is_some()
             || self.has_pin_removal_confirmation()
         {
             None
         } else if self.is_pin_picker_open() {
             Some(MenuOwner::Pins(self.pin_navigation_mode()))
-        } else if let Some(source_owner) = self.source_completion.token_owner() {
+        } else if let Some(source_owner) = self.source.source_completion.token_owner() {
             Some(MenuOwner::SourceCommand(source_owner.to_owned()))
         } else {
-            self.command_input
-                .as_ref()
-                .filter(|input| input.suggestions_open)
-                .and_then(|input| {
-                    let token = input.active_token()?;
-                    let is_exact_pin = token.is_leading && input.name == "pin";
-                    if is_exact_pin {
-                        return None;
-                    }
-                    let has_suggestions =
-                        commands::has_any_suggestion_for_token(&token, !token.is_leading);
-                    has_suggestions.then_some(MenuOwner::Command(
-                        token.start_byte,
-                        token.end_byte,
-                        token.prefix,
-                    ))
+            self.command_suggestions()
+                .filter(|(_, candidates)| !candidates.is_empty())
+                .map(|(token, _)| {
+                    MenuOwner::Command(token.start_byte, token.end_byte, token.prefix)
                 })
         };
         let steps = ui.input_mut(|input| {
-            self.menu_navigation
-                .advance(owner, frame, input.time, input.focused, &mut input.events)
+            self.navigation.menu_navigation.advance(
+                owner,
+                frame,
+                input.time,
+                input.focused,
+                &mut input.events,
+            )
         });
         for key in steps {
             if self.is_pin_picker_open() {
                 self.handle_pin_key(key, egui::Modifiers::NONE);
-            } else if self.source_completion.open {
+            } else if self.source.source_completion.open {
                 self.handle_source_completion_key(ui.ctx(), key);
             } else {
                 self.handle_command_key(key, egui::Modifiers::NONE);
             }
         }
-        if let Some((_, deadline)) = self.menu_navigation.held {
+        if let Some((_, deadline)) = self.navigation.menu_navigation.held {
             let remaining = ui.input(|input| (deadline - input.time).max(0.0));
             ui.ctx()
                 .request_repaint_after(Duration::from_secs_f64(remaining));

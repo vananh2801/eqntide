@@ -254,18 +254,12 @@ pub(crate) fn rasterize_cover_background(
 
     let img_w = layer.image.width;
     let img_h = layer.image.height;
-    let view_aspect = width as f32 / height as f32;
-    let tex_aspect = img_w as f32 / img_h as f32;
-    let (u0, u_span, v0, v_span) = if tex_aspect > view_aspect {
-        let uv_w = (view_aspect / tex_aspect).clamp(0.0, 1.0);
-        ((1.0 - uv_w) * 0.5, uv_w, 0.0, 1.0)
-    } else {
-        let uv_h = (tex_aspect / view_aspect).clamp(0.0, 1.0);
-        (0.0, 1.0, (1.0 - uv_h) * 0.5, uv_h)
-    };
-
-    let x_lut = cover_crop_axis(width, u0, u_span, img_w);
-    let y_lut = cover_crop_axis(height, v0, v_span, img_h);
+    let (origin, span) = crate::ui::wallpaper::cover_crop(
+        egui::vec2(width as f32, height as f32),
+        egui::vec2(img_w as f32, img_h as f32),
+    );
+    let x_lut = cover_crop_axis(width, origin.x, span.x, img_w);
+    let y_lut = cover_crop_axis(height, origin.y, span.y, img_h);
 
     // `Color32::to_array()` stores premultiplied RGBA bytes.
     let [sr, sg, sb, sa] = layer.scrim.to_array();

@@ -36,8 +36,6 @@ pub(crate) const DEFAULT_ZOOM: f32 = 2.0;
 pub(crate) const DEFAULT_FONT_PT: f32 = 12.0;
 /// Default `LaTeX source` editor font size in points.
 pub(crate) const DEFAULT_LATEX_FONT_PT: f32 = theme::UI_FONT_SIZE;
-/// Default clipboard/document conversion target identifier.
-pub(crate) const DEFAULT_TARGET: &str = "omml";
 /// Default opacity for the translucent overlay over a custom background image.
 pub(crate) const DEFAULT_BACKGROUND_OPACITY: f32 = 0.81;
 /// Allowed range for the background overlay opacity.
@@ -49,6 +47,36 @@ pub(crate) const CANVAS_OPACITY_RANGE: std::ops::RangeInclusive<f32> = 0.38..=1.
 /// Maximum edge length (in pixels) retained when importing a custom background image.
 pub(crate) const MAX_BACKGROUND_EDGE: u32 = 2560;
 const MANAGED_BACKGROUND_PREFIX: &str = "app-background-";
+
+/// Output format used by the equation editor and persisted preferences.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum DocumentTarget {
+    /// Native Office equation markup.
+    #[default]
+    Omml,
+    /// Embedded MathType object.
+    Mathtype,
+}
+
+impl DocumentTarget {
+    /// Recognizes the stable settings and Office bridge identifiers.
+    pub(crate) fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "omml" => Some(Self::Omml),
+            "mathtype" => Some(Self::Mathtype),
+            _ => None,
+        }
+    }
+
+    /// Returns the identifier used by the Office bridge.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Omml => "omml",
+            Self::Mathtype => "mathtype",
+        }
+    }
+}
 
 /// Background image loaded for immediate display before attaching a settings file.
 pub struct PreparedBackground {
@@ -186,7 +214,7 @@ pub(crate) struct Settings {
     pub(crate) batch_font_pt: Option<f32>,
     /// Monospace font size (pt) used inside the `LaTeX source` editor box.
     pub(crate) latex_font_pt: f32,
-    pub(crate) target: String,
+    pub(crate) target: DocumentTarget,
     /// Active standalone export format.
     pub(crate) save_format: StandaloneSaveFormat,
     pub(crate) category: String,
@@ -223,7 +251,7 @@ impl Default for Settings {
             font_pt: DEFAULT_FONT_PT,
             batch_font_pt: None,
             latex_font_pt: DEFAULT_LATEX_FONT_PT,
-            target: DEFAULT_TARGET.into(),
+            target: DocumentTarget::default(),
             save_format: StandaloneSaveFormat::default(),
             category: palette::DEFAULT_GROUP.into(),
             sidebar_collapsed: false,
@@ -271,6 +299,22 @@ impl Settings {
         schema::merge_from_object(raw)
     }
 
+    /// Resolves the adaptive accent for a successfully loaded background image.
+    pub(crate) fn active_background_accent(
+        &self,
+        image_loaded: bool,
+        extracted_seed: Option<[u8; 3]>,
+    ) -> Option<[u8; 3]> {
+        if image_loaded
+            && self.background_mode == BackgroundMode::Image
+            && self.background_accent_enabled
+        {
+            self.background_accent.or(extracted_seed)
+        } else {
+            None
+        }
+    }
+
     /// Clamp fields to valid ranges and normalize fallbacks by value.
     pub(crate) fn sanitized(mut self) -> Self {
         self.sanitize();
@@ -283,7 +327,6 @@ impl Settings {
     }
 
     /// Load and sanitize settings from `path`, falling back to defaults when missing or invalid.
-    #[cfg(test)]
     pub(crate) fn load_from_path(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
             Ok(raw) => match serde_json::from_str::<serde_json::Value>(&raw) {

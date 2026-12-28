@@ -1,4 +1,4 @@
-//! Output conversion stages.
+//! Output paths for standalone and folder-grouped conversions.
 
 use super::*;
 

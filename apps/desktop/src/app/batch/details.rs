@@ -14,12 +14,12 @@ impl App {
     /// Show complete document feedback without letting long diagnostics expand queue rows.
     pub(in crate::app) fn draw_batch_details(&mut self, ctx: &egui::Context) {
         let modal_id = egui::Id::unique("batch-outcome-details");
-        let Some((index, return_id)) = self.batch_details else {
+        let Some((index, return_id)) = self.batch.batch_details else {
             modal::clear_focus_state(ctx, modal_id);
             return;
         };
-        let Some(entry) = self.batch_entries.get(index) else {
-            self.batch_details = None;
+        let Some(entry) = self.batch.batch_entries.get(index) else {
+            self.batch.batch_details = None;
             modal::clear_focus_state(ctx, modal_id);
             return;
         };
@@ -52,7 +52,7 @@ impl App {
                         )
                         .wrap(),
                     );
-                    ui.label(outcome.localized_label(self.language));
+                    ui.label(outcome.localized_label(self.persisted.language));
                     match &outcome {
                         BatchOutcome::Completed {
                             counts,
@@ -85,7 +85,7 @@ impl App {
                             }
                         }
                         BatchOutcome::Failed(_) => {
-                            if let Some(error) = outcome.localized_error(self.language) {
+                            if let Some(error) = outcome.localized_error(self.persisted.language) {
                                 ui.add(egui::Label::new(error).wrap());
                             }
                         }
@@ -116,7 +116,7 @@ impl App {
                             button_ids.push(button.id);
                             if button.clicked() {
                                 if let Err(error) = runtime::open_folder(directory) {
-                                    self.status = error;
+                                    self.status = error.into();
                                 }
                             }
                         }
@@ -129,7 +129,7 @@ impl App {
             );
         });
         if close || response.should_close() {
-            self.batch_details = None;
+            self.batch.batch_details = None;
             modal::clear_focus_state(ctx, modal_id);
             ctx.memory_mut(|memory| memory.request_focus(return_id));
         } else {

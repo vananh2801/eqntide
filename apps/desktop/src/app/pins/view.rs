@@ -33,7 +33,7 @@ impl App {
         let selected = if self.is_source_pin_context() {
             self.selected_source_pin_math()
         } else {
-            self.editor.selected_math().map(normalize)
+            self.document.editor.selected_math().map(normalize)
         };
         let pinned = selected.as_ref().is_some_and(|math| {
             self.pins
@@ -50,7 +50,7 @@ impl App {
         } else {
             tokens.icon_tint(pinned, enabled)
         };
-        let image = self.ui_icons.image(ui.ctx(), name, 16.0, tint);
+        let image = self.palette.ui_icons.image(ui.ctx(), name, 16.0, tint);
         let has_selection = selected.is_some()
             || (self.is_source_pin_context()
                 && self
@@ -88,7 +88,7 @@ impl App {
             }
         }
         if !enabled
-            && self.active_editor_focus == crate::settings::StartupFocus::Latex
+            && self.navigation.active_editor_focus == crate::settings::StartupFocus::Latex
             && ui.input(|input| {
                 (input.pointer.any_pressed() || input.pointer.any_click())
                     && input
@@ -97,7 +97,7 @@ impl App {
                         .is_some_and(|position| response.rect.contains(position))
             })
         {
-            self.pending_focus_restore = Some(crate::settings::StartupFocus::Latex);
+            self.navigation.pending_focus_restore = Some(crate::settings::StartupFocus::Latex);
         }
 
         self.pins.anchor = Some(response.rect.right_top() - Vec2::new(0.0, 6.0));
@@ -119,7 +119,7 @@ impl App {
         let events = ui.input(|input| input.events.clone());
         for event in events
             .into_iter()
-            .filter(|_| !self.keyboard_handled)
+            .filter(|_| !self.navigation.keyboard_handled)
             .collect::<Vec<_>>()
         {
             match event {

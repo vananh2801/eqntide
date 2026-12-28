@@ -42,9 +42,11 @@ impl App {
             .iter()
             .flatten()
             .filter_map(|math| {
-                self.pins
-                    .previews
-                    .get(&preview_cache_key(math, scale, self.symbol_notation))
+                self.pins.previews.get(&preview_cache_key(
+                    math,
+                    scale,
+                    self.persisted.symbol_notation,
+                ))
             })
             .map(|preview| preview.texture.size_vec2().x / scale)
             .fold(0.0, f32::max);
@@ -98,7 +100,7 @@ impl App {
                         self.pins.previews.get(&preview_cache_key(
                             math,
                             scale,
-                            self.symbol_notation,
+                            self.persisted.symbol_notation,
                         ))
                     })
                     .map_or(compact_height, |cached_preview| {
@@ -265,12 +267,12 @@ impl App {
             self.pins.preview_width = width;
         }
         for math in self.pins.store.slots.iter().flatten() {
-            let key = preview_cache_key(math, scale, self.symbol_notation);
+            let key = preview_cache_key(math, scale, self.persisted.symbol_notation);
             if self.pins.previews.contains_key(&key) {
                 continue;
             }
             if let Some(preview) =
-                Preview::render(context, math, width, scale, self.symbol_notation)
+                Preview::render(context, math, width, scale, self.persisted.symbol_notation)
             {
                 self.pins.previews.insert(key, preview);
             }
@@ -284,9 +286,11 @@ impl App {
         let cached_preview = math
             .as_ref()
             .and_then(|math| {
-                self.pins
-                    .previews
-                    .get(&preview_cache_key(math, scale, self.symbol_notation))
+                self.pins.previews.get(&preview_cache_key(
+                    math,
+                    scale,
+                    self.persisted.symbol_notation,
+                ))
             })
             .cloned();
         let compact_height = (ui.text_style_height(&egui::TextStyle::Button)
@@ -392,9 +396,12 @@ impl App {
             } else {
                 tokens.text_primary.gamma_multiply(0.8)
             };
-            let image =
-                self.ui_icons
-                    .image(ui.ctx(), "trash", chrome::icons::UI_ICON_SIZE, trash_tint);
+            let image = self.palette.ui_icons.image(
+                ui.ctx(),
+                "trash",
+                chrome::icons::UI_ICON_SIZE,
+                trash_tint,
+            );
             ui.spacing_mut().button_padding = Vec2::splat(2.0);
             let trash = ui
                 .add_enabled_ui(can_manage, |ui| {
@@ -415,7 +422,7 @@ impl App {
             } else {
                 tokens.text_primary.gamma_multiply(0.8)
             };
-            let image = self.ui_icons.image(
+            let image = self.palette.ui_icons.image(
                 ui.ctx(),
                 "grip-vertical",
                 chrome::icons::UI_ICON_SIZE,
@@ -453,9 +460,11 @@ impl App {
             self.pins.images[index] = math
                 .as_ref()
                 .and_then(|math| {
-                    self.pins
-                        .previews
-                        .get(&preview_cache_key(math, scale, self.symbol_notation))
+                    self.pins.previews.get(&preview_cache_key(
+                        math,
+                        scale,
+                        self.persisted.symbol_notation,
+                    ))
                 })
                 .map(|cached_preview| {
                     Rect::from_min_size(
@@ -479,11 +488,11 @@ impl App {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         if let Some(position) = ui.input(|input| input.pointer.hover_pos()) {
             if let Some(math) = &self.pins.store.slots[source] {
-                if let Some(cached_preview) =
-                    self.pins
-                        .previews
-                        .get(&preview_cache_key(math, scale, self.symbol_notation))
-                {
+                if let Some(cached_preview) = self.pins.previews.get(&preview_cache_key(
+                    math,
+                    scale,
+                    self.persisted.symbol_notation,
+                )) {
                     let painter = ui.ctx().layer_painter(egui::LayerId::new(
                         egui::Order::Tooltip,
                         egui::Id::unique("pin-drag"),

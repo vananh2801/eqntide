@@ -1,6 +1,7 @@
 //! Office save button and standalone split button with its format picker.
 
 use super::{App, StandaloneSaveFormat, TextKey};
+use crate::app::AppTab;
 use crate::{
     perf::wheel::absorb_popup_wheel,
     theme,
@@ -13,7 +14,7 @@ impl App {
     pub(in crate::app) fn draw_save_button(&mut self, ui: &mut egui::Ui) {
         let enabled = self.is_save_button_enabled();
         let tokens = self.theme_tokens(ui);
-        let primary = if self.session.is_some() {
+        let primary = if self.office.session.is_some() {
             buttons::primary_button(ui, tokens, enabled, self.tr(TextKey::SessionSaveReturn))
                 .on_hover_text(self.tr(TextKey::SessionSaveReturnTooltip))
         } else {
@@ -33,38 +34,38 @@ impl App {
             let menu_label = self.tr(TextKey::SessionSaveFormatTooltip);
             let (primary, menu) = buttons::primary_split_button(
                 ui,
-                &mut self.ui_icons,
+                &mut self.palette.ui_icons,
                 tokens,
                 enabled,
                 label,
                 menu_label,
-                self.save_format_menu_open,
+                self.office.save_format_menu_open,
             );
             if menu.clicked() {
-                if self.save_format_menu_open {
+                if self.office.save_format_menu_open {
                     self.dismiss_save_format_menu();
                 } else {
                     self.dismiss_pin_navigation();
-                    self.save_format_menu_open = true;
-                    self.keyboard_handled = true;
+                    self.office.save_format_menu_open = true;
+                    self.navigation.keyboard_handled = true;
                 }
             }
-            if self.save_format_menu_open {
+            if self.office.save_format_menu_open {
                 self.draw_save_format_menu(ui, &menu, tokens);
             }
             primary.on_hover_text(self.tr(tooltip))
         };
         if primary.clicked() {
-            self.save_clicked = true;
+            self.office.save_clicked = true;
         }
     }
 
     /// Closes the format menu and consumes Escape before other editor handlers run.
     pub(in crate::app) fn sync_save_format_menu(&mut self, ui: &egui::Ui) {
-        if self.save_format_menu_open
+        if self.office.save_format_menu_open
             && (ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-                || self.tab != 0
-                || self.session.is_some()
+                || self.navigation.tab != AppTab::Editor
+                || self.office.session.is_some()
                 || !ui.is_enabled()
                 || !self.is_save_button_enabled()
                 || self.has_pin_removal_confirmation())
@@ -76,13 +77,13 @@ impl App {
 
     /// Closes the format menu and restores the last editor focus.
     pub(super) fn dismiss_save_format_menu(&mut self) {
-        if std::mem::take(&mut self.save_format_menu_open) {
-            self.pending_focus_restore = Some(self.active_editor_focus);
+        if std::mem::take(&mut self.office.save_format_menu_open) {
+            self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
         }
     }
 
     fn is_save_button_enabled(&self) -> bool {
-        self.can_save() && !self.draft_dirty && self.command_input.is_none()
+        self.can_save() && !self.source.draft_dirty && self.canvas_input.command_input.is_none()
     }
 
     fn draw_save_format_menu(
@@ -123,7 +124,7 @@ impl App {
         if let Some(format) = popup.inner {
             if self.persisted.save_format != format {
                 self.persisted.save_format = format;
-                self.settings_dirty = true;
+                self.preferences.settings_dirty = true;
             }
             self.dismiss_save_format_menu();
             ui.ctx().request_repaint();

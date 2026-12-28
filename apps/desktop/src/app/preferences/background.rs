@@ -38,25 +38,23 @@ impl App {
                         self.tr(TextKey::SettingsBackgroundImageTooltip),
                     ),
                 ] {
-                    let selected = self.background_mode == choice;
+                    let selected = self.persisted.background_mode == choice;
                     if ui::controls::choice_button(ui, tokens, selected, label, tooltip) {
                         match choice {
                             BackgroundMode::Solid => {
-                                self.background_mode = BackgroundMode::Solid;
                                 self.persisted.background_mode = BackgroundMode::Solid;
-                                self.settings_dirty = true;
+                                self.preferences.settings_dirty = true;
                                 self.sync_accent_style(ui.ctx());
                             }
                             BackgroundMode::Image => {
-                                if self.background_image.is_some() {
-                                    self.background_mode = BackgroundMode::Image;
+                                if self.persisted.background_image.is_some() {
                                     self.persisted.background_mode = BackgroundMode::Image;
-                                    self.settings_dirty = true;
-                                    if self.background_texture.is_none() {
-                                        self.background_load_pending = true;
+                                    self.preferences.settings_dirty = true;
+                                    if self.background.background_texture.is_none() {
+                                        self.background.background_load_pending = true;
                                     }
                                     self.sync_accent_style(ui.ctx());
-                                } else if !self.background_importing {
+                                } else if !self.background.background_importing {
                                     self.spawn_background_picker();
                                 }
                             }
@@ -64,14 +62,18 @@ impl App {
                     }
                 }
             });
-            if let Some(err) = &self.background_error {
+            if let Some(err) = &self.background.background_error {
                 ui.add_space(theme::SPACE_XS);
-                ui.label(egui::RichText::new(err).small().color(tokens.error_fg));
+                ui.label(
+                    egui::RichText::new(err.localized(self.persisted.language))
+                        .small()
+                        .color(tokens.error_fg),
+                );
             }
-            if self.background_mode == BackgroundMode::Image {
+            if self.persisted.background_mode == BackgroundMode::Image {
                 ui.add_space(theme::SPACE_XS);
-                let has_bg_setting =
-                    self.background_image.is_some() || self.background_texture.is_some();
+                let has_bg_setting = self.persisted.background_image.is_some()
+                    || self.background.background_texture.is_some();
                 let thumb_size = Vec2::new(72.0, 48.0);
                 ui.allocate_ui_with_layout(
                     Vec2::new(ui.available_size_before_wrap().x, thumb_size.y),
@@ -80,11 +82,11 @@ impl App {
                         self.draw_background_thumbnail(ui, tokens, is_dark, thumb_size);
                         let choose_image_label = self.tr(TextKey::SettingsBackgroundChooseImage);
                         if ui
-                            .add_enabled_ui(!self.background_importing, |ui| {
+                            .add_enabled_ui(!self.background.background_importing, |ui| {
                                 attach_tooltip(
                                     ui::buttons::icon_standard_button(
                                         ui,
-                                        &mut self.ui_icons,
+                                        &mut self.palette.ui_icons,
                                         tokens,
                                         "folder-open",
                                         choose_image_label,
@@ -99,7 +101,7 @@ impl App {
                         }
                         if attach_tooltip(
                             ui.add_enabled(
-                                has_bg_setting || self.background_importing,
+                                has_bg_setting || self.background.background_importing,
                                 egui::Button::new(self.tr(TextKey::SettingsBackgroundClear))
                                     .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
                             ),
@@ -114,10 +116,10 @@ impl App {
                 );
                 let has_active_image_bg = self.is_image_background_active();
                 let tokens = self.theme_tokens(ui);
-                if self.background_error.is_none()
-                    && self.background_image.is_some()
-                    && self.background_texture.is_none()
-                    && !self.background_importing
+                if self.background.background_error.is_none()
+                    && self.persisted.background_image.is_some()
+                    && self.background.background_texture.is_none()
+                    && !self.background.background_importing
                 {
                     ui.add_space(theme::SPACE_XS);
                     ui.label(
@@ -132,7 +134,7 @@ impl App {
                     let accent_checkbox = ui::controls::accent_checkbox(
                         ui,
                         tokens,
-                        &mut self.background_accent_enabled,
+                        &mut self.persisted.background_accent_enabled,
                         false,
                         accent_label,
                     );
@@ -142,8 +144,7 @@ impl App {
                     )
                     .changed()
                     {
-                        self.persisted.background_accent_enabled = self.background_accent_enabled;
-                        self.settings_dirty = true;
+                        self.preferences.settings_dirty = true;
                         self.sync_accent_style(ui.ctx());
                     }
                 });
@@ -160,11 +161,10 @@ impl App {
                     opacity_label_width,
                     overlay_label,
                     self.tr(TextKey::SettingsBackgroundOverlayOpacityTooltip),
-                    &mut self.background_opacity,
+                    &mut self.persisted.background_opacity,
                     settings::BACKGROUND_OPACITY_RANGE,
                 ) {
-                    self.persisted.background_opacity = self.background_opacity;
-                    self.settings_dirty = true;
+                    self.preferences.settings_dirty = true;
                 }
                 ui.add_space(theme::SPACE_XS);
                 if draw_opacity_slider_row(
@@ -174,11 +174,10 @@ impl App {
                     opacity_label_width,
                     canvas_label,
                     self.tr(TextKey::SettingsBackgroundCanvasOpacityTooltip),
-                    &mut self.canvas_opacity,
+                    &mut self.persisted.canvas_opacity,
                     settings::CANVAS_OPACITY_RANGE,
                 ) {
-                    self.persisted.canvas_opacity = self.canvas_opacity;
-                    self.settings_dirty = true;
+                    self.preferences.settings_dirty = true;
                 }
             }
         });
@@ -200,20 +199,23 @@ impl App {
             theme::CONTROL_CORNER_RADIUS,
             tokens.control_disabled_bg,
         );
-        if let Some(tex) = &self.background_texture {
-            let (dest, uv) = Self::background_image_layout(thumb_rect, tex.size_vec2());
-            let thumb_tint = if self.background_mode == BackgroundMode::Image {
+        if let Some(tex) = &self.background.background_texture {
+            let (origin, span) =
+                crate::ui::wallpaper::cover_crop(thumb_rect.size(), tex.size_vec2());
+            let uv = egui::Rect::from_min_size(origin, span);
+            let thumb_tint = if self.persisted.background_mode == BackgroundMode::Image {
                 Color32::WHITE
             } else {
                 Color32::from_white_alpha(140)
             };
-            egui::Image::from_texture((tex.id(), dest.size()))
+            egui::Image::from_texture((tex.id(), thumb_rect.size()))
                 .uv(uv)
                 .tint(thumb_tint)
                 .corner_radius(theme::CONTROL_CORNER_RADIUS)
-                .paint_at(ui, dest);
-            if self.background_mode == BackgroundMode::Image {
-                let scrim = ThemeTokens::background_scrim(is_dark, self.background_opacity);
+                .paint_at(ui, thumb_rect);
+            if self.persisted.background_mode == BackgroundMode::Image {
+                let scrim =
+                    ThemeTokens::background_scrim(is_dark, self.persisted.background_opacity);
                 if scrim.a() > 0 {
                     ui.painter()
                         .rect_filled(thumb_rect, theme::CONTROL_CORNER_RADIUS, scrim);

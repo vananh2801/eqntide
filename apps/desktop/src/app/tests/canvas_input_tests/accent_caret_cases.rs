@@ -13,15 +13,17 @@ fn accent_base_caret_uses_shared_content_bounds_and_resizes_with_content() {
         let xml = format!("<math><mover accent=\"true\"><mrow>{content}</mrow><mo stretchy=\"true\">^</mo></mover></math>");
         assert!(app.load_math(&xml, None, None));
         app.sync_render(&ctx);
-        let base = &app.editor.root().children[0].children[0];
+        let base = &app.document.editor.root().children[0].children[0];
         let base_id = base.id;
         let base_region = app.hit_region(base_id).unwrap();
         let leading = base.children.first().unwrap().id;
         let trailing = base.children.last().unwrap().id;
-        let scale = app.zoom * 96.0 / 72.0;
+        let scale = app.persisted.zoom * 96.0 / 72.0;
         let mut rectangles = Vec::new();
         for node in [leading, trailing] {
-            app.editor.set_caret(Caret { node, offset: 1 }, false);
+            app.document
+                .editor
+                .set_caret(Caret { node, offset: 1 }, false);
             let caret = app.caret_rect(Pos2::ZERO, scale).unwrap();
             let (expected_top, expected_bottom) = app.region_vertical_band(base_id, &base_region);
             assert!((caret.top() - expected_top * scale).abs() < 0.01);
@@ -44,17 +46,19 @@ fn multi_character_accent_base_has_one_caret_height_at_every_offset() {
         let mut app = crate::app::tests::helpers::app();
         assert!(app.load_math(&xml, None, None));
         app.sync_render(&ctx);
-        let token = app.editor.root().children[0].children[0].id;
+        let token = app.document.editor.root().children[0].children[0].id;
         let mut bands = Vec::new();
         for offset in 0..=2 {
-            app.editor.set_caret(
+            app.document.editor.set_caret(
                 Caret {
                     node: token,
                     offset,
                 },
                 false,
             );
-            let caret = app.caret_rect(Pos2::ZERO, app.zoom * 96.0 / 72.0).unwrap();
+            let caret = app
+                .caret_rect(Pos2::ZERO, app.persisted.zoom * 96.0 / 72.0)
+                .unwrap();
             bands.push((caret.top(), caret.bottom()));
         }
         assert_eq!(bands[0], bands[1]);
@@ -69,11 +73,13 @@ fn fraction_slots_inside_a_hat_keep_their_local_caret_geometry() {
     let xml = "<math><mover accent=\"true\"><mfrac><mi>a</mi><mi>b</mi></mfrac><mo stretchy=\"true\">^</mo></mover></math>";
     assert!(app.load_math(xml, None, None));
     app.sync_render(&ctx);
-    let numerator = app.editor.root().children[0].children[0].children[0].id;
-    let denominator = app.editor.root().children[0].children[0].children[1].id;
-    let scale = app.zoom * 96.0 / 72.0;
+    let numerator = app.document.editor.root().children[0].children[0].children[0].id;
+    let denominator = app.document.editor.root().children[0].children[0].children[1].id;
+    let scale = app.persisted.zoom * 96.0 / 72.0;
     for node in [numerator, denominator] {
-        app.editor.set_caret(Caret { node, offset: 1 }, false);
+        app.document
+            .editor
+            .set_caret(Caret { node, offset: 1 }, false);
         let region = app.hit_region(node).unwrap();
         let caret = app.caret_rect(Pos2::ZERO, scale).unwrap();
         let (expected_top, expected_bottom) = app.region_vertical_band(node, &region);

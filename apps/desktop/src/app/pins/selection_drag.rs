@@ -3,6 +3,7 @@
 //! Selected press --> pending --> drag threshold --> snapshot --> footer drop
 
 use super::{normalize, placement::Placement, previews::Preview, App};
+use crate::app::AppTab;
 use crate::{settings::StartupFocus, theme};
 use eframe::egui::{self, emath::GuiRounding as _, Pos2, Rect, Vec2};
 use eqntide::MathNode;
@@ -43,16 +44,16 @@ impl App {
             return;
         };
         let invalid = !ui.is_enabled()
-            || self.tab != 0
-            || self.busy
-            || self.draft_dirty
-            || self.pending.is_some()
+            || self.navigation.tab != AppTab::Editor
+            || self.office.busy
+            || self.source.draft_dirty
+            || self.office.pending.is_some()
             || self.matrix_dialog.is_some()
-            || self.shortcut_conflict.is_some()
-            || self.batch_details.is_some()
+            || self.shortcut_ui.shortcut_conflict.is_some()
+            || self.batch.batch_details.is_some()
             || self.has_pin_removal_confirmation()
             || self.is_pin_picker_open()
-            || self.editor.revision() != drag.revision
+            || self.document.editor.revision() != drag.revision
             || ui.input(|input| {
                 !input.focused
                     || input.pointer.hover_pos().is_none()
@@ -83,15 +84,15 @@ impl App {
         }
         let press = ui.input(|input| input.pointer.primary_pressed()
             && input.events.iter().any(|event| matches!(event, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, modifiers, .. } if modifiers.is_none())));
-        if press && ui.is_enabled() && !self.render_busy && !self.is_pin_picker_open() {
+        if press && ui.is_enabled() && !self.is_pin_picker_open() {
             if let Some(position) = ui.input(|input| input.pointer.press_origin()) {
                 if response.rect.intersect(ui.clip_rect()).contains(position)
                     && self.is_position_on_selection(position, origin, scale)
                 {
-                    if let Some(math) = self.editor.selected_math() {
+                    if let Some(math) = self.document.editor.selected_math() {
                         self.pins.selection_drag = Some(SelectionDrag {
                             math: normalize(math),
-                            revision: self.editor.revision(),
+                            revision: self.document.editor.revision(),
                             active: false,
                             preview: None,
                         });
@@ -138,10 +139,10 @@ impl App {
             let snapshot = self.pins.selection_drag.take().unwrap().math;
             if ready {
                 self.pins.placement = Placement::Footer;
-                self.pending_focus_restore = Some(StartupFocus::Canvas);
+                self.navigation.pending_focus_restore = Some(StartupFocus::Canvas);
                 self.save_pin_snapshot(snapshot);
             } else {
-                self.pending_focus_restore = Some(StartupFocus::Canvas);
+                self.navigation.pending_focus_restore = Some(StartupFocus::Canvas);
             }
             self.pins.selection_drag_cancelled = true;
             ui.ctx().request_repaint();
@@ -194,7 +195,8 @@ impl App {
                 .any(|math| math == &drag.math)
         });
         let icon = if pinned { "pin-pinned" } else { "pin" };
-        self.ui_icons
+        self.palette
+            .ui_icons
             .image(ui.ctx(), icon, 16.0, tokens.accent)
             .paint_at(
                 &overlay,
@@ -204,7 +206,7 @@ impl App {
 
     fn paint_selection_pin_preview(&mut self, ui: &egui::Ui) {
         let scale = ui.pixels_per_point();
-        let notation = self.symbol_notation;
+        let notation = self.persisted.symbol_notation;
         let Some(drag) = &mut self.pins.selection_drag else {
             return;
         };

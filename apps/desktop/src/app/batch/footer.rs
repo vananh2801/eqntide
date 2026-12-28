@@ -1,6 +1,8 @@
 //! Fixed batch options, conversion actions, and explicitly labeled run feedback.
 
 use crate::app::App;
+#[cfg(test)]
+use crate::app::AppTab;
 use crate::i18n::TextKey;
 use crate::{batch, perf::tooltip::attach_hover_text, theme, ui};
 use eframe::egui::{self, Vec2};
@@ -10,8 +12,7 @@ impl App {
     /// Draw batch-only options and the current run action in the fixed shell footer.
     pub(in crate::app) fn draw_batch_footer(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
-        self.batch_run.language = self.language;
-        let language = self.language;
+        let language = self.persisted.language;
         let overwrite = self.tr(TextKey::BatchOverwrite);
         let point_suffix = self.tr(TextKey::CommonPointSuffix);
         let convert = self.tr_fmt(
@@ -21,16 +22,16 @@ impl App {
         ui.add_enabled_ui(!self.has_blocking_modal(), |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().interact_size.y = theme::BUTTON_HEIGHT;
-                ui.add_enabled_ui(!self.batch_run.running, |ui| {
+                ui.add_enabled_ui(!self.batch.batch_run.running, |ui| {
                     ui.label(self.tr(TextKey::BatchTarget));
-                    let before_target = self.batch_target;
+                    let before_target = self.persisted.batch_target;
                     ui::dropdown::Selector::new(
                         ui,
-                        &mut self.ui_icons,
+                        &mut self.palette.ui_icons,
                         tokens,
                         "batch-target",
                         185.0,
-                        batch::target_label(language, self.batch_target),
+                        batch::target_label(language, self.persisted.batch_target),
                     )
                     .show(egui::RectAlign::TOP_START, |ui| {
                         for index in 0..batch::TARGETS.len() {
@@ -38,19 +39,18 @@ impl App {
                             ui::dropdown::select_value(
                                 ui,
                                 tokens,
-                                &mut self.batch_target,
+                                &mut self.persisted.batch_target,
                                 index,
                                 label,
                             );
                         }
                     });
-                    if self.batch_target != before_target {
-                        self.persisted.batch_target = self.batch_target;
-                        self.settings_dirty = true;
+                    if self.persisted.batch_target != before_target {
+                        self.preferences.settings_dirty = true;
                     }
                     ui.add_space(theme::SPACE_MD);
                     ui.label(self.tr(TextKey::BatchSize));
-                    let previous = self.batch_font_pt;
+                    let previous = self.persisted.batch_font_pt;
                     let mut fixed = previous.is_some();
                     let mode_label = self.tr(if fixed {
                         TextKey::BatchFixed
@@ -59,7 +59,7 @@ impl App {
                     });
                     ui::dropdown::Selector::new(
                         ui,
-                        &mut self.ui_icons,
+                        &mut self.palette.ui_icons,
                         tokens,
                         "batch-font-mode",
                         85.0,
@@ -73,25 +73,30 @@ impl App {
                             ui::dropdown::select_value(ui, tokens, &mut fixed, choice, label);
                         }
                     });
-                    if fixed {
+                    self.persisted.batch_font_pt = if fixed {
+                        let mut font_pt = previous.unwrap_or(self.batch.batch_fixed_font_pt);
                         ui.add(
-                            egui::DragValue::new(&mut self.batch_fixed_font_pt)
+                            egui::DragValue::new(&mut font_pt)
                                 .range(4.0..=72.0)
                                 .speed(0.5)
                                 .suffix(point_suffix),
                         );
-                    }
-                    self.batch_font_pt = fixed.then_some(self.batch_fixed_font_pt);
-                    if previous != self.batch_font_pt {
-                        self.persisted.batch_font_pt = self.batch_font_pt;
-                        self.settings_dirty = true;
+                        Some(font_pt)
+                    } else {
+                        if let Some(font_pt) = previous {
+                            self.batch.batch_fixed_font_pt = font_pt;
+                        }
+                        None
+                    };
+                    if previous != self.persisted.batch_font_pt {
+                        self.preferences.settings_dirty = true;
                     }
                     ui.add_space(theme::SPACE_MD);
                     if attach_hover_text(
                         ui::controls::accent_checkbox(
                             ui,
                             tokens,
-                            &mut self.batch_overwrite,
+                            &mut self.persisted.batch_overwrite,
                             false,
                             overwrite,
                         ),
@@ -99,13 +104,12 @@ impl App {
                     )
                     .changed()
                     {
-                        self.persisted.batch_overwrite = self.batch_overwrite;
-                        self.settings_dirty = true;
+                        self.preferences.settings_dirty = true;
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if self.batch_run.running {
-                        let stopping = self.batch_run.stop.load(Ordering::Relaxed);
+                    if self.batch.batch_run.running {
+                        let stopping = self.batch.batch_run.stop.load(Ordering::Relaxed);
                         if ui
                             .add_enabled(
                                 !stopping,
@@ -124,7 +128,7 @@ impl App {
                         let selected = self.selected_batch_count();
                         if ui::buttons::icon_primary_button(
                             ui,
-                            &mut self.ui_icons,
+                            &mut self.palette.ui_icons,
                             tokens,
                             selected > 0,
                             "arrows-left-right",
@@ -156,17 +160,16 @@ mod tests {
                     let (sender, receiver) = std::sync::mpsc::channel();
                     let mut app =
                         App::from_parts(None, crate::EventSender::new(sender), receiver, vec![]);
-                    app.language = language;
-                    app.tab = 1;
-                    app.batch_target = target;
-                    app.batch_font_pt = Some(72.0);
-                    app.batch_fixed_font_pt = 72.0;
+                    app.persisted.language = language;
+                    app.navigation.tab = AppTab::Batch;
+                    app.persisted.batch_target = target;
+                    app.persisted.batch_font_pt = Some(72.0);
                     app.push_batch_item(batch::BatchItem::file("document.docx".into()));
-                    app.batch_entries[0].outcome = batch::BatchOutcome::Completed {
+                    app.batch.batch_entries[0].outcome = batch::BatchOutcome::Completed {
                         counts: [12, 10, 1, 1],
                         output_path: "converted.docx".into(),
                     };
-                    app.batch_run.running = running;
+                    app.batch.batch_run.running = running;
                     let viewport = egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
                         Vec2::from(crate::app::MIN_WINDOW_SIZE),
@@ -214,7 +217,7 @@ mod tests {
                             "clipped {label}: {bounds:?}, {clip:?}"
                         );
                     }
-                    app.batch_details = Some((0, egui::Id::unique("layout-test-return")));
+                    app.batch.batch_details = Some((0, egui::Id::unique("layout-test-return")));
                     let mut output = context.run_ui(
                         egui::RawInput {
                             screen_rect: Some(viewport),

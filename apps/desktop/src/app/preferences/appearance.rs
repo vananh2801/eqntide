@@ -45,7 +45,7 @@ impl App {
             ui.add_space(theme::SPACE_XS);
             ui.horizontal_wrapped(|ui| {
                 for &lang in crate::i18n::Language::ALL {
-                    let selected = self.language == lang;
+                    let selected = self.persisted.language == lang;
                     if ui::controls::choice_button(
                         ui,
                         tokens,

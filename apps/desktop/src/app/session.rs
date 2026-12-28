@@ -1,10 +1,14 @@
 //! Launch/URI dispatch, Office add-in session lifecycle, save/cancel submission, and close draining.
 
+mod events;
 mod save_controls;
 mod standalone_export;
 
 use super::{App, Intent};
+use crate::app::AppTab;
 use crate::i18n::TextKey;
+use crate::settings::DocumentTarget;
+use crate::status::StatusMessage;
 use crate::{runtime, settings, settings::StandaloneSaveFormat, Event};
 use eframe::egui;
 use eqntide::MathNode;
@@ -16,119 +20,23 @@ use std::{
 };
 
 impl App {
-    /// Translates messages from workers that do not carry interface language state.
-    pub(super) fn localize_status_message(&self, message: &str) -> String {
-        if let Some(details) = message.strip_prefix("Bridge unavailable: ") {
-            if let Some((error, reason)) = details
-                .strip_suffix(')')
-                .and_then(|details| details.rsplit_once(" ("))
-            {
-                return self.tr_fmt(
-                    TextKey::BridgeUnavailable,
-                    &[
-                        ("err", &self.localize_status_message(error)),
-                        ("reason", &self.localize_status_message(reason)),
-                    ],
-                );
-            }
-        }
-        if let Some(details) = message.strip_prefix("Failed to read bridge token '") {
-            if let Some((path, error)) = details.split_once("': ") {
-                return self.tr_fmt(
-                    TextKey::BridgeTokenReadError,
-                    &[("path", path), ("err", error)],
-                );
-            }
-        }
-        for key in [
-            TextKey::PinsAlreadyPinned,
-            TextKey::PinsCannotPin,
-            TextKey::PinsConcurrentChange,
-            TextKey::PinsEmptySelection,
-            TextKey::PinsFormulaChanged,
-            TextKey::PinsInvalidSlots,
-            TextKey::PinsLoadError,
-            TextKey::PinsMissingDirectory,
-            TextKey::PinsSourceChanged,
-            TextKey::PinsTooLarge,
-            TextKey::PinsUnsupportedVersion,
-            TextKey::BridgeEmptyToken,
-            TextKey::BridgePortOccupied,
-            TextKey::BridgeTokenPathError,
-            TextKey::BridgeWrongLogin,
-            TextKey::BridgeWpsSetupFailed,
-            TextKey::BridgeWpsUpdated,
-            TextKey::SettingsBackgroundConfigError,
-            TextKey::SettingsBackgroundDecodeError,
-            TextKey::SettingsBackgroundEncodeError,
-            TextKey::SettingsBackgroundFlushError,
-            TextKey::SettingsBackgroundFormatError,
-            TextKey::SettingsBackgroundInvalidFilename,
-            TextKey::SettingsBackgroundManagedDecodeError,
-            TextKey::SettingsBackgroundManagedFormatError,
-            TextKey::SettingsBackgroundManagedOpenError,
-            TextKey::SettingsBackgroundManagedZeroDimensions,
-            TextKey::SettingsBackgroundMissing,
-            TextKey::SettingsBackgroundOpenError,
-            TextKey::SettingsBackgroundSaveError,
-            TextKey::SettingsBackgroundTemporaryError,
-            TextKey::SettingsBackgroundZeroDimensions,
-        ] {
-            let english = crate::i18n::text(crate::i18n::Language::En, key);
-            if message == english {
-                return self.tr(key).into();
-            }
-            if let Some((prefix, remainder)) = english.split_once('{') {
-                if let Some((argument, suffix)) = remainder.split_once('}') {
-                    if let Some(value) = message
-                        .strip_prefix(prefix)
-                        .and_then(|value| value.strip_suffix(suffix))
-                    {
-                        let value = if key == TextKey::PinsCannotPin {
-                            self.localize_status_message(value)
-                        } else {
-                            value.to_owned()
-                        };
-                        return self.tr_fmt(key, &[(argument, &value)]);
-                    }
-                }
-            }
-        }
-        message.into()
-    }
-
-    /// Formats a status and optional report path in the active interface language.
-    pub(super) fn format_localized_status_with_report(
+    /// Attaches a saved report path to the status shown in the UI.
+    pub(super) fn status_with_report(
         &self,
-        base: impl Into<String>,
+        base: impl Into<StatusMessage>,
         bundle_dir: Option<&Path>,
-    ) -> String {
-        let base = self.localize_status_message(&base.into());
+    ) -> StatusMessage {
+        let base = base.into();
         match bundle_dir {
-            Some(directory) => self.tr_fmt(
+            Some(directory) => StatusMessage::with_messages(
                 TextKey::SessionErrorReportSaved,
-                &[("base", &base), ("path", &directory.display().to_string())],
+                [
+                    ("base", base),
+                    ("path", directory.display().to_string().into()),
+                ],
             ),
             None => base,
         }
-    }
-
-    /// Refreshes standard bridge states after the interface language changes.
-    pub(super) fn refresh_bridge_status_language(&mut self) {
-        let key = if self.bridge_ready {
-            if self.bridge.is_some() {
-                TextKey::SessionBridgeHosted
-            } else {
-                TextKey::SessionBridgeExternal
-            }
-        } else if crate::i18n::Language::ALL.iter().any(|language| {
-            self.bridge_status == crate::i18n::text(*language, TextKey::SessionBridgeConnecting)
-        }) {
-            TextKey::SessionBridgeConnecting
-        } else {
-            return;
-        };
-        self.bridge_status = self.tr(key).into();
     }
 
     /// Handles CLI file arguments or `eqntide:` custom URIs once the bridge is ready.
@@ -140,12 +48,16 @@ impl App {
                 match eqntide_bridge::parse_custom_uri(&arg) {
                     Ok(action) if action.command == "open" => {
                         if action.tab.as_deref() == Some("batch") {
-                            self.tab = 1;
+                            self.navigation.tab = AppTab::Batch;
                         }
                         if let Some(id) = action.session_id {
                             if eqntide_bridge::is_valid_session_id(&id)
-                                && self.session.as_ref() != Some(&id)
-                                && !self.queue.iter().any(|queued| queued.session_id == id)
+                                && self.office.session.as_ref() != Some(&id)
+                                && !self
+                                    .office
+                                    .queue
+                                    .iter()
+                                    .any(|queued| queued.session_id == id)
                             {
                                 self.handle_window_request(DesktopWindowRequest {
                                     session_id: id,
@@ -182,13 +94,12 @@ impl App {
                                         Some("uri"),
                                         Some(&arg),
                                     );
-                                    self.status = self
-                                        .format_localized_status_with_report(msg, saved.as_deref());
+                                    self.status = self.status_with_report(msg, saved.as_deref());
                                 }
                             }
                         }
                     }
-                    Ok(_) => self.status = self.tr(TextKey::SessionUnsupportedUri).into(),
+                    Ok(_) => self.status = TextKey::SessionUnsupportedUri.into(),
                     Err(err) => {
                         let saved = self.record_editor_error(
                             "uri_parse",
@@ -199,15 +110,14 @@ impl App {
                             Some("uri"),
                             Some(&arg),
                         );
-                        self.status =
-                            self.format_localized_status_with_report(err, saved.as_deref());
+                        self.status = self.status_with_report(err, saved.as_deref());
                     }
                 }
             } else {
                 let path = PathBuf::from(arg);
                 if path.exists() {
                     self.add_files(vec![path]);
-                    self.tab = 1;
+                    self.navigation.tab = AppTab::Batch;
                 }
             }
         }
@@ -216,44 +126,68 @@ impl App {
     /// Enqueues an incoming Office bridge window request and opens it or prompts if dirty.
     pub(super) fn handle_window_request(&mut self, request: DesktopWindowRequest) {
         if request.tab.as_deref() == Some("batch") {
-            self.tab = 1;
+            self.navigation.tab = AppTab::Batch;
         }
         if request.session_id.is_empty() && request.mathml.is_none() {
             return;
         }
         if !request.session_id.is_empty()
-            && (self.session.as_ref() == Some(&request.session_id)
-                || self.loading_session.as_ref() == Some(&request.session_id)
+            && (self.office.session.as_ref() == Some(&request.session_id)
+                || self.office.loading_session.as_ref() == Some(&request.session_id)
                 || self
+                    .office
                     .queue
                     .iter()
                     .any(|queued| queued.session_id == request.session_id))
         {
             return;
         }
-        self.queue.push_back(request);
-        if self.busy {
+        self.office.queue.push_back(request);
+        if self.office.busy {
             return;
         }
-        if self.is_dirty() || self.session.is_some() {
-            if self.pending.is_none() {
-                self.pending = Some(Intent::Next);
+        if self.is_dirty() || self.office.session.is_some() {
+            if self.office.pending.is_none() {
+                self.office.pending = Some(Intent::Next);
             }
         } else {
             self.load_next();
         }
     }
 
+    /// Returns the current document target, falling back to the saved preference.
+    pub(super) fn target(&self) -> DocumentTarget {
+        self.office
+            .output_overrides
+            .target
+            .unwrap_or(self.persisted.target)
+    }
+
+    /// Returns the current document font size, falling back to the saved preference.
+    pub(super) fn font_pt(&self) -> f32 {
+        self.office
+            .output_overrides
+            .font_pt
+            .unwrap_or(self.persisted.font_pt)
+    }
+
+    /// Applies a user-selected output size and supersedes any launch override.
+    pub(super) fn set_output_font_size(&mut self, font_pt: f32) {
+        self.office.output_overrides.font_pt = None;
+        self.persisted.font_pt = font_pt;
+        self.preferences.settings_dirty = true;
+    }
+
     /// Pops the next queued window/session request and loads it into the editor.
     pub(super) fn load_next(&mut self) {
-        self.pending = None;
-        if let Some(request) = self.queue.pop_front() {
-            self.tab = 0;
-            self.active_editor_focus = self.startup_focus;
-            self.pending_focus_restore = Some(self.startup_focus);
+        self.office.pending = None;
+        if let Some(request) = self.office.queue.pop_front() {
+            self.navigation.tab = AppTab::Editor;
+            self.navigation.active_editor_focus = self.persisted.startup_focus;
+            self.navigation.pending_focus_restore = Some(self.persisted.startup_focus);
             if request.session_id.is_empty() {
-                self.session_operation = None;
-                self.session_source_app = None;
+                self.office.session_operation = None;
+                self.office.session_source_app = None;
                 if self.load_math(
                     request.mathml.as_deref().unwrap_or(""),
                     request.latex.as_deref(),
@@ -261,18 +195,19 @@ impl App {
                 ) {
                     if let Some(mode) = request
                         .target_mode
-                        .filter(|mode| mode == "omml" || mode == "mathtype")
+                        .as_deref()
+                        .and_then(DocumentTarget::from_code)
                     {
-                        self.target = mode;
-                        self.saved_mode = self.target.clone();
+                        self.office.output_overrides.target = Some(mode);
+                        self.document.saved_mode = self.target();
                     }
                 }
             } else if !eqntide_bridge::is_valid_session_id(&request.session_id) {
-                self.status = self.tr(TextKey::SessionInvalidId).into();
+                self.status = TextKey::SessionInvalidId.into();
             } else {
-                self.busy = true;
+                self.office.busy = true;
                 let id = request.session_id;
-                self.loading_session = Some(id.clone());
+                self.office.loading_session = Some(id.clone());
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
                     let result = runtime::get(&format!("/session/{id}"));
@@ -318,15 +253,15 @@ impl App {
             Ok(math) => {
                 match Editor::try_new_with_source(&math, clean_latex) {
                     Ok(editor) => {
-                        self.editor = editor;
-                        self.mode_popup.reset();
+                        self.document.editor = editor;
+                        self.canvas_input.mode_popup.reset();
                         self.dismiss_save_format_menu();
                         self.matrix_dialog = None;
-                        self.command_input = None;
-                        self.latex_groups.clear();
-                        self.expects_latex_group = false;
-                        self.active_editor_focus = self.startup_focus;
-                        self.pending_focus_restore = Some(self.startup_focus);
+                        self.canvas_input.command_input = None;
+                        self.canvas_input.latex_groups.clear();
+                        self.canvas_input.expects_latex_group = false;
+                        self.navigation.active_editor_focus = self.persisted.startup_focus;
+                        self.navigation.pending_focus_restore = Some(self.persisted.startup_focus);
                     }
                     Err(err) => {
                         let saved = self.record_editor_error(
@@ -338,21 +273,19 @@ impl App {
                             payload_label,
                             payload_text,
                         );
-                        self.status =
-                            self.format_localized_status_with_report(err, saved.as_deref());
+                        self.status = self.status_with_report(err, saved.as_deref());
                         return false;
                     }
                 }
-                self.font_pt = font
-                    .filter(|pt| pt.is_finite() && *pt > 0.0)
-                    .unwrap_or(self.persisted.font_pt);
-                self.saved_font = self.font_pt;
-                self.ime.clear();
+                self.office.output_overrides.font_pt =
+                    font.filter(|pt| pt.is_finite() && *pt > 0.0);
+                self.document.saved_font = self.font_pt();
+                self.canvas_input.ime.clear();
                 self.mark_canvas_changed();
-                let loaded_math = self.editor.math();
-                self.saved_xml = loaded_math.to_xml();
-                self.saved_empty = loaded_math.children.is_empty();
-                self.saved_mode = self.target.clone();
+                let loaded_math = self.document.editor.math();
+                self.document.saved_xml = loaded_math.to_xml();
+                self.document.saved_empty = loaded_math.children.is_empty();
+                self.document.saved_mode = self.target();
                 true
             }
             Err(err) => {
@@ -366,8 +299,9 @@ impl App {
                     payload_label,
                     payload_text,
                 );
-                let base = self.tr_fmt(TextKey::SessionLoadError, &[("err_text", &err_text)]);
-                self.status = self.format_localized_status_with_report(base, saved.as_deref());
+                let base =
+                    StatusMessage::format(TextKey::SessionLoadError, &[("err_text", &err_text)]);
+                self.status = self.status_with_report(base, saved.as_deref());
                 false
             }
         }
@@ -385,7 +319,7 @@ impl App {
         if let Some(ref inst) = self._instance {
             self.error_recorder.register_secret(inst.ipc_secret());
         }
-        if let Some(ref server) = self.bridge {
+        if let Some(ref server) = self.office.bridge {
             if let Some(ref inst) = self._instance {
                 server
                     .session_manager()
@@ -417,19 +351,20 @@ impl App {
         if cfg!(test) && custom_dir.is_none() {
             return None;
         }
-        let active_session = session_id_override.or(self.session.as_deref());
+        let active_session = session_id_override.or(self.office.session.as_deref());
         let correlation_key = eqntide::diagnostics::correlation_key_for(None, active_session);
         let operation = operation_override
             .filter(|op| !op.trim().is_empty())
             .or_else(|| {
                 active_session.and_then(|_| {
-                    self.session_operation
+                    self.office
+                        .session_operation
                         .as_deref()
                         .filter(|op| !op.trim().is_empty())
                 })
             })
             .unwrap_or_else(|| {
-                if active_session.is_some() && self.saved_empty {
+                if active_session.is_some() && self.document.saved_empty {
                     "insert"
                 } else {
                     "edit"
@@ -438,7 +373,8 @@ impl App {
         let runner = source_app_override
             .filter(|app_name| !app_name.trim().is_empty())
             .or_else(|| {
-                self.session_source_app
+                self.office
+                    .session_source_app
                     .as_deref()
                     .filter(|app_name| !app_name.trim().is_empty())
             })
@@ -446,8 +382,8 @@ impl App {
         let context = eqntide::diagnostics::ReportContext {
             operation: operation.to_owned(),
             runner: Some(runner.to_owned()),
-            target_mode: Some(self.target.clone()),
-            font_pt: Some(self.font_pt),
+            target_mode: Some(self.target().as_str().to_owned()),
+            font_pt: Some(self.font_pt()),
         };
         let entry = eqntide::diagnostics::ReportEntry {
             stage: stage.to_owned(),
@@ -462,6 +398,7 @@ impl App {
             binary_payload: None,
         };
         let recorder = self
+            .office
             .bridge
             .as_ref()
             .map(|server| server.session_manager().error_report_recorder())
@@ -476,12 +413,17 @@ impl App {
 
     /// Explain why OMML is unavailable for the active Office session, if restricted.
     pub(super) fn omml_disabled_reason(&self) -> Option<&'static str> {
-        self.session.as_ref()?;
-        self.session_omml_disabled_reason
-            .map(|reason| match self.session_source_app.as_deref() {
-                Some("wps_slides") => self.tr(TextKey::SessionWpsOmmlUnsupported),
-                Some("powerpoint") => self.tr(TextKey::SessionPowerpointOmmlUnsupported),
-                _ => reason,
+        self.office.session.as_ref()?;
+        self.office
+            .session_source_app
+            .as_deref()
+            .and_then(|source| {
+                let key = match source {
+                    "wps_slides" => TextKey::SessionWpsOmmlUnsupported,
+                    "powerpoint" => TextKey::SessionPowerpointOmmlUnsupported,
+                    _ => return None,
+                };
+                Some(self.tr(key))
             })
     }
 
@@ -500,36 +442,36 @@ impl App {
         save: bool,
         save_file: impl FnOnce(&str, &str, &str) -> Option<PathBuf>,
     ) {
-        if self.busy {
+        if self.office.busy {
             return;
         }
-        if save && self.target != "mathtype" {
+        if save && self.target() != DocumentTarget::Mathtype {
             if let Some(reason) = self.omml_disabled_reason() {
                 self.status = reason.into();
                 return;
             }
         }
-        if save && self.command_input.is_some() {
-            self.status = self.tr(TextKey::SessionCompleteCommand).into();
+        if save && self.canvas_input.command_input.is_some() {
+            self.status = TextKey::SessionCompleteCommand.into();
             return;
         }
-        if save && self.draft_dirty {
-            self.status = self.tr(TextKey::SessionWaitValid).into();
+        if save && self.source.draft_dirty {
+            self.status = TextKey::SessionWaitValid.into();
             return;
         }
-        if save && self.session.is_some() {
-            let math = self.editor.math();
-            if self.target == "omml" {
+        if save && self.office.session.is_some() {
+            let math = self.document.editor.math();
+            if self.target() == DocumentTarget::Omml {
                 if let Some(unsupported) = eqntide::check_omml_unsupported(&math) {
-                    self.status = self.tr_fmt(
+                    self.status = crate::status::StatusMessage::format(
                         TextKey::SessionOmmlUnsupported,
                         &[("unsupported", unsupported)],
                     );
                     return;
                 }
-            } else if self.target == "mathtype" {
+            } else if self.target() == DocumentTarget::Mathtype {
                 if let Some(unsupported) = eqntide::check_mathtype_unsupported(&math) {
-                    self.status = self.tr_fmt(
+                    self.status = crate::status::StatusMessage::format(
                         TextKey::SessionMathtypeUnsupported,
                         &[("unsupported", unsupported)],
                     );
@@ -537,7 +479,7 @@ impl App {
                 }
             }
         }
-        if self.session.is_none() && save {
+        if self.office.session.is_none() && save {
             self.dismiss_save_format_menu();
             let format = self.persisted.save_format;
             let filter = self.tr(match format {
@@ -547,11 +489,11 @@ impl App {
             });
             let extension = format.extension();
             if let Some(path) = save_file(filter, extension, &format!("equation.{extension}")) {
-                self.busy = true;
-                let math = self.editor.math();
-                let committed_source = self.editor.committed_source().map(str::to_owned);
-                let font_pt = self.font_pt;
-                let notation = self.symbol_notation;
+                self.office.busy = true;
+                let math = self.document.editor.math();
+                let committed_source = self.document.editor.committed_source().map(str::to_owned);
+                let font_pt = self.font_pt();
+                let notation = self.persisted.symbol_notation;
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
                     let result = standalone_export::export_standalone(
@@ -562,7 +504,7 @@ impl App {
                         notation,
                         format,
                     );
-                    let _ = tx.send(Event::Finished(result));
+                    let _ = tx.send(Event::Finished(result.map_err(StatusMessage::from)));
                 });
             }
             return;
@@ -570,16 +512,17 @@ impl App {
         if save {
             self.flush_settings();
         }
-        self.busy = true;
-        let session = self.session.clone();
-        let mathml = self.editor.math().to_xml();
-        let committed_latex = self.editor.committed_source().map(str::to_owned);
-        let font = self.font_pt;
-        let mode = self.target.clone();
-        let symbol_notation = self.symbol_notation;
+        self.office.busy = true;
+        let session = self.office.session.clone();
+        let mathml = self.document.editor.math().to_xml();
+        let committed_latex = self.document.editor.committed_source().map(str::to_owned);
+        let font = self.font_pt();
+        let mode = self.target();
+        let symbol_notation = self.persisted.symbol_notation;
         let tx = self.tx.clone();
-        let queued: Vec<_> = if matches!(self.pending, Some(Intent::Close)) {
-            self.queue
+        let queued: Vec<_> = if matches!(self.office.pending, Some(Intent::Close)) {
+            self.office
+                .queue
                 .iter()
                 .filter(|req| !req.session_id.is_empty())
                 .map(|req| req.session_id.clone())
@@ -619,28 +562,29 @@ impl App {
     /// Flush persisted settings and start the bounded close-drain timer before closing the window.
     pub(super) fn begin_close(&mut self, ctx: &egui::Context) {
         self.flush_settings();
-        self.close_deadline = Some(Instant::now() + Duration::from_secs(3));
-        self.busy = true;
-        self.status = self.tr(TextKey::SessionReturning).into();
+        self.office.close_deadline = Some(Instant::now() + Duration::from_secs(3));
+        self.office.busy = true;
+        self.status = TextKey::SessionReturning.into();
         ctx.request_repaint();
     }
 
     /// Close the native viewport once pending bridge HTTP responses finish or the deadline expires.
     pub(super) fn drain_before_close(&mut self, ctx: &egui::Context) {
-        if let Some(deadline) = self.close_deadline {
+        if let Some(deadline) = self.office.close_deadline {
             let now = Instant::now();
             // Give the client's next long-poll a brief chance to arrive, then
             // wait for active response writes, with a bounded shutdown timeout.
             let grace_elapsed = now >= deadline - Duration::from_millis(2500);
             if grace_elapsed
                 && (self
+                    .office
                     .bridge
                     .as_ref()
                     .is_none_or(|server| server.pending_requests() == 0)
                     || now >= deadline)
             {
-                self.close_deadline = None;
-                self.allow_close = true;
+                self.office.close_deadline = None;
+                self.office.allow_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             } else {
                 ctx.request_repaint_after(Duration::from_millis(20));
@@ -650,13 +594,13 @@ impl App {
 
     /// Returns `true` when saving is permitted (no in-flight session post, batch job, or modal).
     pub(super) fn can_save(&self) -> bool {
-        !self.busy
-            && !self.batch_run.running
-            && self.pending.is_none()
-            && !self.allow_close
+        !self.office.busy
+            && !self.batch.batch_run.running
+            && self.office.pending.is_none()
+            && !self.office.allow_close
             && self.matrix_dialog.is_none()
-            && self.shortcut_conflict.is_none()
-            && self.batch_details.is_none()
+            && self.shortcut_ui.shortcut_conflict.is_none()
+            && self.batch.batch_details.is_none()
     }
 
     /// Extracts `Ctrl/Cmd+S` before child widgets see it so saving runs after frame edits settle.
@@ -682,9 +626,10 @@ impl App {
     /// Return the currently selected MathML subtree, or the full equation when no selection is active.
     pub(super) fn selected_equation(&self) -> MathNode {
         let math = self
+            .document
             .editor
             .selected_math()
-            .unwrap_or_else(|| self.editor.math());
+            .unwrap_or_else(|| self.document.editor.math());
         if math.tag == "math" {
             math
         } else {
@@ -695,6 +640,42 @@ impl App {
     /// Copies the selected equation (or full equation if empty selection) to the clipboard as LaTeX.
     pub(super) fn copy_selection_latex(&self, ctx: &egui::Context) {
         ctx.copy_text(self.selected_equation().to_latex());
+    }
+
+    /// Synchronizes the active output target mode (`omml` or `mathtype`) with the local bridge.
+    pub(super) fn sync_bridge_target(&self) {
+        if let Some(ref server) = self.office.bridge {
+            let _ = server
+                .session_manager()
+                .set_target_mode(self.target().as_str());
+            return;
+        }
+        if !self.office.bridge_ready || cfg!(test) {
+            return;
+        }
+        let target = self.target();
+        std::thread::spawn(move || {
+            let _ = crate::runtime::post("/target", &serde_json::json!({ "target_mode": target }));
+        });
+    }
+
+    /// Returns `true` when the active equation differs from the initial/saved baseline.
+    ///
+    /// Starting with an empty equation (`saved_empty`) and remaining empty (or returning to empty)
+    /// does not count as dirty even if font size or target mode changed, whereas clearing a
+    /// pre-existing equation does count as dirty.
+    pub(super) fn is_dirty(&self) -> bool {
+        let current_empty = self.source.latex.trim().is_empty()
+            && self.canvas_input.command_input.is_none()
+            && (self.document.editor.math().children.is_empty() || self.source.draft_dirty);
+        if self.document.saved_empty && current_empty {
+            return false;
+        }
+        self.source.draft_dirty
+            || self.canvas_input.command_input.is_some()
+            || self.document.editor.math().to_xml() != self.document.saved_xml
+            || self.font_pt() != self.document.saved_font
+            || self.target() != self.document.saved_mode
     }
 }
 

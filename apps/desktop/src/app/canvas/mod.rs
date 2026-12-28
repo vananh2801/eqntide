@@ -17,8 +17,10 @@ mod hit_test;
 mod mode_popup;
 mod navigation;
 mod painting;
+mod rendering;
 mod selection;
 mod source_completion;
+mod source_edit;
 mod structural;
 mod zoom;
 

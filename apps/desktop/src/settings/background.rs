@@ -1,6 +1,8 @@
-//! Background conversion stages.
+//! Managed wallpaper files, image decoding and accent extraction.
 
 use super::*;
+use crate::i18n::TextKey;
+use crate::status::StatusMessage;
 
 /// Accept only single-component filenames without directory separators or traversal.
 pub(crate) fn sanitize_background_filename(name: &str) -> Option<String> {
@@ -120,14 +122,18 @@ pub(crate) fn import_background_image(
     source_path: &Path,
     settings_path: &Path,
     previous_filename: Option<&str>,
-) -> Result<ImportedBackground, String> {
+) -> Result<ImportedBackground, StatusMessage> {
     let reader = ImageReader::open(source_path)
-        .map_err(|err| format!("Could not open background image: {err}"))?
+        .map_err(|err| {
+            StatusMessage::with_detail(TextKey::SettingsBackgroundOpenError, "err", err)
+        })?
         .with_guessed_format()
-        .map_err(|err| format!("Could not read background image format: {err}"))?;
-    let mut img = reader
-        .decode()
-        .map_err(|err| format!("Could not decode background image: {err}"))?;
+        .map_err(|err| {
+            StatusMessage::with_detail(TextKey::SettingsBackgroundFormatError, "err", err)
+        })?;
+    let mut img = reader.decode().map_err(|err| {
+        StatusMessage::with_detail(TextKey::SettingsBackgroundDecodeError, "err", err)
+    })?;
     if img.width().max(img.height()) > MAX_BACKGROUND_EDGE {
         img = img.resize(
             MAX_BACKGROUND_EDGE,
@@ -139,17 +145,19 @@ pub(crate) fn import_background_image(
     let rgba = img.to_rgba8();
     let (width, height) = rgba.dimensions();
     if width == 0 || height == 0 {
-        return Err("Background image has zero dimensions.".into());
+        return Err(TextKey::SettingsBackgroundZeroDimensions.into());
     }
     let accent = extract_background_accent(rgba.as_raw(), width, height);
 
     let parent = config_parent_dir(settings_path);
-    std::fs::create_dir_all(parent)
-        .map_err(|err| format!("Could not create config directory: {err}"))?;
+    std::fs::create_dir_all(parent).map_err(|err| {
+        StatusMessage::with_detail(TextKey::SettingsBackgroundConfigError, "err", err)
+    })?;
     let filename = format!("{MANAGED_BACKGROUND_PREFIX}{}.png", uuid::Uuid::new_v4());
     let dest_path = parent.join(&filename);
-    let mut temp = tempfile::NamedTempFile::new_in(parent)
-        .map_err(|err| format!("Could not create temporary background file: {err}"))?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|err| {
+        StatusMessage::with_detail(TextKey::SettingsBackgroundTemporaryError, "err", err)
+    })?;
     {
         let encoder = PngEncoder::new_with_quality(
             temp.as_file_mut(),
@@ -159,19 +167,24 @@ pub(crate) fn import_background_image(
         if has_alpha {
             encoder
                 .write_image(rgba.as_raw(), width, height, ExtendedColorType::Rgba8)
-                .map_err(|err| format!("Could not encode background image: {err}"))?;
+                .map_err(|err| {
+                    StatusMessage::with_detail(TextKey::SettingsBackgroundEncodeError, "err", err)
+                })?;
         } else {
             let rgb = image::DynamicImage::ImageRgba8(rgba.clone()).into_rgb8();
             encoder
                 .write_image(rgb.as_raw(), width, height, ExtendedColorType::Rgb8)
-                .map_err(|err| format!("Could not encode background image: {err}"))?;
+                .map_err(|err| {
+                    StatusMessage::with_detail(TextKey::SettingsBackgroundEncodeError, "err", err)
+                })?;
         }
     }
-    temp.as_file_mut()
-        .sync_all()
-        .map_err(|err| format!("Could not flush background image: {err}"))?;
-    temp.persist(&dest_path)
-        .map_err(|err| format!("Could not save background image: {}", err.error))?;
+    temp.as_file_mut().sync_all().map_err(|err| {
+        StatusMessage::with_detail(TextKey::SettingsBackgroundFlushError, "err", err)
+    })?;
+    temp.persist(&dest_path).map_err(|err| {
+        StatusMessage::with_detail(TextKey::SettingsBackgroundSaveError, "err", err.error)
+    })?;
 
     if let Some(prev) = previous_filename {
         if prev != filename {
@@ -192,7 +205,7 @@ pub(crate) fn import_background_image(
 pub(crate) fn prepare_background_import(
     source_path: &Path,
     settings_path: Option<&Path>,
-) -> Result<PreparedBackground, String> {
+) -> Result<PreparedBackground, StatusMessage> {
     if let Some(settings_path) = settings_path {
         let imported = import_background_image(source_path, settings_path, None)?;
         let image = egui::ColorImage::from_rgba_unmultiplied(
@@ -207,12 +220,16 @@ pub(crate) fn prepare_background_import(
     }
 
     let reader = ImageReader::open(source_path)
-        .map_err(|err| format!("Could not open background image: {err}"))?
+        .map_err(|err| {
+            StatusMessage::with_detail(TextKey::SettingsBackgroundOpenError, "err", err)
+        })?
         .with_guessed_format()
-        .map_err(|err| format!("Could not read background image format: {err}"))?;
-    let mut img = reader
-        .decode()
-        .map_err(|err| format!("Could not decode background image: {err}"))?;
+        .map_err(|err| {
+            StatusMessage::with_detail(TextKey::SettingsBackgroundFormatError, "err", err)
+        })?;
+    let mut img = reader.decode().map_err(|err| {
+        StatusMessage::with_detail(TextKey::SettingsBackgroundDecodeError, "err", err)
+    })?;
     if img.width().max(img.height()) > MAX_BACKGROUND_EDGE {
         img = img.resize(
             MAX_BACKGROUND_EDGE,
@@ -223,7 +240,7 @@ pub(crate) fn prepare_background_import(
     let rgba = img.to_rgba8();
     let (width, height) = rgba.dimensions();
     if width == 0 || height == 0 {
-        return Err("Background image has zero dimensions.".into());
+        return Err(TextKey::SettingsBackgroundZeroDimensions.into());
     }
     let accent = extract_background_accent(rgba.as_raw(), width, height);
     let filename = source_path
@@ -244,20 +261,24 @@ pub(crate) fn prepare_background_import(
 pub(crate) fn load_managed_background(
     settings_path: &Path,
     filename: &str,
-) -> Result<LoadedBackground, String> {
+) -> Result<LoadedBackground, StatusMessage> {
     let path = resolve_managed_background_path(settings_path, filename)
-        .ok_or_else(|| "Invalid managed background filename.".to_string())?;
+        .ok_or_else(|| StatusMessage::from(TextKey::SettingsBackgroundInvalidFilename))?;
     let reader = ImageReader::open(&path)
-        .map_err(|err| format!("Could not open managed background: {err}"))?
+        .map_err(|err| {
+            StatusMessage::with_detail(TextKey::SettingsBackgroundManagedOpenError, "err", err)
+        })?
         .with_guessed_format()
-        .map_err(|err| format!("Could not detect managed background format: {err}"))?;
-    let img = reader
-        .decode()
-        .map_err(|err| format!("Could not decode managed background: {err}"))?;
+        .map_err(|err| {
+            StatusMessage::with_detail(TextKey::SettingsBackgroundManagedFormatError, "err", err)
+        })?;
+    let img = reader.decode().map_err(|err| {
+        StatusMessage::with_detail(TextKey::SettingsBackgroundManagedDecodeError, "err", err)
+    })?;
     let rgba = img.to_rgba8();
     let (width, height) = rgba.dimensions();
     if width == 0 || height == 0 {
-        return Err("Managed background image has zero dimensions.".into());
+        return Err(TextKey::SettingsBackgroundManagedZeroDimensions.into());
     }
     let accent = extract_background_accent(rgba.as_raw(), width, height);
     Ok(LoadedBackground {

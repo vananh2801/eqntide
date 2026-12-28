@@ -63,13 +63,15 @@ fn save_failure_does_not_publish() {
 fn pin_capacity_move_swap_and_cancel() {
     let mut app = app();
     for index in 0..10 {
-        app.editor.replace(&formula(&format!("x_{{{index}}}")));
-        app.editor.select_all();
+        app.document
+            .editor
+            .replace(&formula(&format!("x_{{{index}}}")));
+        app.document.editor.select_all();
         app.pin_selection();
     }
     assert_eq!(app.pins.store.slots.iter().flatten().count(), 10);
-    app.editor.replace(&formula("z"));
-    app.editor.select_all();
+    app.document.editor.replace(&formula("z"));
+    app.document.editor.select_all();
     app.pin_selection();
     assert!(app.pins.pending.is_some());
     let before = app.pins.store.slots.clone();
@@ -90,23 +92,23 @@ fn pin_capacity_move_swap_and_cancel() {
 #[test]
 fn quick_recall_replacement_and_undo_keep_snapshot() {
     let mut app = app();
-    app.editor.replace(&formula(r"\frac{a}{b}"));
-    app.editor.select_all();
+    app.document.editor.replace(&formula(r"\frac{a}{b}"));
+    app.document.editor.select_all();
     app.pin_selection();
     let snapshot = app.pins.store.slots[0].clone();
     app.pin_selection();
     assert!(!app.has_pin_removal_confirmation());
     assert_eq!(app.pins.store.slots[0], snapshot);
-    app.editor.replace(&formula("z"));
-    app.editor.select_all();
+    app.document.editor.replace(&formula("z"));
+    app.document.editor.select_all();
     app.handle_canvas_text(r"\pin1");
     assert!(!app.pins.open);
     assert_eq!(
-        app.editor.math().to_latex(),
+        app.document.editor.math().to_latex(),
         snapshot.clone().unwrap().to_latex()
     );
-    app.editor.undo();
-    assert_eq!(app.editor.math().to_latex(), "z");
+    app.document.editor.undo();
+    assert_eq!(app.document.editor.math().to_latex(), "z");
     assert_eq!(app.pins.store.slots[0], snapshot);
 }
 
@@ -116,11 +118,11 @@ fn empty_digit_backspace_and_pi() {
     app.handle_canvas_text(r"\pin0");
     assert!(app.pins.open);
     assert_eq!(app.pins.selected, 9);
-    assert!(app.editor.math().children.is_empty());
+    assert!(app.document.editor.math().children.is_empty());
     app.handle_pin_key(egui::Key::Backspace, egui::Modifiers::NONE);
-    assert_eq!(app.command_input.as_ref().unwrap().name, "pi");
-    assert!(app.commit_command(true));
-    assert!(app.editor.math().to_latex().contains(r"\pi"));
+    assert_eq!(app.canvas_input.command_input.as_ref().unwrap().name, "pi");
+    assert!(app.commit_command());
+    assert!(app.document.editor.math().to_latex().contains(r"\pi"));
 }
 
 fn frame(app: &mut App, context: &egui::Context, events: Vec<egui::Event>) {
@@ -134,7 +136,7 @@ fn frame(app: &mut App, context: &egui::Context, events: Vec<egui::Event>) {
             ..Default::default()
         },
         |ui| {
-            app.keyboard_handled = false;
+            app.navigation.keyboard_handled = false;
             app.draw_pin_toolbar(ui);
         },
     );
@@ -194,7 +196,7 @@ fn pointer_swap_move_and_trash_keep_other_slots() {
     assert!(app.pins.removal.is_some());
     assert!(app.confirm_pin_removal());
     assert!(app.pins.store.slots[2].is_none());
-    assert!(app.editor.math().children.is_empty());
+    assert!(app.document.editor.math().children.is_empty());
 }
 
 #[test]
@@ -214,23 +216,23 @@ fn keyboard_move_digit_and_theme_previews() {
     assert!(app.pins.store.slots[0].is_none());
     assert!(app.pins.store.slots[1].is_some());
     app.handle_pin_text("2");
-    assert_eq!(app.editor.math().to_latex(), "x");
+    assert_eq!(app.document.editor.math().to_latex(), "x");
     assert!(!app.pins.open);
 }
 
 #[test]
 fn partial_selection_and_non_math_input_do_not_capture_whole_equation() {
     let mut app = app();
-    app.editor.replace(&formula("a+b"));
-    let row = app.editor.root().children[0].id;
-    app.editor.set_caret(
+    app.document.editor.replace(&formula("a+b"));
+    let row = app.document.editor.root().children[0].id;
+    app.document.editor.set_caret(
         eqntide_editor::Caret {
             node: row,
             offset: 0,
         },
         false,
     );
-    app.editor.set_caret(
+    app.document.editor.set_caret(
         eqntide_editor::Caret {
             node: row,
             offset: 1,
@@ -239,9 +241,9 @@ fn partial_selection_and_non_math_input_do_not_capture_whole_equation() {
     );
     app.pin_selection();
     assert_eq!(app.pins.store.slots[0].as_ref().unwrap().to_latex(), "a");
-    app.editor.replace(&formula(r"\text{hello}"));
-    let text = app.editor.root().children[0].id;
-    app.editor.set_caret(
+    app.document.editor.replace(&formula(r"\text{hello}"));
+    let text = app.document.editor.root().children[0].id;
+    app.document.editor.set_caret(
         eqntide_editor::Caret {
             node: text,
             offset: 0,
@@ -249,30 +251,34 @@ fn partial_selection_and_non_math_input_do_not_capture_whole_equation() {
         false,
     );
     app.handle_canvas_text(r"\pin1");
-    assert!(app.command_input.is_none());
+    assert!(app.canvas_input.command_input.is_none());
     assert!(!app.pins.open);
 }
 
 #[test]
 fn fixed_pin_shortcut_rejects_palette_assignment_and_ignores_legacy_customization() {
     let mut app = app();
-    app.editor.replace(&formula("x"));
-    app.editor.select_all();
+    app.document.editor.replace(&formula("x"));
+    app.document.editor.select_all();
     let chord = PIN_SELECTION_SHORTCUT;
     assert_eq!(
         crate::shortcuts::reserved_system_action(chord),
-        Some("Pin selection")
+        Some(crate::i18n::TextKey::ShortcutsSystemPinSelection)
     );
     assert_eq!(
-        app.shortcuts.check_assignment(r"\frac{#?}{#?}", chord),
-        Err(crate::shortcuts::ShortcutConflict::System("Pin selection"))
+        app.shortcut_ui
+            .shortcuts
+            .check_assignment(r"\frac{#?}{#?}", chord),
+        Err(crate::shortcuts::ShortcutConflict::System(
+            crate::i18n::TextKey::ShortcutsSystemPinSelection
+        ))
     );
     let legacy = serde_json::json!({"pin_shortcut":"Ctrl+Alt+D", "palette_shortcuts":{r"\frac{#?}{#?}":"Ctrl+D"}});
     app.apply_settings(
         crate::settings::Settings::merge_from_object(legacy.as_object().unwrap()),
         None,
     );
-    assert!(app.shortcuts.source_for(chord).is_none());
+    assert!(app.shortcut_ui.shortcuts.source_for(chord).is_none());
     let mut modifiers = egui::Modifiers::COMMAND;
     modifiers.alt = true;
     assert!(!app.handle_pin_key(egui::Key::D, modifiers));
@@ -287,10 +293,10 @@ fn character_events_and_combined_recall_preserve_following_text() {
     for character in r"\pin0x".chars() {
         app.handle_canvas_text(&character.to_string());
     }
-    assert_eq!(app.editor.math().to_latex(), "zx");
-    app.editor.replace(&formula(""));
+    assert_eq!(app.document.editor.math().to_latex(), "zx");
+    app.document.editor.replace(&formula(""));
     app.handle_canvas_text(r"\pin0y");
-    assert_eq!(app.editor.math().to_latex(), "zy");
+    assert_eq!(app.document.editor.math().to_latex(), "zy");
 }
 
 #[test]
@@ -307,7 +313,7 @@ fn cancel_pointer_drag_and_replacement_preserve_saved_state() {
     app.activate_pin(0);
     assert_eq!(app.pins.store.slots[0], Some(formula("y")));
     assert!(app.pins.pending.is_none());
-    assert!(app.editor.math().children.is_empty());
+    assert!(app.document.editor.math().children.is_empty());
 }
 
 fn full_frame(
@@ -355,9 +361,9 @@ fn complete_shell_digit_key_and_text_insert_exactly_once() {
         &context,
         vec![key_event(egui::Key::Num1), egui::Event::Text("1".into())],
     );
-    assert_eq!(app.editor.math().to_latex(), "x");
+    assert_eq!(app.document.editor.math().to_latex(), "x");
     assert!(!app.pins.open);
-    assert!(app.command_input.is_none());
+    assert!(app.canvas_input.command_input.is_none());
 }
 
 #[test]
@@ -369,7 +375,7 @@ fn complete_shell_backspace_restores_pi_buffer() {
     full_frame(&mut app, &context, vec![egui::Event::Text(r"\pin".into())]);
     full_frame(&mut app, &context, vec![]);
     full_frame(&mut app, &context, vec![key_event(egui::Key::Backspace)]);
-    assert_eq!(app.command_input.as_ref().unwrap().name, "pi");
+    assert_eq!(app.canvas_input.command_input.as_ref().unwrap().name, "pi");
 }
 
 #[test]
@@ -481,8 +487,8 @@ fn preview_and_action_icons_paint_at_exact_device_pixels() {
         output.textures_delta.clear();
         let textures = [
             app.pins.previews.values().next().unwrap().texture.id(),
-            app.ui_icons.get("trash").unwrap().id(),
-            app.ui_icons.get("grip-vertical").unwrap().id(),
+            app.palette.ui_icons.get("trash").unwrap().id(),
+            app.palette.ui_icons.get("grip-vertical").unwrap().id(),
         ];
         let manager = context.tex_manager();
         let manager = manager.read();
@@ -579,9 +585,9 @@ fn headerless_rows_reserve_number_gutter_and_clear_action_spacing() {
 #[test]
 fn outside_click_cancels_command_picker_without_changing_selection() {
     let mut app = app();
-    app.editor.replace(&formula("a+b"));
-    app.editor.select_all();
-    let original = app.editor.selected_math();
+    app.document.editor.replace(&formula("a+b"));
+    app.document.editor.select_all();
+    let original = app.document.editor.selected_math();
     let context = egui::Context::default();
     full_frame(&mut app, &context, vec![]);
     context.memory_mut(|memory| memory.request_focus(egui::Id::unique("equation-canvas")));
@@ -602,8 +608,8 @@ fn outside_click_cancels_command_picker_without_changing_selection() {
     );
     full_frame(&mut app, &context, vec![pointer(outside, false)]);
     assert!(!app.pins.open);
-    assert!(app.command_input.is_none());
-    assert_eq!(app.editor.selected_math(), original);
+    assert!(app.canvas_input.command_input.is_none());
+    assert_eq!(app.document.editor.selected_math(), original);
     full_frame(&mut app, &context, vec![]);
     assert!(!app.pins.open);
 }
@@ -733,15 +739,15 @@ fn removal_failure_preserves_confirmation_and_saved_snapshot() {
 #[test]
 fn star_only_pins_selection_or_opens_picker_without_unpinning() {
     let mut app = app();
-    app.editor.replace(&formula("x"));
-    app.editor.select_all();
+    app.document.editor.replace(&formula("x"));
+    app.document.editor.select_all();
     app.pin_selection();
     let snapshot = app.pins.store.slots.clone();
     app.pin_selection();
     assert!(!app.has_pin_removal_confirmation());
     assert_eq!(app.pins.store.slots, snapshot);
     assert!(!app.pins.open);
-    app.editor.replace(&formula("y"));
+    app.document.editor.replace(&formula("y"));
     app.pin_selection();
     assert!(app.pins.open);
     assert_eq!(app.pins.store.slots, snapshot);
@@ -855,13 +861,13 @@ fn single_wide_pin_has_centered_artwork_and_no_dropdown_icon() {
             (points[1].y - points[0].y).abs() >= 20.0)));
 
     for name in ["chevron-down", "caret-down", "caret-up"] {
-        if let Some(icon) = app.ui_icons.get(name) {
+        if let Some(icon) = app.palette.ui_icons.get(name) {
             assert!(!output.shapes.iter().any(|clipped| matches!(&clipped.shape,
                 egui::Shape::Rect(shape) if shape.rect.intersects(button)
                     && shape.brush.as_ref().is_some_and(|brush| brush.fill_texture_id == icon.id()))));
         }
     }
-    let texture = app.ui_icons.get("pin").unwrap().id();
+    let texture = app.palette.ui_icons.get("pin").unwrap().id();
     let icon = output
         .shapes
         .iter()
@@ -897,7 +903,7 @@ fn pin_picker_suspends_canvas_caret_blink_until_dismissed() {
         assert!(app.is_canvas_caret_visible(ui));
         app.open_pins();
         assert!(!app.is_canvas_caret_visible(ui));
-        assert!(app.caret_blink.is_none());
+        assert!(app.canvas_input.caret_blink.is_none());
     });
     output.textures_delta.clear();
     for time in [0.4, 1.0, 1.6] {
@@ -908,7 +914,7 @@ fn pin_picker_suspends_canvas_caret_blink_until_dismissed() {
             },
             |ui| {
                 assert!(!app.is_canvas_caret_visible(ui));
-                assert!(app.caret_blink.is_none());
+                assert!(app.canvas_input.caret_blink.is_none());
             },
         );
         output.textures_delta.clear();
@@ -924,21 +930,25 @@ fn pin_picker_suspends_canvas_caret_blink_until_dismissed() {
 fn both_canvas_mouse_buttons_preserve_caret_and_selection_during_picker_dismissal() {
     for button in [egui::PointerButton::Primary, egui::PointerButton::Secondary] {
         let mut app = app();
-        app.editor.replace(&formula("a+b+c"));
-        app.editor.select_all();
-        app.rendered = Some(crate::Rendered {
-            preview: eqntide::render::render_interactive(&app.editor.math(), 12.0).unwrap(),
+        app.document.editor.replace(&formula("a+b+c"));
+        app.document.editor.select_all();
+        app.canvas_render.rendered = Some(crate::Rendered {
+            preview: eqntide::render::render_interactive(&app.document.editor.math(), 12.0)
+                .unwrap(),
             placeholders: vec![],
             image: egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
         });
-        app.requested_key = app.render_key;
+        app.canvas_render.requested_key = app.canvas_render.render_key;
         let context = egui::Context::default();
         full_frame(&mut app, &context, vec![]);
         app.open_pins();
         full_frame(&mut app, &context, vec![]);
-        assert!(!app.render_busy);
-        let caret = app.editor.caret();
-        let selected = app.editor.selected_math();
+        assert_eq!(
+            app.canvas_render.requested_key,
+            app.canvas_render.render_key
+        );
+        let caret = app.document.editor.caret();
+        let selected = app.document.editor.selected_math();
         let canvas = context
             .read_response(egui::Id::unique("equation-canvas"))
             .unwrap()
@@ -959,8 +969,8 @@ fn both_canvas_mouse_buttons_preserve_caret_and_selection_during_picker_dismissa
                     },
                 ],
             );
-            assert_eq!(app.editor.caret(), caret);
-            assert_eq!(app.editor.selected_math(), selected);
+            assert_eq!(app.document.editor.caret(), caret);
+            assert_eq!(app.document.editor.selected_math(), selected);
         }
         assert!(!egui::Popup::is_any_open(&context));
     }
@@ -981,7 +991,7 @@ fn paste_while_hovering_source_box_routes_away_from_pin_picker() {
         .right_bottom()
         - egui::vec2(20.0, 12.0);
     assert!(!app.pins.popup.unwrap().contains(position));
-    let previous = app.editor.math();
+    let previous = app.document.editor.math();
     let latex = r"\frac{a}{b}+\sqrt{x}";
     full_frame(
         &mut app,
@@ -992,9 +1002,9 @@ fn paste_while_hovering_source_box_routes_away_from_pin_picker() {
         ],
     );
     assert!(!app.pins.open);
-    assert_eq!(app.latex, latex);
-    assert_eq!(app.editor.math(), previous);
-    assert!(app.draft_dirty);
+    assert_eq!(app.source.latex, latex);
+    assert_eq!(app.document.editor.math(), previous);
+    assert!(app.source.draft_dirty);
     assert!(context.memory(|memory| memory.has_focus(source_id)));
 }
 
@@ -1010,9 +1020,9 @@ fn focused_source_box_accepts_raw_latex_paste() {
         &context,
         vec![egui::Event::Paste(r"\int_0^1 x dx".into())],
     );
-    assert_eq!(app.latex, r"\int_0^1 x dx");
-    assert!(app.draft_dirty);
-    assert!(app.command_input.is_none());
+    assert_eq!(app.source.latex, r"\int_0^1 x dx");
+    assert!(app.source.draft_dirty);
+    assert!(app.canvas_input.command_input.is_none());
 }
 
 #[test]
@@ -1029,17 +1039,20 @@ fn command_popup_paste_edits_buffer_before_enter_inserts() {
         &context,
         vec![egui::Event::Paste(r"\frac{a}{b}".into())],
     );
-    assert_eq!(app.command_input.as_ref().unwrap().name, r"frac{a}{b}");
-    assert!(app.editor.math().children.is_empty());
+    assert_eq!(
+        app.canvas_input.command_input.as_ref().unwrap().name,
+        r"frac{a}{b}"
+    );
+    assert!(app.document.editor.math().children.is_empty());
     full_frame(&mut app, &context, vec![key_event(egui::Key::Enter)]);
-    assert!(app.command_input.is_none());
-    assert_eq!(app.editor.math().to_latex(), r"\frac{a}{b}");
+    assert!(app.canvas_input.command_input.is_none());
+    assert_eq!(app.document.editor.math().to_latex(), r"\frac{a}{b}");
 }
 
 #[test]
 fn paste_on_first_command_frame_is_buffered_exactly_once() {
     let mut app = app();
-    app.command_input = Some(crate::commands::Input::opened());
+    app.canvas_input.command_input = Some(crate::commands::Input::opened());
     let context = egui::Context::default();
     let mut output = context.run_ui(
         egui::RawInput {
@@ -1049,8 +1062,11 @@ fn paste_on_first_command_frame_is_buffered_exactly_once() {
         |ui| app.handle_canvas_keyboard(ui),
     );
     output.textures_delta.clear();
-    assert_eq!(app.command_input.as_ref().unwrap().name, "sqrt{x}");
-    assert!(app.editor.math().children.is_empty());
+    assert_eq!(
+        app.canvas_input.command_input.as_ref().unwrap().name,
+        "sqrt{x}"
+    );
+    assert!(app.document.editor.math().children.is_empty());
 }
 
 #[test]
@@ -1081,8 +1097,8 @@ fn source_focus_enables_star_and_opens_source_picker() {
 #[test]
 fn hovering_source_keeps_star_and_pin_shortcut_enabled() {
     let mut app = app();
-    app.editor.replace(&formula("x"));
-    app.editor.select_all();
+    app.document.editor.replace(&formula("x"));
+    app.document.editor.select_all();
     let context = egui::Context::default();
     full_frame(&mut app, &context, vec![]);
     let position = context
@@ -1120,8 +1136,8 @@ fn hovering_source_keeps_star_and_pin_shortcut_enabled() {
 #[test]
 fn source_focus_never_pins_stale_canvas_selection() {
     let mut app = app();
-    app.editor.replace(&formula("x"));
-    app.editor.select_all();
+    app.document.editor.replace(&formula("x"));
+    app.document.editor.select_all();
     let context = egui::Context::default();
     full_frame(&mut app, &context, vec![]);
     context.memory_mut(|memory| memory.request_focus(egui::Id::unique("latex-source")));
@@ -1152,7 +1168,7 @@ fn source_hover_keeps_pin_command_recall_enabled() {
             egui::Event::Text(r"\pin1".into()),
         ],
     );
-    assert_eq!(app.editor.math().to_latex(), "z");
+    assert_eq!(app.document.editor.math().to_latex(), "z");
     assert!(!app.pins.open);
     assert!(app.pins.toolbar_enabled);
 }
@@ -1215,7 +1231,7 @@ fn fixed_pin_shortcut_is_read_only_in_taller_system_shortcuts_column() {
 
 fn prepare_source(app: &mut App, context: &egui::Context, text: &str, first: usize, last: usize) {
     full_frame(app, context, vec![]);
-    app.latex = text.into();
+    app.source.latex = text.into();
     let source = egui::Id::unique("latex-source");
     context.memory_mut(|memory| memory.request_focus(source));
     full_frame(app, context, vec![]);
@@ -1239,9 +1255,9 @@ fn typed_source_pin_opens_immediately_and_enter_replaces_trigger_with_undo() {
     full_frame(&mut app, &context, vec![egui::Event::Text(r"\pin".into())]);
     assert!(app.pins.open);
     assert!(app.pins.source.is_some());
-    assert_eq!(app.latex, r"α+\pin");
+    assert_eq!(app.source.latex, r"α+\pin");
     full_frame(&mut app, &context, vec![key_event(egui::Key::Enter)]);
-    assert_eq!(app.latex, r"α+\frac{1}{2}");
+    assert_eq!(app.source.latex, r"α+\frac{1}{2}");
     assert!(!app.pins.open);
     assert!(context.memory(|memory| memory.has_focus(egui::Id::unique("latex-source"))));
     full_frame(
@@ -1255,7 +1271,7 @@ fn typed_source_pin_opens_immediately_and_enter_replaces_trigger_with_undo() {
             modifiers: egui::Modifiers::COMMAND,
         }],
     );
-    assert_eq!(app.latex, "α+");
+    assert_eq!(app.source.latex, "α+");
     assert!(!app.pins.open);
 }
 
@@ -1290,7 +1306,7 @@ fn source_picker_cancel_removes_only_the_newly_typed_trigger() {
             full_frame(&mut app, &context, vec![key_event(egui::Key::Escape)]);
         }
         assert!(!app.pins.open);
-        assert_eq!(app.latex, original);
+        assert_eq!(app.source.latex, original);
     }
 }
 
@@ -1305,7 +1321,7 @@ fn source_pin_insert_does_not_validate_surrounding_command() {
     full_frame(&mut app, &context, vec![key_event(egui::Key::Enter)]);
     assert!(!app.pins.open);
     let expected = format!(r"\in{}t", formula("xy").to_latex());
-    assert_eq!(app.latex, expected);
+    assert_eq!(app.source.latex, expected);
     let (generation, source) = app
         .take_latex_request(std::time::Instant::now() + std::time::Duration::from_secs(1))
         .unwrap();
@@ -1315,7 +1331,7 @@ fn source_pin_insert_does_not_validate_surrounding_command() {
         .send(crate::Event::Latex(generation, result))
         .unwrap();
     let output = full_frame(&mut app, &context, vec![]);
-    assert!(app.latex_error.is_some());
+    assert!(app.source.latex_error.is_some());
     assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape,
         egui::Shape::Text(text) if text.galley.text().starts_with("LaTeX error:"))));
 }
@@ -1323,8 +1339,8 @@ fn source_pin_insert_does_not_validate_surrounding_command() {
 #[test]
 fn source_selection_is_validated_before_pinning_without_canvas_fallback() {
     let mut app = app();
-    app.editor.replace(&formula("old"));
-    app.editor.select_all();
+    app.document.editor.replace(&formula("old"));
+    app.document.editor.select_all();
     let context = egui::Context::default();
     let valid = r"a+\frac{1}{2}+b";
     prepare_source(&mut app, &context, valid, 2, 13);
@@ -1338,13 +1354,19 @@ fn source_selection_is_validated_before_pinning_without_canvas_fallback() {
     prepare_source(&mut app, &context, invalid, 0, invalid.len());
     app.pin_selection();
     assert_eq!(app.pins.store.slots, saved);
-    assert!(app.status.contains("Cannot pin selection"));
+    assert!(app
+        .status
+        .localized(crate::i18n::Language::En)
+        .contains("Cannot pin selection"));
     let output = full_frame(&mut app, &context, vec![]);
     assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape,
         egui::Shape::Text(text) if text.galley.text().contains("Cannot pin selection"))));
     app.mark_source_changed(std::time::Instant::now());
     assert!(app.source_pin_error().is_none());
-    assert!(!app.status.contains("Cannot pin selection"));
+    assert!(!app
+        .status
+        .localized(crate::i18n::Language::En)
+        .contains("Cannot pin selection"));
 }
 
 #[test]
@@ -1355,10 +1377,10 @@ fn combined_source_pin_digit_and_source_shortcut_use_source_context() {
     prepare_source(&mut app, &context, "x+", 2, 2);
     full_frame(&mut app, &context, vec![egui::Event::Text(r"\pin0".into())]);
     full_frame(&mut app, &context, vec![]);
-    assert_eq!(app.latex, "x+z");
+    assert_eq!(app.source.latex, "x+z");
     assert!(!app.pins.open);
     prepare_source(&mut app, &context, r"\sqrt{x}", 0, 8);
-    let original = app.latex.clone();
+    let original = app.source.latex.clone();
     full_frame(
         &mut app,
         &context,
@@ -1370,7 +1392,7 @@ fn combined_source_pin_digit_and_source_shortcut_use_source_context() {
             modifiers: egui::Modifiers::COMMAND,
         }],
     );
-    assert_eq!(app.latex, original);
+    assert_eq!(app.source.latex, original);
     assert!(app
         .pins
         .store
@@ -1399,10 +1421,10 @@ fn source_picker_mouse_insertion_sets_cursor_for_backspace() {
             ],
         );
     }
-    assert_eq!(app.latex, r"x+\sqrt{x}");
+    assert_eq!(app.source.latex, r"x+\sqrt{x}");
     assert!(!app.pins.open);
     full_frame(&mut app, &context, vec![key_event(egui::Key::Backspace)]);
-    assert_eq!(app.latex, r"x+\sqrt{x");
+    assert_eq!(app.source.latex, r"x+\sqrt{x");
 }
 
 #[test]
@@ -1418,7 +1440,7 @@ fn source_full_capacity_replacement_preserves_selected_source() {
     assert!(app.pins.open);
     full_frame(&mut app, &context, vec![]);
     full_frame(&mut app, &context, vec![key_event(egui::Key::Enter)]);
-    assert_eq!(app.latex, r"\sqrt{x}");
+    assert_eq!(app.source.latex, r"\sqrt{x}");
     assert_eq!(
         app.pins.store.slots[0].as_ref().unwrap().to_latex(),
         r"\sqrt{x}"
@@ -1440,7 +1462,7 @@ fn escaped_backslash_before_pin_does_not_open_source_pin_picker() {
             !app.pins.open && app.pins.source.is_none(),
             "escaped `{escaped}` must not open pin picker"
         );
-        assert_eq!(app.latex, escaped);
+        assert_eq!(app.source.latex, escaped);
     }
 
     // Even preceding backslashes (`\\` row break + `\pin`) still open the pin picker.
@@ -1453,8 +1475,8 @@ fn escaped_backslash_before_pin_does_not_open_source_pin_picker() {
 #[test]
 fn source_and_canvas_selection_share_duplicate_identity() {
     let mut app = app();
-    app.editor.replace(&formula(r"\frac{1}{2}+x"));
-    app.editor.select_all();
+    app.document.editor.replace(&formula(r"\frac{1}{2}+x"));
+    app.document.editor.select_all();
     app.pin_selection();
     let saved = app.pins.store.slots.clone();
     let context = egui::Context::default();
@@ -1462,9 +1484,12 @@ fn source_and_canvas_selection_share_duplicate_identity() {
     prepare_source(&mut app, &context, text, 0, text.len());
     app.pin_selection();
     assert_eq!(app.pins.store.slots, saved);
-    assert!(app.status.contains("already pinned"));
+    assert!(app
+        .status
+        .localized(crate::i18n::Language::En)
+        .contains("already pinned"));
     full_frame(&mut app, &context, vec![]);
-    assert!(app.ui_icons.get("pin-pinned").is_some());
+    assert!(app.palette.ui_icons.get("pin-pinned").is_some());
 }
 
 #[test]
@@ -1529,7 +1554,7 @@ fn handle_drag_scrolls_to_hidden_slots_and_preserves_swap_or_gap() {
         assert_eq!(app.pins.store.slots, expected);
         assert!(app.pins.dragging.is_none());
         assert!(app.pins.open);
-        assert!(app.editor.math().children.is_empty());
+        assert!(app.document.editor.math().children.is_empty());
         frame(&mut app, &context, vec![]);
         let stopped = app.pins.rows[0].unwrap().top();
         for _ in 0..8 {
@@ -1664,7 +1689,7 @@ fn drag_scrolls_far_outside_list_across_window_width() {
         assert_eq!(app.pins.store.slots, expected);
         assert!(app.pins.open);
         assert!(app.pins.dragging.is_none());
-        assert!(app.editor.math().children.is_empty());
+        assert!(app.document.editor.math().children.is_empty());
     }
 }
 
@@ -1717,15 +1742,18 @@ fn canvas_keyboard_pickers_use_current_caret_and_pin_reopens_at_footer() {
     for typed in [true, false] {
         for zoom in [1.0, 2.0] {
             let mut app = app();
-            app.zoom = zoom;
-            app.editor.replace(&formula(r"\frac{1}{2}+x"));
-            app.editor.move_caret(eqntide_editor::Move::End, false);
-            app.rendered = Some(crate::Rendered {
-                preview: eqntide::render::render_interactive(&app.editor.math(), 12.0).unwrap(),
+            app.persisted.zoom = zoom;
+            app.document.editor.replace(&formula(r"\frac{1}{2}+x"));
+            app.document
+                .editor
+                .move_caret(eqntide_editor::Move::End, false);
+            app.canvas_render.rendered = Some(crate::Rendered {
+                preview: eqntide::render::render_interactive(&app.document.editor.math(), 12.0)
+                    .unwrap(),
                 placeholders: vec![],
                 image: egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
             });
-            app.requested_key = app.render_key;
+            app.canvas_render.requested_key = app.canvas_render.render_key;
             let context = egui::Context::default();
             for _ in 0..2 {
                 full_frame(&mut app, &context, vec![]);
@@ -2006,8 +2034,8 @@ fn canvas_pin_picker_clips_tall_scrolled_caret_to_canvas_viewport() {
     let tall_matrix = formula(
         r"\begin{pmatrix} a \\ b \\ c \\ d \\ e \\ f \\ g \\ h \\ i \\ j \\ k \\ l \end{pmatrix}",
     );
-    app.editor.replace(&tall_matrix);
-    app.zoom = 3.5;
+    app.document.editor.replace(&tall_matrix);
+    app.persisted.zoom = 3.5;
     app.mark_canvas_changed();
 
     let context = egui::Context::default();
@@ -2093,7 +2121,7 @@ fn source_pin_picker_clears_active_text_line_across_latex_font_pt_and_dpi() {
     for scale in [1.0_f32, 1.5, 2.0] {
         for font_pt in [min_pt, crate::theme::UI_FONT_SIZE, max_pt] {
             let mut app = app();
-            app.latex_font_pt = font_pt;
+            app.persisted.latex_font_pt = font_pt;
             app.pins.store.slots[0] = Some(formula("x+y"));
             let context = egui::Context::default();
             context.set_pixels_per_point(scale);
@@ -2304,45 +2332,55 @@ fn template_pin_restart_and_insertion_keep_empty_slots_and_single_step_undo() {
     app.pins.store = Store::load(path).unwrap();
     assert_eq!(app.pins.store.slots, slots);
     for replace in [false, true] {
-        app.editor.replace(&normalize(
+        app.document.editor.replace(&normalize(
             MathNode::parse("<math><mfrac><mrow/><mrow/></mfrac><mi>z</mi></math>").unwrap(),
         ));
-        app.editor.move_caret(eqntide_editor::Move::End, false);
+        app.document
+            .editor
+            .move_caret(eqntide_editor::Move::End, false);
         if replace {
-            app.editor.select_all();
+            app.document.editor.select_all();
         }
-        let before = app.editor.math();
-        let selected = app.editor.selected_math();
-        let previous_caret = app.editor.caret();
+        let before = app.document.editor.math();
+        let selected = app.document.editor.selected_math();
+        let previous_caret = app.document.editor.caret();
         app.activate_pin(0);
         let start = if replace { 0 } else { 2 };
-        let lower = app.editor.id_at_path(&[start, 1]).unwrap();
-        let upper = app.editor.id_at_path(&[start, 2]).unwrap();
-        assert_eq!(app.editor.caret().node, lower);
-        app.editor
+        let lower = app.document.editor.id_at_path(&[start, 1]).unwrap();
+        let upper = app.document.editor.id_at_path(&[start, 2]).unwrap();
+        assert_eq!(app.document.editor.caret().node, lower);
+        app.document
+            .editor
             .move_caret(eqntide_editor::Move::NextPlaceholder, false);
-        assert_eq!(app.editor.caret().node, upper);
-        app.editor
+        assert_eq!(app.document.editor.caret().node, upper);
+        app.document
+            .editor
             .move_caret(eqntide_editor::Move::NextPlaceholder, false);
-        let radical = app.editor.node(app.editor.caret().node).unwrap();
+        let radical = app
+            .document
+            .editor
+            .node(app.document.editor.caret().node)
+            .unwrap();
         assert!(
             radical.tag == "msqrt"
                 || app
+                    .document
                     .editor
                     .path(radical.id)
                     .unwrap()
                     .starts_with(&[start + 1])
         );
-        app.editor
+        app.document
+            .editor
             .move_caret(eqntide_editor::Move::PreviousPlaceholder, false);
-        assert_eq!(app.editor.caret().node, upper);
+        assert_eq!(app.document.editor.caret().node, upper);
         assert_eq!(app.pins.store.slots[0], Some(template.clone()));
-        app.editor.undo();
-        assert_eq!(app.editor.math(), before);
-        assert_eq!(app.editor.selected_math(), selected);
-        assert_eq!(app.editor.caret(), previous_caret);
-        app.editor.redo();
-        assert_eq!(app.editor.caret().node, upper);
+        app.document.editor.undo();
+        assert_eq!(app.document.editor.math(), before);
+        assert_eq!(app.document.editor.selected_math(), selected);
+        assert_eq!(app.document.editor.caret(), previous_caret);
+        app.document.editor.redo();
+        assert_eq!(app.document.editor.caret().node, upper);
     }
 }
 
@@ -2351,9 +2389,9 @@ fn replacement_app() -> App {
     for (index, slot) in app.pins.store.slots.iter_mut().enumerate() {
         *slot = Some(formula(&format!("x_{{{index}}}")));
     }
-    app.editor.replace(&formula("z"));
+    app.document.editor.replace(&formula("z"));
     app.mark_canvas_changed();
-    app.editor.select_all();
+    app.document.editor.select_all();
     app.pin_selection();
     assert!(app.pins.pending.is_some() && app.pins.open);
     app
@@ -2380,7 +2418,7 @@ fn replacement_disables_management_and_has_only_replacement_hints() {
     let mut app = replacement_app();
     let before = app.pins.store.slots.clone();
     let pending = app.pins.pending.clone();
-    let selected = app.editor.selected_math();
+    let selected = app.document.editor.selected_math();
     let context = egui::Context::default();
     for _ in 0..20 {
         full_frame(&mut app, &context, vec![]);
@@ -2438,15 +2476,15 @@ fn replacement_disables_management_and_has_only_replacement_hints() {
     assert!(app.pins.dragging.is_none());
     assert_eq!(app.pins.store.slots, before);
     assert_eq!(app.pins.pending, pending);
-    assert_eq!(app.editor.selected_math(), selected);
+    assert_eq!(app.document.editor.selected_math(), selected);
 }
 
 #[test]
 fn canvas_replacement_closes_on_enter_or_preview_click_without_editing_equation() {
     for keyboard in [true, false] {
         let mut app = replacement_app();
-        let original = app.editor.math();
-        let selected = app.editor.selected_math();
+        let original = app.document.editor.math();
+        let selected = app.document.editor.selected_math();
         let before = app.pins.store.slots.clone();
         let context = egui::Context::default();
         for _ in 0..3 {
@@ -2466,8 +2504,8 @@ fn canvas_replacement_closes_on_enter_or_preview_click_without_editing_equation(
         assert!(!app.pins.open && app.pins.pending.is_none());
         assert_eq!(app.pins.store.slots[0], Some(formula("z")));
         assert_eq!(app.pins.store.slots[1..], before[1..]);
-        assert_eq!(app.editor.math(), original);
-        assert_eq!(app.editor.selected_math(), selected);
+        assert_eq!(app.document.editor.math(), original);
+        assert_eq!(app.document.editor.selected_math(), selected);
         let output = full_frame(&mut app, &context, vec![]);
         assert!(context
             .memory(|memory| memory
@@ -2500,16 +2538,16 @@ fn canvas_context_pin_uses_canvas_selection_after_source_focus_even_when_full() 
     for full in [false, true] {
         let mut app = app();
         let context = egui::Context::default();
-        app.editor.replace(&formula("x"));
-        app.editor.select_all();
-        let selected = normalize(app.editor.selected_math().unwrap());
+        app.document.editor.replace(&formula("x"));
+        app.document.editor.select_all();
+        let selected = normalize(app.document.editor.selected_math().unwrap());
         if full {
             for (index, slot) in app.pins.store.slots.iter_mut().enumerate() {
                 *slot = Some(formula(&format!("a_{{{index}}}")));
             }
         }
         prepare_source(&mut app, &context, "y", 0, 1);
-        assert!(app.active_editor_focus == crate::settings::StartupFocus::Latex);
+        assert!(app.navigation.active_editor_focus == crate::settings::StartupFocus::Latex);
         let canvas = context
             .read_response(App::editor_focus_id(crate::settings::StartupFocus::Canvas))
             .unwrap()
@@ -2548,8 +2586,8 @@ fn canvas_context_pin_uses_canvas_selection_after_source_focus_even_when_full() 
                 vec![egui::Event::PointerMoved(pin), pointer(pin, pressed)],
             );
         }
-        assert_eq!(app.latex, "y");
-        assert!(app.active_editor_focus == crate::settings::StartupFocus::Canvas);
+        assert_eq!(app.source.latex, "y");
+        assert!(app.navigation.active_editor_focus == crate::settings::StartupFocus::Canvas);
         if full {
             assert!(app.pins.open);
             assert_eq!(app.pins.pending, Some(selected));
@@ -2566,9 +2604,9 @@ fn packed_digit_input_performs_only_one_picker_action() {
         let mut app = app();
         app.pins.store.slots[0] = Some(formula("a"));
         app.pins.store.slots[1] = Some(formula("b"));
-        app.editor.replace(&formula("z"));
-        app.editor.select_all();
-        let original = app.editor.math();
+        app.document.editor.replace(&formula("z"));
+        app.document.editor.select_all();
+        let original = app.document.editor.math();
         app.open_pins();
         if mode == 1 {
             app.pins.pending = Some(formula("c"));
@@ -2577,15 +2615,15 @@ fn packed_digit_input_performs_only_one_picker_action() {
         }
         assert!(app.handle_pin_text("12"));
         match mode {
-            0 => assert_eq!(app.editor.math().to_latex(), "a"),
+            0 => assert_eq!(app.document.editor.math().to_latex(), "a"),
             1 => {
-                assert_eq!(app.editor.math(), original);
+                assert_eq!(app.document.editor.math(), original);
                 assert_eq!(app.pins.store.slots[0], Some(formula("c")));
                 assert_eq!(app.pins.store.slots[1], Some(formula("b")));
                 assert!(!app.pins.open && app.pins.pending.is_none());
             }
             _ => {
-                assert_eq!(app.editor.math(), original);
+                assert_eq!(app.document.editor.math(), original);
                 assert_eq!(app.pins.store.slots[0], Some(formula("b")));
                 assert_eq!(app.pins.store.slots[1], Some(formula("a")));
                 assert!(app.pins.open && app.pins.moving.is_none());

@@ -10,26 +10,26 @@ impl App {
     pub(in crate::app) fn insert_template(&mut self, source: &str) {
         match palette::template(source) {
             Ok(template) => {
-                self.editor.insert_template(&template);
+                self.document.editor.insert_template(&template);
                 self.mark_canvas_changed();
             }
-            Err(err) => self.status = err,
+            Err(err) => self.status = err.into(),
         }
     }
 
     /// Clears old-scale artwork in all icon consumers, including inactive tabs.
     pub(in crate::app) fn sync_icon_scale(&mut self, ctx: &egui::Context) {
-        if self.ui_icons.sync_scale(ctx) {
-            self.palette_atlas = None;
-            self.previous_palette_atlas = None;
-            self.logo_texture = None;
+        if self.palette.ui_icons.sync_scale(ctx) {
+            self.palette.palette_atlas = None;
+            self.palette.previous_palette_atlas = None;
+            self.updates.logo_texture = None;
         }
     }
 
     #[cfg(test)]
     /// Builds only the selected category and reuses a two-set current-scale LRU cache.
     pub(in crate::app) fn ensure_palette_atlas(&mut self, ctx: &egui::Context) -> &PaletteAtlas {
-        let layout = super::ribbon::prepared_layout(&self.category);
+        let layout = super::ribbon::prepared_layout(&self.persisted.category);
         self.ensure_atlas_slice(ctx, &layout.sources, Vec2::new(40.0, 26.0))
     }
 
@@ -53,8 +53,8 @@ impl App {
         self.sync_icon_scale(ctx);
         let pixel_size = crate::ui::svg::physical_size(logical_size, ctx.pixels_per_point());
         let max_texture_side = ctx.input(|input| input.max_texture_side);
-        let icon_style = self.icon_style;
-        let symbol_notation = self.symbol_notation;
+        let icon_style = self.persisted.icon_style;
+        let symbol_notation = self.persisted.symbol_notation;
         let matches = |atlas: &PaletteAtlas| {
             atlas.sources == sources
                 && atlas.pixel_size == pixel_size
@@ -63,12 +63,21 @@ impl App {
                 && atlas.symbol_notation == symbol_notation
         };
         if self
+            .palette
             .palette_atlas
             .as_ref()
             .is_none_or(|atlas| !matches(atlas))
         {
-            if self.previous_palette_atlas.as_ref().is_some_and(matches) {
-                std::mem::swap(&mut self.palette_atlas, &mut self.previous_palette_atlas);
+            if self
+                .palette
+                .previous_palette_atlas
+                .as_ref()
+                .is_some_and(matches)
+            {
+                std::mem::swap(
+                    &mut self.palette.palette_atlas,
+                    &mut self.palette.previous_palette_atlas,
+                );
             } else {
                 let atlas = build_palette_atlas(
                     ctx,
@@ -79,10 +88,11 @@ impl App {
                     icon_style,
                     symbol_notation,
                 );
-                self.previous_palette_atlas = self.palette_atlas.replace(atlas);
+                self.palette.previous_palette_atlas = self.palette.palette_atlas.replace(atlas);
             }
         }
-        self.palette_atlas
+        self.palette
+            .palette_atlas
             .as_ref()
             .expect("palette atlas is initialized")
     }
@@ -90,7 +100,8 @@ impl App {
     /// Returns active palette page IDs for rendering assertions.
     #[cfg(test)]
     pub(in crate::app) fn palette_texture_ids(&self) -> std::collections::HashSet<egui::TextureId> {
-        self.palette_atlas
+        self.palette
+            .palette_atlas
             .iter()
             .flat_map(|atlas| {
                 std::iter::once(atlas.texture.id())
@@ -102,13 +113,15 @@ impl App {
     /// Returns the cached GPU texture ID for a Tabler UI icon in tests.
     #[cfg(test)]
     pub(in crate::app) fn ui_icon_texture_id(&self, name: &str) -> Option<egui::TextureId> {
-        self.ui_icons.texture_id(name)
+        self.palette.ui_icons.texture_id(name)
     }
 
     /// Returns the cached GPU texture ID for a sidebar category icon under the active style.
     #[cfg(test)]
     pub(in crate::app) fn sidebar_icon_texture_id(&self, name: &str) -> Option<egui::TextureId> {
-        self.ui_icons.sidebar_texture_id(name, self.icon_style)
+        self.palette
+            .ui_icons
+            .sidebar_texture_id(name, self.persisted.icon_style)
     }
 }
 

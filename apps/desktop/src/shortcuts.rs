@@ -1,6 +1,6 @@
 //! Keyboard shortcut chord definitions, defaults, validation, and conflict resolution.
 
-use crate::palette;
+use crate::{i18n::TextKey, palette};
 use eframe::egui;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -10,73 +10,65 @@ use std::{
 /// Fixed system chord for pinning the canvas selection or opening saved formulas.
 pub(crate) const PIN_SELECTION_SHORTCUT: ShortcutChord = ShortcutChord::cmd(ShortcutKey::D);
 
-/// Read-only display entry for the fixed System & Navigation shortcuts group.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SystemShortcut {
-    /// Human-readable action description shown in Settings.
-    pub(crate) label: &'static str,
-    /// Localized action description shown in Settings and conflict dialogs.
-    pub(crate) text_key: crate::i18n::TextKey,
-    /// Display summary of the fixed key binding(s).
-    pub(crate) display: &'static str,
-}
-
 /// Fixed system and navigation shortcuts displayed as read-only in Settings.
 pub(crate) const SYSTEM_SHORTCUTS: &[SystemShortcut] = &[
     SystemShortcut {
-        label: "Save equation",
-        text_key: crate::i18n::TextKey::ShortcutsSystemSave,
+        text_key: TextKey::ShortcutsSystemSave,
         display: "Ctrl+S",
+        reserved: &[ShortcutChord::cmd(ShortcutKey::S)],
     },
     SystemShortcut {
-        label: "Undo",
-        text_key: crate::i18n::TextKey::ShortcutsSystemUndo,
+        text_key: TextKey::ShortcutsSystemUndo,
         display: "Ctrl+Z",
+        reserved: &[ShortcutChord::cmd(ShortcutKey::Z)],
     },
     SystemShortcut {
-        label: "Redo",
-        text_key: crate::i18n::TextKey::ShortcutsSystemRedo,
+        text_key: TextKey::ShortcutsSystemRedo,
         display: "Ctrl+Y / Ctrl+Shift+Z",
+        reserved: &[
+            ShortcutChord::cmd(ShortcutKey::Y),
+            ShortcutChord::cmd_shift(ShortcutKey::Z),
+        ],
     },
     SystemShortcut {
-        label: "Select all",
-        text_key: crate::i18n::TextKey::ShortcutsSystemSelectAll,
+        text_key: TextKey::ShortcutsSystemSelectAll,
         display: "Ctrl+A",
+        reserved: &[ShortcutChord::cmd(ShortcutKey::A)],
     },
     SystemShortcut {
-        label: "Copy",
-        text_key: crate::i18n::TextKey::ShortcutsSystemCopy,
+        text_key: TextKey::ShortcutsSystemCopy,
         display: "Ctrl+C",
+        reserved: &[ShortcutChord::cmd(ShortcutKey::C)],
     },
     SystemShortcut {
-        label: "Cut",
-        text_key: crate::i18n::TextKey::ShortcutsSystemCut,
+        text_key: TextKey::ShortcutsSystemCut,
         display: "Ctrl+X",
+        reserved: &[ShortcutChord::cmd(ShortcutKey::X)],
     },
     SystemShortcut {
-        label: "Paste",
-        text_key: crate::i18n::TextKey::ShortcutsSystemPaste,
+        text_key: TextKey::ShortcutsSystemPaste,
         display: "Ctrl+V",
+        reserved: &[ShortcutChord::cmd(ShortcutKey::V)],
     },
     SystemShortcut {
-        label: "Next placeholder",
-        text_key: crate::i18n::TextKey::ShortcutsSystemNextPlaceholder,
+        text_key: TextKey::ShortcutsSystemNextPlaceholder,
         display: "Ctrl+→",
+        reserved: &[],
     },
     SystemShortcut {
-        label: "Previous placeholder",
-        text_key: crate::i18n::TextKey::ShortcutsSystemPreviousPlaceholder,
+        text_key: TextKey::ShortcutsSystemPreviousPlaceholder,
         display: "Ctrl+←",
+        reserved: &[],
     },
     SystemShortcut {
-        label: "Close popup / Exit",
-        text_key: crate::i18n::TextKey::ShortcutsSystemCloseExit,
+        text_key: TextKey::ShortcutsSystemCloseExit,
         display: "Esc",
+        reserved: &[],
     },
     SystemShortcut {
-        label: "Pin selection",
-        text_key: crate::i18n::TextKey::ShortcutsSystemPinSelection,
+        text_key: TextKey::ShortcutsSystemPinSelection,
         display: "Ctrl+D",
+        reserved: &[PIN_SELECTION_SHORTCUT],
     },
 ];
 
@@ -120,17 +112,16 @@ pub(crate) const DEFAULT_PALETTE_SHORTCUTS: &[(&str, ShortcutChord)] = &[
     ),
 ];
 
-const RESERVED_SYSTEM_CHORDS: &[(&str, ShortcutChord)] = &[
-    ("Pin selection", PIN_SELECTION_SHORTCUT),
-    ("Save equation", ShortcutChord::cmd(ShortcutKey::S)),
-    ("Undo", ShortcutChord::cmd(ShortcutKey::Z)),
-    ("Redo", ShortcutChord::cmd(ShortcutKey::Y)),
-    ("Redo", ShortcutChord::cmd_shift(ShortcutKey::Z)),
-    ("Select all", ShortcutChord::cmd(ShortcutKey::A)),
-    ("Copy", ShortcutChord::cmd(ShortcutKey::C)),
-    ("Cut", ShortcutChord::cmd(ShortcutKey::X)),
-    ("Paste", ShortcutChord::cmd(ShortcutKey::V)),
-];
+/// Read-only display entry for the fixed System & Navigation shortcuts group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SystemShortcut {
+    /// Localized action description shown in Settings and conflict dialogs.
+    pub(crate) text_key: TextKey,
+    /// Display summary of the fixed key binding(s).
+    pub(crate) display: &'static str,
+    /// Chords from this entry supported by customizable shortcut capture.
+    reserved: &'static [ShortcutChord],
+}
 
 /// Supported primary keys for customizable palette shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -562,7 +553,7 @@ impl fmt::Display for ShortcutChord {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShortcutConflict {
     /// Collides with a locked system/navigation shortcut (label of the system action).
-    System(&'static str),
+    System(TextKey),
     /// Collides with another palette entry (canonical `source` of the conflicting entry).
     Palette(&'static str),
 }
@@ -777,11 +768,11 @@ impl ShortcutMap {
 }
 
 /// Returns the fixed system command name if `chord` is reserved, or `None` otherwise.
-pub(crate) fn reserved_system_action(chord: ShortcutChord) -> Option<&'static str> {
-    RESERVED_SYSTEM_CHORDS
+pub(crate) fn reserved_system_action(chord: ShortcutChord) -> Option<TextKey> {
+    SYSTEM_SHORTCUTS
         .iter()
-        .find(|&&(_, reserved)| reserved == chord)
-        .map(|&(label, _)| label)
+        .find(|entry| entry.reserved.contains(&chord))
+        .map(|entry| entry.text_key)
 }
 
 /// Normalizes persisted shortcut overrides by resolving and re-exporting minimal clean overrides.
@@ -920,12 +911,21 @@ mod tests {
 
         assert_eq!(
             map.check_assignment(overarrow_src, ShortcutChord::cmd(ShortcutKey::S)),
-            Err(ShortcutConflict::System("Save equation"))
+            Err(ShortcutConflict::System(TextKey::ShortcutsSystemSave))
         );
         for (chord, command) in [
-            (ShortcutChord::cmd(ShortcutKey::Z), "Undo"),
-            (ShortcutChord::cmd(ShortcutKey::Y), "Redo"),
-            (ShortcutChord::cmd_shift(ShortcutKey::Z), "Redo"),
+            (
+                ShortcutChord::cmd(ShortcutKey::Z),
+                TextKey::ShortcutsSystemUndo,
+            ),
+            (
+                ShortcutChord::cmd(ShortcutKey::Y),
+                TextKey::ShortcutsSystemRedo,
+            ),
+            (
+                ShortcutChord::cmd_shift(ShortcutKey::Z),
+                TextKey::ShortcutsSystemRedo,
+            ),
         ] {
             assert_eq!(
                 map.check_assignment(overarrow_src, chord),

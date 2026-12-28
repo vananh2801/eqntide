@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 #[test]
 fn mode_popup_position_stays_fixed_until_the_next_mode_change() {
@@ -9,7 +10,7 @@ fn mode_popup_position_stays_fixed_until_the_next_mode_change() {
         frame(&mut app, &ctx, 0.0, vec![], shell);
         frame(&mut app, &ctx, 0.1, vec![key(egui::Key::ArrowRight)], shell);
         frame(&mut app, &ctx, 0.2, vec![key(egui::Key::ArrowRight)], shell);
-        let anchor = app.mode_popup.rect.unwrap();
+        let anchor = app.canvas_input.mode_popup.rect.unwrap();
         frame(
             &mut app,
             &ctx,
@@ -17,11 +18,11 @@ fn mode_popup_position_stays_fixed_until_the_next_mode_change() {
             vec![key(egui::Key::ArrowRight)],
             shell,
         );
-        assert_eq!(app.mode_popup.rect, Some(anchor));
+        assert_eq!(app.canvas_input.mode_popup.rect, Some(anchor));
         let output = frame(&mut app, &ctx, 0.3, vec![], shell);
         let text_rect = label_rect(&output, "Text").unwrap();
         let caret_before = output.platform_output.ime.unwrap().cursor_rect;
-        let started = app.mode_popup.started;
+        let started = app.canvas_input.mode_popup.started;
         let output = frame(&mut app, &ctx, 0.4, vec![key(egui::Key::ArrowRight)], shell);
         assert_ne!(
             output.platform_output.ime.unwrap().cursor_rect,
@@ -36,7 +37,7 @@ fn mode_popup_position_stays_fixed_until_the_next_mode_change() {
             shell,
         );
         assert_eq!(label_rect(&output, "Text"), Some(text_rect));
-        assert_eq!(app.mode_popup.started, started);
+        assert_eq!(app.canvas_input.mode_popup.started, started);
         frame(&mut app, &ctx, 0.6, vec![key(egui::Key::Enter)], shell);
         let output = frame(&mut app, &ctx, 0.7, vec![], shell);
         let math_rect = label_rect(&output, "Math").unwrap();
@@ -52,28 +53,28 @@ fn mode_popup_delayed_geometry_never_anchors_to_a_later_caret() {
     let ctx = egui::Context::default();
     prepare(&mut app, &ctx);
     frame(&mut app, &ctx, 0.0, vec![], false);
-    let text_id = app.editor.root().children[1].id;
-    app.editor.set_caret(
+    let text_id = app.document.editor.root().children[1].id;
+    app.document.editor.set_caret(
         Caret {
             node: text_id,
             offset: 0,
         },
         false,
     );
-    app.render_busy = true;
-    frame(&mut app, &ctx, 0.1, vec![], false);
-    assert!(app.mode_popup.rect.is_none());
-    app.editor.set_caret(
+    app.canvas_render.requested_key = 0;
+    mode_popup_frame(&mut app, &ctx, 0.1);
+    assert!(app.canvas_input.mode_popup.rect.is_none());
+    app.document.editor.set_caret(
         Caret {
             node: text_id,
             offset: 1,
         },
         false,
     );
-    app.render_busy = false;
-    let output = frame(&mut app, &ctx, 0.2, vec![], false);
+    app.canvas_render.requested_key = app.canvas_render.render_key;
+    let output = mode_popup_frame(&mut app, &ctx, 0.2);
     assert!(label_rect(&output, "Text").is_none());
-    assert!(app.mode_popup.rect.is_none());
+    assert!(app.canvas_input.mode_popup.rect.is_none());
 }
 
 #[test]
@@ -113,13 +114,13 @@ fn mode_popup_canvas_keyboard_clicks_and_enter_follow_actual_mode() {
         let ctx = egui::Context::default();
         prepare(&mut app, &ctx);
         frame(&mut app, &ctx, 0.0, vec![], shell);
-        assert!(app.mode_popup.started.is_none());
+        assert!(app.canvas_input.mode_popup.started.is_none());
         frame(&mut app, &ctx, 0.1, vec![key(egui::Key::ArrowRight)], shell);
         frame(&mut app, &ctx, 0.2, vec![key(egui::Key::ArrowRight)], shell);
         assert!(app.is_caret_in_text());
         let output = frame(&mut app, &ctx, 0.3, vec![], shell);
         assert!(has_rendered_text(&output, "Text"));
-        let start = app.mode_popup.started;
+        let start = app.canvas_input.mode_popup.started;
         frame(
             &mut app,
             &ctx,
@@ -127,19 +128,19 @@ fn mode_popup_canvas_keyboard_clicks_and_enter_follow_actual_mode() {
             vec![egui::Event::Text("a".into())],
             shell,
         );
-        assert_eq!(app.mode_popup.started, start);
+        assert_eq!(app.canvas_input.mode_popup.started, start);
         frame(&mut app, &ctx, 0.5, vec![key(egui::Key::Enter)], shell);
         assert!(!app.is_caret_in_text());
         let output = frame(&mut app, &ctx, 0.6, vec![], shell);
         assert!(has_rendered_text(&output, "Math"));
-        let scale = app.zoom * 96.0 / 72.0;
+        let scale = app.persisted.zoom * 96.0 / 72.0;
         let cursor = output.platform_output.ime.unwrap().cursor_rect;
         let relative = app.caret_rect(Pos2::ZERO, scale).unwrap();
         let origin = cursor.min - relative.min.to_vec2();
-        let text = app.editor.math().find_all("mtext")[0].text.clone();
+        let text = app.document.editor.math().find_all("mtext")[0].text.clone();
         assert!(text.contains('a'));
-        let text_id = app.editor.root().children[1].id;
-        app.editor.set_caret(
+        let text_id = app.document.editor.root().children[1].id;
+        app.document.editor.set_caret(
             Caret {
                 node: text_id,
                 offset: 1,
@@ -147,7 +148,9 @@ fn mode_popup_canvas_keyboard_clicks_and_enter_follow_actual_mode() {
             false,
         );
         let target = app.caret_rect(origin, scale).unwrap().center();
-        app.editor.move_caret(eqntide_editor::Move::End, false);
+        app.document
+            .editor
+            .move_caret(eqntide_editor::Move::End, false);
         frame(&mut app, &ctx, 0.7, click_events(target), shell);
         assert!(app.is_caret_in_text());
         let output = frame(&mut app, &ctx, 0.8, vec![], shell);
@@ -168,8 +171,8 @@ fn mode_popup_lifecycle_discards_suppressed_feedback() {
         let ctx = egui::Context::default();
         prepare(&mut app, &ctx);
         frame(&mut app, &ctx, 0.0, vec![], true);
-        let text_id = app.editor.root().children[1].id;
-        app.editor.set_caret(
+        let text_id = app.document.editor.root().children[1].id;
+        app.document.editor.set_caret(
             Caret {
                 node: text_id,
                 offset: 1,
@@ -177,7 +180,10 @@ fn mode_popup_lifecycle_discards_suppressed_feedback() {
             false,
         );
         frame(&mut app, &ctx, 0.1, vec![], true);
-        assert!(app.mode_popup.started.is_some(), "{suppression}");
+        assert!(
+            app.canvas_input.mode_popup.started.is_some(),
+            "{suppression}"
+        );
         let events = match suppression {
             "focus" => {
                 ctx.memory_mut(|memory| {
@@ -187,15 +193,15 @@ fn mode_popup_lifecycle_discards_suppressed_feedback() {
             }
             "window" => vec![egui::Event::WindowFocused(false)],
             "busy" => {
-                app.busy = true;
+                app.office.busy = true;
                 vec![]
             }
             "draft" => {
-                app.draft_dirty = true;
+                app.source.draft_dirty = true;
                 vec![]
             }
             "tab" => {
-                app.tab = 3;
+                app.navigation.tab = AppTab::About;
                 vec![]
             }
             "modal" => {
@@ -203,7 +209,9 @@ fn mode_popup_lifecycle_discards_suppressed_feedback() {
                 vec![]
             }
             "command" => {
-                app.editor.move_caret(eqntide_editor::Move::End, false);
+                app.document
+                    .editor
+                    .move_caret(eqntide_editor::Move::End, false);
                 vec![egui::Event::Text("\\".into())]
             }
             "load" => {
@@ -213,10 +221,13 @@ fn mode_popup_lifecycle_discards_suppressed_feedback() {
             _ => unreachable!(),
         };
         frame(&mut app, &ctx, 0.2, events, true);
-        assert!(app.mode_popup.started.is_none(), "{suppression}");
-        app.busy = false;
-        app.draft_dirty = false;
-        app.tab = 0;
+        assert!(
+            app.canvas_input.mode_popup.started.is_none(),
+            "{suppression}"
+        );
+        app.office.busy = false;
+        app.source.draft_dirty = false;
+        app.navigation.tab = AppTab::Editor;
         app.matrix_dialog = None;
         app.dismiss_command_input();
         ctx.memory_mut(|memory| memory.request_focus(App::editor_focus_id(StartupFocus::Canvas)));
@@ -227,7 +238,10 @@ fn mode_popup_lifecycle_discards_suppressed_feedback() {
             vec![egui::Event::WindowFocused(true)],
             true,
         );
-        assert!(app.mode_popup.started.is_none(), "{suppression}");
+        assert!(
+            app.canvas_input.mode_popup.started.is_none(),
+            "{suppression}"
+        );
     }
 }
 
@@ -237,8 +251,8 @@ fn mode_popup_painting_is_passive_fixed_size_and_uses_current_geometry() {
     let ctx = egui::Context::default();
     prepare(&mut app, &ctx);
     frame(&mut app, &ctx, 0.0, vec![], false);
-    let text_id = app.editor.root().children[1].id;
-    app.editor.set_caret(
+    let text_id = app.document.editor.root().children[1].id;
+    app.document.editor.set_caret(
         Caret {
             node: text_id,
             offset: 1,
@@ -248,7 +262,7 @@ fn mode_popup_painting_is_passive_fixed_size_and_uses_current_geometry() {
     frame(&mut app, &ctx, 0.1, vec![], false);
     let mut sizes = Vec::new();
     for (time, zoom) in [(0.2, 1.5), (0.3, 4.0)] {
-        app.zoom = zoom;
+        app.persisted.zoom = zoom;
         let output = frame(&mut app, &ctx, time, vec![], false);
         let bounds = label_rect(&output, "Text").unwrap();
         sizes.push(bounds.size());
@@ -274,20 +288,20 @@ fn mode_popup_painting_is_passive_fixed_size_and_uses_current_geometry() {
         assert!((body.rect.height() - bounds.height() - 8.0).abs() < 0.01);
     }
     assert_eq!(sizes[0], sizes[1]);
-    app.render_busy = true;
-    assert!(label_rect(&frame(&mut app, &ctx, 0.4, vec![], false), "Text").is_none());
-    app.render_busy = false;
-    app.ime = "composing".into();
+    app.canvas_render.requested_key = 0;
+    assert!(label_rect(&mode_popup_frame(&mut app, &ctx, 0.4), "Text").is_none());
+    app.canvas_render.requested_key = app.canvas_render.render_key;
+    app.canvas_input.ime = "composing".into();
     let output = frame(&mut app, &ctx, 0.5, vec![], false);
     if let Some(label) = label_rect(&output, "Text") {
         assert!(!label.intersects(label_rect(&output, "composing").unwrap()));
     }
-    app.ime.clear();
+    app.canvas_input.ime.clear();
     let output = frame(&mut app, &ctx, 0.6, vec![], false);
     let click = label_rect(&output, "Text").unwrap().center();
     frame(&mut app, &ctx, 0.7, click_events(click), false);
     assert!(ctx.memory(|memory| memory.has_focus(App::editor_focus_id(StartupFocus::Canvas))));
-    assert!(app.editor.selected_ids().is_empty());
+    assert!(app.document.editor.selected_ids().is_empty());
 }
 
 #[test]
@@ -296,8 +310,8 @@ fn mode_popup_deletion_history_and_palette_edits_report_final_mode() {
     let ctx = egui::Context::default();
     prepare(&mut app, &ctx);
     assert!(app.load_math("<math><mi>x</mi><mtext>c</mtext></math>", None, None));
-    let text_id = app.editor.root().children[1].id;
-    app.editor.set_caret(
+    let text_id = app.document.editor.root().children[1].id;
+    app.document.editor.set_caret(
         Caret {
             node: text_id,
             offset: 1,
@@ -307,7 +321,10 @@ fn mode_popup_deletion_history_and_palette_edits_report_final_mode() {
     frame(&mut app, &ctx, 0.0, vec![], true);
     frame(&mut app, &ctx, 0.1, vec![key(egui::Key::Backspace)], true);
     assert!(!app.is_caret_in_text());
-    assert_eq!(app.mode_popup.presentation(0.2).unwrap().0, "Math");
+    assert_eq!(
+        app.canvas_input.mode_popup.presentation(0.2).unwrap().0,
+        "Math"
+    );
     for (time, shift, expected) in [(0.3, false, "Text"), (0.4, true, "Math")] {
         let event = egui::Event::Key {
             key: egui::Key::Z,
@@ -323,14 +340,18 @@ fn mode_popup_deletion_history_and_palette_edits_report_final_mode() {
         };
         frame(&mut app, &ctx, time, vec![event], true);
         assert_eq!(
-            app.mode_popup.presentation(time + 0.01).unwrap().0,
+            app.canvas_input
+                .mode_popup
+                .presentation(time + 0.01)
+                .unwrap()
+                .0,
             expected
         );
     }
     app.insert_template(r"\text{cm}");
     frame(&mut app, &ctx, 0.5, vec![], true);
-    let text_id = app.editor.root().children.last().unwrap().id;
-    app.editor.set_caret(
+    let text_id = app.document.editor.root().children.last().unwrap().id;
+    app.document.editor.set_caret(
         Caret {
             node: text_id,
             offset: 1,
@@ -341,7 +362,10 @@ fn mode_popup_deletion_history_and_palette_edits_report_final_mode() {
     assert!(app.is_caret_in_text());
     app.insert_template(r"\frac{#?}{#?}");
     frame(&mut app, &ctx, 0.7, vec![], true);
-    assert_eq!(app.mode_popup.presentation(0.8).unwrap().0, "Math");
+    assert_eq!(
+        app.canvas_input.mode_popup.presentation(0.8).unwrap().0,
+        "Math"
+    );
 }
 
 #[test]
@@ -349,11 +373,11 @@ fn mode_popup_does_not_expand_scroll_content_or_reset_when_scrolled() {
     let mut app = app_state();
     let ctx = egui::Context::default();
     prepare(&mut app, &ctx);
-    let text_id = app.editor.root().children[1].id;
+    let text_id = app.document.editor.root().children[1].id;
     let mut sizes = Vec::new();
     for (time, in_text) in [(0.0, false), (0.1, true), (0.2, true)] {
         if in_text {
-            app.editor.set_caret(
+            app.document.editor.set_caret(
                 Caret {
                     node: text_id,
                     offset: 1,
@@ -375,11 +399,11 @@ fn mode_popup_does_not_expand_scroll_content_or_reset_when_scrolled() {
     }
     assert_eq!(sizes[0], sizes[1]);
     assert_eq!(sizes[1], sizes[2]);
-    assert_eq!(app.mode_popup.started, Some(0.1));
-    app.rendered = None;
+    assert_eq!(app.canvas_input.mode_popup.started, Some(0.1));
+    app.canvas_render.rendered = None;
     let output = frame(&mut app, &ctx, 0.3, vec![], false);
     assert!(label_rect(&output, "Text").is_none());
-    assert_eq!(app.mode_popup.started, Some(0.1));
+    assert_eq!(app.canvas_input.mode_popup.started, Some(0.1));
 }
 
 fn prepare(app: &mut App, ctx: &egui::Context) {
@@ -389,7 +413,9 @@ fn prepare(app: &mut App, ctx: &egui::Context) {
         None,
         None
     ));
-    app.editor.move_caret(eqntide_editor::Move::Home, false);
+    app.document
+        .editor
+        .move_caret(eqntide_editor::Move::Home, false);
     ctx.memory_mut(|memory| memory.request_focus(App::editor_focus_id(StartupFocus::Canvas)));
 }
 
@@ -419,6 +445,28 @@ fn frame(
             } else {
                 app.draw_canvas(ui);
             }
+        },
+    );
+    output.textures_delta.clear();
+    output
+}
+
+/// Exercises popup painting while leaving the canvas render revision stale.
+fn mode_popup_frame(app: &mut App, ctx: &egui::Context, time: f64) -> egui::FullOutput {
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            time: Some(time),
+            ..Default::default()
+        },
+        |ui| {
+            let focus_id = App::editor_focus_id(StartupFocus::Canvas);
+            ui.memory_mut(|memory| memory.request_focus(focus_id));
+            ui.interact(
+                ui.max_rect(),
+                focus_id,
+                egui::Sense::focusable_noninteractive(),
+            );
+            app.draw_mode_popup(ui, Pos2::new(20.0, 30.0), 2.0);
         },
     );
     output.textures_delta.clear();

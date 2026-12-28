@@ -11,7 +11,7 @@
 //!        ▼
 //!  EventSender<Event> ──► Receiver<Event> (tx / rx)
 //!        │                     ▲
-//!        ▼                     │ Launch, Window, Bridge, Render, Latex,
+//!        ▼                     │ Launch, Window, Bridge, Latex,
 //!  App::draw_ui(ui)            │ Session, Finished, Paths, ErrorReportDir, Background*, Batch*, UpdateCheck
 //!    ├── process_events() ─────┘
 //!    ├── take_save_shortcut() / close guard
@@ -30,6 +30,7 @@ mod about;
 mod background;
 mod batch;
 mod canvas;
+mod completion;
 mod dialogs;
 mod events;
 mod gpu;
@@ -41,6 +42,7 @@ mod placeholders;
 mod preferences;
 mod session;
 mod shell;
+mod state;
 
 #[cfg(test)]
 pub(crate) use gpu::font_definitions;
@@ -53,25 +55,36 @@ pub(in crate::app) use shell::{
     SIDEBAR_WIDTH, STATUS_BAR_HEIGHT,
 };
 
+use crate::status::StatusMessage;
 use crate::EventSender as Sender;
+#[cfg(test)]
+use crate::{commands, settings::BackgroundMode, Rendered};
 use crate::{
-    commands,
     instance::Instance,
     runtime,
-    settings::{self, BackgroundMode, IconStyle, Settings, StartupFocus},
+    settings::{self, DocumentTarget, IconStyle, Settings, StartupFocus},
     shortcuts::{ShortcutChord, ShortcutConflict, ShortcutMap},
     theme::ThemeTokens,
     ui::icons::IconCache,
     update::UpdateState,
-    Event, Rendered,
+    Event,
 };
 use eframe::egui::{self, Rect, Vec2};
 pub(super) use eqntide::render::PLACEHOLDER_ATTR;
-use eqntide_bridge::{DesktopWindowRequest, ServerHandle};
-use eqntide_editor::{Caret, Editor};
+#[cfg(test)]
+use eqntide_bridge::DesktopWindowRequest;
+#[cfg(test)]
+use eqntide_editor::Caret;
+use eqntide_editor::Editor;
+use state::{
+    BackgroundState, BatchState, CanvasInputState, CanvasRenderState, DocumentState,
+    NavigationState, OutputOverrides, PaletteState, PreferencesState, SessionState,
+    ShortcutUiState, SourceState, UpdateUiState,
+};
+#[cfg(test)]
+use std::path::PathBuf;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    path::PathBuf,
     sync::{mpsc::Receiver, Arc},
     time::Instant,
 };
@@ -84,6 +97,20 @@ pub(super) const LATEX_INPUT_HEIGHT: f32 = LATEX_PANEL_HEIGHT - CONTENT_PADDING 
 pub(super) const CANVAS_FONT_PT: f32 = 12.0;
 /// Settle delay before re-rasterizing the equation texture after a zoom or DPI change.
 pub(super) const ZOOM_RERASTER_DELAY: std::time::Duration = std::time::Duration::from_millis(90);
+
+/// Main desktop views.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum AppTab {
+    /// Equation editor and palette.
+    #[default]
+    Editor,
+    /// Batch DOCX conversion.
+    Batch,
+    /// Application preferences.
+    Settings,
+    /// Version and update information.
+    About,
+}
 
 /// Modal form state for inserting a custom `mtable` with chosen dimensions and delimiters.
 #[derive(Clone)]
@@ -192,251 +219,50 @@ pub(super) enum UiLanguageSyncTarget {
 
 /// Top-level native desktop application state shared across editor, batch, and settings views.
 pub struct App {
-    // ── Instance & Event Channel ─────────────────────────────────────────────
     /// Drains zoom saves before releasing the instance lock on drop.
     zoom_writer: Option<preferences::ZoomWriter>,
     /// Single-instance lock and IPC listener handle.
-    pub(super) _instance: Option<Instance>,
+    _instance: Option<Instance>,
     /// Sender used by background workers and UI actions to queue [`Event`] messages.
-    pub(super) tx: Sender<Event>,
+    tx: Sender<Event>,
     /// Receiver drained each frame by `process_events()`.
-    pub(super) rx: Receiver<Event>,
-
-    // ── Office Bridge & Session Queue ────────────────────────────────────────
-    /// Hosted HTTP bridge handle when desktop owns port `17890`.
-    pub(super) bridge: Option<ServerHandle>,
-    /// Whether the Office bridge is reachable (hosted or external).
-    pub(super) bridge_ready: bool,
-    /// Human-readable bridge status shown in the status-bar indicator tooltip.
-    pub(super) bridge_status: String,
-    /// Active Office editing session ID, if opened from Word/PowerPoint.
-    pub(super) session: Option<String>,
-    /// Operation slug (`"insert"` or `"edit"`) for the active Office session.
-    pub(super) session_operation: Option<String>,
-    /// Office host application (`"word"`, `"powerpoint"`, `"wps_writer"`, etc.) for the active session.
-    pub(super) session_source_app: Option<String>,
-    /// Session ID currently being fetched in the background.
-    pub(super) loading_session: Option<String>,
-    /// Pending window/session requests waiting behind an active or dirty equation.
-    pub(super) queue: VecDeque<DesktopWindowRequest>,
-    /// Launch arguments buffered before `bridge_ready` becomes true.
-    pub(super) startup: Vec<String>,
-    /// True while a session fetch, save/cancel post, or close drain is in flight.
-    pub(super) busy: bool,
-    /// Set by clicking Save; processed after widgets update in `draw_ui()`.
-    pub(super) save_clicked: bool,
-    /// Whether the standalone footer's format selector is open.
-    save_format_menu_open: bool,
-    /// Pending transition (`Close` or `Next`) awaiting unsaved-changes confirmation.
-    pub(super) pending: Option<Intent>,
-    /// Set once clean/drained so the viewport may close without prompting again.
-    pub(super) allow_close: bool,
-    /// Deadline bounding how long close waits for pending bridge long-polls.
-    pub(super) close_deadline: Option<Instant>,
-
-    // ── Editor & Document Snapshot ───────────────────────────────────────────
-    /// Structural MathML equation editor state and undo/redo history.
-    pub(super) editor: Editor,
-    /// Clean MathML XML baseline used for dirty detection.
-    pub(super) saved_xml: String,
-    /// True when the clean baseline equation started empty (`Edit` vs `Insert`).
-    pub(super) saved_empty: bool,
-    /// Clean font size (pt) baseline used for dirty detection.
-    pub(super) saved_font: f32,
-    /// Clean export target (`"omml"` or `"mathtype"`) baseline.
-    pub(super) saved_mode: String,
-    /// Active equation font size in points.
-    pub(super) font_pt: f32,
-    /// Active Office output target (`"omml"` or `"mathtype"`).
-    pub(super) target: String,
-    /// Reason native OMML output is unavailable for the loaded Office host.
-    pub(super) session_omml_disabled_reason: Option<&'static str>,
-    /// Canvas preview zoom factor.
-    pub(super) zoom: f32,
-
-    // ── LaTeX Source & Command Buffer ────────────────────────────────────────
-    /// Live LaTeX source buffer synchronized with `editor`.
-    pub(super) latex: String,
-    /// Monospace font size (pt) used in the `LaTeX source` box.
-    pub(super) latex_font_pt: f32,
-    /// True while `latex` has unparsed user edits not yet reflected in `editor`.
-    pub(super) draft_dirty: bool,
-    /// Monotonic counter invalidating stale background LaTeX parse responses.
-    pub(super) latex_generation: u64,
-    /// Debounce deadline after typing in the LaTeX box before spawning a parse.
-    pub(super) latex_deadline: Option<Instant>,
-    /// Generation currently being parsed by a background thread.
-    pub(super) latex_parsing: Option<u64>,
-    /// Validation/parse error from the LaTeX source editor.
-    pub(super) latex_error: Option<String>,
-    /// Validation/parse error from the canvas inline `\command` popup.
-    pub(super) command_error: Option<String>,
-    /// Active IME preedit composition string on the equation canvas.
-    pub(super) ime: String,
-    /// Persistent pinned fragments and active slot navigation.
-    pub(super) pins: pins::Pins,
-    /// State for the inline canvas `\command` autocomplete popup when open.
-    pub(super) command_input: Option<commands::Input>,
-    /// State for caret-anchored LaTeX autocomplete in the bottom source box.
-    pub(in crate::app) source_completion: canvas::SourceCompletionState,
-    /// Stack of open `{...}` placeholder scopes tracked during fast canvas typing.
-    pub(super) latex_groups: Vec<u64>,
-    /// True right after inserting a template whose next `{` should scope its slot.
-    pub(super) expects_latex_group: bool,
-    /// Prevents running `handle_canvas_keyboard()` twice between `draw_shell()` and `draw_canvas()`.
-    pub(super) keyboard_handled: bool,
-    /// Shared held-arrow timing and menu input ownership.
-    menu_navigation: keyboard::MenuNavigation,
-    /// Blink timer state `(caret, revision, cmd_len, phase_start)`.
-    pub(super) caret_blink: Option<(Caret, u64, usize, f64)>,
-    /// Last IME output consumed by the eframe integration.
-    native_ime_state: Option<crate::perf::ime::ImeState>,
-    /// Transient Text/Math feedback and mode observation baseline.
-    mode_popup: canvas::ModePopupState,
-    /// Last painted footer zoom widget rectangle for native benchmark diagnostics.
-    pub(super) footer_zoom_rect: Option<[f32; 4]>,
-
-    // ── Navigation, Palette & Icons ──────────────────────────────────────────
-    /// Active main view tab (`0` Editor, `1` Batch DOCX, `2` Settings, `3` About).
-    pub(super) tab: usize,
-    /// Selected palette category ID in the sidebar.
-    pub(super) category: String,
-    /// State for the modal custom matrix dimensions/fence dialog.
-    pub(super) matrix_dialog: Option<MatrixDialog>,
-    /// Active SVG-derived category or visible shortcut atlas at the current display scale.
-    pub(super) palette_atlas: Option<PaletteAtlas>,
-    /// Previous SVG atlas working set; at most two sets are retained.
-    pub(super) previous_palette_atlas: Option<PaletteAtlas>,
-    /// Current-scale Tabler SVG textures shared across foreground colors.
-    pub(super) ui_icons: IconCache,
-    /// Active icon style (`Math` or `Outline`) for sidebar categories and palette tiles.
-    pub(super) icon_style: IconStyle,
-    /// Active display/preview symbol notation (`Textbook` by default or `Ams`).
-    pub(super) symbol_notation: eqntide::SymbolNotation,
-    /// Cached application logo texture for the About view.
-    pub(super) logo_texture: Option<egui::TextureHandle>,
-    /// Current state of the manual About-tab GitHub Release update check.
-    pub(super) update_state: UpdateState,
-    /// Monotonic sequence ID discarding stale background update check responses.
-    pub(super) update_check_seq: u64,
-    /// Cancellation flag shared with the active update download worker.
-    pub(super) update_cancel: Arc<std::sync::atomic::AtomicBool>,
-    /// Inline status note shown under `UpdateState::Available` (e.g., `"Update cancelled."`).
-    pub(super) update_notice: Option<String>,
-    /// Transient informational or error message displayed in the status bar.
-    pub(super) status: String,
-    /// Cached compatibility warning `(render_key, latex_gen, target, message)`.
-    pub(super) warning_cache: Option<(u64, u64, String, Option<String>)>,
-
-    // ── Canvas Render & Display ──────────────────────────────────────────────
-    /// Detected GPU tier controlling animation and raster scaling choices.
-    pub(super) gpu_profile: GpuProfile,
-    /// Last enforced `(viewport_size, fullscreen_or_max)` to avoid redundant commands.
-    pub(super) last_enforced_viewport: Option<(Vec2, bool)>,
-    /// Uploaded alpha-mask texture for the current equation preview.
-    pub(super) texture: Option<egui::TextureHandle>,
-    /// Latest interactive preview hit regions and placeholder bounding boxes.
-    pub(super) rendered: Option<Rendered>,
-    /// Monotonic revision bumped whenever the equation or font size changes.
-    pub(super) render_key: u64,
-    /// Last `render_key` submitted to the renderer.
-    pub(super) requested_key: u64,
-    /// Target physical raster scale requested for `requested_key`.
-    pub(super) requested_raster_scale: f32,
-    /// Target physical raster scale used by the currently uploaded equation texture.
-    pub(super) rendered_raster_scale: Option<f32>,
-    /// Debounce deadline before re-rasterizing at an updated zoom or DPI.
-    pub(super) zoom_reraster_deadline: Option<Instant>,
-    /// Previous hit area and zoom for same-frame footer layout.
-    canvas_wheel: canvas::CanvasWheel,
-    /// Last `egui` pass number in which `poll_zoom_reraster` ran from `sync_render`.
-    pub(super) last_zoom_poll_pass: Option<u64>,
-    /// True while an equation render pass is active.
-    pub(super) render_busy: bool,
-
-    // ── Batch DOCX Conversion ────────────────────────────────────────────────
-    /// Transient native file offers and pending accepted transfers.
-    pub(super) file_drag: crate::file_drop::FileDrag,
-    /// Queued `.docx` files and folder items in the Batch tab.
-    pub(super) batch_entries: Vec<crate::batch::BatchEntry>,
-    /// Set of collapsed directory keys in the batch tree.
-    pub(super) batch_collapsed_dirs: HashSet<String>,
-    /// Index into `crate::batch::TARGETS` selected in the Batch tab.
-    pub(super) batch_target: usize,
-    /// Independent Auto or Fixed batch sizing.
-    pub(super) batch_font_pt: Option<f32>,
-    /// Last fixed size retained when switching to Auto.
-    pub(super) batch_fixed_font_pt: f32,
-    /// Whether Batch conversion overwrites source `.docx` files in place.
-    pub(super) batch_overwrite: bool,
-    /// Open row details and return-focus target.
-    pub(super) batch_details: Option<(usize, egui::Id)>,
-    /// Captured options and live progress of the current batch run.
-    pub(in crate::app) batch_run: batch::BatchRun,
-    /// Correlated error report recorder for standalone and external-bridge editor failures.
-    pub(super) error_recorder: eqntide::diagnostics::ErrorReportRecorder,
-
-    // ── Persisted Settings, Appearance & Focus ───────────────────────────────
-    /// Resolved on-disk path to the active versioned settings file (None in isolated unit tests).
-    pub(super) settings_path: Option<PathBuf>,
-    /// Optional language synchronization target; absent in isolated constructors.
-    pub(super) ui_language_sync_target: Option<UiLanguageSyncTarget>,
-    /// Active desktop interface language.
-    pub(super) language: crate::i18n::Language,
+    rx: Receiver<Event>,
     /// Last applied settings snapshot written to the active settings file when dirty.
-    pub(super) persisted: Settings,
-    /// True when `persisted` has unsaved changes waiting for flush.
-    pub(super) settings_dirty: bool,
-    /// Selected background display mode (`Solid` or `Image`).
-    pub(super) background_mode: BackgroundMode,
-    /// Managed filename of the custom app background image, if any.
-    pub(super) background_image: Option<String>,
-    /// Opacity (`0.0..=1.0`) of the frosted UI panels/scrim over the background.
-    pub(super) background_opacity: f32,
-    /// Opacity (`0.0..=1.0`) of the Equation Canvas and LaTeX source surfaces over the background.
-    pub(super) canvas_opacity: f32,
-    /// Whether adaptive accent derivation from the background image is enabled.
-    pub(super) background_accent_enabled: bool,
-    /// Dominant chromatic RGB accent seed extracted from the saved background image.
-    pub(super) background_accent: Option<[u8; 3]>,
-    /// Last accent seed synced into `egui::Context` global styles.
-    pub(super) applied_accent_seed: Option<[u8; 3]>,
-    /// GPU texture handle for the custom app background image.
-    pub(super) background_texture: Option<egui::TextureHandle>,
-    /// Deferred load flag so startup disk image decoding runs on first UI frame.
-    pub(super) background_load_pending: bool,
-    /// True while importing/resizing a user-chosen background image off-thread.
-    pub(super) background_importing: bool,
-    /// Sequence ID discarding superseded background image imports.
-    pub(super) background_import_seq: u64,
-    /// Last error from loading or importing a custom background image.
-    pub(super) background_error: Option<String>,
-    /// True when running with the software backbuffer painter instead of wgpu/glow.
-    pub(super) native_software_background: bool,
-    /// Monotonic revision for invalidating software-painter cached background bitmaps.
-    pub(super) software_bg_seq: u64,
-    /// Shared CPU bitmap passed to [`crate::software_painter::SoftwarePainter`].
-    pub(super) software_bg: Option<Arc<crate::software_painter::SoftwareBackgroundImage>>,
-    /// Configured initial focus target when opening the Editor tab.
-    pub(super) startup_focus: StartupFocus,
-    /// Whether to paint a MathType-style horizontal underline along the active insertion region.
-    pub(super) caret_underline: bool,
-    /// Most recently focused editor surface (`Canvas` or `Latex`) for focus restore.
-    pub(super) active_editor_focus: StartupFocus,
-    /// One-shot focus restoration request consumed on the next editor frame.
-    pub(super) pending_focus_restore: Option<StartupFocus>,
-    /// Resolved bidirectional table of customizable palette shortcuts.
-    pub(super) shortcuts: ShortcutMap,
-    /// Canonical `PALETTE` source currently recording a new shortcut in Settings, if any.
-    pub(super) shortcut_capture: Option<&'static str>,
-    /// Inline validation hint shown when an invalid key is pressed during shortcut capture.
-    pub(super) shortcut_capture_error: Option<String>,
-    /// Search query filtering the customizable palette shortcuts list in Settings.
-    pub(super) shortcut_search: String,
-    /// Active category/assignment filter for the customizable palette shortcuts list.
-    pub(super) shortcut_filter: ShortcutCategoryFilter,
-    /// Open shortcut conflict-resolution modal state, if any.
-    pub(super) shortcut_conflict: Option<ShortcutConflictDialog>,
+    persisted: Settings,
+    /// Detected GPU tier controlling animation and raster scaling choices.
+    gpu_profile: GpuProfile,
+    /// Persistent pinned fragments and active slot navigation.
+    pins: pins::Pins,
+    /// State for the modal custom matrix dimensions/fence dialog.
+    matrix_dialog: Option<MatrixDialog>,
+    /// Transient informational or error message displayed in the status bar.
+    status: StatusMessage,
+    /// Correlated error report recorder for standalone and external-bridge editor failures.
+    error_recorder: eqntide::diagnostics::ErrorReportRecorder,
+    /// Office bridge, active session and pending transitions.
+    office: SessionState,
+    /// Equation editor and clean snapshot for dirty tracking.
+    document: DocumentState,
+    /// LaTeX draft, debounce and source completion.
+    source: SourceState,
+    /// Transient canvas input, command completion and caret feedback.
+    canvas_input: CanvasInputState,
+    /// Canvas texture, hit geometry and zoom raster scheduling.
+    canvas_render: CanvasRenderState,
+    /// Selected view, editor focus, viewport and shared keyboard routing.
+    navigation: NavigationState,
+    /// Palette atlases and reusable UI icon textures.
+    palette: PaletteState,
+    /// Manual update checks, downloads and About logo.
+    updates: UpdateUiState,
+    /// Batch queue, selected options and current job.
+    batch: BatchState,
+    /// Wallpaper textures, import state and cached accent.
+    background: BackgroundState,
+    /// Settings writeback and language synchronization.
+    preferences: PreferencesState,
+    /// Shortcut mappings and editor state for shortcut capture.
+    shortcut_ui: ShortcutUiState,
 }
 
 impl App {
@@ -484,7 +310,7 @@ impl App {
         std::thread::spawn(crate::update::cleanup_updates_dir);
         let mut app = Self::from_parts(Some(instance), tx, rx, args);
         app.gpu_profile = gpu_profile;
-        app.native_software_background = is_software_backend;
+        app.background.native_software_background = is_software_backend;
         // Windows known folders ignore per-process APPDATA overrides.
         #[cfg(windows)]
         if crate::perf::diagnostics::enabled()
@@ -496,7 +322,7 @@ impl App {
                 eqntide::version::release_version(),
                 Some(egui_ctx),
             );
-            app.settings_path = None;
+            app.preferences.settings_path = None;
             return app;
         }
         if let Some(config_dir) = eqntide::config::config_dir() {
@@ -506,7 +332,7 @@ impl App {
                 Some(egui_ctx),
             );
         }
-        app.ui_language_sync_target = Some(UiLanguageSyncTarget::User);
+        app.preferences.ui_language_sync_target = Some(UiLanguageSyncTarget::User);
         app.sync_ui_language();
         app
     }
@@ -522,19 +348,24 @@ impl App {
         if let Some(directory) = path.parent() {
             self.load_pins(directory);
         }
-        self.settings_path = Some(path);
+        self.preferences.settings_path = Some(path);
         self.apply_settings(loaded, egui_ctx);
         self
     }
 
     /// Resolves a localized desktop string for the active UI language.
     pub(super) fn tr(&self, key: crate::i18n::TextKey) -> &'static str {
-        crate::i18n::text(self.language, key)
+        crate::i18n::text(self.persisted.language, key)
     }
 
     /// Formats a localized desktop string template using named arguments.
     pub(super) fn tr_fmt(&self, key: crate::i18n::TextKey, args: &[(&str, &str)]) -> String {
-        crate::i18n::format_text(self.language, key, args)
+        crate::i18n::format_text(self.persisted.language, key, args)
+    }
+
+    /// Resolves the current status in the active interface language.
+    pub(super) fn status_text(&self) -> String {
+        self.status.localized(self.persisted.language)
     }
 
     /// Updates the native viewport window title to match the active UI language.
@@ -555,7 +386,7 @@ impl App {
         if let Some(directory) = path.parent() {
             self.load_pins(directory);
         }
-        self.settings_path = Some(path);
+        self.preferences.settings_path = Some(path);
         self.apply_settings(loaded, egui_ctx);
         self
     }
@@ -580,212 +411,228 @@ impl App {
             _instance: instance,
             tx,
             rx,
-            bridge: None,
-            bridge_ready: false,
-            bridge_status: "Connecting bridge…".into(),
-            editor,
-            saved_xml: xml,
-            saved_empty,
-            saved_font: 12.0,
-            saved_mode: "omml".into(),
-            latex: String::new(),
-            latex_font_pt: settings::DEFAULT_LATEX_FONT_PT,
-            draft_dirty: false,
-            latex_generation: 0,
-            latex_deadline: None,
-            latex_parsing: None,
-            latex_error: None,
-            command_error: None,
-            session: None,
-            session_operation: None,
-            session_source_app: None,
-            loading_session: None,
-            queue: VecDeque::new(),
-            startup: args,
-            busy: false,
-            save_clicked: false,
-            save_format_menu_open: false,
-            pending: None,
-            allow_close: false,
-            close_deadline: None,
-            font_pt: 12.0,
-            target: "omml".into(),
-            session_omml_disabled_reason: None,
-            zoom: 2.0,
-            tab: 0,
-            category: crate::palette::DEFAULT_GROUP.into(),
-            matrix_dialog: None,
-            palette_atlas: None,
-            previous_palette_atlas: None,
-            ui_icons: IconCache::default(),
-            icon_style: IconStyle::default(),
-            symbol_notation: eqntide::SymbolNotation::Textbook,
-            gpu_profile: GpuProfile::Native,
-            last_enforced_viewport: None,
-            logo_texture: None,
-            update_state: UpdateState::Idle,
-            update_check_seq: 0,
-            update_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            update_notice: None,
-            status: String::new(),
-            texture: None,
-            rendered: None,
-            render_key: 1,
-            requested_key: 0,
-            requested_raster_scale: 1.0,
-            rendered_raster_scale: None,
-            zoom_reraster_deadline: None,
-            canvas_wheel: Default::default(),
-            last_zoom_poll_pass: None,
-            render_busy: false,
-            ime: String::new(),
-            pins: pins::Pins::default(),
-            command_input: None,
-            source_completion: canvas::SourceCompletionState::default(),
-            latex_groups: vec![],
-            expects_latex_group: false,
-            file_drag: Default::default(),
-            batch_entries: vec![],
-            batch_collapsed_dirs: HashSet::new(),
-            batch_target: 0,
-            batch_font_pt: None,
-            batch_fixed_font_pt: settings::DEFAULT_FONT_PT,
-            batch_overwrite: false,
-            batch_run: batch::BatchRun::default(),
-            batch_details: None,
-            error_recorder,
-            warning_cache: None,
-            keyboard_handled: false,
-            menu_navigation: Default::default(),
-            settings_path: None,
-            ui_language_sync_target: None,
-            language: crate::i18n::Language::default(),
             persisted: Settings::default(),
-            settings_dirty: false,
-            background_mode: BackgroundMode::Solid,
-            background_image: None,
-            background_opacity: settings::DEFAULT_BACKGROUND_OPACITY,
-            canvas_opacity: settings::DEFAULT_CANVAS_OPACITY,
-            background_accent_enabled: true,
-            background_accent: None,
-            applied_accent_seed: None,
-            background_texture: None,
-            background_load_pending: false,
-            background_importing: false,
-            background_import_seq: 0,
-            background_error: None,
-            native_software_background: false,
-            software_bg_seq: 0,
-            software_bg: None,
-            startup_focus: StartupFocus::Canvas,
-            caret_underline: false,
-            active_editor_focus: StartupFocus::Canvas,
-            pending_focus_restore: Some(StartupFocus::Canvas),
-            caret_blink: None,
-            native_ime_state: None,
-            mode_popup: canvas::ModePopupState::default(),
-            footer_zoom_rect: None,
-            shortcuts: ShortcutMap::default_map(),
-            shortcut_capture: None,
-            shortcut_capture_error: None,
-            shortcut_search: String::new(),
-            shortcut_filter: ShortcutCategoryFilter::default(),
-            shortcut_conflict: None,
+            gpu_profile: GpuProfile::Native,
+            pins: pins::Pins::default(),
+            matrix_dialog: None,
+            status: StatusMessage::default(),
+            error_recorder,
+            office: SessionState {
+                bridge: None,
+                bridge_ready: false,
+                bridge_status: crate::i18n::TextKey::SessionBridgeConnecting.into(),
+                session: None,
+                session_operation: None,
+                session_source_app: None,
+                loading_session: None,
+                queue: VecDeque::new(),
+                startup: args,
+                busy: false,
+                save_clicked: false,
+                save_format_menu_open: false,
+                pending: None,
+                allow_close: false,
+                close_deadline: None,
+                output_overrides: OutputOverrides::default(),
+            },
+            document: DocumentState {
+                editor,
+                saved_xml: xml,
+                saved_empty,
+                saved_font: 12.0,
+                saved_mode: DocumentTarget::default(),
+                warning_cache: None,
+            },
+            source: SourceState {
+                latex: String::new(),
+                draft_dirty: false,
+                latex_generation: 0,
+                latex_deadline: None,
+                latex_parsing: None,
+                latex_error: None,
+                source_completion: canvas::SourceCompletionState::default(),
+            },
+            canvas_input: CanvasInputState {
+                ime: String::new(),
+                command_error: None,
+                command_input: None,
+                command_completion: completion::CompletionPopupState::default(),
+                latex_groups: vec![],
+                expects_latex_group: false,
+                caret_blink: None,
+                mode_popup: canvas::ModePopupState::default(),
+            },
+            canvas_render: CanvasRenderState {
+                texture: None,
+                rendered: None,
+                render_key: 1,
+                requested_key: 0,
+                rendered_raster_scale: None,
+                zoom_reraster_deadline: None,
+                canvas_wheel: Default::default(),
+                last_zoom_poll_pass: None,
+            },
+            navigation: NavigationState {
+                tab: AppTab::default(),
+                last_enforced_viewport: None,
+                active_editor_focus: StartupFocus::Canvas,
+                pending_focus_restore: Some(StartupFocus::Canvas),
+                keyboard_handled: false,
+                menu_navigation: Default::default(),
+                native_ime_state: Default::default(),
+                footer_zoom_rect: None,
+            },
+            palette: PaletteState {
+                palette_atlas: None,
+                previous_palette_atlas: None,
+                ui_icons: IconCache::default(),
+            },
+            updates: UpdateUiState {
+                logo_texture: None,
+                update_state: UpdateState::Idle,
+                update_check_seq: 0,
+                update_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                update_notice: None,
+            },
+            batch: BatchState {
+                file_drag: Default::default(),
+                batch_entries: vec![],
+                batch_collapsed_dirs: HashSet::new(),
+                batch_fixed_font_pt: settings::DEFAULT_FONT_PT,
+                batch_details: None,
+                batch_run: batch::BatchRun::default(),
+            },
+            background: BackgroundState {
+                applied_accent_seed: None,
+                background_texture: None,
+                background_load_pending: false,
+                background_importing: false,
+                background_import_seq: 0,
+                background_error: None,
+                native_software_background: false,
+                software_bg_seq: 0,
+                software_bg: None,
+            },
+            preferences: PreferencesState {
+                settings_path: None,
+                ui_language_sync_target: None,
+                settings_dirty: false,
+            },
+            shortcut_ui: ShortcutUiState {
+                shortcuts: ShortcutMap::default_map(),
+                shortcut_capture: None,
+                shortcut_capture_error: None,
+                shortcut_search: String::new(),
+                shortcut_filter: ShortcutCategoryFilter::default(),
+                shortcut_conflict: None,
+            },
         }
     }
 
     /// Returns whether a busy operation or modal blocks editor input.
     pub(super) fn has_blocking_modal(&self) -> bool {
-        self.busy
-            || self.pending.is_some()
+        self.office.busy
+            || self.office.pending.is_some()
             || self.matrix_dialog.is_some()
-            || self.shortcut_conflict.is_some()
-            || self.batch_details.is_some()
+            || self.shortcut_ui.shortcut_conflict.is_some()
+            || self.batch.batch_details.is_some()
     }
 
     /// Returns whether the editor tab can accept canvas and palette input.
     pub(super) fn is_editor_interactive(&self) -> bool {
-        self.tab == 0 && !self.draft_dirty && !self.has_blocking_modal()
+        self.navigation.tab == AppTab::Editor
+            && !self.source.draft_dirty
+            && !self.has_blocking_modal()
     }
 
     /// Prepares wheel input for the active editor and any popup or discrete control.
     pub(crate) fn prepare_wheel_input(&self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         let horizontal_guard = self
             .is_editor_interactive()
-            .then_some(self.category.as_str());
+            .then_some(self.persisted.category.as_str());
         crate::perf::wheel::prepare_input(ctx, raw, horizontal_guard);
     }
 
     /// Executes one full desktop frame: drains events, guards window close, paints the UI, and flushes state.
     pub(crate) fn draw_ui(&mut self, ui: &mut egui::Ui) {
+        if ui.ctx().current_pass_index() == 0 {
+            self.process_events(ui.ctx());
+        }
+        self.draw_frame(ui);
+    }
+
+    fn draw_frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let started = crate::perf::diagnostics::enabled().then(Instant::now);
         crate::perf::diagnostics::count("ui-pass");
         if crate::perf::diagnostics::enabled() {
             crate::perf::diagnostics::state(serde_json::json!({
-                "category": self.category,
+                "category": self.persisted.category,
                 "palette": crate::perf::wheel::horizontal_wheel_diagnostics(&ctx),
                 "pass_nr": ctx.cumulative_pass_nr(),
-                "source": self.latex,
-                "render_busy": self.render_busy,
-                "render_key": self.render_key,
-                "requested_key": self.requested_key,
-                "draft_dirty": self.draft_dirty,
+                "source": self.source.latex,
+                "render_busy": false,
+                "render_key": self.canvas_render.render_key,
+                "requested_key": self.canvas_render.requested_key,
+                "draft_dirty": self.source.draft_dirty,
                 "focused": ctx.input(|input| input.focused),
                 "pixels_per_point": ctx.pixels_per_point(),
-                "zoom": self.zoom,
-                "footer_zoom_rect": self.footer_zoom_rect,
-                "tex_size": self.texture.as_ref().map(|texture| texture.size()),
+                "zoom": self.persisted.zoom,
+                "footer_zoom_rect": self.navigation.footer_zoom_rect,
+                "tex_size": self.canvas_render.texture.as_ref().map(|texture| texture.size()),
                 "viewport": ctx.input(|input| [input.viewport_rect().width(), input.viewport_rect().height()]),
             }));
         }
         Self::configure_egui_options(&ctx);
         self.enforce_window_minimum_if_needed(&ctx);
-        self.process_events(&ctx);
-        self.file_drag.sync_native(&ctx);
-        if self.tab != 2 || self.pending.is_some() || self.busy {
-            self.shortcut_capture = None;
-            self.shortcut_capture_error = None;
+        self.batch.file_drag.sync_native(&ctx);
+        if self.navigation.tab != AppTab::Settings
+            || self.office.pending.is_some()
+            || self.office.busy
+        {
+            self.shortcut_ui.shortcut_capture = None;
+            self.shortcut_ui.shortcut_capture_error = None;
         }
         self.suppress_text_edit_readline_chords(&ctx);
-        let save_requested = if self.shortcut_capture.is_some() || self.shortcut_conflict.is_some()
+        let save_requested = if self.shortcut_ui.shortcut_capture.is_some()
+            || self.shortcut_ui.shortcut_conflict.is_some()
         {
             false
         } else {
             Self::take_save_shortcut(&ctx)
         };
-        if ctx.input(|input| input.viewport().close_requested()) && !self.allow_close {
+        if ctx.input(|input| input.viewport().close_requested()) && !self.office.allow_close {
             if !self.is_dirty()
-                && self.session.is_none()
-                && self.queue.is_empty()
-                && !self.batch_run.running
-                && !self.busy
+                && self.office.session.is_none()
+                && self.office.queue.is_empty()
+                && !self.batch.batch_run.running
+                && !self.office.busy
             {
                 self.flush_settings();
-                self.allow_close = true;
+                self.office.allow_close = true;
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.pending = Some(Intent::Close);
+                self.office.pending = Some(Intent::Close);
             }
         }
         // Refresh changed geometry before navigation. A zoom-only refresh can wait
         // until draw_shell has applied keyboard edits to this same frame.
-        if self.requested_key != self.render_key {
+        if self.canvas_render.requested_key != self.canvas_render.render_key {
             self.sync_render(&ctx);
         }
         ui.add_enabled_ui(!self.has_pin_removal_confirmation(), |ui| {
             self.draw_shell(ui)
         });
-        if self.tab != 0
+        if self.navigation.tab != AppTab::Editor
             || !ctx.memory(|mem| mem.has_focus(Self::editor_focus_id(StartupFocus::Canvas)))
         {
-            self.ime.clear();
+            self.canvas_input.ime.clear();
         }
-        if self.tab != 1 {
-            self.file_drag.take_paths(None, false);
+        if self.navigation.tab != AppTab::Batch {
+            self.batch.file_drag.take_paths(None, false);
         }
         if !self.has_pin_removal_confirmation()
-            && (save_requested || self.save_clicked)
+            && (save_requested || self.office.save_clicked)
             && self.can_save()
         {
             self.finish_session(true);
@@ -798,7 +645,7 @@ impl App {
         self.draw_pin_removal_dialog(&ctx);
         self.request_latex_parse(&ctx);
         self.drain_before_close(&ctx);
-        if self.settings_dirty && !ctx.input(|input| input.pointer.any_down()) {
+        if self.preferences.settings_dirty && !ctx.input(|input| input.pointer.any_down()) {
             self.flush_settings();
         }
         if let Some(started) = started {
@@ -827,13 +674,13 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.draw_ui(ui);
+        self.draw_frame(ui);
         let ctx = ui.ctx();
         let pixels_per_point = ctx.pixels_per_point();
-        let state =
-            ctx.output(|output| crate::perf::ime::ime_state(output.ime.as_ref(), pixels_per_point));
-        crate::perf::ime::prepare_platform_input(ctx, state == self.native_ime_state);
-        self.native_ime_state = state;
+        let ime = ctx.output(|output| output.ime);
+        self.navigation
+            .native_ime_state
+            .prepare(ctx, ime.as_ref(), pixels_per_point);
     }
 }
 

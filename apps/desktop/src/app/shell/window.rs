@@ -15,6 +15,7 @@ impl App {
             (size, fullscreen_or_max)
         });
         if self
+            .navigation
             .last_enforced_viewport
             .is_some_and(|(prev_size, prev_flag)| {
                 prev_flag == state.1
@@ -24,7 +25,7 @@ impl App {
         {
             return;
         }
-        self.last_enforced_viewport = Some(state);
+        self.navigation.last_enforced_viewport = Some(state);
         Self::enforce_window_minimum(ctx);
     }
 

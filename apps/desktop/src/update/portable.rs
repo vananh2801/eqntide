@@ -1,6 +1,7 @@
 //! Safe Linux portable `.tar.gz` extraction, rollback-protected replacement, and session refresh.
 
 use super::UpdateInstallOutcome;
+use crate::{i18n::TextKey, status::StatusMessage};
 #[cfg(target_os = "linux")]
 use flate2::read::GzDecoder;
 #[cfg(target_os = "linux")]
@@ -19,8 +20,8 @@ const MAX_TAR_METADATA_BYTES: u64 = 1024 * 1024;
 pub(super) fn run_linux_portable_install(
     _staged_archive: &Path,
     _install_dir: &Path,
-) -> Result<UpdateInstallOutcome, String> {
-    Err("Portable tar.gz installation is only supported on Linux.".into())
+) -> Result<UpdateInstallOutcome, StatusMessage> {
+    Err(TextKey::UpdatePortableLinuxOnly.into())
 }
 
 /// Executes a verified portable `.tar.gz` update under `install_dir`.
@@ -28,7 +29,7 @@ pub(super) fn run_linux_portable_install(
 pub(super) fn run_linux_portable_install(
     staged_archive: &Path,
     install_dir: &Path,
-) -> Result<UpdateInstallOutcome, String> {
+) -> Result<UpdateInstallOutcome, StatusMessage> {
     apply_portable_tar_gz_update(staged_archive, install_dir, true)
 }
 
@@ -37,17 +38,22 @@ pub(super) fn run_linux_portable_install(
 pub(super) fn validate_archive_entry_path(
     raw_path: &str,
     expected_root: &mut Option<String>,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<PathBuf>, StatusMessage> {
     let clean = validate_relative_path_no_escape(raw_path)?;
     let mut parts = clean.components();
     let Some(Component::Normal(first)) = parts.next() else {
-        return Err(format!("Rejected malformed archive path: '{raw_path}'."));
+        return Err(StatusMessage::with_detail(
+            TextKey::UpdatePortableMalformedPath,
+            "raw_path",
+            raw_path,
+        ));
     };
     let top_name = first.to_string_lossy().into_owned();
     if let Some(root_name) = expected_root.as_ref() {
         if *root_name != top_name {
-            return Err(format!(
-                "Archive entry '{raw_path}' escapes top-level directory '{root_name}'."
+            return Err(StatusMessage::format(
+                TextKey::UpdatePortableEscapingEntry,
+                &[("raw_path", raw_path), ("root_name", root_name)],
             ));
         }
     } else {
@@ -67,12 +73,15 @@ pub(super) fn validate_archive_entry_path(
 pub(super) fn validate_symlink_target(
     entry_rel_path: &Path,
     link_target: &str,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, StatusMessage> {
     if link_target.is_empty() || link_target.contains('\0') || link_target.starts_with(['/', '\\'])
     {
-        return Err(format!(
-            "Rejected unsafe archive link target '{link_target}' for '{}'.",
-            entry_rel_path.display()
+        return Err(StatusMessage::format(
+            TextKey::UpdatePortableUnsafeLink,
+            &[
+                ("link_target", link_target),
+                ("path", &entry_rel_path.display().to_string()),
+            ],
         ));
     }
 
@@ -91,16 +100,22 @@ pub(super) fn validate_symlink_target(
             Component::CurDir => {}
             Component::ParentDir => {
                 if stack.pop().is_none() {
-                    return Err(format!(
-                        "Rejected escaping link target '{link_target}' for '{}'.",
-                        entry_rel_path.display()
+                    return Err(StatusMessage::format(
+                        TextKey::UpdatePortableEscapingLink,
+                        &[
+                            ("link_target", link_target),
+                            ("path", &entry_rel_path.display().to_string()),
+                        ],
                     ));
                 }
             }
             Component::RootDir | Component::Prefix(_) => {
-                return Err(format!(
-                    "Rejected rooted link target '{link_target}' for '{}'.",
-                    entry_rel_path.display()
+                return Err(StatusMessage::format(
+                    TextKey::UpdatePortableRootedLink,
+                    &[
+                        ("link_target", link_target),
+                        ("path", &entry_rel_path.display().to_string()),
+                    ],
                 ));
             }
         }
@@ -135,11 +150,13 @@ fn apply_portable_tar_gz_update(
     staged_archive: &Path,
     install_dir: &Path,
     run_session_refresh: bool,
-) -> Result<UpdateInstallOutcome, String> {
+) -> Result<UpdateInstallOutcome, StatusMessage> {
     let stage_temp = tempfile::Builder::new()
         .prefix(".eqntide-update-stage-")
         .tempdir_in(install_dir)
-        .map_err(|err| format!("Could not create portable update staging directory: {err}"))?;
+        .map_err(|err| {
+            StatusMessage::with_detail(TextKey::UpdatePortableStagingFailed, "err", err)
+        })?;
     let stage_root = stage_temp.path();
 
     extract_portable_tar_gz(staged_archive, stage_root)?;
@@ -147,9 +164,7 @@ fn apply_portable_tar_gz_update(
     let staged_desktop = stage_root.join("eqntide-desktop");
     let staged_cli = stage_root.join("eqntide-cli");
     if !staged_desktop.is_file() || !staged_cli.is_file() {
-        return Err(
-            "Update archive is missing required eqntide-desktop or eqntide-cli binaries.".into(),
-        );
+        return Err(TextKey::UpdatePortableMissingBinaries.into());
     }
 
     ensure_executable(&staged_desktop)?;
@@ -177,18 +192,28 @@ fn apply_portable_tar_gz_update(
 }
 
 #[cfg(target_os = "linux")]
-fn ensure_executable(path: &Path) -> Result<(), String> {
+fn ensure_executable(path: &Path) -> Result<(), StatusMessage> {
     use std::os::unix::fs::PermissionsExt;
-    let metadata = std::fs::metadata(path)
-        .map_err(|err| format!("Failed reading permissions for {}: {err}", path.display()))?;
+    let metadata = std::fs::metadata(path).map_err(|err| {
+        StatusMessage::format(
+            TextKey::UpdatePortableReadPermissions,
+            &[
+                ("path", &path.display().to_string()),
+                ("err", &err.to_string()),
+            ],
+        )
+    })?;
     let mut perms = metadata.permissions();
     let mode = perms.mode();
     if mode & 0o111 == 0 {
         perms.set_mode(mode | 0o755);
         std::fs::set_permissions(path, perms).map_err(|err| {
-            format!(
-                "Failed setting executable permissions on {}: {err}",
-                path.display()
+            StatusMessage::format(
+                TextKey::UpdatePortableExecutablePermissions,
+                &[
+                    ("path", &path.display().to_string()),
+                    ("err", &err.to_string()),
+                ],
             )
         })?;
     }
@@ -196,18 +221,26 @@ fn ensure_executable(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-fn swap_staged_tree_with_rollback(stage_root: &Path, install_dir: &Path) -> Result<(), String> {
+fn swap_staged_tree_with_rollback(
+    stage_root: &Path,
+    install_dir: &Path,
+) -> Result<(), StatusMessage> {
     let backup_temp = tempfile::Builder::new()
         .prefix(".eqntide-update-backup-")
         .tempdir_in(install_dir)
-        .map_err(|err| format!("Could not create backup directory: {err}"))?;
+        .map_err(|err| {
+            StatusMessage::with_detail(TextKey::UpdatePortableBackupDirectory, "err", err)
+        })?;
     let backup_root = backup_temp.path();
 
     let mut staged_names = Vec::new();
-    let entries = std::fs::read_dir(stage_root)
-        .map_err(|err| format!("Failed reading staged update directory: {err}"))?;
+    let entries = std::fs::read_dir(stage_root).map_err(|err| {
+        StatusMessage::with_detail(TextKey::UpdatePortableReadStaging, "err", err)
+    })?;
     for entry in entries {
-        let entry = entry.map_err(|err| format!("Failed reading staged entry: {err}"))?;
+        let entry = entry.map_err(|err| {
+            StatusMessage::with_detail(TextKey::UpdatePortableReadEntry, "err", err)
+        })?;
         staged_names.push(entry.file_name());
     }
     staged_names.sort();
@@ -220,9 +253,12 @@ fn swap_staged_tree_with_rollback(stage_root: &Path, install_dir: &Path) -> Resu
             let backup_path = backup_root.join(&name);
             if let Err(err) = std::fs::rename(&dst, &backup_path) {
                 rollback_swapped(&swapped);
-                return Err(format!(
-                    "Failed backing up {} during update: {err}",
-                    dst.display()
+                return Err(StatusMessage::format(
+                    TextKey::UpdatePortableBackupFailed,
+                    &[
+                        ("path", &dst.display().to_string()),
+                        ("err", &err.to_string()),
+                    ],
                 ));
             }
             Some(backup_path)
@@ -235,9 +271,12 @@ fn swap_staged_tree_with_rollback(stage_root: &Path, install_dir: &Path) -> Resu
                 let _ = std::fs::rename(backup_path, &dst);
             }
             rollback_swapped(&swapped);
-            return Err(format!(
-                "Failed installing {} during update: {err}",
-                dst.display()
+            return Err(StatusMessage::format(
+                TextKey::UpdatePortableInstallFailed,
+                &[
+                    ("path", &dst.display().to_string()),
+                    ("err", &err.to_string()),
+                ],
             ));
         }
         swapped.push((dst, backup));
@@ -286,11 +325,12 @@ fn has_user_bridge_service_unit() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn extract_portable_tar_gz(archive_path: &Path, stage_root: &Path) -> Result<(), String> {
+fn extract_portable_tar_gz(archive_path: &Path, stage_root: &Path) -> Result<(), StatusMessage> {
     use std::os::unix::fs::PermissionsExt;
 
-    let file = std::fs::File::open(archive_path)
-        .map_err(|err| format!("Failed opening update archive: {err}"))?;
+    let file = std::fs::File::open(archive_path).map_err(|err| {
+        StatusMessage::with_detail(TextKey::UpdatePortableOpenArchive, "err", err)
+    })?;
     let mut decoder = GzDecoder::new(file);
 
     let mut expected_root: Option<String> = None;
@@ -379,22 +419,34 @@ fn extract_portable_tar_gz(archive_path: &Path, stage_root: &Path) -> Result<(),
                     let _ = read_tar_metadata_padded(&mut decoder, size)?;
                 }
                 std::fs::create_dir_all(&dest_path).map_err(|err| {
-                    format!("Failed creating directory {}: {err}", dest_path.display())
+                    StatusMessage::format(
+                        TextKey::UpdatePortableCreateDirectory,
+                        &[
+                            ("path", &dest_path.display().to_string()),
+                            ("err", &err.to_string()),
+                        ],
+                    )
                 })?;
             }
             b'0' | 0 => {
                 if let Some(parent) = dest_path.parent() {
                     std::fs::create_dir_all(parent).map_err(|err| {
-                        format!(
-                            "Failed creating parent directory {}: {err}",
-                            parent.display()
+                        StatusMessage::format(
+                            TextKey::UpdatePortableCreateParent,
+                            &[
+                                ("path", &parent.display().to_string()),
+                                ("err", &err.to_string()),
+                            ],
                         )
                     })?;
                 }
                 let mut out_file = std::fs::File::create(&dest_path).map_err(|err| {
-                    format!(
-                        "Failed creating extracted file {}: {err}",
-                        dest_path.display()
+                    StatusMessage::format(
+                        TextKey::UpdatePortableCreateFile,
+                        &[
+                            ("path", &dest_path.display().to_string()),
+                            ("err", &err.to_string()),
+                        ],
                     )
                 })?;
                 copy_tar_data_padded(&mut decoder, size, &mut out_file)?;
@@ -404,9 +456,12 @@ fn extract_portable_tar_gz(archive_path: &Path, stage_root: &Path) -> Result<(),
                     std::fs::Permissions::from_mode(effective_mode),
                 )
                 .map_err(|err| {
-                    format!(
-                        "Failed setting permissions on {}: {err}",
-                        dest_path.display()
+                    StatusMessage::format(
+                        TextKey::UpdatePortableSetPermissions,
+                        &[
+                            ("path", &dest_path.display().to_string()),
+                            ("err", &err.to_string()),
+                        ],
                     )
                 })?;
             }
@@ -427,8 +482,10 @@ fn extract_portable_tar_gz(archive_path: &Path, stage_root: &Path) -> Result<(),
                 }
                 let Some(target_rel) = validate_archive_entry_path(&link_name, &mut expected_root)?
                 else {
-                    return Err(format!(
-                        "Rejected hardlink targeting archive root directory: '{link_name}'."
+                    return Err(StatusMessage::with_detail(
+                        TextKey::UpdatePortableHardlinkRoot,
+                        "link_name",
+                        link_name,
                     ));
                 };
                 pending_links.push(PendingLink::Hardlink {
@@ -437,10 +494,12 @@ fn extract_portable_tar_gz(archive_path: &Path, stage_root: &Path) -> Result<(),
                 });
             }
             other => {
-                return Err(format!(
-                    "Rejected unsupported archive entry type '{}' for '{}'.",
-                    char::from(other),
-                    raw_name
+                return Err(StatusMessage::format(
+                    TextKey::UpdatePortableUnsupportedType,
+                    &[
+                        ("entry_type", &char::from(other).to_string()),
+                        ("path", &raw_name),
+                    ],
                 ));
             }
         }
@@ -458,11 +517,23 @@ fn extract_portable_tar_gz(archive_path: &Path, stage_root: &Path) -> Result<(),
                 let dest_path = stage_root.join(&rel_path);
                 if let Some(parent) = dest_path.parent() {
                     std::fs::create_dir_all(parent).map_err(|err| {
-                        format!("Failed creating link parent {}: {err}", parent.display())
+                        StatusMessage::format(
+                            TextKey::UpdatePortableCreateLinkParent,
+                            &[
+                                ("path", &parent.display().to_string()),
+                                ("err", &err.to_string()),
+                            ],
+                        )
                     })?;
                 }
                 std::os::unix::fs::symlink(&raw_target, &dest_path).map_err(|err| {
-                    format!("Failed creating symlink {}: {err}", dest_path.display())
+                    StatusMessage::format(
+                        TextKey::UpdatePortableCreateSymlink,
+                        &[
+                            ("path", &dest_path.display().to_string()),
+                            ("err", &err.to_string()),
+                        ],
+                    )
                 })?;
             }
             PendingLink::Hardlink {
@@ -473,25 +544,41 @@ fn extract_portable_tar_gz(archive_path: &Path, stage_root: &Path) -> Result<(),
                 ensure_no_symlink_ancestors(stage_root, &target_rel)?;
                 let target_path = stage_root.join(&target_rel);
                 let target_meta = std::fs::symlink_metadata(&target_path).map_err(|err| {
-                    format!(
-                        "Hardlink target '{}' missing inside archive: {err}",
-                        target_rel.display()
+                    StatusMessage::format(
+                        TextKey::UpdatePortableHardlinkMissing,
+                        &[
+                            ("path", &target_rel.display().to_string()),
+                            ("err", &err.to_string()),
+                        ],
                     )
                 })?;
                 if !target_meta.file_type().is_file() {
-                    return Err(format!(
-                        "Rejected hardlink targeting non-regular file '{}'.",
-                        target_rel.display()
+                    return Err(StatusMessage::with_detail(
+                        TextKey::UpdatePortableHardlinkNonregular,
+                        "path",
+                        target_rel.display(),
                     ));
                 }
                 let dest_path = stage_root.join(&rel_path);
                 if let Some(parent) = dest_path.parent() {
                     std::fs::create_dir_all(parent).map_err(|err| {
-                        format!("Failed creating link parent {}: {err}", parent.display())
+                        StatusMessage::format(
+                            TextKey::UpdatePortableCreateLinkParent,
+                            &[
+                                ("path", &parent.display().to_string()),
+                                ("err", &err.to_string()),
+                            ],
+                        )
                     })?;
                 }
                 std::fs::hard_link(&target_path, &dest_path).map_err(|err| {
-                    format!("Failed creating hardlink {}: {err}", dest_path.display())
+                    StatusMessage::format(
+                        TextKey::UpdatePortableCreateHardlink,
+                        &[
+                            ("path", &dest_path.display().to_string()),
+                            ("err", &err.to_string()),
+                        ],
+                    )
                 })?;
             }
         }
@@ -502,15 +589,16 @@ fn extract_portable_tar_gz(archive_path: &Path, stage_root: &Path) -> Result<(),
 }
 
 #[cfg(target_os = "linux")]
-fn ensure_no_symlink_ancestors(stage_root: &Path, rel_path: &Path) -> Result<(), String> {
+fn ensure_no_symlink_ancestors(stage_root: &Path, rel_path: &Path) -> Result<(), StatusMessage> {
     let mut current = stage_root.to_path_buf();
     for component in rel_path.components() {
         current.push(component);
         if let Ok(metadata) = std::fs::symlink_metadata(&current) {
             if metadata.file_type().is_symlink() {
-                return Err(format!(
-                    "Rejected archive path traversing symlink component '{}'.",
-                    current.display()
+                return Err(StatusMessage::with_detail(
+                    TextKey::UpdatePortableSymlinkComponent,
+                    "path",
+                    current.display(),
                 ));
             }
         }
@@ -519,20 +607,20 @@ fn ensure_no_symlink_ancestors(stage_root: &Path, rel_path: &Path) -> Result<(),
 }
 
 #[cfg(target_os = "linux")]
-fn parse_pax_records(data: &[u8]) -> Result<PaxOverrides, String> {
+fn parse_pax_records(data: &[u8]) -> Result<PaxOverrides, StatusMessage> {
     let text = std::str::from_utf8(data)
-        .map_err(|_| "Archive contains non-UTF-8 PAX header.".to_string())?;
+        .map_err(|_| StatusMessage::from(TextKey::UpdatePortablePaxUtf8))?;
     let mut overrides = PaxOverrides::default();
     let mut rest = text;
     while !rest.is_empty() {
         let Some((len_str, _after_space)) = rest.split_once(' ') else {
-            return Err("Malformed PAX record in update archive.".into());
+            return Err(TextKey::UpdatePortablePaxRecord.into());
         };
         let record_len: usize = len_str
             .parse()
-            .map_err(|_| "Invalid PAX record length in update archive.".to_string())?;
+            .map_err(|_| StatusMessage::from(TextKey::UpdatePortablePaxLength))?;
         if record_len <= len_str.len() + 1 || record_len > rest.len() {
-            return Err("Out-of-bounds PAX record length in update archive.".into());
+            return Err(TextKey::UpdatePortablePaxBounds.into());
         }
         let record_body = &rest[len_str.len() + 1..record_len];
         let trimmed = record_body.strip_suffix('\n').unwrap_or(record_body);
@@ -541,10 +629,11 @@ fn parse_pax_records(data: &[u8]) -> Result<PaxOverrides, String> {
                 "path" => overrides.path = Some(value.to_string()),
                 "linkpath" => overrides.linkpath = Some(value.to_string()),
                 "size" => {
-                    overrides.size =
-                        Some(value.parse().map_err(|_| {
-                            "Invalid PAX size value in update archive.".to_string()
-                        })?);
+                    overrides.size = Some(
+                        value
+                            .parse()
+                            .map_err(|_| StatusMessage::from(TextKey::UpdatePortablePaxSize))?,
+                    );
                 }
                 _ => {}
             }
@@ -555,17 +644,17 @@ fn parse_pax_records(data: &[u8]) -> Result<PaxOverrides, String> {
 }
 
 #[cfg(target_os = "linux")]
-fn read_exact_or_eof(reader: &mut impl Read, buf: &mut [u8]) -> Result<bool, String> {
+fn read_exact_or_eof(reader: &mut impl Read, buf: &mut [u8]) -> Result<bool, StatusMessage> {
     let mut filled = 0;
     while filled < buf.len() {
-        let count = reader
-            .read(&mut buf[filled..])
-            .map_err(|err| format!("Failed reading update archive: {err}"))?;
+        let count = reader.read(&mut buf[filled..]).map_err(|err| {
+            StatusMessage::with_detail(TextKey::UpdatePortableReadArchive, "err", err)
+        })?;
         if count == 0 {
             if filled == 0 {
                 return Ok(false);
             }
-            return Err("Unexpected EOF inside update archive header.".into());
+            return Err(TextKey::UpdatePortableUnexpectedEof.into());
         }
         filled += count;
     }
@@ -573,9 +662,9 @@ fn read_exact_or_eof(reader: &mut impl Read, buf: &mut [u8]) -> Result<bool, Str
 }
 
 #[cfg(target_os = "linux")]
-fn verify_tar_checksum(header: &[u8; 512]) -> Result<(), String> {
+fn verify_tar_checksum(header: &[u8; 512]) -> Result<(), StatusMessage> {
     let expected = parse_tar_octal(&header[148..156])
-        .ok_or_else(|| "Invalid tar header checksum field.".to_string())?;
+        .ok_or_else(|| StatusMessage::from(TextKey::UpdatePortableChecksumField))?;
     let mut actual: u64 = 0;
     for (idx, byte) in header.iter().enumerate() {
         let effective = if (148..156).contains(&idx) {
@@ -586,7 +675,7 @@ fn verify_tar_checksum(header: &[u8; 512]) -> Result<(), String> {
         actual += u64::from(effective);
     }
     if actual != expected {
-        return Err("Corrupted tar header checksum in update archive.".into());
+        return Err(TextKey::UpdatePortableChecksumCorrupt.into());
     }
     Ok(())
 }
@@ -602,7 +691,7 @@ fn parse_tar_octal(field: &[u8]) -> Option<u64> {
 }
 
 #[cfg(target_os = "linux")]
-fn parse_tar_size(field: &[u8]) -> Result<u64, String> {
+fn parse_tar_size(field: &[u8]) -> Result<u64, StatusMessage> {
     if field[0] & 0x80 != 0 {
         let mut value: u64 = u64::from(field[0] & 0x7F);
         for byte in &field[1..] {
@@ -610,7 +699,7 @@ fn parse_tar_size(field: &[u8]) -> Result<u64, String> {
         }
         return Ok(value);
     }
-    parse_tar_octal(field).ok_or_else(|| "Invalid tar entry size.".to_string())
+    parse_tar_octal(field).ok_or_else(|| StatusMessage::from(TextKey::UpdatePortableTarSize))
 }
 
 #[cfg(target_os = "linux")]
@@ -634,19 +723,20 @@ fn parse_ustar_name(header: &[u8; 512]) -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn read_tar_metadata_padded(reader: &mut impl Read, size: u64) -> Result<Vec<u8>, String> {
+fn read_tar_metadata_padded(reader: &mut impl Read, size: u64) -> Result<Vec<u8>, StatusMessage> {
     if size > MAX_TAR_METADATA_BYTES {
-        return Err(format!(
-            "Archive metadata entry exceeds {} byte safety limit.",
-            MAX_TAR_METADATA_BYTES
+        return Err(StatusMessage::with_detail(
+            TextKey::UpdatePortableMetadataLimit,
+            "limit",
+            MAX_TAR_METADATA_BYTES,
         ));
     }
     let size_usize = usize::try_from(size)
-        .map_err(|_| "Archive entry size exceeds supported memory limit.".to_string())?;
+        .map_err(|_| StatusMessage::from(TextKey::UpdatePortableMemoryLimit))?;
     let mut data = vec![0_u8; size_usize];
-    reader
-        .read_exact(&mut data)
-        .map_err(|err| format!("Failed reading archive payload: {err}"))?;
+    reader.read_exact(&mut data).map_err(|err| {
+        StatusMessage::with_detail(TextKey::UpdatePortableReadPayload, "err", err)
+    })?;
     skip_tar_padding(reader, size)?;
     Ok(data)
 }
@@ -656,39 +746,43 @@ fn copy_tar_data_padded(
     reader: &mut impl Read,
     size: u64,
     writer: &mut impl std::io::Write,
-) -> Result<(), String> {
+) -> Result<(), StatusMessage> {
     let mut remaining = size;
     let mut buf = [0_u8; 16 * 1024];
     while remaining > 0 {
         let to_read = remaining.min(buf.len() as u64) as usize;
-        reader
-            .read_exact(&mut buf[..to_read])
-            .map_err(|err| format!("Failed reading archive file data: {err}"))?;
-        writer
-            .write_all(&buf[..to_read])
-            .map_err(|err| format!("Failed writing extracted file: {err}"))?;
+        reader.read_exact(&mut buf[..to_read]).map_err(|err| {
+            StatusMessage::with_detail(TextKey::UpdatePortableReadFile, "err", err)
+        })?;
+        writer.write_all(&buf[..to_read]).map_err(|err| {
+            StatusMessage::with_detail(TextKey::UpdatePortableWriteFile, "err", err)
+        })?;
         remaining -= to_read as u64;
     }
     skip_tar_padding(reader, size)
 }
 
 #[cfg(target_os = "linux")]
-fn skip_tar_padding(reader: &mut impl Read, size: u64) -> Result<(), String> {
+fn skip_tar_padding(reader: &mut impl Read, size: u64) -> Result<(), StatusMessage> {
     let remainder = (size % 512) as usize;
     if remainder > 0 {
         let pad_len = 512 - remainder;
         let mut pad = [0_u8; 512];
-        reader
-            .read_exact(&mut pad[..pad_len])
-            .map_err(|err| format!("Failed skipping tar block padding: {err}"))?;
+        reader.read_exact(&mut pad[..pad_len]).map_err(|err| {
+            StatusMessage::with_detail(TextKey::UpdatePortableSkipPadding, "err", err)
+        })?;
     }
     Ok(())
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn validate_relative_path_no_escape(raw_path: &str) -> Result<PathBuf, String> {
+fn validate_relative_path_no_escape(raw_path: &str) -> Result<PathBuf, StatusMessage> {
     if raw_path.is_empty() || raw_path.contains('\0') || raw_path.starts_with(['/', '\\']) {
-        return Err(format!("Rejected unsafe archive path: '{raw_path}'."));
+        return Err(StatusMessage::with_detail(
+            TextKey::UpdatePortableUnsafePath,
+            "raw_path",
+            raw_path,
+        ));
     }
     let mut clean = PathBuf::new();
     for component in Path::new(raw_path).components() {
@@ -696,15 +790,19 @@ fn validate_relative_path_no_escape(raw_path: &str) -> Result<PathBuf, String> {
             Component::Normal(part) => clean.push(part),
             Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(format!(
-                    "Rejected path traversal component in archive: '{raw_path}'."
+                return Err(StatusMessage::with_detail(
+                    TextKey::UpdatePortableTraversal,
+                    "raw_path",
+                    raw_path,
                 ));
             }
         }
     }
     if clean.as_os_str().is_empty() {
-        return Err(format!(
-            "Rejected empty normalized archive path: '{raw_path}'."
+        return Err(StatusMessage::with_detail(
+            TextKey::UpdatePortableEmptyPath,
+            "raw_path",
+            raw_path,
         ));
     }
     Ok(clean)
@@ -810,7 +908,7 @@ mod tests {
         )
         .unwrap();
         let err = apply_portable_tar_gz_update(&evil_tgz, &install_dir, false).unwrap_err();
-        assert!(err.contains("escaping"));
+        assert!(err.to_string().contains("escaping"));
 
         // 2. Symlink-chain escape (a/b -> .. then a/b/c -> ../..) must fail.
         let chain_tgz = dir.path().join("chain.tar.gz");
@@ -825,7 +923,7 @@ mod tests {
         )
         .unwrap();
         let chain_err = apply_portable_tar_gz_update(&chain_tgz, &install_dir, false).unwrap_err();
-        assert!(chain_err.contains("symlink"));
+        assert!(chain_err.to_string().contains("symlink"));
 
         // 3. Valid archive with regular files + valid intra-bundle hardlink swaps cleanly.
         let valid_tgz = dir.path().join("valid.tar.gz");

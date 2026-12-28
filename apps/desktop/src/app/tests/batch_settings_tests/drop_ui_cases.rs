@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppTab;
 
 fn drag_frame(
     ctx: &egui::Context,
@@ -33,7 +34,7 @@ fn drop_workspace_has_balanced_padding_and_identical_empty_populated_bounds() {
         let ctx = egui::Context::default();
         ThemeTokens::apply_style(&ctx);
         let mut app = crate::app::tests::helpers::app();
-        app.tab = 1;
+        app.navigation.tab = AppTab::Batch;
         let mut bounds = None;
         for populated in [false, true] {
             if populated {
@@ -41,7 +42,7 @@ fn drop_workspace_has_balanced_padding_and_identical_empty_populated_bounds() {
             }
             drag_frame(&ctx, &mut app, size, None, false);
             let idle = drag_frame(&ctx, &mut app, size, None, false);
-            let workspace = app.file_drag.target.unwrap();
+            let workspace = app.batch.file_drag.target.unwrap();
             assert_eq!(workspace.top(), 54.0);
             assert_eq!(workspace.left(), 12.0);
             assert_eq!(workspace.right(), size.x - 12.0);
@@ -64,7 +65,7 @@ fn drop_workspace_has_balanced_padding_and_identical_empty_populated_bounds() {
             assert!(!has_rendered_text(&guiding, "sample.docx"));
             assert!(has_rendered_text(&guiding, "Back"));
             assert!(has_rendered_text(&guiding, "Overwrite originals"));
-            assert_eq!(app.file_drag.target, Some(workspace));
+            assert_eq!(app.batch.file_drag.target, Some(workspace));
             for position in [
                 workspace.center(),
                 workspace.left_top() + Vec2::splat(4.0),
@@ -72,7 +73,7 @@ fn drop_workspace_has_balanced_padding_and_identical_empty_populated_bounds() {
             ] {
                 let ready = drag_frame(&ctx, &mut app, size, Some(position), true);
                 assert!(has_rendered_text(&ready, "Release to add files"));
-                assert_eq!(app.file_drag.target, Some(workspace));
+                assert_eq!(app.batch.file_drag.target, Some(workspace));
             }
             let ended = drag_frame(&ctx, &mut app, size, None, false);
             assert!(has_rendered_text(&ended, "Add files…"));
@@ -86,7 +87,7 @@ fn ordinary_pointer_hover_and_blocked_workspaces_do_not_invite_file_drops() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
     let mut app = crate::app::tests::helpers::app();
-    app.tab = 1;
+    app.navigation.tab = AppTab::Batch;
     let size = Vec2::from(MIN_WINDOW_SIZE);
     let center = Some(Pos2::new(500.0, 250.0));
     let idle = drag_frame(&ctx, &mut app, size, center, false);
@@ -95,18 +96,19 @@ fn ordinary_pointer_hover_and_blocked_workspaces_do_not_invite_file_drops() {
         "running", "stopping", "modal", "busy", "editor", "settings", "about",
     ] {
         let mut app = crate::app::tests::helpers::app();
-        app.tab = match phase {
-            "editor" => 0,
-            "settings" => 2,
-            "about" => 3,
-            _ => 1,
+        app.navigation.tab = match phase {
+            "editor" => AppTab::Editor,
+            "settings" => AppTab::Settings,
+            "about" => AppTab::About,
+            _ => AppTab::Batch,
         };
-        app.batch_run.running = matches!(phase, "running" | "stopping");
-        app.batch_run
+        app.batch.batch_run.running = matches!(phase, "running" | "stopping");
+        app.batch
+            .batch_run
             .stop
             .store(phase == "stopping", std::sync::atomic::Ordering::Relaxed);
-        app.busy = phase == "busy";
-        app.pending = (phase == "modal").then_some(Intent::Close);
+        app.office.busy = phase == "busy";
+        app.office.pending = (phase == "modal").then_some(Intent::Close);
         let output = drag_frame(&ctx, &mut app, size, center, true);
         assert!(
             !has_rendered_text(&output, "Release to add files"),
@@ -126,10 +128,10 @@ fn upload_artwork_is_visible_and_cached_at_integer_and_fractional_scales() {
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(scale);
         let mut app = crate::app::tests::helpers::app();
-        app.tab = 1;
+        app.navigation.tab = AppTab::Batch;
         let size = Vec2::from(MIN_WINDOW_SIZE);
         drag_frame(&ctx, &mut app, size, Some(Pos2::new(500.0, 250.0)), true);
-        let texture = app.ui_icons.get("file-upload").unwrap();
+        let texture = app.palette.ui_icons.get("file-upload").unwrap();
         assert_eq!(texture.size(), [(20.0 * scale).round() as usize; 2]);
         let count = svg::rasterization_count();
         drag_frame(&ctx, &mut app, size, Some(Pos2::new(30.0, 20.0)), true);
