@@ -49,35 +49,40 @@ crates/eqntide-bridge/src/          # HTTP/session application adapter
 |-- session/                       # Session state, synchronization, diagnostics, cleanup
 +-- uri.rs                         # Desktop launch URI parsing
 crates/eqntide/src/                  # eqntide engine library
-|-- latex/                         # Parsing, extensions, scan contracts and UTF-16 spans
+|-- latex/                         # Parsing, extensions, validation metadata, scan contracts and UTF-16 spans
 |-- service/                       # Contracts and document/snippet/batch orchestration
 |-- config/                        # Stable paths and read-only preference projections
 |-- diagnostics/                   # Privacy-safe report bundles, correlation, and retention
-|-- docx/                          # Packages, discovery, options, pipelines, Flat OPC
-|-- omml/                          # Structural decode and encode
+|-- docx/                          # Packages (`package/`), PPTX OMML (`pptx_omml.rs`), discovery, options, pipelines, Flat OPC
+|-- omml/                          # Structural decode (`decode/`) and encode (`encode/`)
+|-- ole/                           # CFB reader, writer, and metafile helpers
 |-- mtef/                          # Binary decode, encode, and template families
 |-- render/                        # Math layout, fonts, and encoded previews
 |-- catalog/{lookup,templates}.rs   # Static inventory separated from tree construction
 |-- mathml_to_latex/                # Tokens, structures, scripts, tables, styles, symbols
 |-- xml/                            # DOM, parsing and serialization
-+-- {symbols,mathml,ole,error}.rs
+|-- mathml/                        # AST definitions and lightweight structural classifiers
++-- {symbols,error}.rs
 
 apps/desktop/src/                   # Native desktop application
 |-- main.rs                        # Minimal binary entry point
 |-- bootstrap.rs                   # Arguments, panic reporting, instance and window startup
 |-- events.rs                      # Crate-local payloads and repaint-aware sender
-|-- renderer.rs                    # Renderer selection and adapter probe
+|-- renderer.rs                    # Renderer selection and software-adapter classification
+|-- status.rs                      # Structured localized status/error messages
+|-- window.rs                      # Shared desktop/dialog viewport, icon, and hidden-window helpers
 |-- app/                           # Shared App state and subsystem methods
-|   |-- {events,background,gpu,navigation}.rs
+|   |-- {state,events,background,gpu,navigation}.rs
 |   |-- shell/                     # Active tab, sidebar, footer, status bar and sizing
 |   |-- dialogs/                   # Matrix, shortcut conflict and finish decisions
 |   |-- {batch,palette,about}/     # Feature views and actions
 |   |-- preferences/               # Settings views, persistence and shortcut handling
-|   |-- canvas/                    # Painting, geometry, hit testing, navigation, focus
-|   |-- keyboard/                  # Canvas keys/text and command completion
+|   |-- canvas/                    # Painting, rendering, geometry, hit testing, navigation, focus
+|   |-- completion/                # Shared completion state, key interception and virtual popup
+|   |-- keyboard/                  # Canvas keys/text and command popup adapter
 |   |-- {pins,session}/            # Pinned formulas and editor session lifecycle
 |   +-- tests/                     # Focused UI and session regressions
-|-- ui/                            # Reusable controls, cards, layouts, tooltips, icons, scrolling, popups and modals
+|-- ui/                            # Reusable controls, cards, wallpaper crop, layouts, tooltips, icons, scrolling, popups and modals
 |-- batch/                         # Queue model, tree/output, conversion and worker stages
 |-- settings/                      # Persisted schema/validation and managed-background I/O
 +-- {commands,instance,palette,runtime,shortcuts,software_painter,theme,update,version,wgpu_runner}.rs
@@ -89,7 +94,7 @@ three libraries. Engine and editor builds contain no CLI parser or HTTP-server
 dependencies. Wire-level tests live in the bridge rather than importing it from
 engine tests.
 
-OMML decoding separates structural traversal in `crates/eqntide/src/omml/decode.rs` from text-run handling in its private `decode/runs.rs` submodule. The text-classification helpers remain publicly re-exported through `decode.rs` and `omml/mod.rs`. Focused regression suites live under the corresponding `tests.rs` and `tests/` modules; see [TESTING.md](TESTING.md) for their locations and test commands.
+OMML decoding separates structural traversal (`crates/eqntide/src/omml/decode/mod.rs`), structures, accents, tables, and text-run handling (`decode/runs.rs`) into focused submodules. The text-classification helpers remain publicly re-exported through `decode` and `omml/mod.rs`. Focused regression suites live under the corresponding `tests.rs` and `tests/` modules; see [TESTING.md](TESTING.md) for their locations and test commands.
 
 ### Desktop UI boundaries
 
@@ -100,7 +105,7 @@ OMML decoding separates structural traversal in `crates/eqntide/src/omml/decode.
 
 ### Preserving `apps/desktop/src/app/` Structure
 
-- Keep shared window state in `struct App` inside `apps/desktop/src/app/mod.rs` with narrowly shared fields grouped and documented by subsystem (`Instance & Event Channel`, `Office Bridge & Session Queue`, `Editor & Document Snapshot`, `LaTeX Source & Command Buffer`, `Navigation, Palette & Icons`, `Canvas Render & Display`, `Batch DOCX Conversion`, `Persisted Settings, Appearance & Focus`).
+- Keep shared window state in `struct App` inside `apps/desktop/src/app/mod.rs` using cohesive subsystem state structs defined in `apps/desktop/src/app/state.rs` (with `Settings` as the single source of truth for persisted preferences, typed `AppTab`/`DocumentTarget`, and structured `StatusMessage`).
 - Place each subsystem's `impl App` methods in its matching submodule under `apps/desktop/src/app/`.
 
 ---
@@ -216,7 +221,7 @@ is absent from default product builds; a separate test-helper crate is unnecessa
 
 ### Engine responsibility boundaries
 
-`latex/` owns parsing and bounded scanning, including its text analysis contracts. Parsing reads `catalog::lookup` data; catalog template construction calls parsing. Engine code and application callers use `eqntide::latex`, without service parsing facades. Semantic errors are shared through `error/`; service request/result types remain in `service/contracts.rs`.
+`latex/` owns parsing, validation metadata (`latex/validation.rs`), and bounded scanning, including its text analysis contracts. `symbols/` owns canonical operator, arrow, function, embellishment, command-alias, and styled-letter inventories; `mathml/` exposes lightweight structural classifiers shared between layout and `eqntide-editor`. Parsing reads `catalog::lookup` data; catalog template construction calls parsing. Engine code and application callers use `eqntide::latex`, without service parsing facades. Semantic errors are shared through `error/`; service request/result types remain in `service/contracts.rs`.
 
 `service/` separates representation decoding, document conversion, snippet encoding, and ordered batch extraction. DOCX-to-OMML separates relationships, preparation, rewriting, diagnostics, and cleanup. Flat OPC separates package builders, base64, single-equation decoding, and streaming batch stages. MTEF templates dispatch to basic, fence, decoration, operator, and arrow families. Font initialization, metrics, drawing, and geometry stay behind one immutable font set; arrow assembly stays private to layout. XML keeps its DOM separate from parser and serializer state.
 
