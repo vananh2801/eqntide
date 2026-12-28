@@ -94,6 +94,9 @@ pub struct HostCapabilitiesResponse {
 /// Request payload for `POST /session/open`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionOpenRequest {
+    /// Editing session kind. Omission opens an equation session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// Add-in host identifier, such as "wps_slides" or "powerpoint"; omitted by older clients.
     #[serde(default)]
     pub source_app: Option<String>,
@@ -103,10 +106,10 @@ pub struct SessionOpenRequest {
     /// Optional explicit session operation (`"insert"` or `"edit"`).
     #[serde(default)]
     pub operation: Option<String>,
-    /// Raw equation data (Flat OPC XML, OMML `<m:oMath>`, MathML `<math>`, or LaTeX string).
+    /// Raw input (TikZ source or tagged picture, Flat OPC XML, OMML `<m:oMath>`, MathML `<math>`, or LaTeX string).
     #[serde(default)]
     pub data: String,
-    /// Explicit data format hint ("auto", "flat_opc", "omml", "mathml", "latex").
+    /// Explicit input representation, defaulting to automatic detection.
     #[serde(default = "default_format")]
     pub format: String,
     /// Default target mode for the session ("omml" or "mathtype").
@@ -118,7 +121,7 @@ pub struct SessionOpenRequest {
 }
 
 /// Response returned by `POST /session/open`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SessionOpenResponse {
     pub status: String,
     pub session_id: String,
@@ -127,6 +130,27 @@ pub struct SessionOpenResponse {
     pub latex: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_pt: Option<f32>,
+    /// Editing session kind for TikZ sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Original editable TikZ source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_code: Option<String>,
+    /// Template used to wrap a TikZ fragment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_template: Option<String>,
+    /// TeX engine command name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_engine: Option<String>,
+    /// Raster resolution in dots per inch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_dpi: Option<u32>,
+    /// Transparent or white raster background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_background: Option<String>,
+    /// Existing PNG image encoded as base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_preview_png_base64: Option<String>,
 }
 
 /// Response returned by `GET /session/:id/wait` upon completion, cancellation, or timeout.
@@ -135,7 +159,7 @@ pub struct SessionWaitResponse {
     /// Status: "ready", "cancelled", or "timeout".
     pub status: String,
     pub session_id: String,
-    /// Completed equation fields, omitted while waiting or after cancellation.
+    /// Completed editing output, omitted while waiting or after cancellation.
     #[serde(flatten)]
     pub output: Option<Box<SessionOutput>>,
 }
@@ -143,6 +167,7 @@ pub struct SessionWaitResponse {
 /// Request payload for `POST /session/:id/update`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionUpdateRequest {
+    #[serde(default)]
     pub mathml: String,
     #[serde(default)]
     pub latex: Option<String>,
@@ -159,6 +184,72 @@ pub struct SessionUpdateRequest {
     /// Optional notation override; omitted requests read the active persisted setting.
     #[serde(default)]
     pub symbol_notation: Option<eqntide::SymbolNotation>,
+    /// Editing session kind for TikZ sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Original editable TikZ source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_code: Option<String>,
+    /// Template used to wrap a TikZ fragment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_template: Option<String>,
+    /// TeX engine command name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_engine: Option<String>,
+    /// Raster resolution in dots per inch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_dpi: Option<u32>,
+    /// Transparent or white raster background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_background: Option<String>,
+    /// Rendered TikZ PNG encoded as base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_png_base64: Option<String>,
+    /// Override the picture width in typographic points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width_pt: Option<f32>,
+    /// Override the picture height in typographic points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_pt: Option<f32>,
+}
+
+/// Request payload for compiling a standalone TikZ preview.
+#[derive(Debug, Deserialize)]
+pub(crate) struct TikzCompileInput {
+    /// TikZ code or a complete TeX document.
+    pub code: String,
+    /// Optional document template.
+    pub template: Option<String>,
+    /// TeX engine command name.
+    pub engine: Option<String>,
+    /// Raster resolution in dots per inch.
+    pub dpi: Option<u32>,
+    /// Transparent or white raster background.
+    pub background: Option<String>,
+    /// Client action that initiated this request.
+    pub action_id: Option<String>,
+    /// Add-in host identifier.
+    pub source_app: Option<String>,
+    /// Client operation label.
+    pub operation: Option<String>,
+}
+
+/// Request payload for recovering TikZ source.
+#[derive(Debug, Deserialize)]
+pub(crate) struct TikzExtractInput {
+    /// Original source, shape tag, PNG base64, or Flat OPC XML.
+    pub data: String,
+    /// Explicit input format. Omission uses automatic detection.
+    pub format: Option<String>,
+}
+
+/// Request payload for scanning document text for TikZ.
+#[derive(Debug, Deserialize)]
+pub(crate) struct TikzAnalyzeInput {
+    /// Document text to scan.
+    pub text: String,
+    /// Optional cursor position in UTF-16 code units.
+    pub caret_utf16: Option<usize>,
 }
 
 /// Generic response for session actions (`update`, `close`).

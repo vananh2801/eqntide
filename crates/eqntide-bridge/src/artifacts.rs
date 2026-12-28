@@ -43,6 +43,14 @@ pub(super) fn publish_snippet(
     publish_snippet_in(&directory, &stem, output)
 }
 
+/// Publish a new TikZ preview under the same lifetime policy as equation snippets.
+pub(crate) fn publish_tikz_png(bytes: &[u8]) -> io::Result<String> {
+    let directory = ensure_preview_dir()?;
+    let path = directory.join(format!("eqntide_snippet_{}.png", uuid::Uuid::new_v4()));
+    publish_new(&path, bytes)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// Replace a session artifact atomically without exposing incomplete bytes.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut staged = tempfile::NamedTempFile::new_in(path.parent().ok_or_else(|| {

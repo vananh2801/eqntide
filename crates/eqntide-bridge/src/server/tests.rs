@@ -1,4 +1,5 @@
 mod dialog;
+mod tikz;
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -975,6 +976,7 @@ fn session_artifacts_follow_host_requirements_and_cleanup_tracks_all_formats() {
                 height_pt: None,
                 depth_pt: None,
                 font_pt: Some(18.0),
+                ..Default::default()
             },
         )
         .unwrap();

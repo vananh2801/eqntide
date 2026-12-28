@@ -13,6 +13,7 @@
 //!         ├─► `/dialog/notify` -> replaceable desktop dialog process
 //!         ├─► `/window/show` -> `DesktopWindowRequest` callback or spawned UI
 //!         ├─► `/analyze/latex` -> `convert_routes` (`eqntide::latex::analyze_latex`)
+//!         ├─► `/analyze/tikz`, `/tikz/{compile,extract}` -> `tikz_routes` (`eqntide::tikz`)
 //!         ├─► `/convert/{snippet,snippets,flat-opc-batch}` -> `convert_routes` (`eqntide::service`)
 //!         └─► `/diagnostics/client-error`, `/log` -> diagnostic sink & log
 //! ```
@@ -25,6 +26,7 @@ mod dialog_routes;
 mod http;
 mod reports;
 mod session_routes;
+mod tikz_routes;
 
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -84,7 +86,7 @@ pub type DialogRequestCallback =
 pub type WindowRequestCallback = Arc<dyn Fn(DesktopWindowRequest) + Send + Sync + 'static>;
 
 /// Window activation payload delivered to the embedded desktop UI callback.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct DesktopWindowRequest {
     /// Active bridge session ID, or empty when merely focusing the window.
     pub session_id: String,
@@ -98,6 +100,20 @@ pub struct DesktopWindowRequest {
     pub tab: Option<String>,
     /// Optional target mode override (`"omml"` or `"mathtype"`).
     pub target_mode: Option<String>,
+    /// Editing session kind for TikZ sessions.
+    pub session_kind: Option<String>,
+    /// Original editable TikZ source.
+    pub tikz_code: Option<String>,
+    /// Template used to wrap a TikZ fragment.
+    pub tikz_template: Option<String>,
+    /// TeX engine command name.
+    pub tikz_engine: Option<String>,
+    /// Raster resolution in dots per inch.
+    pub tikz_dpi: Option<u32>,
+    /// Transparent or white raster background.
+    pub tikz_background: Option<String>,
+    /// Existing PNG image encoded as base64.
+    pub tikz_preview_png_base64: Option<String>,
 }
 
 /// Listener settings and callbacks for the local HTTP bridge.
@@ -461,6 +477,18 @@ fn handle_http_request(
             log::info!("[WPS Addin] {sanitized}");
             let resp = json_response(200, &serde_json::json!({ "status": "ok" }), origin);
             let _ = req.respond(resp);
+        }
+
+        (Method::Post, "/tikz/compile") => {
+            tikz_routes::handle_compile(req, &session_mgr, origin);
+        }
+
+        (Method::Post, "/tikz/extract") => {
+            tikz_routes::handle_extract(req, origin);
+        }
+
+        (Method::Post, "/analyze/tikz") => {
+            tikz_routes::handle_analyze(req, origin);
         }
 
         (Method::Post, "/analyze/latex") => {

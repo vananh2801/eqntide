@@ -1,5 +1,6 @@
-//! HTTP handlers for the equation-editing session lifecycle and window activation.
+//! HTTP handlers for editing sessions and desktop window activation.
 
+mod tikz;
 mod update;
 
 use std::time::Duration;
@@ -51,10 +52,9 @@ pub(super) fn handle_session_route(
                 && route_path != "/session/latest" =>
         {
             let session_id = route_path.strip_prefix("/session/").unwrap_or("");
-            Some(match session_mgr.snapshot(session_id) {
-                Some(snapshot) => json_response(
-                    200,
-                    &serde_json::json!({
+            Some(match session_mgr.snapshot_with_tikz(session_id) {
+                Some((snapshot, source)) => {
+                    let mut response = serde_json::json!({
                         "status": "ok",
                         "session_id": session_id,
                         "mathml": snapshot.initial_mathml,
@@ -65,9 +65,12 @@ pub(super) fn handle_session_route(
                         "source_app": snapshot.source_app,
                         "operation": snapshot.operation,
                         "action_id": snapshot.action_id,
-                    }),
-                    origin,
-                ),
+                    });
+                    if let Some(source) = source {
+                        tikz::add_snapshot_source(&mut response, &source);
+                    }
+                    json_response(200, &response, origin)
+                }
                 None => error_response(404, "session not found", origin),
             })
         }
@@ -130,15 +133,21 @@ pub(super) fn handle_window_show(
         .unwrap_or_default();
     log::info!("POST /window/show for session_id='{session_id}'");
 
-    let (mathml, latex, font_pt) = if session_id.is_empty() {
-        (None, None, None)
-    } else {
-        session_mgr
-            .get_session(&session_id)
-            .map(|(mathml, latex, font_pt)| (Some(mathml), latex, font_pt))
-            .unwrap_or((None, None, None))
-    };
-    if let Some(callback) = window_cb {
+    if let Some(source) = session_mgr.tikz_source(&session_id) {
+        if let Some(callback) = window_cb {
+            callback(tikz::window_request(session_id.clone(), &source));
+        } else {
+            spawn_desktop_action(&session_id, Some("tikz"));
+        }
+    } else if let Some(callback) = window_cb {
+        let (mathml, latex, font_pt) = if session_id.is_empty() {
+            (None, None, None)
+        } else {
+            session_mgr
+                .get_session(&session_id)
+                .map(|(mathml, latex, font_pt)| (Some(mathml), latex, font_pt))
+                .unwrap_or((None, None, None))
+        };
         callback(DesktopWindowRequest {
             session_id: session_id.clone(),
             mathml,
@@ -146,6 +155,7 @@ pub(super) fn handle_window_show(
             font_pt,
             tab: show_req.tab.clone(),
             target_mode: session_mgr.metadata(&session_id).map(|meta| meta.0),
+            ..DesktopWindowRequest::default()
         });
     } else {
         spawn_desktop_action(&session_id, show_req.tab.as_deref());
@@ -256,6 +266,9 @@ fn handle_session_open(
             return error_response(400, &msg, origin);
         }
     };
+    if open_req.kind.as_deref() == Some("tikz") {
+        return tikz::handle_open(open_req, session_mgr, window_cb, origin);
+    }
     let trimmed_data = open_req.data.trim();
     let operation = infer_session_operation(open_req.operation.as_deref(), trimmed_data.is_empty());
     let session_id = SessionManager::next_session_id();
@@ -355,6 +368,7 @@ fn handle_session_open(
             font_pt: open_req.font_pt,
             tab: None,
             target_mode: Some(open_req.target_mode.clone()),
+            ..DesktopWindowRequest::default()
         });
     } else {
         spawn_desktop_editor(&session_id);
@@ -367,6 +381,7 @@ fn handle_session_open(
             mathml,
             latex,
             font_pt: open_req.font_pt,
+            ..SessionOpenResponse::default()
         },
         origin,
     )

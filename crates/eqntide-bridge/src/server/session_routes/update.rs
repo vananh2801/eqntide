@@ -39,8 +39,8 @@ pub(super) fn handle_session_update(
     }
     let snapshot = uuid::Uuid::parse_str(session_id)
         .ok()
-        .and_then(|_| session_mgr.snapshot(session_id));
-    let Some(snapshot) = snapshot else {
+        .and_then(|_| session_mgr.snapshot_with_tikz(session_id));
+    let Some((snapshot, tikz_source)) = snapshot else {
         return report_update_error(
             session_mgr,
             &SessionErrorContext {
@@ -73,6 +73,27 @@ pub(super) fn handle_session_update(
         update.action_id.as_deref(),
         update.operation.as_deref(),
     );
+    if let Some(source) = tikz_source {
+        if snapshot.state == "cancelled" {
+            return error_response(409, "session cancelled", origin);
+        }
+        return super::tikz::handle_update(session_id, update, &source, session_mgr, origin);
+    }
+    if update.kind.as_deref() == Some("tikz") {
+        return error_response(422, "session requires equation output", origin);
+    }
+    if update.mathml.is_empty()
+        && serde_json::from_str::<serde_json::Value>(&body)
+            .is_ok_and(|payload| payload.get("mathml").is_none())
+    {
+        return report_update_error(
+            session_mgr,
+            &SessionErrorContext::from_snapshot(session_id, &snapshot),
+            UpdateError::new(400, "invalid JSON payload: missing field mathml"),
+            Some(("json", &body)),
+            origin,
+        );
+    }
     let valid_font = update.font_pt.is_finite() && (1.0..=200.0).contains(&update.font_pt);
     let context = SessionErrorContext {
         action_id: nonblank(update.action_id.as_deref()).or(snapshot.action_id.as_deref()),
@@ -229,6 +250,7 @@ fn prepare_output(
             height_pt: packaged.height_pt.filter(|_| is_mathtype),
             depth_pt: packaged.depth_pt.filter(|_| is_mathtype),
             font_pt: Some(update.font_pt),
+            ..SessionOutput::default()
         },
         preview,
     ))

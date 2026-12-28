@@ -1,6 +1,9 @@
 //! Thread-safe session manager with condvar-based long-polling and target mode sync.
 
 mod capacity;
+mod tikz;
+
+pub(crate) use tikz::TikzSessionSource;
 
 use capacity::evict_expired_locked;
 use std::collections::HashMap;
@@ -69,8 +72,8 @@ impl SessionState {
     }
 }
 
-/// Completed equation payloads stored in [`SessionState::Ready`].
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+/// Completed editing payloads stored in [`SessionState::Ready`].
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct SessionOutput {
     pub target_mode: String,
     pub mathml: String,
@@ -92,6 +95,12 @@ pub struct SessionOutput {
     pub depth_pt: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_pt: Option<f32>,
+    /// Editable source of a completed TikZ session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_code: Option<String>,
+    /// Source metadata for the resulting Office shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tikz_tag: Option<String>,
 }
 
 /// Initial content and correlation metadata for a new editing session.
@@ -152,6 +161,7 @@ pub struct SessionData {
     pub created_at: Instant,
     pub ready_at: Option<Instant>,
     pub state: SessionState,
+    initial_tikz: Option<Arc<TikzSessionSource>>,
 }
 
 /// A synchronization entry pairing session data with a conditional variable for waiting.
@@ -294,7 +304,7 @@ impl SessionManager {
 
     /// Register a local session, evicting the oldest waiting session if needed.
     pub fn create_session(&self, request: NewSessionRequest) -> String {
-        let (id, entry) = self.build_session_entry(request);
+        let (id, entry) = self.build_session_entry(request, None);
         self.insert_session_bounded(id, entry, DEFAULT_SESSION_MAX_AGE, true)
             .expect("evicting a session makes room for the new session")
     }
@@ -305,7 +315,7 @@ impl SessionManager {
         request: NewSessionRequest,
         max_age: Duration,
     ) -> Result<String, &'static str> {
-        let (id, entry) = self.build_session_entry(request);
+        let (id, entry) = self.build_session_entry(request, None);
         self.insert_session_bounded(id, entry, max_age, false)
     }
 
@@ -400,19 +410,7 @@ impl SessionManager {
 
     /// Read the initial equation and all status metadata from one session snapshot.
     pub fn snapshot(&self, id: &str) -> Option<SessionSnapshot> {
-        let sessions = lock_unpoisoned(&self.sessions);
-        let entry = sessions.get(id)?;
-        let data = lock_unpoisoned(&entry.data);
-        Some(SessionSnapshot {
-            initial_mathml: data.initial_mathml.clone(),
-            initial_latex: data.initial_latex.clone(),
-            initial_font_pt: data.initial_font_pt,
-            target_mode: data.target_mode.clone(),
-            state: data.state.label(),
-            source_app: data.source_app.clone(),
-            operation: data.operation.clone(),
-            action_id: data.action_id.clone(),
-        })
+        self.snapshot_with_tikz(id).map(|(snapshot, _)| snapshot)
     }
 
     /// Target and lifecycle metadata used by native editors. Existing getters stay compatible.
@@ -459,6 +457,7 @@ impl SessionManager {
                 height_pt,
                 depth_pt,
                 font_pt,
+                ..SessionOutput::default()
             },
         )
     }
@@ -469,13 +468,18 @@ impl SessionManager {
         id: &str,
         output: SessionOutput,
     ) -> Result<(), &'static str> {
-        let entry = {
-            let lock = lock_unpoisoned(&self.sessions);
-            lock.get(id).cloned().ok_or("session not found")?
-        };
-
-        let stale_paths = {
+        let (entry, stale_paths) = {
+            let sessions = lock_unpoisoned(&self.sessions);
+            let entry = sessions.get(id).ok_or("session not found")?;
             let mut data = lock_unpoisoned(&entry.data);
+            if data.initial_tikz.is_some() {
+                if matches!(data.state, SessionState::Cancelled) {
+                    return Err("session cancelled");
+                }
+                if output.target_mode != "tikz" {
+                    return Err("session requires TikZ output");
+                }
+            }
             let mut stale = take_ready_artifacts(&data.state);
             stale.retain(|path| {
                 let path_ref = Some(path.as_str());
@@ -486,7 +490,7 @@ impl SessionManager {
             data.target_mode = output.target_mode.clone();
             data.ready_at = Some(Instant::now());
             data.state = SessionState::Ready(Box::new(output));
-            stale
+            (Arc::clone(entry), stale)
         };
         remove_artifact_paths(stale_paths);
         entry.cond.notify_all();
@@ -612,7 +616,11 @@ impl SessionManager {
         }
     }
 
-    fn build_session_entry(&self, request: NewSessionRequest) -> (String, Arc<SessionEntry>) {
+    fn build_session_entry(
+        &self,
+        request: NewSessionRequest,
+        initial_tikz: Option<Arc<TikzSessionSource>>,
+    ) -> (String, Arc<SessionEntry>) {
         let NewSessionRequest {
             id,
             initial_mathml,
@@ -624,7 +632,9 @@ impl SessionManager {
             operation,
         } = request;
         let id = id.unwrap_or_else(Self::next_session_id);
-        let target_mode = if matches!(source_app.as_deref(), Some("wps_slides" | "powerpoint")) {
+        let target_mode = if initial_tikz.is_some() {
+            "tikz".to_owned()
+        } else if matches!(source_app.as_deref(), Some("wps_slides" | "powerpoint")) {
             "mathtype".to_owned()
         } else {
             target_mode.unwrap_or_else(|| self.target_mode())
@@ -649,6 +659,7 @@ impl SessionManager {
                 created_at: Instant::now(),
                 ready_at: None,
                 state: SessionState::Waiting,
+                initial_tikz,
             }),
             cond: Condvar::new(),
         });
