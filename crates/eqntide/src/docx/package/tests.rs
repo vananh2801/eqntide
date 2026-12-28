@@ -182,16 +182,18 @@ fn write_to_file_atomic_supports_inplace_and_cancel_leaves_no_temp_files() {
     }
 
     // Cancelled write preserves original file and leaves zero temp files.
-    let mut pkg_cancel = Package::open(&path).unwrap();
-    pkg_cancel.set(
-        "word/document.xml",
-        b"<w:document>cancelled</w:document>".to_vec(),
-    );
-    let stop = AtomicBool::new(true);
-    let err = pkg_cancel
-        .write_to_file_atomic(&path, Some(&stop))
-        .unwrap_err();
-    assert!(matches!(err, Error::Cancelled));
+    {
+        let mut pkg_cancel = Package::open(&path).unwrap();
+        pkg_cancel.set(
+            "word/document.xml",
+            b"<w:document>cancelled</w:document>".to_vec(),
+        );
+        let stop = AtomicBool::new(true);
+        let err = pkg_cancel
+            .write_to_file_atomic(&path, Some(&stop))
+            .unwrap_err();
+        assert!(matches!(err, Error::Cancelled));
+    }
     assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1);
     let unchanged = Package::read(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
