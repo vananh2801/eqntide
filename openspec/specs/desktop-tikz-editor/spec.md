@@ -24,16 +24,24 @@ The Preview pane SHALL support 1:1 drag-to-pan (`Grab`/`Grabbing` cursors, clamp
 - **WHEN** a TikZ preview compilation fails with a TeX syntax error
 - **THEN** the Preview pane displays only the concise error summary (plus any extra non-redundant code context lines) with no image or empty-preview box below it, and the bottom status bar displays no TikZ error text
 
-### Requirement: Explicit preview trigger without auto-compile
-Editing TikZ code or opening an existing TikZ diagram in the TikZ tab SHALL NOT automatically invoke the TeX compiler. Compilation SHALL run only when the user explicitly clicks **Preview** (or presses `Ctrl+Enter`), displaying a compiling state with a **Stop** action until the background job finishes, fails, or is cancelled. Desktop file drag-and-drop SHALL remain scoped to Batch DOCX rather than reopening TikZ PNGs.
+### Requirement: Refresh preview on Office Edit and on demand
+Opening an Office TikZ edit with nonblank source SHALL start one cancellable background preview from the saved code, template, engine, DPI and background. Opening Insert, opening the standalone workspace and typing SHALL NOT automatically compile. Preview and Ctrl+Enter SHALL remain available on demand. The compiling state SHALL offer Stop until completion. Desktop file drag-and-drop SHALL remain scoped to Batch DOCX.
 
-#### Scenario: Reopening an existing TikZ image from Office does not auto-compile
-- **WHEN** an existing TikZ PNG is opened from an Office session
-- **THEN** EqnTide loads its code, template, engine, and DPI and displays the existing image preview immediately without invoking TeX until the user clicks **Preview**
+#### Scenario: Edit a stretched picture
+- **WHEN** the user opens Edit TikZ Image with a cached PNG
+- **THEN** the preview is generated from source at its natural aspect ratio without displaying or reusing the cached raster or writing to Office
+
+#### Scenario: Edit a floating picture with only a source tag
+- **WHEN** Office supplies source without a PNG on Edit
+- **THEN** the same preview starts automatically and Stop cancels it without saving
 
 #### Scenario: Preview compiles on demand and reports errors
-- **WHEN** a user edits TikZ code and clicks **Preview**
-- **THEN** EqnTide compiles on a background thread, updates the preview canvas on success, or replaces the preview pane with the concise error summary and non-redundant log context without losing the user's code on failure
+- **WHEN** the user edits code and triggers Preview or Ctrl+Enter
+- **THEN** the background job updates the canvas on success and shows concise diagnostics on failure while preserving the source
+
+#### Scenario: Initial compilation fails
+- **WHEN** the automatic preview fails
+- **THEN** the user sees the error and can correct and retry the source without a stale image
 
 ### Requirement: Footer controls and tikz.tex template modal
 The TikZ footer SHALL provide **Engine**, **DPI**, **Zoom** (async `ZoomWriter` on wheel), **Template** (`template.svg`), **Preview** (`eye.svg`), and a right-aligned primary action (**Save & Return to Document** in Office sessions, or split **Save PNG** / **Save SVG** / **Save .tex** standalone). **Template** SHALL open a modal to edit `tikz.tex`, apply per figure, save default `tikz_template.tex`, or reset.
@@ -45,3 +53,14 @@ The TikZ footer SHALL provide **Engine**, **DPI**, **Zoom** (async `ZoomWriter` 
 #### Scenario: Standalone export formats
 - **WHEN** a user is in standalone mode on the TikZ tab and triggers Save
 - **THEN** EqnTide writes the selected format (`PNG` with embedded `EqnTideTikZ` metadata, `SVG`, or `.tex`) atomically to the chosen file path
+
+### Requirement: Office TikZ image width control
+The desktop TikZ footer SHALL show a localized, editable Image Width control immediately after Zoom only in an Office TikZ session. Width SHALL be independent of preview zoom and DPI, scoped to the session and included in unsaved changes.
+
+#### Scenario: Edit width
+- **WHEN** the user adjusts the width in centimeters and changes preview zoom
+- **THEN** the chosen document width stays unchanged and saving uses the rendered aspect ratio without recompiling solely for width
+
+#### Scenario: Standalone
+- **WHEN** the user opens the standalone TikZ workspace
+- **THEN** the footer has no image width control and exports retain their native dimensions

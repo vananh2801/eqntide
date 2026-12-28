@@ -49,3 +49,65 @@ Clicking **Toggle TikZ** on selected TikZ pictures SHALL replace each picture wi
 #### Scenario: Toggle TikZ from code to picture with partial error isolation
 - **WHEN** a user selects text containing one valid and one invalid `\begin{tikzpicture}...\end{tikzpicture}` block and clicks **Toggle TikZ**
 - **THEN** the valid block is replaced by a tagged TikZ PNG picture and the invalid block stays untouched with a diagnostic notice
+
+### Requirement: Word preserves TikZ placement across edits and conversions
+Word SHALL recognize explicitly selected floating EqnTide TikZ pictures after dragging or changing text wrapping. Editing and toggling SHALL preserve the anchor, relative position, alignment and wrapping of the floating object without replacing text at its anchor. Inline diagrams SHALL retain paragraph alignment.
+
+#### Scenario: Edit after moving a wrapped picture
+- **WHEN** a user moves a wrapped TikZ picture and opens it with Edit TikZ Image, Edit Equation or double-click
+- **THEN** the editor loads that picture's source and saving updates the picture at its current placement with the compiled dimensions
+
+#### Scenario: Toggle a floating picture twice
+- **WHEN** a user toggles a floating TikZ picture to source
+- **THEN** Word shows editable source in a floating text box
+- **AND** toggling that box back uses its current code and placement and produces an editable TikZ picture
+
+#### Scenario: Protect the original and unrelated content
+- **WHEN** a floating selection contains an ordinary picture or a TikZ conversion fails
+- **THEN** ordinary pictures, failed items and surrounding document text remain intact
+
+#### Scenario: Inline paragraph alignment
+- **WHEN** an inline picture is inserted, edited and toggled in a left, center or right aligned paragraph
+- **THEN** Word keeps the paragraph alignment and returns the diagram inline
+
+### Requirement: WPS Writer preserves the placement of TikZ diagrams
+WPS Writer SHALL preserve paragraph alignment for inline diagrams and retain floating placement, reference frames and wrapping for explicitly selected floating TikZ diagrams across Edit and Toggle. Only the captured target may be replaced. Failed or stale operations SHALL preserve the source and unrelated content.
+
+#### Scenario: Reopen a moved image
+- **WHEN** the user drags a wrapped picture and invokes Edit TikZ Image, Edit Equation or double-click
+- **THEN** the editor loads the selected diagram and saving replaces it at that placement with the compiled dimensions
+
+#### Scenario: Edit and move floating source
+- **WHEN** the user toggles a wrapped image to source, edits or moves the resulting text box, and toggles it again
+- **THEN** the new picture reflects the current code and layout without replacing neighboring text
+
+#### Scenario: Keep unrelated or failed selections intact
+- **WHEN** the selection also contains ordinary images or compilation fails or the captured source changes during editing
+- **THEN** ordinary images, changed targets and failed items remain intact
+
+#### Scenario: Insert and convert inline pictures
+- **WHEN** a user inserts and toggles an inline diagram in a left, center or right aligned paragraph
+- **THEN** the returned diagram stays inline and the paragraph retains its alignment
+
+#### Scenario: Toggle from a caret inside multiline source
+- **WHEN** the caret is inside a TikZ block spanning multiple paragraphs in WPS Writer
+- **THEN** only the enclosing block is converted and other blocks in the same story are unchanged
+
+### Requirement: Initial and returned Office diagram dimensions
+Office integrations SHALL supply the initial width in points on TikZ session open. The bridge SHALL expose it in the session snapshot. On save the desktop SHALL return the selected width and height proportional to the rendered image.
+
+#### Scenario: Edit a picture
+- **WHEN** editing a floating or inline diagram, including a previously distorted picture
+- **THEN** the initial width equals the selected picture's current displayed width and its old height does not determine the new aspect ratio
+
+#### Scenario: Insert in a document or table
+- **WHEN** Word or WPS Writer starts Insert TikZ Image in a paragraph or table cell
+- **THEN** the initial width is one third of the current section page width less left and right margins, independent of cell width
+
+#### Scenario: Insert in a presentation
+- **WHEN** PowerPoint or WPS Slides starts Insert TikZ Image
+- **THEN** the initial width is one third of the slide width
+
+#### Scenario: Legacy client
+- **WHEN** a host omits the initial width
+- **THEN** the session still opens and the native rendered width applies until the user chooses a width
