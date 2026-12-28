@@ -39,6 +39,7 @@
 //! | [`mtef`]        | MathML ⇄ MTEF binary                                    |
 //! | [`ole`]         | OLE compound file & WMF wrapper/extractor for MTEF      |
 //! | [`render`]      | preview picture (layout grouped by MathType palettes)   |
+//! | [`tikz`]        | local TeX TikZ compilation, templates, PNG `iTXt` & spans |
 //! | [`symbols`]     | shared symbol tables (one module per MathType palette)  |
 //! | [`mathml`]      | the intermediate MathML tree                            |
 //! | [`xml`]         | small XML tree used for the `.docx` parts               |
@@ -60,6 +61,7 @@ pub mod omml;
 pub mod render;
 pub mod service;
 pub mod symbols;
+pub mod tikz;
 pub mod version;
 pub mod xml;
 
@@ -91,6 +93,11 @@ pub use omml::{check_omml_unsupported, check_omml_unsupported_latex};
 pub use render::emf::{render_emf, render_emf_with_mtef, render_emf_with_source};
 pub use render::svg::{render_svg, SvgPreview};
 pub use render::{render_alpha_at, render_alpha_fit, render_preview, AlphaMask, Preview};
+
+pub use tikz::{
+    analyze_tikz_spans, compile_tikz_png, compile_tikz_svg, TikzBackground, TikzCompileError,
+    TikzCompileOutput, TikzCompileRequest, TikzEngine, TikzSourceMetadata, TikzSvgOutput,
+};
 
 /// Crate version (also what `--version` prints).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
