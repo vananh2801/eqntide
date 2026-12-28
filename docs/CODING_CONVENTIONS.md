@@ -58,6 +58,7 @@ crates/eqntide/src/                  # eqntide engine library
 |-- ole/                           # CFB reader, writer, and metafile helpers
 |-- mtef/                          # Binary decode, encode, and template families
 |-- render/                        # Math layout, fonts, and encoded previews
+|-- tikz/                          # Local TeX TikZ compilation, templates, PNG `iTXt` metadata, UTF-16 spans
 |-- catalog/{lookup,templates}.rs   # Static inventory separated from tree construction
 |-- mathml_to_latex/                # Tokens, structures, scripts, tables, styles, symbols
 |-- xml/                            # DOM, parsing and serialization
@@ -75,7 +76,7 @@ apps/desktop/src/                   # Native desktop application
 |   |-- {state,events,background,gpu,navigation}.rs
 |   |-- shell/                     # Active tab, sidebar, footer, status bar and sizing
 |   |-- dialogs/                   # Matrix, shortcut conflict and finish decisions
-|   |-- {batch,palette,about}/     # Feature views and actions
+|   |-- {batch,palette,about,tikz}/ # Feature views and actions
 |   |-- preferences/               # Settings views, persistence and shortcut handling
 |   |-- canvas/                    # Painting, rendering, geometry, hit testing, navigation, focus
 |   |-- completion/                # Shared completion state, key interception and virtual popup
