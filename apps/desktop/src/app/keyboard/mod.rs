@@ -33,7 +33,7 @@ impl App {
                         pressed: true,
                         modifiers,
                         ..
-                    } if modifiers.ctrl || (!cfg!(target_os = "macos") && modifiers.command)
+                    } if modifiers.ctrl || modifiers.command
                 )
             });
         });

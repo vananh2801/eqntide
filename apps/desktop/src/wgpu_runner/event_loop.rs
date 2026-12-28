@@ -148,7 +148,6 @@ impl ApplicationHandler<RunnerUserEvent> for DesktopRunner {
         }
 
         // Moving the window across the desktop does not change client area pixels on Windows/X11/Wayland.
-        #[cfg(not(target_os = "macos"))]
         if matches!(event, WindowEvent::Moved(_)) {
             return;
         }

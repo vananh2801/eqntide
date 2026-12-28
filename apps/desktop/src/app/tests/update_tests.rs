@@ -540,29 +540,3 @@ fn perform_update_restart_drops_instance_lock_and_requests_viewport_close() {
         .expect("lock must be released before restart");
     drop(reacquired);
 }
-
-#[test]
-fn macos_download_requires_confirmation_before_leaving_a_dirty_draft() {
-    let ctx = egui::Context::default();
-    ThemeTokens::apply_style(&ctx);
-    let mut app = crate::app::tests::helpers::app();
-    app.navigation.tab = AppTab::About;
-    app.source.draft_dirty = true;
-    let mut release = eligible_update_release();
-    release.install_mode = crate::update::InstallMode::MacOsPkg;
-    let asset = release.asset.as_mut().unwrap();
-    asset.name = "eqntide-1.11.0-macos-arm64.pkg".into();
-    asset.url = format!(
-        "https://github.com/vananh2801/eqntide/releases/download/v1.11.0/{}",
-        asset.name
-    );
-    app.updates.update_state = UpdateState::Available(release.clone());
-    let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
-    let button = find_text_center(&output, |text| text == "Download & Open Installer");
-    let _ = run_ui_pass_frame(&ctx, &mut app, click_events(button));
-    assert_eq!(
-        app.updates.update_state,
-        UpdateState::ConfirmRestart(release)
-    );
-}

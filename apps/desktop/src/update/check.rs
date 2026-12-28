@@ -104,10 +104,6 @@ pub(super) fn evaluate_release_payload(
 
     let version = remote_semver.to_string();
     let asset = match &install_mode {
-        InstallMode::MacOsPkg => {
-            let name = format!("eqntide-{version}-macos-arm64.pkg");
-            select_exact_asset_url(payload, &name).map(|url| UpdateAsset { name, url })
-        }
         InstallMode::WindowsNsis { .. } => windows_setup,
         InstallMode::LinuxDeb { .. } => select_matching_asset(payload, "-linux-x64.deb")
             .or_else(|| select_matching_asset(payload, ".deb")),

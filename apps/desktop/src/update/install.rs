@@ -14,9 +14,6 @@ pub(crate) fn detect_install_mode() -> InstallMode {
     let Ok(exe_path) = std::env::current_exe() else {
         return InstallMode::ManualFallback;
     };
-    if cfg!(target_os = "macos") {
-        return macos_install_mode(&exe_path, cfg!(target_arch = "aarch64"));
-    }
     let has_pkexec = !cfg!(target_os = "windows") && command_exists("pkexec");
     #[cfg(target_os = "windows")]
     let system_launcher: Option<&Path> = None;
@@ -54,41 +51,8 @@ pub(super) fn install_verified_update(
         InstallMode::LinuxPortableTarGz { install_dir } => {
             portable::run_linux_portable_install(staged_path, install_dir)
         }
-        InstallMode::MacOsPkg => open_macos_installer(staged_path, |path| {
-            Command::new("/usr/bin/open")
-                .args(["-b", "com.apple.installer"])
-                .arg(path)
-                .status()
-        }),
         InstallMode::ManualFallback => Err(TextKey::UpdateInstallUnavailable.into()),
     }
-}
-
-fn macos_install_mode(path: &Path, arm64: bool) -> InstallMode {
-    if arm64 && path == Path::new("/Applications/EqnTide.app/Contents/MacOS/eqntide-desktop") {
-        InstallMode::MacOsPkg
-    } else {
-        InstallMode::ManualFallback
-    }
-}
-
-fn open_macos_installer(
-    path: &Path,
-    launch: impl FnOnce(&Path) -> std::io::Result<std::process::ExitStatus>,
-) -> Result<UpdateInstallOutcome, StatusMessage> {
-    if !path.is_absolute() || path.extension() != Some(OsStr::new("pkg")) {
-        return Err(TextKey::UpdateAbsolutePackageRequired.into());
-    }
-    let status = launch(path)
-        .map_err(|err| StatusMessage::with_detail(TextKey::UpdateOpenMacosInstaller, "err", err))?;
-    if !status.success() {
-        return Err(StatusMessage::with_detail(
-            TextKey::UpdateMacosPackageFailed,
-            "status",
-            status,
-        ));
-    }
-    Ok(UpdateInstallOutcome::InstallerOpened)
 }
 
 fn detect_install_mode_with<F>(
@@ -456,28 +420,6 @@ mod tests {
     fn fake_exit_status(code: i32) -> std::process::ExitStatus {
         use std::os::windows::process::ExitStatusExt;
         std::process::ExitStatus::from_raw(code as u32)
-    }
-
-    #[test]
-    fn macos_requires_installed_arm64_and_interactive_handoff() {
-        let app = Path::new("/Applications/EqnTide.app/Contents/MacOS/eqntide-desktop");
-        assert_eq!(macos_install_mode(app, true), InstallMode::MacOsPkg);
-        assert_eq!(macos_install_mode(app, false), InstallMode::ManualFallback);
-        assert_eq!(
-            macos_install_mode(Path::new("target/debug/eqntide-desktop"), true),
-            InstallMode::ManualFallback
-        );
-        let dir = tempfile::tempdir().unwrap();
-        let pkg = dir.path().join("test.pkg");
-        assert!(open_macos_installer(Path::new("test.pkg"), |_| panic!()).is_err());
-        assert!(open_macos_installer(&pkg, |_| Ok(fake_exit_status(1))).is_err());
-        assert!(matches!(
-            open_macos_installer(&pkg, |path| {
-                assert_eq!(path, pkg);
-                Ok(fake_exit_status(0))
-            }),
-            Ok(UpdateInstallOutcome::InstallerOpened)
-        ));
     }
 
     fn fake_output(code: i32, stdout: &str) -> Output {

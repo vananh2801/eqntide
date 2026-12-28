@@ -58,11 +58,6 @@ impl App {
                     ))
                     .color(tokens.accent),
                 );
-                if release.can_self_update()
-                    && release.install_mode == update::InstallMode::MacOsPkg
-                {
-                    ui.label(self.tr(TextKey::AboutMacosNotice));
-                }
                 if let Some(notice) = &self.updates.update_notice {
                     ui.add_space(theme::SPACE_XS);
                     ui.label(egui::RichText::new(notice).small().color(tokens.text_muted));
@@ -72,14 +67,8 @@ impl App {
                     if release.can_self_update() {
                         if ui::buttons::primary_button_with(ui, tokens, true, |ui| {
                             ui.add(
-                                egui::Button::new(
-                                    if release.install_mode == update::InstallMode::MacOsPkg {
-                                        self.tr(TextKey::AboutDownloadInstaller)
-                                    } else {
-                                        self.tr(TextKey::AboutUpdateRestart)
-                                    },
-                                )
-                                .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
+                                egui::Button::new(self.tr(TextKey::AboutUpdateRestart))
+                                    .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
                             )
                         })
                         .clicked()
@@ -236,19 +225,10 @@ impl App {
                         ui::buttons::standard_button(ui, self.tr(TextKey::AboutInstalling))
                     });
                     ui.label(
-                        egui::RichText::new(
-                            if release.install_mode == update::InstallMode::MacOsPkg {
-                                self.tr_fmt(
-                                    TextKey::AboutOpeningInstaller,
-                                    &[("version", &release.version)],
-                                )
-                            } else {
-                                self.tr_fmt(
-                                    TextKey::AboutInstallingVersion,
-                                    &[("version", &release.version)],
-                                )
-                            },
-                        )
+                        egui::RichText::new(self.tr_fmt(
+                            TextKey::AboutInstallingVersion,
+                            &[("version", &release.version)],
+                        ))
                         .color(tokens.text_muted),
                     );
                 });
@@ -391,9 +371,6 @@ impl App {
                     } else {
                         self.updates.update_state = UpdateState::Idle;
                     }
-                }
-                Ok(update::UpdateInstallOutcome::InstallerOpened) => {
-                    self.perform_update_restart(ctx, None);
                 }
                 Ok(update::UpdateInstallOutcome::ReadyToRestart(maybe_exe)) => {
                     self.perform_update_restart(ctx, maybe_exe);

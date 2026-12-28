@@ -431,9 +431,9 @@ impl ShortcutKey {
 /// Normalized keyboard shortcut chord combining modifiers and a supported [`ShortcutKey`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct ShortcutChord {
-    /// Primary platform command modifier (`Ctrl` on Windows/Linux, `Cmd` on macOS).
+    /// Control modifier (`Ctrl`).
     pub(crate) command: bool,
-    /// Alt / Option modifier.
+    /// Alt modifier.
     pub(crate) alt: bool,
     /// Shift modifier.
     pub(crate) shift: bool,
@@ -452,12 +452,12 @@ impl ShortcutChord {
         }
     }
 
-    /// Constructs a `Ctrl/Cmd+<key>` chord.
+    /// Constructs a `Ctrl+<key>` chord.
     pub(crate) const fn cmd(key: ShortcutKey) -> Self {
         Self::new(true, false, false, key)
     }
 
-    /// Constructs a `Ctrl/Cmd+Shift+<key>` chord.
+    /// Constructs a `Ctrl+Shift+<key>` chord.
     pub(crate) const fn cmd_shift(key: ShortcutKey) -> Self {
         Self::new(true, false, true, key)
     }
@@ -495,7 +495,7 @@ impl ShortcutChord {
             if trimmed.is_empty() {
                 return None;
             }
-            if trimmed.eq_ignore_ascii_case("ctrl") || trimmed.eq_ignore_ascii_case("cmd") {
+            if trimmed.eq_ignore_ascii_case("ctrl") {
                 if command {
                     return None;
                 }
@@ -796,16 +796,11 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn apple_command_key_matches_saved_chords_without_control() {
-        let modifiers = egui::Modifiers {
-            mac_cmd: true,
-            command: true,
-            shift: true,
-            ..Default::default()
-        };
+    fn ctrl_shift_key_matches_saved_chord() {
+        let modifiers = egui::Modifiers::CTRL | egui::Modifiers::SHIFT;
         assert_eq!(
             ShortcutChord::from_egui_event(egui::Key::R, modifiers),
-            ShortcutChord::parse("Cmd+Shift+R")
+            Some(ShortcutChord::cmd_shift(ShortcutKey::R))
         );
     }
 
@@ -865,6 +860,7 @@ mod tests {
             "",
             "Ctrl+",
             "Ctrl+Ctrl+F",
+            "Cmd+Shift+R",
             "Ctrl+UnknownKey",
             "Ctrl+Tab",
             "Tab",

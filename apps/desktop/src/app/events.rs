@@ -31,8 +31,6 @@ impl App {
                 Event::SettingsSaveError(path, error) => self.report_settings_error(&path, &error),
                 Event::Launch(args) => self.handle_launch_event(args, ctx),
                 Event::Window(request) => self.handle_window_event(request, ctx),
-                #[cfg(target_os = "macos")]
-                Event::WpsNotice(message) => self.status = message,
                 Event::Bridge(result) => self.handle_bridge_event(result, ctx),
                 Event::Latex(generation, result) => self.handle_latex_event(generation, result),
                 Event::Session(id, result) => self.handle_session_event(id, result),

@@ -309,9 +309,5 @@ fn unix_socket_short_path_fallback_verifies_ownership_type_and_permissions_befor
 
 #[cfg(unix)]
 fn socket_tempdir() -> tempfile::TempDir {
-    #[cfg(target_os = "macos")]
-    let root = tempfile::tempdir_in("/tmp");
-    #[cfg(not(target_os = "macos"))]
-    let root = tempfile::tempdir();
-    root.unwrap()
+    tempfile::tempdir().unwrap()
 }

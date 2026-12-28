@@ -87,9 +87,6 @@ pub(crate) enum Event {
     Launch(Vec<String>),
     Window(DesktopWindowRequest),
     Bridge(Result<Option<ServerHandle>, StatusMessage>),
-    /// Per-user WPS startup result, independent of bridge availability.
-    #[cfg(target_os = "macos")]
-    WpsNotice(StatusMessage),
     Latex(u64, Result<eqntide::MathNode, String>),
     Session(String, Result<serde_json::Value, StatusMessage>),
     Finished(Result<(), StatusMessage>),

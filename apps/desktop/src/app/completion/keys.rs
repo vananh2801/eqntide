@@ -100,8 +100,8 @@ pub(in crate::app) const fn placeholder_nav_direction(
     key: Key,
     modifiers: Modifiers,
 ) -> Option<PlaceholderNavDirection> {
-    let ctrl = modifiers.ctrl || (!cfg!(target_os = "macos") && modifiers.command);
-    if !ctrl || modifiers.alt || modifiers.shift || modifiers.mac_cmd {
+    let ctrl = modifiers.ctrl || modifiers.command;
+    if !ctrl || modifiers.alt || modifiers.shift {
         return None;
     }
     match key {

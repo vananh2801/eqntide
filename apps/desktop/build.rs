@@ -22,19 +22,6 @@ fn main() {
     println!("cargo:rerun-if-changed={}", ico_path.display());
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if target_os == "macos" && cfg!(target_os = "macos") {
-        println!("cargo:rerun-if-changed=macos_url.m");
-        let object = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR missing"))
-            .join("macos_url.o");
-        let status = std::process::Command::new("xcrun")
-            .args(["clang", "-fobjc-arc", "-c", "macos_url.m", "-o"])
-            .arg(&object)
-            .status()
-            .expect("Xcode Command Line Tools are required");
-        assert!(status.success(), "Could not build macOS URL handler");
-        println!("cargo:rustc-link-arg-bins={}", object.display());
-        println!("cargo:rustc-link-lib=framework=AppKit");
-    }
     if target_os != "windows" {
         return;
     }

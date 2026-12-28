@@ -29,7 +29,7 @@ fn clipboard_feature_and_linux_backends_are_wired() {
         .expect("egui-winit package entry in Cargo.lock");
     assert!(
         egui_winit_block.contains("\"arboard\""),
-        "Cargo.lock must resolve arboard under egui-winit for X11/Windows/macOS clipboard"
+        "Cargo.lock must resolve arboard under egui-winit for X11/Windows clipboard"
     );
     assert!(
         egui_winit_block.contains("\"smithay-clipboard\""),

@@ -4,107 +4,95 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 
 fn sample_release(tag: &str, draft: bool, prerelease: bool) -> serde_json::Value {
+    let version = tag.trim_start_matches('v');
+    let mut names = [
+        "windows-x64-setup.exe",
+        "linux-x64.deb",
+        "linux-x64.rpm",
+        "linux-x64.tar.gz",
+    ]
+    .map(|suffix| format!("eqntide-{version}-{suffix}"))
+    .to_vec();
+    names.push(CHECKSUMS_ASSET_NAME.into());
+    let assets: Vec<_> = names
+        .into_iter()
+        .map(|name| {
+            serde_json::json!({
+                "name": name,
+                "browser_download_url": format!(
+                    "https://github.com/vananh2801/eqntide/releases/download/{tag}/{name}"
+                ),
+            })
+        })
+        .collect();
     serde_json::json!({
         "tag_name": tag,
         "draft": draft,
         "prerelease": prerelease,
         "html_url": format!("https://github.com/vananh2801/eqntide/releases/tag/{tag}"),
-        "assets": [
-            {
-                "name": "eqntide-0.12.0-windows-x64-setup.exe",
-                "browser_download_url": "https://github.com/vananh2801/eqntide/releases/download/v0.12.0/eqntide-0.12.0-windows-x64-setup.exe"
-            },
-            {
-                "name": "eqntide-0.12.0-linux-x64.deb",
-                "browser_download_url": "https://github.com/vananh2801/eqntide/releases/download/v0.12.0/eqntide-0.12.0-linux-x64.deb"
-            },
-            {
-                "name": "eqntide-0.12.0-linux-x64.rpm",
-                "browser_download_url": "https://github.com/vananh2801/eqntide/releases/download/v0.12.0/eqntide-0.12.0-linux-x64.rpm"
-            },
-            {
-                "name": "eqntide-0.12.0-linux-x64.tar.gz",
-                "browser_download_url": "https://github.com/vananh2801/eqntide/releases/download/v0.12.0/eqntide-0.12.0-linux-x64.tar.gz"
-            },
-            {
-                "name": "SHA256SUMS.txt",
-                "browser_download_url": "https://github.com/vananh2801/eqntide/releases/download/v0.12.0/SHA256SUMS.txt"
-            }
-        ]
+        "assets": assets,
     })
 }
 
 #[test]
-fn macos_requires_exact_stable_asset_and_manifest() {
-    let mut payload = sample_release("v0.12.0", false, false);
-    let eligible = |payload: &serde_json::Value| {
-        matches!(evaluate_release_payload(payload, "0.11.0", InstallMode::MacOsPkg, false, false).unwrap(),
-            UpdateCheckOutcome::Available(release) if release.can_self_update())
-    };
-    for (name, expected) in [
-        ("eqntide-0.12.0-macos-x64.pkg", false),
-        ("eqntide-0.11.0-macos-arm64.pkg", false),
-        ("eqntide-0.12.0-macos-arm64.pkg", true),
-    ] {
-        payload["assets"][0] = serde_json::json!({"name":name, "browser_download_url": format!("https://github.com/vananh2801/eqntide/releases/download/v0.12.0/{name}")});
-        assert_eq!(eligible(&payload), expected);
+fn newer_stable_and_prerelease_match_assets_for_each_install_mode() {
+    for (version, prerelease) in [("0.12.0", false), ("0.12.0-beta.10", true)] {
+        let payload = sample_release(&format!("v{version}"), false, prerelease);
+        let exe_path = PathBuf::from("/usr/bin/eqntide-desktop");
+        for (mode, suffix, is_windows) in [
+            (
+                InstallMode::WindowsNsis {
+                    install_dir: PathBuf::from(r"C:\Program Files\EqnTide"),
+                },
+                "windows-x64-setup.exe",
+                true,
+            ),
+            (
+                InstallMode::LinuxDeb {
+                    exe_path: exe_path.clone(),
+                },
+                "linux-x64.deb",
+                false,
+            ),
+            (InstallMode::LinuxRpm { exe_path }, "linux-x64.rpm", false),
+            (
+                InstallMode::LinuxPortableTarGz {
+                    install_dir: PathBuf::from("/opt/eqntide"),
+                },
+                "linux-x64.tar.gz",
+                false,
+            ),
+        ] {
+            let UpdateCheckOutcome::Available(release) =
+                evaluate_release_payload(&payload, "0.11.0", mode, is_windows, prerelease).unwrap()
+            else {
+                panic!("expected release {version} for {suffix}");
+            };
+            assert_eq!(release.version, version);
+            assert!(release.can_self_update());
+            let asset = release.asset.as_ref().unwrap();
+            assert_eq!(asset.name, format!("eqntide-{version}-{suffix}"));
+            let expected_url = if is_windows {
+                &asset.url
+            } else {
+                &release.release_url
+            };
+            assert_eq!(&release.download_url, expected_url);
+        }
+
+        let UpdateCheckOutcome::Available(manual) = evaluate_release_payload(
+            &payload,
+            "0.11.0",
+            InstallMode::ManualFallback,
+            false,
+            prerelease,
+        )
+        .unwrap() else {
+            panic!("expected manual fallback release {version}");
+        };
+        assert!(!manual.can_self_update());
+        assert_eq!(manual.download_url, manual.release_url);
     }
-    payload["prerelease"] = true.into();
-    assert!(!eligible(&payload));
-    payload["prerelease"] = false.into();
-    payload["assets"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|item| item["name"] != CHECKSUMS_ASSET_NAME);
-    assert!(!eligible(&payload));
-}
-
-#[test]
-fn newer_stable_release_matches_assets_for_each_install_mode() {
-    let payload = sample_release("v0.12.0", false, false);
-
-    let win_mode = InstallMode::WindowsNsis {
-        install_dir: PathBuf::from(r"C:\Program Files\EqnTide"),
-    };
-    let win = evaluate_release_payload(&payload, "0.11.0", win_mode.clone(), true, false).unwrap();
-    let UpdateCheckOutcome::Available(win_rel) = win else {
-        panic!("expected available release");
-    };
-    assert!(win_rel.can_self_update());
-    assert_eq!(
-        win_rel.asset.as_ref().unwrap().name,
-        "eqntide-0.12.0-windows-x64-setup.exe"
-    );
-    assert_eq!(win_rel.download_url, win_rel.asset.as_ref().unwrap().url);
-
-    let deb_mode = InstallMode::LinuxDeb {
-        exe_path: PathBuf::from("/usr/bin/eqntide-desktop"),
-    };
-    let UpdateCheckOutcome::Available(deb_rel) =
-        evaluate_release_payload(&payload, "0.11.0", deb_mode, false, false).unwrap()
-    else {
-        panic!("expected deb release");
-    };
-    assert!(deb_rel.can_self_update());
-    assert_eq!(
-        deb_rel.asset.as_ref().unwrap().name,
-        "eqntide-0.12.0-linux-x64.deb"
-    );
-    assert_eq!(deb_rel.download_url, deb_rel.release_url);
-
-    let manual = evaluate_release_payload(
-        &payload,
-        "0.11.0",
-        InstallMode::ManualFallback,
-        false,
-        false,
-    )
-    .unwrap();
-    let UpdateCheckOutcome::Available(manual_rel) = manual else {
-        panic!("expected manual fallback release");
-    };
-    assert!(!manual_rel.can_self_update());
-    assert_eq!(manual_rel.download_url, manual_rel.release_url);
 }
 
 #[test]
@@ -353,38 +341,4 @@ fn prerelease_candidates_follow_full_semver_precedence() {
             assert_eq!(release.version, candidate);
         }
     }
-}
-
-#[test]
-fn prerelease_mac_package_identity_and_fallback_remain_exact() {
-    let version = "1.14.0-beta.10";
-    let name = format!("eqntide-{version}-macos-arm64.pkg");
-    let url = format!("https://github.com/vananh2801/eqntide/releases/download/v{version}/{name}");
-    let mut payload = sample_release(&format!("v{version}"), false, true);
-    payload["assets"] = serde_json::json!([
-        {"name":"eqntide-1.14.0-macos-arm64.pkg", "browser_download_url":url},
-        {"name":name, "browser_download_url":url},
-        {"name":"SHA256SUMS.txt", "browser_download_url":format!("https://github.com/vananh2801/eqntide/releases/download/v{version}/SHA256SUMS.txt")}
-    ]);
-    let evaluate = |payload: &serde_json::Value| {
-        let UpdateCheckOutcome::Available(release) =
-            evaluate_release_payload(payload, "1.13.2", InstallMode::MacOsPkg, false, true)
-                .unwrap()
-        else {
-            panic!("expected update")
-        };
-        release
-    };
-    let release = evaluate(&payload);
-    assert_eq!(release.version, version);
-    assert_eq!(release.asset.unwrap().name, name);
-    assert!(evaluate(&payload).can_self_update());
-    payload["assets"][1]["browser_download_url"] = "https://evil.example/update.pkg".into();
-    assert!(!evaluate(&payload).can_self_update());
-    payload["assets"] = serde_json::json!([]);
-    assert!(!evaluate(&payload).can_self_update());
-    payload["html_url"] = "https://evil.example/release".into();
-    assert!(
-        evaluate_release_payload(&payload, "1.13.2", InstallMode::MacOsPkg, false, true).is_err()
-    );
 }

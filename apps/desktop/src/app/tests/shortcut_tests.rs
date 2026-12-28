@@ -1091,11 +1091,7 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
         physical_key: None,
         pressed: true,
         repeat: false,
-        modifiers: if cfg!(target_os = "macos") {
-            egui::Modifiers::ALT
-        } else {
-            egui::Modifiers::CTRL | egui::Modifiers::COMMAND
-        },
+        modifiers: egui::Modifiers::CTRL,
     };
 
     // 1. LaTeX source: Ctrl+H/K/U/W leave text & cursor unchanged; word navigation still works.
@@ -1146,11 +1142,7 @@ fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and
             physical_key: None,
             pressed: true,
             repeat: false,
-            modifiers: if cfg!(target_os = "macos") {
-                egui::Modifiers::ALT | egui::Modifiers::SHIFT
-            } else {
-                egui::Modifiers::CTRL | egui::Modifiers::COMMAND | egui::Modifiers::SHIFT
-            },
+            modifiers: egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
         };
         let _ = run_ui_pass_frame(&ctx, &mut app, vec![select_word_left]);
         let selected_range = egui::TextEdit::load_state(&ctx, latex_id)

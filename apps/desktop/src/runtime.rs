@@ -99,26 +99,7 @@ pub fn start_bridge(tx: Sender<Event>) {
                 )
             }),
         };
-        #[cfg(target_os = "macos")]
-        let connected = result.is_ok();
         let _ = tx.send(Event::Bridge(result));
-        #[cfg(target_os = "macos")]
-        if connected {
-            use eqntide_bridge::macos_wps::{configure, Action};
-            match configure(Action::Startup) {
-                Ok(0) => {}
-                Ok(_) => {
-                    let _ = tx.send(Event::WpsNotice(TextKey::BridgeWpsUpdated.into()));
-                }
-                Err(error) => {
-                    let _ = tx.send(Event::WpsNotice(StatusMessage::with_detail(
-                        TextKey::BridgeWpsSetupFailed,
-                        "error",
-                        error,
-                    )));
-                }
-            }
-        }
     });
 }
 
@@ -131,9 +112,7 @@ pub fn open_folder(path: &std::path::Path) -> Result<(), String> {
     };
     #[cfg(target_os = "windows")]
     let program = "explorer";
-    #[cfg(target_os = "macos")]
-    let program = "open";
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(not(target_os = "windows"))]
     let program = "xdg-open";
     std::process::Command::new(program)
         .arg(path)
@@ -156,27 +135,6 @@ fn healthy() -> Result<(), StatusMessage> {
         .read_json()
         .map_err(|err| err.to_string())?;
     if health.status == "ok" && health.server == "eqntide-bridge" {
-        #[cfg(target_os = "macos")]
-        {
-            // Refuse a bridge owned by a different login before sending credentials.
-            let owner = eqntide::config::effective_uid().to_string();
-            let status = std::process::Command::new("/usr/sbin/lsof")
-                .args([
-                    "-nP",
-                    "-a",
-                    "-u",
-                    &owner,
-                    "-iTCP:17890",
-                    "-sTCP:LISTEN",
-                    "-t",
-                ])
-                .stdout(std::process::Stdio::null())
-                .status()
-                .map_err(|err| err.to_string())?;
-            if !status.success() || get("/target")?["status"] != "ok" {
-                return Err(TextKey::BridgeWrongLogin.into());
-            }
-        }
         Ok(())
     } else {
         Err(TextKey::BridgePortOccupied.into())

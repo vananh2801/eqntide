@@ -106,10 +106,6 @@ fn acquire_in_with_timeout(
     #[cfg(unix)]
     {
         let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-        // Darwin's per-user TMPDIR can exceed sockaddr_un even for the fallback socket.
-        #[cfg(target_os = "macos")]
-        let temp_root = PathBuf::from("/tmp");
-        #[cfg(not(target_os = "macos"))]
         let temp_root = std::env::temp_dir();
         let env = UnixSocketEnv {
             runtime_dir: runtime_dir.as_deref(),

@@ -42,8 +42,6 @@ pub enum InstallMode {
         /// Installed application root directory passed to NSIS `/D=`.
         install_dir: PathBuf,
     },
-    /// Apple Silicon application installed under /Applications.
-    MacOsPkg,
     /// Linux Debian/Ubuntu `.deb` package owned by `dpkg` with `pkexec` available.
     LinuxDeb {
         /// Resolved executable path to relaunch after package upgrade.
@@ -113,8 +111,6 @@ pub(crate) enum UpdateInstallOutcome {
     /// Update succeeded; `Some(exe)` spawns the new Linux binary after dropping the lock,
     /// while `None` on Windows lets the elevated NSIS `/RESTART` process relaunch desktop.
     ReadyToRestart(Option<PathBuf>),
-    /// Installer opened for user approval. No installation result is known yet.
-    InstallerOpened,
     /// User cancelled download, Windows UAC elevation, or Linux Polkit authentication.
     Cancelled,
 }
@@ -261,9 +257,8 @@ fn download_verify_and_install(
         Ok(UpdateInstallOutcome::ReadyToRestart(Some(_))) => {
             let _ = std::fs::remove_file(&staged_path);
         }
-        Ok(UpdateInstallOutcome::ReadyToRestart(None) | UpdateInstallOutcome::InstallerOpened) => {
-            // Retain the payload while the external installer is running.
-            // startup cleanup purges <data_local_dir>/updates/ on next launch.
+        Ok(UpdateInstallOutcome::ReadyToRestart(None)) => {
+            // Retain the payload for NSIS until the next startup clears the updates directory.
         }
     }
     outcome

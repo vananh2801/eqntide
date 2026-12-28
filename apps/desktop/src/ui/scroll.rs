@@ -107,7 +107,7 @@ pub(crate) fn step_snapped_wheel_delta(
     snapped.clamp(*range.start(), *range.end())
 }
 
-/// Consumes `Ctrl/Cmd+Wheel` scroll events and returns signed discrete step counts.
+/// Consumes `Ctrl+Wheel` scroll events and returns signed discrete step counts.
 pub(crate) fn ctrl_wheel_steps(ui: &egui::Ui, accum_id: egui::Id) -> i32 {
     let (has_ctrl_wheel, discrete_steps, point_delta) = ui.ctx().input(|input| {
         let frame_ctrl = input.modifiers.ctrl || input.modifiers.command;

@@ -603,7 +603,7 @@ impl App {
             && self.batch.batch_details.is_none()
     }
 
-    /// Extracts `Ctrl/Cmd+S` before child widgets see it so saving runs after frame edits settle.
+    /// Extracts `Ctrl+S` before child widgets see it so saving runs after frame edits settle.
     pub(super) fn take_save_shortcut(ctx: &egui::Context) -> bool {
         // Consume before widgets see the events, but save after they apply this
         // frame's edits. Ctrl+Shift+S remains the canvas's sum shortcut.
