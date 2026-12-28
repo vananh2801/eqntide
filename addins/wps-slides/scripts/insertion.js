@@ -4,12 +4,37 @@ function addPictureShape(slide, path, left, top, width, height) {
   return slide.Shapes.AddPicture(path, false, true, left, top, width, height);
 }
 
+/** Create and verify a picture using physical point dimensions when provided. */
+function addSizedSlidePicture(slide, path, left, top, expectedWidth, expectedHeight) {
+  var originalCount = Number(slide.Shapes.Count);
+  var width = expectedWidth !== null ? expectedWidth : -1;
+  var height = expectedHeight !== null ? expectedHeight : -1;
+  var shape = addPictureShape(slide, path, left, top, width, height);
+  if (!shape || Number(slide.Shapes.Count) !== originalCount + 1 ||
+      !shapeIsAt(slide, shape, originalCount + 1)) throw new Error("The host did not create a new picture.");
+  if (expectedWidth !== null || expectedHeight !== null) {
+    try { shape.LockAspectRatio = 0; } catch (_) {}
+    try {
+      if (expectedWidth !== null) shape.Width = expectedWidth;
+      if (expectedHeight !== null) shape.Height = expectedHeight;
+    } catch (_) {}
+    try { shape.LockAspectRatio = -1; } catch (_) {}
+  }
+  if (!isFinite(shape.Width) || !isFinite(shape.Height) || shape.Width <= 0 || shape.Height <= 0 ||
+      (expectedWidth !== null && Math.abs(shape.Width - expectedWidth) > 0.5) ||
+      (expectedHeight !== null && Math.abs(shape.Height - expectedHeight) > 0.5)) {
+    throw new Error("The replacement picture's dimensions could not be verified.");
+  }
+  if (!isFinite(shape.Left) || !isFinite(shape.Top) || Math.abs(shape.Left - left) > 0.5 || Math.abs(shape.Top - top) > 0.5) {
+    throw new Error("The replacement picture's position could not be verified.");
+  }
+  return shape;
+}
+
 /** Insert a floating picture: emf_path first, png_path as automatic fallback. */
 function insertPictureEquation(waitData, slide, left, top) {
   var expectedWidth = typeof waitData.width_pt === "number" && isFinite(waitData.width_pt) && waitData.width_pt > 0 ? waitData.width_pt : null;
   var expectedHeight = typeof waitData.height_pt === "number" && isFinite(waitData.height_pt) && waitData.height_pt > 0 ? waitData.height_pt : null;
-  var width = expectedWidth !== null ? expectedWidth : -1;
-  var height = expectedHeight !== null ? expectedHeight : -1;
   var candidates = [];
   if (waitData.emf_path) candidates.push(waitData.emf_path);
   if (waitData.png_path) candidates.push(waitData.png_path);
@@ -18,25 +43,7 @@ function insertPictureEquation(waitData, slide, left, top) {
   for (var i = 0; i < candidates.length && !shape; i++) {
     var originalCount = Number(slide.Shapes.Count);
     try {
-      shape = addPictureShape(slide, candidates[i], left, top, width, height);
-      if (!shape || Number(slide.Shapes.Count) !== originalCount + 1 ||
-          !shapeIsAt(slide, shape, originalCount + 1)) throw new Error("The host did not create a new picture.");
-      if (expectedWidth !== null || expectedHeight !== null) {
-        try { shape.LockAspectRatio = 0; } catch (_) {}
-        try {
-          if (expectedWidth !== null) shape.Width = expectedWidth;
-          if (expectedHeight !== null) shape.Height = expectedHeight;
-        } catch (_) {}
-        try { shape.LockAspectRatio = -1; } catch (_) {}
-      }
-      if (!isFinite(shape.Width) || !isFinite(shape.Height) || shape.Width <= 0 || shape.Height <= 0 ||
-          (expectedWidth !== null && Math.abs(shape.Width - expectedWidth) > 0.5) ||
-          (expectedHeight !== null && Math.abs(shape.Height - expectedHeight) > 0.5)) {
-        throw new Error("The replacement picture's dimensions could not be verified.");
-      }
-      if (!isFinite(shape.Left) || !isFinite(shape.Top) || Math.abs(shape.Left - left) > 0.5 || Math.abs(shape.Top - top) > 0.5) {
-        throw new Error("The replacement picture's position could not be verified.");
-      }
+      shape = addSizedSlidePicture(slide, candidates[i], left, top, expectedWidth, expectedHeight);
     } catch (error) {
       cleanPreparedSlideShapes(slide, originalCount);
       lastError = error && error.message ? error.message : String(error);

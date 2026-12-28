@@ -35,7 +35,7 @@ function readTag(shape, name) {
 
 /** Read round-trip metadata from Tags first, falling back to AlternativeText. */
 function readMeta(shape) {
-  if (!shape) return null;
+  if (!shape || readTikzTag(shape)) return null;
   var mathml = readTag(shape, "EQNTIDE_MATHML");
   var latex = readTag(shape, "EQNTIDE_LATEX");
   var mode = readTag(shape, "EQNTIDE_MODE");

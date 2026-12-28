@@ -177,9 +177,11 @@ class PowerPointRibbonTests(unittest.TestCase):
 
         groups = self.ribbon.findall(".//r:group", ns)
         self.assertEqual(
-            {group.attrib["id"] for group in groups},
-            {"EqnTideEqGroup", "EqnTideToolsGroup"},
+            [group.attrib["id"] for group in groups],
+            ["EqnTideEqGroup", "EqnTideTikzGroup", "EqnTideToolsGroup"],
         )
+        self.assertEqual([button.attrib["id"] for button in groups[1]],
+                         ["btnInsertTikz", "btnEditTikz", "btnToggleTikz"])
         for group in groups:
             self.assertEqual(group.attrib["getLabel"], "RibbonGetLabel")
             self.assertNotIn("label", group.attrib)
@@ -188,6 +190,9 @@ class PowerPointRibbonTests(unittest.TestCase):
             "btnInsertEquation": ("RibbonInsertEquation", "images/pencil-plus.png", "pencil-plus-32.png"),
             "btnEditEquation": ("RibbonEditEquation", "images/edit.png", "edit-32.png"),
             "btnToggleLatex": ("RibbonToggleLatex", "images/tex.png", "tex-32.png"),
+            "btnInsertTikz": ("RibbonInsertTikz", "images/photo-plus.png", "photo-plus-32.png"),
+            "btnEditTikz": ("RibbonEditTikz", "images/photo-edit.png", "photo-edit-32.png"),
+            "btnToggleTikz": ("RibbonToggleTikz", "images/photo-code.png", "photo-code-32.png"),
             "btnBatchConverter": ("RibbonBatchConverter", "images/file-type-docx.png", "file-type-docx-32.png"),
         }
         buttons = self.ribbon.findall(".//r:button", ns)
@@ -202,6 +207,7 @@ class PowerPointRibbonTests(unittest.TestCase):
                 self.assertNotIn(attribute.lower(), button.attrib)
             btn_id = button.attrib["id"]
             expected_cb, expected_target, src_png = expected_buttons[btn_id]
+            self.assertEqual(button.attrib["size"], "large")
             self.assertEqual(button.attrib["onAction"], expected_cb)
             self.assertIn(
                 f"Public Sub {expected_cb}(control As IRibbonControl)",
@@ -217,7 +223,76 @@ class PowerPointRibbonTests(unittest.TestCase):
             w, h, color_type = render_icons.png_dimensions_rgba(src_path)
             self.assertEqual((w, h, color_type), (32, 32, 6))
 
-        self.assertEqual(len(seen_targets), 4)
+        self.assertEqual(len(seen_targets), 7)
+
+    def test_tikz_edit_uses_deferred_shape_and_preserves_picture_position(self):
+        source = self.vba_module
+        callback = source.split('Public Sub RibbonEditTikz(', 1)[1].split('End Sub', 1)[0]
+        self.assertRegex(callback, r'EnsureAppEvents\s+EditTikzMacro')
+        macro = source.split('Public Sub EditTikzMacro()', 1)[1].split('End Sub', 1)[0]
+        for fragment in ('If Not BeginNativeAction() Then Exit Sub', 'ActiveWindow.Selection',
+                         'If sel.Type = ppSelectionShapes Then', 'If sel.ShapeRange.Count = 1 Then',
+                         'If IsEqnTideTikzShape(shp) Then', 'RunPptTikzEditor GetActiveSlide(), shp',
+                         'NotifyEqnTide "edit_select_single_tikz", "info"'):
+            self.assertIn(fragment, macro)
+        event = source.split('Public Sub HandleWindowBeforeDoubleClick(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('If IsEqnTideTikzShape(targetShape) Then', event)
+        self.assertIn('ScheduleDeferredEditEquation True', event)
+        timer = source.split('Public Sub DeferredDoubleClickEditTimer(', 1)[1].split('End Sub', 1)[0]
+        self.assertLess(timer.index('KillWinTimer'), timer.index('EditTikzMacro'))
+        self.assertIn('On Error GoTo Cleanup', timer)
+        editor = source.split('Private Sub EditInNativeDesktop(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('RunPptTikzEditor slide, targetShape', editor)
+        session = source.split('Private Sub RunPptTikzEditor(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('inputFormat = "tikz"', session)
+        self.assertIn('inputFormat = "tikz_tag"', session)
+        self.assertLess(session.index('ValidatePptSource editorSource'), session.index('InsertPptTikzPicture'))
+        self.assertLess(session.index('InsertPptTikzPicture'), session.index('AcknowledgeBridgeSession'))
+        insertion = source.split('Private Function InsertPptTikzPicture(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('leftPt = sourceShape.Left', insertion)
+        self.assertIn('topPt = sourceShape.Top', insertion)
+        self.assertIn('TryAddPptPicture(slide, diagram.PngPath, leftPt, topPt, diagram.WidthPt, diagram.HeightPt)', insertion)
+        for property_name, expected in (('Width', 'diagram.WidthPt'), ('Height', 'diagram.HeightPt'),
+                                        ('Left', 'leftPt'), ('Top', 'topPt')):
+            self.assertIn(f'Abs(picture.{property_name} - {expected}) > 1#', insertion)
+        self.assertLess(insertion.index('TagPptTikzPicture'), insertion.index('CommitPptSourceRemoval'))
+        metadata = source.split('Private Sub TagPptTikzPicture(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('shp.Tags.Add "EQNTIDE_TIKZ_FLAG", "1"', metadata)
+        self.assertIn('shp.Tags.Add "EQNTIDE_TIKZ_TAG", tikzTag', metadata)
+        self.assertIn('shp.AlternativeText = tikzTag', metadata)
+        classify = source.split('Private Function IsEqnTideTikzShape(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('shp.Tags("EQNTIDE_TIKZ_FLAG") = "1"', classify)
+        self.assertIn('Left$(shp.AlternativeText, 12) = "EqnTideTikZ:"', classify)
+        read_tag = source.split('Private Function ReadPptTikzTag(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('tagged = shp.Tags("EQNTIDE_TIKZ_TAG")', read_tag)
+        self.assertIn('alternative = shp.AlternativeText', read_tag)
+
+    def test_tikz_bridge_contract_and_toggle_isolation(self):
+        source = self.vba_module
+        opening = source.split('Private Function OpenTikzSession(', 1)[1].split('End Function', 1)[0]
+        for fragment in ('"/session/open"', '""source_app""', '""action_id""', '""operation""',
+                         '""kind"":""tikz""', '""data""', '""format""', '""target_mode"":""tikz""'):
+            self.assertIn(fragment, opening)
+        wait = source.split('Private Function WaitForTikzResult(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('"/wait?timeout=1"', wait)
+        self.assertIn('ReadTikzRenderResult response, "tikz_code", "tikz_tag", diagram', wait)
+        for endpoint in ('/analyze/tikz', '/tikz/compile', '/tikz/extract'):
+            self.assertIn(f'PostTikzJson("{endpoint}"', source)
+        compile_tikz = source.split('Private Function CompileTikz(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('""operation"":""toggle_tikz""', compile_tikz)
+        self.assertRegex(compile_tikz, r'If statusCode = 422 Then[\s\S]+?"error"[\s\S]+?"log"[\s\S]+?Exit Function')
+        toggle_text = source.split('Private Sub TogglePptTikzText(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('For idx = last To first Step -1', toggle_text)
+        self.assertIn('FindMathZoneAtTextRange(shp, target)', toggle_text)
+        self.assertRegex(toggle_text, r'If CompileTikz\([^\n]+\) Then[\s\S]+?InsertPptTikzPicture[\s\S]+?End If')
+        pic_to_text = source.split('Private Function TogglePptTikzPicture(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('ExtractTikzCode(data, "tikz_tag")', pic_to_text)
+        self.assertIn('ReplacePptPictureWithTextbox slide, shp, code, 18', pic_to_text)
+        latex_metadata = source.split('Private Function TryReadEqnTidePictureMetadata(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('If IsEqnTideTikzShape(shp) Then Exit Function', latex_metadata)
+        ribbon_toggle = source.split('Public Sub RibbonToggleTikz(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('ToggleTikzMacro', ribbon_toggle)
+        self.assertNotIn('ToggleLatexMacro', ribbon_toggle)
 
     def test_powerpoint_sessions_disable_native_omml_and_keep_picture_output(self):
         source = self.vba_module
@@ -317,7 +392,7 @@ class PowerPointRibbonTests(unittest.TestCase):
         result_handler = source.split('Private Sub ApplySessionReadyResult(', 1)[1].split('End Sub', 1)[0]
         self.assertNotIn('targetShape.Delete', result_handler)
         self.assertNotIn('targetSubRange.Delete', result_handler)
-        replacement = source.split('Private Sub ReplacePictureShapeWithLatexTextbox(', 1)[1].split('End Sub', 1)[0]
+        replacement = source.split('Private Sub ReplacePptPictureWithTextbox(', 1)[1].split('End Sub', 1)[0]
         self.assertLess(replacement.index('Shapes.AddTextbox'), replacement.index('CommitPptSourceRemoval'))
         self.assertIn('RequireReplaceablePptShape slide, shp', replacement)
         self.assertIn('PPT_RECOVERY_REQUIRED', source)
@@ -548,11 +623,12 @@ class PowerPointRibbonTests(unittest.TestCase):
         namespace = {'r': 'http://schemas.microsoft.com/office/2009/07/customui'}
         for tag in ('group', 'button'):
             for control in self.ribbon.findall(f'.//r:{tag}', namespace):
+                control_id = control.attrib['id']
                 for attribute in ('Label', 'Screentip', 'Supertip'):
                     if 'get' + attribute in control.attrib:
-                        self.assertIn(f'"ribbon.{control.attrib["id"]}.{attribute.lower()}"', generated)
+                        self.assertIn(f'"ribbon.{control_id}.{attribute.lower()}"', generated)
         codes = set(re.findall(r'NotifyEqnTide "([a-z_]+)"', source))
-        for key in codes | {'found', 'converted', 'skipped'}:
+        for key in {code for code in codes if not code.startswith('tikz_')} | {'found', 'converted', 'skipped'}:
             self.assertIn(f'"dialog.{key}"', generated)
         for filename in ('EqnTide.bas', 'EqnTideEvents.cls'):
             self.assertTrue((ROOT / 'addins/powerpoint' / filename).read_bytes().isascii())
@@ -571,6 +647,7 @@ class PowerPointRibbonTests(unittest.TestCase):
             'toggle_unsupported_formula': ('warning', 'Skipped an unsupported formula or equation.'),
             'edit_multiple_selected': ('info', 'Multiple objects are selected. Select a single EqnTide equation picture to edit.'),
             'edit_select_single_equation': ('info', 'Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX.'),
+            'edit_select_single_tikz': ('info', 'Select a single TikZ image to edit. To convert TikZ source text, use Toggle TikZ.'),
             'edit_invalid_picture_metadata': ('info', 'The selected picture does not contain EqnTide equation metadata.'),
             'omml_unsupported_in_slides': ('info', 'Native OMML equations are not supported in PowerPoint.'),
             'insert_failed': ('error', 'Failed to insert equation.'),
@@ -579,6 +656,11 @@ class PowerPointRibbonTests(unittest.TestCase):
             'bridge_request_failed': ('error', 'EqnTide bridge request failed.'),
             'bridge_unavailable': ('error', 'EqnTide desktop is not running or could not be reached. Launch EqnTide and try again.'),
             'uri_handler_missing': ('error', 'Please install EqnTide desktop and register its URI handler.'),
+            'tikz_insert_failed': ('error', 'TikZ insertion failed.'),
+            'tikz_edit_failed': ('error', 'The TikZ editor action failed.'),
+            'tikz_toggle_failed': ('error', 'Toggle TikZ failed.'),
+            'tikz_toggle_partial': ('warning', 'Some TikZ items could not be converted.'),
+            'tikz_nothing_found': ('info', 'Select a TikZ picture or TikZ source, or place the cursor inside a TikZ block.'),
         }
         calls = re.findall(r'NotifyEqnTide "([a-z_]+)", "([a-z]+)",\s*"([^"]*)"([^\r\n]*)', source)
         self.assertEqual({code for code, *_ in calls}, set(expected))
@@ -653,7 +735,7 @@ class PowerPointRibbonTests(unittest.TestCase):
         self.assertIn('Cancel = True', handler)
         self.assertIn('ScheduleDeferredEditEquation', handler)
 
-        scheduler = source.split('Private Sub ScheduleDeferredEditEquation()', 1)[1].split('End Sub', 1)[0]
+        scheduler = source.split('Private Sub ScheduleDeferredEditEquation(', 1)[1].split('End Sub', 1)[0]
         self.assertIn('SetWinTimer(0, 0, 10, AddressOf DeferredDoubleClickEditTimer)', scheduler)
         timer_cb = source.split('Public Sub DeferredDoubleClickEditTimer(', 1)[1].split('End Sub', 1)[0]
         self.assertLess(timer_cb.index('KillWinTimer'), timer_cb.index('EditEquationMacro'))

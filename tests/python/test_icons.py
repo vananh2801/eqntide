@@ -29,8 +29,10 @@ class RenderedIconsTests(unittest.TestCase):
         self.assertEqual(render_icons.check_all(), 0)
 
     def test_expected_icon_counts_and_dimensions(self):
-        self.assertEqual(len(render_icons.DESKTOP_ICONS), 34)
-        self.assertEqual(len(render_icons.RIBBON_ICONS), 4)
+        self.assertEqual(len(render_icons.DESKTOP_ICONS), 37)
+        for icon in ("geometry", "template", "eye"):
+            self.assertIn(icon, render_icons.DESKTOP_ICONS)
+        self.assertEqual(len(render_icons.RIBBON_ICONS), 7)
         expected_svgs = set(render_icons.DESKTOP_ICONS) | set(render_icons.RIBBON_ICONS)
         # Batch controls consume these source SVGs without generated PNG variants.
         expected_svgs.update({"square", "square-check", "square-minus", "file-upload",
@@ -170,12 +172,15 @@ class RenderedIconsTests(unittest.TestCase):
                 self.assertEqual(generate_palette_icons.check_all(), 1)
             self.assertIn("Missing sidebar math SVG:", errors.getvalue())
 
-    def test_word_dotm_embeds_distinct_ribbon_icons(self):
+    def test_word_dotm_embeds_ribbon_button_icons(self):
         expected = {
             "btnInsertEquation": "images/pencil-plus.png",
             "btnEditEquation": "images/edit.png",
             "btnToggleLatex": "images/tex.png",
             "btnBatchConverter": "images/file-type-docx.png",
+            "btnInsertTikz": "images/photo-plus.png",
+            "btnEditTikz": "images/photo-edit.png",
+            "btnToggleTikz": "images/photo-code.png",
         }
         with zipfile.ZipFile(ROOT / "addins/word/EqnTide.dotm") as z:
             names = set(z.namelist())
@@ -211,12 +216,15 @@ class RenderedIconsTests(unittest.TestCase):
             )
             self.assertEqual((width, height, bit_depth, color_type), (size, size, 8, 6))
 
-    def test_powerpoint_ppam_embeds_distinct_ribbon_icons(self):
+    def test_powerpoint_ppam_embeds_ribbon_button_icons(self):
         expected = {
             "btnInsertEquation": "pencil-plus",
             "btnEditEquation": "edit",
             "btnToggleLatex": "tex",
             "btnBatchConverter": "file-type-docx",
+            "btnInsertTikz": "photo-plus",
+            "btnEditTikz": "photo-edit",
+            "btnToggleTikz": "photo-code",
         }
         with zipfile.ZipFile(ROOT / "addins/powerpoint/EqnTide.ppam") as z:
             names = set(z.namelist())
@@ -226,7 +234,8 @@ class RenderedIconsTests(unittest.TestCase):
             ns = {"r": "http://schemas.microsoft.com/office/2009/07/customui"}
             buttons = {btn.attrib["id"]: btn.attrib["image"] for btn in ui.findall(".//r:button", ns)}
             self.assertEqual(set(buttons.keys()), set(expected.keys()))
-            self.assertEqual(len({rel_map[rel_id] for rel_id in buttons.values()}), len(expected))
+            self.assertEqual({rel_map[rel_id] for rel_id in buttons.values()},
+                             {f"images/{name}.png" for name in expected.values()})
             for btn_id, icon_name in expected.items():
                 with self.subTest(button=btn_id):
                     target = rel_map.get(buttons[btn_id])

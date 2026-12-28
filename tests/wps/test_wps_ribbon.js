@@ -273,13 +273,16 @@ assert.equal(toggleLatex.getAttribute('getLabel'), 'GetLabel');
 assert.equal(toggleLatex.getAttribute('getScreentip'), 'GetScreentip');
 assert.equal(toggleLatex.getAttribute('getSupertip'), 'GetSupertip');
 
-// Ribbon GetImage resolves distinct PNG assets per control ID; legacy upgrade & taskpane are removed.
+// Ribbon GetImage resolves PNG assets; legacy upgrade & taskpane are removed.
 {
   const { c } = setup();
   const expected = {
     btnInsertEquation: 'assets/icons/pencil-plus-32.png',
     btnEditEquation: 'assets/icons/edit-32.png',
     btnToggleLatex: 'assets/icons/tex-32.png',
+    btnInsertTikz: 'assets/icons/photo-plus-32.png',
+    btnEditTikz: 'assets/icons/photo-edit-32.png',
+    btnToggleTikz: 'assets/icons/photo-code-32.png',
     btnBatchConverter: 'assets/icons/file-type-docx-32.png'
   };
   const buttons = Array.from(xml.getElementsByTagName('button')).map(n => n.getAttribute('id'));

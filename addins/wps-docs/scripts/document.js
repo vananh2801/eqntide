@@ -108,6 +108,7 @@ function visitBoundedEquationCollection(collection, start, end, positionOf, visi
 
 function quickClassifyShape(shape) {
   if (!shape) return 0;
+  if (readTikzTag(shape)) return -1;
   try {
     if (shape.AlternativeText === "EqnTide equation") return 1;
   } catch (_) {}

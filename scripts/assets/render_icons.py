@@ -25,6 +25,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2]
 SVG_DIR = ROOT / "assets/icons/sources/tabler"
 RIBBON_OUT_DIR = ROOT / "assets/icons/generated/office-ribbon"
+WPS_SHARED_RIBBON_OUT_DIR = ROOT / "addins/shared/wps/assets/icons"
 WPS_RIBBON_OUT_DIR = ROOT / "addins/wps-docs/assets/icons"
 WPS_SLIDES_RIBBON_OUT_DIR = ROOT / "addins/wps-slides/assets/icons"
 MANIFEST_PATH = RIBBON_OUT_DIR / "manifest.json"
@@ -58,6 +59,7 @@ DESKTOP_ICONS = (
     "layout-sidebar-left-expand",
     "layout-sidebar-left-collapse",
     "file-type-docx",
+    "geometry",
     "settings",
     "info-circle",
     # Footer history controls
@@ -68,6 +70,9 @@ DESKTOP_ICONS = (
     "pin-pinned",
     "trash",
     "grip-vertical",
+    # TikZ workspace
+    "eye",
+    "template",
     # Secondary views & Batch DOCX
     "chevron-left",
     "file",
@@ -83,6 +88,9 @@ RIBBON_ICONS = (
     "pencil-plus",
     "edit",
     "tex",
+    "photo-plus",
+    "photo-edit",
+    "photo-code",
     "file-type-docx",
 )
 
@@ -91,6 +99,9 @@ WPS_SLIDES_RIBBON_ICONS = (
     "pencil-plus",
     "edit",
     "tex",
+    "photo-plus",
+    "photo-edit",
+    "photo-code",
     "file-type-docx",
 )
 
@@ -203,6 +214,7 @@ def expected_specs() -> list[tuple[str, str, Path, int, str]]:
 def generate_all() -> None:
     renderer = detect_renderer()
     manifest: dict[str, dict[str, dict[str, object]]] = {"ribbon": {}}
+    WPS_SHARED_RIBBON_OUT_DIR.mkdir(parents=True, exist_ok=True)
     WPS_RIBBON_OUT_DIR.mkdir(parents=True, exist_ok=True)
     WPS_SLIDES_RIBBON_OUT_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="eqntide-icons-") as tmp:
@@ -220,6 +232,7 @@ def generate_all() -> None:
                 "png_sha256": sha256_file(out_path),
             }
             if group == "ribbon":
+                shutil.copy2(out_path, WPS_SHARED_RIBBON_OUT_DIR / out_path.name)
                 mirror_path = WPS_RIBBON_OUT_DIR / out_path.name
                 shutil.copy2(out_path, mirror_path)
                 entry["mirror_path"] = mirror_path.relative_to(ROOT).as_posix()

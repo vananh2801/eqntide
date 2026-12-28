@@ -1,5 +1,5 @@
 // Global WPS Ribbon entry points. Load the ordered scripts in index.html first.
-EqnTideModules.register("main", "toggle");
+EqnTideModules.register("main", "tikz");
 
 function OnAddinLoad(ribbonUI) { return hostOnAddinLoad(ribbonUI); }
 function GetImage(control) { return hostGetImage(control); }

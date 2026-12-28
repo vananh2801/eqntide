@@ -27,6 +27,33 @@
       "slides_mirror_path": "addins/wps-slides/assets/icons/pencil-plus-32.png",
       "svg_sha256": "bb6138b4bc8ad507d8ebf3b89c85b7d5917196b59be295c9e3db1660d4b98ac3"
     },
+    "photo-code": {
+      "color": "#1D78B8",
+      "mirror_path": "addins/wps-docs/assets/icons/photo-code-32.png",
+      "path": "assets/icons/generated/office-ribbon/photo-code-32.png",
+      "png_sha256": "8bb0dc8b42b1316d734ad8799b447a9904b0e863983f2f73bbb90dd60bbe4e90",
+      "size": 32,
+      "slides_mirror_path": "addins/wps-slides/assets/icons/photo-code-32.png",
+      "svg_sha256": "3797790b55fd66b0d61aad98f631a724b2fc19090e0ada8beeb5063cc08d5ab7"
+    },
+    "photo-edit": {
+      "color": "#1D78B8",
+      "mirror_path": "addins/wps-docs/assets/icons/photo-edit-32.png",
+      "path": "assets/icons/generated/office-ribbon/photo-edit-32.png",
+      "png_sha256": "3736557bba7978a46c15547e76499f8fa5cd1a6a1dc244ec3aab71640bdd2807",
+      "size": 32,
+      "slides_mirror_path": "addins/wps-slides/assets/icons/photo-edit-32.png",
+      "svg_sha256": "5e6a2f3421a2770d44fb94ee91120862ab66fbc3c722f1b207d44adf4582018c"
+    },
+    "photo-plus": {
+      "color": "#1D78B8",
+      "mirror_path": "addins/wps-docs/assets/icons/photo-plus-32.png",
+      "path": "assets/icons/generated/office-ribbon/photo-plus-32.png",
+      "png_sha256": "72de7ecb9f0f838e37d42260b444aafae892a732ff392c6d31f6c3979c2c59cf",
+      "size": 32,
+      "slides_mirror_path": "addins/wps-slides/assets/icons/photo-plus-32.png",
+      "svg_sha256": "d66afa72ba03de073bd15a3b2b7e3c5d3419cf0c9b8d0f90c9319b9b080f6ca9"
+    },
     "tex": {
       "color": "#1D78B8",
       "mirror_path": "addins/wps-docs/assets/icons/tex-32.png",

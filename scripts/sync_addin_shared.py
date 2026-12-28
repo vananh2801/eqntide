@@ -43,7 +43,9 @@ def generated_outputs(root):
         "main.js", "ribbon.xml", "scripts/data_paths.js", *WPS_BLOCKS,
         "assets/icon-32.png", "assets/icon-64.png",
         "assets/icons/edit-32.png", "assets/icons/file-type-docx-32.png",
-        "assets/icons/pencil-plus-32.png", "assets/icons/tex-32.png",
+        "assets/icons/pencil-plus-32.png", "assets/icons/photo-code-32.png",
+        "assets/icons/photo-edit-32.png", "assets/icons/photo-plus-32.png",
+        "assets/icons/tex-32.png",
     )
     for relative in paths:
         content = (shared_dir / relative).read_bytes()

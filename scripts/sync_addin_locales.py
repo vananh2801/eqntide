@@ -30,11 +30,14 @@ BUTTONS = {
     "edit": "btnEditEquation",
     "toggle": "btnToggleLatex",
     "batch": "btnBatchConverter",
+    "insert_tikz": "btnInsertTikz",
+    "edit_tikz": "btnEditTikz",
+    "toggle_tikz": "btnToggleTikz",
 }
 DIALOG_CODES = (
     "action_busy", "bridge_request_failed", "bridge_unavailable",
     "edit_failed", "edit_invalid_picture_metadata", "edit_multiple_selected",
-    "edit_select_single_equation", "insert_failed", "no_active_document",
+    "edit_select_single_equation", "edit_select_single_tikz", "insert_failed", "no_active_document",
     "no_active_slide", "omml_unsupported_in_slides", "toggle_error",
     "toggle_failed", "toggle_nothing_found", "toggle_partial",
     "toggle_recovery_stopped", "toggle_unsupported_formula", "uri_handler_missing",
@@ -118,9 +121,9 @@ def resolve_catalog(host, catalogs):
         "word": "Word", "powerpoint": "PowerPoint",
         "wps-docs": "WPS Writer", "wps-slides": "WPS Slides",
     }[host]
-    group_ids = ("EqnTideEqGroup", "EqnTideToolsGroup") if host in (
+    group_ids = ("EqnTideEqGroup", "EqnTideToolsGroup", "EqnTideTikzGroup") if host in (
         "word", "powerpoint"
-    ) else ("GroupEquation", "GroupConvert")
+    ) else ("GroupEquation", "GroupConvert", "GroupTikz")
     excluded_dialogs = SLIDE_DIALOG_CODES if document_host else DOCUMENT_DIALOG_CODES
     dialog_codes = [code for code in DIALOG_CODES if code not in excluded_dialogs]
     resolved = {}
@@ -129,6 +132,7 @@ def resolve_catalog(host, catalogs):
         entries = {
             "ribbon." + group_ids[0] + ".label": addin["ribbon.group.equations"],
             "ribbon." + group_ids[1] + ".label": addin["ribbon.group.tools"],
+            "ribbon." + group_ids[2] + ".label": addin["ribbon.group.tikz"],
         }
         for name, control_id in BUTTONS.items():
             for attribute in ("label", "screentip", "supertip"):
@@ -138,6 +142,10 @@ def resolve_catalog(host, catalogs):
                     if not document_host and name in ("insert", "toggle"):
                         variant = "powerpoint" if host == "powerpoint" else "wps_slides"
                     source = "ribbon." + name + ".supertip." + variant
+                if attribute == "screentip":
+                    source = "ribbon." + name + ".screentip"
+                    if source not in addin:
+                        source = "ribbon." + name + ".label"
                 entries["ribbon." + control_id + "." + attribute] = addin[source]
         for code in dialog_codes:
             source = code + "_" + host_kind if code in HOST_DIALOG_CODES else code

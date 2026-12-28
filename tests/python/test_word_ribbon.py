@@ -34,8 +34,8 @@ class WordRibbon(unittest.TestCase):
         self.assertEqual(tab.attrib['label'], 'EqnTide')
         self.assertNotIn('getLabel', tab.attrib)
         groups = self.ribbon.findall('.//r:group', ns)
-        self.assertEqual({group.attrib['id'] for group in groups},
-                         {'EqnTideEqGroup', 'EqnTideToolsGroup'})
+        self.assertEqual([group.attrib['id'] for group in groups],
+                         ['EqnTideEqGroup', 'EqnTideTikzGroup', 'EqnTideToolsGroup'])
         for control in groups + self.ribbon.findall('.//r:button', ns):
             attributes = ('label',) if control in groups else ('label', 'screentip', 'supertip')
             for attribute in attributes:
@@ -227,11 +227,111 @@ class WordRibbon(unittest.TestCase):
         self.assertIsNotNone(tab)
         self.assertEqual(tab.attrib['id'], 'EqnTideTab')
         buttons = self.ribbon.findall('.//r:button', ns)
-        self.assertEqual(len(buttons), 4)
+        self.assertEqual(len(buttons), 7)
         for button in buttons:
             callback = button.attrib['onAction']
             self.assertIn(f'Public Sub {callback}(control As IRibbonControl)', self.modules['EqnTideMacros'])
         self.assertEqual(self.ribbon.findall('.//r:toggleButton', ns), [])
+
+    def test_tikz_ribbon_has_distinct_icons_and_generated_text(self):
+        source = self.modules['EqnTideMacros']
+        group = self.ribbon.find(".//*[@id='EqnTideTikzGroup']")
+        self.assertEqual(
+            [(button.get('id'), button.get('onAction'), button.get('size'), button.get('image'))
+             for button in group],
+            [('btnInsertTikz', 'RibbonInsertTikz', 'large', 'iconInsertTikz'),
+             ('btnEditTikz', 'RibbonEditTikz', 'large', 'iconEditTikz'),
+             ('btnToggleTikz', 'RibbonToggleTikz', 'large', 'iconToggleTikz')],
+        )
+        generated = source.split("' BEGIN GENERATED ADDIN I18N", 1)[1]
+        self.assertIn('"ribbon.EqnTideTikzGroup.label"', generated)
+        for control in ('btnInsertTikz', 'btnEditTikz', 'btnToggleTikz'):
+            for attribute in ('label', 'screentip', 'supertip'):
+                self.assertIn(f'"ribbon.{control}.{attribute}"', generated)
+
+    def test_tikz_edit_prefers_png_metadata_and_inserts_at_bridge_dimensions(self):
+        source = self.modules['EqnTideMacros']
+        handler = source.split('Public Sub HandleWindowBeforeDoubleClick(', 1)[1].split('End Sub', 1)[0]
+        self.assertRegex(handler, r'And Left\$\(altText, 12\) = "EqnTideTikZ:" Then\s+Cancel = True\s+'
+                                  r'Application.OnTime When:=Now, Name:="EqnTideMacros.EditTikzMacro"')
+        callback = source.split('Public Sub RibbonEditTikz(', 1)[1].split('End Sub', 1)[0]
+        self.assertRegex(callback, r'EnsureAppEvents\s+EditTikzMacro')
+        macro = source.split('Public Sub EditTikzMacro()', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('If Not BeginNativeAction() Then Exit Sub', macro)
+        self.assertIn('If scope.InlineShapes.Count <= 1 Then Set picture = FindSelectedWordTikz(sel, scope)', macro)
+        self.assertIn('NotifyEqnTide "edit_select_single_tikz", "info"', macro)
+        self.assertIn('RunWordTikzEditor picture.Range.Duplicate, picture', macro)
+        editor = source.split('Private Sub EditInNativeDesktop(', 1)[1].split('End Sub', 1)[0]
+        self.assertLess(editor.index('FindSelectedWordTikz'), editor.index('QuickClassifyShape'))
+        self.assertIn('RunWordTikzEditor tikzPicture.Range.Duplicate, tikzPicture', editor)
+        read_input = source.split('Private Sub ReadWordTikzInput(', 1)[1].split('End Sub', 1)[0]
+        for fragment in ('picture.AlternativeText', 'CompactFlatOpc(picture.Range.WordOpenXML)',
+                         'inputFormat = "flat_opc"', 'inputFormat = "tikz_tag"'):
+            self.assertIn(fragment, read_input)
+        session = source.split('Private Sub RunWordTikzEditor(', 1)[1].split('End Sub', 1)[0].replace('\r\n', '\n')
+        self.assertIn('inputFormat = "tikz"', session)
+        self.assertIn('If Len(ExtractTikzCode(inputData, inputFormat)) = 0 Then', session)
+        before_open, after_open = session.split('sessionId = OpenTikzSession', 1)
+        insert_selection, edit_picture = before_open.split('\n    Else\n', 1)
+        self.assertIn('If picture Is Nothing Then', insert_selection)
+        self.assertIn('CaptureWordSource(target)', insert_selection)
+        self.assertIn('ValidateWordTikzPicture(picture, target, fallbackTag)', edit_picture)
+        stage_picture, replace_selection = after_open.split('\n        Else\n', 1)
+        self.assertRegex(stage_picture, r'If WaitForTikzResult\(sessionId, diagram\) Then\s+If Not picture Is Nothing Then\s+'
+                                        r'Set target = ValidateWordTikzPicture\(picture, target, fallbackTag\)\s+'
+                                        r'target.End = target.Start\s+InsertWordTikzPicture target, diagram, True, picture')
+        self.assertIn('ValidateWordSource(editorSource)', replace_selection)
+        for branch in (edit_picture, stage_picture):
+            self.assertNotRegex(branch, r'CaptureWordSource|ValidateWordSource')
+        self.assertLess(replace_selection.index('InsertWordTikzPicture'), replace_selection.index('AcknowledgeBridgeSession'))
+        picture = source.split('Private Sub InsertWordTikzPicture(', 1)[1].split('End Sub', 1)[0]
+        for fragment in ('insertAt.End = insertAt.Start',
+                         'InlineShapes.AddPicture(diagram.PngPath, False, True, insertAt)',
+                         'picture.Width = diagram.WidthPt', 'picture.Height = diagram.HeightPt',
+                         'picture.AlternativeText = tikzTag', 'picture.Range.Font.Position = 0',
+                         'ElseIf snapshot.Finish > snapshot.Start Then', 'originalText.Delete'):
+            self.assertIn(fragment, picture)
+        self.assertNotRegex(picture, r'\.Position\s*=\s*-')
+        for dimension in ('Width', 'Height'):
+            self.assertIn(f'Abs(picture.{dimension} - diagram.{dimension}Pt) > 1#', picture)
+        self.assertLess(picture.index('Word could not verify'), picture.index('sourcePicture.Delete'))
+        self.assertLess(picture.index('Word could not verify'), picture.index('originalText.Delete'))
+        with zipfile.ZipFile(ROOT / 'addins/word/EqnTide.dotm', 'r') as dotm:
+            vba_data = dotm.read('word/vbaData.xml').decode('utf-8')
+        for macro_name in ('InsertTikzMacro', 'EditTikzMacro', 'ToggleTikzMacro'):
+            self.assertIn(f'EqnTide.EqnTideMacros.{macro_name}', vba_data)
+
+    def test_word_signature_ignores_transient_drawingml_attributes(self):
+        source = self.modules['EqnTideMacros']
+        canonical = source.split('Private Sub AppendCanonicalWordNode(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('name = LCase$(xmlAttribute.baseName)', canonical)
+        for name in ('anchorid', 'editid', 'creationid'):
+            self.assertIn(f'name <> "{name}"', canonical)
+
+    def test_tikz_toggle_isolated_from_equation_conversion(self):
+        source = self.modules['EqnTideMacros']
+        classify = source.split('Private Function QuickClassifyShape(', 1)[1].split('End Function', 1)[0]
+        self.assertRegex(classify, r'If IsTikzTag\(altText\) Then\s+QuickClassifyShape = -1\s+Exit Function')
+        toggle = source.split('Public Sub ToggleTikzMacro()', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('If IsWordTikzPicture(picture) Then pictures.Add picture', toggle)
+        self.assertNotIn('ToggleLatexMacro', toggle)
+        extract = source.split('Private Function ToggleWordTikzPicture(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('ExtractTikzCode(data, inputFormat)', extract)
+        self.assertIn('ExtractTikzCode(fallbackTag, "tikz_tag")', extract)
+        self.assertRegex(extract, r'ValidateWordTikzPicture\(picture, target, fallbackTag\)\s+'
+                                  r'ReplaceWordTikzPictureWithText target, picture, code')
+        self.assertNotRegex(extract, r'CaptureWordSource|ValidateWordSource')
+        replace = source.split('Private Sub ReplaceWordTikzPictureWithText(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('normalized = Replace$(Replace$(code, vbCrLf, vbCr), vbLf, vbCr)', replace)
+        self.assertIn('target.End = target.Start', replace)
+        self.assertLess(replace.index('target.Text = normalized'), replace.index('If inserted.Text <> normalized'))
+        self.assertLess(replace.index('If inserted.Text <> normalized'), replace.index('picture.Delete'))
+        scan = source.split('Private Sub ToggleWordTikzText(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('AnalyzeTikz text, caretUtf16, matches, enclosing', scan)
+        self.assertIn('target.InlineShapes.Count = 0 And target.OMaths.Count = 0', scan)
+        self.assertIn('For idx = last To first Step -1', scan)
+        self.assertRegex(scan, r'If CompileTikz\([^\n]+\) Then[\s\S]+?InsertWordTikzPicture[\s\S]+?End If')
+        self.assertIn('statusCode = 422', source)
 
     def test_packaged_word_output_policy_uses_dual_mathtype_package(self):
         source = self.modules['EqnTideMacros']
@@ -254,7 +354,8 @@ class WordRibbon(unittest.TestCase):
         self.assertNotIn('/convert/document', source)
         ns = {'r': 'http://schemas.microsoft.com/office/2009/07/customui'}
         button_ids = {b.attrib['id'] for b in self.ribbon.findall('.//r:button', ns)}
-        self.assertEqual(button_ids, {'btnInsertEquation', 'btnEditEquation', 'btnToggleLatex', 'btnBatchConverter'})
+        self.assertEqual(button_ids, {'btnInsertEquation', 'btnEditEquation', 'btnToggleLatex',
+                                      'btnInsertTikz', 'btnEditTikz', 'btnToggleTikz', 'btnBatchConverter'})
         with zipfile.ZipFile(ROOT / 'addins/word/EqnTide.dotm') as package:
             vba_data = package.read('word/vbaData.xml').decode('utf-8')
         self.assertNotIn('UPGRADEMATHTYPEMACRO', vba_data)

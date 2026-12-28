@@ -16,6 +16,7 @@ Private Const ppSelectionText As Long = 3
 Private Const msoFalse As Long = 0
 Private Const msoTrue As Long = -1
 Private Const msoGroup As Long = 6
+Private Const msoTextBox As Long = 17
 Private Const msoLinkedOLEObject As Long = 10
 Private Const msoLinkedPicture As Long = 11
 Private Const msoPicture As Long = 13
@@ -34,6 +35,16 @@ Private Const JSON_BOOL As Long = 3
 Private Const JSON_NULL As Long = 4
 Private Const JSON_OBJECT As Long = 5
 Private Const JSON_ARRAY As Long = 6
+
+Private Const TIKZ_ERROR As Long = vbObjectError + 160
+
+Private Type TikzRenderResult
+    PngPath As String
+    WidthPt As Single
+    HeightPt As Single
+    Code As String
+    Tag As String
+End Type
 
 Private Type LatexMatchSpan
     Utf16Start As Long
@@ -111,6 +122,7 @@ Private m_ActionOwnerInvalidated As Boolean
 Private m_Ribbon As IRibbonUI
 Private m_RibbonLang As String
 Private m_AppEvents As EqnTideEvents
+Private m_DeferredEditTikz As Boolean
 #If VBA7 Then
 Private m_DeferredEditTimerId As LongPtr
 #Else
@@ -180,6 +192,7 @@ Public Sub Auto_Close()
         KillWinTimer 0, m_DeferredEditTimerId
         m_DeferredEditTimerId = 0
     End If
+    m_DeferredEditTikz = False
     Set m_AppEvents = Nothing
     On Error GoTo 0
 End Sub
@@ -207,6 +220,12 @@ Public Sub HandleWindowBeforeDoubleClick(ByVal Sel As Object, ByRef Cancel As Bo
     On Error GoTo Cleanup
     If isChild = msoTrue Then Exit Sub
 
+    If IsEqnTideTikzShape(targetShape) Then
+        Cancel = True
+        ScheduleDeferredEditEquation True
+        Exit Sub
+    End If
+
     Dim picMathml As String, picLatex As String, picMode As String
     Dim picFont As Single, picDepth As Single
     If Not TryReadEqnTidePictureMetadata(targetShape, picMathml, picLatex, picFont, picDepth, picMode) Then
@@ -221,18 +240,22 @@ Public Sub HandleWindowBeforeDoubleClick(ByVal Sel As Object, ByRef Cancel As Bo
 Cleanup:
 End Sub
 
-Private Sub ScheduleDeferredEditEquation()
-    On Error Resume Next
+Private Sub ScheduleDeferredEditEquation(Optional ByVal isTikz As Boolean = False)
+    On Error GoTo Failed
     If m_DeferredEditTimerId <> 0 Then
         KillWinTimer 0, m_DeferredEditTimerId
         m_DeferredEditTimerId = 0
     End If
+    m_DeferredEditTikz = isTikz
     m_DeferredEditTimerId = SetWinTimer(0, 0, 10, AddressOf DeferredDoubleClickEditTimer)
-    If m_DeferredEditTimerId = 0 Then
-        On Error GoTo 0
+    If m_DeferredEditTimerId <> 0 Then Exit Sub
+    If isTikz Then
+        EditTikzMacro
+    Else
         EditEquationMacro
     End If
-    On Error GoTo 0
+Failed:
+    m_DeferredEditTikz = False
 End Sub
 
 #If VBA7 Then
@@ -250,17 +273,19 @@ Public Sub DeferredDoubleClickEditTimer( _
     ByVal dwTime As Long _
 )
 #End If
-    On Error Resume Next
-    If m_DeferredEditTimerId <> 0 Then
-        KillWinTimer 0, m_DeferredEditTimerId
-        m_DeferredEditTimerId = 0
-    ElseIf idEvent <> 0 Then
-        KillWinTimer 0, idEvent
-    End If
-    Err.Clear
     On Error GoTo Cleanup
+    KillWinTimer 0, idEvent
+    If idEvent <> m_DeferredEditTimerId Or idEvent = 0 Then Exit Sub
+    m_DeferredEditTimerId = 0
+    Dim isTikz As Boolean
+    isTikz = m_DeferredEditTikz
+    m_DeferredEditTikz = False
     If m_ActionBusy Then Exit Sub
-    EditEquationMacro
+    If isTikz Then
+        EditTikzMacro
+    Else
+        EditEquationMacro
+    End If
 Cleanup:
 End Sub
 
@@ -1001,10 +1026,10 @@ Private Sub ConvertSingleLatexSlice( _
     If Not stage Is Nothing Then batchConverted = batchConverted + 1
 End Sub
 
-Private Sub ReplacePictureShapeWithLatexTextbox( _
+Private Sub ReplacePptPictureWithTextbox( _
     ByVal slide As Object, _
     ByVal shp As Object, _
-    ByVal latexText As String, _
+    ByVal text As String, _
     ByVal fontPt As Single _
 )
     RequireReplaceablePptShape slide, shp
@@ -1023,7 +1048,7 @@ Private Sub ReplacePictureShapeWithLatexTextbox( _
     If slide.Shapes(originalCount + 1).Id <> tb.Id Then Err.Raise vbObjectError + 141, , "The replacement shape could not be verified."
     If Abs(tb.Left - shp.Left) > 0.5 Or Abs(tb.Top - shp.Top) > 0.5 Then Err.Raise vbObjectError + 141, , "The replacement position could not be verified."
     Dim expectedText As String
-    expectedText = "$" & Replace$(Replace$(latexText, vbCrLf, vbCr), vbLf, vbCr) & "$"
+    expectedText = Replace$(Replace$(text, vbCrLf, vbCr), vbLf, vbCr)
     tb.TextFrame.WordWrap = msoTrue
     tb.TextFrame.AutoSize = ppAutoSizeShapeToFitText
     tb.TextFrame.TextRange.Text = expectedText
@@ -1050,7 +1075,7 @@ End Sub
 
 Private Function TryReplacePptPicture(ByVal slide As Object, ByVal shape As Object, ByVal latexText As String, ByVal fontPt As Single, ByRef errorText As String) As Boolean
     On Error GoTo Failed
-    ReplacePictureShapeWithLatexTextbox slide, shape, latexText, fontPt
+    ReplacePptPictureWithTextbox slide, shape, "$" & latexText & "$", fontPt
     TryReplacePptPicture = True
     Exit Function
 Failed:
@@ -1145,6 +1170,10 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
                 GoTo EditorActionCleanup
             End If
             Set targetShape = sel.ShapeRange.Item(1)
+            If IsEqnTideTikzShape(targetShape) Then
+                RunPptTikzEditor slide, targetShape
+                GoTo EditorActionCleanup
+            End If
             Set editorSource = CapturePptSource(targetShape)
             If targetShape.Type = msoPicture Or targetShape.Type = msoLinkedPicture Then
                 Dim picDepth As Single, picMode As String, picLatex As String, picMathml As String
@@ -1785,6 +1814,10 @@ End Sub
 
 Private Function PptSourceMetadata(ByVal shape As Object) As String
     Dim mathml As String, latex As String, fontPt As Single, depthPt As Single, mode As String
+    If IsEqnTideTikzShape(shape) Then
+        PptSourceMetadata = ReadPptTikzTag(shape)
+        Exit Function
+    End If
     Dim hasMetadata As Boolean
     hasMetadata = TryReadEqnTidePictureMetadata(shape, mathml, latex, fontPt, depthPt, mode)
     PptSourceMetadata = CStr(hasMetadata) & "|" & Len(mathml) & ":" & mathml & "|" & Len(latex) & ":" & latex & _
@@ -2364,6 +2397,7 @@ Private Function TryReadEqnTidePictureMetadata( _
     outFontPt = 18
     outDepthPt = 0
     outMode = ""
+    If IsEqnTideTikzShape(shp) Then Exit Function
 
     Dim isEqn As Boolean
     Dim hasFontTag As Boolean
@@ -2853,6 +2887,314 @@ Private Sub DeleteTempFileQuietly(ByVal filePath As String)
     If fso.FileExists(filePath) Then fso.DeleteFile filePath, True
     On Error GoTo 0
 End Sub
+
+
+Public Sub InsertTikzMacro()
+    If Not BeginNativeAction() Then Exit Sub
+    On Error GoTo Failed
+    RunPptTikzEditor GetActiveSlide(), Nothing
+    EndNativeAction
+    Exit Sub
+Failed:
+    NotifyEqnTide "tikz_insert_failed", "error", "TikZ insertion failed.", detail:=Err.Description
+    EndNativeAction
+End Sub
+
+Public Sub EditTikzMacro()
+    If Not BeginNativeAction() Then Exit Sub
+    Dim sel As Object, shp As Object
+    On Error Resume Next
+    Set sel = ActiveWindow.Selection
+    Err.Clear
+    On Error GoTo Failed
+    If Not sel Is Nothing Then
+        If sel.Type = ppSelectionShapes Then
+            If sel.ShapeRange.Count = 1 Then Set shp = sel.ShapeRange.Item(1)
+        End If
+    End If
+    If Not shp Is Nothing Then
+        If IsEqnTideTikzShape(shp) Then
+            RunPptTikzEditor GetActiveSlide(), shp
+            GoTo Cleanup
+        End If
+    End If
+    NotifyEqnTide "edit_select_single_tikz", "info", "Select a single TikZ image to edit. To convert TikZ source text, use Toggle TikZ."
+Cleanup:
+    EndNativeAction
+    Exit Sub
+Failed:
+    NotifyEqnTide "tikz_edit_failed", "error", "The TikZ editor action failed.", detail:=Err.Description
+    Resume Cleanup
+End Sub
+
+Private Sub RunPptTikzEditor(ByVal slide As Object, ByVal shp As Object)
+    Dim actionId As String, operation As String, sessionId As String
+    Dim inputData As String, inputFormat As String
+    Dim editorSource As Object, diagram As TikzRenderResult, picture As Object
+    On Error GoTo Failed
+    If slide Is Nothing Then Err.Raise TIKZ_ERROR, , "Open a presentation slide before inserting TikZ."
+    actionId = NewActionId(SOURCE_APP)
+    operation = "insert"
+    inputFormat = "tikz"
+    If Not shp Is Nothing Then
+        RequireReplaceablePptShape slide, shp
+        operation = "edit"
+        inputData = ReadPptTikzTag(shp)
+        inputFormat = "tikz_tag"
+        Set editorSource = CapturePptSource(shp)
+    End If
+    sessionId = OpenTikzSession(operation, inputData, inputFormat, actionId)
+    If WaitForTikzResult(sessionId, diagram) Then
+        If Not editorSource Is Nothing Then ValidatePptSource editorSource, slide
+        Set picture = InsertPptTikzPicture(slide, diagram, shp)
+        AcknowledgeBridgeSession sessionId
+        On Error Resume Next
+        Dim currentSlide As Object
+        Set currentSlide = GetActiveSlide()
+        If currentSlide Is slide Then picture.Select
+    End If
+    Exit Sub
+Failed:
+    Dim detail As String
+    detail = Err.Description
+    CancelTikzSession sessionId
+    NotifyEqnTide "tikz_edit_failed", "error", "The TikZ editor action failed.", detail:=detail, operation:=operation, actionId:=actionId
+End Sub
+
+Private Function IsEqnTideTikzShape(ByVal shp As Object) As Boolean
+    If shp.Type <> msoPicture And shp.Type <> msoLinkedPicture Then Exit Function
+    On Error Resume Next
+    If shp.Tags("EQNTIDE_TIKZ_FLAG") = "1" Then
+        IsEqnTideTikzShape = True
+    Else
+        IsEqnTideTikzShape = (Left$(shp.AlternativeText, 12) = "EqnTideTikZ:")
+    End If
+End Function
+
+Private Function ReadPptTikzTag(ByVal shp As Object) As String
+    Dim tagged As String, alternative As String
+    On Error Resume Next
+    tagged = shp.Tags("EQNTIDE_TIKZ_TAG")
+    alternative = shp.AlternativeText
+    On Error GoTo 0
+    ' PowerPoint can uppercase tag values. Alternative text preserves the JSON and source case.
+    If IsTikzTag(alternative) Then
+        ReadPptTikzTag = alternative
+    ElseIf IsTikzTag(tagged) Then
+        ReadPptTikzTag = tagged
+    Else
+        Err.Raise TIKZ_ERROR, , "The selected TikZ picture has no readable metadata."
+    End If
+End Function
+
+Private Function InsertPptTikzPicture(ByVal slide As Object, ByRef diagram As TikzRenderResult, _
+    ByVal sourceShape As Object, Optional ByVal sourceText As Object = Nothing) As Object
+    ValidateNativeActionOwner
+    If Not (slide.Parent Is m_ActionOwner) Then Err.Raise NATIVE_SOURCE_CONFLICT, , "The TikZ target slide changed."
+    Dim leftPt As Single, topPt As Single, originalCount As Long
+    Dim picture As Object, source As Object, snapshot As PptTextSnapshot, deletingText As Boolean
+    Dim tikzTag As String
+    tikzTag = diagram.Tag
+    If Not sourceShape Is Nothing Then
+        RequireReplaceablePptShape slide, sourceShape
+        Set source = CapturePptSource(sourceShape)
+    End If
+    If Not sourceText Is Nothing Then
+        CapturePptText sourceShape, sourceText, snapshot
+        ResolveTextRangeCoords sourceText, sourceShape, leftPt, topPt
+    ElseIf Not sourceShape Is Nothing Then
+        leftPt = sourceShape.Left
+        topPt = sourceShape.Top
+    Else
+        ResolveSlideCenterCoords diagram.WidthPt, diagram.HeightPt, leftPt, topPt
+    End If
+    originalCount = slide.Shapes.Count
+    On Error GoTo Failed
+    Set picture = TryAddPptPicture(slide, diagram.PngPath, leftPt, topPt, diagram.WidthPt, diagram.HeightPt)
+    If picture Is Nothing Then Err.Raise TIKZ_ERROR, , "PowerPoint could not insert the TikZ PNG."
+    TagPptTikzPicture picture, tikzTag
+    If sourceText Is Nothing And Not sourceShape Is Nothing Then
+        PreparePptLayer slide, picture, sourceShape
+        picture.Left = leftPt
+        picture.Top = topPt
+    End If
+    If Abs(picture.Width - diagram.WidthPt) > 1# Or Abs(picture.Height - diagram.HeightPt) > 1# Or _
+        Abs(picture.Left - leftPt) > 1# Or Abs(picture.Top - topPt) > 1# Then
+        Err.Raise TIKZ_ERROR, , "PowerPoint could not verify the TikZ picture's size or position."
+    End If
+    If Not source Is Nothing Then ValidatePptSource source, slide
+    If Not sourceText Is Nothing Then
+        deletingText = True
+        DeletePptText snapshot
+    ElseIf Not sourceShape Is Nothing Then
+        CommitPptSourceRemoval slide, sourceShape, picture, originalCount
+    End If
+    Set InsertPptTikzPicture = picture
+    ReleasePptText snapshot
+    Exit Function
+Failed:
+    Dim errorNumber As Long, errorText As String, restored As Boolean, cleaned As Boolean, recovery As String
+    errorNumber = Err.Number
+    errorText = Err.Description
+    restored = True
+    If deletingText Then restored = RestorePptText(snapshot)
+    If errorNumber <> PPT_RECOVERY_REQUIRED Then
+        If picture Is Nothing Then
+            cleaned = CleanPptPreparedShapes(slide, originalCount)
+        Else
+            cleaned = RemovePptStage(slide, picture)
+        End If
+    End If
+    If Not restored Then
+        recovery = SavePptRecovery(snapshot)
+    ElseIf Not cleaned And Not source Is Nothing Then
+        recovery = SavePptSourceRecovery(source)
+    End If
+    ReleasePptText snapshot
+    If Not restored Or Not cleaned Then Err.Raise PPT_RECOVERY_REQUIRED, , "TikZ replacement requires recovery. " & errorText & recovery
+    Err.Raise errorNumber, , errorText
+End Function
+
+Private Sub TagPptTikzPicture(ByVal shp As Object, ByVal tikzTag As String)
+    shp.Tags.Add "EQNTIDE_TIKZ_FLAG", "1"
+    shp.Tags.Add "EQNTIDE_TIKZ_TAG", tikzTag
+    shp.AlternativeText = tikzTag
+    If shp.Tags("EQNTIDE_TIKZ_FLAG") <> "1" Or shp.AlternativeText <> tikzTag Then
+        Err.Raise TIKZ_ERROR, , "PowerPoint could not verify the TikZ picture metadata."
+    End If
+End Sub
+
+Public Sub ToggleTikzMacro()
+    If Not BeginNativeAction() Then Exit Sub
+    Dim actionId As String, found As Long, converted As Long, detail As String
+    Dim slide As Object, sel As Object, shp As Object, selText As Object, shapes As Collection
+    On Error GoTo Failed
+    actionId = NewActionId(SOURCE_APP)
+    Set slide = GetActiveSlide()
+    If slide Is Nothing Then Err.Raise TIKZ_ERROR, , "Open a presentation slide before toggling TikZ."
+    Set sel = ActiveWindow.Selection
+    Select Case sel.Type
+        Case ppSelectionShapes
+            Set shapes = New Collection
+            For Each shp In sel.ShapeRange
+                shapes.Add shp
+            Next shp
+            For Each shp In shapes
+                If IsEqnTideTikzShape(shp) Then
+                    found = found + 1
+                    If TogglePptTikzPicture(slide, shp, detail) Then converted = converted + 1
+                ElseIf shp.Type <> msoPicture And shp.Type <> msoLinkedPicture Then
+                    If ShapeHasTextFrame(shp) Then
+                        TogglePptTikzText slide, shp, shp.TextFrame.TextRange, False, actionId, found, converted, detail
+                    End If
+                End If
+            Next shp
+        Case ppSelectionText
+            Set selText = sel.TextRange
+            Set shp = ResolveParentShape(selText)
+            If Not shp Is Nothing Then
+                TogglePptTikzText slide, shp, selText, (selText.Length = 0), actionId, found, converted, detail
+            End If
+    End Select
+    ReportTikzToggle actionId, found, converted, detail
+    GoTo Cleanup
+Failed:
+    NotifyEqnTide "tikz_toggle_failed", "error", "Toggle TikZ failed.", detail:=Err.Description, operation:="toggle_tikz", actionId:=actionId
+Cleanup:
+    EndNativeAction
+End Sub
+
+Private Function TogglePptTikzPicture(ByVal slide As Object, ByVal shp As Object, ByRef detail As String) As Boolean
+    Dim source As Object, data As String, code As String
+    Set source = CapturePptSource(shp)
+    data = ReadPptTikzTag(shp)
+    code = ExtractTikzCode(data, "tikz_tag")
+    If Len(code) = 0 Then
+        detail = "The selected TikZ picture has no readable source."
+        Exit Function
+    End If
+    ValidatePptSource source, slide
+    ReplacePptPictureWithTextbox slide, shp, code, 18
+    TogglePptTikzPicture = True
+End Function
+
+Private Sub TogglePptTikzText(ByVal slide As Object, ByVal shp As Object, ByVal selectionText As Object, _
+    ByVal atCaret As Boolean, ByVal actionId As String, ByRef found As Long, ByRef converted As Long, ByRef detail As String)
+    Dim scope As Object, fullRange As Object, source As Object, caretUtf16 As Long
+    Set scope = selectionText
+    Set fullRange = shp.TextFrame.TextRange
+    caretUtf16 = -1
+    If atCaret Then
+        Set scope = fullRange
+        caretUtf16 = selectionText.Start - fullRange.Start
+    End If
+    Dim text As String, matches As Collection, enclosing As Long, baseStart As Long
+    text = scope.Text
+    If InStr(1, text, "\begin{tikzpicture", vbBinaryCompare) = 0 Then Exit Sub
+    baseStart = scope.Start - fullRange.Start + 1
+    Set source = CapturePptSource(shp)
+    AnalyzeTikz text, caretUtf16, matches, enclosing
+    ValidatePptSource source, slide
+
+    Dim first As Long, last As Long
+    first = 1
+    last = matches.Count
+    If atCaret Then
+        If enclosing < 0 Then Exit Sub
+        first = enclosing + 1
+        last = first
+    End If
+
+    Dim match As Object, target As Object, equation As Object, picture As Object, idx As Long
+    Dim raw As String, startAt As Long, diagram As TikzRenderResult, anyConverted As Boolean
+    On Error GoTo Failed
+    For idx = last To first Step -1
+        found = found + 1
+        Set match = matches(idx)
+        raw = CStr(match("Raw"))
+        startAt = baseStart + CLng(match("Start"))
+        Set fullRange = shp.TextFrame.TextRange
+        Set target = fullRange.Characters(startAt, Len(raw))
+        If target.Text <> raw Then Err.Raise NATIVE_SOURCE_CONFLICT, , "PowerPoint could not locate the analyzed TikZ source."
+        Set equation = FindMathZoneAtTextRange(shp, target)
+        If equation Is Nothing Then
+            If CompileTikz(CStr(match("Code")), actionId & "-" & CStr(found), diagram, detail) Then
+                ValidatePptSource source, slide
+                Set target = shp.TextFrame.TextRange.Characters(startAt, Len(raw))
+                Set picture = InsertPptTikzPicture(slide, diagram, shp, target)
+                Set source = CapturePptSource(shp)
+                converted = converted + 1
+                anyConverted = True
+            End If
+            DeleteTempFileQuietly diagram.PngPath
+            diagram.PngPath = ""
+        Else
+            detail = "A TikZ block overlaps a native equation."
+        End If
+    Next idx
+    If anyConverted And shp.Type = msoTextBox Then
+        If Len(Trim$(Replace$(Replace$(shp.TextFrame.TextRange.Text, vbCr, ""), vbLf, ""))) = 0 Then DeleteShapeIfEmptyText shp
+    End If
+    Exit Sub
+Failed:
+    Dim errorNumber As Long, errorText As String
+    errorNumber = Err.Number
+    errorText = Err.Description
+    DeleteTempFileQuietly diagram.PngPath
+    Err.Raise errorNumber, , errorText
+End Sub
+
+Private Function PostTikzJson(ByVal endpoint As String, ByRef payload As String, ByRef response As String, _
+    ByRef detail As String) As Long
+    Dim errorKind As Long
+    If SendBridgePostJson(endpoint, payload, False, False, response, errorKind, detail) Then
+        PostTikzJson = 200
+    ElseIf errorKind = BRIDGE_ERR_HTTP Then
+        PostTikzJson = m_SnippetHttp.Status
+        response = m_SnippetHttp.responseText
+    End If
+    ValidateNativeActionOwner
+End Function
 
 ' BEGIN GENERATED SHARED VBA
 ' Generated by scripts/sync_addin_shared.py; do not edit.
@@ -3523,6 +3865,212 @@ Private Function ExtractJsonField(ByRef json As String, ByVal field As String) A
         End If
     Loop
 End Function
+
+Public Sub RibbonInsertTikz(control As IRibbonControl)
+    EnsureAppEvents
+    InsertTikzMacro
+End Sub
+
+Public Sub RibbonEditTikz(control As IRibbonControl)
+    EnsureAppEvents
+    EditTikzMacro
+End Sub
+
+Public Sub RibbonToggleTikz(control As IRibbonControl)
+    EnsureAppEvents
+    ToggleTikzMacro
+End Sub
+
+Private Function IsTikzTag(ByVal tag As String) As Boolean
+    IsTikzTag = (Left$(tag, 12) = "EqnTideTikZ:")
+End Function
+
+Private Function OpenTikzSession(ByVal operation As String, ByRef data As String, ByVal inputFormat As String, _
+    ByVal actionId As String, Optional ByVal fallbackTag As String = "") As String
+    Dim payload As String, response As String, detail As String, statusCode As Long
+    payload = "{""source_app"":" & JsonEscape(SOURCE_APP) & ",""action_id"":" & JsonEscape(actionId) & _
+        ",""operation"":" & JsonEscape(operation) & ",""kind"":""tikz"",""data"":" & JsonEscape(data) & _
+        ",""format"":" & JsonEscape(inputFormat) & ",""target_mode"":""tikz""}"
+    statusCode = PostTikzJson("/session/open", payload, response, detail)
+    If statusCode = 200 Then
+        OpenTikzSession = ExtractJsonField(response, "session_id")
+        If Len(OpenTikzSession) > 0 Then Exit Function
+    ElseIf inputFormat = "flat_opc" And Len(fallbackTag) > 0 And IsTikzInputRejected(statusCode) Then
+        OpenTikzSession = OpenTikzSession(operation, fallbackTag, "tikz_tag", actionId)
+        Exit Function
+    End If
+    Err.Raise TIKZ_ERROR, , "The TikZ editing session could not be opened. " & Left$(detail, 600)
+End Function
+
+Private Function IsTikzInputRejected(ByVal statusCode As Long) As Boolean
+    IsTikzInputRejected = (statusCode = 400 Or statusCode = 413 Or statusCode = 422)
+End Function
+
+Private Function WaitForTikzResult(ByVal sessionId As String, ByRef diagram As TikzRenderResult) As Boolean
+    Dim http As Object, response As String, state As String, timeoutCount As Long
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    http.setTimeouts 1000, 1000, 2000, 3000
+    Do
+        http.Open "GET", BRIDGE_ROOT & "/session/" & sessionId & "/wait?timeout=1", False
+        SetBridgeTokenHeader http
+        http.send
+        If http.Status <> 200 Then Err.Raise TIKZ_ERROR, , "The TikZ editing session is no longer available."
+        response = http.responseText
+        state = ExtractJsonField(response, "status")
+        Select Case state
+            Case "cancelled": Exit Function
+            Case "ready"
+                ReadTikzRenderResult response, "tikz_code", "tikz_tag", diagram
+                WaitForTikzResult = True
+                Exit Function
+            Case "waiting", "timeout"
+                timeoutCount = timeoutCount + 1
+            Case Else
+                Err.Raise TIKZ_ERROR, , "The TikZ editing session returned an invalid status."
+        End Select
+        If timeoutCount >= 30 Then
+            timeoutCount = 0
+            http.Open "GET", BRIDGE_ROOT & "/session/" & sessionId, False
+            SetBridgeTokenHeader http
+            http.send
+            If http.Status <> 200 Then Err.Raise TIKZ_ERROR, , "The TikZ editing session expired."
+            state = ExtractJsonField(http.responseText, "state")
+            If state = "cancelled" Then Exit Function
+            If state <> "waiting" And state <> "ready" Then Err.Raise TIKZ_ERROR, , "The TikZ session state is invalid."
+        End If
+        DoEvents
+        ValidateNativeActionOwner
+    Loop
+End Function
+
+Private Sub CancelTikzSession(ByVal sessionId As String)
+    If Len(sessionId) = 0 Then Exit Sub
+    On Error Resume Next
+    Dim http As Object
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    http.setTimeouts 500, 500, 1000, 1500
+    http.Open "POST", BRIDGE_ROOT & "/session/" & sessionId & "/cancel", False
+    http.setRequestHeader "Content-Type", "application/json"
+    SetBridgeTokenHeader http
+    http.send "{}"
+End Sub
+
+Private Function ExtractTikzCode(ByRef data As String, ByVal inputFormat As String) As String
+    Dim payload As String, response As String, detail As String, statusCode As Long
+    payload = "{""data"":" & JsonEscape(data) & ",""format"":" & JsonEscape(inputFormat) & "}"
+    statusCode = PostTikzJson("/tikz/extract", payload, response, detail)
+    If statusCode <> 200 Then
+        If inputFormat = "flat_opc" And IsTikzInputRejected(statusCode) Then Exit Function
+        Err.Raise TIKZ_ERROR, , "The TikZ source could not be extracted. " & Left$(detail, 600)
+    End If
+    If ExtractJsonField(response, "status") <> "ok" Then Err.Raise TIKZ_ERROR, , "The TikZ extract response is invalid."
+    If ExtractJsonField(response, "is_tikz") = "true" Then ExtractTikzCode = ExtractJsonField(response, "code")
+End Function
+
+Private Function CompileTikz(ByVal code As String, ByVal actionId As String, ByRef diagram As TikzRenderResult, _
+    ByRef compileError As String) As Boolean
+    Dim payload As String, response As String, detail As String, statusCode As Long
+    payload = "{""code"":" & JsonEscape(code) & ",""action_id"":" & JsonEscape(actionId) & _
+        ",""source_app"":" & JsonEscape(SOURCE_APP) & ",""operation"":""toggle_tikz""}"
+    statusCode = PostTikzJson("/tikz/compile", payload, response, detail)
+    If statusCode = 422 Then
+        compileError = ExtractJsonField(response, "error")
+        If Len(compileError) = 0 Then compileError = "The TikZ block did not compile."
+        Dim logText As String
+        logText = ExtractJsonField(response, "log")
+        If Len(logText) > 0 Then compileError = compileError & vbCrLf & Left$(logText, 600)
+        Exit Function
+    End If
+    If statusCode <> 200 Or ExtractJsonField(response, "status") <> "ok" Then
+        Err.Raise TIKZ_ERROR, , "The TikZ compile request failed. " & Left$(detail, 600)
+    End If
+    ReadTikzRenderResult response, "code", "tag", diagram
+    CompileTikz = True
+End Function
+
+Private Sub ReadTikzRenderResult(ByRef response As String, ByVal codeField As String, ByVal tagField As String, _
+    ByRef diagram As TikzRenderResult)
+    diagram.PngPath = ExtractJsonField(response, "png_path")
+    diagram.WidthPt = ParseSingleInvariant(ExtractJsonField(response, "width_pt"), 0)
+    diagram.HeightPt = ParseSingleInvariant(ExtractJsonField(response, "height_pt"), 0)
+    diagram.Code = ExtractJsonField(response, codeField)
+    diagram.Tag = ExtractJsonField(response, tagField)
+    If Len(diagram.PngPath) = 0 Or diagram.WidthPt <= 0 Or diagram.HeightPt <= 0 Or _
+        Len(diagram.Code) = 0 Or Not IsTikzTag(diagram.Tag) Then
+        Err.Raise TIKZ_ERROR, , "The bridge returned an incomplete TikZ picture."
+    End If
+End Sub
+
+Private Sub AnalyzeTikz(ByRef text As String, ByVal caretUtf16 As Long, ByRef matches As Collection, ByRef enclosingIndex As Long)
+    Set matches = New Collection
+    enclosingIndex = -1
+    If InStr(1, text, "\begin{tikzpicture", vbBinaryCompare) = 0 Then Exit Sub
+
+    Dim payload As String, response As String, detail As String, scanText As String
+    ' Office soft breaks are one UTF-16 unit, just like the line feeds TeX expects.
+    scanText = Replace$(text, Chr$(11), vbLf)
+    payload = "{""text"":" & JsonEscape(scanText)
+    If caretUtf16 >= 0 Then payload = payload & ",""caret_utf16"":" & CStr(caretUtf16)
+    payload = payload & "}"
+    If PostTikzJson("/analyze/tikz", payload, response, detail) <> 200 Then
+        Err.Raise TIKZ_ERROR, , "TikZ source could not be analyzed. " & Left$(detail, 600)
+    End If
+
+    Dim pos As Long, key As String, value As String, kind As Long, state As String, hasMatches As Boolean
+    Dim arrayEnded As Boolean, memberPos As Long, match As Object
+    Dim first As Long, last As Long, previousEnd As Long, raw As String, code As String
+    pos = 1
+    JsonSkipWs response, pos
+    If Mid$(response, pos, 1) <> "{" Then GoTo InvalidResponse
+    pos = pos + 1
+    Do While JsonNextKey(response, pos, key)
+        If key = "matches" And Mid$(response, pos, 1) = "[" And Not hasMatches Then
+            pos = pos + 1
+            Do While JsonNextObjectElement(response, pos, arrayEnded)
+                pos = pos + 1
+                first = -1
+                last = -1
+                raw = ""
+                code = ""
+                Do While JsonNextMember(response, pos, key, value, kind, memberPos)
+                    Select Case key
+                        Case "utf16_start": If kind = JSON_NUMBER Then first = CLng(value)
+                        Case "utf16_end": If kind = JSON_NUMBER Then last = CLng(value)
+                        Case "raw": If kind = JSON_STRING Then raw = value
+                        Case "code": If kind = JSON_STRING Then code = value
+                    End Select
+                Loop
+                If first < previousEnd Or last <= first Or last > Len(text) Then GoTo InvalidResponse
+                If Len(code) = 0 Or StrComp(Mid$(scanText, first + 1, last - first), raw, vbBinaryCompare) <> 0 Then GoTo InvalidResponse
+                Set match = CreateObject("Scripting.Dictionary")
+                match("Start") = first
+                match("Raw") = Mid$(text, first + 1, last - first)
+                match("Code") = code
+                matches.Add match
+                previousEnd = last
+            Loop
+            If Not arrayEnded Then GoTo InvalidResponse
+            hasMatches = True
+        ElseIf JsonReadValue(response, pos, value, kind) Then
+            If key = "status" Then state = value
+            If key = "enclosing_index" And kind = JSON_NUMBER Then enclosingIndex = CLng(value)
+        Else
+            GoTo InvalidResponse
+        End If
+    Loop
+    If state = "ok" And hasMatches And enclosingIndex >= -1 And enclosingIndex < matches.Count Then Exit Sub
+InvalidResponse:
+    Err.Raise TIKZ_ERROR, , "The TikZ analyzer returned an invalid response."
+End Sub
+
+Private Sub ReportTikzToggle(ByVal actionId As String, ByVal found As Long, ByVal converted As Long, ByVal detail As String)
+    If found = 0 Then
+        NotifyEqnTide "tikz_nothing_found", "info", "Select a TikZ picture or TikZ source, or place the cursor inside a TikZ block."
+    ElseIf converted < found Then
+        NotifyEqnTide "tikz_toggle_partial", "warning", "Some TikZ items could not be converted.", detail, _
+            found, converted, found - converted, "toggle_tikz", actionId
+    End If
+End Sub
 ' END GENERATED SHARED VBA
 
 ' BEGIN GENERATED ADDIN I18N
@@ -3565,6 +4113,9 @@ Private Function LookupAddinText_en(ByVal key As String) As String
         Case "dialog.edit_select_single_equation"
             res = ""
             res = res & "Select a single EqnTide equation picture to edit. " & "To convert LaTeX text, use Toggle LaTeX."
+        Case "dialog.edit_select_single_tikz"
+            res = ""
+            res = res & "Select a single TikZ image to edit. To convert Tik" & "Z source text, use Toggle TikZ."
         Case "dialog.found"
             res = ""
             res = res & "Found"
@@ -3604,6 +4155,9 @@ Private Function LookupAddinText_en(ByVal key As String) As String
         Case "ribbon.EqnTideEqGroup.label"
             res = ""
             res = res & "Equations"
+        Case "ribbon.EqnTideTikzGroup.label"
+            res = ""
+            res = res & "TikZ"
         Case "ribbon.EqnTideToolsGroup.label"
             res = ""
             res = res & "Tools"
@@ -3625,6 +4179,15 @@ Private Function LookupAddinText_en(ByVal key As String) As String
         Case "ribbon.btnEditEquation.supertip"
             res = ""
             res = res & "Opens the selected EqnTide equation picture in the" & " editor. Native OMML editing is unavailable."
+        Case "ribbon.btnEditTikz.label"
+            res = ""
+            res = res & "Edit TikZ Image"
+        Case "ribbon.btnEditTikz.screentip"
+            res = ""
+            res = res & "Edit TikZ Image"
+        Case "ribbon.btnEditTikz.supertip"
+            res = ""
+            res = res & "Opens the selected TikZ image in the EqnTide edito" & "r and replaces it on the slide when you save."
         Case "ribbon.btnInsertEquation.label"
             res = ""
             res = res & "Insert Equation"
@@ -3634,6 +4197,15 @@ Private Function LookupAddinText_en(ByVal key As String) As String
         Case "ribbon.btnInsertEquation.supertip"
             res = ""
             res = res & "Opens EqnTide desktop to insert a new equation ont" & "o the slide."
+        Case "ribbon.btnInsertTikz.label"
+            res = ""
+            res = res & "Insert TikZ Image"
+        Case "ribbon.btnInsertTikz.screentip"
+            res = ""
+            res = res & "Insert TikZ Image"
+        Case "ribbon.btnInsertTikz.supertip"
+            res = ""
+            res = res & "Opens the EqnTide TikZ editor to create a diagram " & "and insert it on the current slide."
         Case "ribbon.btnToggleLatex.label"
             res = ""
             res = res & "Toggle LaTeX"
@@ -3643,6 +4215,15 @@ Private Function LookupAddinText_en(ByVal key As String) As String
         Case "ribbon.btnToggleLatex.supertip"
             res = ""
             res = res & "Converts delimited $...$ or \[...\] text into slid" & "e equations, or selected equations back to LaTeX t" & "ext."
+        Case "ribbon.btnToggleTikz.label"
+            res = ""
+            res = res & "Toggle TikZ"
+        Case "ribbon.btnToggleTikz.screentip"
+            res = ""
+            res = res & "Toggle TikZ"
+        Case "ribbon.btnToggleTikz.supertip"
+            res = ""
+            res = res & "Converts selected TikZ code into slide diagrams, o" & "r replaces selected TikZ images with their source " & "code."
     End Select
     LookupAddinText_en = res
 End Function
@@ -3682,6 +4263,11 @@ Private Function LookupAddinText_vi(ByVal key As String) As String
             res = res & "Ch" & ChrW$(&H1ECD) & "n m" & ChrW$(&H1ED9) & "t " & ChrW$(&H1EA3) & "nh c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c EqnTide " & ChrW$(&H0111) & ChrW$(&H1EC3) & " ch"
             res = res & ChrW$(&H1EC9) & "nh s" & ChrW$(&H1EED) & "a. " & ChrW$(&H0110) & ChrW$(&H1EC3) & " chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i v" & ChrW$(&H0103) & "n b"
             res = res & ChrW$(&H1EA3) & "n LaTeX, d" & ChrW$(&H00F9) & "ng n" & ChrW$(&H00FA) & "t Chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i LaTeX."
+        Case "dialog.edit_select_single_tikz"
+            res = ""
+            res = res & "Ch" & ChrW$(&H1ECD) & "n m" & ChrW$(&H1ED9) & "t h" & ChrW$(&H00EC) & "nh TikZ " & ChrW$(&H0111) & ChrW$(&H1EC3) & " s" & ChrW$(&H1EED) & "a. " & ChrW$(&H0110) & ChrW$(&H1EC3)
+            res = res & " chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i m" & ChrW$(&H00E3) & " ngu" & ChrW$(&H1ED3) & "n TikZ, h" & ChrW$(&H00E3) & "y d" & ChrW$(&H00F9) & "ng Chuy"
+            res = res & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i TikZ."
         Case "dialog.found"
             res = ""
             res = res & "T" & ChrW$(&H00EC) & "m th" & ChrW$(&H1EA5) & "y"
@@ -3729,6 +4315,9 @@ Private Function LookupAddinText_vi(ByVal key As String) As String
         Case "ribbon.EqnTideEqGroup.label"
             res = ""
             res = res & "C" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c"
+        Case "ribbon.EqnTideTikzGroup.label"
+            res = ""
+            res = res & "TikZ"
         Case "ribbon.EqnTideToolsGroup.label"
             res = ""
             res = res & "C" & ChrW$(&H00F4) & "ng c" & ChrW$(&H1EE5)
@@ -3753,6 +4342,17 @@ Private Function LookupAddinText_vi(ByVal key As String) As String
             res = res & "M" & ChrW$(&H1EDF) & " " & ChrW$(&H1EA3) & "nh c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c EqnTide " & ChrW$(&H0111) & ChrW$(&H00E3) & " ch" & ChrW$(&H1ECD) & "n trong tr"
             res = res & ChrW$(&H00EC) & "nh ch" & ChrW$(&H1EC9) & "nh s" & ChrW$(&H1EED) & "a. Kh" & ChrW$(&H00F4) & "ng h" & ChrW$(&H1ED7) & " tr" & ChrW$(&H1EE3) & " s" & ChrW$(&H1EED) & "a c"
             res = res & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c OMML g" & ChrW$(&H1ED1) & "c."
+        Case "ribbon.btnEditTikz.label"
+            res = ""
+            res = res & "S" & ChrW$(&H1EED) & "a h" & ChrW$(&H00EC) & "nh TikZ"
+        Case "ribbon.btnEditTikz.screentip"
+            res = ""
+            res = res & "S" & ChrW$(&H1EED) & "a h" & ChrW$(&H00EC) & "nh TikZ"
+        Case "ribbon.btnEditTikz.supertip"
+            res = ""
+            res = res & "M" & ChrW$(&H1EDF) & " h" & ChrW$(&H00EC) & "nh TikZ " & ChrW$(&H0111) & ChrW$(&H00E3) & " ch" & ChrW$(&H1ECD) & "n trong tr" & ChrW$(&H00EC) & "nh ch" & ChrW$(&H1EC9) & "nh s"
+            res = res & ChrW$(&H1EED) & "a EqnTide v" & ChrW$(&H00E0) & " thay th" & ChrW$(&H1EBF) & " h" & ChrW$(&H00EC) & "nh " & ChrW$(&H0111) & ChrW$(&H00F3) & " tr" & ChrW$(&H00EA) & "n trang chi"
+            res = res & ChrW$(&H1EBF) & "u khi b" & ChrW$(&H1EA1) & "n l" & ChrW$(&H01B0) & "u."
         Case "ribbon.btnInsertEquation.label"
             res = ""
             res = res & "Ch" & ChrW$(&H00E8) & "n c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c"
@@ -3763,6 +4363,17 @@ Private Function LookupAddinText_vi(ByVal key As String) As String
             res = ""
             res = res & "M" & ChrW$(&H1EDF) & " EqnTide desktop " & ChrW$(&H0111) & ChrW$(&H1EC3) & " ch" & ChrW$(&H00E8) & "n c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c m" & ChrW$(&H1EDB) & "i v"
             res = res & ChrW$(&H00E0) & "o trang chi" & ChrW$(&H1EBF) & "u."
+        Case "ribbon.btnInsertTikz.label"
+            res = ""
+            res = res & "Ch" & ChrW$(&H00E8) & "n h" & ChrW$(&H00EC) & "nh TikZ"
+        Case "ribbon.btnInsertTikz.screentip"
+            res = ""
+            res = res & "Ch" & ChrW$(&H00E8) & "n h" & ChrW$(&H00EC) & "nh TikZ"
+        Case "ribbon.btnInsertTikz.supertip"
+            res = ""
+            res = res & "M" & ChrW$(&H1EDF) & " tr" & ChrW$(&H00EC) & "nh so" & ChrW$(&H1EA1) & "n th" & ChrW$(&H1EA3) & "o TikZ c" & ChrW$(&H1EE7) & "a EqnTide " & ChrW$(&H0111) & ChrW$(&H1EC3) & " t"
+            res = res & ChrW$(&H1EA1) & "o h" & ChrW$(&H00EC) & "nh v" & ChrW$(&H00E0) & " ch" & ChrW$(&H00E8) & "n v" & ChrW$(&H00E0) & "o trang chi" & ChrW$(&H1EBF) & "u hi" & ChrW$(&H1EC7) & "n t"
+            res = res & ChrW$(&H1EA1) & "i."
         Case "ribbon.btnToggleLatex.label"
             res = ""
             res = res & "Chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i LaTeX"
@@ -3774,6 +4385,17 @@ Private Function LookupAddinText_vi(ByVal key As String) As String
             res = res & "Chuy" & ChrW$(&H1EC3) & "n v" & ChrW$(&H0103) & "n b" & ChrW$(&H1EA3) & "n trong d" & ChrW$(&H1EA5) & "u $...$ ho" & ChrW$(&H1EB7) & "c \[...\] th" & ChrW$(&H00E0) & "nh c"
             res = res & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c tr" & ChrW$(&H00EA) & "n trang chi" & ChrW$(&H1EBF) & "u, ho" & ChrW$(&H1EB7) & "c c" & ChrW$(&H00F4) & "ng th" & ChrW$(&H1EE9) & "c "
             res = res & ChrW$(&H0111) & ChrW$(&H00E3) & " ch" & ChrW$(&H1ECD) & "n tr" & ChrW$(&H1EDF) & " l" & ChrW$(&H1EA1) & "i v" & ChrW$(&H0103) & "n b" & ChrW$(&H1EA3) & "n LaTeX."
+        Case "ribbon.btnToggleTikz.label"
+            res = ""
+            res = res & "Chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i TikZ"
+        Case "ribbon.btnToggleTikz.screentip"
+            res = ""
+            res = res & "Chuy" & ChrW$(&H1EC3) & "n " & ChrW$(&H0111) & ChrW$(&H1ED5) & "i TikZ"
+        Case "ribbon.btnToggleTikz.supertip"
+            res = ""
+            res = res & "Chuy" & ChrW$(&H1EC3) & "n m" & ChrW$(&H00E3) & " TikZ " & ChrW$(&H0111) & ChrW$(&H00E3) & " ch" & ChrW$(&H1ECD) & "n th" & ChrW$(&H00E0) & "nh h" & ChrW$(&H00EC) & "nh tr"
+            res = res & ChrW$(&H00EA) & "n trang chi" & ChrW$(&H1EBF) & "u, ho" & ChrW$(&H1EB7) & "c thay c" & ChrW$(&H00E1) & "c h" & ChrW$(&H00EC) & "nh TikZ " & ChrW$(&H0111) & ChrW$(&H00E3) & " ch"
+            res = res & ChrW$(&H1ECD) & "n b" & ChrW$(&H1EB1) & "ng m" & ChrW$(&H00E3) & " ngu" & ChrW$(&H1ED3) & "n."
     End Select
     LookupAddinText_vi = res
 End Function
@@ -3837,6 +4459,16 @@ Private Function LookupAddinText_ru(ByVal key As String) As String
             res = res & ChrW$(&H043B) & ChrW$(&H044C) & ChrW$(&H0437) & ChrW$(&H0443) & ChrW$(&H0439) & ChrW$(&H0442) & ChrW$(&H0435) & " " & ChrW$(&H00AB) & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435)
             res = res & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H0442) & ChrW$(&H044C) & " LaTeX"
             res = res & ChrW$(&H00BB) & "."
+        Case "dialog.edit_select_single_tikz"
+            res = ""
+            res = res & ChrW$(&H0412) & ChrW$(&H044B) & ChrW$(&H0431) & ChrW$(&H0435) & ChrW$(&H0440) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H0435) & " " & ChrW$(&H043E) & ChrW$(&H0434) & ChrW$(&H0438)
+            res = res & ChrW$(&H043D) & " " & ChrW$(&H0440) & ChrW$(&H0438) & ChrW$(&H0441) & ChrW$(&H0443) & ChrW$(&H043D) & ChrW$(&H043E) & ChrW$(&H043A) & " TikZ " & ChrW$(&H0434) & ChrW$(&H043B)
+            res = res & ChrW$(&H044F) & " " & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043A) & ChrW$(&H0442) & ChrW$(&H0438) & ChrW$(&H0440) & ChrW$(&H043E) & ChrW$(&H0432)
+            res = res & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H044F) & ". " & ChrW$(&H0414) & ChrW$(&H043B) & ChrW$(&H044F) & " " & ChrW$(&H043F) & ChrW$(&H0440) & ChrW$(&H0435)
+            res = res & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H044F) & " "
+            res = res & ChrW$(&H043A) & ChrW$(&H043E) & ChrW$(&H0434) & ChrW$(&H0430) & " TikZ " & ChrW$(&H0438) & ChrW$(&H0441) & ChrW$(&H043F) & ChrW$(&H043E) & ChrW$(&H043B) & ChrW$(&H044C)
+            res = res & ChrW$(&H0437) & ChrW$(&H0443) & ChrW$(&H0439) & ChrW$(&H0442) & ChrW$(&H0435) & " " & ChrW$(&H00AB) & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431)
+            res = res & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H0442) & ChrW$(&H044C) & " TikZ" & ChrW$(&H00BB) & "."
         Case "dialog.found"
             res = ""
             res = res & ChrW$(&H041D) & ChrW$(&H0430) & ChrW$(&H0439) & ChrW$(&H0434) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H043E)
@@ -3912,6 +4544,9 @@ Private Function LookupAddinText_ru(ByVal key As String) As String
         Case "ribbon.EqnTideEqGroup.label"
             res = ""
             res = res & ChrW$(&H0424) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H044B)
+        Case "ribbon.EqnTideTikzGroup.label"
+            res = ""
+            res = res & "TikZ"
         Case "ribbon.EqnTideToolsGroup.label"
             res = ""
             res = res & ChrW$(&H0418) & ChrW$(&H043D) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0440) & ChrW$(&H0443) & ChrW$(&H043C) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0442) & ChrW$(&H044B)
@@ -3949,6 +4584,21 @@ Private Function LookupAddinText_ru(ByVal key As String) As String
             res = res & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0435) & " " & ChrW$(&H0432) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0440) & ChrW$(&H043E)
             res = res & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H043D) & ChrW$(&H044B) & ChrW$(&H0445) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B)
             res = res & " OMML " & ChrW$(&H043D) & ChrW$(&H0435) & ChrW$(&H0434) & ChrW$(&H043E) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0443) & ChrW$(&H043F) & ChrW$(&H043D) & ChrW$(&H043E) & "."
+        Case "ribbon.btnEditTikz.label"
+            res = ""
+            res = res & ChrW$(&H0418) & ChrW$(&H0437) & ChrW$(&H043C) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H044C) & " TikZ"
+        Case "ribbon.btnEditTikz.screentip"
+            res = ""
+            res = res & ChrW$(&H0418) & ChrW$(&H0437) & ChrW$(&H043C) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H044C) & " TikZ"
+        Case "ribbon.btnEditTikz.supertip"
+            res = ""
+            res = res & ChrW$(&H041E) & ChrW$(&H0442) & ChrW$(&H043A) & ChrW$(&H0440) & ChrW$(&H044B) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H0435) & ChrW$(&H0442) & " " & ChrW$(&H0432) & ChrW$(&H044B)
+            res = res & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H043D) & ChrW$(&H044B) & ChrW$(&H0439) & " " & ChrW$(&H0440) & ChrW$(&H0438) & ChrW$(&H0441) & ChrW$(&H0443)
+            res = res & ChrW$(&H043D) & ChrW$(&H043E) & ChrW$(&H043A) & " TikZ " & ChrW$(&H0432) & " " & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043A) & ChrW$(&H0442)
+            res = res & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H0435) & " EqnTide " & ChrW$(&H0438) & " " & ChrW$(&H0437) & ChrW$(&H0430) & ChrW$(&H043C) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H044F)
+            res = res & ChrW$(&H0435) & ChrW$(&H0442) & " " & ChrW$(&H0435) & ChrW$(&H0433) & ChrW$(&H043E) & " " & ChrW$(&H043D) & ChrW$(&H0430) & " " & ChrW$(&H0441) & ChrW$(&H043B) & ChrW$(&H0430)
+            res = res & ChrW$(&H0439) & ChrW$(&H0434) & ChrW$(&H0435) & " " & ChrW$(&H043F) & ChrW$(&H0440) & ChrW$(&H0438) & " " & ChrW$(&H0441) & ChrW$(&H043E) & ChrW$(&H0445) & ChrW$(&H0440)
+            res = res & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H0438) & "."
         Case "ribbon.btnInsertEquation.label"
             res = ""
             res = res & ChrW$(&H0412) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H0432) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H044C) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440)
@@ -3963,6 +4613,22 @@ Private Function LookupAddinText_ru(ByVal key As String) As String
             res = res & ChrW$(&H043B) & ChrW$(&H044F) & " " & ChrW$(&H0432) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H0432) & ChrW$(&H043A) & ChrW$(&H0438) & " " & ChrW$(&H043D)
             res = res & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H043E) & ChrW$(&H0439) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440) & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H044B)
             res = res & " " & ChrW$(&H043D) & ChrW$(&H0430) & " " & ChrW$(&H0441) & ChrW$(&H043B) & ChrW$(&H0430) & ChrW$(&H0439) & ChrW$(&H0434) & "."
+        Case "ribbon.btnInsertTikz.label"
+            res = ""
+            res = res & ChrW$(&H0412) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H0432) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H044C) & " " & ChrW$(&H0440) & ChrW$(&H0438) & ChrW$(&H0441)
+            res = res & ChrW$(&H0443) & ChrW$(&H043D) & ChrW$(&H043E) & ChrW$(&H043A) & " TikZ"
+        Case "ribbon.btnInsertTikz.screentip"
+            res = ""
+            res = res & ChrW$(&H0412) & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H0432) & ChrW$(&H0438) & ChrW$(&H0442) & ChrW$(&H044C) & " " & ChrW$(&H0440) & ChrW$(&H0438) & ChrW$(&H0441)
+            res = res & ChrW$(&H0443) & ChrW$(&H043D) & ChrW$(&H043E) & ChrW$(&H043A) & " TikZ"
+        Case "ribbon.btnInsertTikz.supertip"
+            res = ""
+            res = res & ChrW$(&H041E) & ChrW$(&H0442) & ChrW$(&H043A) & ChrW$(&H0440) & ChrW$(&H044B) & ChrW$(&H0432) & ChrW$(&H0430) & ChrW$(&H0435) & ChrW$(&H0442) & " " & ChrW$(&H0440) & ChrW$(&H0435)
+            res = res & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043A) & ChrW$(&H0442) & ChrW$(&H043E) & ChrW$(&H0440) & " TikZ EqnTide " & ChrW$(&H0434) & ChrW$(&H043B) & ChrW$(&H044F) & " "
+            res = res & ChrW$(&H0441) & ChrW$(&H043E) & ChrW$(&H0437) & ChrW$(&H0434) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H0438) & ChrW$(&H044F) & " " & ChrW$(&H0438) & " " & ChrW$(&H0432)
+            res = res & ChrW$(&H0441) & ChrW$(&H0442) & ChrW$(&H0430) & ChrW$(&H0432) & ChrW$(&H043A) & ChrW$(&H0438) & " " & ChrW$(&H0440) & ChrW$(&H0438) & ChrW$(&H0441) & ChrW$(&H0443) & ChrW$(&H043D)
+            res = res & ChrW$(&H043A) & ChrW$(&H0430) & " " & ChrW$(&H043D) & ChrW$(&H0430) & " " & ChrW$(&H0442) & ChrW$(&H0435) & ChrW$(&H043A) & ChrW$(&H0443) & ChrW$(&H0449) & ChrW$(&H0438)
+            res = res & ChrW$(&H0439) & " " & ChrW$(&H0441) & ChrW$(&H043B) & ChrW$(&H0430) & ChrW$(&H0439) & ChrW$(&H0434) & "."
         Case "ribbon.btnToggleLatex.label"
             res = ""
             res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430)
@@ -3981,6 +4647,24 @@ Private Function LookupAddinText_ru(ByVal key As String) As String
             res = res & ChrW$(&H044B) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H043D) & ChrW$(&H044B) & ChrW$(&H0435) & " " & ChrW$(&H0444) & ChrW$(&H043E) & ChrW$(&H0440)
             res = res & ChrW$(&H043C) & ChrW$(&H0443) & ChrW$(&H043B) & ChrW$(&H044B) & " " & ChrW$(&H2014) & " " & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0442)
             res = res & ChrW$(&H043D) & ChrW$(&H043E) & " " & ChrW$(&H0432) & " " & ChrW$(&H0442) & ChrW$(&H0435) & ChrW$(&H043A) & ChrW$(&H0441) & ChrW$(&H0442) & " LaTeX."
+        Case "ribbon.btnToggleTikz.label"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430)
+            res = res & ChrW$(&H0442) & ChrW$(&H044C) & " TikZ"
+        Case "ribbon.btnToggleTikz.screentip"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H043E) & ChrW$(&H0432) & ChrW$(&H0430)
+            res = res & ChrW$(&H0442) & ChrW$(&H044C) & " TikZ"
+        Case "ribbon.btnToggleTikz.supertip"
+            res = ""
+            res = res & ChrW$(&H041F) & ChrW$(&H0440) & ChrW$(&H0435) & ChrW$(&H043E) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H0437) & ChrW$(&H0443) & ChrW$(&H0435) & ChrW$(&H0442) & " "
+            res = res & ChrW$(&H0432) & ChrW$(&H044B) & ChrW$(&H0434) & ChrW$(&H0435) & ChrW$(&H043B) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H043D) & ChrW$(&H044B) & ChrW$(&H0439) & " " & ChrW$(&H043A)
+            res = res & ChrW$(&H043E) & ChrW$(&H0434) & " TikZ " & ChrW$(&H0432) & " " & ChrW$(&H0440) & ChrW$(&H0438) & ChrW$(&H0441) & ChrW$(&H0443) & ChrW$(&H043D) & ChrW$(&H043A) & ChrW$(&H0438) & " "
+            res = res & ChrW$(&H043D) & ChrW$(&H0430) & " " & ChrW$(&H0441) & ChrW$(&H043B) & ChrW$(&H0430) & ChrW$(&H0439) & ChrW$(&H0434) & ChrW$(&H0435) & " " & ChrW$(&H0438) & ChrW$(&H043B)
+            res = res & ChrW$(&H0438) & " " & ChrW$(&H0437) & ChrW$(&H0430) & ChrW$(&H043C) & ChrW$(&H0435) & ChrW$(&H043D) & ChrW$(&H044F) & ChrW$(&H0435) & ChrW$(&H0442) & " " & ChrW$(&H0432)
+            res = res & ChrW$(&H044B) & ChrW$(&H0431) & ChrW$(&H0440) & ChrW$(&H0430) & ChrW$(&H043D) & ChrW$(&H043D) & ChrW$(&H044B) & ChrW$(&H0435) & " " & ChrW$(&H0440) & ChrW$(&H0438) & ChrW$(&H0441)
+            res = res & ChrW$(&H0443) & ChrW$(&H043D) & ChrW$(&H043A) & ChrW$(&H0438) & " TikZ " & ChrW$(&H0438) & ChrW$(&H0445) & " " & ChrW$(&H0438) & ChrW$(&H0441) & ChrW$(&H0445) & ChrW$(&H043E)
+            res = res & ChrW$(&H0434) & ChrW$(&H043D) & ChrW$(&H044B) & ChrW$(&H043C) & " " & ChrW$(&H043A) & ChrW$(&H043E) & ChrW$(&H0434) & ChrW$(&H043E) & ChrW$(&H043C) & "."
     End Select
     LookupAddinText_ru = res
 End Function

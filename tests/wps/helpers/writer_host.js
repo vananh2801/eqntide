@@ -19,6 +19,7 @@ function collection(items) {
 
 function writerHost(definitions = { body: { text: 'Body text\r', type: 1 } }) {
   const faults = failurePlan();
+  const pictureCalls = [];
   const stories = new Map();
   const app = { ScreenUpdating: true, ScreenRefresh() {} };
   const doc = { FullName: '/fixture.docx', Name: 'fixture.docx' };
@@ -102,7 +103,18 @@ function writerHost(definitions = { body: { text: 'Body text\r', type: 1 } }) {
             objects: objects.map(object => ({ ...object, start: object.start - rangeStart,
               end: object.end - rangeStart })) }) + '</fixture>';
         },
-        get InlineShapes() { return collection(matchingObjects().filter(object => !object.omml).map(object => shape(object))); },
+        get InlineShapes() {
+          const shapes = collection(matchingObjects().filter(object => !object.omml).map(object => shape(object)));
+          shapes.AddPicture = (file, link, save, point) => {
+            pictureCalls.push({ file, link, save, start: point.Start, story: story.name });
+            return faults.run('AddPicture', () => {
+              const position = point.Start;
+              replace(position, point.End, '\u0001', { ...story.fonts[position] });
+              return story.addPicture(position, '', '<png/>');
+            });
+          };
+          return shapes;
+        },
         get OMaths() { return collection(matchingObjects().filter(object => object.omml).map(object => shape(object))); },
         get Fields() { return customFields || collection(matchingFields()); },
         set Fields(value) { customFields = value; },
@@ -115,6 +127,13 @@ function writerHost(definitions = { body: { text: 'Body text\r', type: 1 } }) {
     }
 
     function shape(object) {
+      if (object.picture) {
+        return { Type: 3,
+          get AlternativeText() { return object.alt; }, set AlternativeText(value) { object.alt = value; },
+          get Width() { return object.width; }, set Width(value) { object.width = value; },
+          get Height() { return object.height; }, set Height(value) { object.height = value; },
+          get Range() { return range(object.start, object.end); } };
+      }
       return { AlternativeText: 'EqnTide equation', Type: 1,
         OLEFormat: { ProgID: 'Equation.DSMT4' },
         get Range() { return range(object.start, object.end); } };
@@ -122,6 +141,11 @@ function writerHost(definitions = { body: { text: 'Body text\r', type: 1 } }) {
 
     story.inStory = function (other) { return !!other && other.InStory === story.inStory; };
     story.range = range;
+    story.addPicture = (start, alt, xml) => {
+      const object = { start, end: start + 1, xml, alt, picture: true, width: 24, height: 15 };
+      story.objects.push(object);
+      return shape(object);
+    };
     story.addEquation = (start, end = start + 1, omml = false) => {
       const object = { start, end, xml: equationXml, omml };
       story.objects.push(object);
@@ -154,7 +178,7 @@ function writerHost(definitions = { body: { text: 'Body text\r', type: 1 } }) {
   }
   app.ActiveDocument = doc;
   select(body.range(0, 0));
-  return { app, doc, stories, faults, select, createStory };
+  return { app, doc, stories, faults, select, createStory, pictureCalls };
 }
 
 function writerController(host, globals = {}) {

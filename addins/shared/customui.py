@@ -7,6 +7,9 @@ RIBBON_IMAGES = (
     ("iconInsertEq", "images/pencil-plus.png", ICON_DIR / "pencil-plus-32.png"),
     ("iconEditEq", "images/edit.png", ICON_DIR / "edit-32.png"),
     ("iconToggleLatex", "images/tex.png", ICON_DIR / "tex-32.png"),
+    ("iconInsertTikz", "images/photo-plus.png", ICON_DIR / "photo-plus-32.png"),
+    ("iconEditTikz", "images/photo-edit.png", ICON_DIR / "photo-edit-32.png"),
+    ("iconToggleTikz", "images/photo-code.png", ICON_DIR / "photo-code-32.png"),
     ("iconBatchConv", "images/file-type-docx.png", ICON_DIR / "file-type-docx-32.png"),
 )
 
@@ -27,6 +30,11 @@ customui14_xml = r"""<customUI xmlns="http://schemas.microsoft.com/office/2009/0
           <button id="btnInsertEquation" getLabel="RibbonGetLabel" size="large" image="iconInsertEq" onAction="RibbonInsertEquation" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
           <button id="btnEditEquation" getLabel="RibbonGetLabel" size="large" image="iconEditEq" onAction="RibbonEditEquation" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
           <button id="btnToggleLatex" getLabel="RibbonGetLabel" size="large" image="iconToggleLatex" onAction="RibbonToggleLatex" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
+        </group>
+        <group id="EqnTideTikzGroup" getLabel="RibbonGetLabel">
+          <button id="btnInsertTikz" getLabel="RibbonGetLabel" size="large" image="iconInsertTikz" onAction="RibbonInsertTikz" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
+          <button id="btnEditTikz" getLabel="RibbonGetLabel" size="large" image="iconEditTikz" onAction="RibbonEditTikz" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
+          <button id="btnToggleTikz" getLabel="RibbonGetLabel" size="large" image="iconToggleTikz" onAction="RibbonToggleTikz" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />
         </group>
         <group id="EqnTideToolsGroup" getLabel="RibbonGetLabel">
           <button id="btnBatchConverter" getLabel="RibbonGetLabel" size="large" image="iconBatchConv" onAction="RibbonBatchConverter" getScreentip="RibbonGetScreentip" getSupertip="RibbonGetSupertip" />

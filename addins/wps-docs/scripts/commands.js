@@ -71,8 +71,13 @@ function resolveWriterEditTarget(selection, doc) {
   return { target: null, multiple: false };
 }
 
-function captureWriterActionTarget(action, operation) {
-  var selection = wps.Application.Selection;
+function captureWriterActionTarget(action, operation, selection) {
+  selection = selection || wps.Application.Selection;
+  if (operation === "toggle_tikz") {
+    captureWriterTikzToggle(action, selection);
+    return;
+  }
+  if (operation === "edit" && captureWriterTikzEdit(action, selection)) return;
   action.clickRange = duplicateSourceRange(selection.Range || selection);
   if (typeof action.clickRange.Text !== "string") {
     var clickDoc = documentForSourceStory(action.document, action.clickRange);
@@ -197,7 +202,7 @@ function findEquationTarget(selection, doc, allowAdjacent) {
     } catch (_) {}
   }
 
-  if (allowAdjacent === false) return targetRange;
+  if (allowAdjacent === false) return targetRange && !writerTikzPictures(targetRange, doc).length ? targetRange : null;
 
   // 6. Check adjacent word
   if (!targetRange) {
@@ -244,7 +249,7 @@ function findEquationTarget(selection, doc, allowAdjacent) {
     } catch (_) {}
   }
 
-  return targetRange;
+  return targetRange && !writerTikzPictures(targetRange, doc).length ? targetRange : null;
 }
 
 /**
@@ -258,6 +263,15 @@ function EditEquation(captured) {
   try {
     wpsLog("EditEquation clicked");
     var app = wps.Application;
+    if (!captured && selectedWriterTikzPicture(app && app.Selection)) {
+      action = beginOfficeAction("edit");
+      if (!action) return;
+      captureWriterActionTarget(action, "edit");
+    }
+    if (action && action.tikzSource) {
+      if (actionIsCurrent(action)) editWriterTikz(action);
+      return;
+    }
     var selection = captured && captured.clickRange ? captured.clickRange : (app ? app.Selection : null);
     if (!selection) {
       wpsLog("EditEquation: selection is null");
@@ -368,6 +382,10 @@ function EditEquation(captured) {
       notifyEqnTide({ code: "edit_failed", level: "error", message: "Failed to edit equation.", detail: openMsg });
     }
   } catch (err) {
+    if (action && action.kind === "tikz") {
+      failOfficeAction(action, err.message || String(err));
+      return;
+    }
     finishOfficeAction(action, "failed", true);
     console.error("Error reading equation from selection:", err);
     reportClientError({

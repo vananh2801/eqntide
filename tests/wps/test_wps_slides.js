@@ -571,7 +571,7 @@ test('selection listeners register once with app API fallback and tolerate unsup
   assert.doesNotThrow(() => unsupported.c.OnAddinLoad({}));
 });
 
-test('ribbon.xml defines TabEqnTide with four equation and converter controls', () => {
+test('ribbon.xml defines TabEqnTide with equation, TikZ, and converter controls', () => {
   const xml = new DOMParser().parseFromString(fs.readFileSync(path.join(ADDIN, 'ribbon.xml'), 'utf8'), 'application/xml');
   const root = xml.documentElement;
   assert.equal(root.getAttribute('onLoad'), 'OnAddinLoad');
@@ -579,7 +579,7 @@ test('ribbon.xml defines TabEqnTide with four equation and converter controls', 
   assert.equal(tab.getAttribute('id'), 'TabEqnTide');
   const buttons = Array.from(xml.getElementsByTagName('button'));
   assert.deepEqual(buttons.map(node => node.getAttribute('id')),
-    ['btnInsertEquation', 'btnEditEquation', 'btnToggleLatex', 'btnBatchConverter']);
+    ['btnInsertEquation', 'btnEditEquation', 'btnToggleLatex', 'btnInsertTikz', 'btnEditTikz', 'btnToggleTikz', 'btnBatchConverter']);
   assert.ok(buttons.every(node => !node.hasAttribute('label')));
   assert.ok(buttons.every(node => node.getAttribute('getLabel') === 'GetLabel'));
   assert.ok(buttons.every(node => node.getAttribute('getScreentip') === 'GetScreentip'));
@@ -591,15 +591,18 @@ test('ribbon.xml defines TabEqnTide with four equation and converter controls', 
   assert.match(fs.readFileSync(path.join(ADDIN, 'index.html'), 'utf8'), /<script src="main\.js"/);
 });
 
-test('GetImage resolves distinct PNG assets and falls back to icon-32.png', () => {
+test('GetImage resolves PNG assets and falls back to icon-32.png', () => {
   const { c } = setup();
   const expected = {
     btnInsertEquation: 'assets/icons/pencil-plus-32.png',
     btnEditEquation: 'assets/icons/edit-32.png',
     btnToggleLatex: 'assets/icons/tex-32.png',
+    btnInsertTikz: 'assets/icons/photo-plus-32.png',
+    btnEditTikz: 'assets/icons/photo-edit-32.png',
+    btnToggleTikz: 'assets/icons/photo-code-32.png',
     btnBatchConverter: 'assets/icons/file-type-docx-32.png'
   };
-  assert.equal(new Set(Object.values(expected)).size, 4);
+  assert.equal(new Set(Object.values(expected)).size, 7);
   for (const [id, relPath] of Object.entries(expected)) {
     assert.equal(c.GetImage({ Id: id }), relPath);
     assert.ok(fs.existsSync(path.join(ADDIN, relPath)), 'Missing ' + relPath);

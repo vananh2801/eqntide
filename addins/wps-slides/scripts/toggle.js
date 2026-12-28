@@ -24,6 +24,9 @@ function ToggleLatex(captured) {
 
     if (type === PP_SELECTION_TEXT) {
       var text = click.text;
+      if (text && text.snapshot && text.snapshot.tikzTag) {
+        text = null;
+      }
       if (text && text.snapshot && text.snapshot.captureError) {
         summary.found++;
         summary.skipped++;
@@ -72,6 +75,7 @@ function ToggleLatex(captured) {
     } else {
       for (var i = 0; i < shapes.length; i++) {
         var snapshot = click.snapshots[i];
+        if (snapshot && snapshot.tikzTag) continue;
         if (snapshot && snapshot.captureError) {
           summary.found++;
           summary.skipped++;

@@ -197,6 +197,9 @@ vba_data_xml = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <wne:mcd wne:macroName="{p_up}.{m_up}.INSERTEQUATIONMACRO" wne:name="{PROJECT_NAME}.{MODULE_NAME}.InsertEquationMacro" wne:bEncrypt="00" wne:cmg="56"/>
     <wne:mcd wne:macroName="{p_up}.{m_up}.EDITEQUATIONMACRO" wne:name="{PROJECT_NAME}.{MODULE_NAME}.EditEquationMacro" wne:bEncrypt="00" wne:cmg="56"/>
     <wne:mcd wne:macroName="{p_up}.{m_up}.TOGGLELATEXMACRO" wne:name="{PROJECT_NAME}.{MODULE_NAME}.ToggleLatexMacro" wne:bEncrypt="00" wne:cmg="56"/>
+    <wne:mcd wne:macroName="{p_up}.{m_up}.INSERTTIKZMACRO" wne:name="{PROJECT_NAME}.{MODULE_NAME}.InsertTikzMacro" wne:bEncrypt="00" wne:cmg="56"/>
+    <wne:mcd wne:macroName="{p_up}.{m_up}.EDITTIKZMACRO" wne:name="{PROJECT_NAME}.{MODULE_NAME}.EditTikzMacro" wne:bEncrypt="00" wne:cmg="56"/>
+    <wne:mcd wne:macroName="{p_up}.{m_up}.TOGGLETIKZMACRO" wne:name="{PROJECT_NAME}.{MODULE_NAME}.ToggleTikzMacro" wne:bEncrypt="00" wne:cmg="56"/>
     <wne:mcd wne:macroName="{p_up}.{m_up}.BATCHCONVERTERMACRO" wne:name="{PROJECT_NAME}.{MODULE_NAME}.BatchConverterMacro" wne:bEncrypt="00" wne:cmg="56"/>
   </wne:mcds>
 </wne:vbaSuppData>"""

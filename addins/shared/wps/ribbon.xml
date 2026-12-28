@@ -7,6 +7,11 @@
           <button id="btnEditEquation" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
           <button id="btnToggleLatex" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
         </group>
+        <group id="GroupTikz" getLabel="GetLabel">
+          <button id="btnInsertTikz" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
+          <button id="btnEditTikz" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
+          <button id="btnToggleTikz" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
+        </group>
         <group id="GroupConvert" getLabel="GetLabel">
           <button id="btnBatchConverter" getLabel="GetLabel" size="large" onAction="OnAction" getImage="GetImage" getScreentip="GetScreentip" getSupertip="GetSupertip"/>
         </group>

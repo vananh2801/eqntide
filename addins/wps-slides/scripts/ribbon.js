@@ -40,6 +40,12 @@ function hostGetImage(control) {
       return "assets/icons/edit-32.png";
     case "btnToggleLatex":
       return "assets/icons/tex-32.png";
+    case "btnInsertTikz":
+      return "assets/icons/photo-plus-32.png";
+    case "btnEditTikz":
+      return "assets/icons/photo-edit-32.png";
+    case "btnToggleTikz":
+      return "assets/icons/photo-code-32.png";
     case "btnBatchConverter":
       return "assets/icons/file-type-docx-32.png";
     default:
@@ -53,7 +59,10 @@ function hostGetImage(control) {
  */
 function hostOnAction(control) {
   var controlId = control && control.Id;
-  var operation = controlId === "btnInsertEquation" ? "insert" : controlId === "btnEditEquation" ? "edit" : controlId === "btnToggleLatex" ? "toggle_tex" : null;
+  var operation = {
+    btnInsertEquation: "insert", btnEditEquation: "edit", btnToggleLatex: "toggle_tex",
+    btnInsertTikz: "insert", btnEditTikz: "edit", btnToggleTikz: "toggle_tikz"
+  }[controlId];
   var action = operation ? beginOfficeAction(operation) : null;
   if (operation && !action) return;
   var editSelection = null;
@@ -61,7 +70,11 @@ function hostOnAction(control) {
     if (controlId === "btnInsertEquation") {
       var insertContext = captureInsertContext();
       Object.keys(insertContext).forEach(function (name) { action[name] = insertContext[name]; });
-    } else if (controlId === "btnEditEquation" || controlId === "btnToggleLatex") {
+    } else if (controlId === "btnInsertTikz") {
+      captureSlideTikzInsert(action);
+    } else if (controlId === "btnEditEquation" || controlId === "btnEditTikz" ||
+               controlId === "btnToggleLatex" || controlId === "btnToggleTikz") {
+      if (controlId === "btnEditTikz") action.kind = "tikz";
       editSelection = captureEditSelection();
       action.slide = currentSlide() || (editSelection.text && editSelection.text.slide) ||
         (editSelection.shapes && editSelection.shapes.length > 0 && shapeSlide(editSelection.shapes[0])) || null;
@@ -83,6 +96,15 @@ function hostOnAction(control) {
         break;
       case "btnToggleLatex":
         ToggleLatex(action);
+        break;
+      case "btnInsertTikz":
+        InsertTikz(action);
+        break;
+      case "btnEditTikz":
+        EditTikz(action);
+        break;
+      case "btnToggleTikz":
+        ToggleTikz(action);
         break;
       case "btnBatchConverter":
         OpenBatchConverter();

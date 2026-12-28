@@ -665,3 +665,209 @@ Private Function ExtractJsonField(ByRef json As String, ByVal field As String) A
         End If
     Loop
 End Function
+
+Public Sub RibbonInsertTikz(control As IRibbonControl)
+    EnsureAppEvents
+    InsertTikzMacro
+End Sub
+
+Public Sub RibbonEditTikz(control As IRibbonControl)
+    EnsureAppEvents
+    EditTikzMacro
+End Sub
+
+Public Sub RibbonToggleTikz(control As IRibbonControl)
+    EnsureAppEvents
+    ToggleTikzMacro
+End Sub
+
+Private Function IsTikzTag(ByVal tag As String) As Boolean
+    IsTikzTag = (Left$(tag, 12) = "EqnTideTikZ:")
+End Function
+
+Private Function OpenTikzSession(ByVal operation As String, ByRef data As String, ByVal inputFormat As String, _
+    ByVal actionId As String, Optional ByVal fallbackTag As String = "") As String
+    Dim payload As String, response As String, detail As String, statusCode As Long
+    payload = "{""source_app"":" & JsonEscape(SOURCE_APP) & ",""action_id"":" & JsonEscape(actionId) & _
+        ",""operation"":" & JsonEscape(operation) & ",""kind"":""tikz"",""data"":" & JsonEscape(data) & _
+        ",""format"":" & JsonEscape(inputFormat) & ",""target_mode"":""tikz""}"
+    statusCode = PostTikzJson("/session/open", payload, response, detail)
+    If statusCode = 200 Then
+        OpenTikzSession = ExtractJsonField(response, "session_id")
+        If Len(OpenTikzSession) > 0 Then Exit Function
+    ElseIf inputFormat = "flat_opc" And Len(fallbackTag) > 0 And IsTikzInputRejected(statusCode) Then
+        OpenTikzSession = OpenTikzSession(operation, fallbackTag, "tikz_tag", actionId)
+        Exit Function
+    End If
+    Err.Raise TIKZ_ERROR, , "The TikZ editing session could not be opened. " & Left$(detail, 600)
+End Function
+
+Private Function IsTikzInputRejected(ByVal statusCode As Long) As Boolean
+    IsTikzInputRejected = (statusCode = 400 Or statusCode = 413 Or statusCode = 422)
+End Function
+
+Private Function WaitForTikzResult(ByVal sessionId As String, ByRef diagram As TikzRenderResult) As Boolean
+    Dim http As Object, response As String, state As String, timeoutCount As Long
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    http.setTimeouts 1000, 1000, 2000, 3000
+    Do
+        http.Open "GET", BRIDGE_ROOT & "/session/" & sessionId & "/wait?timeout=1", False
+        SetBridgeTokenHeader http
+        http.send
+        If http.Status <> 200 Then Err.Raise TIKZ_ERROR, , "The TikZ editing session is no longer available."
+        response = http.responseText
+        state = ExtractJsonField(response, "status")
+        Select Case state
+            Case "cancelled": Exit Function
+            Case "ready"
+                ReadTikzRenderResult response, "tikz_code", "tikz_tag", diagram
+                WaitForTikzResult = True
+                Exit Function
+            Case "waiting", "timeout"
+                timeoutCount = timeoutCount + 1
+            Case Else
+                Err.Raise TIKZ_ERROR, , "The TikZ editing session returned an invalid status."
+        End Select
+        If timeoutCount >= 30 Then
+            timeoutCount = 0
+            http.Open "GET", BRIDGE_ROOT & "/session/" & sessionId, False
+            SetBridgeTokenHeader http
+            http.send
+            If http.Status <> 200 Then Err.Raise TIKZ_ERROR, , "The TikZ editing session expired."
+            state = ExtractJsonField(http.responseText, "state")
+            If state = "cancelled" Then Exit Function
+            If state <> "waiting" And state <> "ready" Then Err.Raise TIKZ_ERROR, , "The TikZ session state is invalid."
+        End If
+        DoEvents
+        ValidateNativeActionOwner
+    Loop
+End Function
+
+Private Sub CancelTikzSession(ByVal sessionId As String)
+    If Len(sessionId) = 0 Then Exit Sub
+    On Error Resume Next
+    Dim http As Object
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    http.setTimeouts 500, 500, 1000, 1500
+    http.Open "POST", BRIDGE_ROOT & "/session/" & sessionId & "/cancel", False
+    http.setRequestHeader "Content-Type", "application/json"
+    SetBridgeTokenHeader http
+    http.send "{}"
+End Sub
+
+Private Function ExtractTikzCode(ByRef data As String, ByVal inputFormat As String) As String
+    Dim payload As String, response As String, detail As String, statusCode As Long
+    payload = "{""data"":" & JsonEscape(data) & ",""format"":" & JsonEscape(inputFormat) & "}"
+    statusCode = PostTikzJson("/tikz/extract", payload, response, detail)
+    If statusCode <> 200 Then
+        If inputFormat = "flat_opc" And IsTikzInputRejected(statusCode) Then Exit Function
+        Err.Raise TIKZ_ERROR, , "The TikZ source could not be extracted. " & Left$(detail, 600)
+    End If
+    If ExtractJsonField(response, "status") <> "ok" Then Err.Raise TIKZ_ERROR, , "The TikZ extract response is invalid."
+    If ExtractJsonField(response, "is_tikz") = "true" Then ExtractTikzCode = ExtractJsonField(response, "code")
+End Function
+
+Private Function CompileTikz(ByVal code As String, ByVal actionId As String, ByRef diagram As TikzRenderResult, _
+    ByRef compileError As String) As Boolean
+    Dim payload As String, response As String, detail As String, statusCode As Long
+    payload = "{""code"":" & JsonEscape(code) & ",""action_id"":" & JsonEscape(actionId) & _
+        ",""source_app"":" & JsonEscape(SOURCE_APP) & ",""operation"":""toggle_tikz""}"
+    statusCode = PostTikzJson("/tikz/compile", payload, response, detail)
+    If statusCode = 422 Then
+        compileError = ExtractJsonField(response, "error")
+        If Len(compileError) = 0 Then compileError = "The TikZ block did not compile."
+        Dim logText As String
+        logText = ExtractJsonField(response, "log")
+        If Len(logText) > 0 Then compileError = compileError & vbCrLf & Left$(logText, 600)
+        Exit Function
+    End If
+    If statusCode <> 200 Or ExtractJsonField(response, "status") <> "ok" Then
+        Err.Raise TIKZ_ERROR, , "The TikZ compile request failed. " & Left$(detail, 600)
+    End If
+    ReadTikzRenderResult response, "code", "tag", diagram
+    CompileTikz = True
+End Function
+
+Private Sub ReadTikzRenderResult(ByRef response As String, ByVal codeField As String, ByVal tagField As String, _
+    ByRef diagram As TikzRenderResult)
+    diagram.PngPath = ExtractJsonField(response, "png_path")
+    diagram.WidthPt = ParseSingleInvariant(ExtractJsonField(response, "width_pt"), 0)
+    diagram.HeightPt = ParseSingleInvariant(ExtractJsonField(response, "height_pt"), 0)
+    diagram.Code = ExtractJsonField(response, codeField)
+    diagram.Tag = ExtractJsonField(response, tagField)
+    If Len(diagram.PngPath) = 0 Or diagram.WidthPt <= 0 Or diagram.HeightPt <= 0 Or _
+        Len(diagram.Code) = 0 Or Not IsTikzTag(diagram.Tag) Then
+        Err.Raise TIKZ_ERROR, , "The bridge returned an incomplete TikZ picture."
+    End If
+End Sub
+
+Private Sub AnalyzeTikz(ByRef text As String, ByVal caretUtf16 As Long, ByRef matches As Collection, ByRef enclosingIndex As Long)
+    Set matches = New Collection
+    enclosingIndex = -1
+    If InStr(1, text, "\begin{tikzpicture", vbBinaryCompare) = 0 Then Exit Sub
+
+    Dim payload As String, response As String, detail As String, scanText As String
+    ' Office soft breaks are one UTF-16 unit, just like the line feeds TeX expects.
+    scanText = Replace$(text, Chr$(11), vbLf)
+    payload = "{""text"":" & JsonEscape(scanText)
+    If caretUtf16 >= 0 Then payload = payload & ",""caret_utf16"":" & CStr(caretUtf16)
+    payload = payload & "}"
+    If PostTikzJson("/analyze/tikz", payload, response, detail) <> 200 Then
+        Err.Raise TIKZ_ERROR, , "TikZ source could not be analyzed. " & Left$(detail, 600)
+    End If
+
+    Dim pos As Long, key As String, value As String, kind As Long, state As String, hasMatches As Boolean
+    Dim arrayEnded As Boolean, memberPos As Long, match As Object
+    Dim first As Long, last As Long, previousEnd As Long, raw As String, code As String
+    pos = 1
+    JsonSkipWs response, pos
+    If Mid$(response, pos, 1) <> "{" Then GoTo InvalidResponse
+    pos = pos + 1
+    Do While JsonNextKey(response, pos, key)
+        If key = "matches" And Mid$(response, pos, 1) = "[" And Not hasMatches Then
+            pos = pos + 1
+            Do While JsonNextObjectElement(response, pos, arrayEnded)
+                pos = pos + 1
+                first = -1
+                last = -1
+                raw = ""
+                code = ""
+                Do While JsonNextMember(response, pos, key, value, kind, memberPos)
+                    Select Case key
+                        Case "utf16_start": If kind = JSON_NUMBER Then first = CLng(value)
+                        Case "utf16_end": If kind = JSON_NUMBER Then last = CLng(value)
+                        Case "raw": If kind = JSON_STRING Then raw = value
+                        Case "code": If kind = JSON_STRING Then code = value
+                    End Select
+                Loop
+                If first < previousEnd Or last <= first Or last > Len(text) Then GoTo InvalidResponse
+                If Len(code) = 0 Or StrComp(Mid$(scanText, first + 1, last - first), raw, vbBinaryCompare) <> 0 Then GoTo InvalidResponse
+                Set match = CreateObject("Scripting.Dictionary")
+                match("Start") = first
+                match("Raw") = Mid$(text, first + 1, last - first)
+                match("Code") = code
+                matches.Add match
+                previousEnd = last
+            Loop
+            If Not arrayEnded Then GoTo InvalidResponse
+            hasMatches = True
+        ElseIf JsonReadValue(response, pos, value, kind) Then
+            If key = "status" Then state = value
+            If key = "enclosing_index" And kind = JSON_NUMBER Then enclosingIndex = CLng(value)
+        Else
+            GoTo InvalidResponse
+        End If
+    Loop
+    If state = "ok" And hasMatches And enclosingIndex >= -1 And enclosingIndex < matches.Count Then Exit Sub
+InvalidResponse:
+    Err.Raise TIKZ_ERROR, , "The TikZ analyzer returned an invalid response."
+End Sub
+
+Private Sub ReportTikzToggle(ByVal actionId As String, ByVal found As Long, ByVal converted As Long, ByVal detail As String)
+    If found = 0 Then
+        NotifyEqnTide "tikz_nothing_found", "info", "Select a TikZ picture or TikZ source, or place the cursor inside a TikZ block."
+    ElseIf converted < found Then
+        NotifyEqnTide "tikz_toggle_partial", "warning", "Some TikZ items could not be converted.", detail, _
+            found, converted, found - converted, "toggle_tikz", actionId
+    End If
+End Sub

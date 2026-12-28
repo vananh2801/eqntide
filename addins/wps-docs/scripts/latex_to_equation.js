@@ -200,6 +200,7 @@ function runLatexToMathTypeBatch(doc, selection, latexMatches, rangeInfo, report
       var originalEnd;
       try {
         targetRange = doc.Range(match.docStart, match.docEnd);
+        if (writerTikzPictures(targetRange, doc).length) throw new Error("The LaTeX span overlaps a TikZ image.");
         targetText = targetRange && targetRange.Text;
         if (targetText === match.raw || targetText === match.raw.replace(/\r\n/g, "\r")) {
           originalEnd = getDocEnd(doc);

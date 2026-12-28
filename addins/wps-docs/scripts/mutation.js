@@ -203,6 +203,11 @@ function withWriterMutation(doc, range, apply) {
     snapshot.phase = "committed";
     return result;
   } catch (error) {
+    if (error.eqntideRecoveryRequired) {
+      snapshot.phase = "recovery_required";
+      retainWriterRecovery(snapshot, error.message);
+      throw error;
+    }
     snapshot.phase = "recovering";
     try {
       restoreWriterMutation(snapshot);

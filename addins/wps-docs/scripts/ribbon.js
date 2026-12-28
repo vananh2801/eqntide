@@ -7,6 +7,7 @@ function getEventApi() {
 
 function classifyDoubleClickEquationTarget(selection, app) {
   if (!selection) return null;
+  if (selectedWriterTikzPicture(selection)) return "tikz";
   // Never intercept native OMML equations.
   try {
     if (selection.OMaths && selection.OMaths.Count > 0) return null;
@@ -55,6 +56,7 @@ function classifyDoubleClickEquationTarget(selection, app) {
       }
     } catch (_) {}
 
+    if (readTikzTag(picture)) return null;
     var altText = "";
     try { altText = String(picture.AlternativeText || ""); } catch (_) {}
 
@@ -124,7 +126,7 @@ function onWindowBeforeDoubleClick(selection) {
     var action = beginOfficeAction("edit");
     if (!action) return;
     try {
-      captureWriterActionTarget(action, "edit");
+      captureWriterActionTarget(action, "edit", kind === "tikz" ? targetSelection : null);
     } catch (error) {
       failOfficeAction(action, error && error.message ? error.message : String(error));
       return;
@@ -220,6 +222,12 @@ function hostGetImage(control) {
       return "assets/icons/edit-32.png";
     case "btnToggleLatex":
       return "assets/icons/tex-32.png";
+    case "btnInsertTikz":
+      return "assets/icons/photo-plus-32.png";
+    case "btnEditTikz":
+      return "assets/icons/photo-edit-32.png";
+    case "btnToggleTikz":
+      return "assets/icons/photo-code-32.png";
     case "btnBatchConverter":
       return "assets/icons/file-type-docx-32.png";
     default:
@@ -235,11 +243,21 @@ function hostGetImage(control) {
 function hostOnAction(control) {
   initAppEventListeners();
   var controlId = control.Id;
-  var operation = controlId === "btnInsertEquation" ? "insert" : controlId === "btnEditEquation" ? "edit" : controlId === "btnToggleLatex" ? "toggle_tex" : null;
+  var operation = {
+    btnInsertEquation: "insert", btnEditEquation: "edit", btnToggleLatex: "toggle_tex",
+    btnInsertTikz: "insert", btnEditTikz: "edit", btnToggleTikz: "toggle_tikz"
+  }[controlId];
   var action = operation ? beginOfficeAction(operation) : null;
   if (operation && !action) return;
   if (action) {
-    try { captureWriterActionTarget(action, operation); }
+    if (controlId === "btnInsertTikz" || controlId === "btnEditTikz") action.kind = "tikz";
+    try {
+      if (controlId === "btnEditTikz") {
+        captureWriterTikzEdit(action, wps.Application.Selection);
+      } else {
+        captureWriterActionTarget(action, operation);
+      }
+    }
     catch (error) { failOfficeAction(action, error.message || String(error)); return; }
   }
   setTimeout(function () {
@@ -253,6 +271,15 @@ function hostOnAction(control) {
         break;
       case "btnToggleLatex":
         ToggleLatex(action);
+        break;
+      case "btnInsertTikz":
+        InsertTikz(action);
+        break;
+      case "btnEditTikz":
+        EditTikz(action);
+        break;
+      case "btnToggleTikz":
+        ToggleTikz(action);
         break;
       case "btnBatchConverter":
         OpenBatchConverter();

@@ -25,8 +25,8 @@ function reportSummary(summary) {
   }
 }
 
-/** Create a `$latex$` textbox at the given coordinates. */
-function addLatexTextbox(slide, latex, left, top, width, fontPt, height) {
+/** Create a source textbox at the given coordinates. */
+function addSlideSourceTextbox(slide, text, left, top, width, fontPt, height) {
   var originalCount = Number(slide.Shapes.Count);
   var boxWidth = Math.max((width || 0) + 24, 140);
   var boxHeight = Math.max((height || 0) + 12, Math.max(fontPt * 1.5, 36));
@@ -37,14 +37,18 @@ function addLatexTextbox(slide, latex, left, top, width, fontPt, height) {
   if (!isFinite(box.Left) || !isFinite(box.Top) || Math.abs(box.Left - left) > 0.5 || Math.abs(box.Top - top) > 0.5) {
     throw new Error("The replacement text box's position could not be verified.");
   }
-  var normalized = "$" + String(latex).replace(/\r\n|\n/g, "\r") + "$";
+  var normalized = String(text).replace(/\r\n|\n/g, "\r");
   box.TextFrame.TextRange.Text = normalized;
   box.TextFrame.TextRange.Font.Size = fontPt;
   var actual = String(box.TextFrame.TextRange.Text || "").replace(/\r\n|\n/g, "\r");
-  if (actual !== normalized) throw new Error("The replacement LaTeX text could not be verified.");
+  if (actual !== normalized) throw new Error("The replacement text could not be verified.");
   try { box.TextFrame.WordWrap = true; } catch (_) {}
   try { box.TextFrame.AutoSize = 1; } catch (_) {}
   return box;
+}
+
+function addLatexTextbox(slide, latex, left, top, width, fontPt, height) {
+  return addSlideSourceTextbox(slide, "$" + latex + "$", left, top, width, fontPt, height);
 }
 
 function applyEquationShapeToLatex(shape, meta, latex, summary, actionId, selectBox, snapshot, actionContext) {

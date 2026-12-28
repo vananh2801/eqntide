@@ -116,6 +116,13 @@ function failOfficeAction(context, message) {
   var noticeMessage = context.operation === "insert" ? "Failed to insert equation."
     : (context.operation === "edit" ? "Failed to edit equation."
       : (context.operation === "toggle_tex" ? "Toggle LaTeX failed." : "EqnTide bridge request failed."));
+  if (context.operation === "toggle_tikz") {
+    code = "toggle_tikz_failed";
+    noticeMessage = "Toggle TikZ failed.";
+  } else if (context.kind === "tikz") {
+    code = context.operation === "edit" ? "edit_tikz_failed" : "insert_tikz_failed";
+    noticeMessage = context.operation === "edit" ? "Failed to edit TikZ image." : "Failed to insert TikZ image.";
+  }
   notifyEqnTide({ code: code, level: "error", message: noticeMessage, detail: message, operation: context.operation, actionId: context.actionId });
 }
 
@@ -219,7 +226,7 @@ function WaitSession(sessionId, callback, context) {
 function requestEditingSession(payload, context, callback) {
   if (!actionIsCurrent(context)) return;
   payload.source_app = SOURCE_APP;
-  payload.target_mode = "mathtype";
+  payload.target_mode = payload.kind === "tikz" ? "tikz" : "mathtype";
   payload.action_id = context.actionId;
   payload.operation = context.operation;
   ajaxPost(BRIDGE_URL + "/session/open", JSON.stringify(payload), function (status, responseText) {
@@ -241,6 +248,152 @@ function requestEditingSession(payload, context, callback) {
     LaunchDesktopEditor(context.sessionId);
     WaitSession(context.sessionId, callback, context);
   }, 15000);
+}
+
+var TIKZ_ALT_PREFIX = "EqnTideTikZ:";
+
+function isTikzAltText(alt) {
+  return typeof alt === "string" && alt.indexOf("EqnTideTikZ:") === 0;
+}
+
+function readTikzTag(shape) {
+  try {
+    var alt = shape.AlternativeText;
+    return isTikzAltText(alt) ? alt : "";
+  } catch (_) { return ""; }
+}
+
+function tikzImage(response, tag) {
+  var width = response.width_pt;
+  var height = response.height_pt;
+  if (typeof response.png_path !== "string" || !response.png_path ||
+      typeof width !== "number" || !isFinite(width) || width <= 0 ||
+      typeof height !== "number" || !isFinite(height) || height <= 0) {
+    throw new Error("EqnTide did not return a PNG with valid TikZ image dimensions.");
+  }
+  return { path: response.png_path, width: width, height: height,
+    tag: isTikzAltText(tag) ? tag : TIKZ_ALT_PREFIX };
+}
+
+function startTikzSession(context, source, apply) {
+  context.kind = "tikz";
+  ensureBridgeRunning(guardOfficeCallback(context, function () {
+    requestEditingSession({ kind: "tikz", data: source.data, format: source.format }, context,
+      guardOfficeCallback(context, function (response) {
+        context.phase = "applying";
+        apply(tikzImage(response, response.tikz_tag));
+        context.phase = "applied";
+        acknowledgeBridgeSession(context.sessionId);
+        finishOfficeAction(context, "applied", false);
+      }));
+  }), context);
+}
+
+function rejectTikzEditSelection(action) {
+  finishOfficeAction(action, "failed", false);
+  notifyEqnTide({ code: "edit_select_single_tikz", level: "info",
+    message: "Select a single TikZ image to edit. To convert TikZ source text, use Toggle TikZ." });
+}
+
+function analyzeTikzMatches(scan, response) {
+  if (!response || response.status !== "ok" || !Array.isArray(response.matches)) {
+    throw new Error("The bridge returned invalid TikZ analysis.");
+  }
+  var limit = scan.text.length;
+  return response.matches.slice().sort(function (left, right) {
+    return right.utf16_start - left.utf16_start;
+  }).map(function (match) {
+    var start = match.utf16_start;
+    var end = match.utf16_end;
+    if (typeof start !== "number" || typeof end !== "number" || start % 1 || end % 1 ||
+        start < 0 || end <= start || end > limit || typeof match.code !== "string" || !match.code ||
+        scan.text.slice(start, end) !== match.raw) throw new Error("The bridge returned invalid TikZ block offsets.");
+    limit = start;
+    return match;
+  });
+}
+
+function runTikzToggle(context, pictures, scans) {
+  var errors = [];
+  var found = pictures.length;
+  var converted = 0;
+
+  function post(path, payload, timeout, callback) {
+    ajaxPost(BRIDGE_URL + path, JSON.stringify(payload), guardOfficeCallback(context, function (status, body) {
+      callback(status, parseJsonSafe(body));
+    }), timeout);
+  }
+
+  function attempt(apply) {
+    try {
+      apply();
+      converted++;
+    } catch (error) {
+      if (error.eqntideRecoveryRequired || error.eqntideSourceConflict || /Source conflict/.test(error.message)) throw error;
+      errors.push(error.message || String(error));
+    }
+  }
+
+  function finish() {
+    finishOfficeAction(context, "completed", false);
+    if (errors.length) {
+      notifyEqnTide({ code: "toggle_tikz_partial", level: converted ? "warning" : "error",
+        message: "Toggle TikZ encountered errors.", detail: errors.slice(0, 3).join("\n"),
+        stats: { found: found, converted: converted, skipped: found - converted },
+        operation: context.operation, actionId: context.actionId });
+    } else if (!found) {
+      notifyEqnTide({ code: "toggle_tikz_nothing_found", level: "info",
+        message: "Select a TikZ image or place the cursor in a TikZ source block." });
+    }
+  }
+
+  function extract(index) {
+    if (index === pictures.length) { finish(); return; }
+    var picture = pictures[index];
+    post("/tikz/extract", { data: picture.data, format: picture.format }, 15000, function (status, response) {
+      attempt(function () {
+        var source = status === 200 && response && response.status === "ok" && response.is_tikz ? response : null;
+        if (!source || !source.code) source = parseJsonSafe(picture.tag.slice(TIKZ_ALT_PREFIX.length));
+        if (!source || typeof source.code !== "string" || !source.code.trim()) {
+          throw new Error("The selected image does not contain readable TikZ source.");
+        }
+        picture.apply(source.code);
+      });
+      extract(index + 1);
+    });
+  }
+
+  function compile(items, index, done) {
+    if (index === items.length) { done(); return; }
+    var item = items[index];
+    post("/tikz/compile", { code: item.code, action_id: context.actionId,
+      source_app: SOURCE_APP, operation: "toggle_tikz" }, 120000, function (status, response) {
+      attempt(function () {
+        if (status !== 200 || !response || response.status !== "ok") {
+          throw new Error(response && response.error || "TikZ compilation failed (HTTP " + status + ").");
+        }
+        item.apply(tikzImage(response, response.tag));
+      });
+      compile(items, index + 1, done);
+    });
+  }
+
+  function analyze(index) {
+    if (index === scans.length) { finish(); return; }
+    var scan = scans[index];
+    post("/analyze/tikz", { text: scan.text, caret_utf16: scan.caret }, 15000, function (status, response) {
+      if (status !== 200) throw new Error("TikZ analysis failed (HTTP " + status + ").");
+      var items = scan.prepare(analyzeTikzMatches(scan, response));
+      found += items.length;
+      compile(items, 0, function () { analyze(index + 1); });
+    });
+  }
+
+  if (!pictures.length && !scans.length) { finish(); return; }
+  ensureBridgeRunning(guardOfficeCallback(context, function () {
+    if (pictures.length) extract(0);
+    else analyze(0);
+  }), context);
 }
 
 function registerOfficeActions(previous) {

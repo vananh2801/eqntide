@@ -73,17 +73,21 @@ class AddinLocaleTests(unittest.TestCase):
     def test_real_catalog_parity_and_format(self):
         self.assertEqual(set(self.catalogs), {"en", "vi", "ru"})
         expected_keys = {
-            "ribbon.group.equations", "ribbon.group.tools",
+            "ribbon.group.equations", "ribbon.group.tools", "ribbon.group.tikz",
+            "ribbon.insert_tikz.screentip", "ribbon.edit_tikz.screentip", "ribbon.toggle_tikz.screentip",
             "status.converting", "status.scanning",
             "progress.replacing_with_latex", "progress.inserting",
         }
-        for name in ("insert", "edit", "toggle", "batch"):
+        for name in SYNC.BUTTONS:
             expected_keys.add("ribbon." + name + ".label")
             variants = {
                 "insert": ("document", "powerpoint", "wps_slides"),
                 "edit": ("document", "slides"),
                 "toggle": ("document", "powerpoint", "wps_slides"),
                 "batch": ("document", "slides"),
+                "insert_tikz": ("document", "slides"),
+                "edit_tikz": ("document", "slides"),
+                "toggle_tikz": ("document", "slides"),
             }[name]
             expected_keys.update("ribbon." + name + ".supertip." + variant for variant in variants)
         for lang, sections in self.catalogs.items():
@@ -149,6 +153,19 @@ class AddinLocaleTests(unittest.TestCase):
             entries = SYNC.resolve_catalog(host, self.catalogs)["en"]
             group = "EqnTideEqGroup" if host in ("word", "powerpoint") else "GroupEquation"
             self.assertEqual(entries["ribbon." + group + ".label"], "Equations")
+            tikz_group = "EqnTideTikzGroup" if host in ("word", "powerpoint") else "GroupTikz"
+            vietnamese = SYNC.resolve_catalog(host, self.catalogs)["vi"]
+            self.assertEqual(vietnamese[f"ribbon.{tikz_group}.label"], "TikZ")
+            self.assertEqual(vietnamese["ribbon.btnInsertTikz.label"], "Chèn hình TikZ")
+            for language, label in (("en", "Edit TikZ Image"), ("vi", "Sửa hình TikZ"), ("ru", "Изменить TikZ")):
+                localized = SYNC.resolve_catalog(host, self.catalogs)[language]
+                self.assertEqual(localized["ribbon.btnEditTikz.label"], label)
+                self.assertEqual(localized["ribbon.btnEditTikz.screentip"], label)
+                variant = "document" if host in ("word", "wps-docs") else "slides"
+                self.assertEqual(localized["ribbon.btnEditTikz.supertip"],
+                                 self.catalogs[language]["addin"][f"ribbon.edit_tikz.supertip.{variant}"])
+            self.assertEqual(vietnamese["ribbon.btnToggleTikz.screentip"], "Chuyển đổi TikZ")
+            self.assertIn("mã nguồn", vietnamese["ribbon.btnToggleTikz.supertip"])
             source = {
                 "word": "addins/shared/customui.py",
                 "powerpoint": "addins/shared/customui.py",

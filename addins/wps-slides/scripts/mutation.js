@@ -51,7 +51,7 @@ function captureSlideSource(shape) {
     throw new Error("Source conflict: the original slide is unavailable.");
   }
   return { shape: shape, slide: slide, id: Number(shape.Id), type: Number(shape.Type),
-    text: shapeText(shape), metadata: slideSourceMetadata(shape), meta: readMeta(shape) };
+    text: shapeText(shape), metadata: slideSourceMetadata(shape), meta: readMeta(shape), tikzTag: readTikzTag(shape) };
 }
 
 function validateSlideSource(snapshot) {

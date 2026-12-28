@@ -271,9 +271,12 @@ function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml, sour
         throw new Error("Cannot locate the native OMML container; document was not changed");
       }
     }
+    var tikzTag = "";
     try {
       if (target.InlineShapes && target.InlineShapes.Count === 1) {
-        var shpRange = target.InlineShapes.Item(1).Range;
+        var shape = target.InlineShapes.Item(1);
+        tikzTag = readTikzTag(shape);
+        var shpRange = shape.Range;
         if (shpRange && typeof shpRange.Start === "number" && typeof shpRange.End === "number") {
           var shpStart = shpRange.Start;
           var shpEnd = trimTrailingBreaks(doc, shpStart, shpRange.End);
@@ -284,6 +287,7 @@ function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml, sour
         }
       }
     } catch (_) {}
+    if (tikzTag) throw new Error("The equation span overlaps a TikZ image.");
     withWriterMutation(doc, target, function () {
       target.Text = latex;
       if (latex.slice(0, 2) === "$$") centerWriterParagraph(doc.Range(start, start + latex.length));
@@ -456,6 +460,10 @@ function replaceOmmlParagraphXml(doc, paragraph, rewrittenXml, expectedRemovedCo
   var targetEnd = excludeFinalBreak ? pEnd - 1 : pEnd;
   var omathScanEnd = atomicCellBreak ? targetEnd : pEnd;
   var paragraphTarget = doc.Range(paragraph.Start, targetEnd);
+  if (rewrittenXml.indexOf(TIKZ_ALT_PREFIX) !== -1 ||
+      (/image\/png/i.test(rewrittenXml) && writerTikzPictures(paragraphTarget, doc).length)) {
+    throw new Error("The host cannot replace native equations in this paragraph without reimporting its TikZ images.");
+  }
   var preOmmlCount = countOmathsInRange(doc, paragraph.Start, omathScanEnd);
   var expectedPostOmmlCount = preOmmlCount > 0 ? Math.max(0, preOmmlCount - removedCount) : 0;
   withWriterMutation(doc, paragraphTarget, function (transaction) {

@@ -11,6 +11,12 @@ const labels = {
 };
 const controls = ['GroupEquation', 'GroupConvert', 'btnInsertEquation', 'btnEditEquation', 'btnToggleLatex', 'btnBatchConverter'];
 
+const tikzLabels = {
+  en: ['Insert TikZ Image', 'Edit TikZ Image', 'Toggle TikZ'],
+  vi: ['Chèn hình TikZ', 'Sửa hình TikZ', 'Chuyển đổi TikZ'],
+  ru: ['Вставить рисунок TikZ', 'Изменить TikZ', 'Преобразовать TikZ']
+};
+
 function languageFile(context) {
   let language = 'en';
   context.wps = context.wps || {};
@@ -34,7 +40,7 @@ function verifyRibbon(context, directory) {
   assert.equal(xml.getElementsByTagName('tab')[0].getAttribute('label'), 'EqnTide');
   for (const tag of ['group', 'button']) {
     const elements = Array.from(xml.getElementsByTagName(tag));
-    assert.equal(elements.length, tag === 'group' ? 2 : 4);
+    assert.equal(elements.length, tag === 'group' ? 3 : 7);
     for (const element of elements) {
       assert.equal(element.hasAttribute('label'), false);
       assert.equal(element.getAttribute('getLabel'), 'GetLabel');
@@ -50,6 +56,15 @@ function verifyRibbon(context, directory) {
   for (const [language, expected] of Object.entries(labels)) {
     setLanguage(language);
     context.getEqnTideLanguage(true);
+    assert.equal(context.GetLabel({ Id: 'GroupTikz' }), 'TikZ');
+    const [insertTikz, editTikz, toggleTikz] = tikzLabels[language];
+    for (const [id, label] of [['btnInsertTikz', insertTikz], ['btnEditTikz', editTikz], ['btnToggleTikz', toggleTikz]]) {
+      assert.equal(context.GetLabel({ Id: id }), label);
+      assert.equal(context.GetScreentip({ Id: id }), label);
+      const supertip = context.GetSupertip({ Id: id });
+      assert.ok(supertip.length > 30);
+      assert.equal(supertip, context.EQNTIDE_I18N_CATALOG[language]['ribbon.' + id + '.supertip']);
+    }
     controls.forEach((id, index) => {
       assert.equal(context.GetLabel({ Id: id }), expected[index]);
       if (index < 2) return;
@@ -65,6 +80,7 @@ function verifyRibbon(context, directory) {
     setLanguage(invalid);
     assert.equal(context.getEqnTideLanguage(true), 'en');
     assert.equal(context.GetLabel({ Id: 'GroupEquation' }), 'Equations');
+    assert.equal(context.GetLabel({ Id: 'btnEditTikz' }), 'Edit TikZ Image');
   }
   setLanguage(' VI\n');
   assert.equal(context.getEqnTideLanguage(true), 'vi');

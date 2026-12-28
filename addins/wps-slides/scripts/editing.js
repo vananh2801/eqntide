@@ -270,6 +270,7 @@ function captureSlideSourceSafe(shape) {
       shape: shape,
       slide: null,
       meta: null,
+      tikzTag: readTikzTag(shape),
       text: "",
       captureError: error && error.message ? error.message : String(error)
     };
@@ -322,6 +323,10 @@ function EditEquation(captured) {
     }
 
     var singleSnapshot = shapes.length === 1 ? snapshots[0] : null;
+    if (singleSnapshot && singleSnapshot.tikzTag) {
+      editSlideTikz(ctx, singleSnapshot);
+      return;
+    }
     if (singleSnapshot && singleSnapshot.meta) {
       ctx.sourceSnapshot = singleSnapshot;
       if (ctx.sourceSnapshot.captureError) throw new Error(ctx.sourceSnapshot.captureError);
@@ -374,6 +379,10 @@ function EditEquation(captured) {
     finishOfficeAction(ctx, "failed", false);
     notifyEqnTide({ code: "edit_select_single_equation", level: "info", message: "Select a single EqnTide equation picture to edit. To convert LaTeX text, use Toggle LaTeX." });
   } catch (err) {
+    if (ctx && ctx.kind === "tikz") {
+      failOfficeAction(ctx, err.message || String(err));
+      return;
+    }
     finishOfficeAction(ctx, "failed", true);
     var errMsg = err && err.message ? err.message : String(err);
     wpsLog("EditEquation error: " + errMsg);
