@@ -104,25 +104,27 @@ fn publish_snippet_in(
     let mut response = protocol::ConvertSnippetResponse {
         status: "ok".into(),
         result: output.result,
-        target_mode: output.target_mode,
-        emf_path: None,
-        png_path: None,
-        pptx_path: None,
-        omml: output.omml,
-        mathml: output.mathml,
-        latex: output.latex,
-        width_pt: output.width_pt,
-        height_pt: output.height_pt,
-        depth_pt: output.depth_pt,
+        output: protocol::SnippetOutput {
+            target_mode: output.target_mode,
+            emf_path: None,
+            png_path: None,
+            pptx_path: None,
+            omml: output.omml,
+            mathml: output.mathml,
+            latex: output.latex,
+            width_pt: output.width_pt,
+            height_pt: output.height_pt,
+            depth_pt: output.depth_pt,
+        },
     };
     let mut published: Vec<PathBuf> = Vec::new();
     for artifact in output.artifacts {
         let path = directory.join(format!("{stem}.{}", artifact.kind.extension()));
         if let Err(error) = publish_new(&path, &artifact.bytes) {
             if artifact.best_effort {
-                response.width_pt = None;
-                response.height_pt = None;
-                response.depth_pt = None;
+                response.output.width_pt = None;
+                response.output.height_pt = None;
+                response.output.depth_pt = None;
                 continue;
             }
             for previous in published {
@@ -138,14 +140,14 @@ fn publish_snippet_in(
         }
         let serialized = path.to_string_lossy().into_owned();
         match artifact.kind {
-            ArtifactKind::Emf => response.emf_path = Some(serialized),
-            ArtifactKind::Png => response.png_path = Some(serialized),
-            ArtifactKind::Pptx => response.pptx_path = Some(serialized),
+            ArtifactKind::Emf => response.output.emf_path = Some(serialized),
+            ArtifactKind::Png => response.output.png_path = Some(serialized),
+            ArtifactKind::Pptx => response.output.pptx_path = Some(serialized),
         }
         published.push(path);
     }
-    if response.result.is_empty() && response.target_mode.as_deref() == Some("mathtype") {
-        if let Some(path) = &response.emf_path {
+    if response.result.is_empty() && response.output.target_mode.as_deref() == Some("mathtype") {
+        if let Some(path) = &response.output.emf_path {
             response.result.clone_from(path);
         }
     }
@@ -200,20 +202,20 @@ mod tests {
         let response =
             publish_snippet_in(directory.path(), "eqntide_snippet_test", picture()).unwrap();
         assert_eq!(
-            std::fs::read(response.emf_path.as_ref().unwrap()).unwrap(),
+            std::fs::read(response.output.emf_path.as_ref().unwrap()).unwrap(),
             b"vector"
         );
         assert_eq!(
-            std::fs::read(response.png_path.as_ref().unwrap()).unwrap(),
+            std::fs::read(response.output.png_path.as_ref().unwrap()).unwrap(),
             b"raster"
         );
-        assert_eq!(response.result, *response.emf_path.as_ref().unwrap());
+        assert_eq!(response.result, *response.output.emf_path.as_ref().unwrap());
         super::super::session::sweep_stale_snippet_files_in(
             directory.path(),
             std::time::Duration::ZERO,
         );
-        assert!(!Path::new(response.emf_path.as_ref().unwrap()).exists());
-        assert!(!Path::new(response.png_path.as_ref().unwrap()).exists());
+        assert!(!Path::new(response.output.emf_path.as_ref().unwrap()).exists());
+        assert!(!Path::new(response.output.png_path.as_ref().unwrap()).exists());
         assert_eq!(std::fs::read(unrelated).unwrap(), b"keep");
     }
 
@@ -248,8 +250,8 @@ mod tests {
         };
         let response = publish_snippet_in(&unavailable, "eqntide_snippet_test", output).unwrap();
         assert_eq!(response.result, "flat-opc");
-        assert!(response.emf_path.is_none());
-        assert!(response.width_pt.is_none());
+        assert!(response.output.emf_path.is_none());
+        assert!(response.output.width_pt.is_none());
     }
 
     #[test]
@@ -288,9 +290,9 @@ mod tests {
             0o700
         );
         let published = publish_snippet_in(&verified, "eqntide_snippet_owned", picture()).unwrap();
-        assert!(Path::new(published.emf_path.as_ref().unwrap()).is_file());
+        assert!(Path::new(published.output.emf_path.as_ref().unwrap()).is_file());
         super::super::session::sweep_stale_snippet_files_in(&verified, std::time::Duration::ZERO);
-        assert!(!Path::new(published.emf_path.as_ref().unwrap()).exists());
+        assert!(!Path::new(published.output.emf_path.as_ref().unwrap()).exists());
 
         // 2. Symlink at fallback path aborts before publish or sweep without modifying target.
         let symlink_temp = tempfile::tempdir().unwrap();

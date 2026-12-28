@@ -36,7 +36,7 @@ fn dfrac_converts_through_both_office_toggle_targets() {
             recovered.iter().iter().any(|node| node.tag == "mfrac"),
             "{to}"
         );
-        if let Some(path) = response.emf_path {
+        if let Some(path) = response.output.emf_path {
             std::fs::remove_file(path).unwrap();
         }
     }
@@ -109,7 +109,7 @@ fn convert_snippet_rejects_target_unsupported_constructs_with_422() {
         })
         .expect(source);
         assert!(res.result.contains("Equation.DSMT4"));
-        if let Some(path) = res.emf_path {
+        if let Some(path) = res.output.emf_path {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -157,20 +157,21 @@ fn convert_snippet_picture_emits_emf_png_dimensions_and_metadata() {
     .expect("picture snippet conversion");
 
     assert_eq!(response.status, "ok");
-    assert_eq!(response.target_mode.as_deref(), Some("mathtype"));
-    assert!(response.pptx_path.is_none());
-    assert!(response.omml.is_none());
-    assert!(response.width_pt.is_some_and(|val| val > 0.0));
-    assert!(response.height_pt.is_some_and(|val| val > 0.0));
-    assert!(response.depth_pt.is_some());
+    assert_eq!(response.output.target_mode.as_deref(), Some("mathtype"));
+    assert!(response.output.pptx_path.is_none());
+    assert!(response.output.omml.is_none());
+    assert!(response.output.width_pt.is_some_and(|val| val > 0.0));
+    assert!(response.output.height_pt.is_some_and(|val| val > 0.0));
+    assert!(response.output.depth_pt.is_some());
     assert!(response
+        .output
         .mathml
         .as_deref()
         .is_some_and(|xml| xml.contains("<mfrac>")));
-    assert_eq!(response.latex.as_deref(), Some(r"\frac{a}{b}"));
+    assert_eq!(response.output.latex.as_deref(), Some(r"\frac{a}{b}"));
 
-    let emf_path = response.emf_path.expect("emf_path");
-    let png_path = response.png_path.expect("png_path");
+    let emf_path = response.output.emf_path.expect("emf_path");
+    let png_path = response.output.png_path.expect("png_path");
     let emf_bytes = std::fs::read(&emf_path).expect("read EMF");
     let png_bytes = std::fs::read(&png_path).expect("read PNG");
     let mtef = eqntide::extract_mtef_from_emf(&emf_bytes).expect("embedded MTEF");
@@ -193,20 +194,22 @@ fn convert_snippet_pptx_omml_emits_valid_single_slide_package() {
     .expect("pptx_omml snippet conversion");
 
     assert_eq!(response.status, "ok");
-    assert_eq!(response.target_mode.as_deref(), Some("omml"));
-    assert!(response.emf_path.is_none());
-    assert!(response.png_path.is_none());
+    assert_eq!(response.output.target_mode.as_deref(), Some("omml"));
+    assert!(response.output.emf_path.is_none());
+    assert!(response.output.png_path.is_none());
     assert!(response
+        .output
         .omml
         .as_deref()
         .is_some_and(|xml| xml.contains("<m:oMath")));
     assert!(response
+        .output
         .mathml
         .as_deref()
         .is_some_and(|xml| xml.contains("<msup>")));
-    assert!(response.latex.is_some());
+    assert!(response.output.latex.is_some());
 
-    let pptx_path = response.pptx_path.expect("pptx_path");
+    let pptx_path = response.output.pptx_path.expect("pptx_path");
     let file = std::fs::File::open(&pptx_path).expect("open pptx");
     let mut archive = zip::ZipArchive::new(file).expect("valid zip");
     for required in [
@@ -434,24 +437,25 @@ fn convert_snippets_picture_and_pptx_targets_populate_artifacts() {
     assert_eq!(resp.summary.converted, 2);
 
     let pic = &resp.results[0];
-    assert_eq!(pic.target_mode.as_deref(), Some("mathtype"));
-    assert!(pic.width_pt.is_some_and(|val| val > 0.0));
-    assert!(pic.height_pt.is_some_and(|val| val > 0.0));
-    assert!(pic.depth_pt.is_some());
-    let emf_path = pic.emf_path.as_deref().expect("emf_path");
-    let png_path = pic.png_path.as_deref().expect("png_path");
+    assert_eq!(pic.output.target_mode.as_deref(), Some("mathtype"));
+    assert!(pic.output.width_pt.is_some_and(|val| val > 0.0));
+    assert!(pic.output.height_pt.is_some_and(|val| val > 0.0));
+    assert!(pic.output.depth_pt.is_some());
+    let emf_path = pic.output.emf_path.as_deref().expect("emf_path");
+    let png_path = pic.output.png_path.as_deref().expect("png_path");
     assert!(std::path::Path::new(emf_path).is_file());
     assert!(std::path::Path::new(png_path).is_file());
     let _ = std::fs::remove_file(emf_path);
     let _ = std::fs::remove_file(png_path);
 
     let pptx = &resp.results[1];
-    assert_eq!(pptx.target_mode.as_deref(), Some("omml"));
+    assert_eq!(pptx.output.target_mode.as_deref(), Some("omml"));
     assert!(pptx
+        .output
         .omml
         .as_deref()
         .is_some_and(|xml| xml.contains("m:oMath")));
-    let pptx_path = pptx.pptx_path.as_deref().expect("pptx_path");
+    let pptx_path = pptx.output.pptx_path.as_deref().expect("pptx_path");
     assert!(std::path::Path::new(pptx_path).is_file());
     let _ = std::fs::remove_file(pptx_path);
 }

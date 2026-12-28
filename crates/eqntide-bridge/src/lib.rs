@@ -26,16 +26,18 @@ pub mod macos_wps;
 pub mod protocol;
 pub mod server;
 pub mod session;
+mod text;
 pub mod uri;
 
 pub use protocol::*;
 pub use server::{
-    bridge_token_path, load_or_create_bridge_token, start_bridge_server,
-    start_bridge_server_with_callback, start_bridge_server_with_callbacks,
-    start_bridge_server_with_token, start_bridge_server_with_window_requests, sync_ui_language,
-    sync_ui_language_in, ui_language_path, user_data_dir, DesktopWindowRequest,
-    DialogRequestCallback, ServerHandle, WindowCallback, WindowRequestCallback,
-    BRIDGE_TOKEN_HEADER, DEFAULT_HOST, DEFAULT_PORT,
+    bridge_token_path, load_or_create_bridge_token, start_bridge_server, sync_ui_language,
+    sync_ui_language_in, ui_language_path, user_data_dir, BridgeServerConfig, DesktopWindowRequest,
+    DialogRequestCallback, ServerHandle, WindowRequestCallback, BRIDGE_TOKEN_HEADER, DEFAULT_HOST,
+    DEFAULT_PORT,
 };
-pub use session::{DiagnosticCallback, DiagnosticEvent, SessionManager, SessionState};
+pub use session::{
+    DiagnosticCallback, DiagnosticEvent, NewSessionRequest, SessionManager, SessionSnapshot,
+    SessionState,
+};
 pub use uri::{format_custom_uri, is_valid_session_id, parse_custom_uri, CustomUriAction};

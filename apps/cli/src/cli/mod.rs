@@ -19,8 +19,7 @@ static LOGGER: StderrLogger = StderrLogger;
 
 /// Convert equations in a .docx file or directory between OMML and MathType OLE objects.
 #[derive(Parser, Debug)]
-#[cfg_attr(target_os = "macos", command(version = eqntide::version::release_version()))]
-#[cfg_attr(not(target_os = "macos"), command(version))]
+#[command(version = eqntide::version::release_version())]
 #[command(
     name = "eqntide-cli",
     about = "Convert equations in a .docx file or directory (recursively) between OMML and MathType OLE objects."
@@ -218,7 +217,7 @@ where
             return 1;
         }
         let _ = writeln!(out, "Starting local bridge server on http://{addr} ...");
-        match eqntide_bridge::start_bridge_server(&addr) {
+        match eqntide_bridge::start_bridge_server(eqntide_bridge::BridgeServerConfig::new(&addr)) {
             Ok(handle) => {
                 if let Some(ref dir) = args.error_report_dir {
                     if let Some(resolved) =
@@ -325,10 +324,10 @@ fn parse_font_size(raw: &str) -> Result<FontSizeArg, String> {
     let size: f32 = raw
         .parse()
         .map_err(|_| format!("'{raw}' is not a number"))?;
-    if (4.0..=72.0).contains(&size) {
+    if (1.0..=200.0).contains(&size) {
         Ok(FontSizeArg(Some(size)))
     } else {
-        Err("font size must be between 4 and 72 points".into())
+        Err("font size must be between 1.0 and 200.0 points".into())
     }
 }
 

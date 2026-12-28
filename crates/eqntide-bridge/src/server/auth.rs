@@ -215,22 +215,12 @@ pub(super) fn sync_wps_addin_token_in_dirs(token: &str, dirs: &[PathBuf]) {
     }
 }
 
-fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
-    }
-    Ok(())
-}
-
 fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = path
         .parent()
         .filter(|parent_dir| !parent_dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    ensure_private_dir(parent)?;
+    eqntide::config::ensure_private_dir(parent)?;
     write_private_file_in(parent, path, bytes)
 }
 

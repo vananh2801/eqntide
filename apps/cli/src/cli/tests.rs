@@ -16,11 +16,7 @@ fn help_and_version_succeed_on_stdout_without_an_input() {
             assert!(output.contains("Usage:"));
             assert!(output.contains("--server"));
         } else {
-            let version = if cfg!(target_os = "macos") {
-                eqntide::version::release_version()
-            } else {
-                env!("CARGO_PKG_VERSION")
-            };
+            let version = eqntide::version::release_version();
             assert_eq!(output, format!("eqntide-cli {version}\n"));
         }
     }
@@ -733,7 +729,7 @@ fn font_size_accepts_auto_and_bounded_fixed_values() {
             .0,
         Some(14.0)
     );
-    for invalid in ["999", "abc", "NaN"] {
+    for invalid in ["0.5", "201", "abc", "NaN"] {
         assert!(Args::try_parse_from(["eqntide", "input.docx", "--font-size", invalid]).is_err());
     }
 }

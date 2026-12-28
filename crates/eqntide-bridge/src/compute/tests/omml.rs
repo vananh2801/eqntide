@@ -97,7 +97,7 @@ fn oversized_matrix_errors_are_isolated_without_successful_output() {
         assert!(response.results[0].ok);
         assert!(!response.results[1].ok);
         assert!(response.results[1].result.is_none());
-        assert!(response.results[1].omml.is_none());
+        assert!(response.results[1].output.omml.is_none());
         assert!(response.results[1]
             .error
             .as_ref()

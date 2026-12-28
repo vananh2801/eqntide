@@ -7,7 +7,6 @@ use update::handle_session_update;
 
 use tiny_http::{Method, Request};
 
-use eqntide::diagnostics::{ReportContext, ReportEntry};
 use eqntide::latex::parse_latex_with_scopes;
 use eqntide::service::decode_input_with_source;
 
@@ -17,11 +16,12 @@ use super::super::protocol::{
 };
 use super::super::session::{
     decode_diagnostic_binary_payload, infer_session_operation, truncate_diagnostic_preview,
-    DiagnosticEvent, SessionManager, SessionState,
+    DiagnosticEvent, NewSessionRequest, SessionManager, SessionSnapshot, SessionState,
 };
 use super::http::{
     body_error_response, error_response, json_response, parse_query_param, read_body, HttpResponse,
 };
+use super::reports::{record_event_report, ReportDetails};
 use super::{
     spawn_desktop_action, spawn_desktop_editor, DesktopWindowRequest, WindowRequestCallback,
     SESSION_MAX_AGE,
@@ -51,20 +51,20 @@ pub(super) fn handle_session_route(
                 && route_path != "/session/latest" =>
         {
             let session_id = route_path.strip_prefix("/session/").unwrap_or("");
-            Some(match session_mgr.get_session(session_id) {
-                Some((mathml, latex, font_pt)) => json_response(
+            Some(match session_mgr.snapshot(session_id) {
+                Some(snapshot) => json_response(
                     200,
                     &serde_json::json!({
                         "status": "ok",
                         "session_id": session_id,
-                        "mathml": mathml,
-                        "latex": latex,
-                        "font_pt": font_pt,
-                        "target_mode": session_mgr.metadata(session_id).map(|meta| meta.0),
-                        "state": session_mgr.metadata(session_id).map(|meta| meta.1),
-                        "source_app": session_mgr.source_app(session_id),
-                        "operation": session_mgr.operation(session_id),
-                        "action_id": session_mgr.action_id(session_id),
+                        "mathml": snapshot.initial_mathml,
+                        "latex": snapshot.initial_latex,
+                        "font_pt": snapshot.initial_font_pt,
+                        "target_mode": snapshot.target_mode,
+                        "state": snapshot.state,
+                        "source_app": snapshot.source_app,
+                        "operation": snapshot.operation,
+                        "action_id": snapshot.action_id,
                     }),
                     origin,
                 ),
@@ -128,7 +128,7 @@ pub(super) fn handle_window_show(
         .session_id
         .filter(|id| !id.is_empty())
         .unwrap_or_default();
-    eprintln!("POST /window/show for session_id='{session_id}'");
+    log::info!("POST /window/show for session_id='{session_id}'");
 
     let (mathml, latex, font_pt) = if session_id.is_empty() {
         (None, None, None)
@@ -155,6 +155,60 @@ pub(super) fn handle_window_show(
         &serde_json::json!({ "status": "ok", "session_id": session_id }),
         origin,
     )
+}
+
+#[derive(Default)]
+struct SessionErrorContext<'a> {
+    session_id: Option<&'a str>,
+    action_id: Option<&'a str>,
+    source_app: Option<&'a str>,
+    operation: Option<&'a str>,
+    target_mode: Option<&'a str>,
+    font_pt: Option<f32>,
+}
+
+impl<'a> SessionErrorContext<'a> {
+    fn from_snapshot(session_id: &'a str, snapshot: &'a SessionSnapshot) -> Self {
+        Self {
+            session_id: Some(session_id),
+            action_id: snapshot.action_id.as_deref(),
+            source_app: snapshot.source_app.as_deref(),
+            operation: Some(&snapshot.operation),
+            target_mode: Some(&snapshot.target_mode),
+            font_pt: snapshot.initial_font_pt,
+        }
+    }
+
+    fn event(&self, stage: &str, status: u16, message: &str) -> DiagnosticEvent {
+        DiagnosticEvent {
+            source: "server".into(),
+            action_id: self.action_id.map(str::to_owned),
+            session_id: self.session_id.map(str::to_owned),
+            source_app: self.source_app.map(str::to_owned),
+            operation: self.operation.map(str::to_owned),
+            stage: stage.to_owned(),
+            status: Some(status),
+            message: message.to_owned(),
+            context_preview: None,
+        }
+    }
+
+    fn record(
+        &self,
+        session_mgr: &SessionManager,
+        mut event: DiagnosticEvent,
+        mut details: ReportDetails<'a>,
+    ) {
+        event.context_preview = details
+            .text_payload
+            .map(|(_, text)| truncate_diagnostic_preview(text));
+        session_mgr.emit_diagnostic(event.clone());
+        details.default_operation = "edit";
+        details.trim_metadata = true;
+        details.target_mode = self.target_mode;
+        details.font_pt = self.font_pt;
+        record_event_report(session_mgr, &event, details);
+    }
 }
 
 fn handle_session_open(
@@ -187,19 +241,17 @@ fn handle_session_open(
         Ok(request) => request,
         Err(error) => {
             let msg = format!("invalid JSON payload: {error}");
-            record_session_error(
+            let context = SessionErrorContext {
+                operation: Some("insert"),
+                ..SessionErrorContext::default()
+            };
+            context.record(
                 session_mgr,
-                "session_open",
-                None,
-                None,
-                None,
-                Some("insert"),
-                None,
-                None,
-                400,
-                &msg,
-                Some(("json", &body)),
-                None,
+                context.event("session_open", 400, &msg),
+                ReportDetails {
+                    text_payload: Some(("json", &body)),
+                    ..ReportDetails::default()
+                },
             );
             return error_response(400, &msg, origin);
         }
@@ -207,10 +259,14 @@ fn handle_session_open(
     let trimmed_data = open_req.data.trim();
     let operation = infer_session_operation(open_req.operation.as_deref(), trimmed_data.is_empty());
     let session_id = SessionManager::next_session_id();
-    eprintln!(
-        "POST /session/open received payload len={}",
-        trimmed_data.len()
-    );
+    let error_context = SessionErrorContext {
+        session_id: Some(&session_id),
+        action_id: open_req.action_id.as_deref(),
+        source_app: open_req.source_app.as_deref(),
+        operation: Some(&operation),
+        target_mode: Some(&open_req.target_mode),
+        font_pt: open_req.font_pt,
+    };
     log::info!(
         "POST /session/open received payload len={}",
         trimmed_data.len()
@@ -226,19 +282,13 @@ fn handle_session_open(
             Err(error) => {
                 let clean = trimmed_data.trim_matches('$').trim().to_string();
                 let msg = format!("could not parse LaTeX equation data: {error}");
-                record_session_error(
+                error_context.record(
                     session_mgr,
-                    "session_open",
-                    Some(&session_id),
-                    open_req.action_id.as_deref(),
-                    open_req.source_app.as_deref(),
-                    Some(&operation),
-                    Some(&open_req.target_mode),
-                    open_req.font_pt,
-                    422,
-                    &msg,
-                    Some(("latex", trimmed_data)),
-                    None,
+                    error_context.event("session_open", 422, &msg),
+                    ReportDetails {
+                        text_payload: Some(("latex", trimmed_data)),
+                        ..ReportDetails::default()
+                    },
                 );
                 (String::new(), Some(clean))
             }
@@ -251,14 +301,13 @@ fn handle_session_open(
                 let latex = decoded
                     .verified_source
                     .unwrap_or_else(|| decoded.math.to_latex());
-                eprintln!(
+                log::info!(
                     "POST /session/open decoded equation (latex_len={})",
                     latex.len()
                 );
                 (decoded.math.to_xml(), Some(latex))
             }
             Err(error) => {
-                eprintln!("POST /session/open could not parse equation data: {error}");
                 log::warn!(
                     "Could not parse equation data in /session/open ({error}), opening session as empty canvas"
                 );
@@ -269,33 +318,30 @@ fn handle_session_open(
                 } else {
                     None
                 };
-                record_session_error(
+                error_context.record(
                     session_mgr,
-                    "session_open",
-                    Some(&session_id),
-                    open_req.action_id.as_deref(),
-                    open_req.source_app.as_deref(),
-                    Some(&operation),
-                    Some(&open_req.target_mode),
-                    open_req.font_pt,
-                    422,
-                    &msg,
-                    text,
-                    binary,
+                    error_context.event("session_open", 422, &msg),
+                    ReportDetails {
+                        text_payload: text,
+                        binary_payload: binary,
+                        ..ReportDetails::default()
+                    },
                 );
                 (String::new(), None)
             }
         }
     };
-    let session_id = match session_mgr.try_create_session_with_context_and_id(
-        session_id,
-        mathml.clone(),
-        latex.clone(),
-        open_req.font_pt,
-        &open_req.target_mode,
-        open_req.source_app.clone(),
-        open_req.action_id.clone(),
-        operation,
+    let session_id = match session_mgr.try_create_session(
+        NewSessionRequest {
+            id: Some(session_id),
+            initial_mathml: mathml.clone(),
+            initial_latex: latex.clone(),
+            initial_font_pt: open_req.font_pt,
+            target_mode: Some(open_req.target_mode.clone()),
+            source_app: open_req.source_app.clone(),
+            action_id: open_req.action_id.clone(),
+            operation: Some(operation),
+        },
         SESSION_MAX_AGE,
     ) {
         Ok(session_id) => session_id,
@@ -345,36 +391,12 @@ fn handle_session_wait(
         .unwrap_or(300)
         .clamp(1, 300);
     match session_mgr.wait_session(session_id, Duration::from_secs(timeout_secs)) {
-        Some(SessionState::Ready {
-            target_mode,
-            mathml,
-            latex,
-            flat_opc,
-            omml,
-            emf_path,
-            png_path,
-            pptx_path,
-            width_pt,
-            height_pt,
-            depth_pt,
-            font_pt,
-        }) => json_response(
+        Some(SessionState::Ready(output)) => json_response(
             200,
             &SessionWaitResponse {
                 status: "ready".into(),
                 session_id: session_id.into(),
-                target_mode: Some(target_mode),
-                mathml: Some(mathml),
-                latex,
-                flat_opc: Some(flat_opc),
-                omml: Some(omml),
-                emf_path,
-                png_path,
-                pptx_path,
-                width_pt,
-                height_pt,
-                depth_pt,
-                font_pt,
+                output: Some(output),
             },
             origin,
         ),
@@ -436,18 +458,7 @@ fn session_wait_empty_response(
         &SessionWaitResponse {
             status: status.into(),
             session_id: session_id.into(),
-            target_mode: None,
-            mathml: None,
-            latex: None,
-            flat_opc: None,
-            omml: None,
-            emf_path: None,
-            png_path: None,
-            pptx_path: None,
-            width_pt: None,
-            height_pt: None,
-            depth_pt: None,
-            font_pt: None,
+            output: None,
         },
         origin,
     )
@@ -466,17 +477,11 @@ fn handle_session_cancel(
         })
         .unwrap_or("");
     if let Err(error) = session_mgr.cancel_session(session_id) {
-        emit_session_error(
-            session_mgr,
-            "session_cancel",
-            Some(session_id),
-            None,
-            None,
-            None,
-            404,
-            error,
-            None,
-        );
+        let context = SessionErrorContext {
+            session_id: Some(session_id),
+            ..SessionErrorContext::default()
+        };
+        session_mgr.emit_diagnostic(context.event("session_cancel", 404, error));
         return error_response(404, error, origin);
     }
     json_response(
@@ -512,85 +517,5 @@ fn handle_session_ack(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn record_session_error(
-    session_mgr: &SessionManager,
-    stage: &str,
-    session_id: Option<&str>,
-    action_id: Option<&str>,
-    source_app: Option<&str>,
-    operation: Option<&str>,
-    target_mode: Option<&str>,
-    font_pt: Option<f32>,
-    status: u16,
-    message: &str,
-    text_payload: Option<(&str, &str)>,
-    binary_payload: Option<(String, Vec<u8>)>,
-) {
-    let event = DiagnosticEvent {
-        source: "server".into(),
-        action_id: action_id.map(str::to_owned),
-        session_id: session_id.map(str::to_owned),
-        source_app: source_app.map(str::to_owned),
-        operation: operation.map(str::to_owned),
-        stage: stage.to_owned(),
-        status: Some(status),
-        message: message.to_owned(),
-        context_preview: text_payload.map(|(_, content)| truncate_diagnostic_preview(content)),
-    };
-    session_mgr.emit_diagnostic(event.clone());
-    let op = operation
-        .map(str::trim)
-        .filter(|val| !val.is_empty())
-        .unwrap_or("edit")
-        .to_owned();
-    let runner = source_app
-        .map(str::trim)
-        .filter(|val| !val.is_empty())
-        .unwrap_or("bridge")
-        .to_owned();
-    let context = ReportContext {
-        operation: op,
-        runner: Some(runner),
-        target_mode: target_mode.map(str::to_owned),
-        font_pt,
-    };
-    let entry = ReportEntry {
-        stage: stage.to_owned(),
-        message: message.to_owned(),
-        document_name: None,
-        part_name: None,
-        equation_index: None,
-        status: Some(status),
-        source: Some("server".to_owned()),
-        text_payload_label: text_payload.map(|(label, _)| label.to_owned()),
-        text_payload: text_payload.map(|(_, content)| content.to_owned()),
-        binary_payload,
-    };
-    session_mgr.record_diagnostic_report(&event, context, entry);
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_session_error(
-    session_mgr: &SessionManager,
-    stage: &str,
-    session_id: Option<&str>,
-    action_id: Option<&str>,
-    source_app: Option<&str>,
-    operation: Option<&str>,
-    status: u16,
-    message: &str,
-    preview: Option<&str>,
-) {
-    session_mgr.emit_diagnostic(DiagnosticEvent {
-        source: "server".into(),
-        action_id: action_id.map(str::to_owned),
-        session_id: session_id.map(str::to_owned),
-        source_app: source_app.map(str::to_owned),
-        operation: operation.map(str::to_owned),
-        stage: stage.to_owned(),
-        status: Some(status),
-        message: message.to_owned(),
-        context_preview: preview.map(truncate_diagnostic_preview),
-    });
-}
+#[cfg(test)]
+mod tests;

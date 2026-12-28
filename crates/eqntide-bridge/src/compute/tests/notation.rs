@@ -66,10 +66,10 @@ fn snippet_and_batch_render_textbook_previews_and_keep_canonical_omml_and_mtef()
                         );
                     }
                 }
-                if let Some(latex) = &response.latex {
+                if let Some(latex) = &response.output.latex {
                     assert_eq!(*latex, formula, "{target}");
                 }
-                if let Some(mathml) = &response.mathml {
+                if let Some(mathml) = &response.output.mathml {
                     assert_eq!(*mathml, canonical.to_xml(), "{target}");
                 }
                 match target {
@@ -83,7 +83,7 @@ fn snippet_and_batch_render_textbook_previews_and_keep_canonical_omml_and_mtef()
                     }
                     _ => {}
                 }
-                if let Some(emf_path) = response.emf_path {
+                if let Some(emf_path) = response.output.emf_path {
                     let emf_bytes = std::fs::read(&emf_path).unwrap();
                     let mtef = eqntide::extract_mtef_from_emf(&emf_bytes).unwrap();
                     assert_eq!(
@@ -124,7 +124,7 @@ fn snippet_and_batch_render_textbook_previews_and_keep_canonical_omml_and_mtef()
                     }
                     let _ = std::fs::remove_file(emf_path);
                 }
-                if let Some(png_path) = response.png_path {
+                if let Some(png_path) = response.output.png_path {
                     if !changes_preview {
                         let png_bytes = std::fs::read(&png_path).unwrap();
                         if notation == SymbolNotation::Ams {
@@ -141,7 +141,7 @@ fn snippet_and_batch_render_textbook_previews_and_keep_canonical_omml_and_mtef()
                     }
                     let _ = std::fs::remove_file(png_path);
                 }
-                if let Some(pptx_path) = response.pptx_path {
+                if let Some(pptx_path) = response.output.pptx_path {
                     let bytes = std::fs::read(&pptx_path).unwrap();
                     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
                     let mut slide = String::new();

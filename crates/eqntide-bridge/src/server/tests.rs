@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
+use crate::session::NewSessionRequest;
+
 use super::super::protocol::*;
 use super::super::session::SessionState;
 use super::*;
@@ -133,7 +135,8 @@ fn origin_policy_after_legacy_desktop_removal() {
 
 #[test]
 fn test_server_health_and_cors() {
-    let server_handle = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let server_handle =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
     let addr = server_handle.addr();
 
     // 1. Test OPTIONS preflight (PNA & CORS)
@@ -171,7 +174,8 @@ fn test_server_health_and_cors() {
 
 #[test]
 fn test_security_dns_rebinding_and_missing_host_rejected() {
-    let server_handle = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let server_handle =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
     let addr = server_handle.addr();
 
     // Send a request with spoofed/malicious Host header
@@ -192,7 +196,8 @@ fn test_security_dns_rebinding_and_missing_host_rejected() {
 
 #[test]
 fn test_security_untrusted_and_null_origin_rejected() {
-    let server_handle = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let server_handle =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
     let addr = server_handle.addr();
 
     for bad_origin in [
@@ -215,7 +220,8 @@ fn test_security_untrusted_and_null_origin_rejected() {
 
 #[test]
 fn test_security_office_add_in_origin_allowed() {
-    let server_handle = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let server_handle =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
     let addr = server_handle.addr();
 
     // Send request from official Microsoft Office Add-in host
@@ -234,7 +240,8 @@ fn test_security_office_add_in_origin_allowed() {
 
 #[test]
 fn test_session_lifecycle_longpoll() {
-    let server_handle = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let server_handle =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
     let addr = server_handle.addr();
     let token = server_handle.auth_token().to_owned();
 
@@ -281,18 +288,18 @@ fn test_session_lifecycle_longpoll() {
     // 4. Verify the waiting thread woke up with the result
     let wait_result = wait_handle.join().expect("thread join");
     assert_eq!(wait_result.status, "ready");
-    assert!(wait_result
-        .flat_opc
-        .as_ref()
-        .unwrap()
-        .contains("pkg:package"));
-    assert!(wait_result.omml.as_ref().unwrap().contains("m:oMath"));
+    let output = wait_result.output.unwrap();
+    assert!(output.flat_opc.contains("pkg:package"));
+    assert!(output.omml.contains("m:oMath"));
 }
 
 #[test]
 fn session_output_honors_the_saved_mode_for_insert_and_edit() {
-    let server =
-        start_bridge_server_with_window_requests("127.0.0.1:0", Some(Arc::new(|_| {}))).unwrap();
+    let server = start_bridge_server(BridgeServerConfig {
+        window_callback: Some(Arc::new(|_| {})),
+        ..BridgeServerConfig::new("127.0.0.1:0")
+    })
+    .unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
     for (initial, saved, data) in [
@@ -318,7 +325,8 @@ fn session_output_honors_the_saved_mode_for_insert_and_edit() {
         assert_eq!(response.status, 200);
         let result: SessionWaitResponse = serde_json::from_str(&response.body).unwrap();
         assert_eq!(result.status, "ready");
-        let package = result.flat_opc.unwrap();
+        let result = result.output.unwrap();
+        let package = &result.flat_opc;
         if saved == "omml" {
             assert!(package.contains("m:oMath"));
             assert!(!package.contains("Equation.DSMT4"));
@@ -346,7 +354,8 @@ fn session_output_honors_the_saved_mode_for_insert_and_edit() {
 
 #[test]
 fn test_convert_snippet_stateless() {
-    let server_handle = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let server_handle =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
     let addr = server_handle.addr();
     let token = server_handle.auth_token().to_owned();
 
@@ -395,7 +404,8 @@ fn test_convert_snippet_stateless() {
 
 #[test]
 fn test_session_open_with_mathml_generates_latex() {
-    let server_handle = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let server_handle =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
     let addr = server_handle.addr();
     let token = server_handle.auth_token().to_owned();
 
@@ -414,7 +424,8 @@ fn test_session_open_with_mathml_generates_latex() {
 
 #[test]
 fn test_server_serves_addin_files() {
-    let server_handle = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let server_handle =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
     let addr = server_handle.addr();
     let token = server_handle.auth_token().to_owned();
 
@@ -458,12 +469,16 @@ fn test_server_serves_addin_files() {
 }
 
 #[test]
-fn native_callback_receives_batch_tab_and_legacy_callback_remains_compatible() {
+fn window_callback_receives_batch_tab_and_focus_only_requests() {
     let (tx, rx) = std::sync::mpsc::channel();
     let callback: WindowRequestCallback = Arc::new(move |req| {
         tx.send(req).unwrap();
     });
-    let server = start_bridge_server_with_window_requests("127.0.0.1:0", Some(callback)).unwrap();
+    let server = start_bridge_server(BridgeServerConfig {
+        window_callback: Some(callback),
+        ..BridgeServerConfig::new("127.0.0.1:0")
+    })
+    .unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
     let body = r#"{"tab":"batch"}"#;
@@ -482,13 +497,6 @@ fn native_callback_receives_batch_tab_and_legacy_callback_remains_compatible() {
             .as_deref(),
         Some("batch")
     );
-    let (tx, rx) = std::sync::mpsc::channel();
-    let callback: WindowCallback = Arc::new(move |id, _, _, _| {
-        tx.send(id.to_owned()).unwrap();
-    });
-    let legacy = start_bridge_server_with_callback("127.0.0.1:0", Some(callback)).unwrap();
-    let addr = legacy.addr();
-    let token = legacy.auth_token().to_owned();
     let response = send_raw_http(
         addr,
         &format!(
@@ -496,20 +504,26 @@ fn native_callback_receives_batch_tab_and_legacy_callback_remains_compatible() {
         ),
     );
     assert_eq!(response.status, 200);
-    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "");
+    let focus = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(focus.session_id.is_empty());
+    assert!(focus.tab.is_none());
 }
 
 #[test]
 fn session_get_preserves_target_and_reports_completed_state() {
-    let callback: WindowCallback = Arc::new(|_, _, _, _| {});
-    let server = start_bridge_server_with_callback("127.0.0.1:0", Some(callback)).unwrap();
+    let callback: WindowRequestCallback = Arc::new(|_| {});
+    let server = start_bridge_server(BridgeServerConfig {
+        window_callback: Some(callback),
+        ..BridgeServerConfig::new("127.0.0.1:0")
+    })
+    .unwrap();
     let token = server.auth_token().to_owned();
-    let id = server.session_manager().create_session_with_target(
-        "<math><mi>x</mi></math>".into(),
-        None,
-        Some(14.0),
-        "mathtype",
-    );
+    let id = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: "<math><mi>x</mi></math>".into(),
+        initial_font_pt: Some(14.0),
+        target_mode: Some("mathtype".into()),
+        ..NewSessionRequest::default()
+    });
     let addr = server.addr();
     let get = || {
         send_raw_http(
@@ -520,8 +534,21 @@ fn session_get_preserves_target_and_reports_completed_state() {
         )
     };
     let response: serde_json::Value = serde_json::from_str(&get().body).unwrap();
-    assert_eq!(response["target_mode"], "mathtype");
-    assert_eq!(response["state"], "waiting");
+    assert_eq!(
+        response,
+        serde_json::json!({
+            "status": "ok",
+            "session_id": id,
+            "mathml": "<math><mi>x</mi></math>",
+            "latex": null,
+            "font_pt": 14.0,
+            "target_mode": "mathtype",
+            "state": "waiting",
+            "source_app": null,
+            "operation": "edit",
+            "action_id": null,
+        })
+    );
     server.session_manager().cancel_session(&id).unwrap();
     let response: serde_json::Value = serde_json::from_str(&get().body).unwrap();
     assert_eq!(response["state"], "cancelled");
@@ -529,8 +556,12 @@ fn session_get_preserves_target_and_reports_completed_state() {
 
 #[test]
 fn presentation_sessions_force_mathtype_and_reject_omml_updates() {
-    let callback: WindowCallback = Arc::new(|_, _, _, _| {});
-    let server = start_bridge_server_with_callback("127.0.0.1:0", Some(callback)).unwrap();
+    let callback: WindowRequestCallback = Arc::new(|_| {});
+    let server = start_bridge_server(BridgeServerConfig {
+        window_callback: Some(callback),
+        ..BridgeServerConfig::new("127.0.0.1:0")
+    })
+    .unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
     let post = |path: &str, body: &str| {
@@ -564,7 +595,7 @@ fn presentation_sessions_force_mathtype_and_reject_omml_updates() {
 
 #[test]
 fn legacy_vba_convert_route_uses_the_native_snippet_service() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
     let body = r#"{"data":"x+1","from":"latex","to":"omml"}"#;
@@ -582,12 +613,13 @@ fn legacy_vba_convert_route_uses_the_native_snippet_service() {
 
 #[test]
 fn bridge_tracks_longpoll_until_its_response_is_written() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
-    let id = server
-        .session_manager()
-        .create_session("<math/>".into(), None, None);
+    let id = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        ..NewSessionRequest::default()
+    });
     let sid = id.clone();
     let request = std::thread::spawn(move || {
         send_raw_http(
@@ -612,17 +644,17 @@ fn bridge_tracks_longpoll_until_its_response_is_written() {
 
 #[test]
 fn session_update_validates_target_compatibility() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
 
     // 1. OMML session rejects longdiv with 422
-    let omml_sid = server.session_manager().create_session_with_target(
-        "<math/>".into(),
-        None,
-        Some(12.0),
-        "omml",
-    );
+    let omml_sid = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        initial_font_pt: Some(12.0),
+        target_mode: Some("omml".into()),
+        ..NewSessionRequest::default()
+    });
     let body = serde_json::json!({
         "mathml": "<math><menclose notation=\"longdiv\"><mn>144</mn></menclose></math>",
         "target_mode": "omml",
@@ -639,12 +671,12 @@ fn session_update_validates_target_compatibility() {
     assert_eq!(resp.status, 422, "body: {}", resp.body);
 
     // 2. MathType session accepts longdiv with 200
-    let mt_sid = server.session_manager().create_session_with_target(
-        "<math/>".into(),
-        None,
-        Some(12.0),
-        "mathtype",
-    );
+    let mt_sid = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        initial_font_pt: Some(12.0),
+        target_mode: Some("mathtype".into()),
+        ..NewSessionRequest::default()
+    });
     let body_mt = serde_json::json!({
         "mathml": "<math><menclose notation=\"longdiv\"><mn>144</mn></menclose></math>",
         "target_mode": "mathtype",
@@ -662,12 +694,12 @@ fn session_update_validates_target_compatibility() {
     assert!(server.session_manager().remove_session(&mt_sid));
 
     // 3. MathType session rejects verticalstrike with 422
-    let mt_sid2 = server.session_manager().create_session_with_target(
-        "<math/>".into(),
-        None,
-        Some(12.0),
-        "mathtype",
-    );
+    let mt_sid2 = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        initial_font_pt: Some(12.0),
+        target_mode: Some("mathtype".into()),
+        ..NewSessionRequest::default()
+    });
     let body_vs = serde_json::json!({
         "mathml": "<math><menclose notation=\"verticalstrike\"><mi>x</mi></menclose></math>",
         "target_mode": "mathtype",
@@ -686,7 +718,7 @@ fn session_update_validates_target_compatibility() {
 
 #[test]
 fn unauthenticated_and_wrong_token_requests_are_rejected_with_401() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
 
     for (method, path, body) in [
@@ -723,7 +755,7 @@ fn addin_static_serving_blocks_traversal_and_drive_prefixes() {
     assert!(is_safe_relative_addin_path("main.js"));
     assert!(is_safe_relative_addin_path("assets/icons/tex-32.png"));
 
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     for bad_path in [
         "/wps-addin/C:/Windows/win.ini",
@@ -743,7 +775,7 @@ fn addin_static_serving_blocks_traversal_and_drive_prefixes() {
 
 #[test]
 fn open_folder_and_convert_document_routes_are_removed() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
 
@@ -764,7 +796,7 @@ fn open_folder_and_convert_document_routes_are_removed() {
 
 #[test]
 fn invalid_session_update_writes_no_emf_and_oversized_body_returns_413() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
 
@@ -800,7 +832,12 @@ fn token_persistence_and_stale_session_cleanup_remove_temp_emfs() {
     assert!(tok1.len() >= 32);
 
     let mgr = SessionManager::new();
-    let sid = mgr.create_session_with_target("<math/>".into(), None, Some(12.0), "mathtype");
+    let sid = mgr.create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        initial_font_pt: Some(12.0),
+        target_mode: Some("mathtype".into()),
+        ..NewSessionRequest::default()
+    });
     let emf_path = dir.join(format!("eqntide_{sid}.emf"));
     std::fs::write(&emf_path, b"emf-data").unwrap();
     mgr.update_session(
@@ -824,18 +861,18 @@ fn token_persistence_and_stale_session_cleanup_remove_temp_emfs() {
 
 #[test]
 fn session_artifacts_follow_host_requirements_and_cleanup_tracks_all_formats() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
 
     // 1. MathType session emits emf_path + png_path + mathml + latex + target_mode; remove_session deletes both.
-    let mt_sid = server.session_manager().create_session_with_source(
-        "<math/>".into(),
-        None,
-        Some(18.0),
-        "mathtype",
-        Some("powerpoint".into()),
-    );
+    let mt_sid = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        initial_font_pt: Some(18.0),
+        target_mode: Some("mathtype".into()),
+        source_app: Some("powerpoint".into()),
+        ..NewSessionRequest::default()
+    });
     let mt_body = serde_json::json!({
         "mathml": "<math><mi>a</mi><mo>+</mo><mi>b</mi></math>",
         "target_mode": "mathtype",
@@ -858,12 +895,10 @@ fn session_artifacts_follow_host_requirements_and_cleanup_tracks_all_formats() {
     );
     assert_eq!(mt_wait.status, 200);
     let mt_res: SessionWaitResponse = serde_json::from_str(&mt_wait.body).unwrap();
-    assert_eq!(mt_res.target_mode.as_deref(), Some("mathtype"));
+    let mt_res = mt_res.output.unwrap();
+    assert_eq!(mt_res.target_mode, "mathtype");
     assert!(mt_res.pptx_path.is_none());
-    assert!(mt_res
-        .mathml
-        .as_deref()
-        .is_some_and(|xml| xml.contains("<mi>a</mi>")));
+    assert!(mt_res.mathml.contains("<mi>a</mi>"));
     assert_eq!(mt_res.latex.as_deref(), Some("a+b"));
     let mt_emf = std::path::PathBuf::from(mt_res.emf_path.expect("emf_path"));
     let mt_png = std::path::PathBuf::from(mt_res.png_path.expect("png_path"));
@@ -874,12 +909,12 @@ fn session_artifacts_follow_host_requirements_and_cleanup_tracks_all_formats() {
     assert!(!mt_png.exists());
 
     // 2. Document OMML sessions return Flat OPC without slide files.
-    let omml_sid = server.session_manager().create_session_with_target(
-        "<math/>".into(),
-        None,
-        Some(18.0),
-        "omml",
-    );
+    let omml_sid = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        initial_font_pt: Some(18.0),
+        target_mode: Some("omml".into()),
+        ..NewSessionRequest::default()
+    });
     let omml_body = serde_json::json!({
         "mathml": "<math><mfrac><mi>x</mi><mi>y</mi></mfrac></math>",
         "target_mode": "omml",
@@ -902,22 +937,23 @@ fn session_artifacts_follow_host_requirements_and_cleanup_tracks_all_formats() {
     );
     assert_eq!(omml_wait.status, 200);
     let omml_res: SessionWaitResponse = serde_json::from_str(&omml_wait.body).unwrap();
-    assert_eq!(omml_res.target_mode.as_deref(), Some("omml"));
+    let omml_res = omml_res.output.unwrap();
+    assert_eq!(omml_res.target_mode, "omml");
     assert!(omml_res.emf_path.is_none());
     assert!(omml_res.png_path.is_none());
     assert_eq!(omml_res.latex.as_deref(), Some(r"\frac{x}{y}"));
     assert!(omml_res.pptx_path.is_none());
-    assert!(omml_res.flat_opc.as_deref().unwrap().contains("oMath"));
+    assert!(omml_res.flat_opc.as_str().contains("oMath"));
     server.session_manager().cancel_session(&omml_sid).unwrap();
 
     // 3. cleanup_stale also removes tracked .png and .pptx artifacts.
     let temp_dir = TestTempDir::new("eqntide_stale_slide");
-    let stale_sid = server.session_manager().create_session_with_target(
-        "<math/>".into(),
-        None,
-        Some(18.0),
-        "omml",
-    );
+    let stale_sid = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        initial_font_pt: Some(18.0),
+        target_mode: Some("omml".into()),
+        ..NewSessionRequest::default()
+    });
     let stale_png = temp_dir.path().join("stale.png");
     let stale_pptx = temp_dir.path().join("stale.pptx");
     std::fs::write(&stale_png, b"png").unwrap();
@@ -952,7 +988,7 @@ fn session_artifacts_follow_host_requirements_and_cleanup_tracks_all_formats() {
 
 #[test]
 fn target_sync_endpoints_enforce_auth_validation_and_settings_fallback() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
 
@@ -1051,7 +1087,7 @@ fn target_sync_endpoints_enforce_auth_validation_and_settings_fallback() {
 
 #[test]
 fn wps_slides_addin_serving_token_sync_and_snippet_sweep() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
 
     // 1. Valid /wps-slides-addin/* asset serves 200; traversal and secret paths return 404.
@@ -1112,7 +1148,7 @@ fn wps_slides_addin_serving_token_sync_and_snippet_sweep() {
 
 #[test]
 fn convert_snippet_http_slide_routes_and_invalid_session_no_temp_writes() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
 
@@ -1155,8 +1191,8 @@ fn convert_snippet_http_slide_routes_and_invalid_session_no_temp_writes() {
     );
     assert_eq!(pic_resp.status, 200);
     let pic_json: ConvertSnippetResponse = serde_json::from_str(&pic_resp.body).unwrap();
-    let emf_path = pic_json.emf_path.expect("emf_path");
-    let png_path = pic_json.png_path.expect("png_path");
+    let emf_path = pic_json.output.emf_path.expect("emf_path");
+    let png_path = pic_json.output.png_path.expect("png_path");
     assert!(std::path::Path::new(&emf_path).is_file());
     assert!(std::path::Path::new(&png_path).is_file());
     let _ = std::fs::remove_file(emf_path);
@@ -1172,9 +1208,10 @@ fn convert_snippet_http_slide_routes_and_invalid_session_no_temp_writes() {
     );
     assert_eq!(pptx_resp.status, 200);
     let pptx_json: ConvertSnippetResponse = serde_json::from_str(&pptx_resp.body).unwrap();
-    let pptx_path = pptx_json.pptx_path.expect("pptx_path");
+    let pptx_path = pptx_json.output.pptx_path.expect("pptx_path");
     assert!(std::path::Path::new(&pptx_path).is_file());
     assert!(pptx_json
+        .output
         .omml
         .as_deref()
         .is_some_and(|xml| xml.contains("m:oMath")));
@@ -1204,16 +1241,16 @@ fn convert_snippet_http_slide_routes_and_invalid_session_no_temp_writes() {
 
 #[test]
 fn document_session_reupdates_preserve_emf_and_clean_it_when_switching_to_omml() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
 
-    let sid = server.session_manager().create_session_with_target(
-        "<math/>".into(),
-        None,
-        Some(18.0),
-        "mathtype",
-    );
+    let sid = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        initial_font_pt: Some(18.0),
+        target_mode: Some("mathtype".into()),
+        ..NewSessionRequest::default()
+    });
     let post_update = |mathml: &str, mode: &str| {
         let body = serde_json::json!({
             "mathml": mathml,
@@ -1236,7 +1273,10 @@ fn document_session_reupdates_preserve_emf_and_clean_it_when_switching_to_omml()
             ),
         );
         assert_eq!(wait_resp.status, 200);
-        serde_json::from_str::<SessionWaitResponse>(&wait_resp.body).unwrap()
+        serde_json::from_str::<SessionWaitResponse>(&wait_resp.body)
+            .unwrap()
+            .output
+            .unwrap()
     };
 
     // 1. Document MathType updates retain the legacy EMF path without PNG.
@@ -1304,13 +1344,13 @@ fn document_sessions_save_large_mathtype_without_png() {
     let xml = format!("<math><mi>{}</mi></math>", "x".repeat(100));
     let math = eqntide::MathNode::parse(&xml).unwrap();
     assert!(eqntide::render_preview(&math, 72.0).is_err());
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
-    let session_id = server.session_manager().create_session_with_target(
-        xml.clone(),
-        None,
-        Some(72.0),
-        "mathtype",
-    );
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
+    let session_id = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: xml.clone(),
+        initial_font_pt: Some(72.0),
+        target_mode: Some("mathtype".into()),
+        ..NewSessionRequest::default()
+    });
     let addr = server.addr();
     let token = server.auth_token();
     let body =
@@ -1324,13 +1364,14 @@ fn document_sessions_save_large_mathtype_without_png() {
         .wait_session(&session_id, Duration::from_secs(1))
         .unwrap()
     {
-        SessionState::Ready {
-            flat_opc,
-            png_path,
-            pptx_path,
-            emf_path,
-            ..
-        } => {
+        SessionState::Ready(output) => {
+            let crate::session::SessionOutput {
+                flat_opc,
+                png_path,
+                pptx_path,
+                emf_path,
+                ..
+            } = *output;
             assert!(flat_opc.contains("Equation.DSMT4"));
             assert!(png_path.is_none());
             assert!(pptx_path.is_none());
@@ -1350,13 +1391,13 @@ fn document_sessions_save_omml_without_a_temp_directory() {
         return;
     }
     assert!(!std::env::temp_dir().exists());
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
-    let session_id = server.session_manager().create_session_with_target(
-        "<math/>".into(),
-        None,
-        Some(12.0),
-        "omml",
-    );
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
+    let session_id = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        initial_font_pt: Some(12.0),
+        target_mode: Some("omml".into()),
+        ..NewSessionRequest::default()
+    });
     let addr = server.addr();
     let token = server.auth_token();
     let body = r#"{"mathml":"<math><mi>x</mi></math>","target_mode":"omml","font_pt":12}"#;
@@ -1369,13 +1410,14 @@ fn document_sessions_save_omml_without_a_temp_directory() {
         .wait_session(&session_id, Duration::from_secs(1))
         .unwrap()
     {
-        SessionState::Ready {
-            flat_opc,
-            png_path,
-            pptx_path,
-            emf_path,
-            ..
-        } => {
+        SessionState::Ready(output) => {
+            let crate::session::SessionOutput {
+                flat_opc,
+                png_path,
+                pptx_path,
+                emf_path,
+                ..
+            } = *output;
             assert!(flat_opc.contains("oMath"));
             assert!(png_path.is_none());
             assert!(pptx_path.is_none());
@@ -1388,7 +1430,7 @@ fn document_sessions_save_omml_without_a_temp_directory() {
 
 #[test]
 fn centralized_compute_and_diagnostic_routes_enforce_auth_host_and_origin() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
 
@@ -1437,7 +1479,7 @@ fn centralized_compute_and_diagnostic_routes_enforce_auth_host_and_origin() {
 
 #[test]
 fn analyze_latex_http_route_returns_utf16_offsets_caret_and_bare_status() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
     let post = |body: &str| {
@@ -1487,7 +1529,7 @@ fn analyze_latex_http_route_returns_utf16_offsets_caret_and_bare_status() {
 
 #[test]
 fn convert_snippets_http_route_runs_in_parallel_enforces_limits_and_emits_diagnostics() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
     let events = Arc::new(std::sync::Mutex::new(
@@ -1569,7 +1611,7 @@ fn convert_snippets_http_route_runs_in_parallel_enforces_limits_and_emits_diagno
 
 #[test]
 fn session_open_get_update_tracks_operation_and_legacy_requests_succeed() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
     let post = |path: &str, body: &str| {
@@ -1629,7 +1671,7 @@ fn session_open_get_update_tracks_operation_and_legacy_requests_succeed() {
 
 #[test]
 fn client_error_route_validates_bounds_correlates_session_and_emits_diagnostic() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
     let events = Arc::new(std::sync::Mutex::new(
@@ -1722,7 +1764,7 @@ fn list_report_bundles(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 #[test]
 fn bridge_error_reports_group_toggle_tex_by_action_id_and_decode_binary_payloads() {
     let report_root = tempfile::tempdir().unwrap();
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     server
         .session_manager()
         .set_error_report_dir(Some(report_root.path().to_path_buf()));
@@ -1797,7 +1839,7 @@ fn bridge_error_reports_group_toggle_tex_by_action_id_and_decode_binary_payloads
 #[test]
 fn bridge_error_reports_group_insert_and_edit_by_session_id() {
     let report_root = tempfile::tempdir().unwrap();
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     server
         .session_manager()
         .set_error_report_dir(Some(report_root.path().to_path_buf()));
@@ -1905,7 +1947,7 @@ fn bridge_error_reports_group_insert_and_edit_by_session_id() {
 #[test]
 fn flat_opc_batch_endpoint_security_validation_mixed_inline_shapes_and_omaths() {
     let report_root = tempfile::tempdir().unwrap();
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     server
         .session_manager()
         .set_error_report_dir(Some(report_root.path().to_path_buf()));
@@ -2115,6 +2157,7 @@ fn flat_opc_batch_endpoint_security_validation_mixed_inline_shapes_and_omaths() 
     })
     .unwrap();
     let emf_path = wps_resp
+        .output
         .emf_path
         .expect("WPS mathtype target must still populate emf_path");
     assert!(std::path::Path::new(&emf_path).exists());
@@ -2128,10 +2171,10 @@ fn flat_opc_batch_endpoint_security_validation_mixed_inline_shapes_and_omaths() 
         ..Default::default()
     })
     .unwrap();
-    assert!(word_resp.emf_path.is_none());
-    assert!(word_resp.width_pt.is_some_and(|val| val > 0.0));
-    assert!(word_resp.height_pt.is_some_and(|val| val > 0.0));
-    assert!(word_resp.depth_pt.is_some());
+    assert!(word_resp.output.emf_path.is_none());
+    assert!(word_resp.output.width_pt.is_some_and(|val| val > 0.0));
+    assert!(word_resp.output.height_pt.is_some_and(|val| val > 0.0));
+    assert!(word_resp.output.depth_pt.is_some());
 }
 
 #[test]
@@ -2156,7 +2199,7 @@ fn flat_opc_batch_route_enforces_auth_handles_mismatch_and_records_failures() {
     }
 
     let report_root = tempfile::tempdir().unwrap();
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     server
         .session_manager()
         .set_error_report_dir(Some(report_root.path().to_path_buf()));
@@ -2270,16 +2313,16 @@ fn flat_opc_mathtype_snippet_avoids_temp_emf_and_populates_dimensions() {
         ..Default::default()
     })
     .unwrap();
-    assert!(resp.emf_path.is_none());
+    assert!(resp.output.emf_path.is_none());
     assert!(resp.result.contains("Equation.DSMT4"));
-    assert!(resp.width_pt.is_some_and(|val| val > 0.0));
-    assert!(resp.height_pt.is_some_and(|val| val > 0.0));
-    assert!(resp.depth_pt.is_some());
+    assert!(resp.output.width_pt.is_some_and(|val| val > 0.0));
+    assert!(resp.output.height_pt.is_some_and(|val| val > 0.0));
+    assert!(resp.output.depth_pt.is_some());
 }
 
 #[test]
 fn convert_snippet_and_snippets_disambiguate_mixed_flat_opc_with_explicit_from_hints() {
-    let server = start_bridge_server("127.0.0.1:0").unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
 
@@ -2392,7 +2435,7 @@ fn convert_snippet_and_snippets_disambiguate_mixed_flat_opc_with_explicit_from_h
 #[test]
 fn bridge_rejects_non_loopback_bind_addresses_and_accepts_loopback() {
     for disallowed in ["0.0.0.0:0", "192.168.1.10:0", "[::]:0"] {
-        let err = start_bridge_server(disallowed)
+        let err = start_bridge_server(BridgeServerConfig::new(disallowed))
             .err()
             .unwrap_or_else(|| panic!("expected bind refusal for {disallowed}"));
         assert!(
@@ -2405,11 +2448,13 @@ fn bridge_rejects_non_loopback_bind_addresses_and_accepts_loopback() {
     assert!(validate_loopback_bind_addr("[::1]:0").is_ok());
     assert!(validate_loopback_bind_addr("localhost:0").is_ok());
 
-    let ipv4_handle = start_bridge_server("127.0.0.1:0").expect("bind 127.0.0.1");
+    let ipv4_handle =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("bind 127.0.0.1");
     assert!(ipv4_handle.addr().ip().is_loopback());
     ipv4_handle.stop();
 
-    let localhost_handle = start_bridge_server("localhost:0").expect("bind localhost");
+    let localhost_handle =
+        start_bridge_server(BridgeServerConfig::new("localhost:0")).expect("bind localhost");
     assert!(localhost_handle.addr().ip().is_loopback());
     localhost_handle.stop();
 }
@@ -2421,18 +2466,20 @@ fn session_open_returns_503_when_active_waiting_sessions_reach_capacity() {
     let callback: WindowRequestCallback = Arc::new(move |_| {
         calls_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     });
-    let server = start_bridge_server_with_window_requests("127.0.0.1:0", Some(callback))
-        .expect("start test server");
+    let server = start_bridge_server(BridgeServerConfig {
+        window_callback: Some(callback),
+        ..BridgeServerConfig::new("127.0.0.1:0")
+    })
+    .expect("start test server");
     let addr = server.addr();
     let token = server.auth_token().to_owned();
 
     let mut existing = Vec::with_capacity(crate::session::MAX_SESSIONS);
     for _ in 0..crate::session::MAX_SESSIONS {
-        existing.push(
-            server
-                .session_manager()
-                .create_session("<math/>".into(), None, None),
-        );
+        existing.push(server.session_manager().create_session(NewSessionRequest {
+            initial_mathml: "<math/>".into(),
+            ..NewSessionRequest::default()
+        }));
     }
 
     let reports = tempfile::tempdir().unwrap();
@@ -2472,7 +2519,8 @@ fn session_open_returns_503_when_active_waiting_sessions_reach_capacity() {
 
 #[test]
 fn preview_artifacts_are_written_to_private_per_user_previews_dir() {
-    let server = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let server =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
     let addr = server.addr();
     let token = server.auth_token().to_owned();
     let expected_dir = crate::artifacts::preview_dir_path();
@@ -2487,8 +2535,8 @@ fn preview_artifacts_are_written_to_private_per_user_previews_dir() {
     let pic_resp = send_raw_http(addr, &pic_req);
     assert_eq!(pic_resp.status, 200, "{}", pic_resp.body);
     let parsed: ConvertSnippetResponse = serde_json::from_str(&pic_resp.body).unwrap();
-    let snippet_emf = std::path::PathBuf::from(parsed.emf_path.expect("snippet emf path"));
-    let snippet_png = std::path::PathBuf::from(parsed.png_path.expect("snippet png path"));
+    let snippet_emf = std::path::PathBuf::from(parsed.output.emf_path.expect("snippet emf path"));
+    let snippet_png = std::path::PathBuf::from(parsed.output.png_path.expect("snippet png path"));
     assert_eq!(snippet_emf.parent(), Some(expected_dir.as_path()));
     assert_eq!(snippet_png.parent(), Some(expected_dir.as_path()));
     assert!(snippet_emf.is_file());
@@ -2497,13 +2545,13 @@ fn preview_artifacts_are_written_to_private_per_user_previews_dir() {
     let _ = std::fs::remove_file(&snippet_png);
 
     // 2. Session MathType preview artifacts land in the same private preview directory.
-    let session_id = server.session_manager().create_session_with_source(
-        "<math/>".into(),
-        None,
-        Some(12.0),
-        "mathtype",
-        Some("powerpoint".into()),
-    );
+    let session_id = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        initial_font_pt: Some(12.0),
+        target_mode: Some("mathtype".into()),
+        source_app: Some("powerpoint".into()),
+        ..NewSessionRequest::default()
+    });
     let upd_body =
         r#"{"mathml":"<math><mi>x</mi></math>","target_mode":"mathtype","font_pt":12.0}"#;
     let upd_req = format!(
@@ -2517,9 +2565,10 @@ fn preview_artifacts_are_written_to_private_per_user_previews_dir() {
         .wait_session(&session_id, Duration::from_secs(1))
         .unwrap()
     {
-        SessionState::Ready {
-            emf_path, png_path, ..
-        } => {
+        SessionState::Ready(output) => {
+            let crate::session::SessionOutput {
+                emf_path, png_path, ..
+            } = *output;
             let emf = std::path::PathBuf::from(emf_path.expect("session emf"));
             let png = std::path::PathBuf::from(png_path.expect("session png"));
             assert_eq!(emf.parent(), Some(expected_dir.as_path()));
@@ -2545,7 +2594,8 @@ fn log_endpoint_sanitizes_control_and_ansi_sequences_and_truncates() {
     assert_eq!(truncated.chars().count(), MAX_LOG_MESSAGE_CHARS);
     assert!(!truncated.contains('\x1b'));
 
-    let server = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let server =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
     let addr = server.addr();
     let token = server.auth_token();
     let req = format!(
@@ -2616,16 +2666,19 @@ fn desktop_launcher_ignores_cwd_binary_and_relative_env_paths() {
 
 #[test]
 fn session_ack_endpoint_removes_ready_session_and_is_idempotent() {
-    let server = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let server =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
     let addr = server.addr();
     let token = server.auth_token().to_owned();
 
-    let waiting_id = server
-        .session_manager()
-        .create_session("<math/>".into(), None, None);
-    let ready_id = server
-        .session_manager()
-        .create_session("<math/>".into(), None, None);
+    let waiting_id = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        ..NewSessionRequest::default()
+    });
+    let ready_id = server.session_manager().create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        ..NewSessionRequest::default()
+    });
     server
         .session_manager()
         .update_session(
@@ -2666,7 +2719,8 @@ fn session_ack_endpoint_removes_ready_session_and_is_idempotent() {
 
 #[test]
 fn host_capabilities_requires_auth_and_reports_mathtype_ole_flag() {
-    let server = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let server =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
     let addr = server.addr();
     let token = server.auth_token().to_owned();
 
@@ -2718,7 +2772,8 @@ fn session_update_route_renders_textbook_previews_and_keeps_canonical_omml_and_m
         };
         let other_relation = if has_backsim { '∼' } else { '∽' };
 
-        let server = start_bridge_server("127.0.0.1:0").expect("start test server");
+        let server =
+            start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
         let addr = server.addr();
         let token = server.auth_token().to_owned();
 
@@ -2792,10 +2847,11 @@ fn session_update_route_renders_textbook_previews_and_keeps_canonical_omml_and_m
                 let waited: crate::protocol::SessionWaitResponse =
                     serde_json::from_str(&wait_resp.body).unwrap();
                 assert_eq!(waited.status, "ready");
-                assert_eq!(waited.mathml.as_deref(), Some(mathml_xml.as_str()));
+                let waited = waited.output.unwrap();
+                assert_eq!(waited.mathml, mathml_xml);
                 assert_eq!(waited.latex.as_deref(), Some(canonical_latex.as_str()));
 
-                let omml = waited.omml.as_deref().unwrap();
+                let omml = waited.omml.as_str();
                 omml_outputs.push(omml.to_owned());
                 assert!(omml.contains(relation), "{target_mode}/{notation_str} omml");
                 assert_eq!(
@@ -2809,8 +2865,7 @@ fn session_update_route_renders_textbook_previews_and_keeps_canonical_omml_and_m
                 );
                 assert!(!omml.contains('⫽'), "{target_mode}/{notation_str} omml");
 
-                let decoded =
-                    eqntide::flat_opc_to_mathml(waited.flat_opc.as_deref().unwrap()).unwrap();
+                let decoded = eqntide::flat_opc_to_mathml(waited.flat_opc.as_str()).unwrap();
                 assert!(decoded.to_xml().contains(relation));
                 assert_eq!(decoded.to_xml().contains('∥'), has_parallel);
                 assert!(!decoded.to_xml().contains(other_relation));
@@ -2899,7 +2954,8 @@ fn convert_snippet_and_snippets_http_routes_honor_render_only_symbol_notation() 
         };
         let other_relation = if has_backsim { '∼' } else { '∽' };
 
-        let server = start_bridge_server("127.0.0.1:0").expect("start test server");
+        let server =
+            start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
         let addr = server.addr();
         let token = server.auth_token().to_owned();
 
@@ -3061,7 +3117,8 @@ fn ui_language_sync_propagates_write_errors_without_staged_files() {
 
 #[test]
 fn session_open_and_update_preserve_committed_latex_and_reuse_single_mtef_stream() {
-    let server_handle = start_bridge_server("127.0.0.1:0").expect("start test server");
+    let server_handle =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
     let addr = server_handle.addr();
     let token = server_handle.auth_token().to_owned();
 
@@ -3110,9 +3167,10 @@ fn session_open_and_update_preserve_committed_latex_and_reuse_single_mtef_stream
     assert_eq!(wait_resp.status, 200);
     let result: SessionWaitResponse = serde_json::from_str(&wait_resp.body).unwrap();
     assert_eq!(result.status, "ready");
+    let result = result.output.unwrap();
     assert_eq!(result.latex.as_deref(), Some(source));
 
-    let flat_opc = result.flat_opc.expect("saved flat opc");
+    let flat_opc = result.flat_opc;
     let emf_path = result.emf_path.expect("saved emf path");
     let standalone_emf = std::fs::read(&emf_path).unwrap();
     std::fs::remove_file(&emf_path).unwrap();
@@ -3185,7 +3243,8 @@ fn session_open_and_update_preserve_committed_latex_and_reuse_single_mtef_stream
     );
     let edit_wait_res: SessionWaitResponse =
         serde_json::from_str(&send_raw_http(addr, &edit_wait_req).body).unwrap();
-    let edit_flat_opc = edit_wait_res.flat_opc.unwrap();
+    let edit_wait_res = edit_wait_res.output.unwrap();
+    let edit_flat_opc = edit_wait_res.flat_opc;
     let edit_emf = edit_wait_res.emf_path.unwrap();
     let _ = std::fs::remove_file(edit_emf);
     let fallback_decoded = eqntide::flat_opc_to_decoded(&edit_flat_opc).unwrap();
@@ -3235,10 +3294,10 @@ fn session_open_and_update_preserve_committed_latex_and_reuse_single_mtef_stream
     );
     let cf_wait_res: SessionWaitResponse =
         serde_json::from_str(&send_raw_http(addr, &cf_wait_req).body).unwrap();
+    let cf_wait_res = cf_wait_res.output.unwrap();
     let cf_emf = cf_wait_res.emf_path.unwrap();
     let _ = std::fs::remove_file(cf_emf);
-    let cf_resaved =
-        eqntide::flat_opc_to_decoded(cf_wait_res.flat_opc.as_deref().unwrap()).unwrap();
+    let cf_resaved = eqntide::flat_opc_to_decoded(cf_wait_res.flat_opc.as_str()).unwrap();
     assert_eq!(cf_resaved.verified_source.as_deref(), Some("x+1"));
 
     // Delimited `latex` on update strips outer `$...$` delimiters before storing record 102.
@@ -3280,10 +3339,10 @@ fn session_open_and_update_preserve_committed_latex_and_reuse_single_mtef_stream
     );
     let delim_wait_res: SessionWaitResponse =
         serde_json::from_str(&send_raw_http(addr, &delim_wait_req).body).unwrap();
+    let delim_wait_res = delim_wait_res.output.unwrap();
     assert_eq!(delim_wait_res.latex.as_deref(), Some(delim_source));
     let delim_emf = delim_wait_res.emf_path.unwrap();
     let _ = std::fs::remove_file(delim_emf);
-    let delim_decoded =
-        eqntide::flat_opc_to_decoded(delim_wait_res.flat_opc.as_deref().unwrap()).unwrap();
+    let delim_decoded = eqntide::flat_opc_to_decoded(delim_wait_res.flat_opc.as_str()).unwrap();
     assert_eq!(delim_decoded.verified_source.as_deref(), Some(delim_source));
 }

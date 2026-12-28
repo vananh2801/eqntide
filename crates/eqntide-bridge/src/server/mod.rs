@@ -23,6 +23,7 @@ mod capabilities;
 mod convert_routes;
 mod dialog_routes;
 mod http;
+mod reports;
 mod session_routes;
 
 use std::net::{SocketAddr, ToSocketAddrs};
@@ -75,12 +76,6 @@ const MAX_CONCURRENT_REQUESTS: usize = 128;
 pub(super) const SESSION_MAX_AGE: Duration = Duration::from_secs(3600);
 const MAX_LOG_MESSAGE_CHARS: usize = 4_096;
 
-/// Legacy callback invoked when a session opens or window activation is requested.
-///
-/// Arguments: `(session_id, mathml, latex, font_pt)`.
-pub type WindowCallback =
-    Arc<dyn Fn(&str, Option<&str>, Option<&str>, Option<f32>) + Send + Sync + 'static>;
-
 /// Callback receiving sanitized add-in dialog notices after HTTP acknowledgement.
 pub type DialogRequestCallback =
     Arc<dyn Fn(crate::protocol::DialogNotifyRequest) + Send + Sync + 'static>;
@@ -103,6 +98,30 @@ pub struct DesktopWindowRequest {
     pub tab: Option<String>,
     /// Optional target mode override (`"omml"` or `"mathtype"`).
     pub target_mode: Option<String>,
+}
+
+/// Listener settings and callbacks for the local HTTP bridge.
+pub struct BridgeServerConfig<'a> {
+    /// Loopback address to bind, such as "127.0.0.1:17890".
+    pub addr: &'a str,
+    /// Callback for desktop window requests.
+    pub window_callback: Option<WindowRequestCallback>,
+    /// Callback for add-in dialog notices.
+    pub dialog_callback: Option<DialogRequestCallback>,
+    /// Explicit token. Omission loads or creates the bridge token.
+    pub auth_token: Option<String>,
+}
+
+impl<'a> BridgeServerConfig<'a> {
+    /// Bind to the given address with the default token and no callbacks.
+    pub fn new(addr: &'a str) -> Self {
+        Self {
+            addr,
+            window_callback: None,
+            dialog_callback: None,
+            auth_token: None,
+        }
+    }
 }
 
 /// Handle to a running bridge server instance.
@@ -159,136 +178,19 @@ impl Drop for ServerHandle {
     }
 }
 
-/// Start the local HTTP bridge server on `addr` (for example `"127.0.0.1:17890"`).
-pub fn start_bridge_server(addr: &str) -> eqntide::error::Result<ServerHandle> {
-    start_bridge_server_with_callback(addr, None)
-}
-
-/// Start the local HTTP bridge server with an optional legacy window-show callback.
-pub fn start_bridge_server_with_callback(
-    addr: &str,
-    window_cb: Option<WindowCallback>,
-) -> eqntide::error::Result<ServerHandle> {
-    let callback = window_cb.map(|legacy_cb| {
-        Arc::new(move |req: DesktopWindowRequest| {
-            legacy_cb(
-                &req.session_id,
-                req.mathml.as_deref(),
-                req.latex.as_deref(),
-                req.font_pt,
-            );
-        }) as WindowRequestCallback
-    });
-    start_bridge_server_with_window_requests(addr, callback)
-}
-
-/// Start the local HTTP bridge server with a structured desktop window-request callback.
-pub fn start_bridge_server_with_window_requests(
-    addr: &str,
-    window_cb: Option<WindowRequestCallback>,
-) -> eqntide::error::Result<ServerHandle> {
-    start_bridge_server_with_callbacks(addr, window_cb, None)
-}
-
-/// Start the bridge with optional structured window and dialog callbacks.
-pub fn start_bridge_server_with_callbacks(
-    addr: &str,
-    window_cb: Option<WindowRequestCallback>,
-    dialog_cb: Option<DialogRequestCallback>,
-) -> eqntide::error::Result<ServerHandle> {
-    let auth_token = if cfg!(test) {
-        generate_random_token()
-    } else {
-        load_or_create_bridge_token()?
+/// Start the local HTTP bridge using the supplied listener and callback settings.
+pub fn start_bridge_server(config: BridgeServerConfig<'_>) -> eqntide::error::Result<ServerHandle> {
+    let BridgeServerConfig {
+        addr,
+        window_callback: window_cb,
+        dialog_callback: dialog_cb,
+        auth_token,
+    } = config;
+    let auth_token = match auth_token {
+        Some(token) => token,
+        None if cfg!(test) => generate_random_token(),
+        None => load_or_create_bridge_token()?,
     };
-    start_bridge_server_with_token_and_callbacks(addr, window_cb, dialog_cb, auth_token)
-}
-
-/// Start the local HTTP bridge server with an explicit authentication token.
-pub fn start_bridge_server_with_token(
-    addr: &str,
-    window_cb: Option<WindowRequestCallback>,
-    auth_token: String,
-) -> eqntide::error::Result<ServerHandle> {
-    start_bridge_server_with_token_and_callbacks(addr, window_cb, None, auth_token)
-}
-
-/// Launch the desktop equation editor binary for an existing bridge `session_id`.
-pub(crate) fn spawn_desktop_editor(session_id: &str) {
-    spawn_desktop_action(session_id, None);
-}
-
-pub(super) fn spawn_desktop_action(session_id: &str, tab: Option<&str>) {
-    // Library tests must never open an installed desktop application.
-    if cfg!(test) {
-        return;
-    }
-    let env_bin = std::env::var_os("EQNTIDE_DESKTOP_BIN");
-    let current_exe = std::env::current_exe().ok();
-    let local_app_data = std::env::var_os("LOCALAPPDATA");
-    let candidates = verified_desktop_binary_candidates(
-        env_bin.as_deref(),
-        current_exe.as_deref(),
-        local_app_data.as_deref(),
-    );
-
-    for path in &candidates {
-        let mut cmd = std::process::Command::new(path);
-        let action = super::uri::CustomUriAction {
-            command: "open".into(),
-            session_id: (!session_id.is_empty()).then(|| session_id.to_owned()),
-            tab: tab.map(str::to_owned),
-            data: None,
-            format: None,
-            target_mode: None,
-        };
-        cmd.arg(super::uri::format_custom_uri(&action));
-        match cmd.spawn() {
-            Ok(child) => {
-                log::info!(
-                    "Spawned desktop editor UI (PID {}) via {}",
-                    child.id(),
-                    path.display()
-                );
-                eprintln!(
-                    "Spawned desktop editor UI (PID {}) via {}",
-                    child.id(),
-                    path.display()
-                );
-                reap_desktop_child(child);
-                return;
-            }
-            Err(err) => {
-                log::debug!("Failed to spawn {}: {err}", path.display());
-            }
-        }
-    }
-    log::warn!("Could not find or launch EqnTide UI binary");
-}
-
-pub(super) fn reap_desktop_child(mut child: std::process::Child) -> JoinHandle<()> {
-    // Wait off the request thread so exited desktop processes never remain zombies.
-    std::thread::spawn(move || {
-        if let Err(error) = child.wait() {
-            log::warn!("Failed to reap desktop process {}: {error}", child.id());
-        }
-    })
-}
-
-struct ActiveRequest(Arc<AtomicUsize>);
-
-impl Drop for ActiveRequest {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-fn start_bridge_server_with_token_and_callbacks(
-    addr: &str,
-    window_cb: Option<WindowRequestCallback>,
-    dialog_cb: Option<DialogRequestCallback>,
-    auth_token: String,
-) -> eqntide::error::Result<ServerHandle> {
     if !is_valid_token_format(&auth_token) {
         return Err(eqntide::error::Error::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -372,6 +274,71 @@ fn start_bridge_server_with_token_and_callbacks(
         addr: bound_addr,
         auth_token,
     })
+}
+
+/// Launch the desktop equation editor binary for an existing bridge `session_id`.
+pub(crate) fn spawn_desktop_editor(session_id: &str) {
+    spawn_desktop_action(session_id, None);
+}
+
+pub(super) fn spawn_desktop_action(session_id: &str, tab: Option<&str>) {
+    // Library tests must never open an installed desktop application.
+    if cfg!(test) {
+        return;
+    }
+    let env_bin = std::env::var_os("EQNTIDE_DESKTOP_BIN");
+    let current_exe = std::env::current_exe().ok();
+    let local_app_data = std::env::var_os("LOCALAPPDATA");
+    let candidates = verified_desktop_binary_candidates(
+        env_bin.as_deref(),
+        current_exe.as_deref(),
+        local_app_data.as_deref(),
+    );
+
+    for path in &candidates {
+        let mut cmd = std::process::Command::new(path);
+        let action = super::uri::CustomUriAction {
+            command: "open".into(),
+            session_id: (!session_id.is_empty()).then(|| session_id.to_owned()),
+            tab: tab.map(str::to_owned),
+            data: None,
+            format: None,
+            target_mode: None,
+        };
+        cmd.arg(super::uri::format_custom_uri(&action));
+        match cmd.spawn() {
+            Ok(child) => {
+                log::info!(
+                    "Spawned desktop editor UI (PID {}) via {}",
+                    child.id(),
+                    path.display()
+                );
+                reap_desktop_child(child);
+                return;
+            }
+            Err(err) => {
+                log::debug!("Failed to spawn {}: {err}", path.display());
+            }
+        }
+    }
+    log::warn!("Could not find or launch EqnTide UI binary");
+}
+
+pub(super) fn reap_desktop_child(mut child: std::process::Child) -> JoinHandle<()> {
+    // Wait off the request thread so exited desktop processes never remain zombies.
+    std::thread::spawn(move || {
+        if let Err(error) = child.wait() {
+            log::warn!("Failed to reap desktop process {}: {error}", child.id());
+        }
+    })
+}
+
+struct ActiveRequest(Arc<AtomicUsize>);
+
+impl Drop for ActiveRequest {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 fn handle_http_request(
@@ -491,7 +458,6 @@ fn handle_http_request(
                 }
             };
             let sanitized = sanitize_log_message(&body);
-            eprintln!("[WPS Addin] {sanitized}");
             log::info!("[WPS Addin] {sanitized}");
             let resp = json_response(200, &serde_json::json!({ "status": "ok" }), origin);
             let _ = req.respond(resp);
@@ -554,55 +520,7 @@ fn validate_loopback_bind_addr(addr: &str) -> eqntide::error::Result<Vec<SocketA
 }
 
 fn sanitize_log_message(raw: &str) -> String {
-    let mut sanitized = String::new();
-    let mut char_count = 0usize;
-    let mut chars = raw.trim().chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        if char_count >= MAX_LOG_MESSAGE_CHARS {
-            break;
-        }
-        if ch == '\x1b' {
-            match chars.peek().copied() {
-                Some('[') => {
-                    chars.next();
-                    for seq_ch in chars.by_ref() {
-                        if ('@'..='~').contains(&seq_ch) {
-                            break;
-                        }
-                    }
-                }
-                Some(']') => {
-                    chars.next();
-                    while let Some(seq_ch) = chars.next() {
-                        if seq_ch == '\x07' {
-                            break;
-                        }
-                        if seq_ch == '\x1b' && chars.peek() == Some(&'\\') {
-                            chars.next();
-                            break;
-                        }
-                    }
-                }
-                Some(next_ch) if ('@'..='_').contains(&next_ch) => {
-                    chars.next();
-                }
-                _ => {}
-            }
-            continue;
-        }
-        if ch.is_control() {
-            if matches!(ch, '\r' | '\n' | '\t') {
-                sanitized.push(' ');
-                char_count += 1;
-            }
-            continue;
-        }
-        sanitized.push(ch);
-        char_count += 1;
-    }
-
-    sanitized
+    crate::text::sanitize_text(raw, MAX_LOG_MESSAGE_CHARS, crate::text::TextStyle::Log)
 }
 
 fn desktop_binary_candidates(

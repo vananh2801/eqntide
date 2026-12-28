@@ -50,44 +50,90 @@ pub struct DiagnosticEvent {
 
 /// Current lifecycle state of an equation editing session.
 #[derive(Debug, Clone)]
-#[allow(clippy::large_enum_variant)]
 pub enum SessionState {
     /// Waiting for user edits in the editor.
     Waiting,
     /// Equation was updated/inserted by the editor.
-    Ready {
-        target_mode: String,
-        mathml: String,
-        latex: Option<String>,
-        flat_opc: String,
-        omml: String,
-        emf_path: Option<String>,
-        png_path: Option<String>,
-        pptx_path: Option<String>,
-        width_pt: Option<f32>,
-        height_pt: Option<f32>,
-        depth_pt: Option<f32>,
-        font_pt: Option<f32>,
-    },
+    Ready(Box<SessionOutput>),
     /// Session was closed or cancelled by user without saving.
     Cancelled,
 }
 
+impl SessionState {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Ready(_) => "ready",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
 /// Completed equation payloads stored in [`SessionState::Ready`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SessionOutput {
     pub target_mode: String,
     pub mathml: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latex: Option<String>,
     pub flat_opc: String,
     pub omml: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emf_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub png_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pptx_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width_pt: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_pt: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth_pt: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_pt: Option<f32>,
+}
+
+/// Initial content and correlation metadata for a new editing session.
+#[derive(Debug, Default)]
+pub struct NewSessionRequest {
+    /// Preallocated session ID. Omission allocates a fresh ID.
+    pub id: Option<String>,
+    /// MathML supplied by the editor or add-in.
+    pub initial_mathml: String,
+    /// Original LaTeX when available.
+    pub initial_latex: Option<String>,
+    /// Point size in the source document.
+    pub initial_font_pt: Option<f32>,
+    /// Insertion target. Omission uses the manager's current target.
+    pub target_mode: Option<String>,
+    /// Add-in host identifier.
+    pub source_app: Option<String>,
+    /// Client action that initiated the session.
+    pub action_id: Option<String>,
+    /// Operation label. Omission infers insert or edit from the initial content.
+    pub operation: Option<String>,
+}
+
+/// Current status and initial content copied under one session lock.
+#[derive(Debug)]
+pub struct SessionSnapshot {
+    /// Initial MathML from the open request.
+    pub initial_mathml: String,
+    /// Initial LaTeX when available.
+    pub initial_latex: Option<String>,
+    /// Equation size from the source document.
+    pub initial_font_pt: Option<f32>,
+    /// Current insertion target.
+    pub target_mode: String,
+    /// Current lifecycle state as exposed over HTTP.
+    pub state: &'static str,
+    /// Originating add-in host.
+    pub source_app: Option<String>,
+    /// Tracked session operation.
+    pub operation: String,
+    /// Client action identifier.
+    pub action_id: Option<String>,
 }
 
 /// Internal session data.
@@ -241,145 +287,25 @@ impl SessionManager {
         latest.map(|(id, _)| id)
     }
 
-    /// Register a new session with initial MathML, optional LaTeX, and optional document font size.
-    pub fn create_session(
-        &self,
-        initial_mathml: String,
-        initial_latex: Option<String>,
-        initial_font_pt: Option<f32>,
-    ) -> String {
-        let default_mode = self.target_mode();
-        self.create_session_with_target(
-            initial_mathml,
-            initial_latex,
-            initial_font_pt,
-            &default_mode,
-        )
-    }
-
-    /// Open a session while preserving the Office insertion target.
-    pub fn create_session_with_target(
-        &self,
-        initial_mathml: String,
-        initial_latex: Option<String>,
-        initial_font_pt: Option<f32>,
-        target_mode: &str,
-    ) -> String {
-        self.create_session_with_source(
-            initial_mathml,
-            initial_latex,
-            initial_font_pt,
-            target_mode,
-            None,
-        )
-    }
-
-    /// Open a session with the originating add-in identifier.
-    pub(super) fn create_session_with_source(
-        &self,
-        initial_mathml: String,
-        initial_latex: Option<String>,
-        initial_font_pt: Option<f32>,
-        target_mode: &str,
-        source_app: Option<String>,
-    ) -> String {
-        let is_empty = initial_mathml.trim().is_empty()
-            && initial_latex
-                .as_deref()
-                .is_none_or(|latex| latex.trim().is_empty());
-        let operation = infer_session_operation(None, is_empty);
-        self.create_session_with_context(
-            initial_mathml,
-            initial_latex,
-            initial_font_pt,
-            target_mode,
-            source_app,
-            None,
-            operation,
-        )
-    }
-
     /// Allocate a fresh session UUID before registering session state.
     pub(super) fn next_session_id() -> String {
         uuid::Uuid::new_v4().to_string()
     }
 
-    /// Open a session with full correlation metadata (`source_app`, `action_id`, `operation`).
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn create_session_with_context(
-        &self,
-        initial_mathml: String,
-        initial_latex: Option<String>,
-        initial_font_pt: Option<f32>,
-        target_mode: &str,
-        source_app: Option<String>,
-        action_id: Option<String>,
-        operation: String,
-    ) -> String {
-        let id = Self::next_session_id();
-        self.create_session_with_context_and_id(
-            id,
-            initial_mathml,
-            initial_latex,
-            initial_font_pt,
-            target_mode,
-            source_app,
-            action_id,
-            operation,
-        )
-    }
-
-    /// Open a session under a pre-allocated `id` with full correlation metadata.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn create_session_with_context_and_id(
-        &self,
-        id: String,
-        initial_mathml: String,
-        initial_latex: Option<String>,
-        initial_font_pt: Option<f32>,
-        target_mode: &str,
-        source_app: Option<String>,
-        action_id: Option<String>,
-        operation: String,
-    ) -> String {
-        let entry = build_session_entry(
-            &id,
-            initial_mathml,
-            initial_latex,
-            initial_font_pt,
-            target_mode,
-            source_app,
-            action_id,
-            operation,
-        );
+    /// Register a local session, evicting the oldest waiting session if needed.
+    pub fn create_session(&self, request: NewSessionRequest) -> String {
+        let (id, entry) = self.build_session_entry(request);
         self.insert_session_bounded(id, entry, DEFAULT_SESSION_MAX_AGE, true)
-            .expect("evict_waiting_when_full guarantees insertion succeeds")
+            .expect("evicting a session makes room for the new session")
     }
 
-    /// Open a session under `id`, returning an error when [`MAX_SESSIONS`] active waiting sessions are full.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn try_create_session_with_context_and_id(
+    /// Register an add-in session, rejecting it when all waiting slots are full.
+    pub(crate) fn try_create_session(
         &self,
-        id: String,
-        initial_mathml: String,
-        initial_latex: Option<String>,
-        initial_font_pt: Option<f32>,
-        target_mode: &str,
-        source_app: Option<String>,
-        action_id: Option<String>,
-        operation: String,
+        request: NewSessionRequest,
         max_age: Duration,
     ) -> Result<String, &'static str> {
-        let entry = build_session_entry(
-            &id,
-            initial_mathml,
-            initial_latex,
-            initial_font_pt,
-            target_mode,
-            source_app,
-            action_id,
-            operation,
-        );
+        let (id, entry) = self.build_session_entry(request);
         self.insert_session_bounded(id, entry, max_age, false)
     }
 
@@ -472,17 +398,29 @@ impl SessionManager {
         }
     }
 
+    /// Read the initial equation and all status metadata from one session snapshot.
+    pub fn snapshot(&self, id: &str) -> Option<SessionSnapshot> {
+        let sessions = lock_unpoisoned(&self.sessions);
+        let entry = sessions.get(id)?;
+        let data = lock_unpoisoned(&entry.data);
+        Some(SessionSnapshot {
+            initial_mathml: data.initial_mathml.clone(),
+            initial_latex: data.initial_latex.clone(),
+            initial_font_pt: data.initial_font_pt,
+            target_mode: data.target_mode.clone(),
+            state: data.state.label(),
+            source_app: data.source_app.clone(),
+            operation: data.operation.clone(),
+            action_id: data.action_id.clone(),
+        })
+    }
+
     /// Target and lifecycle metadata used by native editors. Existing getters stay compatible.
     pub fn metadata(&self, id: &str) -> Option<(String, &'static str)> {
         let sessions = lock_unpoisoned(&self.sessions);
         let entry = sessions.get(id)?;
         let data = lock_unpoisoned(&entry.data);
-        let state = match data.state {
-            SessionState::Waiting => "waiting",
-            SessionState::Ready { .. } => "ready",
-            SessionState::Cancelled => "cancelled",
-        };
-        Some((data.target_mode.clone(), state))
+        Some((data.target_mode.clone(), data.state.label()))
     }
 
     /// Update a session with the newly generated equation payloads, notifying any waiting long-poll request.
@@ -547,20 +485,7 @@ impl SessionManager {
             });
             data.target_mode = output.target_mode.clone();
             data.ready_at = Some(Instant::now());
-            data.state = SessionState::Ready {
-                target_mode: output.target_mode,
-                mathml: output.mathml,
-                latex: output.latex,
-                flat_opc: output.flat_opc,
-                omml: output.omml,
-                emf_path: output.emf_path,
-                png_path: output.png_path,
-                pptx_path: output.pptx_path,
-                width_pt: output.width_pt,
-                height_pt: output.height_pt,
-                depth_pt: output.depth_pt,
-                font_pt: output.font_pt,
-            };
+            data.state = SessionState::Ready(Box::new(output));
             stale
         };
         remove_artifact_paths(stale_paths);
@@ -686,6 +611,49 @@ impl SessionManager {
             }
         }
     }
+
+    fn build_session_entry(&self, request: NewSessionRequest) -> (String, Arc<SessionEntry>) {
+        let NewSessionRequest {
+            id,
+            initial_mathml,
+            initial_latex,
+            initial_font_pt,
+            target_mode,
+            source_app,
+            action_id,
+            operation,
+        } = request;
+        let id = id.unwrap_or_else(Self::next_session_id);
+        let target_mode = if matches!(source_app.as_deref(), Some("wps_slides" | "powerpoint")) {
+            "mathtype".to_owned()
+        } else {
+            target_mode.unwrap_or_else(|| self.target_mode())
+        };
+        let operation = operation.unwrap_or_else(|| {
+            let is_empty = initial_mathml.trim().is_empty()
+                && initial_latex
+                    .as_deref()
+                    .is_none_or(|latex| latex.trim().is_empty());
+            infer_session_operation(None, is_empty)
+        });
+        let entry = Arc::new(SessionEntry {
+            data: Mutex::new(SessionData {
+                id: id.clone(),
+                initial_mathml,
+                initial_latex,
+                initial_font_pt,
+                target_mode,
+                source_app,
+                action_id,
+                operation,
+                created_at: Instant::now(),
+                ready_at: None,
+                state: SessionState::Waiting,
+            }),
+            cond: Condvar::new(),
+        });
+        (id, entry)
+    }
 }
 
 /// Infer session operation (`"insert"` when initial data is empty, else `"edit"`) unless explicitly set.
@@ -702,13 +670,7 @@ pub(crate) fn infer_session_operation(explicit: Option<&str>, data_is_empty: boo
 
 /// Truncate a diagnostic preview string cleanly at a char boundary.
 pub(crate) fn truncate_diagnostic_preview(text: &str) -> String {
-    let mut chars = text.chars();
-    let prefix: String = chars.by_ref().take(MAX_DIAGNOSTIC_PREVIEW_CHARS).collect();
-    if chars.next().is_some() {
-        format!("{prefix}...")
-    } else {
-        prefix
-    }
+    crate::text::truncate_chars(text, MAX_DIAGNOSTIC_PREVIEW_CHARS)
 }
 
 /// Decode `ole_base64`, `emf_base64`, or `wmf_base64` input into a binary payload tuple.
@@ -776,39 +738,6 @@ pub(crate) fn maybe_sweep_stale_snippets(max_age: Duration) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_session_entry(
-    id: &str,
-    initial_mathml: String,
-    initial_latex: Option<String>,
-    initial_font_pt: Option<f32>,
-    target_mode: &str,
-    source_app: Option<String>,
-    action_id: Option<String>,
-    operation: String,
-) -> Arc<SessionEntry> {
-    Arc::new(SessionEntry {
-        data: Mutex::new(SessionData {
-            id: id.to_owned(),
-            initial_mathml,
-            initial_latex,
-            initial_font_pt,
-            target_mode: if matches!(source_app.as_deref(), Some("wps_slides" | "powerpoint")) {
-                "mathtype".to_owned()
-            } else {
-                target_mode.to_owned()
-            },
-            source_app,
-            action_id,
-            operation,
-            created_at: Instant::now(),
-            ready_at: None,
-            state: SessionState::Waiting,
-        }),
-        cond: Condvar::new(),
-    })
-}
-
 fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -820,25 +749,14 @@ fn load_default_target_mode() -> String {
 }
 
 fn take_ready_artifacts(state: &SessionState) -> Vec<String> {
-    let mut paths = Vec::new();
-    if let SessionState::Ready {
-        emf_path,
-        png_path,
-        pptx_path,
-        ..
-    } = state
-    {
-        if let Some(path) = emf_path {
-            paths.push(path.clone());
-        }
-        if let Some(path) = png_path {
-            paths.push(path.clone());
-        }
-        if let Some(path) = pptx_path {
-            paths.push(path.clone());
-        }
-    }
-    paths
+    let SessionState::Ready(output) = state else {
+        return Vec::new();
+    };
+    [&output.emf_path, &output.png_path, &output.pptx_path]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect()
 }
 
 fn remove_artifact_paths(paths: Vec<String>) {

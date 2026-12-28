@@ -5,7 +5,12 @@ use super::*;
 #[test]
 fn poisoned_sessions_map_recovers_across_all_operations() {
     let mgr = SessionManager::new();
-    let pre_id = mgr.create_session("<math/>".into(), Some("x".into()), Some(12.0));
+    let pre_id = mgr.create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        initial_latex: Some("x".into()),
+        initial_font_pt: Some(12.0),
+        ..NewSessionRequest::default()
+    });
 
     // Poison the outer sessions mutex.
     let sessions_arc = Arc::clone(&mgr.sessions);
@@ -16,12 +21,13 @@ fn poisoned_sessions_map_recovers_across_all_operations() {
     .join();
     assert!(mgr.sessions.is_poisoned());
 
-    let new_id = mgr.create_session_with_target(
-        "<math><mi>y</mi></math>".into(),
-        Some("y".into()),
-        Some(11.0),
-        "mathtype",
-    );
+    let new_id = mgr.create_session(NewSessionRequest {
+        initial_mathml: "<math><mi>y</mi></math>".into(),
+        initial_latex: Some("y".into()),
+        initial_font_pt: Some(11.0),
+        target_mode: Some("mathtype".into()),
+        ..NewSessionRequest::default()
+    });
     assert!(mgr.get_latest_session_id().is_some());
     assert_eq!(mgr.get_initial_mathml(&pre_id).as_deref(), Some("<math/>"));
     assert_eq!(
@@ -48,7 +54,7 @@ fn poisoned_sessions_map_recovers_across_all_operations() {
         .is_ok());
     assert!(matches!(
         mgr.wait_session(&pre_id, Duration::from_millis(50)),
-        Some(SessionState::Ready { .. })
+        Some(SessionState::Ready(_))
     ));
     assert!(mgr.cancel_session(&new_id).is_ok());
     assert!(matches!(
@@ -62,7 +68,10 @@ fn poisoned_sessions_map_recovers_across_all_operations() {
 #[test]
 fn poisoned_session_entry_data_recovers_and_cleans_emf() {
     let mgr = SessionManager::new();
-    let id = mgr.create_session("<math><mi>z</mi></math>".into(), None, None);
+    let id = mgr.create_session(NewSessionRequest {
+        initial_mathml: "<math><mi>z</mi></math>".into(),
+        ..NewSessionRequest::default()
+    });
 
     let entry = {
         let lock = lock_unpoisoned(&mgr.sessions);
@@ -109,7 +118,7 @@ fn poisoned_session_entry_data_recovers_and_cleans_emf() {
         .is_ok());
     assert!(matches!(
         mgr.wait_session(&id, Duration::from_millis(10)),
-        Some(SessionState::Ready { .. })
+        Some(SessionState::Ready(_))
     ));
 
     // cleanup_stale(ZERO) evicts the poisoned entry and removes its EMF file.
@@ -120,7 +129,10 @@ fn poisoned_session_entry_data_recovers_and_cleans_emf() {
     assert!(!mgr.remove_session(&id));
 
     // Also test cancel_session on an entry poisoned while Ready.
-    let id2 = mgr.create_session("<math/>".into(), None, None);
+    let id2 = mgr.create_session(NewSessionRequest {
+        initial_mathml: "<math/>".into(),
+        ..NewSessionRequest::default()
+    });
     let emf2 = std::env::temp_dir().join(format!(
         "eqntide-poison-cancel-{}.emf",
         uuid::Uuid::new_v4()
@@ -161,34 +173,35 @@ fn session_operation_inferred_and_tracked_across_lifecycle() {
     assert_eq!(infer_session_operation(Some("insert"), false), "insert");
 
     let mgr = SessionManager::new();
-    let insert_id = mgr.create_session_with_source(
-        String::new(),
-        None,
-        Some(12.0),
-        "mathtype",
-        Some("word".into()),
-    );
+    let insert_id = mgr.create_session(NewSessionRequest {
+        initial_font_pt: Some(12.0),
+        target_mode: Some("mathtype".into()),
+        source_app: Some("word".into()),
+        ..NewSessionRequest::default()
+    });
     assert_eq!(mgr.operation(&insert_id).as_deref(), Some("insert"));
     assert_eq!(mgr.action_id(&insert_id), None);
 
-    let edit_id = mgr.create_session_with_source(
-        "<math><mi>x</mi></math>".into(),
-        Some("x".into()),
-        Some(12.0),
-        "mathtype",
-        Some("wps_writer".into()),
-    );
+    let edit_id = mgr.create_session(NewSessionRequest {
+        initial_mathml: "<math><mi>x</mi></math>".into(),
+        initial_latex: Some("x".into()),
+        initial_font_pt: Some(12.0),
+        target_mode: Some("mathtype".into()),
+        source_app: Some("wps_writer".into()),
+        ..NewSessionRequest::default()
+    });
     assert_eq!(mgr.operation(&edit_id).as_deref(), Some("edit"));
 
-    let ctx_id = mgr.create_session_with_context(
-        "<math><mi>y</mi></math>".into(),
-        Some("y".into()),
-        Some(14.0),
-        "mathtype",
-        Some("powerpoint".into()),
-        Some("act-open-1".into()),
-        "edit".into(),
-    );
+    let ctx_id = mgr.create_session(NewSessionRequest {
+        initial_mathml: "<math><mi>y</mi></math>".into(),
+        initial_latex: Some("y".into()),
+        initial_font_pt: Some(14.0),
+        target_mode: Some("mathtype".into()),
+        source_app: Some("powerpoint".into()),
+        action_id: Some("act-open-1".into()),
+        operation: Some("edit".into()),
+        ..NewSessionRequest::default()
+    });
     assert_eq!(mgr.action_id(&ctx_id).as_deref(), Some("act-open-1"));
     assert_eq!(mgr.operation(&ctx_id).as_deref(), Some("edit"));
 
@@ -299,20 +312,22 @@ fn session_capacity_evicts_expired_and_completed_before_rejecting_waiting() {
     let mgr = SessionManager::new();
     let mut ids = Vec::with_capacity(MAX_SESSIONS);
     for _ in 0..MAX_SESSIONS {
-        ids.push(mgr.create_session("<math/>".into(), None, None));
+        ids.push(mgr.create_session(NewSessionRequest {
+            initial_mathml: "<math/>".into(),
+            ..NewSessionRequest::default()
+        }));
     }
     assert_eq!(mgr.session_count(), MAX_SESSIONS);
 
     // When all MAX_SESSIONS entries are active Waiting sessions, try_create rejects.
-    let overflow = mgr.try_create_session_with_context_and_id(
-        SessionManager::next_session_id(),
-        "<math/>".into(),
-        None,
-        None,
-        "omml",
-        None,
-        None,
-        "insert".into(),
+    let overflow = mgr.try_create_session(
+        NewSessionRequest {
+            id: Some(SessionManager::next_session_id()),
+            initial_mathml: "<math/>".into(),
+            target_mode: Some("omml".into()),
+            operation: Some("insert".into()),
+            ..NewSessionRequest::default()
+        },
         Duration::from_secs(3600),
     );
     assert!(overflow.is_err());
@@ -336,15 +351,14 @@ fn session_capacity_evicts_expired_and_completed_before_rejecting_waiting() {
     .expect("mark first session ready");
 
     let replacement = mgr
-        .try_create_session_with_context_and_id(
-            SessionManager::next_session_id(),
-            "<math/>".into(),
-            None,
-            None,
-            "omml",
-            None,
-            None,
-            "insert".into(),
+        .try_create_session(
+            NewSessionRequest {
+                id: Some(SessionManager::next_session_id()),
+                initial_mathml: "<math/>".into(),
+                target_mode: Some("omml".into()),
+                operation: Some("insert".into()),
+                ..NewSessionRequest::default()
+            },
             Duration::from_secs(3600),
         )
         .expect("evict oldest completed session");
@@ -356,15 +370,14 @@ fn session_capacity_evicts_expired_and_completed_before_rejecting_waiting() {
     // Cancelling a session also makes room for a new session.
     mgr.cancel_session(&ids[1]).expect("cancel second session");
     let after_cancel = mgr
-        .try_create_session_with_context_and_id(
-            SessionManager::next_session_id(),
-            "<math/>".into(),
-            None,
-            None,
-            "omml",
-            None,
-            None,
-            "insert".into(),
+        .try_create_session(
+            NewSessionRequest {
+                id: Some(SessionManager::next_session_id()),
+                initial_mathml: "<math/>".into(),
+                target_mode: Some("omml".into()),
+                operation: Some("insert".into()),
+                ..NewSessionRequest::default()
+            },
             Duration::from_secs(3600),
         )
         .expect("evict cancelled session");
@@ -375,15 +388,14 @@ fn session_capacity_evicts_expired_and_completed_before_rejecting_waiting() {
     // Expired Waiting sessions are evicted when max_age is exceeded.
     std::thread::sleep(Duration::from_millis(2));
     let after_expiry = mgr
-        .try_create_session_with_context_and_id(
-            SessionManager::next_session_id(),
-            "<math/>".into(),
-            None,
-            None,
-            "omml",
-            None,
-            None,
-            "insert".into(),
+        .try_create_session(
+            NewSessionRequest {
+                id: Some(SessionManager::next_session_id()),
+                initial_mathml: "<math/>".into(),
+                target_mode: Some("omml".into()),
+                operation: Some("insert".into()),
+                ..NewSessionRequest::default()
+            },
             Duration::ZERO,
         )
         .expect("evict expired sessions");
@@ -395,22 +407,22 @@ fn session_capacity_evicts_expired_and_completed_before_rejecting_waiting() {
 fn concurrent_admission_rechecks_final_slot() {
     let manager = SessionManager::new();
     for _ in 1..MAX_SESSIONS {
-        manager.create_session(String::new(), None, None);
+        manager.create_session(NewSessionRequest {
+            ..NewSessionRequest::default()
+        });
     }
     let barrier = std::sync::Barrier::new(2);
     let open = || {
         assert!(manager.has_open_capacity());
         barrier.wait();
         manager
-            .try_create_session_with_context_and_id(
-                SessionManager::next_session_id(),
-                String::new(),
-                None,
-                None,
-                "omml",
-                None,
-                None,
-                "insert".into(),
+            .try_create_session(
+                NewSessionRequest {
+                    id: Some(SessionManager::next_session_id()),
+                    target_mode: Some("omml".into()),
+                    operation: Some("insert".into()),
+                    ..NewSessionRequest::default()
+                },
                 Duration::from_secs(3600),
             )
             .is_ok()
@@ -426,8 +438,14 @@ fn concurrent_admission_rechecks_final_slot() {
 #[test]
 fn ready_session_evicts_after_short_grace_while_waiting_persists_and_ack_cleans_immediately() {
     let mgr = SessionManager::new();
-    let waiting_id = mgr.create_session("<math><mi>w</mi></math>".into(), None, None);
-    let ready_id = mgr.create_session("<math><mi>r</mi></math>".into(), None, None);
+    let waiting_id = mgr.create_session(NewSessionRequest {
+        initial_mathml: "<math><mi>w</mi></math>".into(),
+        ..NewSessionRequest::default()
+    });
+    let ready_id = mgr.create_session(NewSessionRequest {
+        initial_mathml: "<math><mi>r</mi></math>".into(),
+        ..NewSessionRequest::default()
+    });
 
     let temp_dir = tempfile::tempdir().expect("tempdir");
     let emf_path = temp_dir.path().join("ready-evict.emf");

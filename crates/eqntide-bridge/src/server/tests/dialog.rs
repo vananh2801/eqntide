@@ -2,7 +2,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use super::*;
-use crate::server::{start_bridge_server_with_callbacks, BRIDGE_TOKEN_HEADER};
+use crate::server::{start_bridge_server, BridgeServerConfig, BRIDGE_TOKEN_HEADER};
 
 #[test]
 fn notify_validates_auth_payload_and_delivers_sanitized_notices() {
@@ -10,7 +10,11 @@ fn notify_validates_auth_payload_and_delivers_sanitized_notices() {
     let callback: DialogRequestCallback = Arc::new(move |notice| {
         sender.send(notice).unwrap();
     });
-    let server = start_bridge_server_with_callbacks("127.0.0.1:0", None, Some(callback)).unwrap();
+    let server = start_bridge_server(BridgeServerConfig {
+        dialog_callback: Some(callback),
+        ..BridgeServerConfig::new("127.0.0.1:0")
+    })
+    .unwrap();
     let addr = server.addr();
     let preflight = send_raw_http(addr, &format!(
         "OPTIONS /dialog/notify HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://localhost:3000\r\nAccess-Control-Request-Method: POST\r\nConnection: close\r\n\r\n"
@@ -118,7 +122,11 @@ fn notify_acknowledges_before_callback_finishes() {
             .unwrap()
             .recv_timeout(Duration::from_secs(5));
     });
-    let server = start_bridge_server_with_callbacks("127.0.0.1:0", None, Some(callback)).unwrap();
+    let server = start_bridge_server(BridgeServerConfig {
+        dialog_callback: Some(callback),
+        ..BridgeServerConfig::new("127.0.0.1:0")
+    })
+    .unwrap();
     let addr = server.addr();
     let token = server.auth_token().to_owned();
     let (response_sender, response_receiver) = mpsc::channel();

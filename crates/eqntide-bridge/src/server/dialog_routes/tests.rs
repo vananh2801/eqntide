@@ -1,7 +1,7 @@
 #[cfg(unix)]
 use super::*;
 #[cfg(unix)]
-use crate::server::start_bridge_server_with_callbacks;
+use crate::server::{start_bridge_server, BridgeServerConfig};
 #[cfg(unix)]
 use std::sync::Arc;
 #[cfg(unix)]
@@ -103,7 +103,7 @@ fn shutdown_does_not_wait_for_a_stalled_stdin_reader() {
 #[cfg(unix)]
 #[test]
 fn server_shutdown_reaps_active_dialog() {
-    let server = start_bridge_server_with_callbacks("127.0.0.1:0", None, None).unwrap();
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let dispatcher = Arc::clone(&server.dialog_dispatcher);
     let child = Command::new("/bin/sh")
         .args(["-c", "exec sleep 60"])

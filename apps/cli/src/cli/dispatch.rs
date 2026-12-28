@@ -4,7 +4,8 @@ use std::io::Write;
 use std::path::Path;
 
 use eqntide::diagnostics::{safe_document_name, BatchReportSession, ReportContext, ReportEntry};
-use eqntide::docx::{ConversionSummary, EquationDiagnostic};
+use eqntide::docx::EquationDiagnostic;
+use eqntide::service::{ConvertDocumentResponse, ServiceError};
 
 use super::{
     collect_docx_files_recursive, convert_single_file_with_diagnostics, default_dir_output,
@@ -67,7 +68,7 @@ fn create_cli_report_session(args: &Args) -> Option<BatchReportSession> {
 fn record_file_outcome(
     report: &mut Option<BatchReportSession>,
     source: &Path,
-    outcome: &eqntide::error::Result<(ConversionSummary, Vec<EquationDiagnostic>)>,
+    outcome: &Result<(ConvertDocumentResponse, Vec<EquationDiagnostic>), ServiceError>,
 ) {
     let Some(session) = report.as_mut() else {
         return;

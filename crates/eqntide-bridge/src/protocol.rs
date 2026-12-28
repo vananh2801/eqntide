@@ -2,6 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::session::SessionOutput;
+use crate::text::{sanitize_text, TextStyle};
+
 /// Severity of an add-in dialog notice.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -132,30 +135,9 @@ pub struct SessionWaitResponse {
     /// Status: "ready", "cancelled", or "timeout".
     pub status: String,
     pub session_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target_mode: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mathml: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub latex: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub flat_opc: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub omml: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub emf_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub png_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pptx_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub width_pt: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub height_pt: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub depth_pt: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub font_pt: Option<f32>,
+    /// Completed equation fields, omitted while waiting or after cancellation.
+    #[serde(flatten)]
+    pub output: Option<Box<SessionOutput>>,
 }
 
 /// Request payload for `POST /session/:id/update`.
@@ -234,6 +216,14 @@ impl Default for ConvertSnippetRequest {
 pub struct ConvertSnippetResponse {
     pub status: String,
     pub result: String,
+    /// Equation and preview fields returned by the conversion.
+    #[serde(flatten)]
+    pub output: SnippetOutput,
+}
+
+/// Optional equation and preview fields shared by single and batch snippets.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SnippetOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -302,26 +292,9 @@ pub struct ConvertSnippetBatchResult {
     pub status: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target_mode: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub emf_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub png_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pptx_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub omml: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mathml: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub latex: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub width_pt: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub height_pt: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub depth_pt: Option<f32>,
+    /// Equation and preview fields returned on success.
+    #[serde(flatten)]
+    pub output: SnippetOutput,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -473,67 +446,16 @@ fn default_to_target() -> String {
 
 // Consume complete ANSI CSI, string, and simple escape sequences before filtering text.
 fn sanitize_dialog_text(raw: &str, limit: usize, multiline: bool) -> String {
-    let mut cleaned = String::new();
-    let mut chars = raw.chars().peekable();
-    while let Some(character) = chars.next() {
-        match character {
-            '\x1b' => match chars.peek().copied() {
-                Some('[') => {
-                    chars.next();
-                    skip_dialog_csi(&mut chars);
-                }
-                Some(']' | 'P' | 'X' | '^' | '_') => {
-                    chars.next();
-                    skip_dialog_control_string(&mut chars);
-                }
-                Some(_) => {
-                    for escaped in chars.by_ref() {
-                        if !(' '..='/').contains(&escaped) {
-                            break;
-                        }
-                    }
-                }
-                None => {}
-            },
-            '\u{009b}' => skip_dialog_csi(&mut chars),
-            '\u{0090}' | '\u{0098}' | '\u{009d}' | '\u{009e}' | '\u{009f}' => {
-                skip_dialog_control_string(&mut chars);
-            }
-            '\r' if !multiline && chars.peek() != Some(&'\n') => cleaned.push(' '),
-            '\n' if !multiline => cleaned.push(' '),
-            '\n' | '\t' => cleaned.push(character),
-            character if !character.is_control() => cleaned.push(character),
-            _ => {}
-        }
-    }
-    cleaned
-        .trim()
-        .chars()
-        .take(limit)
-        .collect::<String>()
-        .trim()
-        .to_owned()
-}
-
-fn skip_dialog_csi(chars: &mut impl Iterator<Item = char>) {
-    for character in chars.by_ref() {
-        if ('@'..='~').contains(&character) {
-            break;
-        }
-    }
-}
-
-fn skip_dialog_control_string(chars: &mut std::iter::Peekable<impl Iterator<Item = char>>) {
-    while let Some(character) = chars.next() {
-        if matches!(character, '\x07' | '\u{009c}') {
-            break;
-        }
-        if character == '\x1b' && chars.peek() == Some(&'\\') {
-            chars.next();
-            break;
-        }
-    }
+    let style = if multiline {
+        TextStyle::DialogMultiline
+    } else {
+        TextStyle::DialogSingleLine
+    };
+    sanitize_text(raw, limit, style)
 }
 
 #[cfg(test)]
 mod dialog_tests;
+
+#[cfg(test)]
+mod wire_tests;

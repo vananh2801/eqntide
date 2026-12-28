@@ -16,11 +16,7 @@ fn help_version_and_usage_keep_their_stream_and_exit_contracts() {
             assert!(stdout.contains("Usage:"));
             assert!(stdout.contains("--server"));
         } else {
-            let version = if cfg!(target_os = "macos") {
-                eqntide::version::release_version()
-            } else {
-                env!("CARGO_PKG_VERSION")
-            };
+            let version = eqntide::version::release_version();
             assert_eq!(stdout, format!("eqntide-cli {version}\n"));
         }
     }
@@ -37,11 +33,11 @@ fn executable_converts_both_targets_and_preserves_explicit_output_paths() {
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("mixed.docx");
     std::fs::write(&source, eqntide::docx::test_support::mixed_document()).unwrap();
-    for (target, converted) in [("mathtype", 3), ("omml", 2)] {
+    for (target, font_size, converted) in [("mathtype", "1.0", 3), ("omml", "200.0", 2)] {
         let destination = directory.path().join(format!("{target}.custom-extension"));
         let output = Command::new(env!("CARGO_BIN_EXE_eqntide-cli"))
             .arg(&source)
-            .args(["--to", target, "--output"])
+            .args(["--to", target, "--font-size", font_size, "--output"])
             .arg(&destination)
             .output()
             .unwrap();
@@ -56,5 +52,19 @@ fn executable_converts_both_targets_and_preserves_explicit_output_paths() {
         assert!(destination.is_file());
         let mut archive = zip::ZipArchive::new(std::fs::File::open(destination).unwrap()).unwrap();
         assert!(archive.by_name("word/document.xml").is_ok());
+    }
+}
+
+#[test]
+fn executable_rejects_font_sizes_outside_the_service_bounds() {
+    for size in ["0.5", "201"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_eqntide-cli"))
+            .args(["input.docx", "--font-size", size])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("font size must be between 1.0 and 200.0 points"));
     }
 }

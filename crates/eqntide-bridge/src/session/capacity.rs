@@ -73,7 +73,7 @@ pub(super) fn evict_expired_locked(
     sessions.retain(|_, entry| {
         let data = lock_unpoisoned(&entry.data);
         let expired = match &data.state {
-            SessionState::Ready { .. } => {
+            SessionState::Ready(_) => {
                 data.ready_at.unwrap_or(data.created_at).elapsed() >= ready_max_age
             }
             _ => data.created_at.elapsed() >= max_age,

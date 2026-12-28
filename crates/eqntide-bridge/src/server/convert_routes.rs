@@ -2,7 +2,6 @@
 
 use tiny_http::Request;
 
-use eqntide::diagnostics::{ReportContext, ReportEntry};
 use eqntide::service::DiagnosticPayload as FlatOpcDiagnosticPayload;
 
 use super::super::protocol::{
@@ -12,6 +11,9 @@ use super::super::protocol::{
 use super::super::session::{
     decode_diagnostic_binary_payload, truncate_diagnostic_preview, DiagnosticEvent, SessionManager,
 };
+use super::reports::{record_event_report, ReportDetails};
+use crate::text::truncate_chars;
+
 use super::http::{body_error_response, error_response, json_response, read_body};
 
 const MAX_CLIENT_STAGE_CHARS: usize = 128;
@@ -49,12 +51,10 @@ pub(super) fn handle_analyze_latex(
                 record_event_report(
                     session_mgr,
                     &event,
-                    "toggle-tex",
-                    None,
-                    None,
-                    None,
-                    Some(("text", &input.text)),
-                    None,
+                    ReportDetails {
+                        text_payload: Some(("text", &input.text)),
+                        ..ReportDetails::default()
+                    },
                 );
                 error_response(
                     crate::compute::service_error_status(&err),
@@ -131,12 +131,10 @@ pub(super) fn handle_snippet_conversion(
             record_event_report(
                 session_mgr,
                 &event,
-                "toggle-tex",
-                None,
-                None,
-                None,
-                Some(("json", &body)),
-                None,
+                ReportDetails {
+                    text_payload: Some(("json", &body)),
+                    ..ReportDetails::default()
+                },
             );
             error_response(400, &msg, origin)
         }
@@ -207,16 +205,7 @@ pub(super) fn handle_snippets_conversion(
                     context_preview: None,
                 };
                 session_mgr.emit_diagnostic(event.clone());
-                record_event_report(
-                    session_mgr,
-                    &event,
-                    "toggle-tex",
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                );
+                record_event_report(session_mgr, &event, ReportDetails::default());
                 error_response(
                     crate::compute::service_error_status(&err),
                     &err.message,
@@ -240,12 +229,10 @@ pub(super) fn handle_snippets_conversion(
             record_event_report(
                 session_mgr,
                 &event,
-                "toggle-tex",
-                None,
-                None,
-                None,
-                Some(("json", &body)),
-                None,
+                ReportDetails {
+                    text_payload: Some(("json", &body)),
+                    ..ReportDetails::default()
+                },
             );
             error_response(400, &msg, origin)
         }
@@ -303,12 +290,13 @@ pub(super) fn handle_flat_opc_batch_conversion(
                     record_event_report(
                         session_mgr,
                         &event,
-                        "toggle-tex",
-                        Some("latex"),
-                        None,
-                        Some(failure.equation_index),
-                        text_payload,
-                        binary_payload,
+                        ReportDetails {
+                            target_mode: Some("latex"),
+                            equation_index: Some(failure.equation_index),
+                            text_payload,
+                            binary_payload,
+                            ..ReportDetails::default()
+                        },
                     );
                 }
                 json_response(200, &output, origin)
@@ -329,12 +317,11 @@ pub(super) fn handle_flat_opc_batch_conversion(
                 record_event_report(
                     session_mgr,
                     &event,
-                    "toggle-tex",
-                    Some("latex"),
-                    None,
-                    None,
-                    Some(("flat_opc", &input.flat_opc)),
-                    None,
+                    ReportDetails {
+                        target_mode: Some("latex"),
+                        text_payload: Some(("flat_opc", &input.flat_opc)),
+                        ..ReportDetails::default()
+                    },
                 );
                 error_response(
                     crate::compute::service_error_status(&err),
@@ -359,12 +346,10 @@ pub(super) fn handle_flat_opc_batch_conversion(
             record_event_report(
                 session_mgr,
                 &event,
-                "toggle-tex",
-                None,
-                None,
-                None,
-                Some(("json", &body)),
-                None,
+                ReportDetails {
+                    text_payload: Some(("json", &body)),
+                    ..ReportDetails::default()
+                },
             );
             error_response(400, &msg, origin)
         }
@@ -463,12 +448,13 @@ pub(super) fn handle_client_error(
     record_event_report(
         session_mgr,
         &event,
-        default_op,
-        target_mode.as_deref(),
-        font_pt,
-        None,
-        full_context.as_deref().map(|text| ("context", text)),
-        None,
+        ReportDetails {
+            default_operation: default_op,
+            target_mode: target_mode.as_deref(),
+            font_pt,
+            text_payload: full_context.as_deref().map(|text| ("context", text)),
+            ..ReportDetails::default()
+        },
     );
 
     let _ = req.respond(json_response(
@@ -498,55 +484,15 @@ fn record_snippet_failure(
     record_event_report(
         session_mgr,
         event,
-        "toggle-tex",
-        target_mode,
-        font_pt,
-        equation_index,
-        text,
-        binary,
+        ReportDetails {
+            target_mode,
+            font_pt,
+            equation_index,
+            text_payload: text,
+            binary_payload: binary,
+            ..ReportDetails::default()
+        },
     );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn record_event_report(
-    session_mgr: &SessionManager,
-    event: &DiagnosticEvent,
-    default_operation: &str,
-    target_mode: Option<&str>,
-    font_pt: Option<f32>,
-    equation_index: Option<usize>,
-    text_payload: Option<(&str, &str)>,
-    binary_payload: Option<(String, Vec<u8>)>,
-) {
-    let operation = event
-        .operation
-        .clone()
-        .filter(|op| !op.trim().is_empty())
-        .unwrap_or_else(|| default_operation.to_owned());
-    let runner = event
-        .source_app
-        .clone()
-        .filter(|app| !app.trim().is_empty())
-        .or_else(|| Some("bridge".to_owned()));
-    let context = ReportContext {
-        operation,
-        runner,
-        target_mode: target_mode.map(str::to_owned),
-        font_pt,
-    };
-    let entry = ReportEntry {
-        stage: event.stage.clone(),
-        message: event.message.clone(),
-        document_name: None,
-        part_name: None,
-        equation_index,
-        status: event.status,
-        source: Some(event.source.clone()),
-        text_payload_label: text_payload.map(|(label, _)| label.to_owned()),
-        text_payload: text_payload.map(|(_, content)| content.to_owned()),
-        binary_payload,
-    };
-    session_mgr.record_diagnostic_report(event, context, entry);
 }
 
 fn clean_opt(value: Option<&str>) -> Option<String> {
@@ -554,14 +500,4 @@ fn clean_opt(value: Option<&str>) -> Option<String> {
         .map(str::trim)
         .filter(|val| !val.is_empty())
         .map(str::to_owned)
-}
-
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    let mut chars = text.chars();
-    let prefix: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{prefix}...")
-    } else {
-        prefix
-    }
 }
