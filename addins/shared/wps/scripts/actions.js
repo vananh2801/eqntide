@@ -277,8 +277,10 @@ function tikzImage(response, tag) {
 
 function startTikzSession(context, source, apply) {
   context.kind = "tikz";
+  var payload = { kind: "tikz", data: source.data, format: source.format };
+  if (isFinite(source.width) && source.width > 0) payload.width_pt = Number(source.width);
   ensureBridgeRunning(guardOfficeCallback(context, function () {
-    requestEditingSession({ kind: "tikz", data: source.data, format: source.format }, context,
+    requestEditingSession(payload, context,
       guardOfficeCallback(context, function (response) {
         context.phase = "applying";
         apply(tikzImage(response, response.tikz_tag));

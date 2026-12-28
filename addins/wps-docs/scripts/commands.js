@@ -79,6 +79,10 @@ function captureWriterActionTarget(action, operation, selection) {
   }
   if (operation === "edit" && captureWriterTikzEdit(action, selection)) return;
   action.clickRange = duplicateSourceRange(selection.Range || selection);
+  // A floating selection exposes anchor characters, not replacement text.
+  if (operation === "insert" && action.kind === "tikz" && selection.Type === 8) {
+    action.clickRange = rangeInSourceStory(action.document, action.clickRange, action.clickRange.Start, action.clickRange.Start);
+  }
   if (typeof action.clickRange.Text !== "string") {
     var clickDoc = documentForSourceStory(action.document, action.clickRange);
     action.clickRange = clickDoc.Range(action.clickRange.Start, action.clickRange.End);

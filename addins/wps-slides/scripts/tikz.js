@@ -11,6 +11,7 @@ function captureSlideTikzInsert(action) {
   var anchor = captureInsertContext();
   action.kind = "tikz";
   action.slide = anchor.slide;
+  action.tikzWidth = slideSize().width / 3;
   action.left = anchor.left;
   action.top = anchor.top;
 }
@@ -21,7 +22,7 @@ function InsertTikz(captured) {
   try {
     if (!action.kind) captureSlideTikzInsert(action);
     if (!action.slide) throw new Error("Open a presentation slide before inserting a TikZ image.");
-    startTikzSession(action, { data: "", format: "tikz" }, function (image) {
+    startTikzSession(action, { data: "", format: "tikz", width: action.tikzWidth }, function (image) {
       var center = slideCenterCoords(image.width, image.height);
       var left = typeof action.left === "number" && isFinite(action.left) ? action.left : center.left;
       var top = typeof action.top === "number" && isFinite(action.top) ? action.top : center.top;
@@ -61,7 +62,7 @@ function editSlideTikz(action, snapshot) {
   action.replaceShape = snapshot.shape;
   action.sourceSnapshot = snapshot;
   requireReplaceableSlideShape(action.slide, action.replaceShape);
-  startTikzSession(action, { data: snapshot.tikzTag, format: "tikz_tag" }, function (image) {
+  startTikzSession(action, { data: snapshot.tikzTag, format: "tikz_tag", width: snapshot.shape.Width }, function (image) {
     var picture = withSlideMutation(action, function () {
       return addSlideTikzImage(action.slide, image, action.replaceShape.Left, action.replaceShape.Top);
     });
