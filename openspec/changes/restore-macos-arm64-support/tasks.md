@@ -31,6 +31,8 @@ Automated macOS CI and release publication were paused by `pause-macos-ci-and-re
 - [x] 5.1 Implement discovery and registration for confirmed Writer and Presentation profiles. Test missing WPS, late installation, malformed files, denied writes and preservation of unrelated add-ins using temporary fixtures.
 - [x] 5.2 Refresh both add-ins and credentials per user. Verify duplicate-free repair, rollback on interrupted writes and selective uninstall. Document supported editions and how to retry setup.
 - [x] 5.3 Validate both host clients against authenticated bridge fixtures. Cover token refresh, cold start, Writer editing and Presentation picture metadata, PNG fallback and OMML restrictions.
+- [ ] 5.4 Export localized Ribbon callbacks (`GetLabel`, `GetScreentip`, and `GetSupertip`) in `scripts/packaging/macos-wps/callbacks.js` to match `ribbon.xml` and `main.js`, and extend `tests/wps/test_macos_payload.js` and `scripts/checks/check_addin_scripts.js` to cover them.
+- [ ] 5.5 Include confirmed macOS WPS profile `jsaddons` roots in `crates/eqntide-bridge/src/server/auth.rs` bridge-token synchronization alongside transactional macOS setup, with unit tests covering macOS profile paths.
 
 ## 6. Interactive updates
 
