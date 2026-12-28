@@ -912,19 +912,28 @@ class SupportedPlatforms(unittest.TestCase):
                 populate.assert_not_called()
                 self.assertFalse(output.exists(), 'missing tools must not create partial output')
 
-    def test_non_arm_macos_packaging_is_rejected_before_staging(self):
+    def test_unsupported_packaging_targets_are_rejected_before_staging(self):
         from unittest.mock import patch
         import contextlib
         import io
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / 'unsupported-output'
-            for target in ('universal-apple-darwin', 'x86_64-apple-darwin'):
+            for target in (
+                'aarch64-apple-darwin',
+                'x86_64-apple-darwin',
+                'universal-apple-darwin',
+                'aarch64-unknown-linux-gnu',
+                'aarch64-pc-windows-msvc',
+                'x86_64-unknown-freebsd',
+            ):
                 stderr = io.StringIO()
-                with self.subTest(target=target), patch.object(sys, 'argv', ['package_native.py', '--target', target, '--output', str(output)]), patch.object(pack, 'populate') as populate, contextlib.redirect_stderr(stderr):
+                arguments = ['package_native.py', '--target', target, '--output', str(output)]
+                with self.subTest(target=target), patch.object(sys, 'argv', arguments), \
+                        patch.object(pack, 'populate') as populate, contextlib.redirect_stderr(stderr):
                     with self.assertRaises(SystemExit) as error:
                         pack.main()
                     self.assertEqual(error.exception.code, 2)
-                    self.assertIn('macOS requires aarch64-apple-darwin', stderr.getvalue())
+                    self.assertIn(f'Unsupported packaging target: {target!r}', stderr.getvalue())
                     populate.assert_not_called()
                     self.assertFalse(output.exists())
 

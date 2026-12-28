@@ -15,6 +15,10 @@ from workspace_version import resolve_build_tag, validate_workspace, workspace_v
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = workspace_version(ROOT)
 
+SUPPORTED_TARGETS = {
+    "x86_64-pc-windows-msvc": "windows",
+    "x86_64-unknown-linux-gnu": "linux",
+}
 MAX_LINUX_GLIBC = (2, 34)
 MAX_LINUX_GLIBC_LABEL = ".".join(str(part) for part in MAX_LINUX_GLIBC)
 ALLOWED_LINUX_DT_NEEDED = {
@@ -122,14 +126,6 @@ def resolve_release_version(crate_version=VERSION, raw_tag=None, root=ROOT):
     return crate_version
 
 
-def arch_label_for_target(target):
-    if target.startswith("x86_64"):
-        return "x64"
-    if target.startswith("aarch64"):
-        return "arm64"
-    raise RuntimeError(f"Unsupported target architecture: '{target}'.")
-
-
 def deb_package_version(crate_version, release_version):
     if release_version == crate_version:
         return crate_version
@@ -144,13 +140,6 @@ def rpm_version_release(crate_version, release_version):
     _, suffix = release_version.split("-", 1)
     sanitized_suffix = suffix.replace("-", ".")
     return crate_version, f"0.{sanitized_suffix}"
-
-
-def output_directory(root, target, version=VERSION):
-    if target == "aarch64-apple-darwin":
-        return root / "macos" / version
-    platform = "windows" if "windows" in target else "linux"
-    return root / platform / version
 
 
 def windows_installer_config(output, release_version=VERSION, arch_label="x64"):
@@ -284,26 +273,18 @@ def main():
     )
     parser.add_argument("--output", type=Path, default=ROOT / "dist", help="Output root; packages go under <root>/<platform>/<version>/")
     args = parser.parse_args()
+    if args.target is None:
+        if not args.print_version:
+            parser.error("--target is required when packaging")
+    elif args.target not in SUPPORTED_TARGETS:
+        parser.error(f"Unsupported packaging target: {args.target!r}. Choose from {', '.join(SUPPORTED_TARGETS)}.")
     validate_versions(VERSION)
     release_version = resolve_release_version(VERSION)
     if args.print_version:
         print(release_version)
         return
-    if not args.target:
-        parser.error("--target is required when packaging")
-    if args.target.endswith("-apple-darwin"):
-        import package_macos
-        if args.target != package_macos.TARGET:
-            parser.error("macOS requires aarch64-apple-darwin")
-        try:
-            package_macos.package(ROOT, ROOT / "target" / args.target / args.profile, args.output, release_version)
-        except ValueError as error:
-            parser.error(str(error))
-        return
-    if not any(platform in args.target for platform in ("linux", "windows")):
-        parser.error("Unsupported packaging target.")
-    windows = "windows" in args.target
-    arch_label = arch_label_for_target(args.target)
+    platform_label = SUPPORTED_TARGETS[args.target]
+    windows = platform_label == "windows"
     if not windows:
         missing_tools = [
             tool for tool, formats in (("dpkg-deb", ("deb", "all")), ("rpmbuild", ("rpm", "all")))
@@ -320,12 +301,11 @@ def main():
         binary_dir = ROOT / "target" / args.profile
     if not windows:
         validate_linux_elf_abi(binary_dir, allow_host_glibc=args.allow_host_glibc)
-    args.output = output_directory(args.output, args.target, release_version)
+    args.output = args.output / platform_label / release_version
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="eqntide-package-") as temp:
         temp = Path(temp)
-        platform_label = "windows" if windows else "linux"
-        label = f"eqntide-{release_version}-{platform_label}-{arch_label}"
+        label = f"eqntide-{release_version}-{platform_label}-x64"
         stage = temp / label
         stage.mkdir()
         populate(stage, binary_dir, windows)
@@ -334,7 +314,7 @@ def main():
             if windows_stage.exists():
                 shutil.rmtree(windows_stage)
             shutil.copytree(stage, windows_stage)
-            windows_installer_config(args.output, release_version, arch_label)
+            windows_installer_config(args.output, release_version)
             print(windows_stage)
             return
         if args.format in ("portable", "all"):
@@ -347,10 +327,9 @@ def main():
             linux_tree(stage, tree)
             control = tree / "DEBIAN"
             control.mkdir()
-            deb_arch = "amd64" if args.target.startswith("x86_64") else "arm64"
             deb_ver = deb_package_version(VERSION, release_version)
             (control / "control").write_text(
-                f"Package: eqntide\nVersion: {deb_ver}\nArchitecture: {deb_arch}\nMaintainer: EqnTide contributors\n"
+                f"Package: eqntide\nVersion: {deb_ver}\nArchitecture: amd64\nMaintainer: EqnTide contributors\n"
                 "Conflicts: eqn-tide, eqntide-native-preview\n"
                 "Replaces: eqn-tide, eqntide-native-preview\n"
                 "Provides: eqn-tide, eqntide-native-preview\n"

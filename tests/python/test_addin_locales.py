@@ -298,7 +298,6 @@ assert.equal(ctx.getEqnTideLanguage(), "vi");
 assert.equal(ctx.getEqnTideLanguage(true), "ru");
 for (const fixture of [
   {platform: "Linux", home: "/home/user", temp: "/tmp", path: "/home/user/.local/share/eqntide/ui.language"},
-  {platform: "MacIntel", home: "/Users/user", temp: "/tmp", path: "/Users/user/Library/Application Support/com.eqntide.EqnTide/ui.language"},
   {platform: "Win32", home: "C:\\Users\\user", temp: "C:\\Users\\user\\AppData\\Local\\Temp", path: "C:\\Users\\user\\AppData\\Local\\eqntide\\EqnTide\\data\\ui.language"},
   {platform: "Win32", home: "C:\\Users\\user", temp: "", path: "C:\\Users\\user\\AppData\\Local\\eqntide\\EqnTide\\data\\ui.language"}
 ]) {

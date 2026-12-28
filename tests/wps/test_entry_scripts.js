@@ -13,19 +13,20 @@ for (const host of ['wps-docs', 'wps-slides']) {
   }
   const launches = [];
   let token = 'token-first';
-  context.navigator = { platform: 'MacIntel' };
+  context.navigator = { platform: 'Linux' };
   context.window = {};
   context.wps = {
-    Env: { GetHomePath: () => '/Users/test/' },
-    FileSystem: { ReadFile: file => file === '/Users/test/Library/Application Support/com.eqntide.EqnTide/bridge.token' ? token : 'stale' },
+    Env: { GetHomePath: () => '/home/test/' },
+    FileSystem: { ReadFile: file => file === '/home/test/.local/share/eqntide/bridge.token' ? token : 'stale' },
     OAAssist: { ShellExecute: (...args) => launches.push(args) }
   };
+  assert.deepEqual(Array.from(context.getEqnTideDataFileCandidates('bridge.token')), ['/home/test/.local/share/eqntide/bridge.token']);
   assert.equal(context.getBridgeToken(), token);
   token = 'token-rotated';
   context.refreshBridgeToken(() => {}, true, 'token-first');
   assert.equal(context.getBridgeToken(), token);
   context.ColdStartDesktopEditor();
-  assert.deepEqual(launches, [['/usr/bin/open', 'eqntide://open']]);
+  assert.deepEqual(launches, [['eqntide://open', ''], ['/usr/bin/xdg-open', 'eqntide://open']]);
   const windows = vm.createContext({ console, wps: {
     Env: {
       GetHomePath: () => 'C:\\Users\\test',

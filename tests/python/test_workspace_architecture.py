@@ -69,7 +69,7 @@ class WorkspaceArchitectureTests(unittest.TestCase):
                 self.assertIn(f"Application adapter in headless library: eqntide-editor -> eqntide -> helper -> {adapter}", checker.check_metadata(graph))
 
     def test_target_specific_build_dependencies_cannot_hide_from_the_check(self):
-        for target in ('cfg(windows)', 'cfg(target_os = "linux")', 'cfg(target_os = "macos")'):
+        for target in ('cfg(windows)', 'cfg(target_os = "linux")'):
             with self.subTest(target=target):
                 graph = graph_fixture()
                 add_package(graph, "tiny_http")

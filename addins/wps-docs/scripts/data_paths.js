@@ -33,10 +33,7 @@ function getEqnTideDataFileCandidates(filename) {
   }
   if (homePath) {
     homePath = homePath.replace(/\/+$/, "");
-    var macPath = homePath + "/Library/Application Support/com.eqntide.EqnTide/" + filename;
-    if (typeof navigator !== "undefined" && /mac/i.test(navigator.platform || "")) pushCandidate(macPath);
     pushCandidate(homePath + "/.local/share/eqntide/" + filename);
-    pushCandidate(macPath);
   }
   if (isWindowsWpsHost(paths)) {
     if (tempPath) {

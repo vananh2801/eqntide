@@ -1,7 +1,0 @@
-<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui" onLoad="OnAddinLoad">
-  <ribbon><tabs><tab id="TabEqnTideProbe" label="EqnTide Test">
-    <group id="GroupEqnTideProbe" label="Diagnostics">
-      <button id="btnEqnTideProbe" label="Test click" onAction="OnAction"/>
-    </group>
-  </tab></tabs></ribbon>
-</customUI>

@@ -307,10 +307,6 @@ function ColdStartDesktopEditor() {
       if (assistants[i] && typeof assistants[i].ShellExecute === "function") {
         // The installer/portable registration owns the executable location on
         // Windows and Linux. Prefer the registered URI.
-        if (typeof navigator !== "undefined" && /mac/i.test(navigator.platform || "")) {
-          if (assistants[i].ShellExecute("/usr/bin/open", uri) !== false) return;
-          continue;
-        }
         assistants[i].ShellExecute(uri, "");
         if (typeof navigator !== "undefined") {
           if (/linux/i.test(navigator.platform || "")) {
