@@ -50,16 +50,17 @@ function Get-HklmValue {
 
 function Test-UnderProgramFiles {
     param([Parameter(Mandatory)][string]$Path)
+    $NormalizedPath = ([IO.Path]::GetFullPath($Path)).TrimEnd('\', '/')
     $ProgramFilesDirs = @(
         $env:ProgramW6432,
         $env:ProgramFiles,
         ${env:ProgramFiles(x86)},
         [Environment]::GetFolderPath('ProgramFiles'),
         [Environment]::GetFolderPath('ProgramFilesX86')
-    ) | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath(([string]$_).TrimEnd('\', '/')) } | Select-Object -Unique
+    ) | Where-Object { $_ } | ForEach-Object { ([IO.Path]::GetFullPath([string]$_)).TrimEnd('\', '/') } | Select-Object -Unique
     foreach ($Root in $ProgramFilesDirs) {
-        if ($Path.Equals($Root, [StringComparison]::OrdinalIgnoreCase) -or
-            $Path.StartsWith(($Root + '\'), [StringComparison]::OrdinalIgnoreCase)) {
+        if ($NormalizedPath.Equals($Root, [StringComparison]::OrdinalIgnoreCase) -or
+            $NormalizedPath.StartsWith(($Root + '\'), [StringComparison]::OrdinalIgnoreCase)) {
             return $true
         }
     }
@@ -68,18 +69,19 @@ function Test-UnderProgramFiles {
 
 function Test-AllUserInstall {
     param([Parameter(Mandatory)][string]$InstallDir)
-    if (Test-UnderProgramFiles -Path $InstallDir) { return $true }
+    $NormalizedInstallDir = ([IO.Path]::GetFullPath($InstallDir)).TrimEnd('\', '/')
+    if (Test-UnderProgramFiles -Path $NormalizedInstallDir) { return $true }
 
     $Loc = Get-HklmValue -SubKey 'Software\Microsoft\Windows\CurrentVersion\Uninstall\EqnTide' -Name 'InstallLocation'
     if ($Loc) {
-        $NormalizedLoc = [IO.Path]::GetFullPath(([string]$Loc).TrimEnd('\', '/'))
-        if ($NormalizedLoc.Equals($InstallDir, [StringComparison]::OrdinalIgnoreCase)) {
+        $NormalizedLoc = ([IO.Path]::GetFullPath([string]$Loc)).TrimEnd('\', '/')
+        if ($NormalizedLoc.Equals($NormalizedInstallDir, [StringComparison]::OrdinalIgnoreCase)) {
             return $true
         }
     }
 
     $RunCmd = Get-HklmValue -SubKey 'Software\Microsoft\Windows\CurrentVersion\Run' -Name 'EqnTideSession'
-    if ($RunCmd -and ([string]$RunCmd).IndexOf($InstallDir, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+    if ($RunCmd -and ([string]$RunCmd).IndexOf($NormalizedInstallDir, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
         return $true
     }
 

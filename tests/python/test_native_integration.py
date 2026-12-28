@@ -258,11 +258,16 @@ class NativeIntegration(unittest.TestCase):
             (source_root / "Cargo.toml").touch()
             (source_root / "addins").mkdir()
             environment = {
-                **os.environ, "EQNTIDE_TEST_STAGE": str(stage),
+                key: value
+                for key, value in os.environ.items()
+                if key.upper() != "PROGRAMW6432"
+            }
+            environment.update({
+                "EQNTIDE_TEST_STAGE": str(stage),
                 "EQNTIDE_TEST_SOURCE_ROOT": str(source_root),
                 "EQNTIDE_TEST_SOURCE_SCRIPTS": str(source_scripts),
-                "ProgramW6432": str(root / "Program Files"),
-            }
+                "PROGRAMW6432": str(root / "Program Files"),
+            })
             script = r"""
 $ErrorActionPreference = 'Stop'
 $Stage = $env:EQNTIDE_TEST_STAGE
