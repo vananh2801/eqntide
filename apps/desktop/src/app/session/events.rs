@@ -32,7 +32,7 @@ impl App {
     ) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        self.handle_window_request(request);
+        self.handle_window_request(request, ctx);
     }
 
     /// Applies bridge startup results and replays buffered requests.
@@ -70,6 +70,7 @@ impl App {
         &mut self,
         id: String,
         result: Result<Value, StatusMessage>,
+        ctx: &egui::Context,
     ) {
         if self.office.loading_session.as_ref() != Some(&id) {
             return;
@@ -79,12 +80,25 @@ impl App {
         match result {
             Ok(value) => {
                 if value["state"].as_str() != Some("waiting") {
-                    self.status =
-                        StatusMessage::format(TextKey::SessionNoLongerWaiting, &[("id", &id)]);
+                    self.report_session_load_status(StatusMessage::format(
+                        TextKey::SessionNoLongerWaiting,
+                        &[("id", &id)],
+                    ));
                     return;
                 }
                 let session_op = value["operation"].as_str();
                 let source_app = value["source_app"].as_str();
+                if value["kind"].as_str() == Some("tikz") {
+                    self.load_tikz_source(ctx, &value);
+                    self.office.is_tikz = true;
+                    self.office.session = Some(id);
+                    self.office.session_operation = session_op.map(str::to_owned);
+                    self.office.session_source_app = source_app.map(str::to_owned);
+                    if !self.office.queue.is_empty() && self.office.pending.is_none() {
+                        self.request_next_session();
+                    }
+                    return;
+                }
                 if self.load_math_with_session(
                     value["mathml"].as_str().unwrap_or(""),
                     value["latex"].as_str(),
@@ -121,14 +135,23 @@ impl App {
                     None,
                     None,
                 );
-                self.status = self.status_with_report(
+                self.report_session_load_status(self.status_with_report(
                     StatusMessage::with_messages(
                         TextKey::SessionUnavailable,
                         [("id", id.into()), ("err", err)],
                     ),
                     saved.as_deref(),
-                );
+                ));
             }
+        }
+    }
+
+    /// Shows session activation feedback in the selected workspace.
+    pub(super) fn report_session_load_status(&mut self, status: StatusMessage) {
+        if self.navigation.tab == crate::app::AppTab::Tikz {
+            self.tikz.set_notice(status);
+        } else {
+            self.status = status;
         }
     }
 
@@ -142,12 +165,16 @@ impl App {
         match result {
             Ok(()) => {
                 self.flush_settings();
-                let math = self.document.editor.math();
-                self.document.saved_xml = math.to_xml();
-                self.document.saved_empty = math.children.is_empty();
-                self.document.saved_font = self.font_pt();
-                self.document.saved_mode = self.target();
-                self.source.draft_dirty = false;
+                if std::mem::take(&mut self.office.is_tikz) {
+                    self.tikz.mark_clean();
+                } else {
+                    let math = self.document.editor.math();
+                    self.document.saved_xml = math.to_xml();
+                    self.document.saved_empty = math.children.is_empty();
+                    self.document.saved_font = self.font_pt();
+                    self.document.saved_mode = self.target();
+                    self.source.draft_dirty = false;
+                }
                 let had_session = self.office.session.take().is_some();
                 self.office.session_operation = None;
                 self.office.session_source_app = None;
@@ -156,10 +183,17 @@ impl App {
                     self.document.saved_font = self.font_pt();
                     self.document.saved_mode = self.target();
                 }
-                if matches!(self.office.pending, Some(Intent::Close)) {
+                let has_queue = !self.office.queue.is_empty();
+                if self.is_dirty() && (had_session || has_queue || self.office.pending.is_some()) {
+                    self.office.pending.get_or_insert(if has_queue {
+                        Intent::Next
+                    } else {
+                        Intent::Close
+                    });
+                } else if matches!(self.office.pending, Some(Intent::Close)) {
                     self.begin_close(ctx);
                 } else if !self.office.queue.is_empty() {
-                    self.load_next();
+                    self.load_next(ctx);
                 } else if had_session {
                     self.begin_close(ctx);
                 } else {
@@ -168,6 +202,14 @@ impl App {
                 }
             }
             Err(err) => {
+                if self.office.is_tikz {
+                    self.tikz.set_notice(StatusMessage::with_messages(
+                        TextKey::TikzReturnError,
+                        [("error", err)],
+                    ));
+                    self.office.pending = None;
+                    return;
+                }
                 let xml = self.document.editor.math().to_xml();
                 let saved = self.record_editor_error(
                     "session_finish",

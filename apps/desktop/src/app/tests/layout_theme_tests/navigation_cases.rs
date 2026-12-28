@@ -216,6 +216,7 @@ fn status_navigation_orders_controls_and_highlights_the_active_tab() {
             for tab in [
                 AppTab::Editor,
                 AppTab::Batch,
+                AppTab::Tikz,
                 AppTab::Settings,
                 AppTab::About,
             ] {
@@ -223,6 +224,7 @@ fn status_navigation_orders_controls_and_highlights_the_active_tab() {
                     let label = match tab {
                         AppTab::Editor => unreachable!(),
                         AppTab::Batch => "Batch DOCX",
+                        AppTab::Tikz => "TikZ",
                         AppTab::Settings => "Settings",
                         AppTab::About => "About",
                     };
@@ -252,6 +254,7 @@ fn status_navigation_orders_controls_and_highlights_the_active_tab() {
                         },
                     ),
                     (AppTab::Batch, "Batch DOCX", "file-type-docx"),
+                    (AppTab::Tikz, "TikZ", "geometry"),
                     (AppTab::Settings, "Settings", "settings"),
                     (AppTab::About, "About", "info-circle"),
                 ] {
@@ -334,9 +337,19 @@ fn status_navigation_orders_controls_and_highlights_the_active_tab() {
                                     && ((points[1].y - points[0].y).abs() - 20.0).abs() <= 0.5
                                     && ((points[0].y + points[1].y) * 0.5 - status.center().y).abs() <= 0.5
                 )));
-                let message = find_text_center(&output, |text| text == "status-marker");
-                assert!(message.x > circle.center.x);
-                assert!((message.y - status.center().y).abs() <= 1.0);
+                if tab == AppTab::Tikz {
+                    assert!(
+                        !output.shapes.iter().any(|clipped| matches!(
+                            &clipped.shape,
+                            egui::Shape::Text(shape) if status.contains_rect(shape.visual_bounding_rect())
+                        )),
+                        "TikZ tab status bar should not show status text"
+                    );
+                } else {
+                    let message = find_text_center(&output, |text| text == "status-marker");
+                    assert!(message.x > circle.center.x);
+                    assert!((message.y - status.center().y).abs() <= 1.0);
+                }
             }
         }
     }

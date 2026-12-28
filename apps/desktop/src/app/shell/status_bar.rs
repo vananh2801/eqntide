@@ -2,11 +2,7 @@
 
 use crate::app::AppTab;
 use crate::settings::DocumentTarget;
-use crate::{
-    app::{App, Intent},
-    i18n::TextKey,
-    runtime, theme, ui,
-};
+use crate::{app::App, i18n::TextKey, runtime, theme, ui};
 use eframe::egui::{self, Stroke, Vec2};
 
 impl App {
@@ -38,6 +34,8 @@ impl App {
                 self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
             }
             if !self.office.queue.is_empty()
+                && !self.has_blocking_modal()
+                && !self.is_tikz_saving()
                 && ui::buttons::compact_button(
                     ui,
                     &self.tr_fmt(
@@ -47,7 +45,7 @@ impl App {
                 )
                 .clicked()
             {
-                self.office.pending = Some(Intent::Next);
+                self.request_next_session();
                 self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
             }
             let target_warning = if self.navigation.tab == AppTab::Editor {
@@ -95,7 +93,9 @@ impl App {
             } else {
                 None
             };
-            if let Some(latex_error) = active_latex_error {
+            if self.navigation.tab == AppTab::Tikz {
+                // TikZ diagnostics are shown directly inside the Preview pane.
+            } else if let Some(latex_error) = active_latex_error {
                 let error = self.tr_fmt(TextKey::ShellLatexError, &[("latex_error", latex_error)]);
                 ui.add(
                     egui::Label::new(
@@ -143,77 +143,75 @@ impl App {
 
     /// Renders sidebar and secondary-view navigation at the start of the status row.
     fn draw_status_navigation(&mut self, ui: &mut egui::Ui) {
-        ui.add_enabled_ui(
-            !self.office.busy
-                && self.office.pending.is_none()
-                && self.matrix_dialog.is_none()
-                && self.shortcut_ui.shortcut_conflict.is_none()
-                && self.batch.batch_details.is_none(),
-            |ui| {
-                let (icon, label) = if self.navigation.tab != AppTab::Editor {
-                    ("pencil", self.tr(TextKey::ShellBackEditor))
-                } else if self.persisted.sidebar_collapsed {
-                    (
-                        "layout-sidebar-left-expand",
-                        self.tr(TextKey::ShellShowSidebar),
-                    )
+        ui.add_enabled_ui(!self.has_blocking_modal() && !self.is_tikz_saving(), |ui| {
+            let (icon, label) = if self.navigation.tab != AppTab::Editor {
+                ("pencil", self.tr(TextKey::ShellBackEditor))
+            } else if self.persisted.sidebar_collapsed {
+                (
+                    "layout-sidebar-left-expand",
+                    self.tr(TextKey::ShellShowSidebar),
+                )
+            } else {
+                (
+                    "layout-sidebar-left-collapse",
+                    self.tr(TextKey::ShellHideSidebar),
+                )
+            };
+            if ui::buttons::navigation_icon_button(
+                ui,
+                self.theme_tokens(ui),
+                &mut self.palette.ui_icons,
+                icon,
+                label,
+                false,
+            )
+            .clicked()
+            {
+                if self.navigation.tab != AppTab::Editor {
+                    self.return_to_editor();
                 } else {
-                    (
-                        "layout-sidebar-left-collapse",
-                        self.tr(TextKey::ShellHideSidebar),
-                    )
-                };
-                if ui::buttons::navigation_icon_button(
+                    self.persisted.sidebar_collapsed = !self.persisted.sidebar_collapsed;
+                    self.preferences.settings_dirty = true;
+                    self.navigation.pending_focus_restore =
+                        Some(self.navigation.active_editor_focus);
+                }
+            }
+            ui::layout::vertical_separator(ui, self.theme_tokens(ui));
+            for (tab, icon, label) in [
+                (
+                    AppTab::Batch,
+                    "file-type-docx",
+                    self.tr(TextKey::ShellBatch),
+                ),
+                (AppTab::Tikz, "geometry", self.tr(TextKey::TikzTab)),
+                (
+                    AppTab::Settings,
+                    "settings",
+                    self.tr(TextKey::ShellSettings),
+                ),
+                (AppTab::About, "info-circle", self.tr(TextKey::ShellAbout)),
+            ] {
+                let button = ui::buttons::navigation_icon_button(
                     ui,
                     self.theme_tokens(ui),
                     &mut self.palette.ui_icons,
                     icon,
                     label,
-                    false,
-                )
-                .clicked()
-                {
-                    if self.navigation.tab != AppTab::Editor {
-                        self.return_to_editor();
-                    } else {
-                        self.persisted.sidebar_collapsed = !self.persisted.sidebar_collapsed;
-                        self.preferences.settings_dirty = true;
-                        self.navigation.pending_focus_restore =
-                            Some(self.navigation.active_editor_focus);
-                    }
+                    self.navigation.tab == tab,
+                );
+                if tab == AppTab::Settings {
+                    crate::perf::diagnostics::scroll_sample("settings-button", || {
+                        serde_json::json!([button.rect.center().x, button.rect.center().y])
+                    });
                 }
-                ui::layout::vertical_separator(ui, self.theme_tokens(ui));
-                for (tab, icon, label) in [
-                    (
-                        AppTab::Batch,
-                        "file-type-docx",
-                        self.tr(TextKey::ShellBatch),
-                    ),
-                    (
-                        AppTab::Settings,
-                        "settings",
-                        self.tr(TextKey::ShellSettings),
-                    ),
-                    (AppTab::About, "info-circle", self.tr(TextKey::ShellAbout)),
-                ] {
-                    let button = ui::buttons::navigation_icon_button(
-                        ui,
-                        self.theme_tokens(ui),
-                        &mut self.palette.ui_icons,
-                        icon,
-                        label,
-                        self.navigation.tab == tab,
-                    );
-                    if tab == AppTab::Settings {
-                        crate::perf::diagnostics::scroll_sample("settings-button", || {
-                            serde_json::json!([button.rect.center().x, button.rect.center().y])
-                        });
-                    }
-                    if button.clicked() {
+                if button.clicked() {
+                    if tab == AppTab::Tikz {
+                        self.activate_tikz_tab();
+                    } else {
                         self.navigation.tab = tab;
                     }
                 }
-            },
-        );
+            }
+        });
     }
 }

@@ -1,18 +1,19 @@
 //! Launch/URI dispatch, Office add-in session lifecycle, save/cancel submission, and close draining.
 
 mod events;
+mod launch;
 mod save_controls;
 mod standalone_export;
 
+pub(in crate::app) use standalone_export::write_export_atomically;
+
 use super::{App, Intent};
-use crate::app::AppTab;
 use crate::i18n::TextKey;
 use crate::settings::DocumentTarget;
 use crate::status::StatusMessage;
 use crate::{runtime, settings, settings::StandaloneSaveFormat, Event};
 use eframe::egui;
 use eqntide::MathNode;
-use eqntide_bridge::DesktopWindowRequest;
 use eqntide_editor::Editor;
 use std::{
     path::{Path, PathBuf},
@@ -39,122 +40,6 @@ impl App {
         }
     }
 
-    /// Handles CLI file arguments or `eqntide:` custom URIs once the bridge is ready.
-    pub(super) fn handle_launch_args(&mut self, args: Vec<String>, ctx: &egui::Context) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        for arg in args {
-            if arg.starts_with("eqntide:") {
-                match eqntide_bridge::parse_custom_uri(&arg) {
-                    Ok(action) if action.command == "open" => {
-                        if action.tab.as_deref() == Some("batch") {
-                            self.navigation.tab = AppTab::Batch;
-                        }
-                        if let Some(id) = action.session_id {
-                            if eqntide_bridge::is_valid_session_id(&id)
-                                && self.office.session.as_ref() != Some(&id)
-                                && !self
-                                    .office
-                                    .queue
-                                    .iter()
-                                    .any(|queued| queued.session_id == id)
-                            {
-                                self.handle_window_request(DesktopWindowRequest {
-                                    session_id: id,
-                                    mathml: None,
-                                    latex: None,
-                                    font_pt: None,
-                                    tab: None,
-                                    target_mode: action.target_mode.clone(),
-                                });
-                            }
-                        } else if let Some(data) = action.data {
-                            match eqntide::service::decode_input_with_source(
-                                &data,
-                                action.format.as_deref().unwrap_or("auto"),
-                            ) {
-                                Ok(decoded) => {
-                                    self.handle_window_request(DesktopWindowRequest {
-                                        session_id: String::new(),
-                                        mathml: Some(decoded.math.to_xml()),
-                                        latex: decoded.verified_source,
-                                        font_pt: None,
-                                        tab: None,
-                                        target_mode: action.target_mode.clone(),
-                                    });
-                                }
-                                Err(err) => {
-                                    let msg = err.to_string();
-                                    let saved = self.record_editor_error(
-                                        "uri_decode",
-                                        &msg,
-                                        action.session_id.as_deref(),
-                                        None,
-                                        None,
-                                        Some("uri"),
-                                        Some(&arg),
-                                    );
-                                    self.status = self.status_with_report(msg, saved.as_deref());
-                                }
-                            }
-                        }
-                    }
-                    Ok(_) => self.status = TextKey::SessionUnsupportedUri.into(),
-                    Err(err) => {
-                        let saved = self.record_editor_error(
-                            "uri_parse",
-                            err,
-                            None,
-                            None,
-                            None,
-                            Some("uri"),
-                            Some(&arg),
-                        );
-                        self.status = self.status_with_report(err, saved.as_deref());
-                    }
-                }
-            } else {
-                let path = PathBuf::from(arg);
-                if path.exists() {
-                    self.add_files(vec![path]);
-                    self.navigation.tab = AppTab::Batch;
-                }
-            }
-        }
-    }
-
-    /// Enqueues an incoming Office bridge window request and opens it or prompts if dirty.
-    pub(super) fn handle_window_request(&mut self, request: DesktopWindowRequest) {
-        if request.tab.as_deref() == Some("batch") {
-            self.navigation.tab = AppTab::Batch;
-        }
-        if request.session_id.is_empty() && request.mathml.is_none() {
-            return;
-        }
-        if !request.session_id.is_empty()
-            && (self.office.session.as_ref() == Some(&request.session_id)
-                || self.office.loading_session.as_ref() == Some(&request.session_id)
-                || self
-                    .office
-                    .queue
-                    .iter()
-                    .any(|queued| queued.session_id == request.session_id))
-        {
-            return;
-        }
-        self.office.queue.push_back(request);
-        if self.office.busy {
-            return;
-        }
-        if self.is_dirty() || self.office.session.is_some() {
-            if self.office.pending.is_none() {
-                self.office.pending = Some(Intent::Next);
-            }
-        } else {
-            self.load_next();
-        }
-    }
-
     /// Returns the current document target, falling back to the saved preference.
     pub(super) fn target(&self) -> DocumentTarget {
         self.office
@@ -176,45 +61,6 @@ impl App {
         self.office.output_overrides.font_pt = None;
         self.persisted.font_pt = font_pt;
         self.preferences.settings_dirty = true;
-    }
-
-    /// Pops the next queued window/session request and loads it into the editor.
-    pub(super) fn load_next(&mut self) {
-        self.office.pending = None;
-        if let Some(request) = self.office.queue.pop_front() {
-            self.navigation.tab = AppTab::Editor;
-            self.navigation.active_editor_focus = self.persisted.startup_focus;
-            self.navigation.pending_focus_restore = Some(self.persisted.startup_focus);
-            if request.session_id.is_empty() {
-                self.office.session_operation = None;
-                self.office.session_source_app = None;
-                if self.load_math(
-                    request.mathml.as_deref().unwrap_or(""),
-                    request.latex.as_deref(),
-                    request.font_pt,
-                ) {
-                    if let Some(mode) = request
-                        .target_mode
-                        .as_deref()
-                        .and_then(DocumentTarget::from_code)
-                    {
-                        self.office.output_overrides.target = Some(mode);
-                        self.document.saved_mode = self.target();
-                    }
-                }
-            } else if !eqntide_bridge::is_valid_session_id(&request.session_id) {
-                self.status = TextKey::SessionInvalidId.into();
-            } else {
-                self.office.busy = true;
-                let id = request.session_id;
-                self.office.loading_session = Some(id.clone());
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    let result = runtime::get(&format!("/session/{id}"));
-                    let _ = tx.send(Event::Session(id, result));
-                });
-            }
-        }
     }
 
     /// Loads MathML (or fallback LaTeX) and font size into `editor`, resetting dirty baselines.
@@ -429,6 +275,26 @@ impl App {
 
     /// Saves or cancels the active Office session, or exports a standalone equation.
     pub(super) fn finish_session(&mut self, save: bool) {
+        if self.office.busy {
+            return;
+        }
+        if self.office.is_tikz || (self.tikz.is_dirty() && !self.is_equation_dirty()) {
+            if save {
+                self.save_tikz();
+                return;
+            }
+            self.tikz.cancel_compile();
+            self.tikz.mark_clean();
+        }
+        self.finish_equation_or_cancel(save);
+    }
+
+    /// Saves an equation from the equation editor.
+    pub(super) fn save_equation(&mut self) {
+        self.finish_equation_or_cancel(true);
+    }
+
+    fn finish_equation_or_cancel(&mut self, save: bool) {
         self.finish_session_with_dialog(save, |filter, extension, filename| {
             rfd::FileDialog::new()
                 .add_filter(filter, &[extension])
@@ -520,16 +386,7 @@ impl App {
         let mode = self.target();
         let symbol_notation = self.persisted.symbol_notation;
         let tx = self.tx.clone();
-        let queued: Vec<_> = if matches!(self.office.pending, Some(Intent::Close)) {
-            self.office
-                .queue
-                .iter()
-                .filter(|req| !req.session_id.is_empty())
-                .map(|req| req.session_id.clone())
-                .collect()
-        } else {
-            vec![]
-        };
+        let queued = self.queued_session_ids_on_close();
         std::thread::spawn(move || {
             let result = (|| {
                 if let Some(id) = session {
@@ -559,8 +416,22 @@ impl App {
         });
     }
 
+    /// Returns queued sessions to cancel when the window is closing.
+    pub(super) fn queued_session_ids_on_close(&self) -> Vec<String> {
+        if !matches!(self.office.pending, Some(Intent::Close)) {
+            return Vec::new();
+        }
+        self.office
+            .queue
+            .iter()
+            .filter(|request| !request.session_id.is_empty())
+            .map(|request| request.session_id.clone())
+            .collect()
+    }
+
     /// Flush persisted settings and start the bounded close-drain timer before closing the window.
     pub(super) fn begin_close(&mut self, ctx: &egui::Context) {
+        self.tikz.cancel_compile();
         self.flush_settings();
         self.office.close_deadline = Some(Instant::now() + Duration::from_secs(3));
         self.office.busy = true;
@@ -601,6 +472,7 @@ impl App {
             && self.matrix_dialog.is_none()
             && self.shortcut_ui.shortcut_conflict.is_none()
             && self.batch.batch_details.is_none()
+            && self.tikz.template_draft.is_none()
     }
 
     /// Extracts `Ctrl+S` before child widgets see it so saving runs after frame edits settle.
@@ -659,12 +531,17 @@ impl App {
         });
     }
 
+    /// Reports unsaved changes in the workspace or active Office session.
+    pub(super) fn is_dirty(&self) -> bool {
+        self.tikz.is_dirty() || (!self.office.is_tikz && self.is_equation_dirty())
+    }
+
     /// Returns `true` when the active equation differs from the initial/saved baseline.
     ///
     /// Starting with an empty equation (`saved_empty`) and remaining empty (or returning to empty)
     /// does not count as dirty even if font size or target mode changed, whereas clearing a
     /// pre-existing equation does count as dirty.
-    pub(super) fn is_dirty(&self) -> bool {
+    pub(super) fn is_equation_dirty(&self) -> bool {
         let current_empty = self.source.latex.trim().is_empty()
             && self.canvas_input.command_input.is_none()
             && (self.document.editor.math().children.is_empty() || self.source.draft_dirty);

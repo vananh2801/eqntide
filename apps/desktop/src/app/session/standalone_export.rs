@@ -32,6 +32,19 @@ pub(super) fn export_standalone(
     write_export_atomically(&path, &bytes).map_err(|err| err.to_string())
 }
 
+/// Commits export bytes through a sibling temporary file.
+pub(in crate::app) fn write_export_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(bytes)?;
+    file.flush()?;
+    file.persist(path)?;
+    Ok(())
+}
+
 fn encode_standalone_export(
     math: &MathNode,
     committed_source: Option<&str>,
@@ -60,18 +73,6 @@ fn ensure_export_extension(mut path: PathBuf, format: StandaloneSaveFormat) -> P
         path.set_extension(format.extension());
     }
     path
-}
-
-fn write_export_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(bytes)?;
-    file.flush()?;
-    file.persist(path)?;
-    Ok(())
 }
 
 #[cfg(test)]

@@ -175,6 +175,7 @@ pub(crate) fn tabler_icon_source(name: &str) -> &'static str {
         "chevron-right" => {
             include_str!("../../../../assets/icons/sources/tabler/chevron-right.svg")
         }
+        "eye" => include_str!("../../../../assets/icons/sources/tabler/eye.svg"),
         "file" => include_str!("../../../../assets/icons/sources/tabler/file.svg"),
         "file-upload" => include_str!("../../../../assets/icons/sources/tabler/file-upload.svg"),
         "file-type-docx" => {
@@ -184,6 +185,7 @@ pub(crate) fn tabler_icon_source(name: &str) -> &'static str {
         "folder-open" => {
             include_str!("../../../../assets/icons/sources/tabler/folder-open.svg")
         }
+        "geometry" => include_str!("../../../../assets/icons/sources/tabler/geometry.svg"),
         "info-circle" => {
             include_str!("../../../../assets/icons/sources/tabler/info-circle.svg")
         }
@@ -216,6 +218,7 @@ pub(crate) fn tabler_icon_source(name: &str) -> &'static str {
         "square-check" => include_str!("../../../../assets/icons/sources/tabler/square-check.svg"),
         "square-minus" => include_str!("../../../../assets/icons/sources/tabler/square-minus.svg"),
         "sum" => include_str!("../../../../assets/icons/sources/tabler/sum.svg"),
+        "template" => include_str!("../../../../assets/icons/sources/tabler/template.svg"),
         "user" => include_str!("../../../../assets/icons/sources/tabler/user.svg"),
         "x-power-y" => include_str!("../../../../assets/icons/sources/tabler/x-power-y.svg"),
         other => panic!("unknown tabler icon: {other}"),

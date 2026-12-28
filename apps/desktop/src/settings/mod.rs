@@ -12,6 +12,7 @@ pub(crate) use background::*;
 
 use crate::{palette, theme};
 use eframe::egui;
+use eqntide::tikz::{TikzEngine, DEFAULT_TIKZ_DPI};
 use image::{
     codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder},
     imageops::FilterType,
@@ -30,6 +31,10 @@ pub(crate) const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 1.5..=4.0;
 pub(crate) const FONT_PT_RANGE: std::ops::RangeInclusive<f32> = 6.0..=72.0;
 /// Allowed `LaTeX source` editor font size range in points.
 pub(crate) const LATEX_FONT_PT_RANGE: std::ops::RangeInclusive<f32> = 8.0..=32.0;
+/// Allowed TikZ preview zoom range.
+pub(crate) const TIKZ_ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.25..=4.0;
+/// DPI choices offered by the TikZ footer.
+pub(crate) const TIKZ_DPI_CHOICES: [u32; 3] = [150, DEFAULT_TIKZ_DPI, 600];
 /// Default UI zoom factor.
 pub(crate) const DEFAULT_ZOOM: f32 = 2.0;
 /// Default equation export font size in points.
@@ -46,6 +51,8 @@ pub(crate) const DEFAULT_CANVAS_OPACITY: f32 = 1.0;
 pub(crate) const CANVAS_OPACITY_RANGE: std::ops::RangeInclusive<f32> = 0.38..=1.0;
 /// Maximum edge length (in pixels) retained when importing a custom background image.
 pub(crate) const MAX_BACKGROUND_EDGE: u32 = 2560;
+/// Default TikZ preview zoom factor.
+const DEFAULT_TIKZ_ZOOM: f32 = 1.0;
 const MANAGED_BACKGROUND_PREFIX: &str = "app-background-";
 
 /// Output format used by the equation editor and persisted preferences.
@@ -185,8 +192,33 @@ pub(crate) enum StandaloneSaveFormat {
     Mathml,
 }
 
+/// Standalone TikZ export format.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum TikzSaveFormat {
+    /// PNG with embedded TikZ source.
+    #[default]
+    Png,
+    /// Vector SVG with outlined text.
+    Svg,
+    /// Composed LaTeX document.
+    Tex,
+}
+
+impl TikzSaveFormat {
+    /// File extension for the native save dialog.
+    pub(crate) fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Svg => "svg",
+            Self::Tex => "tex",
+        }
+    }
+}
+
 /// Persisted user preferences and workspace defaults for the desktop application.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(default)]
 pub(crate) struct Settings {
     pub(crate) zoom: f32,
     pub(crate) theme: ThemeMode,
@@ -217,6 +249,14 @@ pub(crate) struct Settings {
     pub(crate) target: DocumentTarget,
     /// Active standalone export format.
     pub(crate) save_format: StandaloneSaveFormat,
+    /// Preferred engine for new TikZ figures.
+    pub(crate) tikz_engine: TikzEngine,
+    /// Preferred PNG resolution for new TikZ figures.
+    pub(crate) tikz_dpi: u32,
+    /// Magnification of the TikZ preview.
+    pub(crate) tikz_zoom: f32,
+    /// Preferred standalone TikZ export format.
+    pub(crate) tikz_save_format: TikzSaveFormat,
     pub(crate) category: String,
     /// Whether category labels are hidden in the compact sidebar.
     pub(crate) sidebar_collapsed: bool,
@@ -253,6 +293,10 @@ impl Default for Settings {
             latex_font_pt: DEFAULT_LATEX_FONT_PT,
             target: DocumentTarget::default(),
             save_format: StandaloneSaveFormat::default(),
+            tikz_engine: TikzEngine::default(),
+            tikz_dpi: DEFAULT_TIKZ_DPI,
+            tikz_zoom: DEFAULT_TIKZ_ZOOM,
+            tikz_save_format: TikzSaveFormat::default(),
             category: palette::DEFAULT_GROUP.into(),
             sidebar_collapsed: false,
             palette_shortcuts: BTreeMap::new(),

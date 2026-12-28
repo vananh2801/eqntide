@@ -42,6 +42,8 @@ pub(super) struct SessionState {
     pub(super) bridge_status: StatusMessage,
     /// Active Office editing session ID, if opened from Word/PowerPoint.
     pub(super) session: Option<String>,
+    /// Whether the active session edits a TikZ diagram.
+    pub(super) is_tikz: bool,
     /// Operation slug (`"insert"` or `"edit"`) for the active Office session.
     pub(super) session_operation: Option<String>,
     /// Office host application (`"word"`, `"powerpoint"`, `"wps_writer"`, etc.) for the active session.

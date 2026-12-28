@@ -10,6 +10,10 @@ impl App {
     /// Renders unsaved-changes / active-batch confirmation modals or auto-cancels untouched sessions.
     pub(in crate::app) fn draw_dialogs(&mut self, ctx: &egui::Context) {
         let modal_id = egui::Id::unique("finish-equation-dialog");
+        if self.is_tikz_saving() || (self.office.pending.is_some() && self.is_tikz_stopping()) {
+            modal::clear_focus_state(ctx, modal_id);
+            return;
+        }
         // An Office session alone is not an unsaved change. Cancel an
         // untouched session before closing/switching so its add-in wait ends
         // without replacing the equation in the document.
@@ -46,7 +50,13 @@ impl App {
                 ui.set_max_width(320.0);
             }
             ui.vertical_centered(|ui| {
-                ui.heading(self.tr(TextKey::SessionFinishTitle));
+                ui.heading(self.tr(
+                    if self.office.is_tikz || (self.tikz.is_dirty() && !self.is_equation_dirty()) {
+                        TextKey::TikzFinishTitle
+                    } else {
+                        TextKey::SessionFinishTitle
+                    },
+                ));
             });
             if self.batch.batch_run.running {
                 modal::add_vertical_gap(ui, modal::MODAL_HEADING_SPACING);

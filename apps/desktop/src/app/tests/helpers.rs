@@ -17,6 +17,7 @@ pub(super) fn request(id: &str, mathml: Option<&str>) -> DesktopWindowRequest {
         font_pt: Some(14.0),
         tab: None,
         target_mode: Some("mathtype".into()),
+        ..Default::default()
     }
 }
 

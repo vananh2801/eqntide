@@ -10,7 +10,10 @@ fn dirty_equation_is_queued_without_mutating_its_target_or_tree() {
     let mut app = crate::app::tests::helpers::app();
     app.document.editor.insert_text("x");
     let before = app.document.editor.math();
-    app.handle_window_request(request("", Some("<math><mi>y</mi></math>")));
+    app.handle_window_request(
+        request("", Some("<math><mi>y</mi></math>")),
+        &egui::Context::default(),
+    );
     assert_eq!(app.document.editor.math(), before);
     assert_eq!(app.target(), DocumentTarget::Omml);
     assert_eq!(app.office.queue.len(), 1);
@@ -134,8 +137,8 @@ fn omml_unsupported_warning_displays_in_status_bar() {
 fn startup_loading_never_opens_two_sessions_concurrently() {
     let mut app = crate::app::tests::helpers::app();
     app.office.busy = true;
-    app.handle_window_request(request("session-one", None));
-    app.handle_window_request(request("session-two", None));
+    app.handle_window_request(request("session-one", None), &egui::Context::default());
+    app.handle_window_request(request("session-two", None), &egui::Context::default());
     assert_eq!(app.office.queue.len(), 2);
     assert!(app.office.session.is_none());
 }
@@ -350,7 +353,7 @@ fn duplicate_requests_during_loading_do_not_prompt_or_queue() {
     let mut app = crate::app::tests::helpers::app();
     app.office.busy = true;
     app.office.loading_session = Some("office".into());
-    app.handle_window_request(request("office", None));
+    app.handle_window_request(request("office", None), &egui::Context::default());
     // Both bridge callbacks and forwarded custom URIs reach handle_window_request().
     app.handle_launch_args(
         vec!["eqntide://open?session_id=office".into()],
@@ -371,7 +374,7 @@ fn duplicate_requests_during_loading_do_not_prompt_or_queue() {
     assert_eq!(app.office.session.as_deref(), Some("office"));
     assert!(app.office.loading_session.is_none());
     assert!(!app.is_dirty());
-    app.handle_window_request(request("office", None));
+    app.handle_window_request(request("office", None), &egui::Context::default());
     assert!(app.office.queue.is_empty());
     assert!(app.office.pending.is_none());
 }
@@ -380,8 +383,8 @@ fn duplicate_requests_during_loading_do_not_prompt_or_queue() {
 fn duplicate_queued_session_is_not_added_twice() {
     let mut app = crate::app::tests::helpers::app();
     app.office.session = Some("current".into());
-    app.handle_window_request(request("next", None));
-    app.handle_window_request(request("next", None));
+    app.handle_window_request(request("next", None), &egui::Context::default());
+    app.handle_window_request(request("next", None), &egui::Context::default());
     assert_eq!(app.office.queue.len(), 1);
     assert!(matches!(app.office.pending, Some(Intent::Next)));
     assert_eq!(app.office.session.as_deref(), Some("current"));

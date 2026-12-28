@@ -90,6 +90,7 @@ pub(crate) enum Event {
     Latex(u64, Result<eqntide::MathNode, String>),
     Session(String, Result<serde_json::Value, StatusMessage>),
     Finished(Result<(), StatusMessage>),
+    TikzCompiled(Box<crate::app::CompileCompletion>),
     Paths(Vec<std::path::PathBuf>),
     #[cfg(target_os = "linux")]
     FileDrag(smithay_clipboard::file_drag::Event),

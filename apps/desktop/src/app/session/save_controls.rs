@@ -83,7 +83,10 @@ impl App {
     }
 
     fn is_save_button_enabled(&self) -> bool {
-        self.can_save() && !self.source.draft_dirty && self.canvas_input.command_input.is_none()
+        self.can_save()
+            && !self.office.is_tikz
+            && !self.source.draft_dirty
+            && self.canvas_input.command_input.is_none()
     }
 
     fn draw_save_format_menu(

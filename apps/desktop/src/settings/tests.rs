@@ -67,10 +67,15 @@ fn sanitize_clamps_values_and_falls_back_safely() {
         batch_overwrite: true,
         include_prerelease_updates: true,
         error_report_dir: Some("  relative/error-reports  ".into()),
+        tikz_dpi: 80,
+        tikz_zoom: 25.0,
+        ..Settings::default()
     }
     .sanitized();
 
     assert_eq!(raw.zoom, *ZOOM_RANGE.end());
+    assert_eq!(raw.tikz_dpi, DEFAULT_TIKZ_DPI);
+    assert_eq!(raw.tikz_zoom, *TIKZ_ZOOM_RANGE.end());
     assert_eq!(raw.theme, ThemeMode::Dark);
     assert_eq!(raw.icon_style, IconStyle::Outline);
     assert_eq!(raw.symbol_notation, eqntide::SymbolNotation::Textbook);
@@ -255,6 +260,10 @@ fn atomic_round_trip_saves_and_reloads_all_fields() {
         latex_font_pt: 19.5,
         target: DocumentTarget::Mathtype,
         save_format: StandaloneSaveFormat::Emf,
+        tikz_engine: TikzEngine::Xelatex,
+        tikz_dpi: 600,
+        tikz_zoom: 1.55,
+        tikz_save_format: TikzSaveFormat::Svg,
         category: "Scripts".into(),
         sidebar_collapsed: true,
         palette_shortcuts: BTreeMap::from([

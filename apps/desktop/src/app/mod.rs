@@ -43,6 +43,8 @@ mod preferences;
 mod session;
 mod shell;
 mod state;
+mod tikz;
+pub(crate) use tikz::CompileCompletion;
 
 #[cfg(test)]
 pub(crate) use gpu::font_definitions;
@@ -106,6 +108,8 @@ pub(super) enum AppTab {
     Editor,
     /// Batch DOCX conversion.
     Batch,
+    /// TikZ diagram authoring and preview.
+    Tikz,
     /// Application preferences.
     Settings,
     /// Version and update information.
@@ -257,6 +261,8 @@ pub struct App {
     updates: UpdateUiState,
     /// Batch queue, selected options and current job.
     batch: BatchState,
+    /// TikZ source, preview and template editing.
+    tikz: tikz::TikzState,
     /// Wallpaper textures, import state and cached accent.
     background: BackgroundState,
     /// Settings writeback and language synchronization.
@@ -422,6 +428,7 @@ impl App {
                 bridge_ready: false,
                 bridge_status: crate::i18n::TextKey::SessionBridgeConnecting.into(),
                 session: None,
+                is_tikz: false,
                 session_operation: None,
                 session_source_app: None,
                 loading_session: None,
@@ -435,6 +442,7 @@ impl App {
                 close_deadline: None,
                 output_overrides: OutputOverrides::default(),
             },
+            tikz: tikz::TikzState::default(),
             document: DocumentState {
                 editor,
                 saved_xml: xml,
@@ -536,12 +544,14 @@ impl App {
             || self.matrix_dialog.is_some()
             || self.shortcut_ui.shortcut_conflict.is_some()
             || self.batch.batch_details.is_some()
+            || self.tikz.template_draft.is_some()
     }
 
     /// Returns whether the editor tab can accept canvas and palette input.
     pub(super) fn is_editor_interactive(&self) -> bool {
         self.navigation.tab == AppTab::Editor
             && !self.source.draft_dirty
+            && !self.office.is_tikz
             && !self.has_blocking_modal()
     }
 
@@ -601,7 +611,12 @@ impl App {
         } else {
             Self::take_save_shortcut(&ctx)
         };
+        let preview_requested = self.navigation.tab == AppTab::Tikz
+            && !self.has_blocking_modal()
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Enter));
         if ctx.input(|input| input.viewport().close_requested()) && !self.office.allow_close {
+            self.tikz.template_draft = None;
+            self.tikz.cancel_compile();
             if !self.is_dirty()
                 && self.office.session.is_none()
                 && self.office.queue.is_empty()
@@ -631,11 +646,31 @@ impl App {
         if self.navigation.tab != AppTab::Batch {
             self.batch.file_drag.take_paths(None, false);
         }
+        if (preview_requested || self.tikz.preview_clicked)
+            && self.navigation.tab == AppTab::Tikz
+            && !self.office.allow_close
+            && !self.has_pin_removal_confirmation()
+        {
+            self.start_tikz_preview();
+        }
         if !self.has_pin_removal_confirmation()
+            && self.navigation.tab == AppTab::Tikz
+            && (save_requested || std::mem::take(&mut self.tikz.save_clicked))
+            && self.can_save()
+        {
+            self.save_tikz();
+        } else if !self.has_pin_removal_confirmation()
+            && self.navigation.tab != AppTab::Tikz
+            && !self.office.is_tikz
             && (save_requested || self.office.save_clicked)
             && self.can_save()
         {
-            self.finish_session(true);
+            self.save_equation();
+        }
+        let had_template_modal = self.tikz.template_draft.is_some();
+        self.draw_tikz_template_modal(&ctx);
+        if had_template_modal && self.tikz.template_draft.is_none() {
+            self.advance_session_queue(&ctx);
         }
         self.draw_batch_details(&ctx);
         self.draw_matrix_dialog(&ctx);

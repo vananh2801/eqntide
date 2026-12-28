@@ -33,7 +33,8 @@ impl App {
                 Event::Window(request) => self.handle_window_event(request, ctx),
                 Event::Bridge(result) => self.handle_bridge_event(result, ctx),
                 Event::Latex(generation, result) => self.handle_latex_event(generation, result),
-                Event::Session(id, result) => self.handle_session_event(id, result),
+                Event::Session(id, result) => self.handle_session_event(id, result, ctx),
+                Event::TikzCompiled(result) => self.handle_tikz_compile(ctx, *result),
                 Event::Finished(result) => self.handle_finish_event(result, ctx),
                 Event::Paths(paths) => self.add_files(paths),
                 #[cfg(target_os = "linux")]

@@ -43,6 +43,7 @@ fn canonical_codes_resolve_for_every_language_host_and_severity() {
         "toggle_unsupported_formula",
         "edit_multiple_selected",
         "edit_select_single_equation",
+        "edit_select_single_tikz",
         "edit_invalid_picture_metadata",
         "omml_unsupported_in_slides",
         "insert_failed",

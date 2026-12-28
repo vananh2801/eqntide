@@ -56,6 +56,7 @@ pub(super) fn resolve(request: DialogNotifyRequest, language: Language) -> Resol
             }
         }
         "edit_invalid_picture_metadata" => TextKey::AddinDialogEditInvalidPictureMetadata,
+        "edit_select_single_tikz" => TextKey::AddinDialogEditSelectSingleTikz,
         "omml_unsupported_in_slides" => TextKey::AddinDialogOmmlUnsupportedInSlides,
         "insert_failed" => TextKey::AddinDialogInsertFailed,
         "edit_failed" => TextKey::AddinDialogEditFailed,

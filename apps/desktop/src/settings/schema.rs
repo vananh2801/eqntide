@@ -2,11 +2,13 @@
 
 use super::{
     sanitize_error_report_dir, BackgroundMode, DocumentTarget, IconStyle, Settings,
-    StandaloneSaveFormat, StartupFocus, ThemeMode, BACKGROUND_OPACITY_RANGE, CANVAS_OPACITY_RANGE,
-    DEFAULT_BACKGROUND_OPACITY, DEFAULT_CANVAS_OPACITY, DEFAULT_FONT_PT, DEFAULT_LATEX_FONT_PT,
-    DEFAULT_ZOOM, FONT_PT_RANGE, LATEX_FONT_PT_RANGE, ZOOM_RANGE,
+    StandaloneSaveFormat, StartupFocus, ThemeMode, TikzSaveFormat, BACKGROUND_OPACITY_RANGE,
+    CANVAS_OPACITY_RANGE, DEFAULT_BACKGROUND_OPACITY, DEFAULT_CANVAS_OPACITY, DEFAULT_FONT_PT,
+    DEFAULT_LATEX_FONT_PT, DEFAULT_TIKZ_ZOOM, DEFAULT_ZOOM, FONT_PT_RANGE, LATEX_FONT_PT_RANGE,
+    TIKZ_DPI_CHOICES, TIKZ_ZOOM_RANGE, ZOOM_RANGE,
 };
 use crate::{batch, palette, shortcuts};
+use eqntide::tikz::{TikzEngine, DEFAULT_TIKZ_DPI};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -136,6 +138,39 @@ const SETTINGS_SCHEMA: &[SettingSpec] = &[
     SettingSpec::custom(
         "save_format",
         |settings, value| settings.save_format = parse_or_default::<StandaloneSaveFormat>(value),
+        noop_sanitize,
+    ),
+    SettingSpec::custom(
+        "tikz_engine",
+        |settings, value| settings.tikz_engine = parse_or_default::<TikzEngine>(value),
+        noop_sanitize,
+    ),
+    SettingSpec::custom(
+        "tikz_dpi",
+        |settings, value| {
+            settings.tikz_dpi = value
+                .and_then(Value::as_u64)
+                .and_then(|dpi| u32::try_from(dpi).ok())
+                .filter(|dpi| TIKZ_DPI_CHOICES.contains(dpi))
+                .unwrap_or(DEFAULT_TIKZ_DPI);
+        },
+        |settings| {
+            if !TIKZ_DPI_CHOICES.contains(&settings.tikz_dpi) {
+                settings.tikz_dpi = DEFAULT_TIKZ_DPI;
+            }
+        },
+    ),
+    SettingSpec::float_range(
+        "tikz_zoom",
+        TIKZ_ZOOM_RANGE,
+        100.0,
+        DEFAULT_TIKZ_ZOOM,
+        |settings| settings.tikz_zoom,
+        |settings, value| settings.tikz_zoom = value,
+    ),
+    SettingSpec::custom(
+        "tikz_save_format",
+        |settings, value| settings.tikz_save_format = parse_or_default::<TikzSaveFormat>(value),
         noop_sanitize,
     ),
     SettingSpec::custom(

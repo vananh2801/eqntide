@@ -50,9 +50,12 @@ impl App {
         self.sync_selection_pin_drag(ui);
         self.navigation.keyboard_handled = self.office.save_format_menu_open;
         self.sync_save_format_menu(ui);
+        self.sync_tikz_save_menu(ui);
         self.route_menu_navigation(ui);
         self.sync_icon_scale(ui.ctx());
         self.office.save_clicked = false;
+        self.tikz.save_clicked = false;
+        self.tikz.preview_clicked = false;
         self.route_source_paste(ui);
         self.reset_mode_popup_if_inactive(ui);
         if self.is_editor_interactive()
@@ -106,7 +109,10 @@ impl App {
         } else {
             None
         };
-        let footer_rect = if matches!(self.navigation.tab, AppTab::Editor | AppTab::Batch) {
+        let footer_rect = if matches!(
+            self.navigation.tab,
+            AppTab::Editor | AppTab::Batch | AppTab::Tikz
+        ) {
             Some(
                 egui::Panel::bottom("app-footer")
                     .exact_size(56.0)
@@ -114,12 +120,10 @@ impl App {
                         egui::Margin::symmetric(theme::SPACE_LG as i8, CONTENT_PADDING),
                     ))
                     .show_separator_line(false)
-                    .show(ui, |ui| {
-                        if self.navigation.tab == AppTab::Batch {
-                            self.draw_batch_footer(ui);
-                        } else {
-                            self.draw_editor_footer(ui);
-                        }
+                    .show(ui, |ui| match self.navigation.tab {
+                        AppTab::Batch => self.draw_batch_footer(ui),
+                        AppTab::Tikz => self.draw_tikz_footer(ui),
+                        _ => self.draw_editor_footer(ui),
                     })
                     .response
                     .rect,
@@ -159,14 +163,18 @@ impl App {
             )
             .show(ui, |ui| {
                 ui.add_enabled_ui(!self.has_blocking_modal(), |ui| match self.navigation.tab {
-                    AppTab::Editor => self.draw_editor(ui),
+                    AppTab::Editor => {
+                        ui.add_enabled_ui(!self.office.is_tikz, |ui| self.draw_editor(ui));
+                    }
                     AppTab::Batch => self.draw_batch_tab(ui),
+                    AppTab::Tikz => self.draw_tikz_tab(ui),
                     AppTab::Settings => self.draw_settings_tab(ui),
                     AppTab::About => self.draw_about_tab(ui),
                 });
             });
         self.finish_selection_pin_drag(ui);
         self.sync_save_format_menu(ui);
+        self.sync_tikz_save_menu(ui);
         self.reset_mode_popup_if_inactive(ui);
         let divider_stroke = Stroke::new(1.0, tokens.border);
         ui.painter().hline(
