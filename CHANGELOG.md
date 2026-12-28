@@ -5,6 +5,14 @@ All notable changes to EqnTide are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.16.0] - 2026-12-28
+
+### Changed
+- **Supported platforms**: Dropped macOS support completely—including the manual macOS candidate workflow, `.pkg`/`.app` packaging and WPS registration hooks, Objective-C URL handler, `MacOsPkg` update flow, `Cmd+` shortcut alias, and Darwin dependency audit targets—focusing official releases exclusively on **Windows (x64)** and **Linux (x64)**.
+- **CLI document conversion & version parity**: Routed `eqntide-cli` document conversion through the shared engine document conversion service with unified `1.0..=200.0` pt `--font-size` validation, atomic output staging, and full release version reporting via `--version`.
+- **Desktop Batch DOCX performance**: Cached the Batch DOCX folder tree and guarded batch tooltips to avoid redundant per-frame work.
+- **Workspace architecture & add-in deduplication**: Consolidated desktop performance mechanisms, unified math symbol metadata and LaTeX completion pipelines, and deduplicated shared WPS/VBA add-in scripts, locale generation, and install helpers.
+
 ## [1.15.1] - 2026-12-27
 
 ### Changed
