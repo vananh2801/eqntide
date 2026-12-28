@@ -34,6 +34,10 @@ Private Const wdInlineShapeLinkedOLEObject As Long = 2
 Private Const wdInlineShapePicture As Long = 3
 Private Const wdInlineShapeLinkedPicture As Long = 4
 Private Const wdSelectionInlineShape As Long = 7
+Private Const wdSelectionShape As Long = 8
+Private Const wdTextFrameStory As Long = 5
+Private Const TIKZ_SOURCE_BOX As String = "EqnTideTikZSource"
+Private Const TIKZ_MIN_CODE_WIDTH_PT As Single = 156
 Private Const wdOMathDisplay As Long = 0
 Private Const wdAlignParagraphCenter As Long = 1
 Private Const wdWithInTable As Long = 12
@@ -297,6 +301,13 @@ Public Sub HandleWindowBeforeDoubleClick(ByVal Sel As Object, ByRef Cancel As Bo
     If Sel Is Nothing Then Exit Sub
 
     On Error GoTo Cleanup
+    If Sel.Type = wdSelectionShape Then
+        If Not SelectedFloatingTikz(Sel) Is Nothing Then
+            Cancel = True
+            Application.OnTime When:=Now, Name:="EqnTideMacros.EditTikzMacro"
+        End If
+        Exit Sub
+    End If
     Dim omCount As Long
     omCount = 0
     On Error Resume Next
@@ -1907,6 +1918,10 @@ Private Sub EditInNativeDesktop(ByVal editExisting As Boolean)
         Set editSel = Selection
         Set editRange = editSel.Range.Duplicate
         Dim tikzPicture As Object
+        If editSel.Type = wdSelectionShape Then
+            EditFloatingWordTikz editSel
+            GoTo EditorActionCleanup
+        End If
         Set tikzPicture = FindSelectedWordTikz(editSel, editRange)
         If Not tikzPicture Is Nothing Then
             RunWordTikzEditor tikzPicture.Range.Duplicate, tikzPicture
@@ -3777,7 +3792,11 @@ End Function
 Public Sub InsertTikzMacro()
     If Not BeginNativeAction() Then Exit Sub
     On Error GoTo Failed
-    RunWordTikzEditor Selection.Range.Duplicate, Nothing
+    Dim target As Object
+    Set target = Selection.Range.Duplicate
+    ' Word exposes a character of the anchor paragraph when a shape is selected.
+    If Selection.Type = wdSelectionShape Then target.End = target.Start
+    RunWordTikzEditor target, Nothing
     EndNativeAction
     Exit Sub
 Failed:
@@ -3790,6 +3809,10 @@ Public Sub EditTikzMacro()
     On Error GoTo Failed
     Dim sel As Object, scope As Object, picture As Object
     Set sel = Selection
+    If sel.Type = wdSelectionShape Then
+        EditFloatingWordTikz sel
+        GoTo Cleanup
+    End If
     Set scope = sel.Range.Duplicate
     If scope.InlineShapes.Count <= 1 Then Set picture = FindSelectedWordTikz(sel, scope)
     If picture Is Nothing Then
@@ -3805,10 +3828,10 @@ Failed:
     Resume Cleanup
 End Sub
 
-Private Sub RunWordTikzEditor(ByVal target As Object, ByVal picture As Object)
+Private Sub RunWordTikzEditor(ByVal target As Object, ByVal picture As Object, Optional ByVal floating As Boolean = False)
     Dim actionId As String, operation As String, sessionId As String
     Dim inputData As String, inputFormat As String, fallbackTag As String
-    Dim editorSource As Object, diagram As TikzRenderResult
+    Dim editorSource As Object, diagram As TikzRenderResult, widthPt As Single
     On Error GoTo Failed
     actionId = NewActionId(SOURCE_APP)
     operation = "insert"
@@ -3816,9 +3839,20 @@ Private Sub RunWordTikzEditor(ByVal target As Object, ByVal picture As Object)
     If picture Is Nothing Then
         TrimTrailingRangeBreaks target
         Set editorSource = CaptureWordSource(target)
+        With target.Sections(1).PageSetup
+            widthPt = (.PageWidth - .LeftMargin - .RightMargin) / 3
+        End With
     Else
+        widthPt = picture.Width
         operation = "edit"
-        ReadWordTikzInput picture, inputData, inputFormat, fallbackTag
+        If floating Then
+            ' The anchor's XML may contain several unrelated images.
+            fallbackTag = picture.AlternativeText
+            inputData = fallbackTag
+            inputFormat = "tikz_tag"
+        Else
+            ReadWordTikzInput picture, inputData, inputFormat, fallbackTag
+        End If
         If inputFormat = "flat_opc" Then
             ' Word may have stripped PNG metadata when it saved or compressed the picture.
             If Len(ExtractTikzCode(inputData, inputFormat)) = 0 Then
@@ -3826,11 +3860,13 @@ Private Sub RunWordTikzEditor(ByVal target As Object, ByVal picture As Object)
                 inputFormat = "tikz_tag"
             End If
         End If
-        Set target = ValidateWordTikzPicture(picture, target, fallbackTag)
+        If Not floating Then Set target = ValidateWordTikzPicture(picture, target, fallbackTag)
     End If
-    sessionId = OpenTikzSession(operation, inputData, inputFormat, actionId, fallbackTag)
+    sessionId = OpenTikzSession(operation, inputData, inputFormat, actionId, widthPt, fallbackTag)
     If WaitForTikzResult(sessionId, diagram) Then
-        If Not picture Is Nothing Then
+        If floating Then
+            ReplaceFloatingTikz picture, target, fallbackTag, diagram
+        ElseIf Not picture Is Nothing Then
             Set target = ValidateWordTikzPicture(picture, target, fallbackTag)
             target.End = target.Start
             InsertWordTikzPicture target, diagram, True, picture
@@ -3846,6 +3882,216 @@ Failed:
     detail = Err.Description
     CancelTikzSession sessionId
     NotifyEqnTide "tikz_edit_failed", "error", "The TikZ editor action failed.", detail:=detail, operation:=operation, actionId:=actionId
+End Sub
+
+Private Function IsFloatingTikzPicture(ByVal item As Object) As Boolean
+    If item.Type = msoPicture Or item.Type = msoLinkedPicture Then _
+        IsFloatingTikzPicture = IsTikzTag(item.AlternativeText)
+End Function
+
+Private Function SelectedFloatingTikz(ByVal sel As Object) As Object
+    Dim shapes As Object
+    Set shapes = sel.ShapeRange
+    If shapes.Count <> 1 Then Exit Function
+    If IsFloatingTikzPicture(shapes.Item(1)) Then Set SelectedFloatingTikz = shapes.Item(1)
+End Function
+
+Private Sub EditFloatingWordTikz(ByVal sel As Object)
+    Dim picture As Object
+    Set picture = SelectedFloatingTikz(sel)
+    If picture Is Nothing Then
+        NotifyEqnTide "edit_select_single_tikz", "info", "Select a single TikZ image to edit. To convert TikZ source text, use Toggle TikZ."
+    Else
+        RunWordTikzEditor picture.Anchor.Duplicate, picture, True
+    End If
+End Sub
+
+Private Function IsTikzSourceBox(ByVal item As Object) As Boolean
+    If item.Type = msoTextBox Then IsTikzSourceBox = (item.AlternativeText = TIKZ_SOURCE_BOX)
+End Function
+
+Private Function ToggleFloatingSelection(ByVal scope As Object, ByVal actionId As String, _
+    ByRef found As Long, ByRef converted As Long, ByRef detail As String) As Boolean
+    Dim items As New Collection, item As Object
+    If Selection.Type = wdSelectionShape Then
+        ' Snapshot the selection before replacing any shape. Never scan the anchor text.
+        For Each item In Selection.ShapeRange
+            If IsFloatingTikzPicture(item) Or IsTikzSourceBox(item) Then items.Add item
+        Next item
+    ElseIf scope.StoryType = wdTextFrameStory Then
+        For Each item In m_ActionOwner.Shapes
+            If IsTikzSourceBox(item) Then
+                If scope.InStory(item.TextFrame.TextRange) Then items.Add item
+            End If
+        Next item
+        If items.Count = 0 Then Exit Function
+        If items.Count > 1 Then Err.Raise TIKZ_ERROR, , "Select a single TikZ source box."
+    Else
+        Exit Function
+    End If
+
+    ToggleFloatingSelection = True
+    found = items.Count
+    For Each item In items
+        If ToggleFloatingTikz(item, actionId & "-" & CStr(item.ID), detail) Then converted = converted + 1
+    Next item
+End Function
+
+Private Function TikzBoxCode(ByVal item As Object) As String
+    Dim body As Object
+    Set body = item.TextFrame.TextRange
+    If body.InlineShapes.Count > 0 Or body.Fields.Count > 0 Or body.OMaths.Count > 0 Or body.Tables.Count > 0 Then _
+        Err.Raise TIKZ_ERROR, , "The TikZ source box contains other objects."
+    TikzBoxCode = body.Text
+    If Right$(TikzBoxCode, 1) = vbCr Then TikzBoxCode = Left$(TikzBoxCode, Len(TikzBoxCode) - 1)
+End Function
+
+Private Function TrimTikzBlock(ByVal code As String) As String
+    Dim first As Long, last As Long, whitespace As String
+    whitespace = " " & vbTab & vbCr & vbLf & Chr$(11)
+    first = 1
+    last = Len(code)
+    Do While first <= last
+        If InStr(whitespace, Mid$(code, first, 1)) = 0 Then Exit Do
+        first = first + 1
+    Loop
+    Do While last >= first
+        If InStr(whitespace, Mid$(code, last, 1)) = 0 Then Exit Do
+        last = last - 1
+    Loop
+    TrimTikzBlock = Mid$(code, first, last - first + 1)
+End Function
+
+Private Function ToggleFloatingTikz(ByVal item As Object, ByVal actionId As String, ByRef detail As String) As Boolean
+    Dim anchor As Object, original As String, code As String, diagram As TikzRenderResult
+    Dim matches As Collection, enclosing As Long
+    On Error GoTo Failed
+    Set anchor = item.Anchor.Duplicate
+    If IsTikzSourceBox(item) Then
+        original = TikzBoxCode(item)
+        code = TrimTikzBlock(Replace$(original, vbCr, vbLf))
+        AnalyzeTikz code, -1, matches, enclosing
+        If matches.Count <> 1 Then GoTo InvalidBox
+        If matches(1)("Raw") <> code Then GoTo InvalidBox
+        If Not CompileTikz(CStr(matches(1)("Code")), actionId, diagram, detail) Then Exit Function
+    Else
+        original = item.AlternativeText
+        code = ExtractTikzCode(original, "tikz_tag")
+        If Len(code) = 0 Then
+            detail = "The selected TikZ picture has no readable source."
+            Exit Function
+        End If
+        diagram.Code = Replace$(Replace$(TrimTikzBlock(code), vbCrLf, vbCr), vbLf, vbCr)
+    End If
+    ReplaceFloatingTikz item, anchor, original, diagram
+    DeleteWordTikzPng diagram.PngPath
+    ToggleFloatingTikz = True
+    Exit Function
+InvalidBox:
+    detail = "The TikZ source box must contain one complete diagram and no other text."
+    Exit Function
+Failed:
+    Dim errorNumber As Long, errorText As String
+    errorNumber = Err.Number
+    errorText = Err.Description
+    DeleteWordTikzPng diagram.PngPath
+    Err.Raise errorNumber, , errorText
+End Function
+
+Private Sub CopyTikzLayout(ByVal source As Object, ByVal staged As Object)
+    Dim previous As Long
+    ' Rotation resets symbolic alignment to absolute offsets.
+    If source.Rotation <> 0 Then staged.Rotation = source.Rotation
+    staged.LayoutInCell = source.LayoutInCell
+    With staged.WrapFormat
+        .Type = source.WrapFormat.Type
+        .Side = source.WrapFormat.Side
+        .DistanceLeft = source.WrapFormat.DistanceLeft
+        .DistanceRight = source.WrapFormat.DistanceRight
+        .DistanceTop = source.WrapFormat.DistanceTop
+        .DistanceBottom = source.WrapFormat.DistanceBottom
+        .AllowOverlap = source.WrapFormat.AllowOverlap
+    End With
+    staged.RelativeHorizontalPosition = source.RelativeHorizontalPosition
+    staged.RelativeVerticalPosition = source.RelativeVerticalPosition
+    staged.Left = source.Left
+    staged.Top = source.Top
+    staged.LockAnchor = source.LockAnchor
+    ' Move the staged shape just above its source before removing the source.
+    Do While staged.ZOrderPosition > source.ZOrderPosition + 1
+        previous = staged.ZOrderPosition
+        staged.ZOrder msoSendBackward
+        If staged.ZOrderPosition >= previous Then Exit Do
+    Loop
+    ' Word counts the new shape as one character before the old one.
+    If Not staged.Anchor.InStory(source.Anchor) Or staged.Anchor.Start + 1 <> source.Anchor.Start Or _
+        staged.WrapFormat.Type <> source.WrapFormat.Type Or _
+        staged.WrapFormat.Side <> source.WrapFormat.Side Or _
+        staged.RelativeHorizontalPosition <> source.RelativeHorizontalPosition Or _
+        staged.RelativeVerticalPosition <> source.RelativeVerticalPosition Or _
+        Abs(staged.Left - source.Left) > 1# Or Abs(staged.Top - source.Top) > 1# Then _
+        Err.Raise TIKZ_ERROR, , "Word could not preserve the floating TikZ layout."
+End Sub
+
+Private Sub ReplaceFloatingTikz(ByVal item As Object, ByVal anchor As Object, ByVal original As String, _
+    ByRef diagram As TikzRenderResult)
+    Dim staged As Object, insertAt As Object, boxWidth As Single
+    ValidateNativeActionOwner
+    On Error GoTo Changed
+    If Not (item.Anchor.Document Is m_ActionOwner) Then GoTo Changed
+    If Not item.Anchor.InStory(anchor) Or item.Anchor.Start <> anchor.Start Then GoTo Changed
+    If IsTikzSourceBox(item) Then
+        If TikzBoxCode(item) <> original Then GoTo Changed
+    Else
+        If Not IsFloatingTikzPicture(item) Or item.AlternativeText <> original Then GoTo Changed
+    End If
+    Set insertAt = anchor.Duplicate
+    insertAt.End = insertAt.Start
+    On Error GoTo Failed
+    If Len(diagram.PngPath) = 0 Then
+        boxWidth = item.Width
+        If boxWidth < TIKZ_MIN_CODE_WIDTH_PT Then boxWidth = TIKZ_MIN_CODE_WIDTH_PT
+        Set staged = m_ActionOwner.Shapes.AddTextbox(msoTextOrientationHorizontal, 0, 0, boxWidth, item.Height, insertAt)
+        staged.AlternativeText = TIKZ_SOURCE_BOX
+        staged.Line.Visible = msoFalse
+        With staged.TextFrame
+            .TextRange.Text = diagram.Code
+            .TextRange.Font.Name = "Consolas"
+            .TextRange.Font.Size = 10
+            .TextRange.ParagraphFormat.Alignment = wdAlignParagraphLeft
+            .TextRange.ParagraphFormat.SpaceAfter = 0
+            .AutoSize = True
+        End With
+        If Not IsTikzSourceBox(staged) Or TikzBoxCode(staged) <> diagram.Code Then _
+            Err.Raise TIKZ_ERROR, , "Word could not verify the floating TikZ source."
+    Else
+        ' Shapes.AddPicture can ignore the anchor and place the image in paragraph one.
+        Set staged = insertAt.InlineShapes.AddPicture(diagram.PngPath, False, True, insertAt)
+        Set staged = staged.ConvertToShape()
+        staged.LockAspectRatio = msoFalse
+        staged.Width = diagram.WidthPt
+        staged.Height = diagram.HeightPt
+        staged.LockAspectRatio = msoTrue
+        staged.AlternativeText = diagram.Tag
+        If staged.AlternativeText <> diagram.Tag Or Abs(staged.Width - diagram.WidthPt) > 1# Or _
+            Abs(staged.Height - diagram.HeightPt) > 1# Then _
+            Err.Raise TIKZ_ERROR, , "Word could not verify the floating TikZ picture."
+    End If
+    CopyTikzLayout item, staged
+    item.Delete
+    On Error Resume Next
+    staged.Select
+    Exit Sub
+Changed:
+    Err.Raise NATIVE_SOURCE_CONFLICT, , "The original floating TikZ object changed or became unavailable."
+Failed:
+    Dim errorNumber As Long, errorText As String
+    errorNumber = Err.Number
+    errorText = Err.Description
+    On Error Resume Next
+    If Not staged Is Nothing Then staged.Delete
+    On Error GoTo 0
+    Err.Raise errorNumber, , errorText
 End Sub
 
 Private Function ValidateWordTikzPicture(ByVal picture As Object, ByVal anchor As Object, ByVal tag As String) As Object
@@ -3948,6 +4194,13 @@ Public Sub ToggleTikzMacro()
     Dim scope As Object, picture As Object, pictures As Collection
     Set scope = Selection.Range.Duplicate
     Set pictures = New Collection
+    On Error Resume Next
+    Application.UndoRecord.StartCustomRecord "EqnTide Toggle TikZ"
+    hasUndoRecord = (Err.Number = 0)
+    Err.Clear
+    On Error GoTo Failed
+
+    If ToggleFloatingSelection(scope, actionId, found, converted, detail) Then GoTo Report
     For Each picture In scope.InlineShapes
         If IsWordTikzPicture(picture) Then pictures.Add picture
     Next picture
@@ -3955,13 +4208,6 @@ Public Sub ToggleTikzMacro()
         Set picture = FindSelectedWordTikz(Selection, scope)
         If Not picture Is Nothing Then pictures.Add picture
     End If
-
-    On Error Resume Next
-    Application.UndoRecord.StartCustomRecord "EqnTide Toggle TikZ"
-    hasUndoRecord = (Err.Number = 0)
-    Err.Clear
-    On Error GoTo Failed
-
     If Selection.Type <> wdSelectionInlineShape Then
         ToggleWordTikzText scope, actionId, found, converted, detail
     End If
@@ -3971,6 +4217,7 @@ Public Sub ToggleTikzMacro()
         found = found + 1
         If ToggleWordTikzPicture(picture, detail) Then converted = converted + 1
     Next idx
+Report:
     ReportTikzToggle actionId, found, converted, detail
     GoTo Cleanup
 Failed:
@@ -4802,17 +5049,19 @@ Private Function IsTikzTag(ByVal tag As String) As Boolean
 End Function
 
 Private Function OpenTikzSession(ByVal operation As String, ByRef data As String, ByVal inputFormat As String, _
-    ByVal actionId As String, Optional ByVal fallbackTag As String = "") As String
+    ByVal actionId As String, ByVal widthPt As Single, Optional ByVal fallbackTag As String = "") As String
     Dim payload As String, response As String, detail As String, statusCode As Long
     payload = "{""source_app"":" & JsonEscape(SOURCE_APP) & ",""action_id"":" & JsonEscape(actionId) & _
         ",""operation"":" & JsonEscape(operation) & ",""kind"":""tikz"",""data"":" & JsonEscape(data) & _
-        ",""format"":" & JsonEscape(inputFormat) & ",""target_mode"":""tikz""}"
+        ",""format"":" & JsonEscape(inputFormat) & ",""target_mode"":""tikz"""
+    If widthPt > 0 Then payload = payload & ",""width_pt"":" & FormatSingleInvariant(widthPt)
+    payload = payload & "}"
     statusCode = PostTikzJson("/session/open", payload, response, detail)
     If statusCode = 200 Then
         OpenTikzSession = ExtractJsonField(response, "session_id")
         If Len(OpenTikzSession) > 0 Then Exit Function
     ElseIf inputFormat = "flat_opc" And Len(fallbackTag) > 0 And IsTikzInputRejected(statusCode) Then
-        OpenTikzSession = OpenTikzSession(operation, fallbackTag, "tikz_tag", actionId)
+        OpenTikzSession = OpenTikzSession(operation, fallbackTag, "tikz_tag", actionId, widthPt)
         Exit Function
     End If
     Err.Raise TIKZ_ERROR, , "The TikZ editing session could not be opened. " & Left$(detail, 600)

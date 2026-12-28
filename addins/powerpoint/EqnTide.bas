@@ -2930,7 +2930,7 @@ End Sub
 Private Sub RunPptTikzEditor(ByVal slide As Object, ByVal shp As Object)
     Dim actionId As String, operation As String, sessionId As String
     Dim inputData As String, inputFormat As String
-    Dim editorSource As Object, diagram As TikzRenderResult, picture As Object
+    Dim editorSource As Object, diagram As TikzRenderResult, picture As Object, widthPt As Single
     On Error GoTo Failed
     If slide Is Nothing Then Err.Raise TIKZ_ERROR, , "Open a presentation slide before inserting TikZ."
     actionId = NewActionId(SOURCE_APP)
@@ -2942,8 +2942,11 @@ Private Sub RunPptTikzEditor(ByVal slide As Object, ByVal shp As Object)
         inputData = ReadPptTikzTag(shp)
         inputFormat = "tikz_tag"
         Set editorSource = CapturePptSource(shp)
+        widthPt = shp.Width
+    Else
+        widthPt = ActivePresentation.PageSetup.SlideWidth / 3
     End If
-    sessionId = OpenTikzSession(operation, inputData, inputFormat, actionId)
+    sessionId = OpenTikzSession(operation, inputData, inputFormat, actionId, widthPt)
     If WaitForTikzResult(sessionId, diagram) Then
         If Not editorSource Is Nothing Then ValidatePptSource editorSource, slide
         Set picture = InsertPptTikzPicture(slide, diagram, shp)
@@ -3886,17 +3889,19 @@ Private Function IsTikzTag(ByVal tag As String) As Boolean
 End Function
 
 Private Function OpenTikzSession(ByVal operation As String, ByRef data As String, ByVal inputFormat As String, _
-    ByVal actionId As String, Optional ByVal fallbackTag As String = "") As String
+    ByVal actionId As String, ByVal widthPt As Single, Optional ByVal fallbackTag As String = "") As String
     Dim payload As String, response As String, detail As String, statusCode As Long
     payload = "{""source_app"":" & JsonEscape(SOURCE_APP) & ",""action_id"":" & JsonEscape(actionId) & _
         ",""operation"":" & JsonEscape(operation) & ",""kind"":""tikz"",""data"":" & JsonEscape(data) & _
-        ",""format"":" & JsonEscape(inputFormat) & ",""target_mode"":""tikz""}"
+        ",""format"":" & JsonEscape(inputFormat) & ",""target_mode"":""tikz"""
+    If widthPt > 0 Then payload = payload & ",""width_pt"":" & FormatSingleInvariant(widthPt)
+    payload = payload & "}"
     statusCode = PostTikzJson("/session/open", payload, response, detail)
     If statusCode = 200 Then
         OpenTikzSession = ExtractJsonField(response, "session_id")
         If Len(OpenTikzSession) > 0 Then Exit Function
     ElseIf inputFormat = "flat_opc" And Len(fallbackTag) > 0 And IsTikzInputRejected(statusCode) Then
-        OpenTikzSession = OpenTikzSession(operation, fallbackTag, "tikz_tag", actionId)
+        OpenTikzSession = OpenTikzSession(operation, fallbackTag, "tikz_tag", actionId, widthPt)
         Exit Function
     End If
     Err.Raise TIKZ_ERROR, , "The TikZ editing session could not be opened. " & Left$(detail, 600)

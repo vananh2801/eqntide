@@ -686,17 +686,19 @@ Private Function IsTikzTag(ByVal tag As String) As Boolean
 End Function
 
 Private Function OpenTikzSession(ByVal operation As String, ByRef data As String, ByVal inputFormat As String, _
-    ByVal actionId As String, Optional ByVal fallbackTag As String = "") As String
+    ByVal actionId As String, ByVal widthPt As Single, Optional ByVal fallbackTag As String = "") As String
     Dim payload As String, response As String, detail As String, statusCode As Long
     payload = "{""source_app"":" & JsonEscape(SOURCE_APP) & ",""action_id"":" & JsonEscape(actionId) & _
         ",""operation"":" & JsonEscape(operation) & ",""kind"":""tikz"",""data"":" & JsonEscape(data) & _
-        ",""format"":" & JsonEscape(inputFormat) & ",""target_mode"":""tikz""}"
+        ",""format"":" & JsonEscape(inputFormat) & ",""target_mode"":""tikz"""
+    If widthPt > 0 Then payload = payload & ",""width_pt"":" & FormatSingleInvariant(widthPt)
+    payload = payload & "}"
     statusCode = PostTikzJson("/session/open", payload, response, detail)
     If statusCode = 200 Then
         OpenTikzSession = ExtractJsonField(response, "session_id")
         If Len(OpenTikzSession) > 0 Then Exit Function
     ElseIf inputFormat = "flat_opc" And Len(fallbackTag) > 0 And IsTikzInputRejected(statusCode) Then
-        OpenTikzSession = OpenTikzSession(operation, fallbackTag, "tikz_tag", actionId)
+        OpenTikzSession = OpenTikzSession(operation, fallbackTag, "tikz_tag", actionId, widthPt)
         Exit Function
     End If
     Err.Raise TIKZ_ERROR, , "The TikZ editing session could not be opened. " & Left$(detail, 600)

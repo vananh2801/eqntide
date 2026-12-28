@@ -275,9 +275,16 @@ class WordRibbon(unittest.TestCase):
         insert_selection, edit_picture = before_open.split('\n    Else\n', 1)
         self.assertIn('If picture Is Nothing Then', insert_selection)
         self.assertIn('CaptureWordSource(target)', insert_selection)
+        self.assertIn('target.Sections(1).PageSetup', insert_selection)
+        self.assertIn('(.PageWidth - .LeftMargin - .RightMargin) / 3', insert_selection)
+        self.assertIn('widthPt = picture.Width', edit_picture)
+        self.assertIn('actionId, widthPt, fallbackTag', after_open)
+        self.assertIn('OpenTikzSession(operation, fallbackTag, "tikz_tag", actionId, widthPt)', source)
         self.assertIn('ValidateWordTikzPicture(picture, target, fallbackTag)', edit_picture)
         stage_picture, replace_selection = after_open.split('\n        Else\n', 1)
-        self.assertRegex(stage_picture, r'If WaitForTikzResult\(sessionId, diagram\) Then\s+If Not picture Is Nothing Then\s+'
+        self.assertRegex(stage_picture, r'If WaitForTikzResult\(sessionId, diagram\) Then\s+If floating Then\s+'
+                                        r'ReplaceFloatingTikz picture, target, fallbackTag, diagram\s+'
+                                        r'ElseIf Not picture Is Nothing Then\s+'
                                         r'Set target = ValidateWordTikzPicture\(picture, target, fallbackTag\)\s+'
                                         r'target.End = target.Start\s+InsertWordTikzPicture target, diagram, True, picture')
         self.assertIn('ValidateWordSource(editorSource)', replace_selection)
@@ -300,6 +307,40 @@ class WordRibbon(unittest.TestCase):
             vba_data = dotm.read('word/vbaData.xml').decode('utf-8')
         for macro_name in ('InsertTikzMacro', 'EditTikzMacro', 'ToggleTikzMacro'):
             self.assertIn(f'EqnTide.EqnTideMacros.{macro_name}', vba_data)
+
+    def test_floating_tikz_commands_do_not_consume_anchor_text(self):
+        source = self.modules['EqnTideMacros']
+        for handler in ('HandleWindowBeforeDoubleClick', 'EditInNativeDesktop', 'EditTikzMacro'):
+            body = source.split(f'Sub {handler}(', 1)[1].split('End Sub', 1)[0]
+            self.assertIn('wdSelectionShape', body)
+            self.assertLess(body.index('wdSelectionShape'), body.index('InlineShapes'))
+        insert = source.split('Sub InsertTikzMacro()', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('If Selection.Type = wdSelectionShape Then target.End = target.Start', insert)
+        toggle = source.split('Sub ToggleTikzMacro()', 1)[1].split('End Sub', 1)[0]
+        self.assertLess(toggle.index('ToggleFloatingSelection'), toggle.index('scope.InlineShapes'))
+        floating = source.split('Function ToggleFloatingTikz(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('ExtractTikzCode(original, "tikz_tag")', floating)
+        self.assertLess(floating.index('matches.Count <> 1'), floating.index('CompileTikz('))
+        self.assertLess(floating.index('matches(1)("Raw") <> code'), floating.index('CompileTikz('))
+
+    def test_floating_tikz_stages_and_checks_placement_before_deleting(self):
+        source = self.modules['EqnTideMacros']
+        replace = source.split('Sub ReplaceFloatingTikz(', 1)[1].split('End Sub', 1)[0]
+        for guard in ('ValidateNativeActionOwner', 'item.Anchor.InStory(anchor)',
+                      'TikzBoxCode(item) <> original', 'item.AlternativeText <> original',
+                      'insertAt.End = insertAt.Start'):
+            self.assertLess(replace.index(guard), replace.index('AddTextbox('))
+        for check in ('TikzBoxCode(staged) <> diagram.Code', 'staged.ConvertToShape()',
+                      'staged.AlternativeText <> diagram.Tag', 'CopyTikzLayout item, staged'):
+            self.assertLess(replace.index(check), replace.index('item.Delete'))
+        self.assertIn('staged.Delete', replace.split('Failed:', 1)[1])
+        self.assertIn('If boxWidth < TIKZ_MIN_CODE_WIDTH_PT Then', replace)
+        layout = source.split('Sub CopyTikzLayout(', 1)[1].split('End Sub', 1)[0]
+        self.assertLess(layout.index('staged.Rotation ='), layout.index('staged.Left ='))
+        self.assertIn('staged.Anchor.Start + 1 <> source.Anchor.Start', layout)
+        for prop in ('RelativeHorizontalPosition', 'RelativeVerticalPosition', 'Left', 'Top',
+                     'WrapFormat.Type', 'WrapFormat.Side', 'LockAnchor'):
+            self.assertIn(f'= source.{prop}', layout)
 
     def test_word_signature_ignores_transient_drawingml_attributes(self):
         source = self.modules['EqnTideMacros']

@@ -273,6 +273,10 @@ class PowerPointRibbonTests(unittest.TestCase):
         for fragment in ('"/session/open"', '""source_app""', '""action_id""', '""operation""',
                          '""kind"":""tikz""', '""data""', '""format""', '""target_mode"":""tikz""'):
             self.assertIn(fragment, opening)
+        self.assertIn('""width_pt"":" & FormatSingleInvariant(widthPt)', opening)
+        session = source.split('Private Sub RunPptTikzEditor(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('widthPt = shp.Width', session)
+        self.assertIn('widthPt = ActivePresentation.PageSetup.SlideWidth / 3', session)
         wait = source.split('Private Function WaitForTikzResult(', 1)[1].split('End Function', 1)[0]
         self.assertIn('"/wait?timeout=1"', wait)
         self.assertIn('ReadTikzRenderResult response, "tikz_code", "tikz_tag", diagram', wait)
