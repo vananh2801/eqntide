@@ -66,17 +66,6 @@ fn addin_base_candidates(
     // where the original repository path still exists.
     let mut base_candidates = Vec::new();
     if let Some(parent) = executable_dir {
-        if parent.ends_with("Contents/MacOS") {
-            if let Some(contents) = parent.parent() {
-                base_candidates.push(
-                    contents.join("Resources").join(
-                        source_folder
-                            .strip_prefix("addins/")
-                            .unwrap_or(source_folder),
-                    ),
-                );
-            }
-        }
         base_candidates.push(parent.join(folder));
     }
     base_candidates.push(

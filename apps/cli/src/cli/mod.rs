@@ -26,14 +26,8 @@ static LOGGER: StderrLogger = StderrLogger;
 )]
 pub(super) struct Args {
     /// Input .docx file or directory containing .docx files (scanned recursively)
-    #[cfg_attr(not(target_os = "macos"), arg(required_unless_present = "server"))]
-    #[cfg_attr(target_os = "macos", arg(required_unless_present_any = ["server","wps"]))]
+    #[arg(required_unless_present = "server")]
     input: Option<PathBuf>,
-
-    /// Repair WPS registration, manage the independent Ribbon test, or remove both.
-    #[cfg(target_os = "macos")]
-    #[arg(long, conflicts_with_all=["server","input"], value_parser=["repair","probe","remove-probe","remove"])]
-    wps: Option<String>,
 
     /// Start the local loopback HTTP bridge server (127.0.0.1:17890) for Office/WPS Add-ins and the native desktop
     #[arg(long, short = 's')]
@@ -157,6 +151,24 @@ where
     run_with_io(args, &mut std::io::stdout(), &mut std::io::stderr())
 }
 
+/// Parsed Auto or fixed preview size.
+#[derive(Debug, Clone, Copy)]
+struct FontSizeArg(Option<f32>);
+
+struct StderrLogger;
+
+impl log::Log for StderrLogger {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            eprintln!("{}", record.args());
+        }
+    }
+    fn flush(&self) {}
+}
+
 /// Like [`run`], with explicit output streams (used by the tests).
 ///
 /// Exit codes: `0` success, `1` error or any failed equation, `2` bad usage.
@@ -179,35 +191,6 @@ where
     };
 
     configure_logging(args.verbose, args.quiet);
-
-    #[cfg(target_os = "macos")]
-    if let Some(command) = args.wps.as_deref() {
-        use eqntide_bridge::macos_wps::{configure, Action};
-        let action = match command {
-            "repair" => Action::Repair,
-            "probe" => Action::Probe,
-            "remove-probe" => Action::RemoveProbe,
-            "remove" => Action::Remove,
-            _ => return 2,
-        };
-        return match configure(action) {
-            Ok(0) => {
-                let _ = writeln!(out, "No matching WPS profile. Open WPS first and retry.");
-                0
-            }
-            Ok(count) => {
-                let _ = writeln!(
-                    out,
-                    "Updated {count} WPS profile(s). Fully quit and reopen WPS."
-                );
-                0
-            }
-            Err(error) => {
-                let _ = writeln!(err, "WPS setup failed: {error}");
-                1
-            }
-        };
-    }
 
     // ── Server Mode ───────────────────────────────────────────────────────────
     if args.server {
@@ -232,20 +215,7 @@ where
                     out,
                     "Bridge server running on http://{addr}. Press Ctrl+C to stop."
                 );
-                #[cfg(target_os = "macos")]
-                let installed = installed_bridge_identity();
-                #[cfg(target_os = "macos")]
-                if let Err(error) =
-                    eqntide_bridge::macos_wps::configure(eqntide_bridge::macos_wps::Action::Startup)
-                {
-                    let _ = writeln!(err, "WPS setup failed: {error}");
-                }
                 while handle.addr().port() != 0 {
-                    #[cfg(target_os = "macos")]
-                    if installed.is_some() && installed_bridge_identity() != installed {
-                        // Let the updated app start its own bridge after replacement or removal.
-                        break;
-                    }
                     std::thread::sleep(std::time::Duration::from_millis(500));
                 }
                 return 0;
@@ -258,24 +228,6 @@ where
     }
 
     run_conversion(&args, out, err)
-}
-
-/// Parsed Auto or fixed preview size.
-#[derive(Debug, Clone, Copy)]
-struct FontSizeArg(Option<f32>);
-
-struct StderrLogger;
-
-impl log::Log for StderrLogger {
-    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
-        true
-    }
-    fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            eprintln!("{}", record.args());
-        }
-    }
-    fn flush(&self) {}
 }
 
 fn format_bind_addr(host: &str, port: u16) -> String {
@@ -345,17 +297,6 @@ fn configure_logging(verbose: bool, quiet: bool) {
     // set_logger fails if already installed (e.g. repeated calls in tests); fine.
     let _ = log::set_logger(&LOGGER);
     log::set_max_level(log_level(verbose, quiet));
-}
-
-#[cfg(target_os = "macos")]
-fn installed_bridge_identity() -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    let path = std::path::Path::new("/Applications/EqnTide.app/Contents/MacOS/eqntide-cli");
-    if std::env::current_exe().ok()? != path {
-        return None;
-    }
-    let metadata = path.metadata().ok()?;
-    Some((metadata.dev(), metadata.ino()))
 }
 
 #[cfg(test)]

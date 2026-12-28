@@ -540,7 +540,6 @@ fn desktop_binary_candidates(
             if dir.is_absolute() {
                 candidates.push(dir.join("eqntide-desktop"));
                 candidates.push(dir.join("eqntide-desktop.exe"));
-                candidates.push(dir.join("EqnTide.app/Contents/MacOS/eqntide-desktop"));
             }
         }
     }
