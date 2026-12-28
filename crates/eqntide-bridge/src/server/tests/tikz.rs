@@ -62,10 +62,13 @@ fn tikz_session_preserves_preview_metadata_and_cleans_up_saved_picture() {
         "/session/open",
         json!({
             "kind": "tikz", "format": "tikz", "data": PICTURE, "source_app": "powerpoint",
+            "width_pt": 125.25,
         }),
         200,
     );
     let id = opened["session_id"].as_str().unwrap();
+    let snapshot = request(&server, "GET", &format!("/session/{id}"), Value::Null, 200);
+    assert_eq!(snapshot["width_pt"], 125.25);
     assert_eq!(opened["kind"], "tikz");
     assert_eq!(opened["tikz_code"], PICTURE);
     let window = receive

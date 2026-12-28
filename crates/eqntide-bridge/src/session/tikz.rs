@@ -12,6 +12,8 @@ use super::{lock_unpoisoned, NewSessionRequest, SessionManager, SessionSnapshot}
 pub(crate) struct TikzSessionSource {
     /// Initial source and rendering settings.
     pub metadata: TikzSourceMetadata,
+    /// Office placement width in points, independent of the PNG resolution.
+    pub width_pt: Option<f32>,
     /// Base64 representation of the original PNG.
     pub preview_png_base64: Option<String>,
 }

@@ -106,6 +106,9 @@ pub struct SessionOpenRequest {
     /// Optional explicit session operation (`"insert"` or `"edit"`).
     #[serde(default)]
     pub operation: Option<String>,
+    /// Initial Office TikZ picture width in points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width_pt: Option<f32>,
     /// Raw input (TikZ source or tagged picture, Flat OPC XML, OMML `<m:oMath>`, MathML `<math>`, or LaTeX string).
     #[serde(default)]
     pub data: String,

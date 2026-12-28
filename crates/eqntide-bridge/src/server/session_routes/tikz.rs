@@ -42,6 +42,9 @@ pub(super) fn handle_open(
         infer_session_operation(input.operation.as_deref(), metadata.code.trim().is_empty());
     let source = Arc::new(TikzSessionSource {
         metadata,
+        width_pt: input
+            .width_pt
+            .filter(|width| width.is_finite() && *width > 0.0),
         preview_png_base64: png.as_deref().map(eqntide::base64_encode),
     });
     let session_id = match session_mgr.try_create_tikz_session(
@@ -94,6 +97,9 @@ pub(super) fn add_snapshot_source(response: &mut Value, source: &TikzSessionSour
     response["tikz_engine"] = json!(source.metadata.engine);
     response["tikz_dpi"] = json!(source.metadata.dpi);
     response["tikz_background"] = json!(source.metadata.background);
+    if let Some(width) = source.width_pt {
+        response["width_pt"] = json!(width);
+    }
     if let Some(preview) = &source.preview_png_base64 {
         response["tikz_preview_png_base64"] = json!(preview);
     }
