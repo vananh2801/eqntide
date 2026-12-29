@@ -5,6 +5,18 @@ All notable changes to EqnTide are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.1] - 2026-12-29
+
+### Added
+- In Office and WPS, use **Image Width** to set the diagram width in centimeters independently of preview zoom and DPI. Editing starts at the existing picture width. New diagrams default to one third of the page’s text width, even inside tables, or one third of the slide width in presentations.
+
+### Changed
+- In the **TikZ workspace**, Template now sits above the code, zoom above the preview, and Preview or Stop next to Save. Drag or scroll to zoom from 20% to 400% in steps of 10 percentage points. Click the percentage to reset to 100% and center the diagram.
+
+### Fixed
+- **Edit TikZ Image** now rebuilds the preview from saved source and uses the rendered aspect ratio when saving, even if the original picture was stretched.
+- In **Word and WPS Writer**, Edit and Toggle recognize floating diagrams after they have been moved. Floating diagrams toggle to floating text boxes and back, preserving placement and text wrapping without inserting source into the surrounding paragraph. Inline diagrams still toggle to inline text.
+
 ## [1.17.0] - 2026-12-28
 
 ### Added
