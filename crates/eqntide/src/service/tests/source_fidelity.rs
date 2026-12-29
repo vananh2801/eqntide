@@ -134,3 +134,25 @@ fn comment_free_mtef_reopens_without_verified_source_and_writes_comment_on_resav
         Some(original_math.to_latex().as_str())
     );
 }
+
+#[test]
+fn display_toggle_keeps_delimiters_on_separate_lines() {
+    for body in [
+        "\r\\begin{matrix}\r  x \\\\\r  y\r\\end{matrix}\r",
+        "\u{000b}\\begin{matrix}\u{000b}  x \\\\\u{000b}  y\u{000b}\\end{matrix}\u{000b}",
+    ] {
+        let text = format!("$${body}$$");
+        let matches = crate::latex::scan_delimited_latex(&text, 4096);
+        assert_eq!(matches[0].latex, body);
+        let output = convert_snippet(&ConvertSnippetRequest {
+            data: matches[0].latex.as_str().into(),
+            from: "latex".into(),
+            to: "flat_opc_mathtype".into(),
+            font_pt: 12.0,
+            symbol_notation: SymbolNotation::Textbook,
+        })
+        .unwrap();
+        let decoded = decode_input_with_source(&output.result, "flat_opc_mathtype").unwrap();
+        assert_eq!(decoded.verified_source.as_deref(), Some(body));
+    }
+}

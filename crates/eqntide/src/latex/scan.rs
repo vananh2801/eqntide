@@ -409,7 +409,8 @@ fn evaluate_candidate(
         };
     }
 
-    let inner = text[inner_start..close_start].trim();
+    let body = &text[inner_start..close_start];
+    let inner = body.trim();
     if inner.is_empty() {
         return CandidateOutcome::SkipSpan { next_pos: raw_end };
     }
@@ -419,7 +420,11 @@ fn evaluate_candidate(
             utf16_start,
             utf16_end,
             raw: text[open_pos..raw_end].to_owned(),
-            latex: inner.to_owned(),
+            latex: if body.contains(['\r', '\n', '\u{b}']) {
+                body.to_owned()
+            } else {
+                inner.to_owned()
+            },
             delimiter: delimiter.to_owned(),
         },
         next_pos: raw_end,

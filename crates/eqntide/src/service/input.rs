@@ -21,8 +21,13 @@ pub fn decode_input_with_source(data: &str, format: &str) -> crate::error::Resul
         || trimmed.starts_with(r"\(")
     {
         let parsed = parse_latex_with_scopes(trimmed)?;
-        let verified_source =
-            is_verified_latex(&parsed.source, &parsed.math).then_some(parsed.source);
+        // Keep line breaks beside display delimiters when the scanner supplied the body.
+        let source = if parsed.source == trimmed && data.contains(['\r', '\n', '\u{b}']) {
+            data.to_owned()
+        } else {
+            parsed.source
+        };
+        let verified_source = is_verified_latex(&source, &parsed.math).then_some(source);
         return Ok(DecodedMtef {
             math: parsed.math,
             verified_source,

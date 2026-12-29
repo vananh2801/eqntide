@@ -158,7 +158,7 @@ fn scans_picture_and_document_spans_in_utf16_while_skipping_comments() {
                 utf16_start: first_end + 3,
                 utf16_end: first_end + 3 + body.encode_utf16().count(),
                 raw: body.clone(),
-                code: body,
+                code: body.replace("\r\n", "\n"),
             },
         ]
     );
@@ -271,4 +271,22 @@ fn has_pdflatex() -> bool {
         eprintln!("skipping TikZ toolchain test: pdflatex is unavailable");
     }
     available
+}
+
+#[test]
+fn office_breaks_end_comments_without_shifting_raw_spans() {
+    let raw = "\\begin{tikzpicture}\r% note\u{b}  \\draw (0,0) -- (1,1);\r\n\n\\end{tikzpicture}";
+    let analysis = analyze_tikz_spans(
+        &format!("😀{raw} tail"),
+        Some(2 + raw.encode_utf16().count()),
+    );
+    assert_eq!(analysis.enclosing_index, Some(0));
+    let picture = &analysis.matches[0];
+    assert_eq!(picture.utf16_start, 2);
+    assert_eq!(picture.utf16_end, 2 + raw.encode_utf16().count());
+    assert_eq!(picture.raw, raw);
+    assert_eq!(
+        picture.code,
+        "\\begin{tikzpicture}\n% note\n  \\draw (0,0) -- (1,1);\n\n\\end{tikzpicture}"
+    );
 }

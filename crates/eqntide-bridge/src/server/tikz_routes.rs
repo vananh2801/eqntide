@@ -33,7 +33,7 @@ pub(super) fn handle_compile(mut req: Request, session_mgr: &SessionManager, ori
     maybe_sweep_stale_snippets(super::SESSION_MAX_AGE);
     session_mgr.maybe_cleanup_stale(super::SESSION_MAX_AGE);
     let compile_request = TikzCompileRequest {
-        code: input.code,
+        code: eqntide::latex::normalize_source_lines(&input.code),
         template: input.template,
         engine: input
             .engine

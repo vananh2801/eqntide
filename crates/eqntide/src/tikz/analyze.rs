@@ -78,7 +78,9 @@ pub fn analyze_tikz_spans(text: &str, caret_utf16: Option<usize>) -> TikzAnalyze
                 _ => {}
             }
         } else if remaining.starts_with('%') {
-            let newline = remaining.find(['\r', '\n']).unwrap_or(remaining.len());
+            let newline = remaining
+                .find(['\r', '\n', '\u{000b}'])
+                .unwrap_or(remaining.len());
             end.advance(&remaining[..newline]);
         } else {
             let mut chars = remaining.chars();
@@ -98,7 +100,7 @@ pub fn analyze_tikz_spans(text: &str, caret_utf16: Option<usize>) -> TikzAnalyze
             TikzMatch {
                 utf16_start: start.utf16,
                 utf16_end: end.utf16,
-                code: raw.clone(),
+                code: crate::latex::normalize_source_lines(&raw),
                 raw,
             }
         })

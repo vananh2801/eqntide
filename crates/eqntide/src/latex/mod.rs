@@ -55,6 +55,16 @@ pub struct AlignedScope {
     pub source: String,
 }
 
+/// Convert Office paragraphs and soft breaks to editor and TeX line feeds.
+pub fn normalize_source_lines(source: &str) -> String {
+    if !source.contains(['\r', '\u{000b}']) {
+        return source.to_owned();
+    }
+    source
+        .replace("\r\n", "\n")
+        .replace(['\r', '\u{000b}'], "\n")
+}
+
 /// Parse a LaTeX math string into a [`MathNode`] via `latex_extensions` and `latex2mathml`.
 pub fn parse_latex_to_mathml(latex_str: &str) -> crate::error::Result<MathNode> {
     let clean = strip_math_delimiters(latex_str);
@@ -191,7 +201,7 @@ fn collect_matching_ranges(
 /// Normalize environments and run `latex2mathml` with XML fixups for `latex_extensions`.
 fn parse_standard(clean: &str) -> crate::error::Result<MathNode> {
     // Imported LaTeX environments have equivalent native table representations.
-    let normalized = latex_aliases(clean)
+    let normalized = latex_aliases(&normalize_source_lines(clean))
         .replace(r"\begin{gathered}", r"\begin{matrix}")
         .replace(r"\end{gathered}", r"\end{matrix}");
     let mml = latex2mathml::latex_to_mathml(&normalized, latex2mathml::DisplayStyle::Inline)
