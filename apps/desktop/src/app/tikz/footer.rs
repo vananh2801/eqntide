@@ -178,13 +178,24 @@ impl App {
             }
 
             if self.office.is_tikz {
-                let width_response = self.draw_tikz_width(ui, tokens);
-                self.register_zone_response(ZoneKind::Footer, &width_response);
+                let width_ctrl = self.draw_tikz_width(ui, tokens);
+                self.register_zone_control(
+                    ZoneKind::Footer,
+                    width_ctrl.focus_id,
+                    width_ctrl.response.enabled(),
+                );
+                if self.take_zone_scroll_target(width_ctrl.focus_id) {
+                    width_ctrl.response.scroll_to_me(None);
+                }
             }
         });
     }
 
-    fn draw_tikz_width(&mut self, ui: &mut egui::Ui, tokens: theme::ThemeTokens) -> egui::Response {
+    fn draw_tikz_width(
+        &mut self,
+        ui: &mut egui::Ui,
+        tokens: theme::ThemeTokens,
+    ) -> ui::controls::NumericControlOutput {
         ui.add_space(theme::SPACE_SM);
         ui.label(self.tr(TextKey::TikzImageWidth));
         let width = self.tikz.width_pt.or_else(|| {
@@ -194,11 +205,12 @@ impl App {
         });
         let mut cm = width.unwrap_or_default() / POINTS_PER_CM;
         let range = 0.01..=100.0_f32.max(cm);
-        let (response, wheel_changed) = ui::controls::level_drag_value(
+        let width_ctrl = ui::controls::level_drag_value(
             ui,
             tokens,
             "tikz-width",
             0.01,
+            10.0,
             Some(10.0),
             range.clone(),
             &mut cm,
@@ -228,10 +240,10 @@ impl App {
                 )
             },
         );
-        if (response.changed() || wheel_changed) && cm.is_finite() && cm > 0.0 {
-            self.tikz.width_pt = Some(cm * POINTS_PER_CM);
+        if width_ctrl.changed && cm.is_finite() {
+            self.tikz.width_pt = (cm > 0.0).then_some(cm * POINTS_PER_CM);
         }
-        response
+        width_ctrl
     }
 
     fn draw_tikz_save_button(
@@ -266,11 +278,19 @@ impl App {
                 menu_label,
                 self.tikz.save_menu_open,
             );
+            let popup_id = super::export::tikz_save_popup_id();
             if menu.clicked() {
                 self.tikz.save_menu_open = !self.tikz.save_menu_open;
+                if self.tikz.save_menu_open {
+                    ui::dropdown::begin_menu_popup_open(ui.ctx(), popup_id, &menu);
+                } else {
+                    ui::dropdown::clear_menu_popup_state(ui.ctx(), popup_id);
+                }
             }
             if self.tikz.save_menu_open {
                 self.draw_tikz_save_menu(ui, tokens, &menu);
+            } else {
+                ui::dropdown::sync_closed_menu_popup(ui.ctx(), popup_id, menu.id);
             }
             (
                 attach_hover_text(primary, self.tr(TextKey::TikzSaveTooltip)),
@@ -289,8 +309,10 @@ impl App {
         tokens: theme::ThemeTokens,
         menu: &egui::Response,
     ) {
+        let popup_id = super::export::tikz_save_popup_id();
+        ui::dropdown::prepare_open_menu_popup(ui.ctx(), popup_id, menu.id);
         let popup = ui::popup::anchored_area(
-            egui::Id::unique("tikz-save-format-popup"),
+            popup_id,
             menu.rect.right_top() - egui::vec2(0.0, theme::SPACE_SM),
             egui::Align2::RIGHT_BOTTOM,
         )
@@ -298,29 +320,44 @@ impl App {
             egui::Frame::popup(ui.style())
                 .show(ui, |ui| {
                     ui.set_width(154.0);
-                    [
-                        TikzSaveFormat::Png,
-                        TikzSaveFormat::Svg,
-                        TikzSaveFormat::Tex,
-                    ]
-                    .into_iter()
-                    .find(|format| {
-                        ui::dropdown::option(
-                            ui,
-                            tokens,
-                            self.persisted.tikz_save_format == *format,
-                            self.tr(format.save_label()),
-                        )
-                        .clicked()
+                    ui::dropdown::collect_menu_popup_options(ui, popup_id, |ui| {
+                        let mut selection = None;
+                        for format in [
+                            TikzSaveFormat::Png,
+                            TikzSaveFormat::Svg,
+                            TikzSaveFormat::Tex,
+                        ] {
+                            let row = ui::dropdown::option(
+                                ui,
+                                tokens,
+                                self.persisted.tikz_save_format == format,
+                                self.tr(format.save_label()),
+                            );
+                            if row.clicked() {
+                                let pointer_clicked = row.clicked_by(egui::PointerButton::Primary);
+                                selection = Some((format, pointer_clicked));
+                            }
+                        }
+                        selection
                     })
                 })
                 .inner
         });
         absorb_popup_wheel(&popup.response);
-        if let Some(format) = popup.inner {
+        ui::dropdown::finish_open_menu_popup(ui.ctx(), popup_id, menu.id);
+        if let Some((format, pointer_clicked)) = popup.inner {
             self.select_tikz_save_format(format);
+            ui::dropdown::clear_menu_popup_state(ui.ctx(), popup_id);
+            if !pointer_clicked {
+                ui::dropdown::consume_activation_keys(ui.ctx());
+                menu.request_focus();
+                self.mark_keyboard_focus_visible(ui.ctx());
+            }
+            ui.ctx().request_repaint();
         } else if popup.response.clicked_elsewhere() && !menu.clicked() {
             self.tikz.save_menu_open = false;
+            ui::dropdown::clear_menu_popup_state(ui.ctx(), popup_id);
+            ui.ctx().request_repaint();
         }
     }
 }

@@ -474,3 +474,190 @@ fn batch_details_modal_and_dropdown_popup_take_precedence_over_zone_nav() {
     press_key(&ctx, &mut app, egui::Key::Escape, egui::Modifiers::NONE);
     assert!(!egui::Popup::is_any_open(&ctx));
 }
+
+#[test]
+fn workspace_numeric_controls_support_two_mode_adjust_commit_and_escape_revert() {
+    let dir = tempfile::tempdir().unwrap();
+    let bg_png = dir.path().join("bg.png");
+    let img = image::RgbaImage::from_pixel(32, 32, image::Rgba([120, 120, 120, 255]));
+    image::DynamicImage::ImageRgba8(img)
+        .save_with_format(&bg_png, image::ImageFormat::Png)
+        .unwrap();
+
+    let ctx = setup_batch_ctx();
+    let tokens = ThemeTokens::for_mode(false);
+    let mut app = crate::app::tests::helpers::app();
+    app.set_background_image_from_path(&bg_png, &ctx);
+    app.persisted.background_accent_enabled = false;
+    app.persisted.font_pt = 12.0;
+    app.persisted.batch_font_pt = Some(14.0);
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+
+    // 1. Editor Font size (Footer control_ids[2]): Mode A adjust -> Enter -> commit -> Enter -> Esc revert.
+    tap_alt(&ctx, &mut app);
+    press_key(&ctx, &mut app, egui::Key::Num5, egui::Modifiers::NONE);
+    press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::NONE);
+    let font_focus_frame = press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::NONE);
+    let font_id = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::Footer)
+        .unwrap()
+        .control_ids[2];
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(font_id));
+    assert!(!crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+    let font_rect = ctx.read_response(font_id).unwrap().rect;
+    assert!(has_focus_ring_on(
+        &font_focus_frame,
+        font_rect,
+        tokens.accent
+    ));
+
+    press_key(&ctx, &mut app, egui::Key::ArrowUp, egui::Modifiers::NONE);
+    assert_eq!(app.font_pt(), 13.0);
+    press_key(&ctx, &mut app, egui::Key::ArrowRight, egui::Modifiers::NONE);
+    assert_eq!(app.font_pt(), 14.0);
+    press_key(&ctx, &mut app, egui::Key::ArrowDown, egui::Modifiers::NONE);
+    assert_eq!(app.font_pt(), 13.0);
+    press_key(&ctx, &mut app, egui::Key::ArrowLeft, egui::Modifiers::NONE);
+    assert_eq!(app.font_pt(), 12.0);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(font_id));
+
+    press_key(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+    assert!(crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+    run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text("24".into())]);
+    assert_eq!(app.font_pt(), 24.0);
+    let font_commit_frame = press_key(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(app.font_pt(), 24.0);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(font_id));
+    assert!(!crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+    assert!(has_focus_ring_on(
+        &font_commit_frame,
+        font_rect,
+        tokens.accent
+    ));
+
+    press_key(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+    assert!(crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+    run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text("48".into())]);
+    assert_eq!(app.font_pt(), 48.0);
+    let font_revert_frame = press_key(&ctx, &mut app, egui::Key::Escape, egui::Modifiers::NONE);
+    assert_eq!(app.font_pt(), 24.0);
+    assert!(app.office.pending.is_none());
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(font_id));
+    assert!(!crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+    assert!(has_focus_ring_on(
+        &font_revert_frame,
+        font_rect,
+        tokens.accent
+    ));
+
+    // 2. Settings Overlay opacity (SettingsContent control_ids[13]): Mode A arrows + Enter/Esc.
+    app.navigation.tab = AppTab::Settings;
+    let tall = Vec2::new(MIN_WINDOW_SIZE[0], 900.0);
+    run_ui_pass_sized(&ctx, &mut app, tall);
+    run_ui_pass_sized(&ctx, &mut app, tall);
+    let settings_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::SettingsContent)
+        .unwrap()
+        .control_ids
+        .clone();
+    let overlay_id = settings_ids[13];
+    app.mark_keyboard_focus_visible(&ctx);
+    ctx.memory_mut(|mem| mem.request_focus(overlay_id));
+    let overlay_a = run_ui_pass_sized(&ctx, &mut app, tall);
+    let overlay_rect = ctx.read_response(overlay_id).unwrap().rect;
+    assert!(has_focus_ring_on(&overlay_a, overlay_rect, tokens.accent));
+    assert!(!crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+
+    let press_tall = |app: &mut App, key: egui::Key| {
+        run_ui_pass_sized_events(
+            &ctx,
+            app,
+            tall,
+            vec![key_event(key, true, egui::Modifiers::NONE)],
+        )
+    };
+    press_tall(&mut app, egui::Key::ArrowUp);
+    assert!((app.persisted.background_opacity - 0.82).abs() < 1e-5);
+    press_tall(&mut app, egui::Key::ArrowRight);
+    assert!((app.persisted.background_opacity - 0.83).abs() < 1e-5);
+    press_tall(&mut app, egui::Key::ArrowDown);
+    assert!((app.persisted.background_opacity - 0.82).abs() < 1e-5);
+    press_tall(&mut app, egui::Key::ArrowLeft);
+    assert!((app.persisted.background_opacity - 0.81).abs() < 1e-5);
+
+    press_tall(&mut app, egui::Key::Enter);
+    assert!(crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+    run_ui_pass_sized_events(&ctx, &mut app, tall, vec![egui::Event::Text("60".into())]);
+    assert!((app.persisted.background_opacity - 0.60).abs() < 1e-5);
+    press_tall(&mut app, egui::Key::Enter);
+    assert!(!crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(overlay_id));
+    assert!((app.persisted.background_opacity - 0.60).abs() < 1e-5);
+
+    press_tall(&mut app, egui::Key::Enter);
+    run_ui_pass_sized_events(&ctx, &mut app, tall, vec![egui::Event::Text("90".into())]);
+    assert!((app.persisted.background_opacity - 0.90).abs() < 1e-5);
+    let overlay_revert = press_tall(&mut app, egui::Key::Escape);
+    assert!((app.persisted.background_opacity - 0.60).abs() < 1e-5);
+    assert_eq!(app.navigation.tab, AppTab::Settings);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(overlay_id));
+    assert!(!crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+    assert!(has_focus_ring_on(
+        &overlay_revert,
+        overlay_rect,
+        tokens.accent
+    ));
+
+    // 3. Batch fixed font pt (Footer control_ids[2]): Mode A arrows + Enter/Esc.
+    app.navigation.tab = AppTab::Batch;
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    tap_alt(&ctx, &mut app);
+    press_key(&ctx, &mut app, egui::Key::Num2, egui::Modifiers::NONE);
+    press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::NONE);
+    let batch_focus = press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::NONE);
+    let batch_font_id = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::Footer)
+        .unwrap()
+        .control_ids[2];
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(batch_font_id));
+    assert!(!crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+    let batch_rect = ctx.read_response(batch_font_id).unwrap().rect;
+    assert!(has_focus_ring_on(&batch_focus, batch_rect, tokens.accent));
+
+    press_key(&ctx, &mut app, egui::Key::ArrowUp, egui::Modifiers::NONE);
+    assert_eq!(app.persisted.batch_font_pt, Some(15.0));
+    press_key(&ctx, &mut app, egui::Key::ArrowRight, egui::Modifiers::NONE);
+    assert_eq!(app.persisted.batch_font_pt, Some(16.0));
+    press_key(&ctx, &mut app, egui::Key::ArrowDown, egui::Modifiers::NONE);
+    assert_eq!(app.persisted.batch_font_pt, Some(15.0));
+    press_key(&ctx, &mut app, egui::Key::ArrowLeft, egui::Modifiers::NONE);
+    assert_eq!(app.persisted.batch_font_pt, Some(14.0));
+
+    press_key(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+    assert!(crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+    run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text("20".into())]);
+    press_key(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(app.persisted.batch_font_pt, Some(20.0));
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(batch_font_id));
+    assert!(!crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+
+    press_key(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+    run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text("36".into())]);
+    assert_eq!(app.persisted.batch_font_pt, Some(36.0));
+    let batch_revert = press_key(&ctx, &mut app, egui::Key::Escape, egui::Modifiers::NONE);
+    assert_eq!(app.persisted.batch_font_pt, Some(20.0));
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(batch_font_id));
+    assert!(!crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+    assert!(has_focus_ring_on(&batch_revert, batch_rect, tokens.accent));
+}

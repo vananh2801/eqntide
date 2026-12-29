@@ -166,7 +166,7 @@ impl App {
                 let opacity_label_width =
                     measure_opacity_label_width(ui, [overlay_label, canvas_label]);
                 ui.add_space(theme::SPACE_XS);
-                let (overlay_resp, overlay_changed) = draw_opacity_slider_row(
+                let overlay_ctrl = draw_opacity_slider_row(
                     ui,
                     tokens,
                     has_active_image_bg,
@@ -176,12 +176,19 @@ impl App {
                     &mut self.persisted.background_opacity,
                     settings::BACKGROUND_OPACITY_RANGE,
                 );
-                self.register_zone_response(ZoneKind::SettingsContent, &overlay_resp);
-                if overlay_changed {
+                self.register_zone_control(
+                    ZoneKind::SettingsContent,
+                    overlay_ctrl.focus_id,
+                    overlay_ctrl.response.enabled(),
+                );
+                if self.take_zone_scroll_target(overlay_ctrl.focus_id) {
+                    overlay_ctrl.response.scroll_to_me(None);
+                }
+                if overlay_ctrl.changed {
                     self.preferences.settings_dirty = true;
                 }
                 ui.add_space(theme::SPACE_XS);
-                let (canvas_resp, canvas_changed) = draw_opacity_slider_row(
+                let canvas_ctrl = draw_opacity_slider_row(
                     ui,
                     tokens,
                     has_active_image_bg,
@@ -191,8 +198,15 @@ impl App {
                     &mut self.persisted.canvas_opacity,
                     settings::CANVAS_OPACITY_RANGE,
                 );
-                self.register_zone_response(ZoneKind::SettingsContent, &canvas_resp);
-                if canvas_changed {
+                self.register_zone_control(
+                    ZoneKind::SettingsContent,
+                    canvas_ctrl.focus_id,
+                    canvas_ctrl.response.enabled(),
+                );
+                if self.take_zone_scroll_target(canvas_ctrl.focus_id) {
+                    canvas_ctrl.response.scroll_to_me(None);
+                }
+                if canvas_ctrl.changed {
                     self.preferences.settings_dirty = true;
                 }
             }
@@ -267,7 +281,7 @@ fn draw_opacity_slider_row(
     tooltip: &str,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
-) -> (egui::Response, bool) {
+) -> ui::controls::NumericControlOutput {
     ui.add_enabled_ui(enabled, |ui| {
         ui::controls::without_double_dimming(ui, enabled, |ui| {
             let label_color = if enabled {
@@ -287,11 +301,12 @@ fn draw_opacity_slider_row(
                         },
                     );
                     let speed = f64::from((*range.end() - *range.start()) / OPACITY_CONTROL_WIDTH);
-                    let (drag_resp, wheel_changed) = ui::controls::level_drag_value(
+                    ui::controls::level_drag_value(
                         ui,
                         tokens,
                         label,
                         speed,
+                        100.0,
                         None,
                         range.clone(),
                         value,
@@ -318,9 +333,7 @@ fn draw_opacity_slider_row(
                                 }),
                             )
                         },
-                    );
-                    let changed = drag_resp.changed() || wheel_changed;
-                    (drag_resp, changed)
+                    )
                 },
             )
             .inner

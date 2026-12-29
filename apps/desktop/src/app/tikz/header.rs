@@ -49,7 +49,7 @@ impl App {
             |ui| {
                 let before = self.persisted.tikz_zoom;
                 let tooltip = self.tr(TextKey::TikzZoomReset);
-                let (percent, _) = ui::controls::zoom_control(
+                let zoom_ctrl = ui::controls::zoom_control(
                     ui,
                     tokens,
                     "tikz-zoom",
@@ -57,9 +57,17 @@ impl App {
                     &mut self.persisted.tikz_zoom,
                     tooltip,
                 );
-                self.register_zone_response(ZoneKind::TikzPreview, &percent);
-                if percent.clicked() {
-                    percent.surrender_focus();
+                self.register_zone_control(
+                    ZoneKind::TikzPreview,
+                    zoom_ctrl.focus_id,
+                    zoom_ctrl.response.enabled(),
+                );
+                if self.take_zone_scroll_target(zoom_ctrl.focus_id) {
+                    zoom_ctrl.response.scroll_to_me(None);
+                }
+                if zoom_ctrl.response.clicked() {
+                    zoom_ctrl.response.surrender_focus();
+                    ui::focus::set_numeric_manual_edit_id(ui.ctx(), None);
                     self.persisted.tikz_zoom = 1.0;
                     self.tikz.preview_pan = Vec2::ZERO;
                 }

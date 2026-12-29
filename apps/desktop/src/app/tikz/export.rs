@@ -7,11 +7,16 @@ use crate::{
     runtime,
     settings::TikzSaveFormat,
     status::StatusMessage,
-    Event,
+    ui, Event,
 };
 use eframe::egui;
 use eqntide::tikz;
 use std::{path::PathBuf, sync::Arc};
+
+/// Stable popup ID for the standalone TikZ save format picker.
+pub(super) fn tikz_save_popup_id() -> egui::Id {
+    egui::Id::unique("tikz-save-format-popup")
+}
 
 impl App {
     /// Selects the format of the standalone split Save control.
@@ -141,15 +146,31 @@ impl App {
 
     /// Closes the split save menu when keyboard input or a tab transition dismisses it.
     pub(in crate::app) fn sync_tikz_save_menu(&mut self, ui: &egui::Ui) {
-        if self.tikz.save_menu_open
-            && (self.navigation.tab != AppTab::Tikz
-                || self.office.is_tikz
-                || self.has_blocking_modal()
-                || self.tikz.job.is_some()
-                || ui
-                    .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
-        {
+        if !self.tikz.save_menu_open {
+            return;
+        }
+        let invalid = self.navigation.tab != AppTab::Tikz
+            || self.office.is_tikz
+            || self.has_blocking_modal()
+            || self.tikz.job.is_some();
+        let escape_consumed = !invalid
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if invalid || escape_consumed {
             self.tikz.save_menu_open = false;
+            let popup_id = tikz_save_popup_id();
+            let keyboard_trigger = if escape_consumed {
+                ui::dropdown::take_keyboard_menu_trigger(ui.ctx(), popup_id)
+            } else {
+                ui::dropdown::clear_menu_popup_state(ui.ctx(), popup_id);
+                None
+            };
+            if let Some(menu_id) = keyboard_trigger {
+                ui.memory_mut(|mem| {
+                    mem.move_focus(egui::FocusDirection::None);
+                    mem.request_focus(menu_id);
+                });
+                self.mark_keyboard_focus_visible(ui.ctx());
+            }
             ui.ctx().request_repaint();
         }
     }

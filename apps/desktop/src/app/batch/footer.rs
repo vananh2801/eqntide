@@ -77,20 +77,32 @@ impl App {
                     self.register_zone_response(ZoneKind::Footer, &font_mode_resp);
                     self.persisted.batch_font_pt = if fixed {
                         let mut font_pt = previous.unwrap_or(self.batch.batch_fixed_font_pt);
-                        let font_resp = ui.add(
-                            egui::DragValue::new(&mut font_pt)
-                                .range(4.0..=72.0)
-                                .speed(0.5)
-                                .suffix(point_suffix),
-                        );
-                        ui::focus::paint_response_focus_ring(
+                        let font_ctrl = ui::controls::numeric_drag_value(
                             ui,
-                            &font_resp,
-                            theme::CONTROL_CORNER_RADIUS,
                             tokens,
-                            false,
+                            "batch-fixed-font-size",
+                            1.0,
+                            None,
+                            4.0..=72.0,
+                            &mut font_pt,
+                            None,
+                            |ui, font_pt| {
+                                ui.add(
+                                    egui::DragValue::new(font_pt)
+                                        .range(4.0..=72.0)
+                                        .speed(0.5)
+                                        .suffix(point_suffix),
+                                )
+                            },
                         );
-                        self.register_zone_response(ZoneKind::Footer, &font_resp);
+                        self.register_zone_control(
+                            ZoneKind::Footer,
+                            font_ctrl.focus_id,
+                            font_ctrl.response.enabled(),
+                        );
+                        if self.take_zone_scroll_target(font_ctrl.focus_id) {
+                            font_ctrl.response.scroll_to_me(None);
+                        }
                         Some(font_pt)
                     } else {
                         if let Some(font_pt) = previous {

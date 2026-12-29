@@ -596,3 +596,583 @@ fn modals_popups_and_shortcut_capture_suppress_alt_overlay_and_ctrl_tab() {
     press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::CTRL);
     assert!(!app.navigation.zone_nav.overlay_open);
 }
+
+#[test]
+fn alt_tap_opens_overlay_while_focused_in_latex_and_tikz_code_editors_with_passive_ime() {
+    let ctx = setup_context(false);
+    let mut app = crate::app::tests::helpers::app();
+    app.source.latex = "x+1".into();
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+
+    // Focus LaTeX Source, press Alt with an interleaved passive empty IME preedit, then release.
+    let latex_id = App::editor_focus_id(StartupFocus::Latex);
+    ctx.memory_mut(|mem| mem.request_focus(latex_id));
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    assert!(ctx.memory(|mem| mem.has_focus(latex_id)));
+
+    run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![
+            egui::Event::ModifiersChanged(egui::Modifiers::ALT),
+            key_event(egui::Key::AltLeft, true, egui::Modifiers::ALT),
+            egui::Event::Ime(egui::ImeEvent::Preedit {
+                text: String::new(),
+                active_range_chars: None,
+            }),
+        ],
+    );
+    let open_output = run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![
+            key_event(egui::Key::AltLeft, false, egui::Modifiers::NONE),
+            egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+        ],
+    );
+    assert!(app.navigation.zone_nav.overlay_open);
+    assert_eq!(
+        app.navigation.zone_nav.active_zone,
+        Some(ZoneKind::LatexSource)
+    );
+    assert!(has_rect_shape(&open_output, |rect| {
+        rect.fill == egui::Color32::from_rgb(214, 48, 49)
+    }));
+
+    // Unmatched typing while the overlay is open must not mutate LaTeX Source.
+    run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![
+            key_event(egui::Key::A, true, egui::Modifiers::NONE),
+            egui::Event::Text("a".into()),
+        ],
+    );
+    assert_eq!(app.source.latex, "x+1");
+    assert!(app.navigation.zone_nav.overlay_open);
+
+    // Cancel and switch to TikZ code editor.
+    press_key(&ctx, &mut app, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!app.navigation.zone_nav.overlay_open);
+
+    app.navigation.tab = AppTab::Tikz;
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let tikz_code_id = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::TikzCode)
+        .and_then(|entry| entry.default_id)
+        .expect("tikz code editor id");
+    ctx.memory_mut(|mem| mem.request_focus(tikz_code_id));
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    assert!(ctx.memory(|mem| mem.has_focus(tikz_code_id)));
+
+    run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![
+            egui::Event::ModifiersChanged(egui::Modifiers::ALT),
+            key_event(egui::Key::AltLeft, true, egui::Modifiers::ALT),
+            egui::Event::Ime(egui::ImeEvent::Preedit {
+                text: String::new(),
+                active_range_chars: None,
+            }),
+            key_event(egui::Key::S, false, egui::Modifiers::ALT),
+        ],
+    );
+    let tikz_open_output = run_ui_pass_frame(
+        &ctx,
+        &mut app,
+        vec![
+            key_event(egui::Key::AltLeft, false, egui::Modifiers::NONE),
+            egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+        ],
+    );
+    assert!(app.navigation.zone_nav.overlay_open);
+    assert_eq!(
+        app.navigation.zone_nav.active_zone,
+        Some(ZoneKind::TikzCode)
+    );
+    assert!(has_rect_shape(&tikz_open_output, |rect| {
+        rect.fill == egui::Color32::from_rgb(214, 48, 49)
+    }));
+}
+
+#[test]
+fn arrow_keys_stay_locked_outside_sidebar_and_palette() {
+    let ctx = setup_context(false);
+    let mut app = crate::app::tests::helpers::app();
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+
+    let assert_arrows_do_not_move_focus = |app: &mut App, expected_id: egui::Id| {
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(expected_id));
+        for arrow in [
+            egui::Key::ArrowUp,
+            egui::Key::ArrowDown,
+            egui::Key::ArrowLeft,
+            egui::Key::ArrowRight,
+        ] {
+            press_key(&ctx, app, arrow, egui::Modifiers::NONE);
+            assert_eq!(
+                ctx.memory(|mem| mem.focused()),
+                Some(expected_id),
+                "arrow {arrow:?} must not jump focus away from {expected_id:?}"
+            );
+        }
+    };
+
+    // 1. Editor Footer buttons ignore all 4 arrow keys while Tab/Shift+Tab cycle inside Footer.
+    tap_alt(&ctx, &mut app, egui::Key::AltLeft);
+    press_key(&ctx, &mut app, egui::Key::Num5, egui::Modifiers::NONE);
+    let footer_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::Footer)
+        .expect("editor footer zone")
+        .control_ids
+        .clone();
+    assert!(footer_ids.len() >= 2);
+    assert_arrows_do_not_move_focus(&mut app, footer_ids[0]);
+    press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(footer_ids[1]));
+    press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(footer_ids[0]));
+
+    // 2. Status bar buttons ignore all 4 arrow keys while Tab/Shift+Tab cycle inside Status bar.
+    tap_alt(&ctx, &mut app, egui::Key::AltLeft);
+    press_key(&ctx, &mut app, egui::Key::Num6, egui::Modifiers::NONE);
+    let status_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::StatusBar)
+        .expect("status bar zone")
+        .control_ids
+        .clone();
+    assert!(status_ids.len() >= 2);
+    assert_arrows_do_not_move_focus(&mut app, status_ids[0]);
+    press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(status_ids[1]));
+    press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(status_ids[0]));
+
+    // 3. Sidebar navigates with Up/Down while Left/Right do not escape Sidebar.
+    tap_alt(&ctx, &mut app, egui::Key::AltLeft);
+    press_key(&ctx, &mut app, egui::Key::Num1, egui::Modifiers::NONE);
+    let sidebar_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::Sidebar)
+        .expect("sidebar zone")
+        .control_ids
+        .clone();
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(sidebar_ids[0]));
+    press_key(&ctx, &mut app, egui::Key::ArrowLeft, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(sidebar_ids[0]));
+    press_key(&ctx, &mut app, egui::Key::ArrowRight, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(sidebar_ids[0]));
+    press_key(&ctx, &mut app, egui::Key::ArrowDown, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(sidebar_ids[1]));
+    press_key(&ctx, &mut app, egui::Key::ArrowUp, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(sidebar_ids[0]));
+
+    // 4. Palette still navigates 2D tiles with arrow keys.
+    tap_alt(&ctx, &mut app, egui::Key::AltLeft);
+    press_key(&ctx, &mut app, egui::Key::Num2, egui::Modifiers::NONE);
+    let palette_start = ctx.memory(|mem| mem.focused()).expect("palette start");
+    press_key(&ctx, &mut app, egui::Key::ArrowRight, egui::Modifiers::NONE);
+    assert_ne!(ctx.memory(|mem| mem.focused()), Some(palette_start));
+
+    // 5. Settings Content controls ignore all 4 arrow keys while Tab/Shift+Tab cycle inside the zone.
+    app.navigation.tab = AppTab::Settings;
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    tap_alt(&ctx, &mut app, egui::Key::AltLeft);
+    press_key(&ctx, &mut app, egui::Key::Num1, egui::Modifiers::NONE);
+    let settings_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::SettingsContent)
+        .expect("settings zone")
+        .control_ids
+        .clone();
+    assert!(settings_ids.len() >= 2);
+    assert_arrows_do_not_move_focus(&mut app, settings_ids[0]);
+    press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_arrows_do_not_move_focus(&mut app, settings_ids[1]);
+    press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(settings_ids[0]));
+
+    // 6. About Content controls ignore all 4 arrow keys while Tab/Shift+Tab cycle inside the zone.
+    app.navigation.tab = AppTab::About;
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    tap_alt(&ctx, &mut app, egui::Key::AltLeft);
+    press_key(&ctx, &mut app, egui::Key::Num1, egui::Modifiers::NONE);
+    let about_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::AboutContent)
+        .expect("about zone")
+        .control_ids
+        .clone();
+    assert!(about_ids.len() >= 2);
+    assert_arrows_do_not_move_focus(&mut app, about_ids[0]);
+    press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_arrows_do_not_move_focus(&mut app, about_ids[1]);
+    press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(about_ids[0]));
+}
+
+#[test]
+fn active_numeric_manual_edit_blocks_zone_navigation_chords() {
+    let ctx = setup_context(false);
+    let mut app = crate::app::tests::helpers::app();
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+
+    tap_alt(&ctx, &mut app, egui::Key::AltLeft);
+    press_key(&ctx, &mut app, egui::Key::Num5, egui::Modifiers::NONE);
+    let font_id = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::Footer)
+        .expect("footer zone")
+        .control_ids[2];
+    ctx.memory_mut(|mem| mem.request_focus(font_id));
+    crate::ui::focus::set_numeric_manual_edit_id(&ctx, Some(font_id));
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    assert!(app.is_zone_nav_blocked(&ctx));
+
+    // Alt-tap and Ctrl+Tab are suppressed while numeric manual text edit holds focus.
+    tap_alt(&ctx, &mut app, egui::Key::AltLeft);
+    assert!(!app.navigation.zone_nav.overlay_open);
+    press_key(&ctx, &mut app, egui::Key::Tab, egui::Modifiers::CTRL);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(font_id));
+
+    crate::ui::focus::set_numeric_manual_edit_id(&ctx, None);
+    assert!(!app.is_zone_nav_blocked(&ctx));
+}
+
+#[test]
+fn stale_focus_recovers_tab_and_shift_tab_after_reset_or_clear_all_disables_button() {
+    // 1. Settings: Reset to defaults disables itself after Enter; Tab and Shift+Tab recover.
+    for forward in [true, false] {
+        let ctx = setup_context(false);
+        let mut app = crate::app::tests::helpers::app();
+        let tall_size = Vec2::new(MIN_WINDOW_SIZE[0], 1200.0);
+        app.navigation.tab = AppTab::Settings;
+        app.shortcut_ui.shortcuts.clear_binding(r"\frac{#?}{#?}");
+        let settings_frame = run_ui_pass_sized(&ctx, &mut app, tall_size);
+        run_ui_pass_sized(&ctx, &mut app, tall_size);
+
+        let reset_pos = find_text_center(&settings_frame, |text| text == "Reset to defaults");
+        let settings_ids = app
+            .navigation
+            .zone_nav
+            .snapshot
+            .zone(ZoneKind::SettingsContent)
+            .expect("settings zone")
+            .control_ids
+            .clone();
+        let reset_id = *settings_ids
+            .iter()
+            .find(|id| {
+                ctx.read_response(**id)
+                    .is_some_and(|response| response.rect.contains(reset_pos))
+            })
+            .expect("reset button in settings zone");
+
+        ctx.memory_mut(|mem| mem.request_focus(reset_id));
+        run_ui_pass_sized(&ctx, &mut app, tall_size);
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(reset_id));
+
+        run_ui_pass_sized_events(
+            &ctx,
+            &mut app,
+            tall_size,
+            vec![key_event(egui::Key::Enter, true, egui::Modifiers::NONE)],
+        );
+        // Next frame renders Reset disabled and removes it from the zone snapshot.
+        run_ui_pass_sized(&ctx, &mut app, tall_size);
+        assert!(app.shortcut_ui.shortcuts.is_default());
+        let post_reset_ids = app
+            .navigation
+            .zone_nav
+            .snapshot
+            .zone(ZoneKind::SettingsContent)
+            .expect("settings zone after reset")
+            .control_ids
+            .clone();
+        assert!(!post_reset_ids.contains(&reset_id));
+        assert!(!post_reset_ids.is_empty());
+
+        let modifiers = if forward {
+            egui::Modifiers::NONE
+        } else {
+            egui::Modifiers::SHIFT
+        };
+        run_ui_pass_sized_events(
+            &ctx,
+            &mut app,
+            tall_size,
+            vec![key_event(egui::Key::Tab, true, modifiers)],
+        );
+        let expected_id = if forward {
+            post_reset_ids[0]
+        } else {
+            *post_reset_ids.last().unwrap()
+        };
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(expected_id));
+        assert!(app.navigation.zone_nav.keyboard_focus_visible);
+    }
+
+    // 2. Batch: Clear all disables itself after Enter; Tab and Shift+Tab recover in BatchToolbar.
+    for forward in [true, false] {
+        let ctx = setup_context(false);
+        let mut app = crate::app::tests::helpers::app();
+        app.navigation.tab = AppTab::Batch;
+        app.push_batch_item(crate::batch::BatchItem::file(std::path::PathBuf::from(
+            "eq.docx",
+        )));
+        run_ui_pass_frame(&ctx, &mut app, vec![]);
+        run_ui_pass_frame(&ctx, &mut app, vec![]);
+
+        let toolbar_ids = app
+            .navigation
+            .zone_nav
+            .snapshot
+            .zone(ZoneKind::BatchToolbar)
+            .expect("batch toolbar")
+            .control_ids
+            .clone();
+        let clear_id = *toolbar_ids.last().expect("clear all id");
+        ctx.memory_mut(|mem| mem.request_focus(clear_id));
+        run_ui_pass_frame(&ctx, &mut app, vec![]);
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(clear_id));
+
+        press_key(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        run_ui_pass_frame(&ctx, &mut app, vec![]);
+        assert!(app.batch.batch_entries.is_empty());
+        let post_clear_ids = app
+            .navigation
+            .zone_nav
+            .snapshot
+            .zone(ZoneKind::BatchToolbar)
+            .expect("batch toolbar after clear")
+            .control_ids
+            .clone();
+        assert!(!post_clear_ids.contains(&clear_id));
+        assert_eq!(post_clear_ids.len(), 3);
+
+        let modifiers = if forward {
+            egui::Modifiers::NONE
+        } else {
+            egui::Modifiers::SHIFT
+        };
+        press_key(&ctx, &mut app, egui::Key::Tab, modifiers);
+        let expected_id = if forward {
+            post_clear_ids[0]
+        } else {
+            *post_clear_ids.last().unwrap()
+        };
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(expected_id));
+        assert!(app.navigation.zone_nav.keyboard_focus_visible);
+    }
+}
+
+#[test]
+fn status_bar_retry_and_next_session_preserve_keyboard_focus_and_avoid_non_editor_hijack() {
+    // 1. Retry on Editor: keyboard Enter keeps focus on Retry; pointer click restores Canvas.
+    let ctx = setup_context(false);
+    let mut app = crate::app::tests::helpers::app();
+    let (detached_tx, _dropped_rx) = std::sync::mpsc::channel();
+    app.tx = Sender::new(detached_tx);
+    app.office.bridge_ready = false;
+    let frame = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+
+    let retry_pos = find_text_center(&frame, |text| text == "Retry");
+    let status_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::StatusBar)
+        .expect("status bar")
+        .control_ids
+        .clone();
+    let retry_id = *status_ids
+        .iter()
+        .find(|id| {
+            ctx.read_response(**id)
+                .is_some_and(|response| response.rect.contains(retry_pos))
+        })
+        .expect("retry button in status bar");
+
+    ctx.memory_mut(|mem| mem.request_focus(retry_id));
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    press_key(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(retry_id));
+    assert!(app.navigation.zone_nav.keyboard_focus_visible);
+    assert_eq!(app.navigation.pending_focus_restore, None);
+
+    run_ui_pass_frame(&ctx, &mut app, click_events(retry_pos));
+    assert!(ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Canvas))));
+    assert!(!app.navigation.zone_nav.keyboard_focus_visible);
+
+    // 2. Retry on Settings: keyboard keeps focus on Retry and pointer click does not hijack to Editor.
+    app.navigation.tab = AppTab::Settings;
+    let settings_frame = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let settings_retry_pos = find_text_center(&settings_frame, |text| text == "Retry");
+    ctx.memory_mut(|mem| mem.request_focus(retry_id));
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    press_key(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(retry_id));
+    assert_eq!(app.navigation.tab, AppTab::Settings);
+    assert_eq!(app.navigation.pending_focus_restore, None);
+
+    run_ui_pass_frame(&ctx, &mut app, click_events(settings_retry_pos));
+    assert_eq!(app.navigation.tab, AppTab::Settings);
+    assert_eq!(app.navigation.pending_focus_restore, None);
+
+    // 3. Next session on Editor vs Settings: keyboard keeps focus; pointer only sets restore on Editor.
+    let status_ctx = setup_context(false);
+    let mut status_app = crate::app::tests::helpers::app();
+    status_app.office.queue.push_back(request("queued-1", None));
+    let status_bar_frame =
+        |status_ctx: &egui::Context, status_app: &mut App, events: Vec<egui::Event>| {
+            let mut output = status_ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    status_app.begin_zone_frame(ui.ctx(), ui);
+                    egui::Panel::bottom("app-status")
+                        .exact_size(crate::app::STATUS_BAR_HEIGHT)
+                        .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(
+                            crate::theme::SPACE_LG as i8,
+                            crate::theme::SPACE_XS as i8,
+                        )))
+                        .show(ui, |ui| status_app.draw_status_bar(ui));
+                    status_app.finish_zone_frame(ui.ctx());
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+    let panel_frame = status_bar_frame(&status_ctx, &mut status_app, vec![]);
+    let panel_next_pos = find_text_center(&panel_frame, |text| text == "Next session (1)");
+    let next_id = *status_app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::StatusBar)
+        .expect("status bar")
+        .control_ids
+        .iter()
+        .find(|id| {
+            status_ctx
+                .read_response(**id)
+                .is_some_and(|response| response.rect.contains(panel_next_pos))
+        })
+        .expect("next session button in status bar");
+
+    status_app.navigation.pending_focus_restore = None;
+    status_ctx.memory_mut(|mem| mem.request_focus(next_id));
+    let _ = status_bar_frame(&status_ctx, &mut status_app, vec![]);
+    let _ = status_bar_frame(
+        &status_ctx,
+        &mut status_app,
+        vec![key_event(egui::Key::Enter, true, egui::Modifiers::NONE)],
+    );
+    assert!(matches!(status_app.office.pending, Some(Intent::Next)));
+    assert_eq!(status_ctx.memory(|mem| mem.focused()), Some(next_id));
+    assert!(status_app.navigation.zone_nav.keyboard_focus_visible);
+    assert_eq!(status_app.navigation.pending_focus_restore, None);
+
+    status_app.office.pending = None;
+    let _ = status_bar_frame(&status_ctx, &mut status_app, click_events(panel_next_pos));
+    assert!(matches!(status_app.office.pending, Some(Intent::Next)));
+    assert_eq!(
+        status_app.navigation.pending_focus_restore,
+        Some(StartupFocus::Canvas)
+    );
+
+    status_app.office.pending = None;
+    status_app.navigation.pending_focus_restore = None;
+    status_app.navigation.tab = AppTab::Settings;
+    let settings_status_frame = status_bar_frame(&status_ctx, &mut status_app, vec![]);
+    let settings_next_pos =
+        find_text_center(&settings_status_frame, |text| text == "Next session (1)");
+    let _ = status_bar_frame(
+        &status_ctx,
+        &mut status_app,
+        click_events(settings_next_pos),
+    );
+    assert!(matches!(status_app.office.pending, Some(Intent::Next)));
+    assert_eq!(status_app.navigation.pending_focus_restore, None);
+    assert_eq!(status_app.navigation.tab, AppTab::Settings);
+}
+
+#[test]
+fn escape_from_editor_chrome_zones_returns_to_last_active_editor_surface() {
+    for target in [StartupFocus::Canvas, StartupFocus::Latex] {
+        let ctx = setup_context(false);
+        let mut app = crate::app::tests::helpers::app();
+        app.document.editor.insert_text("x");
+        app.mark_canvas_changed();
+        run_ui_pass_frame(&ctx, &mut app, vec![]);
+
+        let expected_zone = match target {
+            StartupFocus::Canvas => ZoneKind::EquationCanvas,
+            StartupFocus::Latex => ZoneKind::LatexSource,
+        };
+        let target_id = App::editor_focus_id(target);
+        if target == StartupFocus::Latex {
+            tap_alt(&ctx, &mut app, egui::Key::AltLeft);
+            press_key(&ctx, &mut app, egui::Key::Num4, egui::Modifiers::NONE);
+        }
+        assert!(ctx.memory(|mem| mem.has_focus(target_id)));
+        assert_eq!(app.navigation.active_editor_focus, target);
+
+        for (badge_key, chrome_zone) in [
+            (egui::Key::Num1, ZoneKind::Sidebar),
+            (egui::Key::Num2, ZoneKind::Palette),
+            (egui::Key::Num5, ZoneKind::Footer),
+            (egui::Key::Num6, ZoneKind::StatusBar),
+        ] {
+            tap_alt(&ctx, &mut app, egui::Key::AltLeft);
+            press_key(&ctx, &mut app, badge_key, egui::Modifiers::NONE);
+            let focused = ctx.memory(|mem| mem.focused());
+            assert_eq!(
+                app.navigation.zone_nav.snapshot.zone_for_focus(focused),
+                Some(chrome_zone)
+            );
+            assert_eq!(app.navigation.zone_nav.active_zone, Some(chrome_zone));
+
+            press_key(&ctx, &mut app, egui::Key::Escape, egui::Modifiers::NONE);
+            assert!(
+                ctx.memory(|mem| mem.has_focus(target_id)),
+                "Esc from {chrome_zone:?} should focus {target:?}"
+            );
+            assert_eq!(app.navigation.zone_nav.active_zone, Some(expected_zone));
+            assert!(app.office.pending.is_none());
+        }
+
+        // Pump the requested repaint frame so focus_lock_filter registers on the editor surface,
+        // then verify Esc while already focused on Canvas triggers Intent::Close and on LaTeX does not.
+        run_ui_pass_frame(&ctx, &mut app, vec![]);
+        press_key(&ctx, &mut app, egui::Key::Escape, egui::Modifiers::NONE);
+        if target == StartupFocus::Canvas {
+            assert!(matches!(app.office.pending, Some(Intent::Close)));
+        } else {
+            assert!(app.office.pending.is_none());
+            assert!(!ctx.memory(|mem| mem.has_focus(App::editor_focus_id(StartupFocus::Canvas))));
+        }
+    }
+}

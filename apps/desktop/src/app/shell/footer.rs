@@ -68,11 +68,12 @@ impl App {
                     let adjust_tooltip = self.tr(TextKey::ShellAdjustTooltip);
                     let point_suffix = self.tr(TextKey::CommonPointSuffix);
                     let mut font_pt = self.font_pt();
-                    let (font_resp, font_wheel_changed) = ui::controls::level_drag_value(
+                    let font_ctrl = ui::controls::level_drag_value(
                         ui,
                         tokens,
                         "footer-font-size",
                         f64::from(4.0 / ui::controls::NUMERIC_CONTROL_WIDTH),
+                        1.0,
                         Some(1.0),
                         settings::FONT_PT_RANGE,
                         &mut font_pt,
@@ -96,17 +97,24 @@ impl App {
                             )
                         },
                     );
-                    self.register_zone_response(ZoneKind::Footer, &font_resp);
-                    if font_resp.changed() || font_wheel_changed {
+                    self.register_zone_control(
+                        ZoneKind::Footer,
+                        font_ctrl.focus_id,
+                        font_ctrl.response.enabled(),
+                    );
+                    if self.take_zone_scroll_target(font_ctrl.focus_id) {
+                        font_ctrl.response.scroll_to_me(None);
+                    }
+                    if font_ctrl.changed {
                         self.canvas_render.render_key += 1;
                         self.set_output_font_size(font_pt);
                     }
-                    if font_resp.drag_stopped() && !font_resp.has_focus() {
+                    if font_ctrl.response.drag_stopped() && !font_ctrl.response.has_focus() {
                         self.navigation.pending_focus_restore =
                             Some(self.navigation.active_editor_focus);
                     }
                     ui.label(caption(self.tr(TextKey::ShellZoom)));
-                    let (zoom_resp, zoom_wheel_changed) = ui::controls::zoom_control(
+                    let zoom_ctrl = ui::controls::zoom_control(
                         ui,
                         tokens,
                         "footer-zoom",
@@ -114,9 +122,16 @@ impl App {
                         &mut self.persisted.zoom,
                         adjust_tooltip,
                     );
-                    self.register_zone_response(ZoneKind::Footer, &zoom_resp);
-                    if zoom_resp.changed() || zoom_wheel_changed {
-                        if zoom_wheel_changed {
+                    self.register_zone_control(
+                        ZoneKind::Footer,
+                        zoom_ctrl.focus_id,
+                        zoom_ctrl.response.enabled(),
+                    );
+                    if self.take_zone_scroll_target(zoom_ctrl.focus_id) {
+                        zoom_ctrl.response.scroll_to_me(None);
+                    }
+                    if zoom_ctrl.changed {
+                        if zoom_ctrl.wheel_changed {
                             self.save_wheel_zoom();
                         } else {
                             self.preferences.settings_dirty = true;
@@ -124,11 +139,11 @@ impl App {
                         self.schedule_zoom_reraster(ui.ctx(), Instant::now());
                     }
                     if crate::perf::diagnostics::enabled() {
-                        let rect = zoom_resp.rect;
+                        let rect = zoom_ctrl.response.rect;
                         self.navigation.footer_zoom_rect =
                             Some([rect.left(), rect.top(), rect.right(), rect.bottom()]);
                     }
-                    if zoom_resp.drag_stopped() && !zoom_resp.has_focus() {
+                    if zoom_ctrl.response.drag_stopped() && !zoom_ctrl.response.has_focus() {
                         self.navigation.pending_focus_restore =
                             Some(self.navigation.active_editor_focus);
                     }

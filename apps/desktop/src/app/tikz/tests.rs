@@ -1401,3 +1401,110 @@ fn tikz_template_modal_save_menu_and_dropdown_popup_take_precedence_over_zone_na
     press_tikz_key(&mut app, &ctx, egui::Key::Escape, egui::Modifiers::NONE);
     assert!(!egui::Popup::is_any_open(&ctx));
 }
+
+#[test]
+fn tikz_zoom_and_width_support_two_mode_keyboard_and_preserve_click_reset() {
+    use crate::app::zone_nav::ZoneKind;
+
+    let ctx = setup_tikz_zone_ctx(false);
+    let mut app = new_app();
+    app.office.bridge_ready = true;
+    app.office.is_tikz = true;
+    app.office.session = Some("tikz-numeric".into());
+    app.activate_tikz_tab();
+    app.tikz.source.code = TEST_CODE.into();
+    app.persisted.tikz_zoom = 1.2;
+    app.tikz.width_pt = Some(72.0 / 2.54 * 10.0);
+    let _ = stable_frame(&mut app, &ctx);
+
+    // 1. TikZ Zoom: Mode A arrows -> Enter enters Mode B (does NOT reset to 100%) -> Enter/Esc.
+    tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
+    press_tikz_key(&mut app, &ctx, egui::Key::Num2, egui::Modifiers::NONE);
+    let zoom_id = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::TikzPreview)
+        .unwrap()
+        .control_ids[0];
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(zoom_id));
+    assert!(!crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+
+    press_tikz_key(&mut app, &ctx, egui::Key::ArrowUp, egui::Modifiers::NONE);
+    assert!((app.persisted.tikz_zoom - 1.3).abs() < 1e-4);
+    press_tikz_key(&mut app, &ctx, egui::Key::ArrowRight, egui::Modifiers::NONE);
+    assert!((app.persisted.tikz_zoom - 1.4).abs() < 1e-4);
+    press_tikz_key(&mut app, &ctx, egui::Key::ArrowLeft, egui::Modifiers::NONE);
+    assert!((app.persisted.tikz_zoom - 1.3).abs() < 1e-4);
+
+    press_tikz_key(&mut app, &ctx, egui::Key::Enter, egui::Modifiers::NONE);
+    assert!(crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+    assert!((app.persisted.tikz_zoom - 1.3).abs() < 1e-4);
+    run_tikz_frame(&mut app, &ctx, vec![egui::Event::Text("220".into())]);
+    press_tikz_key(&mut app, &ctx, egui::Key::Enter, egui::Modifiers::NONE);
+    assert!((app.persisted.tikz_zoom - 2.2).abs() < 1e-4);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(zoom_id));
+
+    press_tikz_key(&mut app, &ctx, egui::Key::Enter, egui::Modifiers::NONE);
+    run_tikz_frame(&mut app, &ctx, vec![egui::Event::Text("350".into())]);
+    press_tikz_key(&mut app, &ctx, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!((app.persisted.tikz_zoom - 2.2).abs() < 1e-4);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(zoom_id));
+    assert!(!crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+
+    // Mouse click on TikZ Zoom still resets zoom to 100% and pan to zero.
+    let zoom_center = ctx.read_response(zoom_id).unwrap().rect.center();
+    app.tikz.preview_pan = Vec2::new(12.0, -8.0);
+    run_tikz_frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::PointerMoved(zoom_center),
+            egui::Event::PointerButton {
+                pos: zoom_center,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: zoom_center,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    assert_eq!(app.persisted.tikz_zoom, 1.0);
+    assert_eq!(app.tikz.preview_pan, Vec2::ZERO);
+
+    // 2. Office TikZ Image width (Footer control_ids[2]): Mode A arrows + Enter/Esc.
+    let width_id = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::Footer)
+        .unwrap()
+        .control_ids[2];
+    app.mark_keyboard_focus_visible(&ctx);
+    ctx.memory_mut(|mem| mem.request_focus(width_id));
+    let _ = run_tikz_frame(&mut app, &ctx, vec![]);
+    let points_per_cm = 72.0 / 2.54;
+    press_tikz_key(&mut app, &ctx, egui::Key::ArrowUp, egui::Modifiers::NONE);
+    assert!((app.tikz.width_pt.unwrap() - 10.1 * points_per_cm).abs() < 0.05);
+    press_tikz_key(&mut app, &ctx, egui::Key::ArrowDown, egui::Modifiers::NONE);
+    assert!((app.tikz.width_pt.unwrap() - 10.0 * points_per_cm).abs() < 0.05);
+
+    press_tikz_key(&mut app, &ctx, egui::Key::Enter, egui::Modifiers::NONE);
+    assert!(crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+    run_tikz_frame(&mut app, &ctx, vec![egui::Event::Text("15".into())]);
+    press_tikz_key(&mut app, &ctx, egui::Key::Enter, egui::Modifiers::NONE);
+    assert!((app.tikz.width_pt.unwrap() - 15.0 * points_per_cm).abs() < 0.05);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(width_id));
+
+    press_tikz_key(&mut app, &ctx, egui::Key::Enter, egui::Modifiers::NONE);
+    run_tikz_frame(&mut app, &ctx, vec![egui::Event::Text("25".into())]);
+    press_tikz_key(&mut app, &ctx, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!((app.tikz.width_pt.unwrap() - 15.0 * points_per_cm).abs() < 0.05);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(width_id));
+    assert!(!crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+}

@@ -20,6 +20,23 @@ pub(crate) fn set_keyboard_focus_visible(ctx: &egui::Context, visible: bool) {
     ctx.data_mut(|data| data.insert_temp(focus_visible_id(), visible));
 }
 
+/// Records or clears the widget ID currently in manual text-editing mode on a numeric control.
+pub(crate) fn set_numeric_manual_edit_id(ctx: &egui::Context, id: Option<egui::Id>) {
+    ctx.data_mut(|data| {
+        if let Some(active) = id {
+            data.insert_temp(numeric_manual_edit_id(), active);
+        } else {
+            data.remove::<egui::Id>(numeric_manual_edit_id());
+        }
+    });
+}
+
+/// Returns whether a numeric slider or `DragValue` currently holds focus in manual text-edit mode.
+pub(crate) fn is_numeric_manual_edit_active(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<egui::Id>(numeric_manual_edit_id()))
+        .is_some_and(|active_id| ctx.memory(|mem| mem.has_focus(active_id)))
+}
+
 /// Stores the active frame [`ThemeTokens`] so stateless UI helpers match adaptive accents.
 pub(crate) fn set_frame_tokens(ctx: &egui::Context, tokens: ThemeTokens) {
     ctx.data_mut(|data| data.insert_temp(frame_tokens_id(), tokens));
@@ -91,6 +108,10 @@ fn focus_visible_id() -> egui::Id {
 
 fn frame_tokens_id() -> egui::Id {
     egui::Id::unique("eqntide-focus-frame-tokens")
+}
+
+fn numeric_manual_edit_id() -> egui::Id {
+    egui::Id::unique("eqntide-numeric-manual-edit-id")
 }
 
 #[cfg(test)]

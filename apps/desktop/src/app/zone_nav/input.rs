@@ -23,9 +23,25 @@ pub(super) enum OverlayAction {
 pub(super) struct AltTapDetector {
     armed: bool,
     alt_down: bool,
+    last_frame: Option<u64>,
 }
 
 impl AltTapDetector {
+    /// Processes chronological frame events at most once per `frame_nr` and returns `true` when a
+    /// standalone `Alt` tap completes.
+    pub(super) fn process_frame_events(
+        &mut self,
+        frame_nr: u64,
+        events: &[Event],
+        blocked: bool,
+    ) -> bool {
+        if self.last_frame == Some(frame_nr) {
+            return false;
+        }
+        self.last_frame = Some(frame_nr);
+        self.process_events(events, blocked)
+    }
+
     /// Processes chronological frame events and returns `true` when a standalone `Alt` tap completes.
     pub(super) fn process_events(&mut self, events: &[Event], blocked: bool) -> bool {
         if blocked {
@@ -38,20 +54,30 @@ impl AltTapDetector {
                     self.armed = false;
                     self.alt_down = false;
                 }
-                Event::PointerButton { .. }
+                Event::PointerButton { pressed: true, .. }
                 | Event::MouseWheel { .. }
-                | Event::Text(_)
-                | Event::Paste(_)
-                | Event::Ime(_) => {
+                | Event::Paste(_) => {
                     self.armed = false;
                 }
+                Event::Text(text) => {
+                    if !text.is_empty() {
+                        self.armed = false;
+                    }
+                }
+                Event::Ime(ime_event) => {
+                    // Wayland/X11 IMEs emit passive empty preedits when Alt is pressed inside
+                    // focused text/code editors; only disarm on actual composition activity.
+                    if is_meaningful_ime_event(ime_event) {
+                        self.armed = false;
+                    }
+                }
                 Event::Key {
-                    key: Key::AltLeft | Key::AltRight,
+                    key,
+                    physical_key,
                     pressed,
                     repeat,
                     modifiers,
-                    ..
-                } => {
+                } if is_alt_key(*key, *physical_key) => {
                     let other_mods = modifiers.ctrl || modifiers.command || modifiers.shift;
                     if *pressed {
                         if !blocked && !other_mods && !*repeat && !self.alt_down {
@@ -68,7 +94,7 @@ impl AltTapDetector {
                         self.alt_down = false;
                     }
                 }
-                Event::Key { .. } => {
+                Event::Key { pressed: true, .. } => {
                     self.armed = false;
                 }
                 Event::ModifiersChanged(mods) => {
@@ -106,43 +132,55 @@ pub(super) fn has_pointer_press(ctx: &egui::Context) -> bool {
     })
 }
 
-/// Consumes `Esc`, `Tab`/`Shift+Tab`, `Enter`, and `1..=9` while the zone overlay is open.
+/// Consumes `Esc`, `Tab`/`Shift+Tab`, `Enter`, and `1..=9` while the zone overlay is open,
+/// swallowing remaining non-Alt text and key presses so focused code editors stay untouched.
 pub(super) fn consume_overlay_key(ctx: &egui::Context, zone_count: usize) -> OverlayAction {
     ctx.input_mut(|input| {
-        if input.consume_key(egui::Modifiers::NONE, Key::Escape) {
-            return OverlayAction::Cancel;
-        }
-        if let Some(forward) = consume_plain_tab_from_events(&mut input.events) {
-            return OverlayAction::StepHighlight(forward);
-        }
-        if input.consume_key(egui::Modifiers::SHIFT, Key::Enter)
+        let action = if input.consume_key(egui::Modifiers::NONE, Key::Escape) {
+            OverlayAction::Cancel
+        } else if let Some(forward) = consume_plain_tab_from_events(&mut input.events) {
+            OverlayAction::StepHighlight(forward)
+        } else if input.consume_key(egui::Modifiers::SHIFT, Key::Enter)
             || input.consume_key(egui::Modifiers::NONE, Key::Enter)
         {
-            return OverlayAction::Confirm;
-        }
-        let digit_keys = [
-            (Key::Num1, "1"),
-            (Key::Num2, "2"),
-            (Key::Num3, "3"),
-            (Key::Num4, "4"),
-            (Key::Num5, "5"),
-            (Key::Num6, "6"),
-            (Key::Num7, "7"),
-            (Key::Num8, "8"),
-            (Key::Num9, "9"),
-        ];
-        for (idx, (key, text_digit)) in digit_keys.into_iter().enumerate() {
-            if consume_exact_unmodified_key(&mut input.events, key) {
-                input
-                    .events
-                    .retain(|event| !matches!(event, Event::Text(text) if text == text_digit));
-                if idx < zone_count {
-                    return OverlayAction::Jump(idx);
+            OverlayAction::Confirm
+        } else {
+            let digit_keys = [
+                (Key::Num1, "1"),
+                (Key::Num2, "2"),
+                (Key::Num3, "3"),
+                (Key::Num4, "4"),
+                (Key::Num5, "5"),
+                (Key::Num6, "6"),
+                (Key::Num7, "7"),
+                (Key::Num8, "8"),
+                (Key::Num9, "9"),
+            ];
+            let mut matched = OverlayAction::None;
+            for (idx, (key, text_digit)) in digit_keys.into_iter().enumerate() {
+                if consume_exact_unmodified_key(&mut input.events, key) {
+                    input
+                        .events
+                        .retain(|event| !matches!(event, Event::Text(text) if text == text_digit));
+                    if idx < zone_count {
+                        matched = OverlayAction::Jump(idx);
+                    }
+                    break;
                 }
-                return OverlayAction::None;
             }
-        }
-        OverlayAction::None
+            matched
+        };
+        input.events.retain(|event| match event {
+            Event::Text(_) | Event::Paste(_) | Event::Copy | Event::Cut => false,
+            Event::Key {
+                key,
+                physical_key,
+                pressed: true,
+                ..
+            } => is_alt_key(*key, *physical_key),
+            _ => true,
+        });
+        action
     })
 }
 
@@ -233,6 +271,22 @@ fn consume_exact_unmodified_key(events: &mut Vec<Event>, target: Key) -> bool {
         true
     });
     matched
+}
+
+fn is_alt_key(key: Key, physical_key: Option<Key>) -> bool {
+    matches!(key, Key::AltLeft | Key::AltRight)
+        || matches!(physical_key, Some(Key::AltLeft | Key::AltRight))
+}
+
+fn is_meaningful_ime_event(event: &egui::ImeEvent) -> bool {
+    match event {
+        egui::ImeEvent::Preedit { text, .. } | egui::ImeEvent::Commit(text) => !text.is_empty(),
+        egui::ImeEvent::DeleteSurrounding {
+            before_chars,
+            after_chars,
+        } => *before_chars > 0 || *after_chars > 0,
+        _ => false,
+    }
 }
 
 fn strip_tab_text(events: &mut Vec<Event>) {
@@ -348,6 +402,50 @@ mod tests {
                 key_event(Key::AltLeft, false, Modifiers::NONE),
             ],
             true,
+        ));
+
+        // Non-empty IME composition disarms Alt tap
+        assert!(!detector.process_events(
+            &[
+                key_event(Key::AltLeft, true, Modifiers::ALT),
+                Event::Ime(egui::ImeEvent::Preedit {
+                    text: "a".into(),
+                    active_range_chars: Some(0..1),
+                }),
+                key_event(Key::AltLeft, false, Modifiers::NONE),
+            ],
+            false,
+        ));
+    }
+
+    #[test]
+    fn alt_tap_survives_passive_empty_ime_events_stale_key_releases_and_multipass_frames() {
+        let mut detector = AltTapDetector::default();
+        assert!(detector.process_frame_events(
+            1,
+            &[
+                Event::ModifiersChanged(Modifiers::ALT),
+                key_event(Key::AltLeft, true, Modifiers::ALT),
+                Event::Ime(egui::ImeEvent::Preedit {
+                    text: String::new(),
+                    active_range_chars: None,
+                }),
+                Event::Ime(egui::ImeEvent::Commit(String::new())),
+                Event::Text(String::new()),
+                key_event(Key::X, false, Modifiers::ALT),
+                key_event(Key::AltLeft, false, Modifiers::NONE),
+                Event::ModifiersChanged(Modifiers::NONE),
+            ],
+            false,
+        ));
+        // Second layout pass in the same frame must not double-process the same events.
+        assert!(!detector.process_frame_events(
+            1,
+            &[
+                key_event(Key::AltLeft, true, Modifiers::ALT),
+                key_event(Key::AltLeft, false, Modifiers::NONE),
+            ],
+            false,
         ));
     }
 
