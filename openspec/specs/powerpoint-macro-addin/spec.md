@@ -95,3 +95,10 @@ The PowerPoint add-in SHALL cancel any pending Win32 deferred double-click timer
 #### Scenario: Win32 timer callback never re-enables unhandled error propagation
 - **WHEN** `DeferredDoubleClickEditTimer` executes after `SetWinTimer` fires
 - **THEN** the callback clears the timer and invokes `EditEquationMacro` under an active `On Error GoTo` handler without calling `On Error GoTo 0` inside the `TIMERPROC`
+
+### Requirement: Multiline LaTeX picture toggle
+Slide add-ins SHALL use double dollar delimiters when returning multiline equation text and single dollar delimiters for single-line text.
+
+#### Scenario: Repeated toggle
+- **WHEN** a multiline matrix toggles from a picture to source and back
+- **THEN** the display scanner recognizes the entire returned block and converts it into one picture

@@ -75,3 +75,10 @@ When a user invokes Toggle LaTeX in WPS Presentation on a selection containing u
 #### Scenario: Selection containing only unsupported native OMML leaves the slide unchanged
 - **WHEN** a user selects only native OMML shapes without supported EqnTide pictures or delimited LaTeX in WPS Presentation and invokes Toggle LaTeX
 - **THEN** the slide remains unchanged and the add-in presents a non-error informational notice without crashing or invoking native OMML APIs
+
+### Requirement: Multiline LaTeX picture toggle
+Slide add-ins SHALL use double dollar delimiters when returning multiline equation text and single dollar delimiters for single-line text.
+
+#### Scenario: Repeated toggle
+- **WHEN** a multiline matrix toggles from a picture to source and back
+- **THEN** the display scanner recognizes the entire returned block and converts it into one picture
