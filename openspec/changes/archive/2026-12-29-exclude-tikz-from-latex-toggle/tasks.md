@@ -1,0 +1,24 @@
+# Tasks
+
+## 1. Engine `tikzpicture` Exclusion and Windowed LaTeX Scanning (`crates/eqntide`)
+
+- [x] 1.1 Add a `pub(crate)` helper `find_tikzpicture_byte_spans(text: &str) -> Vec<(usize, usize)>` in `crates/eqntide/src/tikz/analyze.rs` that finds only complete `\begin{tikzpicture}...\end{tikzpicture}` spans (honoring optional `[...]` args, nested `tikzpicture` depth, `%` line comments terminated by `\r`/`\n`/`\u{000B}`, and escaped backslashes, while ignoring `\documentclass...\end{document}` wrappers and unclosed `\begin{tikzpicture}`) and add unit tests covering each case; verify with `cargo test -p eqntide tikz`.
+- [x] 1.2 Extend `AnalyzeLatexRequest` in `crates/eqntide/src/latex/contracts.rs` with `selection_start_utf16: Option<usize>` and `selection_end_utf16: Option<usize>`, and update `crates/eqntide/src/latex/scan.rs` (`scan_delimited_latex`, `is_bare_latex`, and `analyze_latex`) to: (a) skip complete `tikzpicture` spans and treat them as `Rejected` delimiter barriers for `$...$`, `$$...$$`, `\(...\)`, and `\[...\]`; (b) reject `tikzpicture` spans and raw `\begin{tikzpicture}`/`\end{tikzpicture}` markers in `is_bare_latex`; and (c) validate and apply optional `selection_start_utf16`/`selection_end_utf16` windowing with selection-relative output offsets and `caret_utf16` evaluation; add comprehensive unit tests in `crates/eqntide/src/latex/tests.rs` (including full `.tex` docs, stray outer delimiters, nested/commented/unclosed `tikzpicture`, partial selections, caret inside TikZ, and invalid window errors) and verify with `cargo test -p eqntide latex`.
+
+## 2. Bridge Protocol and Route Support (`crates/eqntide-bridge`)
+
+- [x] 2.1 Add `#[serde(default)] pub selection_start_utf16: Option<usize>` and `#[serde(default)] pub selection_end_utf16: Option<usize>` to `AnalyzeLatexRequest` in `crates/eqntide-bridge/src/protocol.rs` and forward them in `crates/eqntide-bridge/src/compute.rs`; add HTTP route tests in `crates/eqntide-bridge/src/server/tests.rs` covering backward compatibility, `tikzpicture` exclusion, valid windowed analysis, and HTTP 400 rejection on invalid bounds; verify with `cargo test -p eqntide-bridge`.
+
+## 3. WPS Shared and Host Add-ins (`wps-docs` and `wps-slides`)
+
+- [x] 3.1 Update `addins/shared/wps/scripts/latex.js` so `analyzeLatexRemote` forwards optional `selection_start_utf16` and `selection_end_utf16` and runs `hasDelimitedLatexCue` against the selected slice when window bounds are supplied, then sync generated blocks via `python3 scripts/sync_addin_shared.py`; verify no sync drift with `python3 -m unittest discover -s tests/python`.
+- [x] 3.2 Update WPS Writer (`addins/wps-docs/scripts/toggle.js`, `addins/wps-docs/scripts/document.js`) and WPS Presentation (`addins/wps-slides/scripts/toggle.js`) to pass full story/textbox context with `selection_start_utf16` and `selection_end_utf16` whenever the story/textbox contains `\begin{tikzpicture}` (keeping the fast path unchanged when absent) across delimited selection, `bare_check`, and collapsed caret (including floating `EqnTideTikZSource` stories); add Node unit tests in `tests/wps/` covering `Ctrl+A`, partial selection, crossing selection, caret inside TikZ, and bare fallback inside TikZ, and verify with `node --test tests/wps/*.js` (or the repository's WPS test command).
+
+## 4. Microsoft Word and PowerPoint Add-ins (`word` and `powerpoint`)
+
+- [x] 4.1 Update `CallAnalyzeLatex` and `ToggleLatexMacro` in `addins/word/EqnTide.bas` to support optional `selectionStartUtf16`/`selectionEndUtf16` and pass full-story context (preserving existing fast path when `\begin{tikzpicture}` is absent and measuring UTF-16 prefix via `Len(prefixRng.Text)`) for range selection, collapsed caret, and `bare_check` (including inside `EqnTideTikZSource` text-frame stories); update/add regression assertions in `tests/python/test_word_ribbon.py` and verify with `python3 -m unittest tests/python/test_word_ribbon.py`.
+- [x] 4.2 Update `CallAnalyzeLatex` and `ToggleTextRange` in `addins/powerpoint/EqnTide.bas` to support optional `selectionStartUtf16`/`selectionEndUtf16` and pass full text-frame context for partial text selections (delimited and `bare_check`) when `\begin{tikzpicture}` is present (keeping fast path unchanged when absent); update/add regression assertions in `tests/python/test_powerpoint_ribbon.py` and verify with `python3 -m unittest tests/python/test_powerpoint_ribbon.py`.
+
+## 5. End-to-End Verification and Pre-Commit Checks
+
+- [x] 5.1 Run full workspace quality gates (`cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`, `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`), plus Python and WPS JS test suites, and verify zero warnings or failures and unchanged Toggle TikZ tests.
