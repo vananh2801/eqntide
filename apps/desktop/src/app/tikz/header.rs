@@ -57,14 +57,7 @@ impl App {
                     &mut self.persisted.tikz_zoom,
                     tooltip,
                 );
-                self.register_zone_control(
-                    ZoneKind::TikzPreview,
-                    zoom_ctrl.focus_id,
-                    zoom_ctrl.response.enabled(),
-                );
-                if self.take_zone_scroll_target(zoom_ctrl.focus_id) {
-                    zoom_ctrl.response.scroll_to_me(None);
-                }
+                self.register_zone_numeric(ZoneKind::TikzPreview, &zoom_ctrl);
                 if zoom_ctrl.response.clicked() {
                     zoom_ctrl.response.surrender_focus();
                     ui::focus::set_numeric_manual_edit_id(ui.ctx(), None);

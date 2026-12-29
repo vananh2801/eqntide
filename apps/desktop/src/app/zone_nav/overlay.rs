@@ -87,7 +87,7 @@ pub(super) fn draw_overlay(
 mod tests {
     use super::*;
     use crate::app::{
-        zone_nav::state::{ZoneKind, ZoneRegistry},
+        zone_nav::{state::ZoneRegistry, ZoneKind},
         AppTab,
     };
 

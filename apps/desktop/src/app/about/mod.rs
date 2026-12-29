@@ -18,9 +18,7 @@ impl App {
     /// Renders full-width application information, updates, and support cards in one scroll area.
     pub(super) fn draw_about_tab(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
-        let back_resp = self.draw_back_to_editor_button(ui);
-        self.register_zone_rect(ZoneKind::AboutContent, back_resp.rect);
-        self.register_zone_response(ZoneKind::AboutContent, &back_resp);
+        self.draw_tab_back_header(ui, ZoneKind::AboutContent);
         let logo_size =
             ui::svg::physical_size(Vec2::splat(ABOUT_LOGO_SIZE), ui.ctx().pixels_per_point());
         if self

@@ -186,7 +186,7 @@ impl App {
             self.register_zone_response(ZoneKind::StatusBar, &nav_resp);
             if nav_resp.clicked() {
                 if self.navigation.tab != AppTab::Editor {
-                    self.return_to_editor();
+                    self.activate_tab(AppTab::Editor);
                 } else {
                     self.persisted.sidebar_collapsed = !self.persisted.sidebar_collapsed;
                     self.preferences.settings_dirty = true;
@@ -200,25 +200,16 @@ impl App {
                 }
             }
             ui::layout::vertical_separator(ui, self.theme_tokens(ui));
-            for (tab, icon, label) in [
-                (
-                    AppTab::Batch,
-                    "file-type-docx",
-                    self.tr(TextKey::ShellBatch),
-                ),
-                (AppTab::Tikz, "geometry", self.tr(TextKey::TikzTab)),
-                (
-                    AppTab::Settings,
-                    "settings",
-                    self.tr(TextKey::ShellSettings),
-                ),
-                (AppTab::About, "info-circle", self.tr(TextKey::ShellAbout)),
-            ] {
+            for &tab in super::tabs::SECONDARY_TABS {
+                let Some(nav) = tab.chrome().status_nav else {
+                    continue;
+                };
+                let label = self.tr(nav.label);
                 let button = ui::buttons::navigation_icon_button(
                     ui,
                     self.theme_tokens(ui),
                     &mut self.palette.ui_icons,
-                    icon,
+                    nav.icon,
                     label,
                     self.navigation.tab == tab,
                 );
@@ -233,11 +224,7 @@ impl App {
                         button.request_focus();
                         self.mark_keyboard_focus_visible(ui.ctx());
                     }
-                    if tab == AppTab::Tikz {
-                        self.activate_tikz_tab();
-                    } else {
-                        self.navigation.tab = tab;
-                    }
+                    self.activate_tab(tab);
                 }
             }
         });

@@ -16,12 +16,16 @@
 
 mod input;
 mod overlay;
+mod spec;
 mod state;
 
 use crate::{app::App, settings::StartupFocus, ui};
 use eframe::egui::{self, Rect};
 use input::OverlayAction;
-pub(in crate::app) use state::{VirtualListEdge, ZoneKind, ZoneNavState};
+#[cfg(test)]
+pub(in crate::app) use spec::zones_for_tab;
+pub(in crate::app) use spec::ZoneKind;
+pub(in crate::app) use state::{VirtualListEdge, ZoneNavState};
 
 impl App {
     /// Prepares the per-frame zone collector and syncs focus-ring visibility tokens.
@@ -239,35 +243,34 @@ impl App {
             .register_control(kind, id, enabled);
     }
 
-    /// Registers multiple already-enabled control IDs in order inside `kind`.
-    #[allow(dead_code)]
-    pub(in crate::app) fn register_zone_controls(
-        &mut self,
-        kind: ZoneKind,
-        ids: impl IntoIterator<Item = egui::Id>,
-    ) {
-        for id in ids {
-            self.navigation
-                .zone_nav
-                .registry
-                .register_control(kind, id, true);
-        }
-    }
-
     /// Registers `response` in `kind` if enabled and scrolls it into view when targeted by keyboard navigation.
     pub(in crate::app) fn register_zone_response(
         &mut self,
         kind: ZoneKind,
         response: &egui::Response,
     ) {
-        self.navigation
-            .zone_nav
-            .registry
-            .register_control(kind, response.id, response.enabled());
-        if self.navigation.zone_nav.scroll_to_focus_id == Some(response.id) {
-            self.navigation.zone_nav.scroll_to_focus_id = None;
-            response.scroll_to_me(None);
-        }
+        self.register_zone_control_with_scroll(kind, response.id, response);
+    }
+
+    /// Registers numeric `control` in `kind` if enabled and scrolls it into view when targeted by keyboard navigation.
+    pub(in crate::app) fn register_zone_numeric(
+        &mut self,
+        kind: ZoneKind,
+        control: &ui::controls::NumericControlOutput,
+    ) {
+        self.register_zone_control_with_scroll(kind, control.focus_id, &control.response);
+    }
+
+    /// Draws the shared Back-to-Editor button and registers its rect and response in `zone`.
+    pub(in crate::app) fn draw_tab_back_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        zone: ZoneKind,
+    ) -> egui::Response {
+        let response = self.draw_back_to_editor_button(ui);
+        self.register_zone_rect(zone, response.rect);
+        self.register_zone_response(zone, &response);
+        response
     }
 
     /// Marks `id` as the preferred entry control for `kind`.
@@ -276,7 +279,6 @@ impl App {
     }
 
     /// Registers virtualized `show_rows` edge metadata for off-screen `Tab`/`Shift+Tab` stepping.
-    #[allow(dead_code)]
     pub(in crate::app) fn register_zone_virtual_edge(
         &mut self,
         kind: ZoneKind,
@@ -289,7 +291,6 @@ impl App {
     }
 
     /// Consumes a pending virtual scroll request belonging to `zone`, if any.
-    #[allow(dead_code)]
     pub(in crate::app) fn take_zone_virtual_scroll(
         &mut self,
         zone: ZoneKind,
@@ -297,14 +298,19 @@ impl App {
         self.navigation.zone_nav.take_pending_virtual_scroll(zone)
     }
 
-    /// Consumes and reports whether `id` requested scroll-into-view from keyboard zone navigation.
-    #[allow(dead_code)]
-    pub(in crate::app) fn take_zone_scroll_target(&mut self, id: egui::Id) -> bool {
+    fn register_zone_control_with_scroll(
+        &mut self,
+        kind: ZoneKind,
+        id: egui::Id,
+        response: &egui::Response,
+    ) {
+        self.navigation
+            .zone_nav
+            .registry
+            .register_control(kind, id, response.enabled());
         if self.navigation.zone_nav.scroll_to_focus_id == Some(id) {
             self.navigation.zone_nav.scroll_to_focus_id = None;
-            true
-        } else {
-            false
+            response.scroll_to_me(None);
         }
     }
 
@@ -421,10 +427,7 @@ impl App {
             .snapshot
             .zone_for_focus(focused)
             .or(self.navigation.zone_nav.active_zone);
-        if !matches!(
-            current_zone,
-            Some(ZoneKind::Sidebar | ZoneKind::Palette | ZoneKind::Footer | ZoneKind::StatusBar)
-        ) {
+        if !current_zone.is_some_and(ZoneKind::is_editor_chrome) {
             return false;
         }
         if !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -482,7 +485,7 @@ impl App {
         else {
             return;
         };
-        if entry.kind.is_focus_locked() {
+        if entry.is_focus_locked() {
             return;
         }
         let Some(forward) = input::consume_zone_tab(ctx) else {

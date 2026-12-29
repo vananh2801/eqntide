@@ -179,14 +179,7 @@ impl App {
 
             if self.office.is_tikz {
                 let width_ctrl = self.draw_tikz_width(ui, tokens);
-                self.register_zone_control(
-                    ZoneKind::Footer,
-                    width_ctrl.focus_id,
-                    width_ctrl.response.enabled(),
-                );
-                if self.take_zone_scroll_target(width_ctrl.focus_id) {
-                    width_ctrl.response.scroll_to_me(None);
-                }
+                self.register_zone_numeric(ZoneKind::Footer, &width_ctrl);
             }
         });
     }

@@ -11,9 +11,7 @@ impl App {
     /// Draw Back separately from one stable toolbar-and-queue drop destination.
     pub(in crate::app) fn draw_batch_tab(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let back_resp = self.draw_back_to_editor_button(ui);
-        self.register_zone_rect(ZoneKind::BatchToolbar, back_resp.rect);
-        self.register_zone_response(ZoneKind::BatchToolbar, &back_resp);
+        self.draw_tab_back_header(ui, ZoneKind::BatchToolbar);
         let workspace = ui.available_rect_before_wrap();
         self.batch.file_drag.target = Some(workspace);
         let enabled = ui.is_enabled()

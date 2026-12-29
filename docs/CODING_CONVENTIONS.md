@@ -74,7 +74,8 @@ apps/desktop/src/                   # Native desktop application
 |-- window.rs                      # Shared desktop/dialog viewport, icon, and hidden-window helpers
 |-- app/                           # Shared App state and subsystem methods
 |   |-- {state,events,background,gpu,navigation}.rs
-|   |-- shell/                     # Active tab, sidebar, footer, status bar and sizing
+|   |-- shell/                     # Declarative tab specs (tabs.rs), sidebar, footer, status bar and sizing
+|   |-- zone_nav/                  # Per-tab zone specs, Alt overlay, Ctrl+Tab and zone-scoped Tab routing
 |   |-- dialogs/                   # Matrix, shortcut conflict and finish decisions
 |   |-- {batch,palette,about,tikz}/ # Feature views and actions
 |   |-- preferences/               # Settings views, persistence and shortcut handling
@@ -83,7 +84,7 @@ apps/desktop/src/                   # Native desktop application
 |   |-- keyboard/                  # Canvas keys/text and command popup adapter
 |   |-- {pins,session}/            # Pinned formulas and editor session lifecycle
 |   +-- tests/                     # Focused UI and session regressions
-|-- ui/                            # Reusable controls, cards, wallpaper crop, layouts, tooltips, icons, scrolling, popups and modals
+|-- ui/                            # Reusable controls, focus rings, cards, wallpaper crop, layouts, tooltips, icons, scrolling, popups and modals
 |-- batch/                         # Queue model, tree/output, conversion and worker stages
 |-- settings/                      # Persisted schema/validation and managed-background I/O
 +-- {commands,instance,palette,runtime,shortcuts,software_painter,theme,update,version,wgpu_runner}.rs
@@ -102,6 +103,7 @@ OMML decoding separates structural traversal (`crates/eqntide/src/omml/decode/mo
 - Keep reusable egui components in `ui/`. Pass localized labels, theme tokens, geometry and selection state. Return a response or changed selection so the caller can apply feature actions. Both `app/` and standalone `dialog/` can use these controls.
 - Keep display tokens and icon styles in `theme`. Keep preference serialization and validation in `settings/`. The preferences view delegates writes, window updates and cache invalidation to its own feature.
 - Use `ui::modal` for shared frames, action rows and keyboard routing. Each feature chooses its focus order, Escape policy and return target. Popup callers supply stable IDs, anchors and pivots and handle dismissal.
+- Register new desktop tabs declaratively in `app/shell/tabs.rs` (`AppTab::chrome()`, `SECONDARY_TABS`, `draw_active_tab_*`) and `app/zone_nav/spec.rs` (`ZoneKind`, `ZoneSpec`, `zones_for_tab()`). Inside tab views, use `draw_tab_back_header`, `register_zone_rect`, `register_zone_response`, `register_zone_numeric`, and `ui::focus` so `Alt` zone overlays, `Ctrl+Tab`, zone-scoped `Tab`/`Shift+Tab`, two-mode numeric controls, and focus rings work automatically without adding per-tab branches in `zone_nav` or `shell`.
 - Qualify `crate::batch` and `crate::palette` where their names overlap with feature modules. The crate-level modules own conversion and palette data. The corresponding `app/` directories own presentation and user actions.
 
 ### Preserving `apps/desktop/src/app/` Structure

@@ -3,9 +3,10 @@
 mod footer;
 mod sidebar;
 mod status_bar;
+mod tabs;
 mod window;
 
-use crate::app::{zone_nav::ZoneKind, AppTab};
+use crate::app::zone_nav::ZoneKind;
 use crate::{app::App, theme};
 use eframe::egui::{self, Stroke, Vec2};
 
@@ -89,7 +90,8 @@ impl App {
                 .show(ui, |ui| self.draw_status_bar(ui))
                 .response
                 .rect;
-        let sidebar_rect = if self.navigation.tab == AppTab::Editor {
+        let chrome = self.navigation.tab.chrome();
+        let sidebar_rect = if chrome.has_sidebar {
             Some(
                 egui::Panel::left("app-sidebar")
                     .exact_size(if self.persisted.sidebar_collapsed {
@@ -111,10 +113,7 @@ impl App {
         } else {
             None
         };
-        let footer_rect = if matches!(
-            self.navigation.tab,
-            AppTab::Editor | AppTab::Batch | AppTab::Tikz
-        ) {
+        let footer_rect = if chrome.has_footer {
             Some(
                 egui::Panel::bottom("app-footer")
                     .exact_size(56.0)
@@ -122,18 +121,14 @@ impl App {
                         egui::Margin::symmetric(theme::SPACE_LG as i8, CONTENT_PADDING),
                     ))
                     .show_separator_line(false)
-                    .show(ui, |ui| match self.navigation.tab {
-                        AppTab::Batch => self.draw_batch_footer(ui),
-                        AppTab::Tikz => self.draw_tikz_footer(ui),
-                        _ => self.draw_editor_footer(ui),
-                    })
+                    .show(ui, |ui| self.draw_active_tab_footer(ui))
                     .response
                     .rect,
             )
         } else {
             None
         };
-        let palette_rect = if self.navigation.tab == AppTab::Editor {
+        let palette_rect = if chrome.has_palette {
             Some(
                 egui::Panel::top("templates-panel")
                     .exact_size(PALETTE_HEIGHT)
@@ -156,22 +151,12 @@ impl App {
                     .fill(tokens.app_bg)
                     .inner_margin(egui::Margin::symmetric(
                         theme::SPACE_LG as i8,
-                        if self.navigation.tab != AppTab::Editor {
-                            theme::SPACE_LG as i8
-                        } else {
-                            CONTENT_PADDING
-                        },
+                        chrome.central_vertical_padding,
                     )),
             )
             .show(ui, |ui| {
-                ui.add_enabled_ui(!self.has_blocking_modal(), |ui| match self.navigation.tab {
-                    AppTab::Editor => {
-                        ui.add_enabled_ui(!self.office.is_tikz, |ui| self.draw_editor(ui));
-                    }
-                    AppTab::Batch => self.draw_batch_tab(ui),
-                    AppTab::Tikz => self.draw_tikz_tab(ui),
-                    AppTab::Settings => self.draw_settings_tab(ui),
-                    AppTab::About => self.draw_about_tab(ui),
+                ui.add_enabled_ui(!self.has_blocking_modal(), |ui| {
+                    self.draw_active_tab_content(ui);
                 });
             });
         self.finish_selection_pin_drag(ui);

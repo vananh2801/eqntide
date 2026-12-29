@@ -1,73 +1,12 @@
-//! Frame-collected zone metadata, tab definitions, and persistent zone navigation state.
+//! Frame-collected zone metadata and persistent zone navigation state.
 
-use super::input::AltTapDetector;
+use super::{
+    input::AltTapDetector,
+    spec::{zones_for_tab, ZoneKind},
+};
 use crate::app::AppTab;
 use eframe::egui::{self, Rect};
 use std::{collections::HashMap, ops::Range};
-
-/// Logical workspace navigation zones across all five desktop tabs.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(in crate::app) enum ZoneKind {
-    /// Editor left category sidebar.
-    Sidebar,
-    /// Editor top template and symbol palette.
-    Palette,
-    /// Editor visual equation canvas (Tab focus-locked).
-    EquationCanvas,
-    /// Editor bottom LaTeX source box (Tab focus-locked).
-    LatexSource,
-    /// TikZ source code pane.
-    TikzCode,
-    /// TikZ raster preview pane.
-    TikzPreview,
-    /// Batch top toolbar and Back button.
-    BatchToolbar,
-    /// Batch file queue tree (present only when files are queued).
-    BatchFileQueue,
-    /// Unified Settings content area including Keyboard Shortcuts.
-    SettingsContent,
-    /// About tab content area.
-    AboutContent,
-    /// Shared tab footer bar (Editor, TikZ, Batch).
-    Footer,
-    /// Shared bottom status and tab-navigation bar.
-    StatusBar,
-}
-
-impl ZoneKind {
-    /// Returns whether `Tab` and `Shift+Tab` stay locked inside this zone as editor no-ops.
-    pub(in crate::app) const fn is_focus_locked(self) -> bool {
-        matches!(self, Self::EquationCanvas | Self::LatexSource)
-    }
-
-    /// Returns the canonical zone order for `tab` (`1..=N`, with conditional omissions applied later).
-    pub(in crate::app) const fn ordered_for_tab(tab: AppTab) -> &'static [Self] {
-        match tab {
-            AppTab::Editor => &[
-                Self::Sidebar,
-                Self::Palette,
-                Self::EquationCanvas,
-                Self::LatexSource,
-                Self::Footer,
-                Self::StatusBar,
-            ],
-            AppTab::Tikz => &[
-                Self::TikzCode,
-                Self::TikzPreview,
-                Self::Footer,
-                Self::StatusBar,
-            ],
-            AppTab::Batch => &[
-                Self::BatchToolbar,
-                Self::BatchFileQueue,
-                Self::Footer,
-                Self::StatusBar,
-            ],
-            AppTab::Settings => &[Self::SettingsContent, Self::StatusBar],
-            AppTab::About => &[Self::AboutContent, Self::StatusBar],
-        }
-    }
-}
 
 /// Visible virtualized `show_rows` window boundaries for off-screen `Tab`/`Shift+Tab` stepping.
 #[derive(Clone, Debug)]
@@ -108,13 +47,20 @@ pub(in crate::app) struct ZoneEntry {
     pub(in crate::app) default_id: Option<egui::Id>,
     /// Optional virtualized list edge metadata for `show_rows` containers.
     pub(in crate::app) virtual_edge: Option<VirtualListEdge>,
+    /// Whether `Tab` and `Shift+Tab` stay locked inside this zone as editor no-ops.
+    pub(in crate::app) focus_locked: bool,
 }
 
 impl ZoneEntry {
+    /// Returns whether `Tab` and `Shift+Tab` stay locked inside this zone.
+    pub(in crate::app) fn is_focus_locked(&self) -> bool {
+        self.focus_locked
+    }
+
     /// Returns the preferred entry control ID if enabled, or the first enabled control.
     pub(in crate::app) fn preferred_focus_id(&self) -> Option<egui::Id> {
         if let Some(default_id) = self.default_id {
-            if self.kind.is_focus_locked() || self.control_ids.contains(&default_id) {
+            if self.is_focus_locked() || self.control_ids.contains(&default_id) {
                 return Some(default_id);
             }
         }
@@ -123,8 +69,7 @@ impl ZoneEntry {
 
     /// Returns whether `id` belongs to this zone.
     pub(in crate::app) fn contains_control(&self, id: egui::Id) -> bool {
-        self.control_ids.contains(&id)
-            || (self.kind.is_focus_locked() && self.default_id == Some(id))
+        self.control_ids.contains(&id) || (self.is_focus_locked() && self.default_id == Some(id))
     }
 
     /// Computes the next or previous enabled control ID within this zone, wrapping at boundaries.
@@ -272,10 +217,11 @@ impl ZoneRegistry {
     /// Finalizes the collected registrations into an ordered [`ZoneSnapshot`] for `tab`.
     pub(super) fn finish(&mut self, tab: AppTab) -> ZoneSnapshot {
         let mut zones = Vec::new();
-        for &kind in ZoneKind::ordered_for_tab(tab) {
+        for spec in zones_for_tab(tab) {
+            let kind = spec.kind;
             let rect = self.rects.get(&kind).copied();
             let controls = self.controls.remove(&kind).unwrap_or_default();
-            if kind == ZoneKind::BatchFileQueue && rect.is_none() {
+            if spec.require_rect && rect.is_none() {
                 continue;
             }
             if rect.is_none() && controls.is_empty() {
@@ -289,6 +235,7 @@ impl ZoneRegistry {
                 control_ids: controls,
                 default_id: self.defaults.remove(&kind),
                 virtual_edge: self.virtual_edges.remove(&kind),
+                focus_locked: spec.focus_locked,
             });
         }
         self.clear();
@@ -385,8 +332,8 @@ mod tests {
     #[test]
     fn snapshot_orders_all_five_tabs_and_omits_empty_batch_queue() {
         let mut reg = ZoneRegistry::default();
-        for &kind in ZoneKind::ordered_for_tab(AppTab::Editor) {
-            reg.register_rect(kind, sample_rect(10.0));
+        for spec in zones_for_tab(AppTab::Editor) {
+            reg.register_rect(spec.kind, sample_rect(10.0));
         }
         let editor = reg.finish(AppTab::Editor);
         assert_eq!(editor.zones.len(), 6);

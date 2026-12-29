@@ -97,14 +97,7 @@ impl App {
                             )
                         },
                     );
-                    self.register_zone_control(
-                        ZoneKind::Footer,
-                        font_ctrl.focus_id,
-                        font_ctrl.response.enabled(),
-                    );
-                    if self.take_zone_scroll_target(font_ctrl.focus_id) {
-                        font_ctrl.response.scroll_to_me(None);
-                    }
+                    self.register_zone_numeric(ZoneKind::Footer, &font_ctrl);
                     if font_ctrl.changed {
                         self.canvas_render.render_key += 1;
                         self.set_output_font_size(font_pt);
@@ -122,14 +115,7 @@ impl App {
                         &mut self.persisted.zoom,
                         adjust_tooltip,
                     );
-                    self.register_zone_control(
-                        ZoneKind::Footer,
-                        zoom_ctrl.focus_id,
-                        zoom_ctrl.response.enabled(),
-                    );
-                    if self.take_zone_scroll_target(zoom_ctrl.focus_id) {
-                        zoom_ctrl.response.scroll_to_me(None);
-                    }
+                    self.register_zone_numeric(ZoneKind::Footer, &zoom_ctrl);
                     if zoom_ctrl.changed {
                         if zoom_ctrl.wheel_changed {
                             self.save_wheel_zoom();

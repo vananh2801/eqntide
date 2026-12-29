@@ -9,9 +9,7 @@ impl App {
     /// Renders the Settings tab covering appearance, app background, startup focus, and shortcuts.
     pub(in crate::app) fn draw_settings_tab(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
-        let back_resp = self.draw_back_to_editor_button(ui);
-        self.register_zone_rect(ZoneKind::SettingsContent, back_resp.rect);
-        self.register_zone_response(ZoneKind::SettingsContent, &back_resp);
+        self.draw_tab_back_header(ui, ZoneKind::SettingsContent);
         let scroll_output = ui::scroll::show_styled_scroll_area(
             ui,
             tokens,

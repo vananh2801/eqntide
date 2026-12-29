@@ -176,14 +176,7 @@ impl App {
                     &mut self.persisted.background_opacity,
                     settings::BACKGROUND_OPACITY_RANGE,
                 );
-                self.register_zone_control(
-                    ZoneKind::SettingsContent,
-                    overlay_ctrl.focus_id,
-                    overlay_ctrl.response.enabled(),
-                );
-                if self.take_zone_scroll_target(overlay_ctrl.focus_id) {
-                    overlay_ctrl.response.scroll_to_me(None);
-                }
+                self.register_zone_numeric(ZoneKind::SettingsContent, &overlay_ctrl);
                 if overlay_ctrl.changed {
                     self.preferences.settings_dirty = true;
                 }
@@ -198,14 +191,7 @@ impl App {
                     &mut self.persisted.canvas_opacity,
                     settings::CANVAS_OPACITY_RANGE,
                 );
-                self.register_zone_control(
-                    ZoneKind::SettingsContent,
-                    canvas_ctrl.focus_id,
-                    canvas_ctrl.response.enabled(),
-                );
-                if self.take_zone_scroll_target(canvas_ctrl.focus_id) {
-                    canvas_ctrl.response.scroll_to_me(None);
-                }
+                self.register_zone_numeric(ZoneKind::SettingsContent, &canvas_ctrl);
                 if canvas_ctrl.changed {
                     self.preferences.settings_dirty = true;
                 }

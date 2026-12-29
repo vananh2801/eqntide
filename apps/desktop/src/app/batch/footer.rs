@@ -95,14 +95,7 @@ impl App {
                                 )
                             },
                         );
-                        self.register_zone_control(
-                            ZoneKind::Footer,
-                            font_ctrl.focus_id,
-                            font_ctrl.response.enabled(),
-                        );
-                        if self.take_zone_scroll_target(font_ctrl.focus_id) {
-                            font_ctrl.response.scroll_to_me(None);
-                        }
+                        self.register_zone_numeric(ZoneKind::Footer, &font_ctrl);
                         Some(font_pt)
                     } else {
                         if let Some(font_pt) = previous {
