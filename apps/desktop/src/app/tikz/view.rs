@@ -1,6 +1,12 @@
 //! Two-pane TikZ workspace, raster preview, and compiler diagnostics.
 
-use crate::{app::App, i18n::TextKey, perf::wheel, settings, theme, ui::scroll};
+use crate::{
+    app::{zone_nav::ZoneKind, App},
+    i18n::TextKey,
+    perf::wheel,
+    settings, theme,
+    ui::{self, scroll},
+};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
 const CODE_PANE_FRACTION: f32 = 0.48;
@@ -22,12 +28,14 @@ impl App {
         ];
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            draw_pane(ui, tokens, egui::vec2(widths[0], size.y), |ui| {
+            let code_resp = draw_pane(ui, tokens, egui::vec2(widths[0], size.y), |ui| {
                 self.draw_tikz_code(ui, tokens);
             });
-            draw_pane(ui, tokens, egui::vec2(widths[1], size.y), |ui| {
+            self.register_zone_rect(ZoneKind::TikzCode, code_resp.rect);
+            let preview_resp = draw_pane(ui, tokens, egui::vec2(widths[1], size.y), |ui| {
                 self.draw_tikz_preview(ui, tokens);
             });
+            self.register_zone_rect(ZoneKind::TikzPreview, preview_resp.rect);
         });
     }
 
@@ -39,7 +47,7 @@ impl App {
         let id = ui.make_persistent_id("tikz-code-input");
         let box_size = ui.available_size().max(Vec2::ZERO);
         let scroll_height = (box_size.y - 2.0 * f32::from(CODE_FRAME_VERTICAL_MARGIN)).max(0.0);
-        egui::Frame::new()
+        let frame_resp = egui::Frame::new()
             .fill(pal.bg)
             .corner_radius(theme::CONTROL_CORNER_RADIUS)
             .inner_margin(egui::Margin::symmetric(0, CODE_FRAME_VERTICAL_MARGIN))
@@ -67,9 +75,25 @@ impl App {
                         .frame(egui::Frame::NONE.inner_margin(CODE_INNER_MARGIN))
                         .desired_width(f32::INFINITY)
                         .min_size(egui::vec2(inner_width, scroll_height));
-                    ui.add_enabled(enabled, editor);
-                });
+                    ui.add_enabled(enabled, editor)
+                })
+                .inner
             });
+        let editor_resp = &frame_resp.inner;
+        self.register_zone_response(ZoneKind::TikzCode, editor_resp);
+        self.set_zone_default(ZoneKind::TikzCode, id);
+        if editor_resp.enabled()
+            && editor_resp.has_focus()
+            && ui::focus::is_keyboard_focus_visible(ui.ctx())
+        {
+            ui::focus::paint_focus_ring(
+                ui,
+                frame_resp.response.rect,
+                theme::CONTROL_CORNER_RADIUS,
+                tokens,
+                false,
+            );
+        }
     }
 
     fn draw_tikz_preview(&mut self, ui: &mut egui::Ui, tokens: theme::ThemeTokens) {
@@ -315,7 +339,7 @@ fn draw_pane(
     tokens: theme::ThemeTokens,
     outer: Vec2,
     draw: impl FnOnce(&mut egui::Ui),
-) {
+) -> egui::Response {
     let inner = (outer - Vec2::splat(2.0 * theme::SPACE_LG)).max(Vec2::ZERO);
     ui.allocate_ui_with_layout(outer, egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
@@ -325,5 +349,6 @@ fn draw_pane(
             ui.set_max_height(inner.y);
             draw(ui);
         });
-    });
+    })
+    .response
 }

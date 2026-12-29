@@ -70,6 +70,21 @@ pub(crate) const SYSTEM_SHORTCUTS: &[SystemShortcut] = &[
         display: "Ctrl+D",
         reserved: &[PIN_SELECTION_SHORTCUT],
     },
+    SystemShortcut {
+        text_key: TextKey::ShortcutsSystemZoneOverlay,
+        display: "Alt",
+        reserved: &[],
+    },
+    SystemShortcut {
+        text_key: TextKey::ShortcutsSystemSwitchZone,
+        display: "Ctrl+Tab / Ctrl+Shift+Tab",
+        reserved: &[],
+    },
+    SystemShortcut {
+        text_key: TextKey::ShortcutsSystemMoveWithinZone,
+        display: "Tab / Shift+Tab",
+        reserved: &[],
+    },
 ];
 
 /// Canonical default palette shortcuts mapped by exact `PALETTE` template `source`.
@@ -863,6 +878,7 @@ mod tests {
             "Cmd+Shift+R",
             "Ctrl+UnknownKey",
             "Ctrl+Tab",
+            "Ctrl+Shift+Tab",
             "Tab",
             "Shift+Tab",
             "Enter",
@@ -891,11 +907,26 @@ mod tests {
             "Shift+Insert",
             "Shift+Delete",
             "Tab",
+            "Ctrl+Tab",
+            "Ctrl+Shift+Tab",
         ] {
             raw_overrides.insert(binom.to_owned(), Some(reserved_raw.to_owned()));
             let loaded = ShortcutMap::from_overrides(&raw_overrides);
             assert_eq!(loaded.binding_for(binom), None, "{reserved_raw}");
         }
+
+        for modifiers in [
+            egui::Modifiers::NONE,
+            egui::Modifiers::SHIFT,
+            egui::Modifiers::CTRL,
+            egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+        ] {
+            assert_eq!(
+                ShortcutChord::from_egui_event(egui::Key::Tab, modifiers),
+                None
+            );
+        }
+        assert_eq!(SYSTEM_SHORTCUTS.len(), 14);
     }
 
     #[test]

@@ -1,0 +1,495 @@
+//! Two-layer workspace keyboard zone navigation across all five desktop tabs.
+//!
+//! # Input & Frame Lifecycle
+//!
+//! ```text
+//!  App::draw_shell()
+//!    ├── begin_zone_frame() ──► reset frame ZoneRegistry & sync tab state
+//!    ├── handle_zone_nav_input() (suppressed by modals / popups / shortcut capture)
+//!    │     ├── Alt-tap ──► toggle numbered zone overlay (red active highlight)
+//!    │     ├── Overlay open ──► 1..=9 jump / Tab+Enter confirm / Esc|Alt|click cancel
+//!    │     ├── Ctrl+Tab / Ctrl+Shift+Tab ──► instant zone switch
+//!    │     └── Tab / Shift+Tab ──► zone-scoped cycle (Canvas & LaTeX stay focus-locked)
+//!    ├── draw_status_bar / sidebar / palette / footer / active tab ──► register_*()
+//!    └── finish_zone_frame() + draw_zone_nav_overlay()
+//! ```
+
+mod input;
+mod overlay;
+mod state;
+
+use crate::{app::App, settings::StartupFocus, ui};
+use eframe::egui::{self, Rect};
+use input::OverlayAction;
+pub(in crate::app) use state::{VirtualListEdge, ZoneKind, ZoneNavState};
+
+impl App {
+    /// Prepares the per-frame zone collector and syncs focus-ring visibility tokens.
+    pub(in crate::app) fn begin_zone_frame(&mut self, ctx: &egui::Context, ui: &egui::Ui) {
+        self.navigation.zone_nav.sync_tab(self.navigation.tab);
+        self.navigation.zone_nav.registry.clear();
+        if input::has_pointer_press(ctx) {
+            self.navigation.zone_nav.keyboard_focus_visible = false;
+        }
+        let tokens = self.theme_tokens(ui);
+        ui::focus::set_frame_tokens(ctx, tokens);
+        ui::focus::set_keyboard_focus_visible(ctx, self.navigation.zone_nav.keyboard_focus_visible);
+    }
+
+    /// Returns whether a higher-priority modal, shortcut recorder, or popup owns keyboard input.
+    pub(in crate::app) fn is_zone_nav_blocked(&self, ctx: &egui::Context) -> bool {
+        self.has_blocking_modal()
+            || self.has_pin_removal_confirmation()
+            || self.shortcut_ui.shortcut_capture.is_some()
+            || egui::Popup::is_any_open(ctx)
+            || self.is_pin_picker_open()
+            || self.canvas_input.command_input.is_some()
+            || self.source.source_completion.open
+            || self.office.save_format_menu_open
+            || self.tikz.save_menu_open
+    }
+
+    /// Processes standalone `Alt`-tap, overlay keys, `Ctrl+Tab`/`Ctrl+Shift+Tab`, and zone-scoped `Tab`.
+    pub(in crate::app) fn handle_zone_nav_input(&mut self, ctx: &egui::Context) {
+        let blocked = self.is_zone_nav_blocked(ctx);
+        let events = ctx.input(|input| input.events.clone());
+        let alt_toggled = self
+            .navigation
+            .zone_nav
+            .alt_detector
+            .process_events(&events, blocked);
+
+        if blocked || self.navigation.zone_nav.snapshot.tab != self.navigation.tab {
+            self.navigation.zone_nav.overlay_open = false;
+            self.navigation.zone_nav.overlay_previous_focus = None;
+            return;
+        }
+
+        if alt_toggled {
+            if self.navigation.zone_nav.overlay_open {
+                self.cancel_zone_overlay(ctx);
+            } else {
+                self.open_zone_overlay(ctx);
+            }
+            self.navigation.keyboard_handled = true;
+            return;
+        }
+
+        if self.navigation.zone_nav.overlay_open {
+            if input::has_pointer_press(ctx) {
+                self.navigation.zone_nav.overlay_open = false;
+                self.navigation.zone_nav.overlay_previous_focus = None;
+                return;
+            }
+            self.navigation.keyboard_handled = true;
+            ctx.memory_mut(|mem| mem.move_focus(egui::FocusDirection::None));
+            let zone_count = self.navigation.zone_nav.snapshot.zones.len();
+            match input::consume_overlay_key(ctx, zone_count) {
+                OverlayAction::None => {}
+                OverlayAction::Cancel => self.cancel_zone_overlay(ctx),
+                OverlayAction::StepHighlight(forward) if zone_count > 0 => {
+                    let current = self
+                        .navigation
+                        .zone_nav
+                        .overlay_selected_index
+                        .min(zone_count - 1);
+                    self.navigation.zone_nav.overlay_selected_index = if forward {
+                        (current + 1) % zone_count
+                    } else {
+                        (current + zone_count - 1) % zone_count
+                    };
+                }
+                OverlayAction::StepHighlight(_) => {}
+                OverlayAction::Confirm => {
+                    let target_kind = self
+                        .navigation
+                        .zone_nav
+                        .snapshot
+                        .zones
+                        .get(self.navigation.zone_nav.overlay_selected_index)
+                        .map(|entry| entry.kind);
+                    self.navigation.zone_nav.overlay_open = false;
+                    self.navigation.zone_nav.overlay_previous_focus = None;
+                    if let Some(kind) = target_kind {
+                        self.jump_to_zone(ctx, kind);
+                    }
+                }
+                OverlayAction::Jump(idx) => {
+                    let target_kind = self
+                        .navigation
+                        .zone_nav
+                        .snapshot
+                        .zones
+                        .get(idx)
+                        .map(|entry| entry.kind);
+                    self.navigation.zone_nav.overlay_open = false;
+                    self.navigation.zone_nav.overlay_previous_focus = None;
+                    if let Some(kind) = target_kind {
+                        self.jump_to_zone(ctx, kind);
+                    }
+                }
+            }
+            return;
+        }
+
+        if let Some(forward) = input::consume_ctrl_tab(ctx) {
+            self.navigation.keyboard_handled = true;
+            ctx.memory_mut(|mem| mem.move_focus(egui::FocusDirection::None));
+            let focused = ctx.memory(|mem| mem.focused());
+            if let Some(current_idx) = self
+                .navigation
+                .zone_nav
+                .snapshot
+                .active_zone_index(focused, self.fallback_active_zone())
+            {
+                if let Some(next_kind) = self
+                    .navigation
+                    .zone_nav
+                    .snapshot
+                    .adjacent_zone(current_idx, forward)
+                    .map(|entry| entry.kind)
+                {
+                    self.jump_to_zone(ctx, next_kind);
+                }
+            }
+            return;
+        }
+
+        self.handle_zone_scoped_tab(ctx);
+    }
+
+    /// Finalizes the current frame's collected zone layout into the next frame's snapshot.
+    pub(in crate::app) fn finish_zone_frame(&mut self, ctx: &egui::Context) {
+        let snapshot = self
+            .navigation
+            .zone_nav
+            .registry
+            .finish(self.navigation.tab);
+        let focused = ctx.memory(|mem| mem.focused());
+        if let Some(kind) = snapshot.zone_for_focus(focused) {
+            self.navigation.zone_nav.active_zone = Some(kind);
+        }
+        self.navigation.zone_nav.snapshot = snapshot;
+        ui::focus::set_keyboard_focus_visible(ctx, self.navigation.zone_nav.keyboard_focus_visible);
+    }
+
+    /// Renders the foreground numbered zone overlay when open.
+    pub(in crate::app) fn draw_zone_nav_overlay(&mut self, ui: &egui::Ui) {
+        if !self.navigation.zone_nav.overlay_open || self.is_zone_nav_blocked(ui.ctx()) {
+            return;
+        }
+        let tokens = self.theme_tokens(ui);
+        let selected_index = self.navigation.zone_nav.overlay_selected_index.min(
+            self.navigation
+                .zone_nav
+                .snapshot
+                .zones
+                .len()
+                .saturating_sub(1),
+        );
+        overlay::draw_overlay(
+            ui.ctx(),
+            &self.navigation.zone_nav.snapshot,
+            selected_index,
+            tokens,
+        );
+    }
+
+    /// Registers or expands the bounding rectangle for `kind`.
+    pub(in crate::app) fn register_zone_rect(&mut self, kind: ZoneKind, rect: Rect) {
+        self.navigation.zone_nav.registry.register_rect(kind, rect);
+    }
+
+    /// Registers an interactive control ID inside `kind` when `enabled` is true.
+    pub(in crate::app) fn register_zone_control(
+        &mut self,
+        kind: ZoneKind,
+        id: egui::Id,
+        enabled: bool,
+    ) {
+        self.navigation
+            .zone_nav
+            .registry
+            .register_control(kind, id, enabled);
+    }
+
+    /// Registers multiple already-enabled control IDs in order inside `kind`.
+    #[allow(dead_code)]
+    pub(in crate::app) fn register_zone_controls(
+        &mut self,
+        kind: ZoneKind,
+        ids: impl IntoIterator<Item = egui::Id>,
+    ) {
+        for id in ids {
+            self.navigation
+                .zone_nav
+                .registry
+                .register_control(kind, id, true);
+        }
+    }
+
+    /// Registers `response` in `kind` if enabled and scrolls it into view when targeted by keyboard navigation.
+    pub(in crate::app) fn register_zone_response(
+        &mut self,
+        kind: ZoneKind,
+        response: &egui::Response,
+    ) {
+        self.navigation
+            .zone_nav
+            .registry
+            .register_control(kind, response.id, response.enabled());
+        if self.navigation.zone_nav.scroll_to_focus_id == Some(response.id) {
+            self.navigation.zone_nav.scroll_to_focus_id = None;
+            response.scroll_to_me(None);
+        }
+    }
+
+    /// Marks `id` as the preferred entry control for `kind`.
+    pub(in crate::app) fn set_zone_default(&mut self, kind: ZoneKind, id: egui::Id) {
+        self.navigation.zone_nav.registry.set_default(kind, id);
+    }
+
+    /// Registers virtualized `show_rows` edge metadata for off-screen `Tab`/`Shift+Tab` stepping.
+    #[allow(dead_code)]
+    pub(in crate::app) fn register_zone_virtual_edge(
+        &mut self,
+        kind: ZoneKind,
+        edge: VirtualListEdge,
+    ) {
+        self.navigation
+            .zone_nav
+            .registry
+            .register_virtual_edge(kind, edge);
+    }
+
+    /// Consumes a pending virtual scroll request belonging to `zone`, if any.
+    #[allow(dead_code)]
+    pub(in crate::app) fn take_zone_virtual_scroll(
+        &mut self,
+        zone: ZoneKind,
+    ) -> Option<state::PendingVirtualScroll> {
+        self.navigation.zone_nav.take_pending_virtual_scroll(zone)
+    }
+
+    /// Consumes and reports whether `id` requested scroll-into-view from keyboard zone navigation.
+    #[allow(dead_code)]
+    pub(in crate::app) fn take_zone_scroll_target(&mut self, id: egui::Id) -> bool {
+        if self.navigation.zone_nav.scroll_to_focus_id == Some(id) {
+            self.navigation.zone_nav.scroll_to_focus_id = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Marks keyboard focus rings visible (for zone-local arrow navigation).
+    pub(in crate::app) fn mark_keyboard_focus_visible(&mut self, ctx: &egui::Context) {
+        self.navigation.zone_nav.keyboard_focus_visible = true;
+        ui::focus::set_keyboard_focus_visible(ctx, true);
+    }
+
+    /// Remembers the focused palette tile index for the active category.
+    pub(in crate::app) fn record_palette_focus(&mut self, index: usize) {
+        let category = self.persisted.category.clone();
+        self.navigation
+            .zone_nav
+            .set_palette_last_index(&category, index);
+    }
+
+    fn open_zone_overlay(&mut self, ctx: &egui::Context) {
+        if self.navigation.zone_nav.snapshot.zones.is_empty() {
+            return;
+        }
+        let focused = ctx.memory(|mem| mem.focused());
+        self.navigation.zone_nav.overlay_previous_focus = focused;
+        self.navigation.zone_nav.overlay_selected_index = self
+            .navigation
+            .zone_nav
+            .snapshot
+            .active_zone_index(focused, self.fallback_active_zone())
+            .unwrap_or(0);
+        self.navigation.zone_nav.overlay_open = true;
+    }
+
+    fn cancel_zone_overlay(&mut self, ctx: &egui::Context) {
+        self.navigation.zone_nav.overlay_open = false;
+        let previous = self.navigation.zone_nav.overlay_previous_focus.take();
+        ctx.memory_mut(|mem| {
+            mem.move_focus(egui::FocusDirection::None);
+            if let Some(prev_id) = previous {
+                mem.request_focus(prev_id);
+            }
+        });
+    }
+
+    fn jump_to_zone(&mut self, ctx: &egui::Context, kind: ZoneKind) {
+        self.navigation.zone_nav.active_zone = Some(kind);
+        self.mark_keyboard_focus_visible(ctx);
+        ctx.memory_mut(|mem| mem.move_focus(egui::FocusDirection::None));
+
+        match kind {
+            ZoneKind::EquationCanvas => {
+                self.navigation.active_editor_focus = StartupFocus::Canvas;
+                self.navigation.pending_focus_restore = None;
+                let id = Self::editor_focus_id(StartupFocus::Canvas);
+                ctx.memory_mut(|mem| mem.request_focus(id));
+                return;
+            }
+            ZoneKind::LatexSource => {
+                self.dismiss_command_input();
+                self.navigation.active_editor_focus = StartupFocus::Latex;
+                self.navigation.pending_focus_restore = None;
+                let id = Self::editor_focus_id(StartupFocus::Latex);
+                ctx.memory_mut(|mem| mem.request_focus(id));
+                return;
+            }
+            ZoneKind::Palette => {
+                let remembered = self
+                    .navigation
+                    .zone_nav
+                    .palette_last_index(&self.persisted.category)
+                    .unwrap_or(0);
+                self.navigation.zone_nav.pending_palette_focus = Some(remembered);
+                self.navigation.zone_nav.pending_palette_scroll = true;
+                if let Some(target_id) = self
+                    .navigation
+                    .zone_nav
+                    .snapshot
+                    .zone(ZoneKind::Palette)
+                    .and_then(|entry| {
+                        entry
+                            .control_ids
+                            .get(remembered)
+                            .copied()
+                            .or_else(|| entry.preferred_focus_id())
+                    })
+                {
+                    ctx.memory_mut(|mem| mem.request_focus(target_id));
+                }
+                return;
+            }
+            _ => {}
+        }
+
+        if let Some(target_id) = self
+            .navigation
+            .zone_nav
+            .snapshot
+            .zone(kind)
+            .and_then(state::ZoneEntry::preferred_focus_id)
+        {
+            self.navigation.zone_nav.scroll_to_focus_id = Some(target_id);
+            ctx.memory_mut(|mem| mem.request_focus(target_id));
+        }
+    }
+
+    fn handle_zone_scoped_tab(&mut self, ctx: &egui::Context) {
+        let focused = ctx.memory(|mem| mem.focused());
+        let zone_idx = if let Some(focused_id) = focused {
+            let Some(kind) = self
+                .navigation
+                .zone_nav
+                .snapshot
+                .zone_for_focus(Some(focused_id))
+            else {
+                return;
+            };
+            let Some(idx) = self.navigation.zone_nav.snapshot.index_of(kind) else {
+                return;
+            };
+            idx
+        } else {
+            let has_tab_zones = self
+                .navigation
+                .zone_nav
+                .snapshot
+                .zones
+                .iter()
+                .any(|entry| entry.kind != ZoneKind::StatusBar);
+            if !has_tab_zones {
+                return;
+            }
+            let Some(idx) = self
+                .navigation
+                .zone_nav
+                .snapshot
+                .active_zone_index(None, self.fallback_active_zone())
+            else {
+                return;
+            };
+            idx
+        };
+        let Some(entry) = self
+            .navigation
+            .zone_nav
+            .snapshot
+            .zones
+            .get(zone_idx)
+            .cloned()
+        else {
+            return;
+        };
+        if entry.kind.is_focus_locked() {
+            return;
+        }
+        let Some(forward) = input::consume_zone_tab(ctx) else {
+            return;
+        };
+        self.mark_keyboard_focus_visible(ctx);
+        ctx.memory_mut(|mem| mem.move_focus(egui::FocusDirection::None));
+
+        if let Some(edge) = &entry.virtual_edge {
+            if forward
+                && edge.row_range.end < edge.total_rows
+                && focused.is_some()
+                && focused == edge.last_control
+            {
+                self.navigation.zone_nav.pending_virtual_scroll =
+                    Some(state::PendingVirtualScroll {
+                        zone: entry.kind,
+                        row_index: edge.row_range.end,
+                        focus_first: true,
+                    });
+                return;
+            }
+            if !forward
+                && edge.row_range.start > 0
+                && focused.is_some()
+                && focused == edge.first_control
+            {
+                self.navigation.zone_nav.pending_virtual_scroll =
+                    Some(state::PendingVirtualScroll {
+                        zone: entry.kind,
+                        row_index: edge.row_range.start - 1,
+                        focus_first: false,
+                    });
+                return;
+            }
+        }
+
+        if let Some(next_id) = entry.step_control(focused, forward) {
+            self.navigation.zone_nav.scroll_to_focus_id = Some(next_id);
+            if entry.kind == ZoneKind::Palette {
+                if let Some(idx) = entry.control_ids.iter().position(|item| *item == next_id) {
+                    self.record_palette_focus(idx);
+                    self.navigation.zone_nav.pending_palette_focus = Some(idx);
+                    self.navigation.zone_nav.pending_palette_scroll = true;
+                }
+            }
+            ctx.memory_mut(|mem| mem.request_focus(next_id));
+        }
+    }
+
+    fn fallback_active_zone(&self) -> Option<ZoneKind> {
+        self.navigation.zone_nav.active_zone.or_else(|| {
+            if self.navigation.tab == crate::app::AppTab::Editor {
+                Some(match self.navigation.active_editor_focus {
+                    StartupFocus::Canvas => ZoneKind::EquationCanvas,
+                    StartupFocus::Latex => ZoneKind::LatexSource,
+                })
+            } else {
+                None
+            }
+        })
+    }
+}

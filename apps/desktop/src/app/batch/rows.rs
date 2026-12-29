@@ -86,7 +86,7 @@ impl App {
         indent_step: f32,
         row_height: f32,
         guide: Option<&batch::TreeGuide>,
-    ) {
+    ) -> Vec<egui::Response> {
         let label = if key == "group:individual" {
             self.tr(TextKey::BatchIndividualFiles)
         } else {
@@ -111,68 +111,90 @@ impl App {
             Vec2::new(ui.available_width(), row_height),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                let item_spacing = ui.spacing().item_spacing.x;
-                ui.spacing_mut().item_spacing.x = 0.0;
-                let indent = TREE_LEFT_INSET + depth as f32 * indent_step;
-                if indent > 0.0 {
-                    ui.add_space(indent);
-                }
-                if self
-                    .draw_batch_disclosure(ui, tokens, key, label, collapsed)
-                    .clicked()
-                {
-                    if collapsed {
-                        self.batch.batch_collapsed_dirs.remove(key);
-                    } else {
-                        self.batch.batch_collapsed_dirs.insert(key.to_owned());
+                ui.push_id(("batch-group-row", key), |ui| {
+                    let item_spacing = ui.spacing().item_spacing.x;
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let indent = TREE_LEFT_INSET + depth as f32 * indent_step;
+                    if indent > 0.0 {
+                        ui.add_space(indent);
                     }
-                }
-                ui.add_enabled_ui(!self.batch.batch_run.running, |ui| {
-                    if self
-                        .draw_batch_checkbox(ui, tokens, &mut all_checked, partial, label)
-                        .changed()
-                    {
-                        let target = all_checked;
-                        for &idx in descendant_indices {
-                            self.batch.batch_entries[idx].state.selected = target;
-                        }
-                    }
-                });
-                let (icon_slot, icon_response) = ui.allocate_exact_size(
-                    Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
-                    egui::Sense::hover(),
-                );
-                paint_batch_control_feedback(ui, tokens, &icon_response);
-                folder_icon.paint_at(ui, icon_slot);
-                ui.add_space(theme::SPACE_SM);
-                ui.spacing_mut().item_spacing.x = item_spacing;
-                let group_output_dir = hover_path.and_then(|source_dir| {
-                    descendant_indices.iter().find_map(|&idx| {
-                        let out = self.batch.batch_entries[idx].state.last_output.as_ref()?;
-                        let root_out = out.root_output_dir.as_deref()?;
-                        let source_root =
-                            self.batch.batch_entries[idx].item.source_root.as_deref()?;
-                        let rel = Path::new(source_dir)
-                            .strip_prefix(source_root)
-                            .unwrap_or(Path::new(""));
-                        Some(if rel.as_os_str().is_empty() {
-                            root_out.to_path_buf()
+                    let disclosure_resp =
+                        self.draw_batch_disclosure(ui, tokens, key, label, collapsed);
+                    if disclosure_resp.clicked() {
+                        if collapsed {
+                            self.batch.batch_collapsed_dirs.remove(key);
                         } else {
-                            root_out.join(rel)
-                        })
-                    })
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(dir_path) = group_output_dir.as_deref() {
-                        self.draw_batch_output_action(ui, tokens, dir_path);
-                    }
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        let lbl = ui.add(egui::Label::new(theme::strong_text(label)).truncate());
-                        if let Some(hover) = hover_path {
-                            attach_hover_text(lbl, hover);
+                            self.batch.batch_collapsed_dirs.insert(key.to_owned());
                         }
+                    }
+                    let checkbox_resp = ui
+                        .add_enabled_ui(!self.batch.batch_run.running, |ui| {
+                            let checkbox_resp = self.draw_batch_checkbox(
+                                ui,
+                                tokens,
+                                &mut all_checked,
+                                partial,
+                                label,
+                            );
+                            if checkbox_resp.changed() {
+                                let target = all_checked;
+                                for &idx in descendant_indices {
+                                    self.batch.batch_entries[idx].state.selected = target;
+                                }
+                            }
+                            checkbox_resp
+                        })
+                        .inner;
+                    let (icon_slot, icon_response) = ui.allocate_exact_size(
+                        Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
+                        egui::Sense::hover(),
+                    );
+                    paint_batch_control_feedback(ui, tokens, &icon_response);
+                    folder_icon.paint_at(ui, icon_slot);
+                    ui.add_space(theme::SPACE_SM);
+                    ui.spacing_mut().item_spacing.x = item_spacing;
+                    let group_output_dir = hover_path.and_then(|source_dir| {
+                        descendant_indices.iter().find_map(|&idx| {
+                            let out = self.batch.batch_entries[idx].state.last_output.as_ref()?;
+                            let root_out = out.root_output_dir.as_deref()?;
+                            let source_root =
+                                self.batch.batch_entries[idx].item.source_root.as_deref()?;
+                            let rel = Path::new(source_dir)
+                                .strip_prefix(source_root)
+                                .unwrap_or(Path::new(""));
+                            Some(if rel.as_os_str().is_empty() {
+                                root_out.to_path_buf()
+                            } else {
+                                root_out.join(rel)
+                            })
+                        })
                     });
-                });
+                    let output_resp = ui
+                        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let output_resp = group_output_dir.as_deref().map(|dir_path| {
+                                self.draw_batch_output_action(ui, tokens, dir_path)
+                            });
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    let lbl = ui.add(
+                                        egui::Label::new(theme::strong_text(label)).truncate(),
+                                    );
+                                    if let Some(hover) = hover_path {
+                                        attach_hover_text(lbl, hover);
+                                    }
+                                },
+                            );
+                            output_resp
+                        })
+                        .inner;
+                    let mut controls = vec![disclosure_resp, checkbox_resp];
+                    if let Some(output_resp) = output_resp {
+                        controls.push(output_resp);
+                    }
+                    controls
+                })
+                .inner
             },
         );
         paint_batch_row_hover(ui, tokens, hover_background, resp.response.rect);
@@ -185,6 +207,7 @@ impl App {
             guide,
             !collapsed && !descendant_indices.is_empty(),
         );
+        resp.inner
     }
 
     /// Renders a single `.docx` item row in the folder tree.
@@ -199,7 +222,7 @@ impl App {
         indent_step: f32,
         row_height: f32,
         guide: Option<&batch::TreeGuide>,
-    ) {
+    ) -> Vec<egui::Response> {
         let outcome = self.batch.batch_entries[idx].outcome.clone();
         let mut checked = self.batch.batch_entries[idx].state.selected;
         let output_meta = self.batch.batch_entries[idx].state.last_output.clone();
@@ -209,99 +232,133 @@ impl App {
             Vec2::new(ui.available_width(), row_height),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                let item_spacing = ui.spacing().item_spacing.x;
-                ui.spacing_mut().item_spacing.x = 0.0;
-                let indent = TREE_LEFT_INSET + depth as f32 * indent_step;
-                if indent > 0.0 {
-                    ui.add_space(indent);
-                }
-                ui.allocate_exact_size(
-                    Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
-                    egui::Sense::hover(),
-                );
-                ui.add_enabled_ui(!self.batch.batch_run.running, |ui| {
-                    if self
-                        .draw_batch_checkbox(ui, tokens, &mut checked, false, display_str)
-                        .changed()
-                    {
-                        self.batch.batch_entries[idx].state.selected = checked;
+                ui.push_id(("batch-file-row", idx), |ui| {
+                    let item_spacing = ui.spacing().item_spacing.x;
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let indent = TREE_LEFT_INSET + depth as f32 * indent_step;
+                    if indent > 0.0 {
+                        ui.add_space(indent);
                     }
-                });
-                let file_icon =
-                    self.palette
-                        .ui_icons
-                        .image(ui.ctx(), "file", UI_ICON_SIZE, tokens.text_muted);
-                let (icon_slot, icon_response) = ui.allocate_exact_size(
-                    Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
-                    egui::Sense::hover(),
-                );
-                paint_batch_control_feedback(ui, tokens, &icon_response);
-                file_icon.paint_at(ui, icon_slot);
-                ui.add_space(theme::SPACE_SM);
-                ui.spacing_mut().item_spacing.x = item_spacing;
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(out) = output_meta.as_ref() {
-                        if out.root_output_dir.is_none() {
-                            self.draw_batch_output_action(ui, tokens, &out.file_dir);
-                        }
-                    }
-                    if outcome.has_details() {
-                        let details =
-                            ui::buttons::compact_button(ui, self.tr(TextKey::BatchDetails));
-                        if details.clicked() {
-                            self.batch.batch_details = Some((idx, details.id));
-                        }
-                    }
-                    let status_color = if outcome.has_errors() {
-                        tokens.error_fg
-                    } else {
-                        tokens.text_muted
-                    };
-                    let status = outcome.localized_label(self.persisted.language);
-                    let status_width = ui
-                        .painter()
-                        .layout_no_wrap(
-                            status.into(),
-                            egui::TextStyle::Small.resolve(ui.style()),
-                            status_color,
-                        )
-                        .size()
-                        .x
-                        .max(138.0);
-                    let status_response = ui.add_sized(
-                        Vec2::new(status_width, theme::COMPACT_BUTTON_HEIGHT),
-                        egui::Label::new(egui::RichText::new(status).small().color(status_color))
-                            .extend(),
+                    ui.allocate_exact_size(
+                        Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
+                        egui::Sense::hover(),
                     );
-                    if let batch::BatchOutcome::Completed { counts, .. } = &outcome {
-                        if counts[3] > 0 {
-                            attach_hover_text_with(status_response, || {
-                                self.tr_fmt(
-                                    TextKey::BatchEquationsFailed,
-                                    &[("count", &counts[3].to_string())],
+                    let checkbox_resp = ui
+                        .add_enabled_ui(!self.batch.batch_run.running, |ui| {
+                            let checkbox_resp = self.draw_batch_checkbox(
+                                ui,
+                                tokens,
+                                &mut checked,
+                                false,
+                                display_str,
+                            );
+                            if checkbox_resp.changed() {
+                                self.batch.batch_entries[idx].state.selected = checked;
+                            }
+                            checkbox_resp
+                        })
+                        .inner;
+                    let file_icon = self.palette.ui_icons.image(
+                        ui.ctx(),
+                        "file",
+                        UI_ICON_SIZE,
+                        tokens.text_muted,
+                    );
+                    let (icon_slot, icon_response) = ui.allocate_exact_size(
+                        Vec2::splat(theme::COMPACT_BUTTON_HEIGHT),
+                        egui::Sense::hover(),
+                    );
+                    paint_batch_control_feedback(ui, tokens, &icon_response);
+                    file_icon.paint_at(ui, icon_slot);
+                    ui.add_space(theme::SPACE_SM);
+                    ui.spacing_mut().item_spacing.x = item_spacing;
+                    let (details_resp, output_resp) = ui
+                        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let output_resp = output_meta
+                                .as_ref()
+                                .filter(|out| out.root_output_dir.is_none())
+                                .map(|out| {
+                                    self.draw_batch_output_action(ui, tokens, &out.file_dir)
+                                });
+                            let details_resp = if outcome.has_details() {
+                                let details =
+                                    ui::buttons::compact_button(ui, self.tr(TextKey::BatchDetails));
+                                if details.clicked() {
+                                    self.batch.batch_details = Some((idx, details.id));
+                                }
+                                Some(details)
+                            } else {
+                                None
+                            };
+                            let status_color = if outcome.has_errors() {
+                                tokens.error_fg
+                            } else {
+                                tokens.text_muted
+                            };
+                            let status = outcome.localized_label(self.persisted.language);
+                            let status_width = ui
+                                .painter()
+                                .layout_no_wrap(
+                                    status.into(),
+                                    egui::TextStyle::Small.resolve(ui.style()),
+                                    status_color,
                                 )
-                            });
-                        }
+                                .size()
+                                .x
+                                .max(138.0);
+                            let status_response = ui.add_sized(
+                                Vec2::new(status_width, theme::COMPACT_BUTTON_HEIGHT),
+                                egui::Label::new(
+                                    egui::RichText::new(status).small().color(status_color),
+                                )
+                                .extend(),
+                            );
+                            if let batch::BatchOutcome::Completed { counts, .. } = &outcome {
+                                if counts[3] > 0 {
+                                    attach_hover_text_with(status_response, || {
+                                        self.tr_fmt(
+                                            TextKey::BatchEquationsFailed,
+                                            &[("count", &counts[3].to_string())],
+                                        )
+                                    });
+                                }
+                            }
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    let name_color = if checked {
+                                        tokens.text_primary
+                                    } else {
+                                        tokens.text_disabled
+                                    };
+                                    let name_response = ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(display_str).color(name_color),
+                                        )
+                                        .truncate(),
+                                    );
+                                    attach_hover_text_with(name_response, || {
+                                        self.batch.batch_entries[idx]
+                                            .item
+                                            .input
+                                            .display()
+                                            .to_string()
+                                    });
+                                },
+                            );
+                            (details_resp, output_resp)
+                        })
+                        .inner;
+                    let mut controls = vec![checkbox_resp];
+                    if let Some(details_resp) = details_resp {
+                        controls.push(details_resp);
                     }
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        let name_color = if checked {
-                            tokens.text_primary
-                        } else {
-                            tokens.text_disabled
-                        };
-                        let name_response = ui.add(
-                            egui::Label::new(egui::RichText::new(display_str).color(name_color))
-                                .truncate(),
-                        );
-                        attach_hover_text_with(name_response, || {
-                            self.batch.batch_entries[idx]
-                                .item
-                                .input
-                                .display()
-                                .to_string()
-                        });
-                    });
-                });
+                    if let Some(output_resp) = output_resp {
+                        controls.push(output_resp);
+                    }
+                    controls
+                })
+                .inner
             },
         );
         paint_batch_row_hover(ui, tokens, hover_background, resp.response.rect);
@@ -314,6 +371,7 @@ impl App {
             guide,
             false,
         );
+        resp.inner
     }
 
     fn draw_batch_checkbox(
@@ -433,29 +491,36 @@ impl App {
         ui: &mut egui::Ui,
         tokens: ThemeTokens,
         directory: &Path,
-    ) {
+    ) -> egui::Response {
         let icon = self.palette.ui_icons.image(
             ui.ctx(),
             "folder-open",
             UI_ICON_SIZE,
             tokens.icon_tint(false, ui.is_enabled()),
         );
-        let response = attach_hover_text_with(
-            ui.scope(|ui| {
+        let button = ui
+            .scope(|ui| {
                 ui.spacing_mut().button_padding = Vec2::new(theme::SPACE_MD, 3.0);
                 ui.add(
                     egui::Button::new((icon, self.tr(TextKey::CommonOpenFolder)))
                         .min_size(Vec2::new(0.0, theme::COMPACT_BUTTON_HEIGHT)),
                 )
             })
-            .inner,
-            || directory.display().to_string(),
+            .inner;
+        ui::focus::paint_response_focus_ring(
+            ui,
+            &button,
+            theme::CONTROL_CORNER_RADIUS,
+            tokens,
+            false,
         );
+        let response = attach_hover_text_with(button, || directory.display().to_string());
         if response.clicked() {
             if let Err(error) = runtime::open_folder(directory) {
                 self.status = error.into();
             }
         }
+        response
     }
 }
 
@@ -486,11 +551,21 @@ fn paint_batch_control_feedback(ui: &egui::Ui, tokens: ThemeTokens, response: &e
         );
     }
     if response.has_focus() {
-        ui.painter().rect_stroke(
-            response.rect,
-            theme::COMPACT_CORNER_RADIUS,
-            Stroke::new(1.0, tokens.accent),
-            egui::StrokeKind::Inside,
-        );
+        if ui::focus::is_keyboard_focus_visible(ui.ctx()) {
+            ui::focus::paint_response_focus_ring(
+                ui,
+                response,
+                theme::COMPACT_CORNER_RADIUS,
+                tokens,
+                false,
+            );
+        } else {
+            ui.painter().rect_stroke(
+                response.rect,
+                theme::COMPACT_CORNER_RADIUS,
+                Stroke::new(1.0, tokens.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
     }
 }

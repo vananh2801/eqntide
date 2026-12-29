@@ -1,7 +1,7 @@
 //! Office save button and standalone split button with its format picker.
 
 use super::{App, StandaloneSaveFormat, TextKey};
-use crate::app::AppTab;
+use crate::app::{zone_nav::ZoneKind, AppTab};
 use crate::{
     perf::wheel::absorb_popup_wheel,
     theme,
@@ -15,8 +15,11 @@ impl App {
         let enabled = self.is_save_button_enabled();
         let tokens = self.theme_tokens(ui);
         let primary = if self.office.session.is_some() {
-            buttons::primary_button(ui, tokens, enabled, self.tr(TextKey::SessionSaveReturn))
-                .on_hover_text(self.tr(TextKey::SessionSaveReturnTooltip))
+            let primary =
+                buttons::primary_button(ui, tokens, enabled, self.tr(TextKey::SessionSaveReturn))
+                    .on_hover_text(self.tr(TextKey::SessionSaveReturnTooltip));
+            self.register_zone_response(ZoneKind::Footer, &primary);
+            primary
         } else {
             let (label, tooltip) = match self.persisted.save_format {
                 StandaloneSaveFormat::Png => {
@@ -41,6 +44,8 @@ impl App {
                 menu_label,
                 self.office.save_format_menu_open,
             );
+            self.register_zone_response(ZoneKind::Footer, &primary);
+            self.register_zone_response(ZoneKind::Footer, &menu);
             if menu.clicked() {
                 if self.office.save_format_menu_open {
                     self.dismiss_save_format_menu();

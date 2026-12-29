@@ -142,7 +142,15 @@ pub(crate) fn accent_checkbox(
         } else {
             egui::Checkbox::new(checked, egui::RichText::new(label).color(label_color))
         };
-        ui.add(checkbox.indeterminate(indeterminate))
+        let response = ui.add(checkbox.indeterminate(indeterminate));
+        super::focus::paint_response_focus_ring(
+            ui,
+            &response,
+            theme::COMPACT_CORNER_RADIUS,
+            tokens,
+            false,
+        );
+        response
     })
     .inner
 }
@@ -206,6 +214,7 @@ pub(crate) fn level_drag_value(
 ) -> (egui::Response, bool) {
     let enabled = ui.is_enabled();
     let mut wheel_changed = false;
+    let mut arrow_changed = false;
     let response = ui
         .push_id(id_salt, |ui| {
             without_double_dimming(ui, enabled, |_| {});
@@ -218,6 +227,32 @@ pub(crate) fn level_drag_value(
                         .data(|data| data.get_temp::<(egui::Id, Rect)>(meta_id))
                     {
                         let editing_text = ui.memory(|mem| mem.has_focus(widget_id));
+                        if editing_text {
+                            let up = ui.input_mut(|input| {
+                                input.count_and_consume_key(
+                                    egui::Modifiers::NONE,
+                                    egui::Key::ArrowUp,
+                                )
+                            });
+                            let down = ui.input_mut(|input| {
+                                input.count_and_consume_key(
+                                    egui::Modifiers::NONE,
+                                    egui::Key::ArrowDown,
+                                )
+                            });
+                            let arrow_steps = up as i32 - down as i32;
+                            if arrow_steps != 0 {
+                                let previous = *value;
+                                *value = scroll::step_snapped_value(
+                                    *value,
+                                    arrow_steps,
+                                    steps_per_unit,
+                                    range.clone(),
+                                );
+                                arrow_changed = *value != previous;
+                                ui.memory_mut(|mem| mem.move_focus(egui::FocusDirection::None));
+                            }
+                        }
                         if !editing_text && ui.rect_contains_pointer(widget_rect) {
                             let wheel_y: f32 = ui.ctx().input(|input| {
                                 input
@@ -301,23 +336,30 @@ pub(crate) fn level_drag_value(
             }
             ui.ctx()
                 .data_mut(|data| data.insert_temp(meta_id, (drag_resp.id, rect)));
+            super::focus::paint_response_focus_ring(
+                ui,
+                &drag_resp,
+                theme::CONTROL_CORNER_RADIUS,
+                tokens,
+                false,
+            );
             drag_resp
         })
         .inner;
-    (response, wheel_changed)
+    (response, wheel_changed || arrow_changed)
 }
 
-/// Reports a click only when it changes the selected option.
+/// Renders a selectable option button and reports `(response, selection_changed)`.
 pub(crate) fn choice_button(
     ui: &mut egui::Ui,
     tokens: ThemeTokens,
     selected: bool,
     label: &str,
     tooltip: &str,
-) -> bool {
-    with_selectable_style(ui, tokens, selected, |ui| {
+) -> (egui::Response, bool) {
+    let response = with_selectable_style(ui, tokens, selected, |ui| {
         attach_tooltip(super::buttons::standard_button(ui, label), tooltip)
-    })
-    .clicked()
-        && !selected
+    });
+    let changed = response.clicked() && !selected;
+    (response, changed)
 }

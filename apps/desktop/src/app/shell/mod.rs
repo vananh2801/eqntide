@@ -5,7 +5,7 @@ mod sidebar;
 mod status_bar;
 mod window;
 
-use crate::app::AppTab;
+use crate::app::{zone_nav::ZoneKind, AppTab};
 use crate::{app::App, theme};
 use eframe::egui::{self, Stroke, Vec2};
 
@@ -51,6 +51,8 @@ impl App {
         self.navigation.keyboard_handled = self.office.save_format_menu_open;
         self.sync_save_format_menu(ui);
         self.sync_tikz_save_menu(ui);
+        self.begin_zone_frame(ui.ctx(), ui);
+        self.handle_zone_nav_input(ui.ctx());
         self.route_menu_navigation(ui);
         self.sync_icon_scale(ui.ctx());
         self.office.save_clicked = false;
@@ -176,6 +178,18 @@ impl App {
         self.sync_save_format_menu(ui);
         self.sync_tikz_save_menu(ui);
         self.reset_mode_popup_if_inactive(ui);
+        self.register_zone_rect(ZoneKind::StatusBar, status_rect);
+        if let Some(rect) = sidebar_rect {
+            self.register_zone_rect(ZoneKind::Sidebar, rect);
+        }
+        if let Some(rect) = footer_rect {
+            self.register_zone_rect(ZoneKind::Footer, rect);
+        }
+        if let Some(rect) = palette_rect {
+            self.register_zone_rect(ZoneKind::Palette, rect);
+        }
+        self.finish_zone_frame(ui.ctx());
+        self.draw_zone_nav_overlay(ui);
         let divider_stroke = Stroke::new(1.0, tokens.border);
         ui.painter().hline(
             status_rect.x_range(),

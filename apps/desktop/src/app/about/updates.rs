@@ -1,6 +1,6 @@
 //! Update availability, download and installation controls.
 
-use crate::app::App;
+use crate::app::{zone_nav::ZoneKind, App};
 use crate::status::StatusMessage;
 use crate::update::UpdateCheckOutcome;
 use crate::{
@@ -21,7 +21,10 @@ impl App {
         ui.add_space(theme::SPACE_XS);
         match self.updates.update_state.clone() {
             UpdateState::Idle => {
-                if ui::buttons::standard_button(ui, self.tr(TextKey::AboutCheckUpdates)).clicked() {
+                let check_resp =
+                    ui::buttons::standard_button(ui, self.tr(TextKey::AboutCheckUpdates));
+                self.register_zone_response(ZoneKind::AboutContent, &check_resp);
+                if check_resp.clicked() {
                     self.start_update_check();
                 }
             }
@@ -38,8 +41,10 @@ impl App {
             }
             UpdateState::UpToDate => {
                 ui.horizontal_wrapped(|ui| {
-                    if ui::buttons::standard_button(ui, self.tr(TextKey::AboutCheckAgain)).clicked()
-                    {
+                    let check_resp =
+                        ui::buttons::standard_button(ui, self.tr(TextKey::AboutCheckAgain));
+                    self.register_zone_response(ZoneKind::AboutContent, &check_resp);
+                    if check_resp.clicked() {
                         self.start_update_check();
                     }
                     ui.label(
@@ -65,14 +70,14 @@ impl App {
                 ui.add_space(theme::SPACE_XS);
                 ui.horizontal_wrapped(|ui| {
                     if release.can_self_update() {
-                        if ui::buttons::primary_button_with(ui, tokens, true, |ui| {
-                            ui.add(
-                                egui::Button::new(self.tr(TextKey::AboutUpdateRestart))
-                                    .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
-                            )
-                        })
-                        .clicked()
-                        {
+                        let update_resp = ui::buttons::primary_button(
+                            ui,
+                            tokens,
+                            true,
+                            self.tr(TextKey::AboutUpdateRestart),
+                        );
+                        self.register_zone_response(ZoneKind::AboutContent, &update_resp);
+                        if update_resp.clicked() {
                             if self.office.session.is_some()
                                 || self.source.draft_dirty
                                 || self.is_dirty()
@@ -95,29 +100,31 @@ impl App {
                         } else {
                             self.tr_fmt(TextKey::AboutOpenRelease, &[("version", &release.version)])
                         };
-                        if ui::buttons::primary_button_with(ui, tokens, true, |ui| {
-                            ui.add(
-                                egui::Button::new(button_label)
-                                    .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
-                            )
-                        })
-                        .clicked()
+                        let open_resp =
+                            ui::buttons::primary_button(ui, tokens, true, &button_label);
+                        self.register_zone_response(ZoneKind::AboutContent, &open_resp);
+                        if open_resp.clicked()
                             && update::is_trusted_release_url(&release.download_url)
                         {
                             ui.ctx()
                                 .open_url(egui::OpenUrl::new_tab(release.download_url.clone()));
                         }
                     }
-                    if (release.can_self_update() || release.download_url != release.release_url)
-                        && ui::buttons::standard_button(ui, self.tr(TextKey::AboutReleaseNotes))
-                            .clicked()
-                        && update::is_trusted_release_url(&release.release_url)
-                    {
-                        ui.ctx()
-                            .open_url(egui::OpenUrl::new_tab(release.release_url.clone()));
+                    if release.can_self_update() || release.download_url != release.release_url {
+                        let notes_resp =
+                            ui::buttons::standard_button(ui, self.tr(TextKey::AboutReleaseNotes));
+                        self.register_zone_response(ZoneKind::AboutContent, &notes_resp);
+                        if notes_resp.clicked()
+                            && update::is_trusted_release_url(&release.release_url)
+                        {
+                            ui.ctx()
+                                .open_url(egui::OpenUrl::new_tab(release.release_url.clone()));
+                        }
                     }
-                    if ui::buttons::standard_button(ui, self.tr(TextKey::AboutCheckAgain)).clicked()
-                    {
+                    let check_resp =
+                        ui::buttons::standard_button(ui, self.tr(TextKey::AboutCheckAgain));
+                    self.register_zone_response(ZoneKind::AboutContent, &check_resp);
+                    if check_resp.clicked() {
                         self.start_update_check();
                     }
                 });
@@ -154,17 +161,20 @@ impl App {
                 }
                 ui.add_space(theme::SPACE_XS);
                 ui.horizontal_wrapped(|ui| {
-                    if ui::buttons::primary_button_with(ui, tokens, true, |ui| {
-                        ui.add(
-                            egui::Button::new(self.tr(TextKey::AboutProceed))
-                                .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
-                        )
-                    })
-                    .clicked()
-                    {
+                    let proceed_resp = ui::buttons::primary_button(
+                        ui,
+                        tokens,
+                        true,
+                        self.tr(TextKey::AboutProceed),
+                    );
+                    self.register_zone_response(ZoneKind::AboutContent, &proceed_resp);
+                    if proceed_resp.clicked() {
                         self.start_update_install(release.clone());
                     }
-                    if ui::buttons::standard_button(ui, self.tr(TextKey::CommonCancel)).clicked() {
+                    let cancel_resp =
+                        ui::buttons::standard_button(ui, self.tr(TextKey::CommonCancel));
+                    self.register_zone_response(ZoneKind::AboutContent, &cancel_resp);
+                    if cancel_resp.clicked() {
                         self.updates.update_state = UpdateState::Available(release);
                     }
                 });
@@ -197,9 +207,10 @@ impl App {
                     egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
                     |ui| {
                         ui.label(egui::RichText::new(status_label).color(tokens.text_primary));
-                        if ui::buttons::standard_button(ui, self.tr(TextKey::CommonCancel))
-                            .clicked()
-                        {
+                        let cancel_resp =
+                            ui::buttons::standard_button(ui, self.tr(TextKey::CommonCancel));
+                        self.register_zone_response(ZoneKind::AboutContent, &cancel_resp);
+                        if cancel_resp.clicked() {
                             self.updates.update_cancel.store(true, Ordering::Release);
                         }
                     },
@@ -241,12 +252,16 @@ impl App {
                 );
                 ui.add_space(theme::SPACE_XS);
                 ui.horizontal_wrapped(|ui| {
-                    if ui::buttons::standard_button(ui, self.tr(TextKey::CommonRetry)).clicked() {
+                    let retry_resp =
+                        ui::buttons::standard_button(ui, self.tr(TextKey::CommonRetry));
+                    self.register_zone_response(ZoneKind::AboutContent, &retry_resp);
+                    if retry_resp.clicked() {
                         self.start_update_check();
                     }
-                    if ui::buttons::standard_button(ui, self.tr(TextKey::AboutOpenReleases))
-                        .clicked()
-                    {
+                    let releases_resp =
+                        ui::buttons::standard_button(ui, self.tr(TextKey::AboutOpenReleases));
+                    self.register_zone_response(ZoneKind::AboutContent, &releases_resp);
+                    if releases_resp.clicked() {
                         ui.ctx()
                             .open_url(egui::OpenUrl::new_tab(update::GITHUB_RELEASES_PAGE_URL));
                     }
@@ -262,7 +277,7 @@ impl App {
                 | UpdateState::Installing(_)
         );
         let prerelease_label = self.tr(TextKey::AboutIncludePrerelease);
-        if ui
+        let prerelease_resp = ui
             .add_enabled_ui(!is_busy, |ui| {
                 ui::controls::accent_checkbox(
                     ui,
@@ -272,9 +287,9 @@ impl App {
                     prerelease_label,
                 )
             })
-            .inner
-            .changed()
-        {
+            .inner;
+        self.register_zone_response(ZoneKind::AboutContent, &prerelease_resp);
+        if prerelease_resp.changed() {
             self.updates.update_check_seq = self.updates.update_check_seq.wrapping_add(1);
             self.updates.update_state = UpdateState::Idle;
             self.updates.update_notice = None;

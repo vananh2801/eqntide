@@ -1,6 +1,8 @@
 //! Three-row symbol and template palette with horizontal navigation.
 
-use crate::app::{App, MatrixDialog, PALETTE_BUTTON_SIZE, PALETTE_GAP, PALETTE_ROWS};
+use crate::app::{
+    zone_nav::ZoneKind, App, MatrixDialog, PALETTE_BUTTON_SIZE, PALETTE_GAP, PALETTE_ROWS,
+};
 use crate::i18n::TextKey;
 use crate::{
     palette,
@@ -23,6 +25,8 @@ const PALETTE_COLUMN_STRIDE: f32 = PALETTE_BUTTON_SIZE.x + PALETTE_GAP;
 const PALETTE_SUBGROUP_GAP: f32 = theme::SPACE_LG;
 /// Width of one matrix action button.
 const MATRIX_ACTION_BUTTON_WIDTH: f32 = 50.0;
+/// Margin reserving space past horizontal overflow fade strips during keyboard auto-scroll.
+const PALETTE_SCROLL_STRIP_MARGIN: f32 = 16.0;
 /// Matrix tool actions as label, column flag, and insertion flag.
 const MATRIX_ACTIONS: [(TextKey, bool, bool); 4] = [
     (TextKey::MatrixAddRow, false, true),
@@ -50,6 +54,9 @@ impl App {
         style.spacing.scroll.kinetic.decay_time = 0.0;
         style.spacing.scroll.fade.strength = 0.0;
 
+        let item_rects = layout.item_rects();
+        self.handle_palette_arrow_navigation(&grid_ui, layout, &item_rects);
+
         let salt = ("palette", &self.persisted.category);
         let scroll_id = grid_ui.make_persistent_id(egui::IdSalt::new(salt));
         let scroll_area = egui::ScrollArea::horizontal()
@@ -62,27 +69,46 @@ impl App {
         let max_offset = (layout.grid_width - viewport.width()).max(0.0);
         let initial_offset = egui::scroll_area::State::load(ui.ctx(), scroll_id)
             .map_or(0.0, |state| state.clamped_offset().x.min(max_offset));
-        let offset = if max_offset > 0.0 {
+        let mut offset = if max_offset > 0.0 {
             let delta = palette_drag_delta(ui, viewport, scroll_id.with("drag"));
             (initial_offset - delta).clamp(0.0, max_offset)
         } else {
             0.0
         };
+        if std::mem::take(&mut self.navigation.zone_nav.pending_palette_scroll)
+            && !item_rects.is_empty()
+        {
+            let target_idx = self
+                .navigation
+                .zone_nav
+                .pending_palette_focus
+                .unwrap_or(0)
+                .min(item_rects.len() - 1);
+            offset = layout.horizontal_scroll_for_item(
+                item_rects[target_idx],
+                offset,
+                viewport.width(),
+                max_offset,
+            );
+        }
         let wheel_delta = if grid_ui.is_enabled() && grid_ui.rect_contains_pointer(viewport) {
             ui.input(|input| input.smooth_scroll_delta().x + input.smooth_scroll_delta().y)
         } else {
             0.0
         };
+        let force_full_grid = self.navigation.zone_nav.pending_palette_focus.is_some();
+        let pending_focus = self.navigation.zone_nav.pending_palette_focus.take();
+        let tokens = self.theme_tokens(ui);
         let output = scroll_area
             .horizontal_scroll_offset(offset)
             .show(&mut grid_ui, |ui| {
                 ui.set_min_size(Vec2::new(layout.grid_width, viewport.height()));
                 ui.spacing_mut().button_padding = Vec2::splat(3.0);
                 self.ensure_atlas_slice(ui.ctx(), &layout.sources, Vec2::new(40.0, 26.0));
-                let icon_color = self.theme_tokens(ui).icon_tint(false, ui.is_enabled());
+                let icon_color = tokens.icon_tint(false, ui.is_enabled());
                 let origin = ui.max_rect().min;
                 // Keep the full widget tree for keyboard focus and accessibility.
-                let range = if needs_full_grid(ui) {
+                let range = if force_full_grid || needs_full_grid(ui) {
                     0..layout.tiles.len()
                 } else {
                     layout.visible_columns(ui.clip_rect().translate(-origin.to_vec2()))
@@ -92,20 +118,45 @@ impl App {
                     "rect": [viewport.left(), viewport.top(), viewport.right(), viewport.bottom()]
                 }));
                 ui.skip_ahead_auto_ids(range.start);
-                for placement in &layout.tiles[range.clone()] {
+                for (offset_idx, placement) in layout.tiles[range.clone()].iter().enumerate() {
+                    let tile_idx = range.start + offset_idx;
                     let &(_, label, source) = placement.item;
                     let rect = Rect::from_min_size(origin + placement.offset, PALETTE_BUTTON_SIZE);
-                    if self.draw_palette_tile(ui, rect, label, source, icon_color) {
+                    let response = self.draw_palette_tile(ui, rect, label, source, icon_color);
+                    if pending_focus == Some(tile_idx) {
+                        response.request_focus();
+                    }
+                    ui::focus::paint_response_focus_ring(
+                        ui,
+                        &response,
+                        theme::CONTROL_CORNER_RADIUS,
+                        tokens,
+                        false,
+                    );
+                    self.register_zone_control(ZoneKind::Palette, response.id, response.enabled());
+                    if response.has_focus() || pending_focus == Some(tile_idx) {
+                        self.record_palette_focus(tile_idx);
+                    }
+                    if response.clicked() {
+                        self.record_palette_focus(tile_idx);
                         self.canvas_input.command_input = None;
                         self.canvas_input.latex_groups.clear();
                         self.canvas_input.expects_latex_group = false;
                         self.insert_template(source);
-                        self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
+                        self.navigation.pending_focus_restore =
+                            Some(self.navigation.active_editor_focus);
                     }
                 }
                 ui.skip_ahead_auto_ids(layout.tiles.len() - range.end);
                 if let Some(matrix_tools) = &layout.matrix_tools {
-                    self.draw_matrix_tools(ui, origin, matrix_tools);
+                    self.draw_matrix_tools(
+                        ui,
+                        origin,
+                        matrix_tools,
+                        layout.tiles.len(),
+                        pending_focus,
+                        tokens,
+                    );
                 }
             });
         record_horizontal_wheel(
@@ -117,7 +168,6 @@ impl App {
             wheel_delta,
         );
         if max_offset > 0.0 {
-            let tokens = self.theme_tokens(ui);
             let fade_color = tokens.panel_bg;
             let arrow_color = tokens
                 .icon_tint(false, ui.is_enabled())
@@ -138,11 +188,62 @@ impl App {
         }
     }
 
+    fn handle_palette_arrow_navigation(
+        &mut self,
+        ui: &egui::Ui,
+        layout: &PaletteLayout,
+        item_rects: &[Rect],
+    ) {
+        if !ui.is_enabled()
+            || item_rects.is_empty()
+            || self.navigation.zone_nav.overlay_open
+            || self.is_zone_nav_blocked(ui.ctx())
+        {
+            return;
+        }
+        let focused = ui.memory(|mem| mem.focused());
+        let cur_idx = self.navigation.zone_nav.pending_palette_focus.or_else(|| {
+            let active = focused?;
+            self.navigation
+                .zone_nav
+                .snapshot
+                .zone(ZoneKind::Palette)
+                .and_then(|entry| entry.control_ids.iter().position(|item| *item == active))
+        });
+        let Some(cur_idx) = cur_idx.filter(|idx| *idx < item_rects.len()) else {
+            return;
+        };
+
+        let mut moved_key = None;
+        for key in [
+            egui::Key::ArrowRight,
+            egui::Key::ArrowLeft,
+            egui::Key::ArrowDown,
+            egui::Key::ArrowUp,
+        ] {
+            if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {
+                moved_key = Some(key);
+                break;
+            }
+        }
+        ui.memory_mut(|mem| mem.move_focus(egui::FocusDirection::None));
+        if let Some(key) = moved_key {
+            let next_idx = layout.neighbor_index(cur_idx, key).unwrap_or(cur_idx);
+            self.mark_keyboard_focus_visible(ui.ctx());
+            self.record_palette_focus(next_idx);
+            self.navigation.zone_nav.pending_palette_focus = Some(next_idx);
+            self.navigation.zone_nav.pending_palette_scroll = true;
+        }
+    }
+
     fn draw_matrix_tools(
         &mut self,
         ui: &mut egui::Ui,
         origin: egui::Pos2,
         matrix_tools: &MatrixToolsLayout,
+        base_index: usize,
+        pending_focus: Option<usize>,
+        tokens: theme::ThemeTokens,
     ) {
         let custom_rect = matrix_tools.custom_rect.translate(origin.to_vec2());
         let custom_response = ui
@@ -156,10 +257,27 @@ impl App {
                 )
             })
             .inner;
-        if custom_response
-            .on_hover_text(self.tr(TextKey::MatrixTitle))
-            .clicked()
-        {
+        let custom_response = custom_response.on_hover_text(self.tr(TextKey::MatrixTitle));
+        if pending_focus == Some(base_index) {
+            custom_response.request_focus();
+        }
+        ui::focus::paint_response_focus_ring(
+            ui,
+            &custom_response,
+            theme::CONTROL_CORNER_RADIUS,
+            tokens,
+            false,
+        );
+        self.register_zone_control(
+            ZoneKind::Palette,
+            custom_response.id,
+            custom_response.enabled(),
+        );
+        if custom_response.has_focus() || pending_focus == Some(base_index) {
+            self.record_palette_focus(base_index);
+        }
+        if custom_response.clicked() {
+            self.record_palette_focus(base_index);
             self.dismiss_command_input();
             self.matrix_dialog = Some(MatrixDialog::default());
             ui.memory_mut(|mem| {
@@ -169,12 +287,37 @@ impl App {
 
         ui.scope(|ui| {
             ui.spacing_mut().button_padding = Vec2::new(theme::SPACE_XS, 2.0);
-            for (action_rect, (key, column, grow)) in
-                matrix_tools.action_rects.iter().zip(MATRIX_ACTIONS)
+            for (action_idx, (action_rect, (key, column, grow))) in matrix_tools
+                .action_rects
+                .iter()
+                .zip(MATRIX_ACTIONS)
+                .enumerate()
             {
+                let item_idx = base_index + 1 + action_idx;
                 let rect = action_rect.translate(origin.to_vec2());
                 let label = self.tr(key);
-                if labeled_palette_button(ui, rect, egui::Button::new(label), label).clicked() {
+                let action_response =
+                    labeled_palette_button(ui, rect, egui::Button::new(label), label);
+                if pending_focus == Some(item_idx) {
+                    action_response.request_focus();
+                }
+                ui::focus::paint_response_focus_ring(
+                    ui,
+                    &action_response,
+                    theme::CONTROL_CORNER_RADIUS,
+                    tokens,
+                    false,
+                );
+                self.register_zone_control(
+                    ZoneKind::Palette,
+                    action_response.id,
+                    action_response.enabled(),
+                );
+                if action_response.has_focus() || pending_focus == Some(item_idx) {
+                    self.record_palette_focus(item_idx);
+                }
+                if action_response.clicked() {
+                    self.record_palette_focus(item_idx);
                     let changed = if grow {
                         self.document.editor.grow_matrix(column)
                     } else {
@@ -199,7 +342,7 @@ impl App {
         label: &str,
         source: &str,
         icon_color: Color32,
-    ) -> bool {
+    ) -> egui::Response {
         let label = crate::i18n::palette_item_label(self.persisted.language, label);
         let button = self
             .palette
@@ -230,7 +373,6 @@ impl App {
             }
             ui.weak(palette::tooltip_source(source).as_ref());
         })
-        .clicked()
     }
 }
 
@@ -253,6 +395,153 @@ impl PaletteLayout {
         let start = self.tiles.partition_point(|tile| tile.offset.x < left);
         let end = self.tiles.partition_point(|tile| tile.offset.x <= right);
         start..end.max(start)
+    }
+
+    fn item_rects(&self) -> Vec<Rect> {
+        let extra = if self.matrix_tools.is_some() { 5 } else { 0 };
+        let mut rects = Vec::with_capacity(self.tiles.len() + extra);
+        for tile in &self.tiles {
+            rects.push(Rect::from_min_size(
+                tile.offset.to_pos2(),
+                PALETTE_BUTTON_SIZE,
+            ));
+        }
+        if let Some(tools) = &self.matrix_tools {
+            rects.push(tools.custom_rect);
+            rects.extend_from_slice(&tools.action_rects);
+        }
+        rects
+    }
+
+    fn neighbor_index(&self, current: usize, key: egui::Key) -> Option<usize> {
+        let rects = self.item_rects();
+        let cur = *rects.get(current)?;
+        match key {
+            egui::Key::ArrowRight => {
+                let candidates: Vec<(usize, Rect)> = rects
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|(_, rect)| rect.left() >= cur.right() - 1.0)
+                    .collect();
+                let min_left = candidates
+                    .iter()
+                    .map(|(_, rect)| rect.left())
+                    .fold(f32::INFINITY, f32::min);
+                candidates
+                    .into_iter()
+                    .filter(|(_, rect)| rect.left() <= min_left + 2.0)
+                    .min_by(|(_, first), (_, second)| {
+                        (first.center().y - cur.center().y)
+                            .abs()
+                            .total_cmp(&(second.center().y - cur.center().y).abs())
+                            .then_with(|| first.left().total_cmp(&second.left()))
+                    })
+                    .map(|(idx, _)| idx)
+            }
+            egui::Key::ArrowLeft => {
+                let candidates: Vec<(usize, Rect)> = rects
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|(_, rect)| rect.right() <= cur.left() + 1.0)
+                    .collect();
+                let max_right = candidates
+                    .iter()
+                    .map(|(_, rect)| rect.right())
+                    .fold(f32::NEG_INFINITY, f32::max);
+                candidates
+                    .into_iter()
+                    .filter(|(_, rect)| rect.right() >= max_right - 2.0)
+                    .min_by(|(_, first), (_, second)| {
+                        (first.center().y - cur.center().y)
+                            .abs()
+                            .total_cmp(&(second.center().y - cur.center().y).abs())
+                            .then_with(|| second.right().total_cmp(&first.right()))
+                    })
+                    .map(|(idx, _)| idx)
+            }
+            egui::Key::ArrowDown => {
+                let candidates: Vec<(usize, Rect)> = rects
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|(_, rect)| {
+                        rect.top() >= cur.bottom() - 1.0
+                            && rect.left() < cur.right() - 1.0
+                            && rect.right() > cur.left() + 1.0
+                    })
+                    .collect();
+                let min_top = candidates
+                    .iter()
+                    .map(|(_, rect)| rect.top())
+                    .fold(f32::INFINITY, f32::min);
+                candidates
+                    .into_iter()
+                    .filter(|(_, rect)| rect.top() <= min_top + 2.0)
+                    .min_by(|(_, first), (_, second)| {
+                        (first.center().x - cur.center().x)
+                            .abs()
+                            .total_cmp(&(second.center().x - cur.center().x).abs())
+                            .then_with(|| first.left().total_cmp(&second.left()))
+                    })
+                    .map(|(idx, _)| idx)
+            }
+            egui::Key::ArrowUp => {
+                let candidates: Vec<(usize, Rect)> = rects
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|(_, rect)| {
+                        rect.bottom() <= cur.top() + 1.0
+                            && rect.left() < cur.right() - 1.0
+                            && rect.right() > cur.left() + 1.0
+                    })
+                    .collect();
+                let max_bottom = candidates
+                    .iter()
+                    .map(|(_, rect)| rect.bottom())
+                    .fold(f32::NEG_INFINITY, f32::max);
+                candidates
+                    .into_iter()
+                    .filter(|(_, rect)| rect.bottom() >= max_bottom - 2.0)
+                    .min_by(|(_, first), (_, second)| {
+                        (first.center().x - cur.center().x)
+                            .abs()
+                            .total_cmp(&(second.center().x - cur.center().x).abs())
+                            .then_with(|| first.left().total_cmp(&second.left()))
+                    })
+                    .map(|(idx, _)| idx)
+            }
+            _ => None,
+        }
+    }
+
+    fn horizontal_scroll_for_item(
+        &self,
+        item_rect: Rect,
+        current_offset: f32,
+        viewport_width: f32,
+        max_offset: f32,
+    ) -> f32 {
+        if max_offset <= 0.0 || viewport_width <= 0.0 {
+            return 0.0;
+        }
+        if item_rect.left() <= 0.5 {
+            return 0.0;
+        }
+        if item_rect.right() >= self.grid_width - 0.5 {
+            return max_offset;
+        }
+        let mut next = current_offset.clamp(0.0, max_offset);
+        if item_rect.left() < next + PALETTE_SCROLL_STRIP_MARGIN {
+            next = (item_rect.left() - PALETTE_SCROLL_STRIP_MARGIN).max(0.0);
+        }
+        if item_rect.right() > next + viewport_width - PALETTE_SCROLL_STRIP_MARGIN {
+            next = (item_rect.right() + PALETTE_SCROLL_STRIP_MARGIN - viewport_width)
+                .clamp(0.0, max_offset);
+        }
+        next.clamp(0.0, max_offset)
     }
 }
 

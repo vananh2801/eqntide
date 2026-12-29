@@ -1,7 +1,11 @@
 //! Editor output format, zoom and session actions.
 
 use crate::settings::DocumentTarget;
-use crate::{app::App, i18n::TextKey, settings, theme, ui};
+use crate::{
+    app::{zone_nav::ZoneKind, App},
+    i18n::TextKey,
+    settings, theme, ui,
+};
 use eframe::egui::{self, Vec2};
 use std::time::Instant;
 
@@ -42,6 +46,7 @@ impl App {
                         if let Some(reason) = self.omml_disabled_reason().filter(|_| !enabled) {
                             resp.clone().on_disabled_hover_text(reason);
                         }
+                        self.register_zone_response(ZoneKind::Footer, &resp);
                         if resp.clicked() {
                             if !selected {
                                 self.office.output_overrides.target = None;
@@ -49,8 +54,13 @@ impl App {
                                 self.preferences.settings_dirty = true;
                                 self.sync_bridge_target();
                             }
-                            self.navigation.pending_focus_restore =
-                                Some(self.navigation.active_editor_focus);
+                            if resp.clicked_by(egui::PointerButton::Primary) {
+                                self.navigation.pending_focus_restore =
+                                    Some(self.navigation.active_editor_focus);
+                            } else {
+                                resp.request_focus();
+                                self.mark_keyboard_focus_visible(ui.ctx());
+                            }
                         }
                     }
                     ui::layout::section_separator(ui, tokens);
@@ -86,6 +96,7 @@ impl App {
                             )
                         },
                     );
+                    self.register_zone_response(ZoneKind::Footer, &font_resp);
                     if font_resp.changed() || font_wheel_changed {
                         self.canvas_render.render_key += 1;
                         self.set_output_font_size(font_pt);
@@ -103,6 +114,7 @@ impl App {
                         &mut self.persisted.zoom,
                         adjust_tooltip,
                     );
+                    self.register_zone_response(ZoneKind::Footer, &zoom_resp);
                     if zoom_resp.changed() || zoom_wheel_changed {
                         if zoom_wheel_changed {
                             self.save_wheel_zoom();

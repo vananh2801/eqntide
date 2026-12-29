@@ -540,3 +540,184 @@ fn perform_update_restart_drops_instance_lock_and_requests_viewport_close() {
         .expect("lock must be released before restart");
     drop(reacquired);
 }
+
+fn about_key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    }
+}
+
+fn setup_about_zone_context(dark_mode: bool) -> egui::Context {
+    let ctx = egui::Context::default();
+    crate::app::gpu::register_fonts(&ctx);
+    ThemeTokens::apply_style(&ctx);
+    ctx.set_theme(if dark_mode {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    });
+    ctx.all_styles_mut(|style| {
+        style.animation_time = 0.0;
+        style.scroll_animation = egui::style::ScrollAnimation::none();
+    });
+    ctx
+}
+
+fn tap_about_alt(ctx: &egui::Context, app: &mut App, size: Vec2) -> egui::FullOutput {
+    run_ui_pass_sized_events(
+        ctx,
+        app,
+        size,
+        vec![
+            egui::Event::ModifiersChanged(egui::Modifiers::ALT),
+            about_key_event(egui::Key::AltLeft, true, egui::Modifiers::ALT),
+            egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+            about_key_event(egui::Key::AltLeft, false, egui::Modifiers::NONE),
+        ],
+    )
+}
+
+fn press_about_key(
+    ctx: &egui::Context,
+    app: &mut App,
+    size: Vec2,
+    key: egui::Key,
+    modifiers: egui::Modifiers,
+) -> egui::FullOutput {
+    run_ui_pass_sized_events(ctx, app, size, vec![about_key_event(key, true, modifiers)])
+}
+
+fn has_stroke_ring(output: &egui::FullOutput, color: egui::Color32) -> bool {
+    fn check_shape(shape: &egui::Shape, color: egui::Color32) -> bool {
+        match shape {
+            egui::Shape::Rect(rect) => rect.stroke.color == color && rect.stroke.width >= 2.0,
+            egui::Shape::Vec(shapes) => shapes.iter().any(|inner| check_shape(inner, color)),
+            _ => false,
+        }
+    }
+    output
+        .shapes
+        .iter()
+        .any(|clipped| check_shape(&clipped.shape, color))
+}
+
+#[test]
+fn about_zone_overlay_ctrl_tab_zone_tab_scroll_and_focus_rings_work() {
+    use crate::app::zone_nav::ZoneKind;
+
+    for dark_mode in [false, true] {
+        let size = Vec2::new(MIN_WINDOW_SIZE[0], 360.0);
+        let ctx = setup_about_zone_context(dark_mode);
+        let tokens = ThemeTokens::for_mode(dark_mode);
+        let mut app = crate::app::tests::helpers::app();
+        app.navigation.tab = AppTab::About;
+        app.persisted.error_report_dir = Some("/tmp/eqntide-reports".into());
+
+        run_ui_pass_sized(&ctx, &mut app, size);
+        assert_eq!(app.navigation.zone_nav.snapshot.zones.len(), 2);
+
+        // Alt opens 2-zone overlay (`1`: AboutContent, `2`: StatusBar).
+        let overlay = tap_about_alt(&ctx, &mut app, size);
+        assert!(app.navigation.zone_nav.overlay_open);
+        assert!(all_texts(&overlay).iter().any(|text| text == "1"));
+        assert!(all_texts(&overlay).iter().any(|text| text == "2"));
+        assert!(!all_texts(&overlay).iter().any(|text| text == "3"));
+
+        // Jump to StatusBar (2), then Ctrl+Tab wraps to AboutContent (`Back`).
+        press_about_key(&ctx, &mut app, size, egui::Key::Num2, egui::Modifiers::NONE);
+        assert_eq!(
+            app.navigation
+                .zone_nav
+                .snapshot
+                .zone_for_focus(ctx.memory(|mem| mem.focused())),
+            Some(ZoneKind::StatusBar)
+        );
+        press_about_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::CTRL);
+
+        let about_ids = app
+            .navigation
+            .zone_nav
+            .snapshot
+            .zone(ZoneKind::AboutContent)
+            .expect("about zone")
+            .control_ids
+            .clone();
+        // Idle + custom error_report_dir => Back, GitHub link, Check for updates,
+        // Include pre-release updates, Open folder, Choose folder, Reset to default, Report issue.
+        assert_eq!(about_ids.len(), 8);
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(about_ids[0]));
+
+        // Tab to GitHub hyperlink -> verify accent focus ring renders.
+        let link_out = press_about_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(about_ids[1]));
+        assert!(has_stroke_ring(&link_out, tokens.accent));
+
+        // Tab through remaining controls down to Report an Issue on GitHub (`about-scroll`
+        // scrolls it into view) and verify Tab wraps back to Back without escaping to StatusBar.
+        for &expected_id in about_ids.iter().skip(2) {
+            let step_out =
+                press_about_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+            assert_eq!(ctx.memory(|mem| mem.focused()), Some(expected_id));
+            assert!(has_stroke_ring(&step_out, tokens.accent));
+        }
+        let settled_last = run_ui_pass_sized(&ctx, &mut app, size);
+        let report_pos =
+            find_text_center(&settled_last, |text| text == "Report an Issue on GitHub");
+        assert!(
+            report_pos.y > 0.0 && report_pos.y < size.y - 40.0,
+            "expected about-scroll to bring Report button into compact viewport, got y={}",
+            report_pos.y
+        );
+
+        // Wrap forward to Back, and wrap backward to Report issue.
+        press_about_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(about_ids[0]));
+        press_about_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::SHIFT);
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(about_ids[7]));
+
+        // Test primary button focus ring in UpdateState::Available and Checking omission.
+        app.updates.update_state = UpdateState::Available(UpdateRelease {
+            version: "9.9.9".into(),
+            release_url: "https://github.com/vananh2801/eqntide/releases/tag/v9.9.9".into(),
+            download_url: "https://github.com/vananh2801/eqntide/releases/tag/v9.9.9".into(),
+            asset: None,
+            checksums_url: None,
+            install_mode: crate::update::InstallMode::ManualFallback,
+        });
+        run_ui_pass_sized(&ctx, &mut app, size);
+        let available_ids = app
+            .navigation
+            .zone_nav
+            .snapshot
+            .zone(ZoneKind::AboutContent)
+            .expect("about zone")
+            .control_ids
+            .clone();
+        // Back(0), GitHub(1), Primary Open release(2), Check again(3), Pre-release(4), ...
+        assert_eq!(available_ids.len(), 9);
+        ctx.memory_mut(|mem| mem.request_focus(available_ids[1]));
+        run_ui_pass_sized(&ctx, &mut app, size);
+        let primary_out =
+            press_about_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(available_ids[2]));
+        assert!(has_stroke_ring(&primary_out, tokens.primary_fg));
+
+        // While Checking, disabled update button and disabled pre-release checkbox are omitted.
+        app.updates.update_state = UpdateState::Checking;
+        run_ui_pass_sized(&ctx, &mut app, size);
+        let checking_ids = app
+            .navigation
+            .zone_nav
+            .snapshot
+            .zone(ZoneKind::AboutContent)
+            .expect("about zone")
+            .control_ids
+            .clone();
+        // Back(0), GitHub(1), Open folder(2), Choose folder(3), Reset to default(4), Report issue(5).
+        assert_eq!(checking_ids.len(), 6);
+    }
+}

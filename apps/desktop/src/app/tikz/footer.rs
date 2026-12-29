@@ -1,7 +1,7 @@
 //! Shell footer controls and the standalone split Save menu.
 
 use crate::{
-    app::App,
+    app::{zone_nav::ZoneKind, App},
     i18n::{self, TextKey},
     perf::{tooltip::attach_hover_text, wheel::absorb_popup_wheel},
     settings::{TikzSaveFormat, TIKZ_DPI_CHOICES},
@@ -30,7 +30,7 @@ impl App {
                 self.draw_tikz_options(ui, tokens);
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.draw_tikz_save_button(
+                let (save_primary, save_menu) = self.draw_tikz_save_button(
                     ui,
                     tokens,
                     interactive
@@ -38,7 +38,12 @@ impl App {
                         && !self.batch.batch_run.running
                         && !self.tikz.source.code.trim().is_empty(),
                 );
-                self.draw_tikz_preview_action(ui, tokens, interactive);
+                let preview_resp = self.draw_tikz_preview_action(ui, tokens, interactive);
+                self.register_zone_response(ZoneKind::Footer, &preview_resp);
+                self.register_zone_response(ZoneKind::Footer, &save_primary);
+                if let Some(menu_resp) = save_menu {
+                    self.register_zone_response(ZoneKind::Footer, &menu_resp);
+                }
             });
         });
     }
@@ -48,12 +53,12 @@ impl App {
         ui: &mut egui::Ui,
         tokens: theme::ThemeTokens,
         interactive: bool,
-    ) {
+    ) -> egui::Response {
         let preview_tooltip = self.tr(TextKey::TikzPreviewTooltip);
         if let Some(job) = &self.tikz.job {
             let is_stopping = job.is_stopping();
-            let stop_response = ui
-                .add_enabled_ui(
+            let stop_response = attach_hover_text(
+                ui.add_enabled_ui(
                     !is_stopping && (interactive || self.is_tikz_saving()),
                     |ui| {
                         ui::buttons::standard_button(
@@ -66,14 +71,17 @@ impl App {
                         )
                     },
                 )
-                .inner;
-            if attach_hover_text(stop_response, self.tr(TextKey::TikzStopTooltip)).clicked() {
+                .inner,
+                self.tr(TextKey::TikzStopTooltip),
+            );
+            if stop_response.clicked() {
                 job.cancel();
             }
+            stop_response
         } else {
             let label = self.tr(TextKey::TikzPreview);
-            let preview_response = ui
-                .add_enabled_ui(
+            let preview_response = attach_hover_text(
+                ui.add_enabled_ui(
                     interactive && !self.tikz.source.code.trim().is_empty(),
                     |ui| {
                         ui::buttons::icon_standard_button(
@@ -85,10 +93,13 @@ impl App {
                         )
                     },
                 )
-                .inner;
-            if attach_hover_text(preview_response, preview_tooltip).clicked() {
+                .inner,
+                preview_tooltip,
+            );
+            if preview_response.clicked() {
                 self.tikz.preview_clicked = true;
             }
+            preview_response
         }
     }
 
@@ -101,26 +112,29 @@ impl App {
                 TikzEngine::Xelatex => ENGINES[1].1,
                 TikzEngine::Lualatex => ENGINES[2].1,
             };
-            let engine_response = ui::dropdown::Selector::new(
-                ui,
-                &mut self.palette.ui_icons,
-                tokens,
-                "tikz-engine",
-                111.0,
-                engine,
-            )
-            .show(egui::RectAlign::TOP_START, |ui| {
-                for (choice, label) in ENGINES {
-                    ui::dropdown::select_value(
-                        ui,
-                        tokens,
-                        &mut self.tikz.source.engine,
-                        choice,
-                        label,
-                    );
-                }
-            });
-            attach_hover_text(engine_response, self.tr(TextKey::TikzEngine));
+            let engine_response = attach_hover_text(
+                ui::dropdown::Selector::new(
+                    ui,
+                    &mut self.palette.ui_icons,
+                    tokens,
+                    "tikz-engine",
+                    111.0,
+                    engine,
+                )
+                .show(egui::RectAlign::TOP_START, |ui| {
+                    for (choice, label) in ENGINES {
+                        ui::dropdown::select_value(
+                            ui,
+                            tokens,
+                            &mut self.tikz.source.engine,
+                            choice,
+                            label,
+                        );
+                    }
+                }),
+                self.tr(TextKey::TikzEngine),
+            );
+            self.register_zone_response(ZoneKind::Footer, &engine_response);
             if before != self.tikz.source.engine {
                 self.persisted.tikz_engine = self.tikz.source.engine;
                 self.preferences.settings_dirty = true;
@@ -135,38 +149,42 @@ impl App {
                 )
             };
             let before = self.tikz.source.dpi;
-            let dpi_response = ui::dropdown::Selector::new(
-                ui,
-                &mut self.palette.ui_icons,
-                tokens,
-                "tikz-dpi",
-                91.0,
-                &dpi_label(before),
-            )
-            .show(egui::RectAlign::TOP_START, |ui| {
-                for choice in TIKZ_DPI_CHOICES {
-                    ui::dropdown::select_value(
-                        ui,
-                        tokens,
-                        &mut self.tikz.source.dpi,
-                        choice,
-                        &dpi_label(choice),
-                    );
-                }
-            });
-            attach_hover_text(dpi_response, self.tr(TextKey::TikzDpi));
+            let dpi_response = attach_hover_text(
+                ui::dropdown::Selector::new(
+                    ui,
+                    &mut self.palette.ui_icons,
+                    tokens,
+                    "tikz-dpi",
+                    91.0,
+                    &dpi_label(before),
+                )
+                .show(egui::RectAlign::TOP_START, |ui| {
+                    for choice in TIKZ_DPI_CHOICES {
+                        ui::dropdown::select_value(
+                            ui,
+                            tokens,
+                            &mut self.tikz.source.dpi,
+                            choice,
+                            &dpi_label(choice),
+                        );
+                    }
+                }),
+                self.tr(TextKey::TikzDpi),
+            );
+            self.register_zone_response(ZoneKind::Footer, &dpi_response);
             if before != self.tikz.source.dpi {
                 self.persisted.tikz_dpi = self.tikz.source.dpi;
                 self.preferences.settings_dirty = true;
             }
 
             if self.office.is_tikz {
-                self.draw_tikz_width(ui, tokens);
+                let width_response = self.draw_tikz_width(ui, tokens);
+                self.register_zone_response(ZoneKind::Footer, &width_response);
             }
         });
     }
 
-    fn draw_tikz_width(&mut self, ui: &mut egui::Ui, tokens: theme::ThemeTokens) {
+    fn draw_tikz_width(&mut self, ui: &mut egui::Ui, tokens: theme::ThemeTokens) -> egui::Response {
         ui.add_space(theme::SPACE_SM);
         ui.label(self.tr(TextKey::TikzImageWidth));
         let width = self.tikz.width_pt.or_else(|| {
@@ -213,6 +231,7 @@ impl App {
         if (response.changed() || wheel_changed) && cm.is_finite() && cm > 0.0 {
             self.tikz.width_pt = Some(cm * POINTS_PER_CM);
         }
+        response
     }
 
     fn draw_tikz_save_button(
@@ -220,8 +239,8 @@ impl App {
         ui: &mut egui::Ui,
         tokens: theme::ThemeTokens,
         enabled: bool,
-    ) {
-        let primary = if self.office.is_tikz {
+    ) -> (egui::Response, Option<egui::Response>) {
+        let (primary, menu) = if self.office.is_tikz {
             let label = self.tr(TextKey::SessionSaveReturn);
             let response = ui::buttons::icon_primary_button(
                 ui,
@@ -231,7 +250,10 @@ impl App {
                 "arrow-forward-up",
                 label,
             );
-            attach_hover_text(response, self.tr(TextKey::SessionSaveReturnTooltip))
+            (
+                attach_hover_text(response, self.tr(TextKey::SessionSaveReturnTooltip)),
+                None,
+            )
         } else {
             let label = self.tr(self.persisted.tikz_save_format.save_label());
             let menu_label = self.tr(TextKey::SessionSaveFormatTooltip);
@@ -250,11 +272,15 @@ impl App {
             if self.tikz.save_menu_open {
                 self.draw_tikz_save_menu(ui, tokens, &menu);
             }
-            attach_hover_text(primary, self.tr(TextKey::TikzSaveTooltip))
+            (
+                attach_hover_text(primary, self.tr(TextKey::TikzSaveTooltip)),
+                Some(menu),
+            )
         };
         if primary.clicked() {
             self.tikz.save_clicked = true;
         }
+        (primary, menu)
     }
 
     fn draw_tikz_save_menu(

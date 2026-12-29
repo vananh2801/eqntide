@@ -1,7 +1,7 @@
 //! Background image selection and opacity controls.
 
 use crate::{
-    app::App,
+    app::{zone_nav::ZoneKind, App},
     i18n::TextKey,
     theme::{self, ThemeTokens},
     ui,
@@ -39,7 +39,10 @@ impl App {
                     ),
                 ] {
                     let selected = self.persisted.background_mode == choice;
-                    if ui::controls::choice_button(ui, tokens, selected, label, tooltip) {
+                    let (response, changed) =
+                        ui::controls::choice_button(ui, tokens, selected, label, tooltip);
+                    self.register_zone_response(ZoneKind::SettingsContent, &response);
+                    if changed {
                         match choice {
                             BackgroundMode::Solid => {
                                 self.persisted.background_mode = BackgroundMode::Solid;
@@ -81,7 +84,7 @@ impl App {
                     |ui| {
                         self.draw_background_thumbnail(ui, tokens, is_dark, thumb_size);
                         let choose_image_label = self.tr(TextKey::SettingsBackgroundChooseImage);
-                        if ui
+                        let choose_resp = ui
                             .add_enabled_ui(!self.background.background_importing, |ui| {
                                 attach_tooltip(
                                     ui::buttons::icon_standard_button(
@@ -94,21 +97,28 @@ impl App {
                                     self.tr(TextKey::SettingsBackgroundChooseImageTooltip),
                                 )
                             })
-                            .inner
-                            .clicked()
-                        {
+                            .inner;
+                        self.register_zone_response(ZoneKind::SettingsContent, &choose_resp);
+                        if choose_resp.clicked() {
                             self.spawn_background_picker();
                         }
-                        if attach_tooltip(
+                        let clear_resp = attach_tooltip(
                             ui.add_enabled(
                                 has_bg_setting || self.background.background_importing,
                                 egui::Button::new(self.tr(TextKey::SettingsBackgroundClear))
                                     .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
                             ),
                             self.tr(TextKey::SettingsBackgroundClearTooltip),
-                        )
-                        .clicked()
-                        {
+                        );
+                        ui::focus::paint_response_focus_ring(
+                            ui,
+                            &clear_resp,
+                            theme::CONTROL_CORNER_RADIUS,
+                            tokens,
+                            false,
+                        );
+                        self.register_zone_response(ZoneKind::SettingsContent, &clear_resp);
+                        if clear_resp.clicked() {
                             self.clear_background_image();
                             self.sync_accent_style(ui.ctx());
                         }
@@ -129,32 +139,34 @@ impl App {
                     );
                 }
                 ui.add_space(theme::SPACE_XS);
-                ui.add_enabled_ui(has_active_image_bg, |ui| {
-                    let accent_label = self.tr(TextKey::SettingsBackgroundMatchAccent);
-                    let accent_checkbox = ui::controls::accent_checkbox(
-                        ui,
-                        tokens,
-                        &mut self.persisted.background_accent_enabled,
-                        false,
-                        accent_label,
-                    );
-                    if attach_tooltip(
-                        accent_checkbox,
-                        self.tr(TextKey::SettingsBackgroundMatchAccentTooltip),
-                    )
-                    .changed()
-                    {
-                        self.preferences.settings_dirty = true;
-                        self.sync_accent_style(ui.ctx());
-                    }
-                });
+                let accent_resp = ui
+                    .add_enabled_ui(has_active_image_bg, |ui| {
+                        let accent_label = self.tr(TextKey::SettingsBackgroundMatchAccent);
+                        let accent_checkbox = ui::controls::accent_checkbox(
+                            ui,
+                            tokens,
+                            &mut self.persisted.background_accent_enabled,
+                            false,
+                            accent_label,
+                        );
+                        attach_tooltip(
+                            accent_checkbox,
+                            self.tr(TextKey::SettingsBackgroundMatchAccentTooltip),
+                        )
+                    })
+                    .inner;
+                self.register_zone_response(ZoneKind::SettingsContent, &accent_resp);
+                if accent_resp.changed() {
+                    self.preferences.settings_dirty = true;
+                    self.sync_accent_style(ui.ctx());
+                }
                 let tokens = self.theme_tokens(ui);
                 let overlay_label = self.tr(TextKey::SettingsBackgroundOverlayOpacity);
                 let canvas_label = self.tr(TextKey::SettingsBackgroundCanvasOpacity);
                 let opacity_label_width =
                     measure_opacity_label_width(ui, [overlay_label, canvas_label]);
                 ui.add_space(theme::SPACE_XS);
-                if draw_opacity_slider_row(
+                let (overlay_resp, overlay_changed) = draw_opacity_slider_row(
                     ui,
                     tokens,
                     has_active_image_bg,
@@ -163,11 +175,13 @@ impl App {
                     self.tr(TextKey::SettingsBackgroundOverlayOpacityTooltip),
                     &mut self.persisted.background_opacity,
                     settings::BACKGROUND_OPACITY_RANGE,
-                ) {
+                );
+                self.register_zone_response(ZoneKind::SettingsContent, &overlay_resp);
+                if overlay_changed {
                     self.preferences.settings_dirty = true;
                 }
                 ui.add_space(theme::SPACE_XS);
-                if draw_opacity_slider_row(
+                let (canvas_resp, canvas_changed) = draw_opacity_slider_row(
                     ui,
                     tokens,
                     has_active_image_bg,
@@ -176,7 +190,9 @@ impl App {
                     self.tr(TextKey::SettingsBackgroundCanvasOpacityTooltip),
                     &mut self.persisted.canvas_opacity,
                     settings::CANVAS_OPACITY_RANGE,
-                ) {
+                );
+                self.register_zone_response(ZoneKind::SettingsContent, &canvas_resp);
+                if canvas_changed {
                     self.preferences.settings_dirty = true;
                 }
             }
@@ -251,8 +267,7 @@ fn draw_opacity_slider_row(
     tooltip: &str,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
-) -> bool {
-    let mut changed = false;
+) -> (egui::Response, bool) {
     ui.add_enabled_ui(enabled, |ui| {
         ui::controls::without_double_dimming(ui, enabled, |ui| {
             let label_color = if enabled {
@@ -304,10 +319,12 @@ fn draw_opacity_slider_row(
                             )
                         },
                     );
-                    changed = drag_resp.changed() || wheel_changed;
+                    let changed = drag_resp.changed() || wheel_changed;
+                    (drag_resp, changed)
                 },
-            );
-        });
-    });
-    changed
+            )
+            .inner
+        })
+    })
+    .inner
 }

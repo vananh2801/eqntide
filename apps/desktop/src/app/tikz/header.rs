@@ -1,7 +1,11 @@
 //! Pane titles and controls for the TikZ workspace.
 
 use crate::{
-    app::App, i18n::TextKey, perf::tooltip::attach_hover_text, settings::TIKZ_ZOOM_RANGE, theme, ui,
+    app::{zone_nav::ZoneKind, App},
+    i18n::TextKey,
+    perf::tooltip::attach_hover_text,
+    settings::TIKZ_ZOOM_RANGE,
+    theme, ui,
 };
 use eframe::egui::{self, Vec2};
 
@@ -14,14 +18,18 @@ impl App {
             self.tikz_controls_enabled(),
             |ui| {
                 let label = self.tr(TextKey::TikzTemplate);
-                let response = ui::buttons::icon_standard_button(
-                    ui,
-                    &mut self.palette.ui_icons,
-                    tokens,
-                    "template",
-                    label,
+                let response = attach_hover_text(
+                    ui::buttons::icon_standard_button(
+                        ui,
+                        &mut self.palette.ui_icons,
+                        tokens,
+                        "template",
+                        label,
+                    ),
+                    self.tr(TextKey::TikzTemplateTooltip),
                 );
-                if attach_hover_text(response, self.tr(TextKey::TikzTemplateTooltip)).clicked() {
+                self.register_zone_response(ZoneKind::TikzCode, &response);
+                if response.clicked() {
                     self.open_tikz_template_modal();
                 }
             },
@@ -49,6 +57,7 @@ impl App {
                     &mut self.persisted.tikz_zoom,
                     tooltip,
                 );
+                self.register_zone_response(ZoneKind::TikzPreview, &percent);
                 if percent.clicked() {
                     percent.surrender_focus();
                     self.persisted.tikz_zoom = 1.0;

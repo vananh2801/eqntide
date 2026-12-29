@@ -1,8 +1,8 @@
 //! Subsystem state shared by the desktop frame and feature modules.
 
 use super::{
-    batch, canvas, completion, keyboard, AppTab, Intent, PaletteAtlas, ShortcutCategoryFilter,
-    ShortcutConflictDialog, UiLanguageSyncTarget,
+    batch, canvas, completion, keyboard, zone_nav, AppTab, Intent, PaletteAtlas,
+    ShortcutCategoryFilter, ShortcutConflictDialog, UiLanguageSyncTarget,
 };
 use crate::status::StatusMessage;
 use crate::{
@@ -162,6 +162,8 @@ pub(super) struct NavigationState {
     pub(super) native_ime_state: crate::perf::ime::ImeState,
     /// Last painted footer zoom widget rectangle for native benchmark diagnostics.
     pub(super) footer_zoom_rect: Option<[f32; 4]>,
+    /// Two-layer keyboard zone navigation state across all tabs.
+    pub(super) zone_nav: zone_nav::ZoneNavState,
 }
 
 /// Palette atlases and reusable UI icon textures.

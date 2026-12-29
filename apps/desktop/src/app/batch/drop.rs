@@ -1,7 +1,6 @@
 //! Batch workspace geometry and transient native file drop guidance.
 
-use crate::app::App;
-use crate::app::AppTab;
+use crate::app::{zone_nav::ZoneKind, App, AppTab};
 use crate::i18n::TextKey;
 use crate::theme;
 use eframe::egui::{self, emath::GuiRounding as _, Color32, Pos2, Rect, Stroke, Vec2};
@@ -12,7 +11,9 @@ impl App {
     /// Draw Back separately from one stable toolbar-and-queue drop destination.
     pub(in crate::app) fn draw_batch_tab(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 0.0;
-        self.draw_back_to_editor_button(ui);
+        let back_resp = self.draw_back_to_editor_button(ui);
+        self.register_zone_rect(ZoneKind::BatchToolbar, back_resp.rect);
+        self.register_zone_response(ZoneKind::BatchToolbar, &back_resp);
         let workspace = ui.available_rect_before_wrap();
         self.batch.file_drag.target = Some(workspace);
         let enabled = ui.is_enabled()

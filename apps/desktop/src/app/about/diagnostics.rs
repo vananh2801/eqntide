@@ -1,6 +1,6 @@
 //! Error report location and issue reporting actions.
 
-use crate::app::App;
+use crate::app::{zone_nav::ZoneKind, App};
 use crate::{
     i18n::TextKey,
     runtime,
@@ -28,14 +28,20 @@ impl App {
         ui.add(egui::Label::new(egui::RichText::new(path_text).color(tokens.text_muted)).wrap());
         ui.add_space(theme::SPACE_XS);
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    active_dir.is_some(),
-                    egui::Button::new(self.tr(TextKey::CommonOpenFolder))
-                        .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
-                )
-                .clicked()
-            {
+            let open_resp = ui.add_enabled(
+                active_dir.is_some(),
+                egui::Button::new(self.tr(TextKey::CommonOpenFolder))
+                    .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
+            );
+            ui::focus::paint_response_focus_ring(
+                ui,
+                &open_resp,
+                theme::CONTROL_CORNER_RADIUS,
+                tokens,
+                false,
+            );
+            self.register_zone_response(ZoneKind::AboutContent, &open_resp);
+            if open_resp.clicked() {
                 if let Some(dir_path) = active_dir.as_deref() {
                     if let Err(err) = std::fs::create_dir_all(dir_path)
                         .map_err(|err| err.to_string())
@@ -50,15 +56,15 @@ impl App {
                 }
             }
             let button_label = self.tr(TextKey::AboutChooseFolder);
-            if ui::buttons::icon_standard_button(
+            let choose_resp = ui::buttons::icon_standard_button(
                 ui,
                 &mut self.palette.ui_icons,
                 tokens,
                 "folder-open",
                 button_label,
-            )
-            .clicked()
-            {
+            );
+            self.register_zone_response(ZoneKind::AboutContent, &choose_resp);
+            if choose_resp.clicked() {
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
                     if let Some(folder) = rfd::FileDialog::new().pick_folder() {
@@ -66,14 +72,20 @@ impl App {
                     }
                 });
             }
-            if ui
-                .add_enabled(
-                    has_custom,
-                    egui::Button::new(self.tr(TextKey::AboutResetDefault))
-                        .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
-                )
-                .clicked()
-            {
+            let reset_resp = ui.add_enabled(
+                has_custom,
+                egui::Button::new(self.tr(TextKey::AboutResetDefault))
+                    .min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)),
+            );
+            ui::focus::paint_response_focus_ring(
+                ui,
+                &reset_resp,
+                theme::CONTROL_CORNER_RADIUS,
+                tokens,
+                false,
+            );
+            self.register_zone_response(ZoneKind::AboutContent, &reset_resp);
+            if reset_resp.clicked() {
                 self.persisted.error_report_dir = None;
                 self.preferences.settings_dirty = true;
                 self.sync_error_report_dir();
@@ -85,15 +97,15 @@ impl App {
     /// Opens the localized issue form.
     pub(super) fn draw_about_support(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
         let button_label = self.tr(TextKey::AboutReportIssue);
-        if ui::buttons::icon_standard_button(
+        let issue_resp = ui::buttons::icon_standard_button(
             ui,
             &mut self.palette.ui_icons,
             tokens,
             "brand-github",
             button_label,
-        )
-        .clicked()
-        {
+        );
+        self.register_zone_response(ZoneKind::AboutContent, &issue_resp);
+        if issue_resp.clicked() {
             let issue_url = update::build_github_issue_url(
                 app_version(),
                 std::env::consts::OS,

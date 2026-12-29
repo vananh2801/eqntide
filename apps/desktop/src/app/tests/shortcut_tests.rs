@@ -493,12 +493,15 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
             _ => None,
         })
         .expect("palette shortcuts framed box");
+    assert_eq!(crate::shortcuts::SYSTEM_SHORTCUTS.len(), 14);
     assert!(
         left_frame_rect.left() < 100.0
             && list_frame_rect.left() > 300.0
             && (left_frame_rect.top() - list_frame_rect.top()).abs() <= 2.0
-            && (left_frame_rect.bottom() - list_frame_rect.bottom()).abs() <= 2.0,
-        "expected matching 30/70 framed boxes: left={left_frame_rect:?}, right={list_frame_rect:?}"
+            && (left_frame_rect.bottom() - list_frame_rect.bottom()).abs() <= 2.0
+            && (left_frame_rect.height() - 532.0).abs() <= 2.0
+            && (list_frame_rect.height() - 532.0).abs() <= 2.0,
+        "expected matching 30/70 framed boxes (500px viewport + 32px margin): left={left_frame_rect:?}, right={list_frame_rect:?}"
     );
     let has_bordered_box_or_keycap = out.shapes.iter().any(|clipped| {
         matches!(
@@ -529,6 +532,10 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
         ("Next placeholder", "Ctrl+→"),
         ("Previous placeholder", "Ctrl+←"),
         ("Close popup / Exit", "Esc"),
+        ("Pin selection", "Ctrl+D"),
+        ("Zone overlay", "Alt"),
+        ("Switch zone", "Ctrl+Tab / Ctrl+Shift+Tab"),
+        ("Move within zone", "Tab / Shift+Tab"),
     ] {
         let label_pos = find_text_center(&out, |text| text == left_label);
         let key_pos = find_text_center(&out, |text| text == shortcut_text);
@@ -565,6 +572,14 @@ fn settings_keyboard_shortcuts_card_filters_captures_clears_and_resets() {
         "Previous placeholder",
         "Ctrl+→",
         "Ctrl+←",
+        "Pin selection",
+        "Ctrl+D",
+        "Zone overlay",
+        "Alt",
+        "Switch zone",
+        "Ctrl+Tab / Ctrl+Shift+Tab",
+        "Move within zone",
+        "Tab / Shift+Tab",
         "Reset to defaults",
     ] {
         assert!(has_rendered_text(&out, expected), "missing `{expected}`");
@@ -1362,17 +1377,19 @@ fn settings_recorder_rejects_preserved_editing_clipboard_and_navigation_shortcut
         );
     }
 
-    for shift in [false, true] {
+    for (ctrl, shift) in [(false, false), (false, true), (true, false), (true, true)] {
         if app.shortcut_ui.shortcut_capture.is_none() {
             let refresh_out = run_settings_frame(&ctx, &mut app, vec![]);
             let fresh_pos = find_text_center(&refresh_out, |text| text == "Set shortcut");
             let _ = run_settings_frame(&ctx, &mut app, click_events(fresh_pos));
         }
-        let _ = run_settings_frame(
-            &ctx,
-            &mut app,
-            vec![key_event(egui::Key::Tab, false, shift)],
-        );
+        let tab_out =
+            run_settings_frame(&ctx, &mut app, vec![key_event(egui::Key::Tab, ctrl, shift)]);
+        assert_eq!(app.shortcut_ui.shortcut_capture, Some(r"\binom{#?}{#?}"));
+        assert!(has_rendered_text(
+            &tab_out,
+            "Reserved for text editing, clipboard, or navigation"
+        ));
         assert_eq!(
             app.shortcut_ui.shortcuts.binding_for(r"\binom{#?}{#?}"),
             None
@@ -1472,4 +1489,471 @@ fn filtering_shortcuts_while_scrolled_past_new_row_count_does_not_panic() {
         .textures_delta
         .clear();
     }
+}
+
+#[test]
+fn system_shortcuts_display_all_fourteen_rows_and_500px_height_across_all_locales() {
+    assert_eq!(crate::shortcuts::SYSTEM_SHORTCUTS.len(), 14);
+    let zone_entries = [
+        (
+            crate::i18n::TextKey::ShortcutsSystemZoneOverlay,
+            "Alt",
+            "Zone overlay",
+        ),
+        (
+            crate::i18n::TextKey::ShortcutsSystemSwitchZone,
+            "Ctrl+Tab / Ctrl+Shift+Tab",
+            "Switch zone",
+        ),
+        (
+            crate::i18n::TextKey::ShortcutsSystemMoveWithinZone,
+            "Tab / Shift+Tab",
+            "Move within zone",
+        ),
+    ];
+
+    for &language in crate::i18n::Language::ALL {
+        let ctx = egui::Context::default();
+        ThemeTokens::apply_style(&ctx);
+        let mut app = crate::app::tests::helpers::app();
+        app.persisted.language = language;
+        app.navigation.tab = AppTab::Settings;
+
+        let out = run_ui_pass_sized(&ctx, &mut app, Vec2::new(1400.0, 1400.0));
+        let tokens = ThemeTokens::for_mode(ctx.theme() == egui::Theme::Dark);
+        let left_frame_rect = out
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect_shape)
+                    if rect_shape.fill == tokens.panel_bg
+                        && rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
+                        && rect_shape.rect.height() >= 400.0
+                        && rect_shape.rect.width() < 450.0 =>
+                {
+                    Some(rect_shape.rect)
+                }
+                _ => None,
+            })
+            .expect("system shortcuts box");
+        let list_frame_rect = out
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect_shape)
+                    if rect_shape.fill == tokens.panel_bg
+                        && rect_shape.corner_radius == theme::CONTROL_CORNER_RADIUS
+                        && rect_shape.rect.height() >= 400.0
+                        && rect_shape.rect.width() >= 700.0 =>
+                {
+                    Some(rect_shape.rect)
+                }
+                _ => None,
+            })
+            .expect("palette shortcuts box");
+        assert!(
+            (left_frame_rect.height() - 532.0).abs() <= 2.0
+                && (list_frame_rect.height() - 532.0).abs() <= 2.0,
+            "expected 500.0 scroll viewport + 32.0 vertical inner margin for {}: left={}, right={}",
+            language.code(),
+            left_frame_rect.height(),
+            list_frame_rect.height()
+        );
+
+        for entry in crate::shortcuts::SYSTEM_SHORTCUTS {
+            let localized = crate::i18n::text(language, entry.text_key);
+            assert!(
+                has_rendered_text(&out, localized),
+                "missing localized system shortcut `{localized}` for {}",
+                language.code()
+            );
+            assert!(
+                has_rendered_text(&out, entry.display),
+                "missing shortcut display `{}` for {}",
+                entry.display,
+                language.code()
+            );
+        }
+
+        for (key, display, english_label) in zone_entries {
+            let localized = crate::i18n::text(language, key);
+            if language == crate::i18n::Language::En {
+                assert_eq!(localized, english_label);
+            } else {
+                assert_ne!(
+                    localized,
+                    english_label,
+                    "expected non-English translation for `{english_label}` in {}",
+                    language.code()
+                );
+            }
+            assert!(has_rendered_text(&out, localized));
+            assert!(has_rendered_text(&out, display));
+        }
+    }
+}
+
+fn zone_key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    }
+}
+
+fn setup_settings_zone_context(dark_mode: bool) -> egui::Context {
+    let ctx = egui::Context::default();
+    crate::app::gpu::register_fonts(&ctx);
+    ThemeTokens::apply_style(&ctx);
+    ctx.set_theme(if dark_mode {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    });
+    ctx.all_styles_mut(|style| {
+        style.animation_time = 0.0;
+        style.scroll_animation = egui::style::ScrollAnimation::none();
+    });
+    ctx
+}
+
+fn tap_alt_key(ctx: &egui::Context, app: &mut App, size: Vec2) -> egui::FullOutput {
+    run_ui_pass_sized_events(
+        ctx,
+        app,
+        size,
+        vec![
+            egui::Event::ModifiersChanged(egui::Modifiers::ALT),
+            zone_key_event(egui::Key::AltLeft, true, egui::Modifiers::ALT),
+            egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+            zone_key_event(egui::Key::AltLeft, false, egui::Modifiers::NONE),
+        ],
+    )
+}
+
+fn press_zone_key(
+    ctx: &egui::Context,
+    app: &mut App,
+    size: Vec2,
+    key: egui::Key,
+    modifiers: egui::Modifiers,
+) -> egui::FullOutput {
+    run_ui_pass_sized_events(ctx, app, size, vec![zone_key_event(key, true, modifiers)])
+}
+
+fn has_focus_ring_shape(output: &egui::FullOutput, color: egui::Color32) -> bool {
+    fn check_shape(shape: &egui::Shape, color: egui::Color32) -> bool {
+        match shape {
+            egui::Shape::Rect(rect) => rect.stroke.color == color && rect.stroke.width >= 2.0,
+            egui::Shape::Vec(shapes) => shapes.iter().any(|inner| check_shape(inner, color)),
+            _ => false,
+        }
+    }
+    output
+        .shapes
+        .iter()
+        .any(|clipped| check_shape(&clipped.shape, color))
+}
+
+#[test]
+fn settings_zone_overlay_ctrl_tab_and_upper_card_tab_order_work_end_to_end() {
+    use crate::app::zone_nav::ZoneKind;
+    use crate::settings::BackgroundMode;
+
+    let size = Vec2::from(MIN_WINDOW_SIZE);
+    let ctx = setup_settings_zone_context(false);
+    let tokens = ThemeTokens::for_mode(false);
+    let mut app = crate::app::tests::helpers::app();
+    app.navigation.tab = AppTab::Settings;
+    app.persisted.background_mode = BackgroundMode::Image;
+    app.persisted.background_image = Some("bg.png".into());
+    app.background.background_texture = Some(ctx.load_texture(
+        "settings-nav-bg",
+        egui::ColorImage::filled([2, 2], egui::Color32::from_rgb(32, 96, 180)),
+        egui::TextureOptions::LINEAR,
+    ));
+
+    run_ui_pass_sized(&ctx, &mut app, size);
+    assert_eq!(app.navigation.zone_nav.snapshot.zones.len(), 2);
+
+    // Alt opens the 2-zone overlay (`1`: SettingsContent, `2`: StatusBar).
+    let overlay_out = tap_alt_key(&ctx, &mut app, size);
+    assert!(app.navigation.zone_nav.overlay_open);
+    assert!(has_rendered_text(&overlay_out, "1"));
+    assert!(has_rendered_text(&overlay_out, "2"));
+    assert!(!has_rendered_text(&overlay_out, "3"));
+
+    // Number `2` jumps to StatusBar; Ctrl+Tab wraps back to SettingsContent (`Back`).
+    press_zone_key(&ctx, &mut app, size, egui::Key::Num2, egui::Modifiers::NONE);
+    assert!(!app.navigation.zone_nav.overlay_open);
+    let status_focus = ctx.memory(|mem| mem.focused());
+    assert_eq!(
+        app.navigation
+            .zone_nav
+            .snapshot
+            .zone_for_focus(status_focus),
+        Some(ZoneKind::StatusBar)
+    );
+
+    press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::CTRL);
+    let settings_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::SettingsContent)
+        .expect("settings zone")
+        .control_ids
+        .clone();
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(settings_ids[0]));
+
+    // With Image background active and default shortcuts (Reset disabled), upper cards expose:
+    // Back (0), Light/Dark (1..=2), Languages (3..=5), IconStyle (6..=7),
+    // Background Solid/Image/Choose/Clear/MatchAccent/Overlay/Canvas (8..=14),
+    // SymbolNotation (15..=16), StartupFocus (17..=18), CaretUnderline (19..=20),
+    // Shortcuts header [Search, Filter] (21..=22), plus visible shortcut rows.
+    assert!(settings_ids.len() > 23);
+
+    // Step Tab across every upper-card control down to Keyboard Shortcuts Search.
+    for (expected_idx, &expected_id) in settings_ids.iter().enumerate().take(22).skip(1) {
+        let out = press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+        assert_eq!(
+            ctx.memory(|mem| mem.focused()),
+            Some(expected_id),
+            "unexpected Settings focus at step {expected_idx}"
+        );
+        // Verify focus ring paints on Background opacity DragValue and Search TextEdit when focused.
+        if matches!(expected_idx, 13 | 14 | 21) {
+            let active_tokens = ThemeTokens::for_mode_with_background_and_accent(
+                false,
+                true,
+                app.persisted.background_opacity,
+                app.persisted.background_accent,
+            );
+            assert!(
+                has_focus_ring_shape(&out, active_tokens.accent),
+                "expected accent focus ring at Settings control index {expected_idx}"
+            );
+        }
+    }
+
+    // Verify opacity DragValue has NO focus ring when idle after pointer press.
+    let back_pos = find_text_center(&run_ui_pass_sized(&ctx, &mut app, size), |text| {
+        text == "Back"
+    });
+    let idle_out = run_ui_pass_sized_events(&ctx, &mut app, size, click_events(back_pos));
+    assert!(!app.navigation.zone_nav.keyboard_focus_visible);
+    assert!(!has_focus_ring_shape(&idle_out, tokens.accent));
+}
+
+#[test]
+fn settings_tab_steps_across_shortcuts_header_virtual_rows_and_back_smoothly() {
+    use crate::app::zone_nav::ZoneKind;
+
+    let size = Vec2::from(MIN_WINDOW_SIZE);
+    let ctx = setup_settings_zone_context(false);
+    let tokens = ThemeTokens::for_mode(false);
+    let mut app = crate::app::tests::helpers::app();
+    app.navigation.tab = AppTab::Settings;
+
+    // Make shortcuts non-default so Reset button is enabled in the header.
+    app.shortcut_ui.shortcuts.clear_binding(r"\sqrt{#?}");
+    run_ui_pass_sized(&ctx, &mut app, size);
+
+    // Jump to SettingsContent (`Back`), then Tab through upper cards (0..=15 in Solid mode)
+    // until reaching Keyboard Shortcuts header: Reset -> Search -> Filter -> Row 0.
+    // Solid mode upper cards: Back(0), Light/Dark(1..=2), Languages(3..=5), IconStyle(6..=7),
+    // Background Solid/Image(8..=9), SymbolNotation(10..=11), StartupFocus(12..=13),
+    // CaretUnderline(14..=15), Reset(16), Search(17), Filter(18), Row0 Capture(19), Row0 Clear(20).
+    tap_alt_key(&ctx, &mut app, size);
+    press_zone_key(&ctx, &mut app, size, egui::Key::Num1, egui::Modifiers::NONE);
+
+    for _ in 0..16 {
+        press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+    }
+    let reset_id = ctx.memory(|mem| mem.focused()).expect("reset button");
+    let reset_pos = find_text_center(&run_ui_pass_sized(&ctx, &mut app, size), |text| {
+        text == "Reset to defaults"
+    });
+    let after_search = press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+    let search_id = ctx.memory(|mem| mem.focused()).expect("search edit");
+    assert!(has_focus_ring_shape(&after_search, tokens.accent));
+    let search_pos = find_text_center(&after_search, |text| text.contains("Search label, LaTeX"));
+    assert!(reset_pos.x < search_pos.x);
+
+    let after_filter = press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+    let filter_id = ctx.memory(|mem| mem.focused()).expect("category filter");
+    let filter_pos = find_text_center(&after_filter, |text| text == "All categories");
+    assert!(search_pos.x < filter_pos.x);
+
+    // Tab from Filter enters row 0 capture button and scrolls settings-scroll into view.
+    let row0_out = press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+    let row0_capture_id = ctx.memory(|mem| mem.focused()).expect("row 0 capture");
+    assert_ne!(row0_capture_id, filter_id);
+    assert!(has_focus_ring_shape(&row0_out, tokens.accent));
+
+    // Row 0 (`\frac{#?}{#?}`) has a default binding (Ctrl+F), so Tab steps right to its Clear ("×") button.
+    let row0_clear_out =
+        press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+    let row0_clear_id = ctx.memory(|mem| mem.focused()).expect("row 0 clear");
+    assert_ne!(row0_clear_id, row0_capture_id);
+    assert!(has_focus_ring_shape(&row0_clear_out, tokens.accent));
+
+    // Shift+Tab from Row 0 Clear -> Row 0 Capture -> Filter -> Search -> Reset -> CaretUnderline On.
+    press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(row0_capture_id));
+    press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(filter_id));
+    press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(search_id));
+    press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(reset_id));
+    press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::SHIFT);
+    let underline_id = ctx.memory(|mem| mem.focused()).expect("caret underline");
+    assert_ne!(underline_id, reset_id);
+
+    // Return to Row 0 Capture and step Tab past the bottom of the visible show_rows window
+    // to verify virtual scrolling mounts and focuses the next off-screen shortcut row.
+    for _ in 0..4 {
+        press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+    }
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(row0_capture_id));
+
+    let initial_snapshot_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::SettingsContent)
+        .expect("settings zone")
+        .control_ids
+        .clone();
+    let initial_edge = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::SettingsContent)
+        .and_then(|entry| entry.virtual_edge.clone())
+        .expect("virtual edge");
+    assert_eq!(initial_edge.row_range.start, 0);
+    assert!(initial_edge.row_range.end < initial_edge.total_rows);
+    let last_visible_id = initial_edge.last_control.expect("last visible control");
+
+    // Step Tab to `last_visible_id`, then one more Tab to scroll down and mount the next row.
+    let mut safety = 0;
+    while ctx.memory(|mem| mem.focused()) != Some(last_visible_id) && safety < 40 {
+        press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+        safety += 1;
+    }
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(last_visible_id));
+
+    press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+    let scrolled_zone = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::SettingsContent)
+        .expect("scrolled settings zone");
+    let scrolled_edge = scrolled_zone
+        .virtual_edge
+        .clone()
+        .expect("scrolled virtual edge");
+    assert!(
+        scrolled_edge.row_range.start > 0,
+        "expected virtual list to scroll past row 0, got {:?}",
+        scrolled_edge.row_range
+    );
+    let offscreen_row_focus = ctx
+        .memory(|mem| mem.focused())
+        .expect("off-screen row focused");
+    assert!(!initial_snapshot_ids.contains(&offscreen_row_focus));
+    assert!(scrolled_zone.control_ids.contains(&offscreen_row_focus));
+
+    // Step Shift+Tab back up to `first_control` and one more Shift+Tab to scroll back up.
+    let scrolled_ids = scrolled_zone.control_ids.clone();
+    let scrolled_first_id = scrolled_edge.first_control.expect("first visible control");
+    let mut back_safety = 0;
+    while ctx.memory(|mem| mem.focused()) != Some(scrolled_first_id) && back_safety < 40 {
+        press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::SHIFT);
+        back_safety += 1;
+    }
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(scrolled_first_id));
+
+    press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::SHIFT);
+    let restored_zone = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::SettingsContent)
+        .expect("restored settings zone");
+    let restored_edge = restored_zone
+        .virtual_edge
+        .clone()
+        .expect("restored virtual edge");
+    assert!(restored_edge.row_range.start < scrolled_edge.row_range.start);
+    let restored_focus = ctx
+        .memory(|mem| mem.focused())
+        .expect("restored row focused");
+    assert!(!scrolled_ids.contains(&restored_focus));
+    assert!(restored_zone.control_ids.contains(&restored_focus));
+}
+
+#[test]
+fn settings_shortcut_recorder_and_conflict_modal_keep_precedence_over_zone_nav() {
+    let size = Vec2::from(MIN_WINDOW_SIZE);
+    let ctx = setup_settings_zone_context(false);
+    let mut app = crate::app::tests::helpers::app();
+    app.navigation.tab = AppTab::Settings;
+    app.shortcut_ui.shortcut_search = "Binomial".into();
+
+    let out = run_settings_frame(&ctx, &mut app, vec![]);
+    let set_pos = find_text_center(&out, |text| text == "Set shortcut");
+    let _ = run_settings_frame(&ctx, &mut app, click_events(set_pos));
+    assert_eq!(app.shortcut_ui.shortcut_capture, Some(r"\binom{#?}{#?}"));
+
+    // Alt tap, Ctrl+Tab, and Tab must NOT activate zone_nav while recording a shortcut.
+    tap_alt_key(&ctx, &mut app, Vec2::new(MIN_WINDOW_SIZE[0], 1400.0));
+    assert!(!app.navigation.zone_nav.overlay_open);
+    assert_eq!(app.shortcut_ui.shortcut_capture, Some(r"\binom{#?}{#?}"));
+
+    let tab_out = press_zone_key(
+        &ctx,
+        &mut app,
+        Vec2::new(MIN_WINDOW_SIZE[0], 1400.0),
+        egui::Key::Tab,
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(app.shortcut_ui.shortcut_capture, Some(r"\binom{#?}{#?}"));
+    assert!(has_rendered_text(
+        &tab_out,
+        "Reserved for text editing, clipboard, or navigation"
+    ));
+
+    let ctrl_tab_out = press_zone_key(
+        &ctx,
+        &mut app,
+        Vec2::new(MIN_WINDOW_SIZE[0], 1400.0),
+        egui::Key::Tab,
+        egui::Modifiers::CTRL,
+    );
+    assert_eq!(app.shortcut_ui.shortcut_capture, Some(r"\binom{#?}{#?}"));
+    assert!(has_rendered_text(
+        &ctrl_tab_out,
+        "Reserved for text editing, clipboard, or navigation"
+    ));
+
+    // Capturing a conflicting chord opens the modal, which keeps ModalInput Tab priority over zone_nav.
+    let _ = run_settings_frame(
+        &ctx,
+        &mut app,
+        vec![chord_key_event(ShortcutChord::cmd(ShortcutKey::F))],
+    );
+    assert!(app.shortcut_ui.shortcut_conflict.is_some());
+    tap_alt_key(&ctx, &mut app, size);
+    assert!(!app.navigation.zone_nav.overlay_open);
+    let modal_focus_before = ctx.memory(|mem| mem.focused());
+    press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::CTRL);
+    assert_eq!(ctx.memory(|mem| mem.focused()), modal_focus_before);
+    press_zone_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_ne!(ctx.memory(|mem| mem.focused()), modal_focus_before);
 }

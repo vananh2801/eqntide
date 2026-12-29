@@ -1061,3 +1061,343 @@ fn assert_label_fits(output: &egui::FullOutput, region: Rect, label: &str) -> Re
     });
     bounds.unwrap_or_else(|| panic!("missing {label:?} in {region:?}"))
 }
+
+fn zone_key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    }
+}
+
+fn run_tikz_frame(
+    app: &mut App,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(viewport()),
+            events,
+            ..Default::default()
+        },
+        |ui| app.draw_ui(ui),
+    );
+    output.textures_delta.clear();
+    output
+}
+
+fn tap_tikz_alt(app: &mut App, ctx: &egui::Context, key: egui::Key) -> egui::FullOutput {
+    run_tikz_frame(
+        app,
+        ctx,
+        vec![
+            egui::Event::ModifiersChanged(egui::Modifiers::ALT),
+            zone_key_event(key, true, egui::Modifiers::ALT),
+            egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+            zone_key_event(key, false, egui::Modifiers::NONE),
+        ],
+    )
+}
+
+fn press_tikz_key(
+    app: &mut App,
+    ctx: &egui::Context,
+    key: egui::Key,
+    modifiers: egui::Modifiers,
+) -> egui::FullOutput {
+    run_tikz_frame(app, ctx, vec![zone_key_event(key, true, modifiers)])
+}
+
+fn setup_tikz_zone_ctx(dark_mode: bool) -> egui::Context {
+    let ctx = egui::Context::default();
+    register_fonts(&ctx);
+    ThemeTokens::apply_style(&ctx);
+    ctx.set_theme(if dark_mode {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    });
+    ctx.all_styles_mut(|style| style.animation_time = 0.0);
+    ctx
+}
+
+#[test]
+fn tikz_four_zones_alt_overlay_ctrl_tab_and_default_code_entry() {
+    use crate::app::zone_nav::ZoneKind;
+
+    let ctx = setup_tikz_zone_ctx(false);
+    let mut app = new_app();
+    app.activate_tikz_tab();
+    app.tikz.source.code = TEST_CODE.into();
+    let _ = stable_frame(&mut app, &ctx);
+
+    let zones: Vec<(usize, ZoneKind)> = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zones
+        .iter()
+        .map(|entry| (entry.number, entry.kind))
+        .collect();
+    assert_eq!(
+        zones,
+        vec![
+            (1, ZoneKind::TikzCode),
+            (2, ZoneKind::TikzPreview),
+            (3, ZoneKind::Footer),
+            (4, ZoneKind::StatusBar),
+        ]
+    );
+    let code_zone = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::TikzCode)
+        .expect("tikz code zone");
+    assert_eq!(code_zone.control_ids.len(), 2);
+    let template_id = code_zone.control_ids[0];
+    let code_id = code_zone.control_ids[1];
+    assert!(
+        ctx.read_response(template_id).unwrap().rect.bottom()
+            < ctx.read_response(code_id).unwrap().rect.top()
+    );
+    assert_eq!(code_zone.preferred_focus_id(), Some(code_id));
+
+    // Alt tap opens the 4-zone overlay with badge 1 highlighted in red.
+    let overlay = tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
+    assert!(app.navigation.zone_nav.overlay_open);
+    for badge in ["1", "2", "3", "4"] {
+        assert!(overlay.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(shape) if shape.galley.text() == badge)
+        }));
+    }
+    let one_pos = assert_label_fits(&overlay, viewport(), "1").center();
+    let red = egui::Color32::from_rgb(214, 48, 49);
+    assert!(overlay.shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Rect(shape) if shape.fill == red && shape.rect.contains(one_pos))
+    }));
+
+    // Press 2 -> jumps to TikzPreview (tikz-zoom) and closes overlay.
+    press_tikz_key(&mut app, &ctx, egui::Key::Num2, egui::Modifiers::NONE);
+    assert!(!app.navigation.zone_nav.overlay_open);
+    let current_zone = |app: &App, ctx: &egui::Context| {
+        app.navigation
+            .zone_nav
+            .snapshot
+            .zone_for_focus(ctx.memory(|mem| mem.focused()))
+    };
+    assert_eq!(current_zone(&app, &ctx), Some(ZoneKind::TikzPreview));
+
+    // Ctrl+Tab cycles Preview -> Footer -> StatusBar -> wraps to TikzCode (default = tikz-code-input).
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::CTRL);
+    assert_eq!(current_zone(&app, &ctx), Some(ZoneKind::Footer));
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::CTRL);
+    assert_eq!(current_zone(&app, &ctx), Some(ZoneKind::StatusBar));
+    let code_frame = press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::CTRL);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(code_id));
+    let tokens = ThemeTokens::for_mode(false);
+    assert!(code_frame.shapes.iter().any(|clipped| {
+        matches!(
+            &clipped.shape,
+            egui::Shape::Rect(shape) if shape.stroke.color == tokens.accent && shape.stroke.width >= 2.0
+        )
+    }));
+
+    // Ctrl+Shift+Tab wraps backward from TikzCode to StatusBar -> Footer.
+    press_tikz_key(
+        &mut app,
+        &ctx,
+        egui::Key::Tab,
+        egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+    );
+    assert_eq!(current_zone(&app, &ctx), Some(ZoneKind::StatusBar));
+    press_tikz_key(
+        &mut app,
+        &ctx,
+        egui::Key::Tab,
+        egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+    );
+    assert_eq!(current_zone(&app, &ctx), Some(ZoneKind::Footer));
+}
+
+#[test]
+fn tikz_zone_scoped_tab_cycles_code_preview_and_footer_in_left_to_right_order() {
+    use crate::app::zone_nav::ZoneKind;
+
+    let ctx = setup_tikz_zone_ctx(false);
+    let mut app = new_app();
+    app.activate_tikz_tab();
+    app.tikz.source.code.clear();
+    let _ = stable_frame(&mut app, &ctx);
+
+    // Empty code: Footer skips disabled Preview and Save, leaving [tikz-engine, tikz-dpi].
+    let empty_footer = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::Footer)
+        .expect("tikz footer");
+    assert_eq!(empty_footer.control_ids.len(), 2);
+
+    // Non-empty code in standalone mode: Footer has 5 controls left-to-right.
+    app.tikz.source.code = TEST_CODE.into();
+    let _ = stable_frame(&mut app, &ctx);
+
+    // Zone 1 (TikzCode): Tab switches between tikz-code-input and Template without inserting '\t'.
+    tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
+    press_tikz_key(&mut app, &ctx, egui::Key::Num1, egui::Modifiers::NONE);
+    let code_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::TikzCode)
+        .unwrap()
+        .control_ids
+        .clone();
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(code_ids[1]));
+    run_tikz_frame(
+        &mut app,
+        &ctx,
+        vec![
+            zone_key_event(egui::Key::Tab, true, egui::Modifiers::NONE),
+            egui::Event::Text("\t".into()),
+        ],
+    );
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(code_ids[0]));
+    assert_eq!(app.tikz.source.code, TEST_CODE);
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(code_ids[1]));
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(code_ids[0]));
+
+    // Zone 2 (TikzPreview): zoom stays focused on Tab and adjusts with ArrowUp.
+    tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
+    press_tikz_key(&mut app, &ctx, egui::Key::Num2, egui::Modifiers::NONE);
+    let zoom_id = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::TikzPreview)
+        .unwrap()
+        .control_ids[0];
+    let zoom_before = app.persisted.tikz_zoom;
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(zoom_id));
+    press_tikz_key(&mut app, &ctx, egui::Key::ArrowUp, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(zoom_id));
+    assert!(app.persisted.tikz_zoom > zoom_before);
+
+    // Zone 3 (TikzFooter standalone): [tikz-engine, tikz-dpi, Preview, Save, Save menu] strictly left-to-right.
+    tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
+    press_tikz_key(&mut app, &ctx, egui::Key::Num3, egui::Modifiers::NONE);
+    let footer_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::Footer)
+        .unwrap()
+        .control_ids
+        .clone();
+    assert_eq!(footer_ids.len(), 5);
+    let left_positions: Vec<f32> = footer_ids
+        .iter()
+        .map(|id| {
+            ctx.read_response(*id)
+                .expect("footer widget rect")
+                .rect
+                .left()
+        })
+        .collect();
+    assert!(
+        left_positions.windows(2).all(|pair| pair[0] < pair[1]),
+        "expected left-to-right TikZ footer order, got {left_positions:?}"
+    );
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(footer_ids[0]));
+    for &expected in footer_ids.iter().skip(1) {
+        press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::NONE);
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(expected));
+    }
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(footer_ids[0]));
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert_eq!(
+        ctx.memory(|mem| mem.focused()),
+        Some(*footer_ids.last().unwrap())
+    );
+
+    // Office TikZ mode: [tikz-engine, tikz-dpi, tikz-width, Preview, Save & return].
+    app.office.is_tikz = true;
+    app.office.session = Some("tikz-session".into());
+    let _ = stable_frame(&mut app, &ctx);
+    let office_footer_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::Footer)
+        .unwrap()
+        .control_ids
+        .clone();
+    assert_eq!(office_footer_ids.len(), 5);
+    let office_lefts: Vec<f32> = office_footer_ids
+        .iter()
+        .map(|id| {
+            ctx.read_response(*id)
+                .expect("office footer rect")
+                .rect
+                .left()
+        })
+        .collect();
+    assert!(
+        office_lefts.windows(2).all(|pair| pair[0] < pair[1]),
+        "expected left-to-right Office TikZ footer order, got {office_lefts:?}"
+    );
+}
+
+#[test]
+fn tikz_template_modal_save_menu_and_dropdown_popup_take_precedence_over_zone_nav() {
+    let ctx = setup_tikz_zone_ctx(false);
+    let mut app = new_app();
+    app.activate_tikz_tab();
+    app.tikz.source.code = TEST_CODE.into();
+    let _ = stable_frame(&mut app, &ctx);
+
+    // 1. Template modal blocks Alt overlay and Ctrl+Tab while handling modal Tab & Esc.
+    app.open_tikz_template_modal();
+    let _ = stable_frame(&mut app, &ctx);
+    tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
+    assert!(!app.navigation.zone_nav.overlay_open);
+    let modal_focus_before = ctx.memory(|mem| mem.focused());
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::CTRL);
+    assert_eq!(ctx.memory(|mem| mem.focused()), modal_focus_before);
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_ne!(ctx.memory(|mem| mem.focused()), modal_focus_before);
+    press_tikz_key(&mut app, &ctx, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(app.tikz.template_draft.is_none());
+
+    // 2. Save menu blocks Alt overlay and Ctrl+Tab; Esc closes save menu.
+    app.tikz.save_menu_open = true;
+    let _ = stable_frame(&mut app, &ctx);
+    tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
+    assert!(!app.navigation.zone_nav.overlay_open);
+    let focus_before_menu = ctx.memory(|mem| mem.focused());
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::CTRL);
+    assert_eq!(ctx.memory(|mem| mem.focused()), focus_before_menu);
+    press_tikz_key(&mut app, &ctx, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!app.tikz.save_menu_open);
+
+    // 3. Open dropdown popup (tikz-engine) blocks Alt overlay and Ctrl+Tab until dismissed.
+    tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
+    press_tikz_key(&mut app, &ctx, egui::Key::Num3, egui::Modifiers::NONE);
+    press_tikz_key(&mut app, &ctx, egui::Key::Enter, egui::Modifiers::NONE);
+    assert!(egui::Popup::is_any_open(&ctx));
+    tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
+    assert!(!app.navigation.zone_nav.overlay_open);
+    let focus_in_popup = ctx.memory(|mem| mem.focused());
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::CTRL);
+    assert_eq!(ctx.memory(|mem| mem.focused()), focus_in_popup);
+    press_tikz_key(&mut app, &ctx, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!egui::Popup::is_any_open(&ctx));
+}

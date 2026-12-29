@@ -1,8 +1,8 @@
 //! Fixed batch options, conversion actions, and explicitly labeled run feedback.
 
-use crate::app::App;
 #[cfg(test)]
 use crate::app::AppTab;
+use crate::app::{zone_nav::ZoneKind, App};
 use crate::i18n::TextKey;
 use crate::{batch, perf::tooltip::attach_hover_text, theme, ui};
 use eframe::egui::{self, Vec2};
@@ -25,7 +25,7 @@ impl App {
                 ui.add_enabled_ui(!self.batch.batch_run.running, |ui| {
                     ui.label(self.tr(TextKey::BatchTarget));
                     let before_target = self.persisted.batch_target;
-                    ui::dropdown::Selector::new(
+                    let target_resp = ui::dropdown::Selector::new(
                         ui,
                         &mut self.palette.ui_icons,
                         tokens,
@@ -45,6 +45,7 @@ impl App {
                             );
                         }
                     });
+                    self.register_zone_response(ZoneKind::Footer, &target_resp);
                     if self.persisted.batch_target != before_target {
                         self.preferences.settings_dirty = true;
                     }
@@ -57,7 +58,7 @@ impl App {
                     } else {
                         TextKey::BatchAuto
                     });
-                    ui::dropdown::Selector::new(
+                    let font_mode_resp = ui::dropdown::Selector::new(
                         ui,
                         &mut self.palette.ui_icons,
                         tokens,
@@ -73,14 +74,23 @@ impl App {
                             ui::dropdown::select_value(ui, tokens, &mut fixed, choice, label);
                         }
                     });
+                    self.register_zone_response(ZoneKind::Footer, &font_mode_resp);
                     self.persisted.batch_font_pt = if fixed {
                         let mut font_pt = previous.unwrap_or(self.batch.batch_fixed_font_pt);
-                        ui.add(
+                        let font_resp = ui.add(
                             egui::DragValue::new(&mut font_pt)
                                 .range(4.0..=72.0)
                                 .speed(0.5)
                                 .suffix(point_suffix),
                         );
+                        ui::focus::paint_response_focus_ring(
+                            ui,
+                            &font_resp,
+                            theme::CONTROL_CORNER_RADIUS,
+                            tokens,
+                            false,
+                        );
+                        self.register_zone_response(ZoneKind::Footer, &font_resp);
                         Some(font_pt)
                     } else {
                         if let Some(font_pt) = previous {
@@ -92,7 +102,7 @@ impl App {
                         self.preferences.settings_dirty = true;
                     }
                     ui.add_space(theme::SPACE_MD);
-                    if attach_hover_text(
+                    let overwrite_resp = attach_hover_text(
                         ui::controls::accent_checkbox(
                             ui,
                             tokens,
@@ -101,41 +111,47 @@ impl App {
                             overwrite,
                         ),
                         self.tr(TextKey::BatchOverwriteTooltip),
-                    )
-                    .changed()
-                    {
+                    );
+                    self.register_zone_response(ZoneKind::Footer, &overwrite_resp);
+                    if overwrite_resp.changed() {
                         self.preferences.settings_dirty = true;
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.batch.batch_run.running {
                         let stopping = self.batch.batch_run.stop.load(Ordering::Relaxed);
-                        if ui
-                            .add_enabled(
-                                !stopping,
-                                egui::Button::new(self.tr(if stopping {
-                                    TextKey::BatchStopping
-                                } else {
-                                    TextKey::BatchStop
-                                }))
-                                .min_size(Vec2::new(112.0, theme::BUTTON_HEIGHT)),
-                            )
-                            .clicked()
-                        {
+                        let stop_resp = ui.add_enabled(
+                            !stopping,
+                            egui::Button::new(self.tr(if stopping {
+                                TextKey::BatchStopping
+                            } else {
+                                TextKey::BatchStop
+                            }))
+                            .min_size(Vec2::new(112.0, theme::BUTTON_HEIGHT)),
+                        );
+                        ui::focus::paint_response_focus_ring(
+                            ui,
+                            &stop_resp,
+                            theme::CONTROL_CORNER_RADIUS,
+                            tokens,
+                            false,
+                        );
+                        self.register_zone_response(ZoneKind::Footer, &stop_resp);
+                        if stop_resp.clicked() {
                             self.stop_batch();
                         }
                     } else {
                         let selected = self.selected_batch_count();
-                        if ui::buttons::icon_primary_button(
+                        let convert_resp = ui::buttons::icon_primary_button(
                             ui,
                             &mut self.palette.ui_icons,
                             tokens,
                             selected > 0,
                             "arrows-left-right",
                             &convert,
-                        )
-                        .clicked()
-                        {
+                        );
+                        self.register_zone_response(ZoneKind::Footer, &convert_resp);
+                        if convert_resp.clicked() {
                             self.start_batch();
                         }
                     }

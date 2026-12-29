@@ -1225,7 +1225,7 @@ fn fixed_pin_shortcut_is_read_only_in_taller_system_shortcuts_column() {
             }
             _ => None,
         })
-        .expect("system shortcut column should fit eleven fixed rows");
+        .expect("system shortcut column should fit fourteen fixed rows");
     assert!(pin.bottom() + 12.0 <= left.bottom());
 }
 

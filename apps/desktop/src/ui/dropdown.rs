@@ -184,6 +184,13 @@ impl<'ui> Selector<'ui> {
                 .ctx
                 .accesskit_node_builder(popup_id, |node| node.set_role(egui::Role::ListBox));
         }
+        super::focus::paint_response_focus_ring(
+            self.ui,
+            &response,
+            theme::CONTROL_CORNER_RADIUS,
+            self.tokens,
+            false,
+        );
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
 }

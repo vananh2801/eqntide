@@ -3,7 +3,7 @@
 mod diagnostics;
 mod updates;
 
-use crate::app::App;
+use crate::app::{zone_nav::ZoneKind, App};
 use crate::{
     i18n::TextKey,
     theme::{self, ThemeTokens},
@@ -18,7 +18,9 @@ impl App {
     /// Renders full-width application information, updates, and support cards in one scroll area.
     pub(super) fn draw_about_tab(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
-        self.draw_back_to_editor_button(ui);
+        let back_resp = self.draw_back_to_editor_button(ui);
+        self.register_zone_rect(ZoneKind::AboutContent, back_resp.rect);
+        self.register_zone_response(ZoneKind::AboutContent, &back_resp);
         let logo_size =
             ui::svg::physical_size(Vec2::splat(ABOUT_LOGO_SIZE), ui.ctx().pixels_per_point());
         if self
@@ -43,7 +45,7 @@ impl App {
             .as_ref()
             .expect("logo texture is initialized")
             .id();
-        ui::scroll::show_styled_scroll_area(
+        let scroll_output = ui::scroll::show_styled_scroll_area(
             ui,
             tokens,
             egui::ScrollArea::vertical()
@@ -102,6 +104,7 @@ impl App {
                 });
             },
         );
+        self.register_zone_rect(ZoneKind::AboutContent, scroll_output.inner_rect);
     }
 
     fn draw_about_metadata(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
@@ -143,7 +146,15 @@ impl App {
                             tokens.text_muted,
                         ));
                         if let Some(url) = url {
-                            ui.hyperlink_to(caption, url);
+                            let link_resp = ui.hyperlink_to(caption, url);
+                            ui::focus::paint_response_focus_ring(
+                                ui,
+                                &link_resp,
+                                theme::COMPACT_CORNER_RADIUS,
+                                tokens,
+                                false,
+                            );
+                            self.register_zone_response(ZoneKind::AboutContent, &link_resp);
                         } else {
                             ui.label(caption);
                         }

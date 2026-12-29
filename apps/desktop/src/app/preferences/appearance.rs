@@ -1,7 +1,7 @@
 //! Theme and language choices with immediate window updates.
 
 use crate::{
-    app::App,
+    app::{zone_nav::ZoneKind, App},
     i18n::TextKey,
     theme::{self, ThemeTokens},
     ui,
@@ -31,7 +31,10 @@ impl App {
                     ),
                 ] {
                     let selected = (choice == egui::Theme::Dark) == is_dark;
-                    if ui::controls::choice_button(ui, tokens, selected, label, tooltip) {
+                    let (response, changed) =
+                        ui::controls::choice_button(ui, tokens, selected, label, tooltip);
+                    self.register_zone_response(ZoneKind::SettingsContent, &response);
+                    if changed {
                         self.apply_theme(ui.ctx(), choice);
                     }
                 }
@@ -46,7 +49,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 for &lang in crate::i18n::Language::ALL {
                     let selected = self.persisted.language == lang;
-                    if ui::controls::choice_button(
+                    let (response, changed) = ui::controls::choice_button(
                         ui,
                         tokens,
                         selected,
@@ -55,7 +58,9 @@ impl App {
                             TextKey::SettingsLanguageOptionTooltip,
                             &[("language", lang.native_name())],
                         ),
-                    ) {
+                    );
+                    self.register_zone_response(ZoneKind::SettingsContent, &response);
+                    if changed {
                         self.apply_language(ui.ctx(), lang);
                     }
                 }

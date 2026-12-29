@@ -1,27 +1,34 @@
 //! Canvas painting behavior.
 
 use super::*;
+use crate::app::zone_nav::ZoneKind;
 use eframe::egui::emath::GuiRounding as _;
 
 impl App {
     /// Renders the central editor workspace: equation canvas and bottom LaTeX source box.
     pub(in crate::app) fn draw_editor(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::bottom("latex-panel")
+        let latex_rect = egui::Panel::bottom("latex-panel")
             .exact_size(LATEX_PANEL_HEIGHT)
             .show_separator_line(false)
             .frame(egui::Frame::NONE.inner_margin(egui::Margin {
                 top: CONTENT_PADDING,
                 ..Default::default()
             }))
-            .show(ui, |ui| self.draw_latex_panel(ui));
-        egui::CentralPanel::default()
+            .show(ui, |ui| self.draw_latex_panel(ui))
+            .response
+            .rect;
+        self.register_zone_rect(ZoneKind::LatexSource, latex_rect);
+        let canvas_rect = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
                 ui.add_enabled_ui(!self.source.draft_dirty, |ui| {
                     self.draw_canvas(ui);
                 });
-            });
+            })
+            .response
+            .rect;
+        self.register_zone_rect(ZoneKind::EquationCanvas, canvas_rect);
         self.sync_editor_focus(ui);
     }
 
@@ -129,11 +136,14 @@ impl App {
                     // Empty canvas space remains clickable without creating overflow.
                     let rect =
                         Rect::from_min_size(content_rect.min, viewport.size().max(content_size));
-                    let response = ui.interact(
-                        rect,
-                        egui::Id::unique("equation-canvas"),
-                        egui::Sense::click_and_drag(),
+                    let canvas_id = egui::Id::unique("equation-canvas");
+                    let response = ui.interact(rect, canvas_id, egui::Sense::click_and_drag());
+                    self.register_zone_control(
+                        ZoneKind::EquationCanvas,
+                        canvas_id,
+                        ui.is_enabled(),
                     );
+                    self.set_zone_default(ZoneKind::EquationCanvas, canvas_id);
                     let allow_pointer = !self.blocks_pin_canvas_pointer(ui.ctx());
                     if allow_pointer {
                         let pin_selection_label = self.tr(crate::i18n::TextKey::CanvasPinSelection);
@@ -326,6 +336,8 @@ impl App {
     /// Renders the synchronized multiline LaTeX source editor panel beneath the canvas.
     pub(in crate::app) fn draw_latex_panel(&mut self, ui: &mut egui::Ui) {
         let latex_id = Self::editor_focus_id(StartupFocus::Latex);
+        self.register_zone_control(ZoneKind::LatexSource, latex_id, ui.is_enabled());
+        self.set_zone_default(ZoneKind::LatexSource, latex_id);
         self.apply_source_pin_edit(ui.ctx());
         self.handle_source_pin_shortcut(ui);
         if self.is_pin_picker_open() || self.is_source_pin_picker_open() {

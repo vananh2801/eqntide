@@ -1,6 +1,6 @@
 //! Navigation, session status and warnings.
 
-use crate::app::AppTab;
+use crate::app::{zone_nav::ZoneKind, AppTab};
 use crate::settings::DocumentTarget;
 use crate::{app::App, i18n::TextKey, runtime, theme, ui};
 use eframe::egui::{self, Stroke, Vec2};
@@ -27,26 +27,44 @@ impl App {
             }
             dot_response
                 .on_hover_text(self.office.bridge_status.localized(self.persisted.language));
-            if !self.office.bridge_ready
-                && ui::buttons::compact_button(ui, self.tr(TextKey::CommonRetry)).clicked()
-            {
-                runtime::start_bridge(self.tx.clone());
-                self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
+            if !self.office.bridge_ready {
+                let retry_resp = ui::buttons::compact_button(ui, self.tr(TextKey::CommonRetry));
+                self.register_zone_response(ZoneKind::StatusBar, &retry_resp);
+                if retry_resp.clicked() {
+                    runtime::start_bridge(self.tx.clone());
+                    if retry_resp.clicked_by(egui::PointerButton::Primary) {
+                        if self.navigation.tab == AppTab::Editor {
+                            self.navigation.pending_focus_restore =
+                                Some(self.navigation.active_editor_focus);
+                        }
+                    } else {
+                        retry_resp.request_focus();
+                        self.mark_keyboard_focus_visible(ui.ctx());
+                    }
+                }
             }
-            if !self.office.queue.is_empty()
-                && !self.has_blocking_modal()
-                && !self.is_tikz_saving()
-                && ui::buttons::compact_button(
+            if !self.office.queue.is_empty() && !self.has_blocking_modal() && !self.is_tikz_saving()
+            {
+                let next_resp = ui::buttons::compact_button(
                     ui,
                     &self.tr_fmt(
                         TextKey::ShellNextSession,
                         &[("count", &self.office.queue.len().to_string())],
                     ),
-                )
-                .clicked()
-            {
-                self.request_next_session();
-                self.navigation.pending_focus_restore = Some(self.navigation.active_editor_focus);
+                );
+                self.register_zone_response(ZoneKind::StatusBar, &next_resp);
+                if next_resp.clicked() {
+                    self.request_next_session();
+                    if next_resp.clicked_by(egui::PointerButton::Primary) {
+                        if self.navigation.tab == AppTab::Editor {
+                            self.navigation.pending_focus_restore =
+                                Some(self.navigation.active_editor_focus);
+                        }
+                    } else {
+                        next_resp.request_focus();
+                        self.mark_keyboard_focus_visible(ui.ctx());
+                    }
+                }
             }
             let target_warning = if self.navigation.tab == AppTab::Editor {
                 let cache_hit = self.document.warning_cache.as_ref().is_some_and(
@@ -157,23 +175,28 @@ impl App {
                     self.tr(TextKey::ShellHideSidebar),
                 )
             };
-            if ui::buttons::navigation_icon_button(
+            let nav_resp = ui::buttons::navigation_icon_button(
                 ui,
                 self.theme_tokens(ui),
                 &mut self.palette.ui_icons,
                 icon,
                 label,
                 false,
-            )
-            .clicked()
-            {
+            );
+            self.register_zone_response(ZoneKind::StatusBar, &nav_resp);
+            if nav_resp.clicked() {
                 if self.navigation.tab != AppTab::Editor {
                     self.return_to_editor();
                 } else {
                     self.persisted.sidebar_collapsed = !self.persisted.sidebar_collapsed;
                     self.preferences.settings_dirty = true;
-                    self.navigation.pending_focus_restore =
-                        Some(self.navigation.active_editor_focus);
+                    if nav_resp.clicked_by(egui::PointerButton::Primary) {
+                        self.navigation.pending_focus_restore =
+                            Some(self.navigation.active_editor_focus);
+                    } else {
+                        nav_resp.request_focus();
+                        self.mark_keyboard_focus_visible(ui.ctx());
+                    }
                 }
             }
             ui::layout::vertical_separator(ui, self.theme_tokens(ui));
@@ -199,12 +222,17 @@ impl App {
                     label,
                     self.navigation.tab == tab,
                 );
+                self.register_zone_response(ZoneKind::StatusBar, &button);
                 if tab == AppTab::Settings {
                     crate::perf::diagnostics::scroll_sample("settings-button", || {
                         serde_json::json!([button.rect.center().x, button.rect.center().y])
                     });
                 }
                 if button.clicked() {
+                    if !button.clicked_by(egui::PointerButton::Primary) {
+                        button.request_focus();
+                        self.mark_keyboard_focus_visible(ui.ctx());
+                    }
                     if tab == AppTab::Tikz {
                         self.activate_tikz_tab();
                     } else {

@@ -66,6 +66,28 @@ pub(crate) fn primary_split_button(
                 menu.rect.y_range(),
                 Stroke::new(1.0, divider),
             );
+            super::focus::paint_response_focus_ring(
+                ui,
+                &primary,
+                egui::CornerRadius {
+                    nw: radius,
+                    sw: radius,
+                    ..egui::CornerRadius::ZERO
+                },
+                tokens,
+                true,
+            );
+            super::focus::paint_response_focus_ring(
+                ui,
+                &menu,
+                egui::CornerRadius {
+                    ne: radius,
+                    se: radius,
+                    ..egui::CornerRadius::ZERO
+                },
+                tokens,
+                true,
+            );
             (primary, menu.on_hover_text(menu_label))
         })
         .inner
@@ -123,9 +145,17 @@ pub(crate) fn primary_button(
     enabled: bool,
     label: &str,
 ) -> egui::Response {
-    primary_button_with(ui, tokens, enabled, |ui| {
+    let response = primary_button_with(ui, tokens, enabled, |ui| {
         ui.add(egui::Button::new(label).min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)))
-    })
+    });
+    super::focus::paint_response_focus_ring(
+        ui,
+        &response,
+        theme::CONTROL_CORNER_RADIUS,
+        tokens,
+        true,
+    );
+    response
 }
 
 /// Renders a standard-height primary action button with a theme-contrasted Tabler icon.
@@ -143,14 +173,30 @@ pub(crate) fn icon_primary_button(
         tokens.text_primary
     };
     let image = icons.image(ui.ctx(), icon, UI_ICON_SIZE, tint);
-    primary_button_with(ui, tokens, enabled, |ui| {
+    let response = primary_button_with(ui, tokens, enabled, |ui| {
         ui.add(egui::Button::new((image, label)).min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)))
-    })
+    });
+    super::focus::paint_response_focus_ring(
+        ui,
+        &response,
+        theme::CONTROL_CORNER_RADIUS,
+        tokens,
+        true,
+    );
+    response
 }
 
 /// Renders a standard-height secondary button.
 pub(crate) fn standard_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    ui.add(egui::Button::new(label).min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)))
+    let response = ui.add(egui::Button::new(label).min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)));
+    super::focus::paint_response_focus_ring(
+        ui,
+        &response,
+        theme::CONTROL_CORNER_RADIUS,
+        super::focus::resolve_tokens(ui),
+        false,
+    );
+    response
 }
 
 /// Renders a standard-height secondary button with a theme-tinted Tabler icon.
@@ -163,20 +209,38 @@ pub(crate) fn icon_standard_button(
 ) -> egui::Response {
     let tint = tokens.icon_tint(false, ui.is_enabled());
     let image = icons.image(ui.ctx(), icon, UI_ICON_SIZE, tint);
-    ui.add(egui::Button::new((image, label)).min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)))
+    let response =
+        ui.add(egui::Button::new((image, label)).min_size(Vec2::new(0.0, theme::BUTTON_HEIGHT)));
+    super::focus::paint_response_focus_ring(
+        ui,
+        &response,
+        theme::CONTROL_CORNER_RADIUS,
+        tokens,
+        false,
+    );
+    response
 }
 
 /// Renders a compact-height (`24px`) secondary button for dense toolbars and tree rows.
 pub(crate) fn compact_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = Vec2::new(theme::SPACE_MD, 3.0);
-        ui.add(
-            egui::Button::new(label)
-                .corner_radius(theme::COMPACT_CORNER_RADIUS)
-                .min_size(Vec2::new(0.0, theme::COMPACT_BUTTON_HEIGHT)),
-        )
-    })
-    .inner
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().button_padding = Vec2::new(theme::SPACE_MD, 3.0);
+            ui.add(
+                egui::Button::new(label)
+                    .corner_radius(theme::COMPACT_CORNER_RADIUS)
+                    .min_size(Vec2::new(0.0, theme::COMPACT_BUTTON_HEIGHT)),
+            )
+        })
+        .inner;
+    super::focus::paint_response_focus_ring(
+        ui,
+        &response,
+        theme::COMPACT_CORNER_RADIUS,
+        super::focus::resolve_tokens(ui),
+        false,
+    );
+    response
 }
 
 /// Renders the shared Back button used at the top of secondary views.
@@ -215,5 +279,12 @@ pub(crate) fn navigation_icon_button(
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
     });
+    super::focus::paint_response_focus_ring(
+        ui,
+        &response,
+        theme::CONTROL_CORNER_RADIUS,
+        tokens,
+        false,
+    );
     response.on_hover_text(label)
 }

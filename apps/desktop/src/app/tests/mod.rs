@@ -18,3 +18,4 @@ mod standalone_save_tests;
 mod svg_icon_tests;
 mod svg_paint_tests;
 mod update_tests;
+mod zone_nav_tests;

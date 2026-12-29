@@ -1,7 +1,7 @@
 //! Toolbar, rendered slot previews and pointer gestures.
 
 use super::{normalize, App, Placement, PIN_BUTTON_WIDTH};
-use crate::i18n::TextKey;
+use crate::{app::zone_nav::ZoneKind, i18n::TextKey, theme, ui};
 use eframe::egui::{self, Vec2};
 
 impl App {
@@ -77,6 +77,14 @@ impl App {
             })
             .inner
             .on_hover_text(hint);
+        ui::focus::paint_response_focus_ring(
+            ui,
+            &response,
+            theme::CONTROL_CORNER_RADIUS,
+            tokens,
+            false,
+        );
+        self.register_zone_response(ZoneKind::Footer, &response);
         if response.clicked() && self.pins.selection_drag.is_none() {
             if self.pins.open {
                 if !self.has_pin_removal_confirmation() {

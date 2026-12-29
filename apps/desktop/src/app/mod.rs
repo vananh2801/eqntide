@@ -44,6 +44,7 @@ mod session;
 mod shell;
 mod state;
 mod tikz;
+mod zone_nav;
 pub(crate) use tikz::CompileCompletion;
 
 #[cfg(test)]
@@ -489,6 +490,7 @@ impl App {
                 menu_navigation: Default::default(),
                 native_ime_state: Default::default(),
                 footer_zoom_rect: None,
+                zone_nav: Default::default(),
             },
             palette: PaletteState {
                 palette_atlas: None,

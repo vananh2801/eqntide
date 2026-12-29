@@ -23,6 +23,7 @@ mod redesign_status_cases;
 mod tree_hover_cases;
 mod tree_selection_cases;
 mod tree_visual_cases;
+mod zone_nav_cases;
 
 #[track_caller]
 fn batch_checkbox_rect(output: &egui::FullOutput, label: &str) -> Rect {

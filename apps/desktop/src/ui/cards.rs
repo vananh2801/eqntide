@@ -15,27 +15,32 @@ pub(crate) fn full_width_card<R>(
     })
 }
 
-/// Draws a pair of choices and reports a selection change.
+/// Draws a pair of choices and reports `(button_responses, selection_changed)`.
 pub(crate) fn draw_binary_choice_card<T: Copy + Eq>(
     ui: &mut egui::Ui,
     tokens: ThemeTokens,
     title: &str,
     choices: [(T, &str, &str); 2],
     current: &mut T,
-) -> bool {
+) -> ([egui::Response; 2], bool) {
     let mut changed = false;
-    full_width_card(ui, tokens, |ui| {
+    let responses = full_width_card(ui, tokens, |ui| {
         ui.label(theme::section_heading_text(title));
         ui.add_space(theme::SPACE_XS);
         ui.horizontal(|ui| {
-            for (choice, label, tooltip) in choices {
+            choices.map(|(choice, label, tooltip)| {
                 let selected = *current == choice;
-                if super::controls::choice_button(ui, tokens, selected, label, tooltip) {
+                let (response, clicked_new) =
+                    super::controls::choice_button(ui, tokens, selected, label, tooltip);
+                if clicked_new {
                     *current = choice;
                     changed = true;
                 }
-            }
-        });
-    });
-    changed
+                response
+            })
+        })
+        .inner
+    })
+    .inner;
+    (responses, changed)
 }
