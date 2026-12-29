@@ -255,7 +255,8 @@ function ToggleLatex(captured) {
                     }
                     if (!toggleDocumentIsCurrent(doc)) return;
                     validateWriterSource(equationSource, action.document);
-                    var clean = snip.result.trim();
+                    var source = String(snip.result);
+                    var clean = /[\r\n\v]/.test(source) && source.trim() ? source : source.trim();
                     var omathObj = null;
                     try { if (eqIsOmml && eqRange.OMaths.Count) omathObj = eqRange.OMaths.Item(1); } catch (_) {}
                     var isDisplay = isWriterCenterlineEquation(doc, eqRange, eqIsOmml, omathObj);

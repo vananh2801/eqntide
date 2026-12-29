@@ -400,6 +400,8 @@ class PowerPointRibbonTests(unittest.TestCase):
         self.assertLess(replacement.index('Shapes.AddTextbox'), replacement.index('CommitPptSourceRemoval'))
         self.assertIn('RequireReplaceablePptShape slide, shp', replacement)
         self.assertIn('PPT_RECOVERY_REQUIRED', source)
+        self.assertIn('Then delimiter = "$$"', source)
+        self.assertIn('delimiter & latexText & delimiter', source)
         self.assertNotRegex(source, r'\.Undo(?:\s|\()')
 
     def test_toggle_latex_skips_native_omml_without_aborting_mixed_selections(self):

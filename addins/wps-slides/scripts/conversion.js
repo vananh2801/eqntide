@@ -48,7 +48,8 @@ function addSlideSourceTextbox(slide, text, left, top, width, fontPt, height) {
 }
 
 function addLatexTextbox(slide, latex, left, top, width, fontPt, height) {
-  return addSlideSourceTextbox(slide, "$" + latex + "$", left, top, width, fontPt, height);
+  var delimiter = /[\r\n\v]/.test(latex) ? "$$" : "$";
+  return addSlideSourceTextbox(slide, delimiter + latex + delimiter, left, top, width, fontPt, height);
 }
 
 function applyEquationShapeToLatex(shape, meta, latex, summary, actionId, selectBox, snapshot, actionContext) {

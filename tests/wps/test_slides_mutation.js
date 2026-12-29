@@ -317,7 +317,7 @@ test('CO02: multiline LaTeX normalizes LF to CR in addLatexTextbox', () => {
   };
   controller.applyEquationShapeToLatex(source, controller.readMeta(source), 'a\\\nb', summary, 'multiline', false);
   assert.equal(summary.converted, 1);
-  assert.equal(host.main.list[0].text, '$a\\\rb$');
+  assert.equal(host.main.list[0].text, '$$a\\\rb$$');
 });
 
 test('RB04: EMF with bad dimensions is cleaned up and falls back to PNG', () => {

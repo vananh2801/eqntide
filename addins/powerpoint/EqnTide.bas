@@ -1075,7 +1075,10 @@ End Sub
 
 Private Function TryReplacePptPicture(ByVal slide As Object, ByVal shape As Object, ByVal latexText As String, ByVal fontPt As Single, ByRef errorText As String) As Boolean
     On Error GoTo Failed
-    ReplacePptPictureWithTextbox slide, shape, "$" & latexText & "$", fontPt
+    Dim delimiter As String
+    delimiter = "$"
+    If InStr(latexText, vbCr) Or InStr(latexText, vbLf) Or InStr(latexText, Chr$(11)) Then delimiter = "$$"
+    ReplacePptPictureWithTextbox slide, shape, delimiter & latexText & delimiter, fontPt
     TryReplacePptPicture = True
     Exit Function
 Failed:

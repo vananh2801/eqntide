@@ -78,7 +78,7 @@ function scanLatexFixture(text) {
             utf16_start: pos,
             utf16_end: close + 2,
             raw: text.slice(pos, close + 2),
-            latex: inner.trim(),
+            latex: /[\r\n\v]/.test(inner) ? inner : inner.trim(),
             delimiter: '$$'
           });
           pos = close + 2;
@@ -116,7 +116,7 @@ function scanLatexFixture(text) {
             utf16_start: pos,
             utf16_end: close + 2,
             raw: text.slice(pos, close + 2),
-            latex: inner.trim(),
+            latex: /[\r\n\v]/.test(inner) ? inner : inner.trim(),
             delimiter: '\\['
           });
           pos = close + 2;
@@ -745,6 +745,32 @@ test('6. Collapsed caret spans multi-paragraph $$...$$ block and stops at blank 
     paras.map(p => [p.text, p.alignment]),
     [['Intro\r', 0], ['\r', 0], ['\u0001\r', 1], ['\r', 0], ['Outro\r', 0]]
   );
+
+  const index = multiHost.getText().indexOf('\u0001');
+  multiHost.select(multiHost.range(index, index + 1));
+  multiCtl.context.ToggleLatex();
+  flush(multiCtl.clock);
+  assert.equal(multiHost.getText(), 'Intro\r\r$$\rx + y = 1\r$$\r\rOutro\r');
+
+  // Clicked collapsed equation with LF-separated multiline source keeps breaks and normalizes LF to CR.
+  const lfHost = createParagraphHost([{ text: '\u0001\r', format: { Alignment: 1 } }]);
+  lfHost.addMathType(0, '\n\\begin{matrix}\n  x \\\\\n  y\n\\end{matrix}\n');
+  const lfCtl = createController(lfHost);
+  const clickedRange = lfHost.range(0, 0);
+  lfHost.app.Selection = {
+    get Start() { return 0; },
+    get End() { return 0; },
+    get Range() { return clickedRange; },
+    get Text() { return ''; },
+    get Font() { return clickedRange.Font; },
+    get InlineShapes() { return lfHost.doc.InlineShapes; },
+    get OMaths() { return clickedRange.OMaths; },
+    get Fields() { return clickedRange.Fields; },
+    get Paragraphs() { return clickedRange.Paragraphs; }
+  };
+  lfCtl.context.ToggleLatex();
+  flush(lfCtl.clock);
+  assert.equal(lfHost.getText(), '$$\r\\begin{matrix}\r  x \\\\\r  y\r\\end{matrix}\r$$\r');
 
   // Blank paragraph stops expansion so unclosed $$ is not matched across blank line.
   const blankHost = createParagraphHost([

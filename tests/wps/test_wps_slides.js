@@ -253,6 +253,7 @@ function makeEnv(options = {}) {
       else if (raw.startsWith('\\[')) { delimiter = '\\['; inner = raw.slice(2, -2).trim(); }
       else if (raw.startsWith('\\(')) { delimiter = '\\('; inner = raw.slice(2, -2).trim(); }
       if (!inner) continue;
+      if (/[\r\n\v]/.test(raw)) inner = raw.slice(2, -2);
       matches.push({ utf16_start: found.index, utf16_end: found.index + raw.length, raw, latex: inner, delimiter });
     }
     let enclosing_index = null;
@@ -838,6 +839,19 @@ test('ToggleLatex turns a selected EqnTide picture into a $...$ textbox at its c
   assert.equal(host.main.list[0].kind, 'picture');
   assert.equal(host.main.list[0].tagMap.get('EQNTIDE_LATEX'), 'x^2');
   assert.deepEqual(env.alerts, []);
+});
+
+test('ToggleLatex sends the multiline body and removes the original delimited range', async () => {
+  const { c, env, host } = setup();
+  const box = host.addShape(host.main, 'textbox', 20, 20, 200, 100);
+  const body = '\r\\begin{matrix}\r  x \\\\\r  y\r\\end{matrix}\r';
+  box.text = '$$' + body + '$$';
+  host.selection = host.shapeSelection([box]);
+  c.ToggleLatex();
+  await settle(env);
+  assert.equal(requestsTo(env, 'POST', '/convert/snippets')[0].body.items[0].data, body);
+  assert.equal(host.main.list.length, 1);
+  assert.equal(host.main.list[0].kind, 'picture');
 });
 
 test('ToggleLatex uses pictures when the shared target is OMML', async () => {

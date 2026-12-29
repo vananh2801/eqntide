@@ -4170,7 +4170,8 @@ Private Sub InsertWordTikzPicture(ByVal target As Object, ByRef diagram As TikzR
     ElseIf snapshot.Finish > snapshot.Start Then
         Set originalText = snapshot.Anchor.Duplicate
         originalText.SetRange snapshot.Start + 1, snapshot.Start + 1 + (snapshot.Finish - snapshot.Start)
-        originalText.Delete
+        ' Range.Delete can leave a blank paragraph after multiline source.
+        originalText.Text = ""
     End If
     snapshot.Phase = "committed"
     ReleaseWordMutation snapshot

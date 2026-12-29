@@ -296,13 +296,13 @@ class WordRibbon(unittest.TestCase):
                          'InlineShapes.AddPicture(diagram.PngPath, False, True, insertAt)',
                          'picture.Width = diagram.WidthPt', 'picture.Height = diagram.HeightPt',
                          'picture.AlternativeText = tikzTag', 'picture.Range.Font.Position = 0',
-                         'ElseIf snapshot.Finish > snapshot.Start Then', 'originalText.Delete'):
+                         'ElseIf snapshot.Finish > snapshot.Start Then', 'originalText.Text = ""'):
             self.assertIn(fragment, picture)
         self.assertNotRegex(picture, r'\.Position\s*=\s*-')
         for dimension in ('Width', 'Height'):
             self.assertIn(f'Abs(picture.{dimension} - diagram.{dimension}Pt) > 1#', picture)
         self.assertLess(picture.index('Word could not verify'), picture.index('sourcePicture.Delete'))
-        self.assertLess(picture.index('Word could not verify'), picture.index('originalText.Delete'))
+        self.assertLess(picture.index('Word could not verify'), picture.index('originalText.Text = ""'))
         with zipfile.ZipFile(ROOT / 'addins/word/EqnTide.dotm', 'r') as dotm:
             vba_data = dotm.read('word/vbaData.xml').decode('utf-8')
         for macro_name in ('InsertTikzMacro', 'EditTikzMacro', 'ToggleTikzMacro'):

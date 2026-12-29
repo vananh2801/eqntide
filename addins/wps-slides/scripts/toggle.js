@@ -161,7 +161,7 @@ function ToggleLatex(captured) {
           } catch (_) {}
           textItems.push({
             id: String(textItems.length),
-            data: match.raw,
+            data: match.isDisplay ? match.latex : match.raw,
             from: "latex",
             to: "picture",
             font_pt: matchFontPt,

@@ -288,6 +288,7 @@ function replaceEquationWithLatex(doc, start, end, latex, precheckedIsOmml, sour
       }
     } catch (_) {}
     if (tikzTag) throw new Error("The equation span overlaps a TikZ image.");
+    latex = String(latex).replace(/\r\n|\n/g, "\r");
     withWriterMutation(doc, target, function () {
       target.Text = latex;
       if (latex.slice(0, 2) === "$$") centerWriterParagraph(doc.Range(start, start + latex.length));

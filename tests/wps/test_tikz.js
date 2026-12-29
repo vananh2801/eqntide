@@ -8,6 +8,7 @@ const { writerHost, writerController } = require('./helpers/writer_host');
 const { setup: slidesSetup, tagEquation } = require('./test_wps_slides');
 
 const block = name => '\\begin{tikzpicture}\r\\draw (' + name + ');\r\\end{tikzpicture}';
+const editorCode = raw => raw.replace(/\r\n?|\v/g, '\n');
 const png = '/tmp/eqntide-tikz.png';
 const payload = (code) => ({ v: 1, code, template: 'standalone', engine: 'pdflatex', dpi: 300, background: 'transparent' });
 const tag = code => 'EqnTideTikZ:' + JSON.stringify(payload(code));
@@ -58,12 +59,13 @@ function bridge(context, clock, sourceApp) {
       const start = text.indexOf(raw, from);
       assert.ok(start >= 0);
       from = start + raw.length;
-      return { utf16_start: start, utf16_end: from, raw, code: raw };
+      return { utf16_start: start, utf16_end: from, raw, code: editorCode(raw) };
     });
     const enclosing = caret === null ? -1 : matches.findIndex(item => item.utf16_start <= caret && item.utf16_end >= caret);
     request('/analyze/tikz').respond(200, { status: 'ok', matches, enclosing_index: enclosing < 0 ? null : enclosing });
   }
-  function compile(code, success) {
+  function compile(raw, success) {
+    const code = editorCode(raw);
     const posted = body('/tikz/compile');
     assert.ok(posted.action_id);
     assert.deepEqual(posted, { code, action_id: posted.action_id, source_app: sourceApp, operation: 'toggle_tikz' });
@@ -385,7 +387,7 @@ test('Writer Toggle TikZ compiles UTF-16 spans in reverse and isolates a 422 res
   http.compile(invalid, false);
   http.compile(first, true);
   assert.equal(story.text, '🖊 $x$ \u0001 / ' + invalid + ' / \u0001\r');
-  assert.deepEqual(pictureTags(story), [tag(last), tag(first)]);
+  assert.deepEqual(pictureTags(story), [tag(editorCode(last)), tag(editorCode(first))]);
   assert.deepEqual(http.body('/dialog/notify').stats, { found: 3, converted: 2, skipped: 1 });
   assert.equal(http.byPath('/session/open').length, 0);
 });
@@ -573,7 +575,7 @@ test('Slides Toggle TikZ compiles selected UTF-16 spans and keeps failed blocks 
   http.compile(invalid, false);
   http.compile(first, true);
   assert.equal(box.text, prefix + ' / ' + invalid + ' /  outside ' + first);
-  assert.deepEqual(host.main.list.filter(shape => shape.kind === 'picture').map(parsedTag).map(meta => meta.code).sort(), [first, last]);
+  assert.deepEqual(host.main.list.filter(shape => shape.kind === 'picture').map(parsedTag).map(meta => meta.code).sort(), [editorCode(first), editorCode(last)]);
   assert.deepEqual(http.body('/dialog/notify').stats, { found: 3, converted: 2, skipped: 1 });
 });
 
@@ -592,7 +594,7 @@ test('Slides Toggle TikZ at a caret supplies UTF-16 offsets and replaces a TikZ-
   http.compile(code, true);
   assert.equal(host.main.list.length, 1);
   assert.equal(host.main.list[0].kind, 'picture');
-  assert.equal(host.main.list[0].AlternativeText, tag(code));
+  assert.equal(host.main.list[0].AlternativeText, tag(editorCode(code)));
 });
 
 test('Slides Toggle TikZ ignores a late compile result after the presentation closes', () => {

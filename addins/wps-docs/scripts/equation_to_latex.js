@@ -575,7 +575,8 @@ function runEquationToLatexBatch(doc, selection, eqTargets, report, finish, acti
           for (var cIdx = 0; cIdx < chunkEntries.length; cIdx++) {
             var res = byId[chunkEntries[cIdx].id] || null;
             if (res && res.ok && res.status === 200 && res.result) {
-              chunkEntries[cIdx].latex = String(res.result).trim();
+              var source = String(res.result);
+              chunkEntries[cIdx].latex = /[\r\n\v]/.test(source) && source.trim() ? source : source.trim();
             } else if (res) {
               var itemErr = res.error || ("HTTP " + res.status);
               if (res.status === 422 && !firstUnsupported) firstUnsupported = itemErr;
