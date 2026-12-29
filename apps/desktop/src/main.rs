@@ -1,6 +1,6 @@
 //! Native Rust desktop. No webview, JavaScript runtime, or MathLive dependency.
 #![forbid(unsafe_code)]
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod app;
 mod batch;
