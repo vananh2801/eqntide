@@ -294,7 +294,7 @@ impl RunningState {
         raw_input.viewports =
             std::iter::once((egui::ViewportId::ROOT, self.viewport_info.clone())).collect();
 
-        self.app.prepare_wheel_input(&self.egui_ctx, &mut raw_input);
+        eframe::App::raw_input_hook(&mut self.app, &self.egui_ctx, &mut raw_input);
         let close_requested = raw_input.viewport().close_requested();
         let pass = self.egui_ctx.cumulative_pass_nr();
         let start = Instant::now();

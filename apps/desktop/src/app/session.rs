@@ -87,7 +87,10 @@ impl App {
         } else {
             (None, None)
         };
-        let clean_latex = latex.filter(|src| !src.trim().is_empty());
+        let normalized = latex
+            .filter(|src| !src.trim().is_empty())
+            .map(eqntide::latex::normalize_source_lines);
+        let clean_latex = normalized.as_deref();
         let result = if !xml.trim().is_empty() {
             MathNode::parse(xml)
         } else if let Some(latex_src) = clean_latex {

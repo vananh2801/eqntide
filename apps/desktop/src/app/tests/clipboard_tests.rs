@@ -120,3 +120,18 @@ fn latex_source_clipboard_paste_and_copy_round_trip() {
         .iter()
         .any(|cmd| matches!(cmd, egui::OutputCommand::CopyText(text) if text == "a^2+b^2")));
 }
+
+#[test]
+fn pasted_and_reopened_equation_lines_keep_row_commands() {
+    let mut app = crate::app::tests::helpers::app();
+    let source = "\\begin{matrix}\r  x \\\\\r\n  y\n\\end{matrix}";
+    let expected = "\\begin{matrix}\n  x \\\\\n  y\n\\end{matrix}";
+    let mut input = egui::RawInput {
+        events: vec![egui::Event::Paste(source.into())],
+        ..Default::default()
+    };
+    eframe::App::raw_input_hook(&mut app, &egui::Context::default(), &mut input);
+    assert_eq!(input.events, vec![egui::Event::Paste(expected.into())]);
+    assert!(app.load_math("", Some(source), None));
+    assert_eq!(app.source.latex, expected);
+}

@@ -697,6 +697,13 @@ impl App {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        for event in &mut raw_input.events {
+            if let egui::Event::Paste(text) = event {
+                if text.contains(['\r', '\u{000b}']) {
+                    *text = eqntide::latex::normalize_source_lines(text);
+                }
+            }
+        }
         self.prepare_wheel_input(ctx, raw_input);
     }
 

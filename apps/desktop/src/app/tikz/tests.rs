@@ -314,12 +314,14 @@ fn non_edit_requests_can_use_the_existing_preview() {
 fn office_edit_regenerates_preview_with_or_without_cached_png() {
     let ctx = egui::Context::default();
     let original = metadata();
-    let cached = eqntide::base64_encode(&png_with_metadata(&original));
+    let mut legacy = original.clone();
+    legacy.code = legacy.code.replace('\n', "\r");
+    let cached = eqntide::base64_encode(&png_with_metadata(&legacy));
     for preview in [Some(cached), None] {
         let mut app = new_app();
         let snapshot = serde_json::json!({
             "state": "waiting", "kind": "tikz", "operation": "edit", "source_app": "word",
-            "tikz_code": original.code, "tikz_template": original.template,
+            "tikz_code": legacy.code, "tikz_template": original.template,
             "tikz_engine": original.engine, "tikz_dpi": original.dpi,
             "tikz_background": original.background, "tikz_preview_png_base64": preview,
         });

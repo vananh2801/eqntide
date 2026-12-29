@@ -30,7 +30,7 @@ impl App {
             .filter(|code| !code.trim().is_empty());
         let source = TikzSourceMetadata {
             v: tikz::TIKZ_METADATA_VERSION,
-            code: code.unwrap_or(INITIAL_CODE).to_owned(),
+            code: eqntide::latex::normalize_source_lines(code.unwrap_or(INITIAL_CODE)),
             template: value["tikz_template"]
                 .as_str()
                 .filter(|template| preview.is_some() || !template.is_empty())
