@@ -447,6 +447,10 @@ pub struct AnalyzeLatexRequest {
     pub mode: Option<String>,
     #[serde(default)]
     pub max_match_len: Option<usize>,
+    #[serde(default)]
+    pub selection_start_utf16: Option<usize>,
+    #[serde(default)]
+    pub selection_end_utf16: Option<usize>,
 }
 
 /// Delimited LaTeX span found in text with exact UTF-16 code-unit bounds.

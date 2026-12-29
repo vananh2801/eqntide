@@ -151,6 +151,8 @@ impl<'input> From<&'input super::protocol::AnalyzeLatexRequest>
             caret_utf16: request.caret_utf16,
             mode: request.mode.clone(),
             max_match_len: request.max_match_len,
+            selection_start_utf16: request.selection_start_utf16,
+            selection_end_utf16: request.selection_end_utf16,
         }
     }
 }

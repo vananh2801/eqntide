@@ -1530,6 +1530,86 @@ fn analyze_latex_http_route_returns_utf16_offsets_caret_and_bare_status() {
 }
 
 #[test]
+fn analyze_latex_http_route_excludes_tikz_and_validates_selection_window() {
+    let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
+    let addr = server.addr();
+    let token = server.auth_token().to_owned();
+    let post = |body: &str| {
+        send_raw_http(
+            addr,
+            &format!(
+                "POST /analyze/latex HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    };
+
+    // 1. Backward-compatible request without selection window excludes tikzpicture blocks.
+    let story = concat!(
+        "Before $a$\n",
+        "\\begin{tikzpicture}\n",
+        "  \\node at (0,0) {$x^2$};\n",
+        "\\end{tikzpicture}\n",
+        "After $b$",
+    );
+    let legacy_resp = post(&serde_json::json!({ "text": story }).to_string());
+    assert_eq!(legacy_resp.status, 200, "{}", legacy_resp.body);
+    let legacy_parsed: AnalyzeLatexResponse = serde_json::from_str(&legacy_resp.body).unwrap();
+    assert_eq!(
+        legacy_parsed
+            .matches
+            .iter()
+            .map(|item| item.raw.as_str())
+            .collect::<Vec<_>>(),
+        ["$a$", "$b$"]
+    );
+    assert!(!legacy_parsed.is_bare_latex);
+
+    // 2. Full tikzpicture selection returns empty matches and is_bare_latex: false.
+    let tikz_only = "\\begin{tikzpicture}\n  \\draw (0,0) -- (1,1);\n\\end{tikzpicture}";
+    let tikz_resp = post(&serde_json::json!({ "text": tikz_only }).to_string());
+    assert_eq!(tikz_resp.status, 200);
+    let tikz_parsed: AnalyzeLatexResponse = serde_json::from_str(&tikz_resp.body).unwrap();
+    assert!(tikz_parsed.matches.is_empty());
+    assert!(!tikz_parsed.is_bare_latex);
+
+    // 3. Valid selection window crossing into tikzpicture returns outer match with relative offsets.
+    let inner_line = r"  \node at (0,0) {$x^2$};";
+    let cross_start = "Before ".encode_utf16().count();
+    let cross_end = story[..story.find(inner_line).unwrap() + inner_line.len()]
+        .encode_utf16()
+        .count();
+    let win_resp = post(
+        &serde_json::json!({
+            "text": story,
+            "selection_start_utf16": cross_start,
+            "selection_end_utf16": cross_end,
+            "mode": "delimited"
+        })
+        .to_string(),
+    );
+    assert_eq!(win_resp.status, 200, "{}", win_resp.body);
+    let win_parsed: AnalyzeLatexResponse = serde_json::from_str(&win_resp.body).unwrap();
+    assert_eq!(win_parsed.matches.len(), 1);
+    assert_eq!(win_parsed.matches[0].raw, "$a$");
+    assert_eq!(win_parsed.matches[0].utf16_start, 0);
+    assert_eq!(win_parsed.matches[0].utf16_end, 3);
+    assert!(!win_parsed.is_bare_latex);
+
+    // 4. Invalid window bounds -> HTTP 400.
+    let total_utf16 = story.encode_utf16().count();
+    for bad_payload in [
+        serde_json::json!({ "text": story, "selection_start_utf16": 0 }),
+        serde_json::json!({ "text": story, "selection_end_utf16": 5 }),
+        serde_json::json!({ "text": story, "selection_start_utf16": 5, "selection_end_utf16": 3 }),
+        serde_json::json!({ "text": story, "selection_start_utf16": 0, "selection_end_utf16": total_utf16 + 1 }),
+    ] {
+        let bad_resp = post(&bad_payload.to_string());
+        assert_eq!(bad_resp.status, 400, "payload={bad_payload}");
+    }
+}
+
+#[test]
 fn convert_snippets_http_route_runs_in_parallel_enforces_limits_and_emits_diagnostics() {
     let server = start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).unwrap();
     let addr = server.addr();

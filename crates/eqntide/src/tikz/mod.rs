@@ -9,6 +9,7 @@ mod template;
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) use analyze::find_tikzpicture_byte_spans;
 pub use analyze::{analyze_tikz_spans, TikzAnalyzeResult, TikzMatch};
 pub use compiler::{
     compile_tikz_png, compile_tikz_svg, detect_available_tex_engines, TikzCompileError,

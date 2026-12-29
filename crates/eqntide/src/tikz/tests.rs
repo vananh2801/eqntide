@@ -290,3 +290,48 @@ fn office_breaks_end_comments_without_shifting_raw_spans() {
         "\\begin{tikzpicture}\n% note\n  \\draw (0,0) -- (1,1);\n\n\\end{tikzpicture}"
     );
 }
+
+#[test]
+fn find_tikzpicture_byte_spans_handles_options_nesting_comments_escapes_and_wrappers() {
+    assert!(find_tikzpicture_byte_spans("no pictures here").is_empty());
+
+    let tex_doc = concat!(
+        "\\documentclass{article}\n",
+        "\\begin{document}\n",
+        "Before $a$\n",
+        "\\begin{tikzpicture}[scale=1.5]\n",
+        "  % \\end{tikzpicture} ignored in comment\r",
+        "  \\node at (0,0) {$x^2$};\u{000b}",
+        "  \\begin{tikzpicture}\n",
+        "    \\draw (0,0) -- (1,1);\n",
+        "  \\end{tikzpicture}\n",
+        "\\end{tikzpicture}\n",
+        "Middle $b$\n",
+        "\\\\begin{tikzpicture}\n",
+        "\\begin{tikzpicture}\n",
+        "  % unclosed trailing block\n",
+        "After $c$\n",
+        "\\end{document}",
+    );
+    let spans = find_tikzpicture_byte_spans(tex_doc);
+    assert_eq!(spans.len(), 1);
+    let (start, end) = spans[0];
+    let extracted = &tex_doc[start..end];
+    assert!(extracted.starts_with(r"\begin{tikzpicture}[scale=1.5]"));
+    assert!(extracted.ends_with(r"\end{tikzpicture}"));
+    assert!(extracted.contains(r"\draw (0,0) -- (1,1);"));
+    assert!(!extracted.contains("Before $a$"));
+    assert!(!extracted.contains("Middle $b$"));
+
+    // Escaped backslash before `\` still starts a real `tikzpicture`, while single `\` + `\` escapes it.
+    let escaped = concat!(
+        "\\\\begin{tikzpicture}\\end{tikzpicture} ",
+        "\\\\\\begin{tikzpicture}\\draw (0,0);\\end{tikzpicture}",
+    );
+    let escaped_spans = find_tikzpicture_byte_spans(escaped);
+    assert_eq!(escaped_spans.len(), 1);
+    assert_eq!(
+        &escaped[escaped_spans[0].0..escaped_spans[0].1],
+        r"\begin{tikzpicture}\draw (0,0);\end{tikzpicture}"
+    );
+}

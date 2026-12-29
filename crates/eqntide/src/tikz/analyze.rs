@@ -83,12 +83,7 @@ pub fn analyze_tikz_spans(text: &str, caret_utf16: Option<usize>) -> TikzAnalyze
                 .unwrap_or(remaining.len());
             end.advance(&remaining[..newline]);
         } else {
-            let mut chars = remaining.chars();
-            let first = chars.next().expect("nonempty input");
-            let mut len = first.len_utf8();
-            if first == '\\' {
-                len += chars.next().map_or(0, char::len_utf8);
-            }
+            let len = next_non_comment_token_len(remaining);
             end.advance(&remaining[..len]);
         }
     }
@@ -116,6 +111,46 @@ pub fn analyze_tikz_spans(text: &str, caret_utf16: Option<usize>) -> TikzAnalyze
     }
 }
 
+/// Find byte spans `(start, end)` of complete `\begin{tikzpicture}...\end{tikzpicture}` blocks.
+pub(crate) fn find_tikzpicture_byte_spans(text: &str) -> Vec<(usize, usize)> {
+    if !text.contains(PICTURE_BEGIN) {
+        return Vec::new();
+    }
+
+    let mut spans = Vec::new();
+    let mut picture_start = 0usize;
+    let mut picture_depth = 0usize;
+    let mut pos = 0usize;
+
+    while pos < text.len() {
+        let remaining = &text[pos..];
+        if remaining.starts_with(PICTURE_BEGIN) {
+            if picture_depth == 0 {
+                picture_start = pos;
+            }
+            picture_depth += 1;
+            pos += PICTURE_BEGIN.len();
+        } else if remaining.starts_with(PICTURE_END) {
+            pos += PICTURE_END.len();
+            if picture_depth > 0 {
+                picture_depth -= 1;
+                if picture_depth == 0 {
+                    spans.push((picture_start, pos));
+                }
+            }
+        } else if remaining.starts_with('%') {
+            let newline = remaining
+                .find(['\r', '\n', '\u{000b}'])
+                .unwrap_or(remaining.len());
+            pos += newline;
+        } else {
+            pos += next_non_comment_token_len(remaining);
+        }
+    }
+
+    spans
+}
+
 #[derive(Clone, Copy, Default)]
 struct Position {
     byte: usize,
@@ -133,4 +168,14 @@ struct Document {
     start: Position,
     first_picture: usize,
     has_picture: bool,
+}
+
+fn next_non_comment_token_len(remaining: &str) -> usize {
+    let mut chars = remaining.chars();
+    let first = chars.next().expect("nonempty input");
+    let mut len = first.len_utf8();
+    if first == '\\' {
+        len += chars.next().map_or(0, char::len_utf8);
+    }
+    len
 }

@@ -639,6 +639,8 @@ fn caret_lookup_selects_only_enclosing_formula_and_boundaries() {
         caret_utf16: Some(second_start + 4),
         mode: Some("caret".into()),
         max_match_len: None,
+        selection_start_utf16: None,
+        selection_end_utf16: None,
     })
     .unwrap();
     assert_eq!(inside_second.matches.len(), 2);
@@ -650,6 +652,8 @@ fn caret_lookup_selects_only_enclosing_formula_and_boundaries() {
         caret_utf16: Some(second_start),
         mode: Some("caret".into()),
         max_match_len: None,
+        selection_start_utf16: None,
+        selection_end_utf16: None,
     })
     .unwrap();
     assert_eq!(at_start.enclosing_index, Some(1));
@@ -659,6 +663,8 @@ fn caret_lookup_selects_only_enclosing_formula_and_boundaries() {
         caret_utf16: Some(second_end),
         mode: Some("caret".into()),
         max_match_len: None,
+        selection_start_utf16: None,
+        selection_end_utf16: None,
     })
     .unwrap();
     assert_eq!(at_end.enclosing_index, Some(1));
@@ -669,6 +675,8 @@ fn caret_lookup_selects_only_enclosing_formula_and_boundaries() {
         caret_utf16: Some(first_start + "$x+1$".len() + 2),
         mode: Some("caret".into()),
         max_match_len: None,
+        selection_start_utf16: None,
+        selection_end_utf16: None,
     })
     .unwrap();
     assert_eq!(between.enclosing_index, None);
@@ -679,6 +687,8 @@ fn caret_lookup_selects_only_enclosing_formula_and_boundaries() {
         caret_utf16: Some(2),
         mode: Some("bare_check".into()),
         max_match_len: None,
+        selection_start_utf16: None,
+        selection_end_utf16: None,
     })
     .unwrap();
     assert!(bare.matches.is_empty());
@@ -784,9 +794,299 @@ fn analyze_latex_rejects_unknown_mode_with_400() {
         caret_utf16: None,
         mode: Some("invalid_mode".into()),
         max_match_len: None,
+        selection_start_utf16: None,
+        selection_end_utf16: None,
     })
     .unwrap_err();
     assert_eq!(err.kind, crate::service::ServiceErrorKind::InvalidInput);
+}
+
+#[test]
+fn scan_delimited_latex_excludes_complete_tikzpicture_blocks_and_uses_barrier() {
+    // 1. Complete tikzpicture excludes all 4 delimiter kinds while preserving outer formulas.
+    let text = concat!(
+        "Before $a$ ",
+        "\\begin{tikzpicture}[scale=1]\n",
+        "  \\node at (0,0) {$x^2$};\n",
+        "  \\node at (1,0) {$$y^2$$};\n",
+        "  \\node at (2,0) {\\(z\\)};\n",
+        "  \\node at (3,0) {\\[w\\]};\n",
+        "\\end{tikzpicture} ",
+        "After $b$",
+    );
+    let matches = scan_delimited_latex(text, DEFAULT_MAX_MATCH_LEN);
+    let raws: Vec<&str> = matches.iter().map(|item| item.raw.as_str()).collect();
+    assert_eq!(raws, ["$a$", "$b$"]);
+    for item in &matches {
+        assert_eq!(
+            slice_utf16(text, item.utf16_start, item.utf16_end),
+            item.raw
+        );
+    }
+
+    // 2. Pasted full .tex document excludes only complete tikzpicture blocks.
+    let full_tex = concat!(
+        "\\documentclass{article}\n",
+        "\\begin{document}\n",
+        "Intro $p+q$.\n",
+        "\\begin{tikzpicture}\n",
+        "  \\node {$r^2$};\n",
+        "\\end{tikzpicture}\n",
+        "Outro $$s+t$$.\n",
+        "\\end{document}",
+    );
+    let full_raws: Vec<String> = scan_delimited_latex(full_tex, DEFAULT_MAX_MATCH_LEN)
+        .into_iter()
+        .map(|item| item.raw)
+        .collect();
+    assert_eq!(full_raws, ["$p+q$", "$$s+t$$"]);
+
+    // 3. Stray outer $ or $$ before tikzpicture cannot pair into or across the block.
+    let stray_inline = r"Price $5 \begin{tikzpicture}\node {$x^2$};\end{tikzpicture} and $b$";
+    let stray_inline_matches = scan_delimited_latex(stray_inline, DEFAULT_MAX_MATCH_LEN);
+    assert_eq!(
+        stray_inline_matches
+            .iter()
+            .map(|item| item.raw.as_str())
+            .collect::<Vec<_>>(),
+        ["$b$"]
+    );
+    assert_eq!(
+        slice_utf16(
+            stray_inline,
+            stray_inline_matches[0].utf16_start,
+            stray_inline_matches[0].utf16_end
+        ),
+        "$b$"
+    );
+
+    let stray_display = r"Stray $$5 \begin{tikzpicture}\node {$$x^2$$};\end{tikzpicture} and $$b$$";
+    assert_eq!(
+        scan_delimited_latex(stray_display, DEFAULT_MAX_MATCH_LEN)
+            .into_iter()
+            .map(|item| item.raw)
+            .collect::<Vec<String>>(),
+        ["$$b$$"]
+    );
+
+    // 4. Unclosed tikzpicture does not suppress delimited formulas.
+    let unclosed = "\\begin{tikzpicture}\n  \\node {$a$};\nAfter $b$";
+    assert_eq!(
+        scan_delimited_latex(unclosed, DEFAULT_MAX_MATCH_LEN)
+            .into_iter()
+            .map(|item| item.raw)
+            .collect::<Vec<String>>(),
+        ["$a$", "$b$"]
+    );
+
+    // 5. Nested tikzpicture, comments, and escaped backslashes preserve boundaries.
+    let nested_and_comments = concat!(
+        "\\\\begin{tikzpicture} $before$ ",
+        "\\begin{tikzpicture}\n",
+        "  % \\end{tikzpicture}\n",
+        "  \\node {$inside_outer$};\n",
+        "  \\begin{tikzpicture}\n",
+        "    \\node {$inside_inner$};\n",
+        "  \\end{tikzpicture}\n",
+        "  \\node {$still_inside$};\n",
+        "\\end{tikzpicture} ",
+        "$after$",
+    );
+    assert_eq!(
+        scan_delimited_latex(nested_and_comments, DEFAULT_MAX_MATCH_LEN)
+            .into_iter()
+            .map(|item| item.raw)
+            .collect::<Vec<String>>(),
+        ["$before$", "$after$"]
+    );
+}
+
+#[test]
+fn bare_latex_rejects_tikzpicture_blocks_and_markers() {
+    for negative in [
+        r"\begin{tikzpicture}\draw (0,0) -- (1,1);\end{tikzpicture}",
+        "\\begin{tikzpicture}\n  \\node {$x^2$};\n\\end{tikzpicture}",
+        r"\begin{tikzpicture}",
+        r"\end{tikzpicture}",
+        r"$\begin{tikzpicture}\draw (0,0);\end{tikzpicture}$",
+        r"\begin{tikzpicture}\node {\frac{1}{2}};\end{tikzpicture}",
+    ] {
+        assert!(!is_bare_latex(negative), "expected false for {negative:?}");
+    }
+}
+
+#[test]
+fn analyze_latex_supports_selection_window_and_rejects_invalid_bounds() {
+    use crate::latex::AnalyzeLatexRequest;
+
+    let story = concat!(
+        "Before 😀 $a$\n",
+        "\\begin{tikzpicture}\n",
+        "\\node at (0,0) {$x^2$};\n",
+        "\\node at (1,0) {\\frac{1}{2}};\n",
+        "\\end{tikzpicture}\n",
+        "After $b$",
+    );
+
+    // 1. Partial selection strictly inside tikzpicture: no matches and is_bare_latex == false.
+    let inner_line = r"\node at (0,0) {$x^2$};";
+    let inner_start = story[..story.find(inner_line).unwrap()]
+        .encode_utf16()
+        .count();
+    let inner_end = inner_start + inner_line.encode_utf16().count();
+    let inner_res = analyze_latex(&AnalyzeLatexRequest {
+        text: story.into(),
+        caret_utf16: None,
+        mode: Some("delimited".into()),
+        max_match_len: None,
+        selection_start_utf16: Some(inner_start),
+        selection_end_utf16: Some(inner_end),
+    })
+    .unwrap();
+    assert!(inner_res.matches.is_empty());
+    assert!(!inner_res.is_bare_latex);
+
+    // 2. Pure bare-looking inner line inside tikzpicture is also rejected as bare LaTeX.
+    let bare_inner = r"\frac{1}{2}";
+    let bare_inner_start = story[..story.find(bare_inner).unwrap()]
+        .encode_utf16()
+        .count();
+    let bare_inner_end = bare_inner_start + bare_inner.encode_utf16().count();
+    let bare_inner_res = analyze_latex(&AnalyzeLatexRequest {
+        text: story.into(),
+        caret_utf16: None,
+        mode: Some("bare_check".into()),
+        max_match_len: None,
+        selection_start_utf16: Some(bare_inner_start),
+        selection_end_utf16: Some(bare_inner_end),
+    })
+    .unwrap();
+    assert!(!bare_inner_res.is_bare_latex);
+
+    // 3. Selection crossing from outer formula into tikzpicture returns only outer match with relative offsets.
+    let crossing_end = inner_end;
+    let crossing_start = "Before ".encode_utf16().count();
+    let crossing_res = analyze_latex(&AnalyzeLatexRequest {
+        text: story.into(),
+        caret_utf16: None,
+        mode: Some("delimited".into()),
+        max_match_len: None,
+        selection_start_utf16: Some(crossing_start),
+        selection_end_utf16: Some(crossing_end),
+    })
+    .unwrap();
+    assert_eq!(crossing_res.matches.len(), 1);
+    assert_eq!(crossing_res.matches[0].raw, "$a$");
+    let expected_rel_start = "😀 ".encode_utf16().count();
+    assert_eq!(crossing_res.matches[0].utf16_start, expected_rel_start);
+    assert_eq!(crossing_res.matches[0].utf16_end, expected_rel_start + 3);
+
+    // 4. Caret inside scoped paragraph within tikzpicture returns empty matches and enclosing_index: None.
+    let caret_res = analyze_latex(&AnalyzeLatexRequest {
+        text: story.into(),
+        caret_utf16: Some(r"\node at (0,0) {$x".encode_utf16().count()),
+        mode: Some("caret".into()),
+        max_match_len: None,
+        selection_start_utf16: Some(inner_start),
+        selection_end_utf16: Some(inner_end),
+    })
+    .unwrap();
+    assert!(caret_res.matches.is_empty());
+    assert_eq!(caret_res.enclosing_index, None);
+
+    // 5. Caret in outer scoped paragraph works with relative offsets.
+    let outer_after = "After $b$";
+    let outer_start = story[..story.find(outer_after).unwrap()]
+        .encode_utf16()
+        .count();
+    let outer_end = outer_start + outer_after.encode_utf16().count();
+    let outer_caret = analyze_latex(&AnalyzeLatexRequest {
+        text: story.into(),
+        caret_utf16: Some("After $b".encode_utf16().count()),
+        mode: Some("caret".into()),
+        max_match_len: None,
+        selection_start_utf16: Some(outer_start),
+        selection_end_utf16: Some(outer_end),
+    })
+    .unwrap();
+    assert_eq!(outer_caret.matches.len(), 1);
+    assert_eq!(outer_caret.enclosing_index, Some(0));
+    assert_eq!(outer_caret.matches[0].utf16_start, 6);
+    assert_eq!(outer_caret.matches[0].utf16_end, 9);
+
+    // 6. Outer bare formula window still classifies as bare LaTeX.
+    let outer_bare_story = "\\begin{tikzpicture}\\draw (0,0);\\end{tikzpicture}\n\\frac{1}{2}";
+    let frac_start = outer_bare_story[..outer_bare_story.find(r"\frac").unwrap()]
+        .encode_utf16()
+        .count();
+    let frac_end = outer_bare_story.encode_utf16().count();
+    let outer_bare_res = analyze_latex(&AnalyzeLatexRequest {
+        text: outer_bare_story.into(),
+        caret_utf16: None,
+        mode: Some("bare_check".into()),
+        max_match_len: None,
+        selection_start_utf16: Some(frac_start),
+        selection_end_utf16: Some(frac_end),
+    })
+    .unwrap();
+    assert!(outer_bare_res.is_bare_latex);
+
+    // 6b. Stray `$` before selection window on the same line does not steal `$a$` inside selection.
+    let stray_before_story =
+        "Price $5 then $a$ and $b$\n\\begin{tikzpicture}\\draw (0,0);\\end{tikzpicture}";
+    let selected_sub = "then $a$ and $b$";
+    let stray_win_start = stray_before_story[..stray_before_story.find(selected_sub).unwrap()]
+        .encode_utf16()
+        .count();
+    let stray_win_end = stray_win_start + selected_sub.encode_utf16().count();
+    let stray_win_res = analyze_latex(&AnalyzeLatexRequest {
+        text: stray_before_story.into(),
+        caret_utf16: None,
+        mode: Some("delimited".into()),
+        max_match_len: None,
+        selection_start_utf16: Some(stray_win_start),
+        selection_end_utf16: Some(stray_win_end),
+    })
+    .unwrap();
+    assert_eq!(
+        stray_win_res
+            .matches
+            .iter()
+            .map(|item| item.raw.as_str())
+            .collect::<Vec<_>>(),
+        ["$a$", "$b$"]
+    );
+    assert_eq!(stray_win_res.matches[0].utf16_start, 5);
+    assert_eq!(stray_win_res.matches[0].utf16_end, 8);
+    assert_eq!(stray_win_res.matches[1].utf16_start, 13);
+    assert_eq!(stray_win_res.matches[1].utf16_end, 16);
+
+    // 7. Invalid bounds -> InvalidInput.
+    let total_utf16 = story.encode_utf16().count();
+    let surrogate_split = story[..story.find('😀').unwrap()].encode_utf16().count() + 1;
+    for (start, end) in [
+        (Some(0), None),
+        (None, Some(1)),
+        (Some(5), Some(3)),
+        (Some(0), Some(total_utf16 + 1)),
+        (Some(surrogate_split), Some(total_utf16)),
+        (Some(0), Some(surrogate_split)),
+    ] {
+        let err = analyze_latex(&AnalyzeLatexRequest {
+            text: story.into(),
+            caret_utf16: None,
+            mode: Some("delimited".into()),
+            max_match_len: None,
+            selection_start_utf16: start,
+            selection_end_utf16: end,
+        })
+        .unwrap_err();
+        assert_eq!(
+            err.kind,
+            crate::service::ServiceErrorKind::InvalidInput,
+            "start={start:?}, end={end:?}"
+        );
+    }
 }
 
 #[test]

@@ -13,6 +13,10 @@ pub struct AnalyzeLatexRequest<'input> {
     pub mode: Option<String>,
     /// Optional maximum matched span length in UTF-16 code units.
     pub max_match_len: Option<usize>,
+    /// Optional inclusive UTF-16 start of the active selection window within `text`.
+    pub selection_start_utf16: Option<usize>,
+    /// Optional exclusive UTF-16 end of the active selection window within `text`.
+    pub selection_end_utf16: Option<usize>,
 }
 
 /// Engine-owned AnalyzeLatexResponse conversion data.
