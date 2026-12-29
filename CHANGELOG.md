@@ -5,6 +5,13 @@ All notable changes to EqnTide are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.2] - 2026-12-29
+
+### Changed
+- **Desktop keyboard navigation** now groups controls into zones on all five tabs. Tap `Alt` and press a zone number to jump there, or use `Ctrl+Tab` and `Ctrl+Shift+Tab` to cycle between zones. Use `Tab` and `Shift+Tab` within a zone. A focus ring highlights the active control.
+- In the **Editor**, use the arrow keys to browse sidebar categories and palette tiles. Press `Esc` from the sidebar, palette, footer, or status bar to return to the canvas or LaTeX source where you last edited.
+- Use the arrow keys to adjust **numeric controls** or press `Enter` to type a value. In **dropdowns**, press `Enter` to open the list and use the arrow keys to browse. In either case, press `Enter` to confirm or `Esc` to cancel.
+
 ## [1.17.1] - 2026-12-29
 
 ### Added
