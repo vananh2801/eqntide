@@ -9,7 +9,6 @@ const PREVIEW_PADDING: f32 = theme::SPACE_LG;
 const PREVIEW_MIN_VISIBLE: f32 = 48.0;
 const CODE_FRAME_VERTICAL_MARGIN: i8 = 4;
 const CODE_INNER_MARGIN: egui::Margin = egui::Margin::symmetric(10, 4);
-const ZOOM_STEPS_PER_UNIT: f64 = 20.0;
 
 impl App {
     /// Draws the source and preview cards in a fixed horizontal split.
@@ -33,8 +32,7 @@ impl App {
     }
 
     fn draw_tikz_code(&mut self, ui: &mut egui::Ui, tokens: theme::ThemeTokens) {
-        ui.label(theme::section_heading_text(self.tr(TextKey::TikzCode)));
-        ui.add_space(theme::SPACE_XS);
+        self.draw_tikz_code_header(ui, tokens);
         let pal = self.active_canvas_palette(tokens.dark_mode);
         let enabled = !self.is_tikz_saving();
         let hint = self.tr(TextKey::TikzCodeHint);
@@ -77,8 +75,7 @@ impl App {
     fn draw_tikz_preview(&mut self, ui: &mut egui::Ui, tokens: theme::ThemeTokens) {
         let checker_id = self.tikz_checker_texture_id(ui.ctx(), tokens.dark_mode);
         let pal = self.active_canvas_palette(tokens.dark_mode);
-        ui.label(theme::section_heading_text(self.tr(TextKey::TikzPreview)));
-        ui.add_space(theme::SPACE_XS);
+        self.draw_tikz_preview_header(ui, tokens);
         if self.tikz.error_log.is_some() {
             self.draw_tikz_error_log(ui, tokens, pal);
             return;
@@ -126,7 +123,7 @@ impl App {
                         self.persisted.tikz_zoom = scroll::step_snapped_value(
                             previous,
                             steps,
-                            ZOOM_STEPS_PER_UNIT,
+                            scroll::ZOOM_STEPS_PER_UNIT,
                             settings::TIKZ_ZOOM_RANGE,
                         );
                         if (self.persisted.tikz_zoom - previous).abs() > f32::EPSILON {
@@ -138,7 +135,8 @@ impl App {
                             self.tikz.preview_pan =
                                 cursor + (self.tikz.preview_pan - cursor) * ratio;
                             self.save_wheel_zoom();
-                            ui.ctx().request_discard("synchronize tikz zoom and footer");
+                            ui.ctx()
+                                .request_discard("synchronize TikZ zoom and preview header");
                             if !ui.ctx().will_discard() {
                                 ui.ctx().request_repaint();
                             }

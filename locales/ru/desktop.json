@@ -449,6 +449,7 @@
   "tikz.template_title": "Редактирование tikz.tex",
   "tikz.template_tooltip": "Изменить шаблон LaTeX для этой диаграммы.",
   "tikz.timed_out": "Истекло время компиляции TikZ.",
+  "tikz.zoom_reset": "Нажмите для масштаба 100% и центрирования. Перетаскивайте или прокручивайте для изменения масштаба.",
   "update.api_rate_limit": "Достигнут лимит запросов к API GitHub. Повторите попытку позже или откройте страницу выпусков GitHub.",
   "update.api_url": "Некорректный URL API GitHub.",
   "update.cancelled": "Обновление отменено.",

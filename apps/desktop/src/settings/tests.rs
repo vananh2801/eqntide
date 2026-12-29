@@ -31,6 +31,16 @@ fn missing_or_corrupt_json_falls_back_to_defaults() {
 }
 
 #[test]
+fn tikz_zoom_loads_the_old_minimum_at_the_new_lower_bound() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("settings.json");
+    for (saved, expected) in [(0.1, 0.2), (0.2, 0.2), (0.25, 0.2), (0.3, 0.3), (5.0, 4.0)] {
+        std::fs::write(&path, format!(r#"{{"tikz_zoom":{saved}}}"#)).unwrap();
+        assert_eq!(Settings::load_from_path(&path).tikz_zoom, expected);
+    }
+}
+
+#[test]
 fn sanitize_clamps_values_and_falls_back_safely() {
     let mut palette_shortcuts = BTreeMap::new();
     palette_shortcuts.insert(r"\frac{#?}{#?}".into(), Some("Ctrl+Shift+F".into()));

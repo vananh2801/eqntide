@@ -82,8 +82,12 @@ impl App {
         let previous = self.persisted.zoom;
         let steps = ctrl_wheel_steps(ui, scroll_id.with("ctrl-wheel-accum"));
         if steps != 0 {
-            self.persisted.zoom =
-                step_snapped_value(previous, steps, 10.0, crate::settings::ZOOM_RANGE);
+            self.persisted.zoom = step_snapped_value(
+                previous,
+                steps,
+                crate::ui::scroll::ZOOM_STEPS_PER_UNIT,
+                crate::settings::ZOOM_RANGE,
+            );
             if previous != self.persisted.zoom {
                 self.save_wheel_zoom();
                 self.schedule_zoom_reraster(ui.ctx(), Instant::now());

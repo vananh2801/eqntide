@@ -6,6 +6,9 @@ use crate::theme::{self, ThemeTokens};
 use eframe::egui::{self, Rect, Stroke};
 use std::ops::RangeInclusive;
 
+/// Width of numeric controls in the editor footer and preview header.
+pub(crate) const NUMERIC_CONTROL_WIDTH: f32 = 76.0;
+
 /// Applies tinted-accent selection styling around a selectable option widget.
 pub(crate) fn with_selectable_style<R>(
     ui: &mut egui::Ui,
@@ -142,6 +145,50 @@ pub(crate) fn accent_checkbox(
         ui.add(checkbox.indeterminate(indeterminate))
     })
     .inner
+}
+
+/// Draws the percentage control shared by the equation and TikZ previews.
+pub(crate) fn zoom_control(
+    ui: &mut egui::Ui,
+    tokens: ThemeTokens,
+    id_salt: &str,
+    range: RangeInclusive<f32>,
+    zoom: &mut f32,
+    tooltip: &str,
+) -> (egui::Response, bool) {
+    let steps = scroll::ZOOM_STEPS_PER_UNIT;
+    level_drag_value(
+        ui,
+        tokens,
+        id_salt,
+        f64::from(1.0 / NUMERIC_CONTROL_WIDTH),
+        Some(steps),
+        range.clone(),
+        zoom,
+        tooltip,
+        |ui, zoom, speed| {
+            ui.add(
+                egui::DragValue::from_get_set(|value| {
+                    if let Some(value) = value {
+                        *zoom = ((value * steps).round() / steps) as f32;
+                    }
+                    f64::from(*zoom)
+                })
+                .range(range.clone())
+                .min_size(egui::vec2(NUMERIC_CONTROL_WIDTH, theme::BUTTON_HEIGHT))
+                .speed(speed)
+                .custom_formatter(|value, _| format!("{:.0}%", (value * 100.0).round()))
+                .custom_parser(|text| {
+                    text.trim()
+                        .trim_end_matches('%')
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .map(|pct| pct / 100.0)
+                }),
+            )
+        },
+    )
 }
 
 /// Renders a Krita-style left-filled `DragValue` with optional hover mouse-wheel stepping.

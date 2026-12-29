@@ -32,7 +32,7 @@ pub(crate) const FONT_PT_RANGE: std::ops::RangeInclusive<f32> = 6.0..=72.0;
 /// Allowed `LaTeX source` editor font size range in points.
 pub(crate) const LATEX_FONT_PT_RANGE: std::ops::RangeInclusive<f32> = 8.0..=32.0;
 /// Allowed TikZ preview zoom range.
-pub(crate) const TIKZ_ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.25..=4.0;
+pub(crate) const TIKZ_ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.2..=4.0;
 /// DPI choices offered by the TikZ footer.
 pub(crate) const TIKZ_DPI_CHOICES: [u32; 3] = [150, DEFAULT_TIKZ_DPI, 600];
 /// Default UI zoom factor.

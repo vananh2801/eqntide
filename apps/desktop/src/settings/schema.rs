@@ -166,7 +166,14 @@ const SETTINGS_SCHEMA: &[SettingSpec] = &[
         100.0,
         DEFAULT_TIKZ_ZOOM,
         |settings| settings.tikz_zoom,
-        |settings, value| settings.tikz_zoom = value,
+        |settings, value| {
+            // Preserve the minimum position for settings saved at the old lower bound.
+            settings.tikz_zoom = if value == 0.25 {
+                *TIKZ_ZOOM_RANGE.start()
+            } else {
+                value
+            };
+        },
     ),
     SettingSpec::custom(
         "tikz_save_format",

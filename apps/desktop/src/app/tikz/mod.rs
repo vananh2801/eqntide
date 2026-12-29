@@ -5,6 +5,7 @@
 mod compile;
 mod export;
 mod footer;
+mod header;
 mod source;
 mod state;
 mod template_modal;

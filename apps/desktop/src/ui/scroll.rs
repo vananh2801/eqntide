@@ -7,6 +7,9 @@ use crate::{
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use std::ops::{Range, RangeInclusive};
 
+/// Number of wheel or drag steps per unit of preview zoom in both editors.
+pub(crate) const ZOOM_STEPS_PER_UNIT: f64 = 10.0;
+
 /// Maximum width of the opaque overflow indicator.
 const HORIZONTAL_OVERFLOW_STRIP_WIDTH: f32 = 12.0;
 /// Maximum width of the gradient beside the indicator.

@@ -449,6 +449,7 @@
   "tikz.template_title": "Edit tikz.tex",
   "tikz.template_tooltip": "Edit the LaTeX template used for this diagram.",
   "tikz.timed_out": "TikZ compilation timed out.",
+  "tikz.zoom_reset": "Click to reset to 100% and center. Drag or scroll to zoom.",
   "update.api_rate_limit": "GitHub API rate limit reached. Try again later or open GitHub Releases.",
   "update.api_url": "Invalid GitHub API URL.",
   "update.cancelled": "Update cancelled.",

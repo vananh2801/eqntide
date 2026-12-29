@@ -449,6 +449,7 @@
   "tikz.template_title": "Chỉnh sửa tikz.tex",
   "tikz.template_tooltip": "Chỉnh sửa mẫu LaTeX dùng cho hình này.",
   "tikz.timed_out": "Đã hết thời gian biên dịch TikZ.",
+  "tikz.zoom_reset": "Bấm để về 100% và căn giữa. Kéo hoặc cuộn để thu phóng.",
   "update.api_rate_limit": "Đã đạt giới hạn yêu cầu API GitHub. Hãy thử lại sau hoặc mở trang phát hành GitHub.",
   "update.api_url": "URL API GitHub không hợp lệ.",
   "update.cancelled": "Đã hủy cập nhật.",

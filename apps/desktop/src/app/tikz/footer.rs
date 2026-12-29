@@ -4,7 +4,7 @@ use crate::{
     app::App,
     i18n::{self, TextKey},
     perf::{tooltip::attach_hover_text, wheel::absorb_popup_wheel},
-    settings::{TikzSaveFormat, TIKZ_DPI_CHOICES, TIKZ_ZOOM_RANGE},
+    settings::{TikzSaveFormat, TIKZ_DPI_CHOICES},
     theme, ui,
 };
 use eframe::egui;
@@ -26,64 +26,9 @@ impl App {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().interact_size.y = theme::BUTTON_HEIGHT;
             ui.spacing_mut().item_spacing.x = theme::SPACE_MD;
-            ui.add_enabled_ui(interactive && !self.is_tikz_saving(), |ui| {
+            ui.add_enabled_ui(self.tikz_controls_enabled(), |ui| {
                 self.draw_tikz_options(ui, tokens);
-                ui::layout::section_separator(ui, tokens);
-                let label = self.tr(TextKey::TikzTemplate);
-                let template_response = ui::buttons::icon_standard_button(
-                    ui,
-                    &mut self.palette.ui_icons,
-                    tokens,
-                    "template",
-                    label,
-                );
-                if attach_hover_text(template_response, self.tr(TextKey::TikzTemplateTooltip))
-                    .clicked()
-                {
-                    self.open_tikz_template_modal();
-                }
             });
-            let preview_tooltip = self.tr(TextKey::TikzPreviewTooltip);
-            if let Some(job) = &self.tikz.job {
-                let is_stopping = job.is_stopping();
-                let stop_response = ui
-                    .add_enabled_ui(
-                        !is_stopping && (interactive || self.is_tikz_saving()),
-                        |ui| {
-                            ui::buttons::standard_button(
-                                ui,
-                                self.tr(if is_stopping {
-                                    TextKey::TikzStopping
-                                } else {
-                                    TextKey::TikzStop
-                                }),
-                            )
-                        },
-                    )
-                    .inner;
-                if attach_hover_text(stop_response, self.tr(TextKey::TikzStopTooltip)).clicked() {
-                    job.cancel();
-                }
-            } else {
-                let label = self.tr(TextKey::TikzPreview);
-                let preview_response = ui
-                    .add_enabled_ui(
-                        interactive && !self.tikz.source.code.trim().is_empty(),
-                        |ui| {
-                            ui::buttons::icon_standard_button(
-                                ui,
-                                &mut self.palette.ui_icons,
-                                tokens,
-                                "eye",
-                                label,
-                            )
-                        },
-                    )
-                    .inner;
-                if attach_hover_text(preview_response, preview_tooltip).clicked() {
-                    self.tikz.preview_clicked = true;
-                }
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.draw_tikz_save_button(
                     ui,
@@ -93,21 +38,70 @@ impl App {
                         && !self.batch.batch_run.running
                         && !self.tikz.source.code.trim().is_empty(),
                 );
+                self.draw_tikz_preview_action(ui, tokens, interactive);
             });
         });
+    }
+
+    fn draw_tikz_preview_action(
+        &mut self,
+        ui: &mut egui::Ui,
+        tokens: theme::ThemeTokens,
+        interactive: bool,
+    ) {
+        let preview_tooltip = self.tr(TextKey::TikzPreviewTooltip);
+        if let Some(job) = &self.tikz.job {
+            let is_stopping = job.is_stopping();
+            let stop_response = ui
+                .add_enabled_ui(
+                    !is_stopping && (interactive || self.is_tikz_saving()),
+                    |ui| {
+                        ui::buttons::standard_button(
+                            ui,
+                            self.tr(if is_stopping {
+                                TextKey::TikzStopping
+                            } else {
+                                TextKey::TikzStop
+                            }),
+                        )
+                    },
+                )
+                .inner;
+            if attach_hover_text(stop_response, self.tr(TextKey::TikzStopTooltip)).clicked() {
+                job.cancel();
+            }
+        } else {
+            let label = self.tr(TextKey::TikzPreview);
+            let preview_response = ui
+                .add_enabled_ui(
+                    interactive && !self.tikz.source.code.trim().is_empty(),
+                    |ui| {
+                        ui::buttons::icon_standard_button(
+                            ui,
+                            &mut self.palette.ui_icons,
+                            tokens,
+                            "eye",
+                            label,
+                        )
+                    },
+                )
+                .inner;
+            if attach_hover_text(preview_response, preview_tooltip).clicked() {
+                self.tikz.preview_clicked = true;
+            }
+        }
     }
 
     fn draw_tikz_options(&mut self, ui: &mut egui::Ui, tokens: theme::ThemeTokens) {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = theme::SPACE_SM;
-            ui.label(self.tr(TextKey::TikzEngine));
             let before = self.tikz.source.engine;
             let engine = match before {
                 TikzEngine::Pdflatex => ENGINES[0].1,
                 TikzEngine::Xelatex => ENGINES[1].1,
                 TikzEngine::Lualatex => ENGINES[2].1,
             };
-            ui::dropdown::Selector::new(
+            let engine_response = ui::dropdown::Selector::new(
                 ui,
                 &mut self.palette.ui_icons,
                 tokens,
@@ -126,13 +120,12 @@ impl App {
                     );
                 }
             });
+            attach_hover_text(engine_response, self.tr(TextKey::TikzEngine));
             if before != self.tikz.source.engine {
                 self.persisted.tikz_engine = self.tikz.source.engine;
                 self.preferences.settings_dirty = true;
             }
 
-            ui.add_space(theme::SPACE_SM);
-            ui.label(self.tr(TextKey::TikzDpi));
             let language = self.persisted.language;
             let dpi_label = |dpi: u32| {
                 i18n::format_text(
@@ -142,7 +135,7 @@ impl App {
                 )
             };
             let before = self.tikz.source.dpi;
-            ui::dropdown::Selector::new(
+            let dpi_response = ui::dropdown::Selector::new(
                 ui,
                 &mut self.palette.ui_icons,
                 tokens,
@@ -161,47 +154,12 @@ impl App {
                     );
                 }
             });
+            attach_hover_text(dpi_response, self.tr(TextKey::TikzDpi));
             if before != self.tikz.source.dpi {
                 self.persisted.tikz_dpi = self.tikz.source.dpi;
                 self.preferences.settings_dirty = true;
             }
 
-            ui.add_space(theme::SPACE_SM);
-            ui.label(self.tr(TextKey::ShellZoom));
-            let tooltip = self.tr(TextKey::ShellAdjustTooltip);
-            let (response, wheel_changed) = ui::controls::level_drag_value(
-                ui,
-                tokens,
-                "tikz-zoom",
-                0.01,
-                Some(20.0),
-                TIKZ_ZOOM_RANGE,
-                &mut self.persisted.tikz_zoom,
-                tooltip,
-                |ui, zoom, speed| {
-                    ui.add(
-                        egui::DragValue::new(zoom)
-                            .range(TIKZ_ZOOM_RANGE)
-                            .min_size(egui::vec2(76.0, theme::BUTTON_HEIGHT))
-                            .speed(speed)
-                            .custom_formatter(|value, _| format!("{:.0}%", value * 100.0))
-                            .custom_parser(|text| {
-                                text.trim()
-                                    .trim_end_matches('%')
-                                    .parse::<f64>()
-                                    .ok()
-                                    .map(|value| value / 100.0)
-                            }),
-                    )
-                },
-            );
-            if response.changed() || wheel_changed {
-                if wheel_changed {
-                    self.save_wheel_zoom();
-                } else {
-                    self.preferences.settings_dirty = true;
-                }
-            }
             if self.office.is_tikz {
                 self.draw_tikz_width(ui, tokens);
             }

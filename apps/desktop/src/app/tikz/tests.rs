@@ -22,9 +22,10 @@ const TEST_CODE: &str = r"\begin{tikzpicture}\draw (0,0) rectangle (2,1);\end{ti
 
 #[test]
 fn localized_tikz_controls_fit_minimum_window() {
-    for language in [Language::En, Language::Vi] {
+    for &language in Language::ALL {
         for office in [false, true] {
             let ctx = egui::Context::default();
+            register_fonts(&ctx);
             ThemeTokens::apply_style(&ctx);
             let mut app = new_app();
             app.persisted.language = language;
@@ -43,36 +44,78 @@ fn localized_tikz_controls_fit_minimum_window() {
                     Pos2::new(MIN_WINDOW_SIZE[0], MIN_WINDOW_SIZE[1] - 40.0),
                 );
                 let localized = |key| i18n::text(language, key);
+                let header = Rect::from_min_size(Pos2::ZERO, Vec2::new(MIN_WINDOW_SIZE[0], 60.0));
+                let heading = egui::FontId::new(
+                    crate::theme::SECTION_HEADING_FONT_SIZE,
+                    crate::theme::ui_medium_family(),
+                );
+                for key in [TextKey::TikzCode, TextKey::TikzPreview] {
+                    assert!(
+                        output.shapes.iter().any(|clipped| matches!(
+                            &clipped.shape, egui::Shape::Text(shape)
+                                if header.contains(shape.visual_bounding_rect().center())
+                                    && shape.galley.text() == localized(key)
+                                    && shape.galley.job.sections.first().is_some_and(|section|
+                                        section.format.font_id == heading)
+                        )),
+                        "unexpected heading font for {}",
+                        localized(key)
+                    );
+                }
+                let mut right = 0.0;
                 for label in [
-                    localized(TextKey::TikzEngine),
-                    "LuaLaTeX",
-                    localized(TextKey::TikzDpi),
-                    "600 DPI",
-                    localized(TextKey::ShellZoom),
-                    "400%",
+                    localized(TextKey::TikzCode),
                     localized(TextKey::TikzTemplate),
+                    localized(TextKey::TikzPreview),
+                    "400%",
+                ] {
+                    let rect = assert_label_fits(&output, header, label);
+                    assert!(rect.left() > right, "unexpected header order for {label}");
+                    right = rect.right();
+                }
+                assert!(!output.shapes.iter().any(|clipped| matches!(
+                    &clipped.shape, egui::Shape::Text(shape)
+                        if header.contains(shape.visual_bounding_rect().center())
+                            && matches!(shape.galley.text(), "−" | "-" | "+")
+                )));
+                let engine = assert_label_fits(&output, footer, "LuaLaTeX");
+                let dpi = assert_label_fits(&output, footer, "600 DPI");
+                let preview = assert_label_fits(
+                    &output,
+                    footer,
                     localized(if compiling {
                         TextKey::TikzStop
                     } else {
                         TextKey::TikzPreview
                     }),
+                );
+                let save = assert_label_fits(
+                    &output,
+                    footer,
                     localized(if office {
                         TextKey::SessionSaveReturn
                     } else {
                         TextKey::TikzSavePng
                     }),
-                ] {
-                    assert_label_fits(&output, footer, label);
+                );
+                assert!(engine.right() < dpi.left() && dpi.right() < preview.left());
+                assert!((0.0..64.0).contains(&(save.left() - preview.right())));
+                for key in [TextKey::TikzEngine, TextKey::TikzDpi, TextKey::ShellZoom] {
+                    assert!(!output.shapes.iter().any(|clipped| matches!(
+                        &clipped.shape, egui::Shape::Text(shape)
+                            if shape.galley.text() == localized(key)
+                    )));
                 }
                 if office {
-                    assert_label_fits(&output, footer, localized(TextKey::TikzImageWidth));
+                    let width =
+                        assert_label_fits(&output, footer, localized(TextKey::TikzImageWidth));
+                    assert!(width.left() > dpi.right() && width.right() < preview.left());
                 } else {
                     assert!(!output.shapes.iter().any(|clipped| matches!(
                         &clipped.shape, egui::Shape::Text(shape)
                             if shape.galley.text() == localized(TextKey::TikzImageWidth)
                     )));
                 }
-                assert_label_fits(&output, viewport(), localized(TextKey::TikzCode));
                 assert_label_fits(
                     &output,
                     viewport(),
@@ -110,6 +153,113 @@ fn localized_tikz_controls_fit_minimum_window() {
             }
         }
     }
+}
+
+#[test]
+fn header_controls_adjust_only_preview_and_open_template() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("settings.json");
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    let mut app = new_app().with_settings_path(path.clone(), None);
+    app.office.bridge_ready = true;
+    app.office.is_tikz = true;
+    app.office.session = Some("header-test".into());
+    app.activate_tikz_tab();
+    app.tikz.width_pt = Some(144.0);
+    app.tikz.mark_clean();
+    let initial = stable_frame(&mut app, &ctx);
+    let center = |label| assert_label_fits(&initial, viewport(), label).center();
+    let percent = center("100%");
+    let template = center(app.tr(TextKey::TikzTemplate));
+    let pointer = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let click = |pos| {
+        vec![
+            egui::Event::PointerMoved(pos),
+            pointer(pos, true),
+            pointer(pos, false),
+        ]
+    };
+    let interact = |app: &mut App, events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewport()),
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        output.textures_delta.clear();
+    };
+    interact(
+        &mut app,
+        vec![egui::Event::PointerMoved(percent), pointer(percent, true)],
+    );
+    let mut levels = vec![app.persisted.tikz_zoom];
+    for offset in 1..=24 {
+        let target = percent + egui::vec2(offset as f32, 0.0);
+        interact(&mut app, vec![egui::Event::PointerMoved(target)]);
+        levels.push(app.persisted.tikz_zoom);
+    }
+    interact(
+        &mut app,
+        vec![pointer(percent + egui::vec2(24.0, 0.0), false)],
+    );
+    levels.dedup();
+    assert!(levels.starts_with(&[1.0, 1.1, 1.2]), "{levels:?}");
+    app.tikz.preview_pan = egui::vec2(25.0, -4.0);
+    interact(&mut app, click(percent));
+    assert_eq!(app.persisted.tikz_zoom, 1.0);
+    assert_eq!(app.tikz.preview_pan, Vec2::ZERO);
+    let wheel = |app: &mut App, delta| {
+        interact(
+            app,
+            vec![
+                egui::Event::PointerMoved(percent),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    };
+    for (start, delta, expected) in [
+        (0.3, -Vec2::Y, 0.2),
+        (0.2, -Vec2::Y, 0.2),
+        (0.2, Vec2::Y, 0.3),
+        (3.9, Vec2::Y, 4.0),
+        (4.0, -Vec2::Y, 3.9),
+        (4.0, Vec2::Y, 4.0),
+        (1.0, -Vec2::Y, 0.9),
+        (1.0, Vec2::Y, 1.1),
+    ] {
+        app.persisted.tikz_zoom = start;
+        wheel(&mut app, delta);
+        assert_eq!(app.persisted.tikz_zoom, expected);
+    }
+    app.finish_zoom_saves();
+    assert_eq!(Settings::load_from_path(&path).tikz_zoom, 1.1);
+    assert_eq!(app.tikz.width_pt, Some(144.0));
+    assert!(!app.tikz.is_dirty());
+    app.tikz.job = Some(CompileJob::pending_preview());
+    let compiling = stable_frame(&mut app, &ctx);
+    let stop = assert_label_fits(&compiling, viewport(), app.tr(TextKey::TikzStop));
+    interact(&mut app, click(stop.center()));
+    assert!(app.is_tikz_stopping());
+    app.tikz.job = None;
+    interact(&mut app, click(template));
+    assert_eq!(
+        app.tikz.template_draft.as_ref(),
+        Some(&app.tikz.source.template)
+    );
 }
 
 #[test]
@@ -368,10 +518,10 @@ fn preview_ctrl_wheel_zooms_and_saves_in_background() {
         |ui| app.draw_ui(ui),
     );
     output.textures_delta.clear();
-    assert!((app.persisted.tikz_zoom - 1.05).abs() < 1e-4);
+    assert!((app.persisted.tikz_zoom - 1.1).abs() < 1e-4);
     assert!(!app.preferences.settings_dirty);
     app.finish_zoom_saves();
-    assert!((Settings::load_from_path(&settings_path).tikz_zoom - 1.05).abs() < 1e-4);
+    assert!((Settings::load_from_path(&settings_path).tikz_zoom - 1.1).abs() < 1e-4);
 
     // At 400% zoom, the transparency grid stays a single repeating textured quad.
     app.persisted.tikz_zoom = 4.0;
@@ -581,6 +731,7 @@ fn long_code_preserves_card_padding_and_bounds_at_minimum_window() {
         well_rects[0].1,
         scrollbar_handles
     );
+    assert!((well_rects[0].1.top() - well_rects[1].1.top()).abs() <= 1.0);
     for (index, (clip, rect)) in well_rects.iter().enumerate() {
         assert!(
             clip.expand(0.5).contains_rect(*rect),
@@ -760,7 +911,7 @@ fn tikz_workspace_renders_with_software_in_both_themes() {
             let mut time = 0.0_f64;
 
             let phases: &[&str] = if capture_dir.is_some() {
-                &["idle", "preview", "zoomed", "error", "template"]
+                &["idle", "preview", "zoomed", "error", "template", "office"]
             } else {
                 &["idle", "template"]
             };
@@ -773,7 +924,7 @@ fn tikz_workspace_renders_with_software_in_both_themes() {
                     "idle" => {
                         app.tikz.preview = None;
                     }
-                    "preview" | "zoomed" => {
+                    "preview" | "zoomed" | "office" => {
                         let png = compiled_png
                             .clone()
                             .unwrap_or_else(|| png_with_metadata(&app.tikz.source));
@@ -789,6 +940,12 @@ fn tikz_workspace_renders_with_software_in_both_themes() {
                             ..Default::default()
                         };
                         app.handle_window_request(request, &ctx);
+                        if *phase == "office" {
+                            app.office.is_tikz = true;
+                            app.office.session = Some("capture".into());
+                            app.tikz.width_pt = Some(156.0);
+                            app.tikz.mark_clean();
+                        }
                         if *phase == "zoomed" {
                             app.persisted.tikz_zoom = 1.8;
                             app.tikz.preview_pan = Vec2::new(-35.0, 20.0);
@@ -888,7 +1045,7 @@ fn stable_frame(app: &mut App, ctx: &egui::Context) -> egui::FullOutput {
     output
 }
 
-fn assert_label_fits(output: &egui::FullOutput, region: Rect, label: &str) {
+fn assert_label_fits(output: &egui::FullOutput, region: Rect, label: &str) -> Rect {
     let bounds = output.shapes.iter().find_map(|clipped| {
         if let egui::Shape::Text(shape) = &clipped.shape {
             let bounds = shape.visual_bounding_rect();
@@ -902,5 +1059,5 @@ fn assert_label_fits(output: &egui::FullOutput, region: Rect, label: &str) {
         }
         None
     });
-    assert!(bounds.is_some(), "missing {label:?} in {region:?}");
+    bounds.unwrap_or_else(|| panic!("missing {label:?} in {region:?}"))
 }

@@ -4,8 +4,7 @@ use crate::settings::DocumentTarget;
 use crate::{app::App, i18n::TextKey, settings, theme, ui};
 use eframe::egui::{self, Vec2};
 use std::time::Instant;
-/// Width of a numeric footer control.
-const FOOTER_NUMERIC_CONTROL_WIDTH: f32 = 76.0;
+
 /// Height shared by the footer controls.
 const FOOTER_CONTROL_HEIGHT: f32 = theme::BUTTON_HEIGHT;
 
@@ -63,7 +62,7 @@ impl App {
                         ui,
                         tokens,
                         "footer-font-size",
-                        f64::from(4.0 / FOOTER_NUMERIC_CONTROL_WIDTH),
+                        f64::from(4.0 / ui::controls::NUMERIC_CONTROL_WIDTH),
                         Some(1.0),
                         settings::FONT_PT_RANGE,
                         &mut font_pt,
@@ -78,7 +77,7 @@ impl App {
                                 })
                                 .range(settings::FONT_PT_RANGE)
                                 .min_size(Vec2::new(
-                                    FOOTER_NUMERIC_CONTROL_WIDTH,
+                                    ui::controls::NUMERIC_CONTROL_WIDTH,
                                     FOOTER_CONTROL_HEIGHT,
                                 ))
                                 .speed(speed)
@@ -96,42 +95,13 @@ impl App {
                             Some(self.navigation.active_editor_focus);
                     }
                     ui.label(caption(self.tr(TextKey::ShellZoom)));
-                    let (zoom_resp, zoom_wheel_changed) = ui::controls::level_drag_value(
+                    let (zoom_resp, zoom_wheel_changed) = ui::controls::zoom_control(
                         ui,
                         tokens,
                         "footer-zoom",
-                        f64::from(1.0 / FOOTER_NUMERIC_CONTROL_WIDTH),
-                        Some(10.0),
                         settings::ZOOM_RANGE,
                         &mut self.persisted.zoom,
                         adjust_tooltip,
-                        |ui, zoom, speed| {
-                            ui.add(
-                                egui::DragValue::from_get_set(|value| {
-                                    if let Some(value) = value {
-                                        *zoom = ((value * 10.0).round() / 10.0) as f32;
-                                    }
-                                    f64::from(*zoom)
-                                })
-                                .range(settings::ZOOM_RANGE)
-                                .min_size(Vec2::new(
-                                    FOOTER_NUMERIC_CONTROL_WIDTH,
-                                    FOOTER_CONTROL_HEIGHT,
-                                ))
-                                .speed(speed)
-                                .custom_formatter(|value, _| {
-                                    format!("{:.0}%", (value * 100.0).round())
-                                })
-                                .custom_parser(|text| {
-                                    text.trim()
-                                        .trim_end_matches('%')
-                                        .trim()
-                                        .parse::<f64>()
-                                        .ok()
-                                        .map(|pct| pct / 100.0)
-                                }),
-                            )
-                        },
                     );
                     if zoom_resp.changed() || zoom_wheel_changed {
                         if zoom_wheel_changed {
