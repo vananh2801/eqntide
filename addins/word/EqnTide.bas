@@ -7,6 +7,7 @@ Private Const SOURCE_APP As String = "word"
 Private Const MAX_SNIPPET_CHUNK_ITEMS As Long = 64
 Private Const MAX_SNIPPET_CHUNK_BYTES As Long = 4194304
 Private Const MAX_FLAT_OPC_BATCH_BYTES As Long = 6291456
+Private Const MAX_TIKZ_STORY_CONTEXT_CHARS As Long = 4194304
 Private Const WORD_RECOVERY_REQUIRED As Long = vbObjectError + 130
 
 ' Word Key and Category Constants
@@ -651,7 +652,9 @@ Public Sub ToggleLatexMacro()
             Dim matches() As LatexMatchSpan
             Dim matchCount As Long, enclosingIndex As Long, isBareLatex As Boolean
             Dim analyzeOk As Boolean
-            analyzeOk = CallAnalyzeLatex(txt, analyzeMode, caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr)
+            Dim analyzeTxt As String, winStartUtf16 As Long, winEndUtf16 As Long
+            ResolveWordLatexContext scope, txt, analyzeTxt, winStartUtf16, winEndUtf16
+            analyzeOk = CallAnalyzeLatex(analyzeTxt, analyzeMode, caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr, winStartUtf16, winEndUtf16)
             If analyzeOk And atCaret Then
                 If enclosingIndex < 0 Or enclosingIndex >= matchCount Then
                     If scope.Text <> txt Then Err.Raise NATIVE_SOURCE_CONFLICT, , "Source conflict: the Word scope changed during analysis."
@@ -664,7 +667,8 @@ Public Sub ToggleLatexMacro()
                         Set prefixRng = scope.Duplicate
                         prefixRng.SetRange scope.Start, caretPos
                         caretUtf16 = Len(prefixRng.Text)
-                        analyzeOk = CallAnalyzeLatex(txt, "caret", caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr)
+                        ResolveWordLatexContext scope, txt, analyzeTxt, winStartUtf16, winEndUtf16
+                        analyzeOk = CallAnalyzeLatex(analyzeTxt, "caret", caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr, winStartUtf16, winEndUtf16)
                     End If
                 End If
             End If
@@ -1238,7 +1242,9 @@ Public Sub ToggleLatexMacro()
         End If
         Dim bareMatches() As LatexMatchSpan
         Dim bareMatchCount As Long, bareEnclosing As Long, bareOk As Boolean
-        If Not CallAnalyzeLatex(txt, "bare_check", -1, bareMatches, bareMatchCount, bareEnclosing, bareOk, errKind, lastHttpErr) Then
+        Dim bareAnalyzeTxt As String, bareWinStart As Long, bareWinEnd As Long
+        ResolveWordLatexContext initialRange, txt, bareAnalyzeTxt, bareWinStart, bareWinEnd
+        If Not CallAnalyzeLatex(bareAnalyzeTxt, "bare_check", -1, bareMatches, bareMatchCount, bareEnclosing, bareOk, errKind, lastHttpErr, bareWinStart, bareWinEnd) Then
             If errKind = BRIDGE_ERR_CONNECT Then
                 bridgeAborted = True
             ElseIf Len(lastHttpErr) > 0 Then
@@ -3537,6 +3543,59 @@ RetryNext:
     End If
 End Function
 
+Private Sub ResolveWordLatexContext( _
+    ByVal scope As Object, _
+    ByRef scopeText As String, _
+    ByRef analyzeText As String, _
+    ByRef selectionStartUtf16 As Long, _
+    ByRef selectionEndUtf16 As Long _
+)
+    analyzeText = scopeText
+    selectionStartUtf16 = -1
+    selectionEndUtf16 = -1
+    If scope Is Nothing Or Len(scopeText) = 0 Then Exit Sub
+
+    On Error Resume Next
+    Dim story As Object
+    Set story = scope.Duplicate
+    story.WholeStory
+    If Err.Number <> 0 Then
+        Err.Clear
+        Exit Sub
+    End If
+    Dim storyText As String
+    storyText = story.Text
+    If Err.Number <> 0 Then
+        Err.Clear
+        Exit Sub
+    End If
+
+    If Len(storyText) > MAX_TIKZ_STORY_CONTEXT_CHARS Then Exit Sub
+    If InStr(1, storyText, "\begin{tikzpicture}", vbBinaryCompare) = 0 Then Exit Sub
+    If scope.Start <= story.Start And scope.End >= story.End Then Exit Sub
+
+    Dim prefixRng As Object
+    Dim winStart As Long
+    winStart = 0
+    If scope.Start > story.Start Then
+        Set prefixRng = story.Duplicate
+        prefixRng.SetRange story.Start, scope.Start
+        If Err.Number <> 0 Then
+            Err.Clear
+            Exit Sub
+        End If
+        winStart = Len(prefixRng.Text)
+    End If
+    Dim winEnd As Long
+    winEnd = winStart + Len(scopeText)
+    If winEnd > Len(storyText) Then Exit Sub
+    If StrComp(Mid$(storyText, winStart + 1, Len(scopeText)), scopeText, vbBinaryCompare) <> 0 Then Exit Sub
+
+    analyzeText = storyText
+    selectionStartUtf16 = winStart
+    selectionEndUtf16 = winEnd
+End Sub
+
 Private Function CallAnalyzeLatex( _
     ByRef text As String, _
     ByVal mode As String, _
@@ -3546,7 +3605,9 @@ Private Function CallAnalyzeLatex( _
     ByRef enclosingIndex As Long, _
     ByRef isBareLatex As Boolean, _
     ByRef errKind As Long, _
-    ByRef errMsg As String _
+    ByRef errMsg As String, _
+    Optional ByVal selectionStartUtf16 As Long = -1, _
+    Optional ByVal selectionEndUtf16 As Long = -1 _
 ) As Boolean
     matchCount = 0
     enclosingIndex = -1
@@ -3556,6 +3617,10 @@ Private Function CallAnalyzeLatex( _
     payload = "{""text"":" & JsonEscape(text) & ",""mode"":" & JsonEscape(mode)
     If caretUtf16 >= 0 Then
         payload = payload & ",""caret_utf16"":" & CStr(caretUtf16)
+    End If
+    If selectionStartUtf16 >= 0 And selectionEndUtf16 >= selectionStartUtf16 Then
+        payload = payload & ",""selection_start_utf16"":" & CStr(selectionStartUtf16) & _
+            ",""selection_end_utf16"":" & CStr(selectionEndUtf16)
     End If
     payload = payload & ",""max_match_len"":2000}"
 

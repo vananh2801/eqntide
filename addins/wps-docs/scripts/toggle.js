@@ -41,8 +41,15 @@ function ToggleLatex(captured) {
         sourceRange: duplicateSourceRange(selection.Range || selection)
       };
 
+      var scanContext = buildWriterLatexScanContext(doc, selStart, selEnd, selText);
+      var analyzeOptions = { mode: "delimited" };
+      if (typeof scanContext.selectionStartUtf16 === "number") {
+        analyzeOptions.selection_start_utf16 = scanContext.selectionStartUtf16;
+        analyzeOptions.selection_end_utf16 = scanContext.selectionEndUtf16;
+      }
+
       ensureBridgeRunning(guardOfficeCallback(action, function () {
-        analyzeLatexRemote(selText, { mode: "delimited" }, guardOfficeCallback(action, function (err, analysis) {
+        analyzeLatexRemote(scanContext.text, analyzeOptions, guardOfficeCallback(action, function (err, analysis) {
           try {
             if (!toggleDocumentIsCurrent(doc)) return;
             if (err) {
@@ -148,7 +155,12 @@ function ToggleLatex(captured) {
             }
             var trimmedSel = selText.trim();
             if (!hasDelimitedLatexCue(selText) && trimmedSel.length > 0 && trimmedSel.length <= MAX_LATEX_SPAN) {
-              analyzeLatexRemote(selText, { mode: "bare_check" }, guardOfficeCallback(action, function (bareErr, bareAnalysis) {
+              var bareOptions = { mode: "bare_check" };
+              if (typeof scanContext.selectionStartUtf16 === "number") {
+                bareOptions.selection_start_utf16 = scanContext.selectionStartUtf16;
+                bareOptions.selection_end_utf16 = scanContext.selectionEndUtf16;
+              }
+              analyzeLatexRemote(scanContext.text, bareOptions, guardOfficeCallback(action, function (bareErr, bareAnalysis) {
                 try {
                   if (!toggleDocumentIsCurrent(doc)) return;
                   if (bareErr) {

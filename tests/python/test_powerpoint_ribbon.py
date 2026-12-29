@@ -755,6 +755,30 @@ class PowerPointRibbonTests(unittest.TestCase):
         self.assertIn('m_DeferredEditTimerId = 0', auto_close)
         self.assertIn('Set m_AppEvents = Nothing', auto_close)
 
+    def test_toggle_latex_forwards_textframe_window_only_when_tikzpicture_is_present(self):
+        source = self.vba_module
+        self.assertIn('Private Const MAX_TIKZ_STORY_CONTEXT_CHARS As Long = 4194304', source)
+        ctx_fn = source.split('Private Sub ResolvePptLatexContext(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('If scopeTr.Start <= fullTr.Start And scopeTr.Length >= fullTr.Length Then Exit Sub', ctx_fn)
+        self.assertIn(r'InStr(1, fullText, "\begin{tikzpicture}", vbBinaryCompare) = 0', ctx_fn)
+        self.assertIn('fullTr.Characters(1, winStart).Text', ctx_fn)
+        self.assertIn('winStart = Len(prefixText)', ctx_fn)
+        self.assertIn('StrComp(Mid$(fullText, winStart + 1, Len(scopeText)), scopeText, vbBinaryCompare) <> 0', ctx_fn)
+
+        analyze_fn = source.split('Private Function CallAnalyzeLatex(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('Optional ByVal selectionStartUtf16 As Long = -1', analyze_fn)
+        self.assertIn('Optional ByVal selectionEndUtf16 As Long = -1', analyze_fn)
+        self.assertIn('""selection_start_utf16"":', analyze_fn)
+        self.assertIn('""selection_end_utf16"":', analyze_fn)
+
+        toggle_sel = source.split('Private Sub ToggleSelectionText(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('ResolvePptLatexContext fullTr, selTr, selText, bareAnalyzeText, bareWinStart, bareWinEnd', toggle_sel)
+        self.assertIn('CallAnalyzeLatex(bareAnalyzeText, "bare_check", -1, bareMatches, bareMatchCount, bareEnclosing, isBareLatex, errKind, lastHttpErr, True, bareWinStart, bareWinEnd)', toggle_sel)
+
+        queue_fn = source.split('Private Function QueueDelimitedLatexInTextRange(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('ResolvePptLatexContext fullTr, scopeTr, scopeText, analyzeText, winStartUtf16, winEndUtf16', queue_fn)
+        self.assertIn('CallAnalyzeLatex(analyzeText, analyzeMode, caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr, True, winStartUtf16, winEndUtf16)', queue_fn)
+
 
 if __name__ == "__main__":
     unittest.main()

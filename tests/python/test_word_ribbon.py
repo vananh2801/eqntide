@@ -472,7 +472,7 @@ class WordRibbon(unittest.TestCase):
             self.assertIn('JsonNextObjectElement', parser)
         toggle = source.split('Public Sub ToggleLatexMacro()', 1)[1].split('End Sub', 1)[0]
         guard = toggle.index('If HasDelimitedLatexCue(txt) Then')
-        self.assertLess(guard, toggle.index('CallAnalyzeLatex(txt, analyzeMode'))
+        self.assertLess(guard, toggle.index('CallAnalyzeLatex(analyzeTxt, analyzeMode'))
         self.assertEqual(toggle.count('subRng.SetRange matchStarts('), 0)
         cue_fn = source.split('Private Function HasDelimitedLatexCue(', 1)[1].split('End Function', 1)[0]
         self.assertIn('InStr(pos + 1, text, "$", vbBinaryCompare)', cue_fn)
@@ -777,6 +777,29 @@ class WordRibbon(unittest.TestCase):
         self.assertIn('Set snapshot.ParagraphFormats = New Collection', capture_mut)
         restore_mut = source.split('Private Function RestoreWordMutation(', 1)[1].split('End Function', 1)[0]
         self.assertIn('RestoreWordParagraphFormats snapshot', restore_mut)
+
+    def test_toggle_latex_forwards_story_window_only_when_tikzpicture_is_present(self):
+        source = self.modules['EqnTideMacros']
+        self.assertIn('Private Const MAX_TIKZ_STORY_CONTEXT_CHARS As Long = 4194304', source)
+        ctx_fn = source.split('Private Sub ResolveWordLatexContext(', 1)[1].split('End Sub', 1)[0]
+        self.assertIn('story.WholeStory', ctx_fn)
+        self.assertIn(r'InStr(1, storyText, "\begin{tikzpicture}", vbBinaryCompare) = 0', ctx_fn)
+        self.assertIn('If scope.Start <= story.Start And scope.End >= story.End Then Exit Sub', ctx_fn)
+        self.assertIn('prefixRng.SetRange story.Start, scope.Start', ctx_fn)
+        self.assertIn('winStart = Len(prefixRng.Text)', ctx_fn)
+        self.assertIn('StrComp(Mid$(storyText, winStart + 1, Len(scopeText)), scopeText, vbBinaryCompare) <> 0', ctx_fn)
+
+        analyze_fn = source.split('Private Function CallAnalyzeLatex(', 1)[1].split('End Function', 1)[0]
+        self.assertIn('Optional ByVal selectionStartUtf16 As Long = -1', analyze_fn)
+        self.assertIn('Optional ByVal selectionEndUtf16 As Long = -1', analyze_fn)
+        self.assertIn('""selection_start_utf16"":', analyze_fn)
+        self.assertIn('""selection_end_utf16"":', analyze_fn)
+
+        toggle = source.split('Public Sub ToggleLatexMacro()', 1)[1].split('End Sub', 1)[0]
+        self.assertEqual(toggle.count('ResolveWordLatexContext '), 3)
+        self.assertIn('CallAnalyzeLatex(analyzeTxt, analyzeMode, caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr, winStartUtf16, winEndUtf16)', toggle)
+        self.assertIn('CallAnalyzeLatex(analyzeTxt, "caret", caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr, winStartUtf16, winEndUtf16)', toggle)
+        self.assertIn('CallAnalyzeLatex(bareAnalyzeTxt, "bare_check", -1, bareMatches, bareMatchCount, bareEnclosing, bareOk, errKind, lastHttpErr, bareWinStart, bareWinEnd)', toggle)
 
 
 if __name__ == '__main__':

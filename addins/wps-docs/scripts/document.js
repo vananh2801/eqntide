@@ -261,6 +261,41 @@ function findExactRangeInBounds(doc, fromPos, toPos, expected) {
   return null;
 }
 
+function buildWriterLatexScanContext(doc, scopeStart, scopeEnd, scopeText) {
+  var fallback = { text: scopeText, selectionStartUtf16: null, selectionEndUtf16: null };
+  if (!doc || typeof scopeText !== "string") return fallback;
+  try {
+    var story = duplicateSourceRange(doc.Content);
+    if (!story) return fallback;
+    var storyText = story.Text;
+    if (typeof storyText !== "string" || storyText.length > MAX_TIKZ_STORY_CONTEXT_CHARS) {
+      return fallback;
+    }
+    if (storyText.indexOf("\\begin{tikzpicture}") === -1) {
+      return fallback;
+    }
+    var storyStart = typeof story.Start === "number" ? story.Start : getDocStart(doc);
+    var storyEnd = typeof story.End === "number" ? story.End : getDocEnd(doc);
+    if (scopeStart <= storyStart && scopeEnd >= storyEnd) {
+      return fallback;
+    }
+    var prefixText = scopeStart > storyStart ? doc.Range(storyStart, scopeStart).Text : "";
+    if (typeof prefixText !== "string") prefixText = "";
+    var winStart = prefixText.length;
+    var winEnd = winStart + scopeText.length;
+    if (winEnd > storyText.length || storyText.slice(winStart, winEnd) !== scopeText) {
+      return fallback;
+    }
+    return {
+      text: storyText,
+      selectionStartUtf16: winStart,
+      selectionEndUtf16: winEnd
+    };
+  } catch (_) {
+    return fallback;
+  }
+}
+
 function detectEnclosingLatexAtCursor(doc, selection, callback) {
   try {
     var para = selection && selection.Paragraphs ? selection.Paragraphs.Item(1) : null;
@@ -329,7 +364,13 @@ function detectEnclosingLatexAtCursor(doc, selection, callback) {
       callback(null, null);
       return;
     }
-    analyzeLatexRemote(pText, { mode: "caret", caret_utf16: relPos }, function (err, analysis) {
+    var scanContext = buildWriterLatexScanContext(doc, pStart, pEnd, pText);
+    var analyzeOptions = { mode: "caret", caret_utf16: relPos };
+    if (typeof scanContext.selectionStartUtf16 === "number") {
+      analyzeOptions.selection_start_utf16 = scanContext.selectionStartUtf16;
+      analyzeOptions.selection_end_utf16 = scanContext.selectionEndUtf16;
+    }
+    analyzeLatexRemote(scanContext.text, analyzeOptions, function (err, analysis) {
       if (err) {
         callback(err, null);
         return;

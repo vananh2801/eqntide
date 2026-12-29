@@ -65,15 +65,51 @@ function collection(items) {
 /**
  * Minimal LaTeX delimiter scanner mirroring Rust `scan_delimited_latex` for test fixtures.
  */
+function findTikzSpansFixture(text) {
+  if (!text.includes('\\begin{tikzpicture}')) return [];
+  const spans = [];
+  let depth = 0;
+  let start = 0;
+  let pos = 0;
+  while (pos < text.length) {
+    if (text.startsWith('\\begin{tikzpicture}', pos)) {
+      if (depth === 0) start = pos;
+      depth += 1;
+      pos += '\\begin{tikzpicture}'.length;
+    } else if (text.startsWith('\\end{tikzpicture}', pos)) {
+      pos += '\\end{tikzpicture}'.length;
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0) spans.push([start, pos]);
+      }
+    } else if (text[pos] === '%') {
+      const nl = text.slice(pos).search(/[\r\n\u000b]/);
+      pos += nl === -1 ? text.length - pos : nl;
+    } else if (text[pos] === '\\') {
+      pos += Math.min(2, text.length - pos);
+    } else {
+      pos += 1;
+    }
+  }
+  return spans;
+}
+
 function scanLatexFixture(text) {
+  const tikzSpans = findTikzSpansFixture(text);
   const matches = [];
   let pos = 0;
   while (pos < text.length) {
+    const tikz = tikzSpans.find(([start, end]) => pos >= start && pos < end);
+    if (tikz) {
+      pos = tikz[1];
+      continue;
+    }
     if (text[pos] === '$' && text[pos + 1] === '$') {
       const close = text.indexOf('$$', pos + 2);
       if (close !== -1) {
         const inner = text.slice(pos + 2, close);
-        if (!/\u0007/.test(inner) && !/\r[ \t]*\r/.test(inner) && inner.trim().length > 0) {
+        const crossesTikz = tikzSpans.some(([s, e]) => s < close && pos + 2 < e);
+        if (!crossesTikz && !/\u0007/.test(inner) && !/\r[ \t]*\r/.test(inner) && inner.trim().length > 0) {
           matches.push({
             utf16_start: pos,
             utf16_end: close + 2,
@@ -92,7 +128,8 @@ function scanLatexFixture(text) {
       const close = text.indexOf('$', pos + 1);
       if (close !== -1) {
         const inner = text.slice(pos + 1, close);
-        if (!/[\r\n\u0007]/.test(inner) && inner.trim().length > 0) {
+        const crossesTikz = tikzSpans.some(([s, e]) => s < close && pos + 1 < e);
+        if (!crossesTikz && !/[\r\n\u0007]/.test(inner) && inner.trim().length > 0) {
           matches.push({
             utf16_start: pos,
             utf16_end: close + 1,
@@ -111,7 +148,8 @@ function scanLatexFixture(text) {
       const close = text.indexOf('\\]', pos + 2);
       if (close !== -1) {
         const inner = text.slice(pos + 2, close);
-        if (!/\u0007/.test(inner) && !/\r[ \t]*\r/.test(inner) && inner.trim().length > 0) {
+        const crossesTikz = tikzSpans.some(([s, e]) => s < close && pos + 2 < e);
+        if (!crossesTikz && !/\u0007/.test(inner) && !/\r[ \t]*\r/.test(inner) && inner.trim().length > 0) {
           matches.push({
             utf16_start: pos,
             utf16_end: close + 2,
@@ -130,7 +168,8 @@ function scanLatexFixture(text) {
       const close = text.indexOf('\\)', pos + 2);
       if (close !== -1) {
         const inner = text.slice(pos + 2, close);
-        if (!/[\r\n\u0007]/.test(inner) && inner.trim().length > 0) {
+        const crossesTikz = tikzSpans.some(([s, e]) => s < close && pos + 2 < e);
+        if (!crossesTikz && !/[\r\n\u0007]/.test(inner) && inner.trim().length > 0) {
           matches.push({
             utf16_start: pos,
             utf16_end: close + 2,
@@ -545,6 +584,7 @@ function createParagraphHost(initialParagraphs, options = {}) {
 
 function createController(host) {
   const alerts = [];
+  const analyzeRequests = [];
   const clock = fakeClock();
   const context = vm.createContext({
     console,
@@ -563,13 +603,34 @@ function createController(host) {
   context.ajaxPost = function (url, body, cb) {
     const req = JSON.parse(body);
     if (url.endsWith('/analyze/latex')) {
-      const matches = scanLatexFixture(req.text || '');
+      analyzeRequests.push(req);
+      const text = req.text || '';
+      const tikzSpans = findTikzSpansFixture(text);
+      const hasWindow = typeof req.selection_start_utf16 === 'number' && typeof req.selection_end_utf16 === 'number';
+      const winStart = hasWindow ? req.selection_start_utf16 : 0;
+      const winEnd = hasWindow ? req.selection_end_utf16 : text.length;
+      if (hasWindow && (winStart > winEnd || winEnd > text.length)) {
+        cb(400, JSON.stringify({ status: 'error', error: 'invalid window' }));
+        return;
+      }
+      let matches = req.mode === 'bare_check' ? [] : scanLatexFixture(text);
+      if (hasWindow) {
+        matches = matches
+          .filter(m => m.utf16_start >= winStart && m.utf16_end <= winEnd)
+          .map(m => ({ ...m, utf16_start: m.utf16_start - winStart, utf16_end: m.utf16_end - winStart }));
+      }
       let enclosing = null;
       if (req.mode === 'caret' && typeof req.caret_utf16 === 'number') {
         const idx = matches.findIndex(m => m.utf16_start <= req.caret_utf16 && req.caret_utf16 <= m.utf16_end);
         if (idx >= 0) enclosing = idx;
       }
-      cb(200, JSON.stringify({ status: 'ok', matches, enclosing_index: enclosing, is_bare_latex: false }));
+      const slice = text.slice(winStart, winEnd);
+      const overlapsTikz = hasWindow && winStart < winEnd && tikzSpans.some(([s, e]) => s < winEnd && winStart < e);
+      const isBare = !overlapsTikz &&
+        !slice.includes('\\begin{tikzpicture}') &&
+        !slice.includes('\\end{tikzpicture}') &&
+        /\\frac|\\sqrt|\\alpha/.test(slice.trim());
+      cb(200, JSON.stringify({ status: 'ok', matches, enclosing_index: enclosing, is_bare_latex: isBare }));
       return;
     }
     function convertOne(item) {
@@ -604,7 +665,7 @@ function createController(host) {
     }
     cb(404, JSON.stringify({ error: 'not found' }));
   };
-  return { context, alerts, clock };
+  return { context, alerts, clock, analyzeRequests };
 }
 
 function flush(clock) {
@@ -927,6 +988,105 @@ test('10. Table cell preservation and failed replacement rollback restore unspli
   assert.equal(restored[0].text, 'Ta co $$x=1$$ het\r');
   assert.equal(restored[0].alignment, 3);
   assert.equal(restored[0].firstLineIndent, 36);
+});
+
+test('11. ToggleLatex protects complete tikzpicture blocks across Ctrl+A, partial/crossing selections, bare lines, and carets', () => {
+  const storyParagraphs = [
+    { text: 'Before $a$\r' },
+    { text: '\\begin{tikzpicture}\r' },
+    { text: '\r' },
+    { text: '\\node at (0,0) {$x^2$};\r' },
+    { text: '\\frac{1}{2}\r' },
+    { text: '\\end{tikzpicture}\r' },
+    { text: 'After $b$\r' }
+  ];
+
+  // 1. Ctrl+A converts only $a$ and $b$, leaving tikzpicture untouched.
+  {
+    const host = createParagraphHost(storyParagraphs);
+    const { context, clock } = createController(host);
+    const full = host.getText();
+    host.select(host.range(0, full.length));
+    context.ToggleLatex();
+    flush(clock);
+    assert.equal(host.getObjects().length, 2);
+    assert.ok(host.getText().includes('\\begin{tikzpicture}\r\r\\node at (0,0) {$x^2$};\r\\frac{1}{2}\r\\end{tikzpicture}'));
+  }
+
+  // 2. Partial selection of delimited line inside tikzpicture passes window bounds and converts nothing.
+  {
+    const host = createParagraphHost(storyParagraphs);
+    const { context, clock, analyzeRequests } = createController(host);
+    const target = '\\node at (0,0) {$x^2$};';
+    const start = host.getText().indexOf(target);
+    host.select(host.range(start, start + target.length));
+    context.ToggleLatex();
+    flush(clock);
+    assert.equal(host.getObjects().length, 0);
+    assert.equal(analyzeRequests.length, 1);
+    assert.equal(analyzeRequests[0].selection_start_utf16, start);
+    assert.equal(analyzeRequests[0].selection_end_utf16, start + target.length);
+    assert.ok(analyzeRequests[0].text.includes('\\begin{tikzpicture}'));
+  }
+
+  // 3. Partial selection of bare-looking line inside tikzpicture is rejected as bare LaTeX.
+  {
+    const host = createParagraphHost(storyParagraphs);
+    const { context, clock, analyzeRequests } = createController(host);
+    const target = '\\frac{1}{2}';
+    const start = host.getText().indexOf(target);
+    host.select(host.range(start, start + target.length));
+    context.ToggleLatex();
+    flush(clock);
+    assert.equal(host.getObjects().length, 0);
+    assert.equal(analyzeRequests.length, 1);
+    assert.equal(analyzeRequests[0].mode, 'bare_check');
+    assert.equal(analyzeRequests[0].selection_start_utf16, start);
+    assert.equal(analyzeRequests[0].selection_end_utf16, start + target.length);
+  }
+
+  // 4. Crossing selection from outer $a$ into tikzpicture converts only $a$.
+  {
+    const host = createParagraphHost(storyParagraphs);
+    const { context, clock } = createController(host);
+    const start = host.getText().indexOf('$a$');
+    const end = host.getText().indexOf('$x^2$') + 5;
+    host.select(host.range(start, end));
+    context.ToggleLatex();
+    flush(clock);
+    assert.equal(host.getObjects().length, 1);
+    assert.ok(host.getText().startsWith('Before \u0001\r\\begin{tikzpicture}'));
+    assert.ok(host.getText().includes('\\node at (0,0) {$x^2$};'));
+  }
+
+  // 5. Collapsed caret inside multiline tikzpicture (separated by blank line) sends window and converts nothing.
+  {
+    const host = createParagraphHost(storyParagraphs);
+    const { context, clock, analyzeRequests } = createController(host);
+    const caret = host.getText().indexOf('x^2');
+    host.select(host.range(caret, caret));
+    context.ToggleLatex();
+    flush(clock);
+    assert.equal(host.getObjects().length, 0);
+    assert.equal(analyzeRequests.length, 1);
+    assert.equal(analyzeRequests[0].mode, 'caret');
+    assert.equal(typeof analyzeRequests[0].selection_start_utf16, 'number');
+    assert.equal(typeof analyzeRequests[0].selection_end_utf16, 'number');
+  }
+
+  // 6. Fast path when story has no \begin{tikzpicture}: omits selection window bounds.
+  {
+    const host = createParagraphHost([{ text: 'Plain $x+1$ here\r' }]);
+    const { context, clock, analyzeRequests } = createController(host);
+    const start = host.getText().indexOf('$x+1$');
+    host.select(host.range(start, start + 5));
+    context.ToggleLatex();
+    flush(clock);
+    assert.equal(host.getObjects().length, 1);
+    assert.equal(analyzeRequests.length, 1);
+    assert.equal(analyzeRequests[0].selection_start_utf16, undefined);
+    assert.equal(analyzeRequests[0].selection_end_utf16, undefined);
+  }
 });
 
 let failed = 0;

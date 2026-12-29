@@ -5,6 +5,7 @@ Private Const BRIDGE_ROOT As String = "http://127.0.0.1:17890"
 Private Const SOURCE_APP As String = "powerpoint"
 Private Const MAX_SNIPPET_CHUNK_ITEMS As Long = 64
 Private Const MAX_SNIPPET_CHUNK_BYTES As Long = 4194304
+Private Const MAX_TIKZ_STORY_CONTEXT_CHARS As Long = 4194304
 Private Const PPT_RECOVERY_REQUIRED As Long = vbObjectError + 140
 
 ' PowerPoint & Office Constants (late-bound; no PowerPoint TypeLib dependency)
@@ -448,7 +449,9 @@ Private Sub ToggleSelectionText( _
         If Len(Trim$(selText)) > 0 Then
             Dim bareMatches() As LatexMatchSpan
             Dim bareMatchCount As Long, bareEnclosing As Long, isBareLatex As Boolean, errKind As Long
-            If Not CallAnalyzeLatex(selText, "bare_check", -1, bareMatches, bareMatchCount, bareEnclosing, isBareLatex, errKind, lastHttpErr) Then
+            Dim bareAnalyzeText As String, bareWinStart As Long, bareWinEnd As Long
+            ResolvePptLatexContext fullTr, selTr, selText, bareAnalyzeText, bareWinStart, bareWinEnd
+            If Not CallAnalyzeLatex(bareAnalyzeText, "bare_check", -1, bareMatches, bareMatchCount, bareEnclosing, isBareLatex, errKind, lastHttpErr, True, bareWinStart, bareWinEnd) Then
                 If errKind = BRIDGE_ERR_CONNECT Then
                     bridgeAborted = True
                 ElseIf Len(lastHttpErr) > 0 Then
@@ -718,7 +721,9 @@ Private Function QueueDelimitedLatexInTextRange( _
 
     Dim matches() As LatexMatchSpan
     Dim matchCount As Long, enclosingIndex As Long, isBareLatex As Boolean, errKind As Long
-    If Not CallAnalyzeLatex(scopeText, analyzeMode, caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr) Then
+    Dim analyzeText As String, winStartUtf16 As Long, winEndUtf16 As Long
+    ResolvePptLatexContext fullTr, scopeTr, scopeText, analyzeText, winStartUtf16, winEndUtf16
+    If Not CallAnalyzeLatex(analyzeText, analyzeMode, caretUtf16, matches, matchCount, enclosingIndex, isBareLatex, errKind, lastHttpErr, True, winStartUtf16, winEndUtf16) Then
         If errKind = BRIDGE_ERR_CONNECT Then
             bridgeAborted = True
         ElseIf Len(lastHttpErr) > 0 Then
@@ -2750,6 +2755,53 @@ RetryNext:
     End If
 End Function
 
+Private Sub ResolvePptLatexContext( _
+    ByVal fullTr As Object, _
+    ByVal scopeTr As Object, _
+    ByRef scopeText As String, _
+    ByRef analyzeText As String, _
+    ByRef selectionStartUtf16 As Long, _
+    ByRef selectionEndUtf16 As Long _
+)
+    analyzeText = scopeText
+    selectionStartUtf16 = -1
+    selectionEndUtf16 = -1
+    If fullTr Is Nothing Or scopeTr Is Nothing Or Len(scopeText) = 0 Then Exit Sub
+    If scopeTr.Start <= fullTr.Start And scopeTr.Length >= fullTr.Length Then Exit Sub
+
+    Dim fullText As String
+    On Error Resume Next
+    fullText = fullTr.Text
+    If Err.Number <> 0 Then
+        Err.Clear
+        Exit Sub
+    End If
+
+    If Len(fullText) > MAX_TIKZ_STORY_CONTEXT_CHARS Then Exit Sub
+    If InStr(1, fullText, "\begin{tikzpicture}", vbBinaryCompare) = 0 Then Exit Sub
+
+    Dim winStart As Long
+    winStart = scopeTr.Start - fullTr.Start
+    If winStart < 0 Then Exit Sub
+    If winStart > 0 Then
+        Dim prefixText As String
+        prefixText = fullTr.Characters(1, winStart).Text
+        If Err.Number = 0 Then
+            winStart = Len(prefixText)
+        Else
+            Err.Clear
+        End If
+    End If
+    Dim winEnd As Long
+    winEnd = winStart + Len(scopeText)
+    If winEnd > Len(fullText) Then Exit Sub
+    If StrComp(Mid$(fullText, winStart + 1, Len(scopeText)), scopeText, vbBinaryCompare) <> 0 Then Exit Sub
+
+    analyzeText = fullText
+    selectionStartUtf16 = winStart
+    selectionEndUtf16 = winEnd
+End Sub
+
 Private Function CallAnalyzeLatex( _
     ByRef text As String, _
     ByVal mode As String, _
@@ -2760,7 +2812,9 @@ Private Function CallAnalyzeLatex( _
     ByRef isBareLatex As Boolean, _
     ByRef errKind As Long, _
     ByRef errMsg As String, _
-    Optional ByVal showConnectErrors As Boolean = True _
+    Optional ByVal showConnectErrors As Boolean = True, _
+    Optional ByVal selectionStartUtf16 As Long = -1, _
+    Optional ByVal selectionEndUtf16 As Long = -1 _
 ) As Boolean
     matchCount = 0
     enclosingIndex = -1
@@ -2770,6 +2824,10 @@ Private Function CallAnalyzeLatex( _
     payload = "{""text"":" & JsonEscape(text) & ",""mode"":" & JsonEscape(mode)
     If caretUtf16 >= 0 Then
         payload = payload & ",""caret_utf16"":" & CStr(caretUtf16)
+    End If
+    If selectionStartUtf16 >= 0 And selectionEndUtf16 >= selectionStartUtf16 Then
+        payload = payload & ",""selection_start_utf16"":" & CStr(selectionStartUtf16) & _
+            ",""selection_end_utf16"":" & CStr(selectionEndUtf16)
     End If
     payload = payload & ",""max_match_len"":2000}"
 

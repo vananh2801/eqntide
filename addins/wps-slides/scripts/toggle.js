@@ -45,26 +45,36 @@ function ToggleLatex(captured) {
           if (text.length > 0) {
             var selectedSlice = fullText.slice(text.start, text.start + text.length);
             var trimmedSlice = selectedSlice.trim();
+            var useWindow = fullText.indexOf("\\begin{tikzpicture}") !== -1 &&
+              fullText.length <= MAX_TIKZ_STORY_CONTEXT_CHARS &&
+              (text.start > 0 || text.length < fullText.length);
             if (hasDelimitedLatexCue(selectedSlice)) {
               pendingTextScans.push({
                 source: text,
-                scanText: selectedSlice,
+                scanText: useWindow ? fullText : selectedSlice,
+                selectedText: selectedSlice,
                 mode: "delimited",
                 offset: text.start,
+                selectionStartUtf16: useWindow ? text.start : undefined,
+                selectionEndUtf16: useWindow ? (text.start + text.length) : undefined,
                 allowBareFallback: trimmedSlice.length > 0 && trimmedSlice.length <= MAX_LATEX_SPAN
               });
             } else if (trimmedSlice.length > 0 && trimmedSlice.length <= MAX_LATEX_SPAN) {
               pendingTextScans.push({
                 source: text,
-                scanText: selectedSlice,
+                scanText: useWindow ? fullText : selectedSlice,
+                selectedText: selectedSlice,
                 mode: "bare_check",
-                offset: text.start
+                offset: text.start,
+                selectionStartUtf16: useWindow ? text.start : undefined,
+                selectionEndUtf16: useWindow ? (text.start + text.length) : undefined
               });
             }
           } else if (hasDelimitedLatexCue(fullText)) {
             pendingTextScans.push({
               source: text,
               scanText: fullText,
+              selectedText: fullText,
               mode: "caret",
               caret_utf16: text.start,
               offset: 0
@@ -319,14 +329,19 @@ function ToggleLatex(captured) {
       var scanMatches = new Array(pendingTextScans.length);
       var scanErrors = new Array(pendingTextScans.length);
       runWithConcurrency(pendingTextScans, MAX_ANALYZE_CONCURRENCY, function (scan, index, next) {
-        analyzeLatexRemote(scan.scanText, { mode: scan.mode, caret_utf16: scan.caret_utf16 }, guardOfficeCallback(action, function (err, analysis) {
+        var analyzeOptions = { mode: scan.mode, caret_utf16: scan.caret_utf16 };
+        if (typeof scan.selectionStartUtf16 === "number" && typeof scan.selectionEndUtf16 === "number") {
+          analyzeOptions.selection_start_utf16 = scan.selectionStartUtf16;
+          analyzeOptions.selection_end_utf16 = scan.selectionEndUtf16;
+        }
+        analyzeLatexRemote(scan.scanText, analyzeOptions, guardOfficeCallback(action, function (err, analysis) {
           if (err) {
             reportClientError({
               action_id: actionId,
               operation: "toggle_tex",
               stage: "analyze_latex",
               message: err,
-              context_preview: scan.scanText
+              context_preview: scan.selectedText || scan.scanText
             });
             scanErrors[index] = "LaTeX analysis failed: " + err;
             next();
@@ -334,6 +349,7 @@ function ToggleLatex(captured) {
           }
           validateSlideSource(scan.source.snapshot);
           var matches = [];
+          var selectedText = typeof scan.selectedText === "string" ? scan.selectedText : scan.scanText;
           if (scan.mode === "caret") {
             if (typeof analysis.enclosing_index === "number" && analysis.matches[analysis.enclosing_index]) {
               matches = [normalizeLatexMatch(analysis.matches[analysis.enclosing_index], 0)];
@@ -342,9 +358,9 @@ function ToggleLatex(captured) {
             if (analysis && analysis.is_bare_latex) {
               matches = [{
                 start: scan.offset,
-                end: scan.offset + scan.scanText.length,
-                raw: scan.scanText,
-                latex: scan.scanText.trim(),
+                end: scan.offset + selectedText.length,
+                raw: selectedText,
+                latex: selectedText.trim(),
                 isDisplay: false
               }];
             }
@@ -355,9 +371,9 @@ function ToggleLatex(captured) {
             if (matches.length === 0 && scan.allowBareFallback && analysis && analysis.is_bare_latex) {
               matches = [{
                 start: scan.offset,
-                end: scan.offset + scan.scanText.length,
-                raw: scan.scanText,
-                latex: scan.scanText.trim(),
+                end: scan.offset + selectedText.length,
+                raw: selectedText,
+                latex: selectedText.trim(),
                 isDisplay: false
               }];
             }

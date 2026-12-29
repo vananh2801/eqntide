@@ -232,29 +232,68 @@ function makeEnv(options = {}) {
     rejectEmf: false, failInsertFromFile: false, clickedUris: [], shellExecuted: [], faults: failurePlan()
   }, options);
   env.analyzeLatex = env.analyzeLatex || function (body) {
-    const text = String((body && body.text) || '');
+    const rawText = String((body && body.text) || '');
     const maxLen = typeof body.max_match_len === 'number' ? body.max_match_len : 2000;
-    const regex = /(\$\$[\s\S]*?\$\$)|(\\\[[\s\S]*?\\\])|(\\\([^\r\n\u0007]*?\\\))|(\$(?:\\[^\r\n]|[^\\$\r\n])+?\$)/g;
-    const matches = [];
-    let found;
-    while ((found = regex.exec(text)) !== null) {
-      const raw = found[0];
-      let slashes = 0;
-      let idx = found.index;
-      while (idx > 0 && text.charAt(--idx) === '\\') slashes++;
-      if (raw[0] === '$' && slashes % 2 === 1) {
-        regex.lastIndex = found.index + 1;
-        continue;
+    const hasWindow = typeof body.selection_start_utf16 === 'number' && typeof body.selection_end_utf16 === 'number';
+    const winStart = hasWindow ? body.selection_start_utf16 : 0;
+    const winEnd = hasWindow ? body.selection_end_utf16 : rawText.length;
+    if (hasWindow && (winStart > winEnd || winEnd > rawText.length)) {
+      return { status: 400, json: { status: 'error', error: 'invalid window' } };
+    }
+    const tikzSpans = [];
+    if (rawText.includes('\\begin{tikzpicture}')) {
+      let depth = 0;
+      let start = 0;
+      let pos = 0;
+      while (pos < rawText.length) {
+        if (rawText.startsWith('\\begin{tikzpicture}', pos)) {
+          if (depth === 0) start = pos;
+          depth += 1;
+          pos += '\\begin{tikzpicture}'.length;
+        } else if (rawText.startsWith('\\end{tikzpicture}', pos)) {
+          pos += '\\end{tikzpicture}'.length;
+          if (depth > 0) {
+            depth -= 1;
+            if (depth === 0) tikzSpans.push([start, pos]);
+          }
+        } else if (rawText[pos] === '\\') {
+          pos += Math.min(2, rawText.length - pos);
+        } else {
+          pos += 1;
+        }
       }
-      if (raw.length > maxLen || /[\u0001\u0007\uFFFC]/.test(raw)) continue;
-      let delimiter = '$';
-      let inner = raw.slice(1, -1).trim();
-      if (raw.startsWith('$$')) { delimiter = '$$'; inner = raw.slice(2, -2).trim(); }
-      else if (raw.startsWith('\\[')) { delimiter = '\\['; inner = raw.slice(2, -2).trim(); }
-      else if (raw.startsWith('\\(')) { delimiter = '\\('; inner = raw.slice(2, -2).trim(); }
-      if (!inner) continue;
-      if (/[\r\n\v]/.test(raw)) inner = raw.slice(2, -2);
-      matches.push({ utf16_start: found.index, utf16_end: found.index + raw.length, raw, latex: inner, delimiter });
+    }
+    const regex = /(\$\$[\s\S]*?\$\$)|(\\\[[\s\S]*?\\\])|(\\\([^\r\n\u0007]*?\\\))|(\$(?:\\[^\r\n]|[^\\$\r\n])+?\$)/g;
+    let matches = [];
+    if (body.mode !== 'bare_check') {
+      let found;
+      while ((found = regex.exec(rawText)) !== null) {
+        const raw = found[0];
+        const matchStart = found.index;
+        const matchEnd = matchStart + raw.length;
+        if (tikzSpans.some(([s, e]) => s < matchEnd && matchStart < e)) continue;
+        let slashes = 0;
+        let idx = found.index;
+        while (idx > 0 && rawText.charAt(--idx) === '\\') slashes++;
+        if (raw[0] === '$' && slashes % 2 === 1) {
+          regex.lastIndex = found.index + 1;
+          continue;
+        }
+        if (raw.length > maxLen || /[\u0001\u0007\uFFFC]/.test(raw)) continue;
+        let delimiter = '$';
+        let inner = raw.slice(1, -1).trim();
+        if (raw.startsWith('$$')) { delimiter = '$$'; inner = raw.slice(2, -2).trim(); }
+        else if (raw.startsWith('\\[')) { delimiter = '\\['; inner = raw.slice(2, -2).trim(); }
+        else if (raw.startsWith('\\(')) { delimiter = '\\('; inner = raw.slice(2, -2).trim(); }
+        if (!inner) continue;
+        if (/[\r\n\v]/.test(raw)) inner = raw.slice(2, -2);
+        matches.push({ utf16_start: matchStart, utf16_end: matchEnd, raw, latex: inner, delimiter });
+      }
+    }
+    if (hasWindow) {
+      matches = matches
+        .filter(item => item.utf16_start >= winStart && item.utf16_end <= winEnd)
+        .map(item => ({ ...item, utf16_start: item.utf16_start - winStart, utf16_end: item.utf16_end - winStart }));
     }
     let enclosing_index = null;
     if (typeof body.caret_utf16 === 'number') {
@@ -262,7 +301,13 @@ function makeEnv(options = {}) {
       const foundIdx = matches.findIndex(item => pos >= item.utf16_start && pos <= item.utf16_end);
       if (foundIdx >= 0) enclosing_index = foundIdx;
     }
-    return { status: 200, json: { status: 'ok', matches, enclosing_index, is_bare_latex: false } };
+    const slice = rawText.slice(winStart, winEnd);
+    const overlapsTikz = hasWindow && winStart < winEnd && tikzSpans.some(([s, e]) => s < winEnd && winStart < e);
+    const is_bare_latex = !overlapsTikz &&
+      !slice.includes('\\begin{tikzpicture}') &&
+      !slice.includes('\\end{tikzpicture}') &&
+      /\\frac|\\sqrt|\\alpha/.test(slice.trim());
+    return { status: 200, json: { status: 'ok', matches, enclosing_index, is_bare_latex } };
   };
   env.route = env.route || function (method, url, body) {
     const pathName = url.replace('http://127.0.0.1:17890', '').split('?')[0];
@@ -1263,6 +1308,97 @@ test('ToggleLatex collapsed cursor inside invalid delimited LaTeX reports unifie
   assert.deepEqual(payload.stats, { found: 1, converted: 0, skipped: 1 });
   assert.match(payload.detail, /Unsupported or invalid LaTeX: \\f/);
   assert.deepEqual(env.alerts, []);
+});
+
+test('ToggleLatex protects complete tikzpicture blocks in WPS Slides across Ctrl+A, partial/crossing selection, bare lines, and carets', async () => {
+  const fullStory = 'Before $a$\r\\begin{tikzpicture}\r\\node at (0,0) {$x^2$};\r\\frac{1}{2}\r\\end{tikzpicture}\rAfter $b$';
+
+  // 1. Ctrl+A / whole-shape selection converts only $a$ and $b$.
+  {
+    const { c, env, host } = setup({ target: 'mathtype' });
+    const box = host.addShape(host.main, 'textbox', 20, 20, 300, 120);
+    box.text = fullStory;
+    host.selection = host.textSelection(box, 0, fullStory.length);
+    c.ToggleLatex();
+    await settle(env);
+    const reqs = requestsTo(env, 'POST', '/analyze/latex');
+    assert.equal(reqs.length, 1);
+    assert.equal(reqs[0].body.selection_start_utf16, undefined);
+    assert.equal(box.text.includes('\\node at (0,0) {$x^2$};'), true);
+    assert.equal(host.main.list.filter(s => s.kind === 'picture').length, 2);
+  }
+
+  // 2. Partial selection inside tikzpicture passes fullText + window bounds and converts nothing.
+  {
+    const { c, env, host } = setup({ target: 'mathtype' });
+    const box = host.addShape(host.main, 'textbox', 20, 20, 300, 120);
+    box.text = fullStory;
+    const inner = '\\node at (0,0) {$x^2$};';
+    const start = fullStory.indexOf(inner);
+    host.selection = host.textSelection(box, start, inner.length);
+    c.ToggleLatex();
+    await settle(env);
+    const reqs = requestsTo(env, 'POST', '/analyze/latex');
+    assert.equal(reqs.length, 1);
+    assert.equal(reqs[0].body.text, fullStory);
+    assert.equal(reqs[0].body.selection_start_utf16, start);
+    assert.equal(reqs[0].body.selection_end_utf16, start + inner.length);
+    assert.equal(host.main.list.filter(s => s.kind === 'picture').length, 0);
+  }
+
+  // 3. Bare-looking line inside tikzpicture sends bare_check with window bounds and converts nothing.
+  {
+    const { c, env, host } = setup({ target: 'mathtype' });
+    const box = host.addShape(host.main, 'textbox', 20, 20, 300, 120);
+    box.text = fullStory;
+    const bareInner = '\\frac{1}{2}';
+    const start = fullStory.indexOf(bareInner);
+    host.selection = host.textSelection(box, start, bareInner.length);
+    c.ToggleLatex();
+    await settle(env);
+    const reqs = requestsTo(env, 'POST', '/analyze/latex');
+    assert.equal(reqs.length, 1);
+    assert.equal(reqs[0].body.mode, 'bare_check');
+    assert.equal(reqs[0].body.selection_start_utf16, start);
+    assert.equal(reqs[0].body.selection_end_utf16, start + bareInner.length);
+    assert.equal(host.main.list.filter(s => s.kind === 'picture').length, 0);
+  }
+
+  // 4. Crossing selection from outer $a$ into tikzpicture converts only $a$ with offset preservation.
+  {
+    const { c, env, host } = setup({ target: 'mathtype' });
+    const box = host.addShape(host.main, 'textbox', 20, 20, 300, 120);
+    box.text = fullStory;
+    const start = fullStory.indexOf('$a$');
+    const end = fullStory.indexOf('$x^2$') + 5;
+    host.selection = host.textSelection(box, start, end - start);
+    c.ToggleLatex();
+    await settle(env);
+    assert.equal(host.main.list.filter(s => s.kind === 'picture').length, 1);
+    assert.equal(box.text.includes('\\node at (0,0) {$x^2$};'), true);
+    assert.equal(box.text.startsWith('Before '), true);
+  }
+
+  // 5. Collapsed caret inside tikzpicture converts nothing; non-TikZ fast path omits window bounds.
+  {
+    const { c, env, host } = setup({ target: 'mathtype' });
+    const box = host.addShape(host.main, 'textbox', 20, 20, 300, 120);
+    box.text = fullStory;
+    host.selection = host.textSelection(box, fullStory.indexOf('x^2'), 0);
+    c.ToggleLatex();
+    await settle(env);
+    assert.equal(host.main.list.filter(s => s.kind === 'picture').length, 0);
+
+    const plainBox = host.addShape(host.main, 'textbox', 20, 160, 200, 40);
+    plainBox.text = 'Plain $x$';
+    host.selection = host.textSelection(plainBox, 6, 3);
+    c.ToggleLatex();
+    await settle(env);
+    const allReqs = requestsTo(env, 'POST', '/analyze/latex');
+    const lastReq = allReqs[allReqs.length - 1];
+    assert.equal(lastReq.body.text, '$x$');
+    assert.equal(lastReq.body.selection_start_utf16, undefined);
+  }
 });
 
 module.exports = { setup, settle, flushTimers, tagEquation, MATHTYPE_READY };

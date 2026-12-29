@@ -624,3 +624,36 @@ test('Slides Toggle LaTeX ignores TikZ pictures even if equation tags are still 
   assert.deepEqual(host.main.list, [image]);
   assert.equal(image.AlternativeText, tag(first));
 });
+
+test('Writer Toggle LaTeX inside floating EqnTideTikZSource box sends box story context and leaves source untouched', () => {
+  const boxText = '\\begin{tikzpicture}\r\r\\node at (0,0) {$x^2$};\r\\end{tikzpicture}\r';
+  {
+    const { host, http, click } = writer('body\r', { box: { text: boxText, type: 5 } });
+    const boxStory = host.stories.get('box');
+    const caret = boxText.indexOf('x^2');
+    host.select(boxStory.range(caret, caret));
+    click('btnToggleLatex');
+    http.start();
+    const analyzeBody = http.body('/analyze/latex');
+    assert.equal(analyzeBody.mode, 'caret');
+    assert.equal(analyzeBody.text, boxText);
+    http.request('/analyze/latex').respond(200, { status: 'ok', matches: [], enclosing_index: null, is_bare_latex: false });
+    assert.equal(boxStory.text, boxText);
+  }
+  {
+    const { host, http, click } = writer('body\r', { box: { text: boxText, type: 5 } });
+    const boxStory = host.stories.get('box');
+    const inner = '\\node at (0,0) {$x^2$};';
+    const start = boxText.indexOf(inner);
+    host.select(boxStory.range(start, start + inner.length));
+    click('btnToggleLatex');
+    http.start();
+    const analyzeBody = http.body('/analyze/latex');
+    assert.equal(analyzeBody.mode, 'delimited');
+    assert.equal(analyzeBody.text, boxText);
+    assert.equal(analyzeBody.selection_start_utf16, start);
+    assert.equal(analyzeBody.selection_end_utf16, start + inner.length);
+    http.request('/analyze/latex').respond(200, { status: 'ok', matches: [], enclosing_index: null, is_bare_latex: false });
+    assert.equal(boxStory.text, boxText);
+  }
+});
