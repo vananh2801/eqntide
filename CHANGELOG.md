@@ -5,7 +5,7 @@ All notable changes to EqnTide are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.18.0] - 2026-12-30
+## [1.18.0] - 2026-12-31
 
 ### Changed
 - **Redistribution terms** for the five native Rust packages change to GPL-3.0-or-later after v1.17.5. Earlier MIT grants remain in effect. Office and WPS add-ins stay under MIT. See [contribution terms](https://github.com/vananh2801/eqntide/blob/v1.18.0/CONTRIBUTING.md).

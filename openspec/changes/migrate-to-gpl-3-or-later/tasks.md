@@ -43,5 +43,5 @@
 
 ## 6. Verify the complete migration
 
-- [ ] 6.1 Follow the repository release skill for local packaging. Dry-run both release channels without tagging or publishing. Confirm the four unchanged native names, one source archive, five matching checksum entries and valid source directions.
+- [x] 6.1 Follow the repository release skill for local packaging. Dry-run both release channels without tagging or publishing. Confirm the four unchanged native names, one source archive, five matching checksum entries and valid source directions.
 - [x] 6.2 Run the repository precommit skill's formatting, strict Clippy, workspace test and rustdoc checks, the Python and WPS suites and `openspec validate migrate-to-gpl-3-or-later --strict`. Record results and resolve failures before handoff.

@@ -75,6 +75,31 @@ class SourceArchiveTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "expected .* got"):
                         source.check_version(app, f"{app} 1.2.3", release)
 
+    def test_channel_checks_use_empty_caches_and_only_stage_the_requested_version(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            folder = root / "extracted"
+            folder.mkdir()
+            target = "x86_64-pc-windows-msvc"
+            relative = Path("target") / target / "release" / "eqntide-cli.exe"
+            binary = folder / relative
+            binary.parent.mkdir(parents=True)
+            labels = []
+
+            def build(tree, label, platform, image, cache):
+                self.assertFalse(list(Path(cache).iterdir()))
+                Path(cache, "marker").touch()
+                self.assertFalse((root / relative).exists())
+                labels.append(label)
+                binary.write_text(label)
+                return [binary]
+
+            release = "1.2.3-beta.1"
+            with patch.object(source, "ROOT", root), patch.object(source, "build_and_check", build):
+                source.rebuild(folder, release, target, None, check_channels=True)
+            self.assertEqual(labels, ["1.2.3", "1.2.3-rc.1", release])
+            self.assertEqual((root / relative).read_text(), release)
+
     def test_packaged_source_directions_follow_the_channel(self):
         for version in ("1.2.3", "1.2.3-beta.1", "1.2.3-rc.1"):
             env = {"GITHUB_RUN_ID": "901", "GITHUB_REPOSITORY": "owner/project"}

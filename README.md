@@ -205,7 +205,7 @@ python3 addins/word/build_dotm.py
 python3 addins/powerpoint/build_ppam.py
 ```
 
-> **CI & release versioning:** Set clean `X.Y.Z` once in root `[workspace.package].version` (all workspace members inherit it). Push `vX.Y.Z` for stable releases or `vX.Y.Z-beta.1` / `vX.Y.Z-rc.1` for prereleases. GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) runs full Rust/Python/WPS/license checks, compiles Linux packages in the pinned AlmaLinux 9 container, smoke-tests `.deb` on Ubuntu 22.04 and Debian 13 (LMDE 7), builds Windows NSIS Setup, and publishes four native downloads and one source archive with five entries in the separate `SHA256SUMS.txt` manifest. Both native jobs build from the same verified source archive. Untagged builds offer `eqntide-source` on the CI run page.
+> **CI & release versioning:** Set clean `X.Y.Z` once in root `[workspace.package].version` (all workspace members inherit it). Push `vX.Y.Z` for stable releases or `vX.Y.Z-beta.1` / `vX.Y.Z-rc.1` for prereleases. GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) runs full Rust/Python/WPS/license checks, compiles Linux packages in the pinned AlmaLinux 9 container, smoke-tests `.deb` on Ubuntu 22.04 and Debian 13 (LMDE 7), builds Windows NSIS Setup, and publishes four native downloads and one source archive with five entries in the separate `SHA256SUMS.txt` manifest. Both native jobs build from the same verified source archive. Manual branch runs also rebuild and check stable, beta and RC version labels on both targets before staging the requested version. Untagged builds offer `eqntide-source` on the CI run page.
 
 ---
 

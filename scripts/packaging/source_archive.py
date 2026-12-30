@@ -125,14 +125,12 @@ def check_version(tool, observed, release):
         raise ValueError(f"{tool}: expected {release}, got {observed.strip()!r}")
 
 
-def rebuild(folder, release, target, image):
-    """Build from the extracted source, then hand verified binaries to native staging."""
+def build_and_check(folder, release, target, image, cache):
+    """Check the packager and both binaries against the same explicit tag."""
     env = dict(os.environ)
     for key in ("GITHUB_REF_NAME", "GITHUB_REF", "EQNTIDE_BUILD_TAG", "CARGO_TARGET_DIR"):
         env.pop(key, None)
     env["EQNTIDE_BUILD_TAG"] = "v" + release
-    cache = folder.parent / "cargo-cache"
-    cache.mkdir()
     env["CARGO_HOME"] = str(cache)
     if SUPPORTED_TARGETS[target] == "linux":
         command = [sys.executable, "scripts/packaging/build_linux_portable.py", "--target", target,
@@ -144,12 +142,30 @@ def rebuild(folder, release, target, image):
                                     cwd=folder, env=env, text=True)
     check_version("packager", label, release)
     relative = Path("target") / target / "release"
-    (ROOT / relative).mkdir(parents=True, exist_ok=True)
+    binaries = []
     for app in ("eqntide-cli", "eqntide-desktop"):
         binary = folder / relative / (app + (".exe" if os.name == "nt" else ""))
         observed = subprocess.check_output([binary, "--version"], cwd=folder, env=env, text=True)
         check_version(app, observed, release)
-        shutil.copy2(binary, ROOT / relative / binary.name)
+        binaries.append(binary)
+    print(f"Verified packager, CLI and desktop for {release} on {target}", flush=True)
+    return binaries
+
+
+def rebuild(folder, release, target, image, check_channels=False):
+    """Run optional channel checks first so only the archive's binaries are staged."""
+    if check_channels:
+        base = release.split("-")[0]
+        for label in (base, base + "-beta.1", base + "-rc.1"):
+            if label != release:
+                with tempfile.TemporaryDirectory(dir=folder.parent) as cache:
+                    build_and_check(folder, label, target, image, cache)
+    with tempfile.TemporaryDirectory(dir=folder.parent) as cache:
+        binaries = build_and_check(folder, release, target, image, cache)
+    for binary in binaries:
+        destination = ROOT / binary.relative_to(folder)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(binary, destination)
 
 
 def main():
@@ -159,7 +175,10 @@ def main():
     parser.add_argument("--extract", type=Path, help="Verify and retain the tree for an offline build")
     parser.add_argument("--target", choices=SUPPORTED_TARGETS, help="Rebuild extracted sources for CI")
     parser.add_argument("--image", help="Pinned Linux build image")
+    parser.add_argument("--check-channels", action="store_true", help="Also test stable, beta and RC labels")
     args = parser.parse_args()
+    if args.check_channels and not args.target:
+        parser.error("Channel checks require --target")
     if args.target and (not args.extract or (SUPPORTED_TARGETS[args.target] == "linux" and not args.image)):
         parser.error("Rebuilding requires --extract and a Linux --image on Linux")
     release = resolve_release_version()
@@ -167,7 +186,7 @@ def main():
     if args.extract:
         folder = verify(path, args.extract.resolve(), release)
         if args.target:
-            rebuild(folder, release, args.target, args.image)
+            rebuild(folder, release, args.target, args.image, args.check_channels)
         print(folder)
     elif args.verify:
         with tempfile.TemporaryDirectory() as temporary:
