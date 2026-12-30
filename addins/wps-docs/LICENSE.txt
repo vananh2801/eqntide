@@ -20,8 +20,9 @@ Third-party material keeps its own terms. Tabler Icons and Brandan's
 addins/shared/excel_press.py are MIT-licensed. The latter is a build
 tool and retains its original notice in the source file.
 
-Previous MIT grants for EqnTide add-ins through v1.18.0 remain valid
-for those versions.
+Earlier MIT grants remain valid for the add-ins distributed through
+the original v1.18.0 build (commit 321dfb9). The reissued v1.18.0
+uses GPL-3.0-or-later for EqnTide's own add-in code.
 
                     GNU GENERAL PUBLIC LICENSE
                        Version 3, 29 June 2007

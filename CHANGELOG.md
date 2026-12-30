@@ -5,20 +5,14 @@ All notable changes to EqnTide are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Changed
-- EqnTide's own Office and WPS add-ins, shared helpers and build scripts now use GPL-3.0-or-later. Earlier MIT grants remain valid for the add-ins through v1.18.0. Third-party code and assets retain their original licenses.
-- Release notes now link to GitHub's source ZIP for the exact tag. `SHA256SUMS.txt` covers the four native downloads. Use `cargo fetch --locked` to obtain registry sources before building offline.
-
 ## [1.18.0] - 2026-12-31
 
-### Changed
-- **Redistribution terms** for the five native Rust packages change to GPL-3.0-or-later after v1.17.5. Earlier MIT grants remain in effect. Office and WPS add-ins stay under MIT. See [contribution terms](https://github.com/vananh2801/eqntide/blob/v1.18.0/CONTRIBUTING.md).
-- In **About**, select the license to read the terms offline. Each Office and WPS add-in includes its own MIT and icon notices.
+This release replaces the [first 1.18.0 build](https://github.com/vananh2801/eqntide/tree/321dfb98c26a5599a6432c6db35534a756c9528c). The version number is unchanged. If you installed that build, download the new package manually and verify it against the new `SHA256SUMS.txt`.
 
-### Added
-- **Corresponding Source** is available alongside the four native downloads. The archive includes locked Rust dependencies, local patches and offline build instructions. Verify any of the five downloads against `SHA256SUMS.txt`.
+### Changed
+- **Licensing** for EqnTide's own Rust code, Office VBA macros, WPS JavaScript, shared helpers and build scripts is now GPL-3.0-or-later. Previous MIT grants remain valid for the versions that received them. Third-party code, icons and fonts retain their original licenses.
+- In **About**, select the license to read the terms offline. Each add-in includes the full GPL and the Tabler icon notice.
+- **Source code** is available from GitHub's built-in ZIP and tar.gz downloads. Run `cargo fetch --locked` to fetch the pinned dependencies before building offline. The checksum manifest covers the four native downloads.
 
 ## [1.17.5] - 2026-12-30
 

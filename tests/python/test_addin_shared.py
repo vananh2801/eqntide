@@ -16,7 +16,7 @@ class SharedAddinTests(unittest.TestCase):
     def test_addin_grant_and_third_party_licenses(self):
         grant = (ROOT / "addins/LICENSE").read_text(encoding="utf-8")
         self.assertIn("SPDX-License-Identifier: GPL-3.0-or-later", grant)
-        self.assertIn("through v1.18.0", grant)
+        self.assertIn("original v1.18.0 build (commit 321dfb9)", grant)
         helper = (ROOT / "addins/shared/excel_press.py").read_text(encoding="utf-8")
         self.assertIn("Copyright (c) 2015, Brandan [coldfusion]", helper)
         self.assertIn("Permission is hereby granted", helper)

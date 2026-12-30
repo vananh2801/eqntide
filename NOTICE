@@ -131,8 +131,9 @@ third-party open-source projects and standards:
 Native dependencies and provenance
 ===============================================================================
 
-The native code adopted GPL-3.0-or-later in v1.18.0. The MIT grant for
-native code through v1.17.5 and add-ins through v1.18.0 remains valid.
+Earlier MIT grants remain valid for native code through v1.17.5 and
+add-ins through the original v1.18.0 build at commit
+321dfb98c26a5599a6432c6db35534a756c9528c.
 That material is copyright (c) 2026 Anh and contributors, including
 Hoang Nguyen. The MIT permission and warranty terms in the first notice
 below also apply to those earlier contributions.
@@ -148,9 +149,9 @@ text from https://github.com/danielzfranklin/drm-fourcc-rs/blob/HEAD/LICENSE.
 Word and PowerPoint load VBA templates. WPS Writer and Presentation load
 JavaScript bundles. These use host APIs and communicate with the native
 bridge over local HTTP. Shared code in addins/shared supplies VBA, JS,
-Ribbon images and build helpers. The project's own add-in code adopted
-GPL-3.0-or-later after v1.18.0. Each template and WPS bundle carries the
-GPL and Tabler's MIT notice. See addins/LICENSE.
+Ribbon images and build helpers. The reissued v1.18.0 applies
+GPL-3.0-or-later to EqnTide's own add-in code. Each template and WPS
+bundle carries the GPL and Tabler's MIT notice. See addins/LICENSE.
 Brandan's excel_press.py retains its MIT notice in the build tool itself.
 
 ===============================================================================

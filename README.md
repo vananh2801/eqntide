@@ -262,6 +262,6 @@ EqnTide builds upon specifications and open-source reference work from:
 
 - **Native application, CLI, bridge, engine and editor** are licensed under the [GNU GPL version 3 or later](LICENSE) (`GPL-3.0-or-later`). This is the default for new EqnTide code unless otherwise marked.
 - **Word, PowerPoint and WPS add-ins** use [GPL-3.0-or-later](addins/LICENSE) for EqnTide's own VBA, JavaScript, shared helpers and build scripts. Brandan's `excel_press.py` build tool retains its MIT license.
-- **Previous MIT grants** remain valid for [native code through v1.17.5](https://github.com/vananh2801/eqntide/blob/v1.17.5/LICENSE) and [add-ins through v1.18.0](https://github.com/vananh2801/eqntide/blob/v1.18.0/addins/LICENSE). See [contribution terms](CONTRIBUTING.md).
+- **Previous MIT grants** remain valid for [native code through v1.17.5](https://github.com/vananh2801/eqntide/blob/v1.17.5/LICENSE) and [add-ins through the original v1.18.0 build](https://github.com/vananh2801/eqntide/blob/321dfb98c26a5599a6432c6db35534a756c9528c/addins/LICENSE). See [contribution terms](CONTRIBUTING.md).
 - **Tabler Icons** © 2020-2026 Paweł Kuna, [MIT License](assets/icons/sources/tabler/LICENSE.txt).
 - **Bundled fonts, icons & third-party notices:** See [NOTICE](NOTICE).

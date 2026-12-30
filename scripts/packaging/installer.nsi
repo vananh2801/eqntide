@@ -119,7 +119,7 @@ legacy_done:
     File "${PACKAGE_DIR}\windows-stage\README.md"
     File "${PACKAGE_DIR}\windows-stage\LICENSE"
     File "${PACKAGE_DIR}\windows-stage\THIRD-PARTY.txt"
-    ; Remove the separate legacy notice installed by v1.18.0.
+    ; Remove the separate legacy notice installed by the first v1.18.0 build.
     Delete "$INSTDIR\LICENSE-MIT"
     File "${PACKAGE_DIR}\windows-stage\NOTICE"
 
