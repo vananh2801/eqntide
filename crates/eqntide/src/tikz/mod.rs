@@ -3,6 +3,7 @@
 //! source + template -> TeX -> PDF -> PNG with source metadata or SVG
 
 mod analyze;
+mod compat;
 mod compiler;
 mod metadata;
 mod template;
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use analyze::find_tikzpicture_byte_spans;
 pub use analyze::{analyze_tikz_spans, TikzAnalyzeResult, TikzMatch};
+pub use compat::has_compat_definition;
 pub use compiler::{
     compile_tikz_png, compile_tikz_svg, detect_available_tex_engines, TikzCompileError,
     TikzCompileOutput, TikzCompileRequest, TikzSvgOutput,

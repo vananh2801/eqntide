@@ -135,6 +135,203 @@ fn templates_can_be_saved_replaced_and_reset_in_a_config_directory() {
 }
 
 #[test]
+fn compatibility_preamble_preserves_plain_and_commented_source_exactly() {
+    for code in [
+        PICTURE,
+        r"\tikz\node {$\frac{\alpha}{2}\leqslant\varnothing\implies\beta$};",
+        r"\tikz\node {$x$}; % \underhat{x}",
+        r"\tikz\node {$x$}; \\% \underhat{x}",
+        r"\verb*|\underhat{x}%| \\underhat",
+        r"\underhatted{x}",
+    ] {
+        assert_eq!(
+            compose_tex_document(code, DEFAULT_TIKZ_TEMPLATE),
+            DEFAULT_TIKZ_TEMPLATE.replace(TIKZ_CODE_PLACEHOLDER, code),
+            "{code}"
+        );
+    }
+    let incomplete = r"\documentclass{article} % \begin{document}
+\underhat{x}";
+    assert_eq!(compose_tex_document(incomplete, "unused"), incomplete);
+}
+
+#[test]
+fn compatibility_preamble_injects_only_referenced_definitions_at_the_document_boundary() {
+    let input = concat!(
+        "\\documentclass{article}\r\n",
+        "% Invalid insertion point: \\begin{document}\r\n",
+        "\\newcommand{\\preambleonly}{\\underdot{x}}\r\n",
+        "\\begin% Start of the body\r\n",
+        "{document}\r\n",
+        "\\newcommand{\\bodymacro}{\\underhat{x}}\r\n",
+        "\\% followed by $x \\estimates \\bodymacro$\r\n",
+        "% \\enclose{box}{x}\r\n",
+        "\\end{document}\r\n",
+    );
+    let expected = input.replace(
+        r"\begin%",
+        concat!(
+            "% EqnTide LaTeX compatibility definitions\n",
+            "\\providecommand{\\estimates}{\\mathrel{\\widehat{=}}}\n",
+            "\\providecommand{\\underhat}[1]{\\underset{\\hat{}}{#1}}\n",
+            "\\begin%",
+        ),
+    );
+    assert_eq!(compose_tex_document(input, "unused"), expected);
+    assert_eq!(compose_tex_document(&expected, "unused"), expected);
+    assert!(has_compat_definition("underhat"));
+    assert!(!has_compat_definition(r"\underhat"));
+    assert!(!has_compat_definition("frac"));
+}
+
+#[test]
+fn shared_math_catalog_has_compatibility_definitions() {
+    use crate::catalog::{command_origin, tikz_math_commands, LatexOrigin, SYMBOLS};
+
+    let missing: Vec<_> = tikz_math_commands()
+        .iter()
+        .filter(|command| {
+            matches!(
+                command.origin,
+                LatexOrigin::CompatMacro | LatexOrigin::CtanPackage(_)
+            )
+        })
+        .map(|command| command.name)
+        .chain(
+            SYMBOLS
+                .iter()
+                .filter(|symbol| {
+                    matches!(symbol.group, "GreekLower" | "GreekUpper")
+                        && command_origin(symbol.name) == Some(LatexOrigin::CompatMacro)
+                })
+                .map(|symbol| symbol.name),
+        )
+        .filter(|name| !has_compat_definition(name))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "Missing TikZ compatibility definitions: {missing:?}"
+    );
+}
+
+#[test]
+fn compatibility_preamble_respects_loaded_packages_and_user_macros() {
+    let input = r"\documentclass{article}
+\usepackage[option={]}]{amsmath, cancel}
+\RequirePackage % Package list continues on the next line.
+  {mathtools, mathrsfs, x% Split a package name over two lines.
+frac}
+\newcommand{\estimates}{=}
+\def\underhat#1{#1}
+\begin{document}
+\renewcommand*\estimates{\approx}
+\providecommand*{\undercheck}[1]{#1}
+\DeclareMathOperator*{\omicron}{o}
+\DeclareRobustCommand* \underbreve[1]{#1}
+\edef\dprime{d}
+\gdef\trprime{t}
+\xdef\carriagereturn{r}
+\let\underddot\underhat
+$\cancel{x}\bcancel{y}\xcancel{z}\prescript{a}{b}{X}\overbracket{a}\mathscr{X}\sfrac{1}{2}$
+$\estimates\underhat{x}\undercheck{x}\omicron\underbreve{x}\dprime\trprime\carriagereturn\underddot{x}$
+\end{document}";
+    assert_eq!(compose_tex_document(input, "unused"), input);
+
+    let commented = r"\documentclass{article}
+% \usepackage{cancel}
+% \def\underhat#1{#1}
+\begin{document}
+$\cancel{\underhat{x}}$
+\end{document}";
+    let composed = compose_tex_document(commented, "unused");
+    assert!(composed.contains(r"\providecommand{\cancel}"));
+    assert!(composed.contains(r"\providecommand{\underhat}"));
+}
+
+#[test]
+fn compatibility_preamble_selects_tikz_bodies_only_when_tikz_is_loaded() {
+    let body = r"\begin{document}$\rectangle+\enclose{top left}{x}$\end{document}";
+    let without_tikz = format!("\\documentclass{{article}}\n% \\usepackage{{tikz}}\n{body}");
+    let composed = compose_tex_document(&without_tikz, "unused");
+    assert!(composed.contains(r"\providecommand{\rectangle}{\mathord{\text{\framebox"));
+    assert!(composed.contains(r"\providecommand{\enclose}[2]{\boxed{#2}}"));
+    assert!(!composed.contains(r"\eqntideEncloseMark"));
+
+    for preamble in [
+        r"\documentclass[border=1pt, tikz]{standalone}",
+        r"\documentclass[tikz = true]{standalone}",
+        "\\documentclass{article}\n\\usepackage{tikz}",
+        "\\documentclass{article}\n\\usepackage[options]{foo, pgfplots}",
+        "\\documentclass{article}\n\\RequirePackage{circuitikz}",
+        "\\documentclass{article}\n\\usepackage{tikz-cd}",
+    ] {
+        let composed = compose_tex_document(&format!("{preamble}\n{body}"), "unused");
+        assert!(composed.contains(r"\providecommand{\rectangle}{\mathord{\tikz"));
+        assert!(composed.contains(r"\providecommand{\enclose}[2]{\tikz"));
+        assert_eq!(
+            composed
+                .matches(r"\providecommand{\eqntideEncloseMark}")
+                .count(),
+            1
+        );
+        assert_eq!(composed.matches(r"\providecommand").count(), 3);
+    }
+}
+
+#[test]
+fn real_pdflatex_renders_all_compatibility_commands() {
+    if !has_pdflatex() {
+        return;
+    }
+    let code = r"\begin{tikzpicture}
+\node[anchor=west] at (0,0) {$\atopfrac{a}{b}\tsfrac{a}{b}\overaccent{a}{b}\estimates\rectangle\smallcirc$};
+\node[anchor=west] at (0,-1) {$\underdot{x}\underddot{x}\underdddot{x}\underddddot{x}\underbreve{x}\undercheck{x}\underhat{x}\underring{x}\underleftharpoon{x}\underrightharpoon{x}$};
+\node[anchor=west] at (0,-2) {$\enclose{top left}{x}\enclose{longdiv}{144}\enclose{roundedbox}{x+y}\enclose{circle}{x}\enclose{horizontalstrike verticalstrike}{x}\enclose{actuarial}{n}\enclose{phasorangle}{\theta}$};
+\node[anchor=west] at (0,-3) {$\enclose{box updiagonalstrike downdiagonalstrike}{x}\enclose{bottom right}{x}$};
+\node[anchor=west] at (0,-4) {$\Alpha\Beta\Chi\Epsilon\Eta\Iota\Kappa\Mu\Nu\Omicron\Rho\Tau\Zeta\omicron$};
+\node[anchor=west] at (0,-5) {$x^{\dprime} y^{\trprime}\nsubset A\notni x\overparen{ab}\underparen{ab}\overgroup{ab}\undergroup{ab}\overleftharpoon{x}\overrightharpoon{x}$};
+\node[anchor=west] at (0,-6) {$\neswarrow\nwsearrow\parallelogram\lambdabar\oiiint_{S}\Digamma\carriagereturn$};
+\node[anchor=west] at (0,-7) {$\cancel{x}\bcancel{x}\xcancel{x}\prescript{a}{b}{X}\overbracket{ab}\underbracket{ab}\sfrac{1}{2}\llbracket x\rrbracket\wideparen{ab}$};
+\node[anchor=west] at (0,-8) {$\underaccent{\circ}{x}\undertilde{x}\iddots\oiint_{S}\ointclockwise\ointctrclockwise\varointclockwise\mathscr{F}\quad 90\degree$};
+\end{tikzpicture}";
+    let request = TikzCompileRequest {
+        code: code.into(),
+        template: Some(DEFAULT_TIKZ_TEMPLATE.into()),
+        engine: TikzEngine::Pdflatex,
+        dpi: 72,
+        ..TikzCompileRequest::default()
+    };
+    let output =
+        compile_tikz_png(&request, None).unwrap_or_else(|error| panic!("{error}\n{}", error.log));
+    assert!(output.width_px > 0 && output.height_px > 0);
+    assert_eq!(output.metadata.code, code);
+    eprintln!("pdflatex compiled and rendered all 67 compatibility commands");
+}
+
+#[test]
+fn real_pdflatex_renders_graphical_compatibility_fallbacks_without_tikz() {
+    if !has_pdflatex() {
+        return;
+    }
+    let request = TikzCompileRequest {
+        code: r"\documentclass{standalone}
+\usepackage{amsmath,amssymb}
+\begin{document}
+$\rectangle\enclose{longdiv}{144}\parallelogram\carriagereturn
+ \cancel{x}\bcancel{x}\xcancel{x}\overbracket{ab}\underbracket{ab}$
+\end{document}"
+            .into(),
+        template: Some(DEFAULT_TIKZ_TEMPLATE.into()),
+        engine: TikzEngine::Pdflatex,
+        dpi: 72,
+        ..TikzCompileRequest::default()
+    };
+    let output =
+        compile_tikz_png(&request, None).unwrap_or_else(|error| panic!("{error}\n{}", error.log));
+    assert!(output.width_px > 0 && output.height_px > 0);
+}
+
+#[test]
 fn scans_picture_and_document_spans_in_utf16_while_skipping_comments() {
     let prefix = format!("😀 plain text\r\n  % {PICTURE}\r\n");
     let body = format!(

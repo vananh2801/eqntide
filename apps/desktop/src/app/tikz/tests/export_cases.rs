@@ -30,6 +30,35 @@ fn tikz_incomplete_source_tex_export_from_save_button_and_shortcut_is_exact() {
 }
 
 #[test]
+fn tikz_standalone_tex_export_includes_only_the_requested_compatibility_definitions() {
+    let output_dir = tempfile::tempdir().unwrap();
+    let ctx = setup_tikz_zone_ctx(false);
+    let compat_code = r"\tikz\node {$x \estimates \prescript{a}{b}{X}$}; % \underhat{x}";
+    let definitions = concat!(
+        "% EqnTide LaTeX compatibility definitions\n",
+        "\\providecommand{\\estimates}{\\mathrel{\\widehat{=}}}\n",
+        "\\providecommand{\\prescript}[3]{{}_{#2}^{#1}#3}\n",
+    );
+
+    for (name, code, preamble) in [("compat", compat_code, definitions), ("plain", VALID, "")] {
+        let mut app = standalone(code);
+        app.persisted.tikz_save_format = TikzSaveFormat::Tex;
+        let path = output_dir.path().join(format!("{name}.tex"));
+        app.tikz.export_path = Some(path.clone());
+        save(&mut app, &ctx, false);
+
+        let expected = tikz::DEFAULT_TIKZ_TEMPLATE
+            .replace(
+                r"\begin{document}",
+                &format!("{preamble}\\begin{{document}}"),
+            )
+            .replace(tikz::TIKZ_CODE_PLACEHOLDER, code);
+        assert_eq!(fs::read(path).unwrap(), expected.as_bytes());
+        assert_eq!(app.tikz.source.code, code);
+    }
+}
+
+#[test]
 fn tikz_standalone_preview_and_raster_vector_exports_use_the_unmodified_source() {
     let output_dir = tempfile::tempdir().unwrap();
     let ctx = setup_tikz_zone_ctx(false);

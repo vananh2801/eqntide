@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::{config, Result};
 
+use super::compat;
+
 /// Replacement marker for a TikZ fragment.
 pub const TIKZ_CODE_PLACEHOLDER: &str = "{{TIKZ_CODE}}";
 /// Standalone document template for TikZ fragments.
@@ -72,17 +74,18 @@ pub fn reset_tikz_template_in(dir: &Path) -> Result<String> {
     Ok(DEFAULT_TIKZ_TEMPLATE.into())
 }
 
-/// Wrap a fragment in the template or pass through a complete TeX document.
+/// Compose a TeX document and add any needed compatibility definitions.
 pub fn compose_tex_document(code: &str, template: &str) -> String {
-    if code.trim_start().starts_with(r"\documentclass") {
-        return code.into();
-    }
-    if template.contains(TIKZ_CODE_PLACEHOLDER) {
-        return template.replace(TIKZ_CODE_PLACEHOLDER, code);
-    }
-    let offset = template.rfind(r"\end{document}").unwrap_or(template.len());
-    let (before, after) = template.split_at(offset);
-    format!("{before}\n{code}\n{after}")
+    let composed = if code.trim_start().starts_with(r"\documentclass") {
+        code.into()
+    } else if template.contains(TIKZ_CODE_PLACEHOLDER) {
+        template.replace(TIKZ_CODE_PLACEHOLDER, code)
+    } else {
+        let offset = template.rfind(r"\end{document}").unwrap_or(template.len());
+        let (before, after) = template.split_at(offset);
+        format!("{before}\n{code}\n{after}")
+    };
+    compat::inject_compat_preamble(&composed)
 }
 
 fn require_config_dir() -> io::Result<PathBuf> {
