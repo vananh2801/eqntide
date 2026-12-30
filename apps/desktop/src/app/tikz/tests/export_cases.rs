@@ -862,10 +862,46 @@ fn oversized_matching_png_export_preserves_bytes_metadata_office_width_stale_and
     assert!(app.tikz.preview.is_some());
     assert!(app.tikz.matching_preview().is_none());
     let stale_frame = stable_frame(&mut app, &ctx);
-    assert!(stale_frame.shapes.iter().any(|clipped| matches!(
+    assert!(!stale_frame.shapes.iter().any(|clipped| matches!(
         &clipped.shape,
         egui::Shape::Text(shape) if shape.galley.text() == app.tr(TextKey::TikzPreviewStale)
     )));
+    let preview_id = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(crate::app::zone_nav::ZoneKind::TikzPreview)
+        .unwrap()
+        .control_ids[1];
+    let button = ctx.read_response(preview_id).unwrap().rect;
+    assert!(stale_frame.shapes.iter().any(|clipped| matches!(
+        &clipped.shape,
+        egui::Shape::Text(shape) if shape.galley.text() == app.tr(TextKey::TikzPreview)
+            && button.y_range().contains(shape.visual_bounding_rect().center().y)
+            && shape.visual_bounding_rect().right() < button.left()
+    )));
+    let tokens = app.theme_tokens_for_mode(false);
+    assert_stale_dot(&stale_frame, button, tokens);
+    let mut compact_frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ui.add_space(crate::theme::SPACE_LG);
+        ui.set_width(140.0);
+        app.draw_tikz_preview_header(ui, tokens);
+    });
+    compact_frame.textures_delta.clear();
+    let compact_button = compact_frame
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(shape)
+                if shape.rect.size() == Vec2::splat(crate::theme::BUTTON_HEIGHT) =>
+            {
+                Some(shape.rect)
+            }
+            _ => None,
+        })
+        .expect("square icon-only Preview button");
+    assert_stale_dot(&compact_frame, compact_button, tokens);
+
     let recompiled_path = output_dir.path().join("recompiled.png");
     app.export_tikz_to(recompiled_path.clone(), TikzSaveFormat::Png);
     finish_worker(&mut app, &ctx);
@@ -891,4 +927,69 @@ fn oversized_matching_png_export_preserves_bytes_metadata_office_width_stale_and
     assert!(app.tikz.notice.is_none());
     assert!(app.tikz.error_log.is_none());
     assert!(app.tikz.matching_preview().is_some());
+}
+
+#[test]
+fn localized_tikz_headers_fit_narrow_panes() {
+    for &language in Language::ALL {
+        let ctx = setup_tikz_zone_ctx(false);
+        let mut app = standalone(VALID);
+        app.persisted.language = language;
+        let width = 176.0;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(width);
+            let tokens = app.theme_tokens(ui);
+            app.draw_tikz_code_header(ui, tokens);
+            app.draw_tikz_preview_header(ui, tokens);
+            app.tikz.template_draft = Some(tikz::DEFAULT_TIKZ_TEMPLATE.into());
+            app.draw_tikz_code_header(ui, tokens);
+            app.tikz.template_draft = None;
+            let job = CompileJob::pending_preview();
+            job.cancel();
+            app.tikz.job = Some(job);
+            app.draw_tikz_preview_header(ui, tokens);
+            app.tikz.job = None;
+            assert!(
+                ui.min_rect().width() <= width,
+                "{language:?}: {:?}",
+                ui.min_rect()
+            );
+        });
+        output.textures_delta.clear();
+        let region = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 200.0));
+        let mut right = 0.0;
+        for key in [
+            TextKey::TikzTemplateResetButton,
+            TextKey::CommonCancel,
+            TextKey::TikzTemplateSaveButton,
+        ] {
+            let label = assert_label_fits(&output, region, app.tr(key));
+            assert!(label.left() > right);
+            right = label.right();
+        }
+        assert_label_fits(&output, region, app.tr(TextKey::TikzStopping));
+        for key in [
+            TextKey::TikzCode,
+            TextKey::TikzTemplate,
+            TextKey::TikzAddCwl,
+        ] {
+            assert!(!output.shapes.iter().any(|clipped| matches!(&clipped.shape,
+                egui::Shape::Text(shape) if shape.galley.text() == app.tr(key))));
+        }
+    }
+}
+
+fn assert_stale_dot(frame: &egui::FullOutput, button: Rect, tokens: ThemeTokens) {
+    let center = button.right_top() + egui::vec2(-2.0, 2.0);
+    for (radius, fill) in [(5.0, tokens.card_bg.to_opaque()), (3.5, tokens.accent)] {
+        assert!(
+            frame.shapes.iter().any(|clipped| matches!(
+                &clipped.shape,
+                egui::Shape::Circle(circle) if circle.center == center
+                    && circle.radius == radius && circle.fill == fill
+                    && clipped.clip_rect.contains_rect(circle.visual_bounding_rect())
+            )),
+            "missing stale indicator circle with radius {radius}"
+        );
+    }
 }

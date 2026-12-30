@@ -413,6 +413,8 @@
   "tikz.apply_template": "Apply",
   "tikz.cancelled": "TikZ compilation cancelled.",
   "tikz.code": "TikZ code",
+  "tikz.column_scale": "Column scale",
+  "tikz.column_scale_tooltip": "Drag, scroll, or click to adjust the code and preview split (20/80–80/20).",
   "tikz.code_hint": "Enter a \\begin{tikzpicture}…\\end{tikzpicture} block.",
   "tikz.compile_error": "TikZ compilation failed. {error}",
   "tikz.compiled": "Preview rendered in {time} s · {size}",

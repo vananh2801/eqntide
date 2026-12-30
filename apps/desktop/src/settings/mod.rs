@@ -33,6 +33,8 @@ pub(crate) const FONT_PT_RANGE: std::ops::RangeInclusive<f32> = 6.0..=72.0;
 pub(crate) const LATEX_FONT_PT_RANGE: std::ops::RangeInclusive<f32> = 8.0..=32.0;
 /// Allowed TikZ preview zoom range.
 pub(crate) const TIKZ_ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.2..=4.0;
+/// Allowed fraction of the TikZ workspace reserved for source code.
+pub(crate) const TIKZ_SPLIT_RATIO_RANGE: std::ops::RangeInclusive<f32> = 0.2..=0.8;
 /// DPI choices offered by the TikZ footer.
 pub(crate) const TIKZ_DPI_CHOICES: [u32; 3] = [150, DEFAULT_TIKZ_DPI, 600];
 /// Default UI zoom factor.
@@ -41,6 +43,8 @@ pub(crate) const DEFAULT_ZOOM: f32 = 2.0;
 pub(crate) const DEFAULT_FONT_PT: f32 = 12.0;
 /// Default `LaTeX source` editor font size in points.
 pub(crate) const DEFAULT_LATEX_FONT_PT: f32 = theme::UI_FONT_SIZE;
+/// Default equal split between TikZ source and preview.
+pub(crate) const DEFAULT_TIKZ_SPLIT_RATIO: f32 = 0.5;
 /// Default opacity for the translucent overlay over a custom background image.
 pub(crate) const DEFAULT_BACKGROUND_OPACITY: f32 = 0.81;
 /// Allowed range for the background overlay opacity.
@@ -255,6 +259,8 @@ pub(crate) struct Settings {
     pub(crate) tikz_dpi: u32,
     /// Magnification of the TikZ preview.
     pub(crate) tikz_zoom: f32,
+    /// Fraction of the available pane width used by the TikZ source editor.
+    pub(crate) tikz_split_ratio: f32,
     /// Preferred standalone TikZ export format.
     pub(crate) tikz_save_format: TikzSaveFormat,
     pub(crate) category: String,
@@ -296,6 +302,7 @@ impl Default for Settings {
             tikz_engine: TikzEngine::default(),
             tikz_dpi: DEFAULT_TIKZ_DPI,
             tikz_zoom: DEFAULT_TIKZ_ZOOM,
+            tikz_split_ratio: DEFAULT_TIKZ_SPLIT_RATIO,
             tikz_save_format: TikzSaveFormat::default(),
             category: palette::DEFAULT_GROUP.into(),
             sidebar_collapsed: false,

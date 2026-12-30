@@ -621,6 +621,7 @@ impl App {
             self.dismiss_tikz_completion();
         }
         if ctx.input(|input| input.viewport().close_requested()) && !self.office.allow_close {
+            self.cancel_tikz_split_drag(&ctx);
             self.tikz.template_draft = None;
             self.tikz.template_missing_placeholder_warning = false;
             self.tikz.cancel_compile();
@@ -691,6 +692,12 @@ impl App {
         self.sync_render(&ctx);
         self.draw_dialogs(&ctx);
         self.draw_pin_removal_dialog(&ctx);
+        if self.navigation.tab != AppTab::Tikz
+            || self.has_blocking_modal()
+            || self.office.allow_close
+        {
+            self.cancel_tikz_split_drag(&ctx);
+        }
         if self.navigation.tab != AppTab::Tikz
             || self.has_blocking_modal()
             || self.tikz.save_menu_open

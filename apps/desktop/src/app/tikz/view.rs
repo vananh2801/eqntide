@@ -8,9 +8,8 @@ use crate::{
     settings, theme,
     ui::{self, scroll},
 };
-use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, emath::GuiRounding as _, Color32, Pos2, Rect, Stroke, Vec2};
 
-const CODE_PANE_FRACTION: f32 = 0.48;
 const CHECKER_SIZE: f32 = 12.0;
 const PREVIEW_PADDING: f32 = theme::SPACE_LG;
 const PREVIEW_MIN_VISIBLE: f32 = 48.0;
@@ -54,18 +53,40 @@ impl App {
                 .is_some_and(|id| ctx.memory(|mem| mem.has_focus(id)))
     }
 
-    /// Draws the source and preview cards in a fixed horizontal split.
+    /// Draws the source and preview cards at the current column scale.
     pub(in crate::app) fn draw_tikz_tab(&mut self, ui: &mut egui::Ui) {
         self.tikz.update_max_texture_side(ui.ctx());
         let size = ui.available_size();
         let tokens = self.theme_tokens(ui);
         let gap = theme::SPACE_MD;
-        let widths = [
-            (size.x - gap) * CODE_PANE_FRACTION,
-            (size.x - gap) * (1.0 - CODE_PANE_FRACTION),
-        ];
+        let range = settings::TIKZ_SPLIT_RATIO_RANGE;
+        let ratio = self
+            .tikz
+            .split_drag
+            .as_ref()
+            .map_or(self.persisted.tikz_split_ratio, |drag| drag.preview_ratio)
+            .clamp(*range.start(), *range.end());
+        let widths = [(size.x - gap) * ratio, (size.x - gap) * (1.0 - ratio)];
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
+            if self.tikz.split_drag.is_some() {
+                self.tikz.preview_wheel.region = None;
+                let title = if self.tikz.is_editing_template() {
+                    TextKey::TikzTemplate
+                } else if self.tikz.cwl_manager_open {
+                    TextKey::TikzAddCwl
+                } else {
+                    TextKey::TikzCode
+                };
+                let left = (ratio * 100.0).round() as u32;
+                for (width, key, percent) in [
+                    (widths[0], title, left),
+                    (widths[1], TextKey::TikzPreview, 100 - left),
+                ] {
+                    draw_split_frame(ui, tokens, egui::vec2(width, size.y), self.tr(key), percent);
+                }
+                return;
+            }
             let _ = draw_pane(ui, tokens, egui::vec2(widths[0], size.y), |ui| {
                 if self.tikz.cwl_manager_open {
                     self.draw_tikz_cwl_manager(ui, tokens);
@@ -443,7 +464,9 @@ impl App {
         let Some(region) = self.tikz.preview_wheel.region.take() else {
             return;
         };
-        if self.tikz.preview.is_none()
+        if self.tikz.split_drag.is_some()
+            || region.split_ratio_bits != self.persisted.tikz_split_ratio.to_bits()
+            || self.tikz.preview.is_none()
             || self.tikz.error_log.is_some()
             || !ui.is_enabled()
             || !ui.input(|input| {
@@ -533,12 +556,11 @@ impl App {
                     } else {
                         self.tr(TextKey::TikzEmptyPreview)
                     };
-                    ui.allocate_ui_with_layout(
-                        viewport,
-                        egui::Layout::centered_and_justified(egui::Direction::TopDown),
-                        |ui| {
-                            ui.label(egui::RichText::new(placeholder).color(tokens.text_muted));
-                        },
+                    let (rect, _) = ui.allocate_exact_size(viewport, egui::Sense::hover());
+                    draw_centered_label(
+                        ui,
+                        rect,
+                        egui::RichText::new(placeholder).color(tokens.text_muted),
                     );
                     return;
                 };
@@ -556,6 +578,7 @@ impl App {
                     screen: ui.input(|input| input.viewport_rect()),
                     scale: ui.ctx().pixels_per_point(),
                     collapsed: self.persisted.sidebar_collapsed,
+                    split_ratio_bits: self.persisted.tikz_split_ratio.to_bits(),
                 });
                 if let Some(prepared) = self.tikz.preview_wheel.prepared.take() {
                     if (self.persisted.tikz_zoom - prepared.previous_zoom).abs() > f32::EPSILON
@@ -818,6 +841,7 @@ struct PreviewWheelRegion {
     screen: Rect,
     scale: f32,
     collapsed: bool,
+    split_ratio_bits: u32,
 }
 
 struct PreparedPreviewWheel {
@@ -861,6 +885,46 @@ fn clamp_preview_pan(pan: Vec2, viewport: Vec2, size: Vec2) -> Vec2 {
     );
     let max_pan = ((size + viewport) * 0.5 - min_visible).max(Vec2::ZERO);
     pan.clamp(-max_pan, max_pan)
+}
+
+fn draw_split_frame(
+    ui: &mut egui::Ui,
+    tokens: theme::ThemeTokens,
+    size: Vec2,
+    title: &str,
+    percent: u32,
+) {
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let base = if tokens.dark_mode {
+        tokens.card_bg.to_opaque()
+    } else {
+        Color32::WHITE
+    };
+    let fill = base.lerp_to_gamma(tokens.accent, 0.08);
+    let outline = base.lerp_to_gamma(tokens.accent, 0.45);
+    let painter = ui.painter();
+    painter.rect_filled(rect, theme::SURFACE_CORNER_RADIUS, fill);
+    painter.extend(egui::Shape::dashed_line(
+        &ui::layout::rounded_outline(
+            rect.round_to_pixels(ui.pixels_per_point()).shrink(0.5),
+            f32::from(theme::RADIUS_SURFACE) - 0.5,
+        ),
+        Stroke::new(1.0, outline),
+        6.0,
+        4.0,
+    ));
+    draw_centered_label(
+        ui,
+        rect,
+        egui::RichText::new(format!("{title}\n{percent}%")).color(tokens.text_primary),
+    );
+}
+
+fn draw_centered_label(ui: &mut egui::Ui, rect: Rect, text: egui::RichText) {
+    ui.place(
+        rect.shrink(theme::SPACE_MD),
+        egui::Label::new(text).wrap().halign(egui::Align::Center),
+    );
 }
 
 fn draw_pane(

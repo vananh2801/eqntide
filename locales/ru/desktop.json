@@ -413,6 +413,8 @@
   "tikz.apply_template": "Применить",
   "tikz.cancelled": "Компиляция TikZ отменена.",
   "tikz.code": "Код TikZ",
+  "tikz.column_scale": "Ширина колонок",
+  "tikz.column_scale_tooltip": "Перетащите, прокрутите или нажмите, чтобы настроить соотношение колонок кода и предпросмотра (20/80–80/20).",
   "tikz.code_hint": "Введите блок \\begin{tikzpicture}…\\end{tikzpicture}.",
   "tikz.compile_error": "Не удалось скомпилировать TikZ. {error}",
   "tikz.compiled": "Предпросмотр за {time} с · {size}",

@@ -4,8 +4,9 @@ use super::{
     sanitize_error_report_dir, BackgroundMode, DocumentTarget, IconStyle, Settings,
     StandaloneSaveFormat, StartupFocus, ThemeMode, TikzSaveFormat, BACKGROUND_OPACITY_RANGE,
     CANVAS_OPACITY_RANGE, DEFAULT_BACKGROUND_OPACITY, DEFAULT_CANVAS_OPACITY, DEFAULT_FONT_PT,
-    DEFAULT_LATEX_FONT_PT, DEFAULT_TIKZ_ZOOM, DEFAULT_ZOOM, FONT_PT_RANGE, LATEX_FONT_PT_RANGE,
-    TIKZ_DPI_CHOICES, TIKZ_ZOOM_RANGE, ZOOM_RANGE,
+    DEFAULT_LATEX_FONT_PT, DEFAULT_TIKZ_SPLIT_RATIO, DEFAULT_TIKZ_ZOOM, DEFAULT_ZOOM,
+    FONT_PT_RANGE, LATEX_FONT_PT_RANGE, TIKZ_DPI_CHOICES, TIKZ_SPLIT_RATIO_RANGE, TIKZ_ZOOM_RANGE,
+    ZOOM_RANGE,
 };
 use crate::{batch, palette, shortcuts};
 use eqntide::tikz::{TikzEngine, DEFAULT_TIKZ_DPI};
@@ -174,6 +175,14 @@ const SETTINGS_SCHEMA: &[SettingSpec] = &[
                 value
             };
         },
+    ),
+    SettingSpec::float_range(
+        "tikz_split_ratio",
+        TIKZ_SPLIT_RATIO_RANGE,
+        100.0,
+        DEFAULT_TIKZ_SPLIT_RATIO,
+        |settings| settings.tikz_split_ratio,
+        |settings, value| settings.tikz_split_ratio = value,
     ),
     SettingSpec::custom(
         "tikz_save_format",

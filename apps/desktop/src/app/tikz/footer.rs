@@ -1,10 +1,11 @@
 //! Shell footer controls and the standalone split Save menu.
 
+use super::state::SplitDragState;
 use crate::{
-    app::{zone_nav::ZoneKind, App},
+    app::{zone_nav::ZoneKind, App, AppTab},
     i18n::{self, TextKey},
     perf::{tooltip::attach_hover_text, wheel::absorb_popup_wheel},
-    settings::{TikzSaveFormat, TIKZ_DPI_CHOICES},
+    settings::{self, TikzSaveFormat, TIKZ_DPI_CHOICES},
     theme, ui,
 };
 use eframe::egui;
@@ -44,6 +45,17 @@ impl App {
                 }
             });
         });
+    }
+
+    /// Discards an interrupted drag without changing preferences.
+    pub(in crate::app) fn cancel_tikz_split_drag(&mut self, ctx: &egui::Context) {
+        if let Some(drag) = self.tikz.split_drag.take() {
+            ctx.stop_dragging();
+            if self.navigation.tab == AppTab::Tikz {
+                drag.restore_focus(ctx);
+            }
+            ctx.request_repaint();
+        }
     }
 
     fn draw_tikz_options(&mut self, ui: &mut egui::Ui, tokens: theme::ThemeTokens) {
@@ -120,11 +132,142 @@ impl App {
                 self.preferences.settings_dirty = true;
             }
 
+            ui.add_space(theme::SPACE_SM);
+            ui::layout::vertical_separator(ui, tokens);
+            ui.add_space(theme::SPACE_SM);
+            let scale_ctrl = self.draw_tikz_column_scale(ui, tokens);
+            self.register_zone_numeric(ZoneKind::Footer, &scale_ctrl);
             if self.office.is_tikz {
                 let width_ctrl = self.draw_tikz_width(ui, tokens);
                 self.register_zone_numeric(ZoneKind::Footer, &width_ctrl);
             }
         });
+    }
+
+    fn draw_tikz_column_scale(
+        &mut self,
+        ui: &mut egui::Ui,
+        tokens: theme::ThemeTokens,
+    ) -> ui::controls::NumericControlOutput {
+        ui.label(self.tr(TextKey::TikzColumnScale));
+        let enabled =
+            ui.is_enabled() && self.tikz_controls_enabled() && ui.input(|input| input.focused);
+        let escape = self.tikz.split_drag.is_some()
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if !enabled || escape {
+            self.cancel_tikz_split_drag(ui.ctx());
+        }
+        let focus_before_drag = ui.memory(|memory| memory.focused());
+        let mut ratio = self
+            .tikz
+            .split_drag
+            .as_ref()
+            .map_or(self.persisted.tikz_split_ratio, |drag| drag.preview_ratio);
+        let scale_ctrl = ui::controls::level_drag_value(
+            ui,
+            tokens,
+            "tikz-split-ratio",
+            0.005,
+            20.0,
+            Some(20.0),
+            settings::TIKZ_SPLIT_RATIO_RANGE,
+            &mut ratio,
+            self.tr(TextKey::TikzColumnScaleTooltip),
+            |ui, value, speed| {
+                let drag_id = ui.next_auto_id();
+                // Clicking away commits text after the editor loses focus.
+                let editing = ui.memory(|memory| memory.has_focus(drag_id))
+                    || ui
+                        .ctx()
+                        .read_response(drag_id)
+                        .is_some_and(|response| response.lost_focus());
+                let dragging = !editing && ui.ctx().is_being_dragged(drag_id);
+                let response = ui.add(
+                    egui::DragValue::from_get_set(|next| {
+                        if let Some(next) = next {
+                            *value = snap_ratio(next as f32, if editing { 100.0 } else { 20.0 });
+                        }
+                        f64::from(*value)
+                    })
+                    .range(settings::TIKZ_SPLIT_RATIO_RANGE)
+                    .speed(speed)
+                    .update_while_editing(false)
+                    .min_size(egui::vec2(
+                        ui::controls::NUMERIC_CONTROL_WIDTH,
+                        theme::BUTTON_HEIGHT,
+                    ))
+                    .custom_formatter(move |number, _| {
+                        if dragging {
+                            String::new()
+                        } else {
+                            format_column_scale(number)
+                        }
+                    })
+                    .custom_parser(parse_column_scale),
+                );
+                // DragValue formats its button before applying the current pointer delta.
+                if dragging {
+                    ui.painter().text(
+                        response.rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        format_column_scale(f64::from(*value)),
+                        ui.style().drag_value_text_style.resolve(ui.style()),
+                        ui.style().interact(&response).text_color(),
+                    );
+                }
+                response
+            },
+        );
+        if !enabled || escape {
+            return scale_ctrl;
+        }
+        let response = &scale_ctrl.response;
+        let primary = egui::PointerButton::Primary;
+        // The press can precede egui's drag threshold by several frames.
+        let focus_key = response.id.with("press-focus");
+        if response.is_pointer_button_down_on() && ui.input(|input| input.pointer.primary_pressed())
+        {
+            ui.data_mut(|data| data.insert_temp(focus_key, focus_before_drag));
+        }
+
+        if response.drag_started_by(primary) && !response.has_focus() {
+            self.dismiss_tikz_completion();
+            self.tikz.split_drag = Some(SplitDragState {
+                start_ratio: self.persisted.tikz_split_ratio,
+                preview_ratio: ratio,
+                covered_focus: ui
+                    .data(|data| data.get_temp(focus_key))
+                    .unwrap_or(focus_before_drag),
+            });
+        }
+        if let Some(mut drag) = self.tikz.split_drag.take() {
+            if response.drag_stopped() || ui.input(|input| input.pointer.primary_released()) {
+                drag.restore_focus(ui.ctx());
+                if (drag.preview_ratio - drag.start_ratio).abs() > f32::EPSILON {
+                    self.persisted.tikz_split_ratio = drag.preview_ratio;
+                    self.preferences.settings_dirty = true;
+                }
+                ui.ctx().request_repaint();
+            } else if !ui.input(|input| input.pointer.primary_down()) {
+                ui.ctx().stop_dragging();
+                drag.restore_focus(ui.ctx());
+                ui.ctx().request_repaint();
+            } else {
+                if response.dragged_by(primary) {
+                    drag.preview_ratio = ratio;
+                }
+                self.tikz.split_drag = Some(drag);
+            }
+        } else if scale_ctrl.changed && !response.dragged() && !response.drag_stopped() {
+            self.dismiss_tikz_completion();
+            let next = snap_ratio(ratio, 100.0);
+            if (next - self.persisted.tikz_split_ratio).abs() > f32::EPSILON {
+                self.persisted.tikz_split_ratio = next;
+                self.save_wheel_zoom();
+                ui.ctx().request_repaint();
+            }
+        }
+        scale_ctrl
     }
 
     fn draw_tikz_width(
@@ -296,4 +439,29 @@ impl App {
             ui.ctx().request_repaint();
         }
     }
+}
+
+fn snap_ratio(ratio: f32, steps: f32) -> f32 {
+    let range = settings::TIKZ_SPLIT_RATIO_RANGE;
+    ((ratio * steps).round() / steps).clamp(*range.start(), *range.end())
+}
+
+fn format_column_scale(number: f64) -> String {
+    let left = (number * 100.0).round().clamp(20.0, 80.0) as u32;
+    format!("{left}/{}", 100 - left)
+}
+
+fn parse_column_scale(text: &str) -> Option<f64> {
+    let percent = text
+        .split('/')
+        .next()?
+        .trim()
+        .trim_end_matches('%')
+        .trim()
+        .replace(',', ".")
+        .parse::<f64>()
+        .ok()?;
+    percent
+        .is_finite()
+        .then(|| percent.clamp(20.0, 80.0).round() / 100.0)
 }

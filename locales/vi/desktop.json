@@ -413,6 +413,8 @@
   "tikz.apply_template": "Áp dụng",
   "tikz.cancelled": "Đã hủy biên dịch TikZ.",
   "tikz.code": "Mã TikZ",
+  "tikz.column_scale": "Tỉ lệ cột",
+  "tikz.column_scale_tooltip": "Kéo, cuộn hoặc bấm để chỉnh tỉ lệ khung mã và xem trước (20/80–80/20).",
   "tikz.code_hint": "Nhập một khối \\begin{tikzpicture}…\\end{tikzpicture}.",
   "tikz.compile_error": "Không thể biên dịch TikZ. {error}",
   "tikz.compiled": "Đã tạo hình xem trước trong {time} giây · {size}",

@@ -23,7 +23,9 @@ fn default_path_points_to_versioned_settings_in_eqntide_config_dir() {
 fn missing_or_corrupt_json_falls_back_to_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing.json");
-    assert_eq!(Settings::load_from_path(&missing), Settings::default());
+    let loaded = Settings::load_from_path(&missing);
+    assert_eq!(loaded.tikz_split_ratio, 0.5);
+    assert_eq!(loaded, Settings::default());
 
     let corrupt = dir.path().join("corrupt.json");
     std::fs::write(&corrupt, "{ not valid json").unwrap();
@@ -37,6 +39,31 @@ fn tikz_zoom_loads_the_old_minimum_at_the_new_lower_bound() {
     for (saved, expected) in [(0.1, 0.2), (0.2, 0.2), (0.25, 0.2), (0.3, 0.3), (5.0, 4.0)] {
         std::fs::write(&path, format!(r#"{{"tikz_zoom":{saved}}}"#)).unwrap();
         assert_eq!(Settings::load_from_path(&path).tikz_zoom, expected);
+    }
+}
+
+#[test]
+fn tikz_split_ratio_clamps_and_snaps_on_load() {
+    for (saved, expected) in [(0.95, 0.8), (0.05, 0.2), (0.336, 0.34)] {
+        let loaded: Settings = serde_json::from_value(serde_json::json!({
+            "tikz_split_ratio": saved,
+        }))
+        .unwrap();
+        assert_eq!(loaded.tikz_split_ratio, expected);
+    }
+}
+
+#[test]
+fn non_finite_tikz_split_ratio_resets_independently() {
+    for ratio in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut settings = Settings {
+            tikz_split_ratio: ratio,
+            tikz_zoom: 1.55,
+            ..Settings::default()
+        };
+        settings.sanitize();
+        assert_eq!(settings.tikz_split_ratio, 0.5);
+        assert_eq!(settings.tikz_zoom, 1.55);
     }
 }
 
@@ -273,6 +300,7 @@ fn atomic_round_trip_saves_and_reloads_all_fields() {
         tikz_engine: TikzEngine::Xelatex,
         tikz_dpi: 600,
         tikz_zoom: 1.55,
+        tikz_split_ratio: 0.35,
         tikz_save_format: TikzSaveFormat::Svg,
         category: "Scripts".into(),
         sidebar_collapsed: true,
@@ -549,6 +577,7 @@ fn per_field_fault_isolation_preserves_valid_fields_across_wrong_types_and_bad_c
         "target": 123,
         "category": ["Scripts"],
         "latex_font_pt": "huge",
+        "tikz_split_ratio": "wide",
         "batch_font_pt": "auto",
         "zoom": 2.75,
         "font_pt": 16.0,
@@ -566,6 +595,7 @@ fn per_field_fault_isolation_preserves_valid_fields_across_wrong_types_and_bad_c
 
     let loaded: Settings = serde_json::from_value(raw_json).unwrap();
     // Invalid/wrong-type fields fall back independently to their defaults.
+    assert_eq!(loaded.tikz_split_ratio, 0.5);
     assert_eq!(loaded.theme, ThemeMode::System);
     assert_eq!(loaded.icon_style, IconStyle::Math);
     assert_eq!(loaded.batch_target, 0);
@@ -692,7 +722,8 @@ fn first_launch_uses_semver_ordering_across_prerelease_stable_and_multidigit_min
     let vbeta10 = dir.path().join("settings.1.10.0-beta.10.json");
     let body_190 = r#"{"zoom": 1.6, "theme": "light"}"#;
     let body_beta2 = r#"{"zoom": 2.2, "theme": "dark"}"#;
-    let body_beta10 = r#"{"zoom": 3.25, "theme": "dark", "beta_only_removed": true}"#;
+    let body_beta10 =
+        r#"{"zoom": 3.25, "theme": "dark", "tikz_split_ratio": 0.336, "beta_only_removed": true}"#;
     std::fs::write(&v190, body_190).unwrap();
     std::fs::write(&vbeta2, body_beta2).unwrap();
     std::fs::write(&vbeta10, body_beta10).unwrap();
@@ -700,10 +731,12 @@ fn first_launch_uses_semver_ordering_across_prerelease_stable_and_multidigit_min
     let (migrated, target) = Settings::load_or_migrate_in_dir(dir.path(), "1.10.0");
     assert_eq!(target, dir.path().join("settings.1.10.0.json"));
     assert_eq!(migrated.zoom, 3.25);
+    assert_eq!(migrated.tikz_split_ratio, 0.34);
     assert_eq!(migrated.theme, ThemeMode::Dark);
     let written: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&target).unwrap()).unwrap();
     assert!(written.get("beta_only_removed").is_none());
+    assert_eq!(written["tikz_split_ratio"], 0.34);
     // Prior files stay untouched.
     assert_eq!(std::fs::read_to_string(&v190).unwrap(), body_190);
     assert_eq!(std::fs::read_to_string(&vbeta2).unwrap(), body_beta2);
@@ -812,6 +845,8 @@ fn same_version_drift_reconciles_once_and_matching_file_performs_zero_disk_write
     assert!(reconciled_json.get("removed_key").is_none());
     assert_eq!(reconciled_json["zoom"], 4.0);
     assert_eq!(reconciled_json["latex_font_pt"], 13.0);
+    assert_eq!(reconciled.tikz_split_ratio, 0.5);
+    assert_eq!(reconciled_json["tikz_split_ratio"], 0.5);
 
     // 2. Subsequent load on the matching canonical file performs ZERO disk writes (inode & mtime preserved).
     let file_before = std::fs::File::open(&path).unwrap();

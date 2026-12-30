@@ -24,6 +24,7 @@ use std::{
 mod export_cases;
 mod layout_cases;
 mod performance;
+mod split_cases;
 
 const TEST_CODE: &str = r"\begin{tikzpicture}\draw (0,0) rectangle (2,1);\end{tikzpicture}";
 
@@ -112,7 +113,10 @@ fn localized_tikz_controls_fit_minimum_window() {
                         TextKey::TikzSavePng
                     }),
                 );
-                assert!(engine.right() < dpi.left() && dpi.right() < save.left());
+                let scale = assert_label_fits(&output, footer, localized(TextKey::TikzColumnScale));
+                let ratio = assert_label_fits(&output, footer, "50/50");
+                assert!(engine.right() < dpi.left() && dpi.right() < scale.left());
+                assert!(scale.right() < ratio.left() && ratio.right() < save.left());
                 for key in [TextKey::TikzEngine, TextKey::TikzDpi, TextKey::ShellZoom] {
                     assert!(!output.shapes.iter().any(|clipped| matches!(
                         &clipped.shape, egui::Shape::Text(shape)
@@ -122,7 +126,7 @@ fn localized_tikz_controls_fit_minimum_window() {
                 if office {
                     let width =
                         assert_label_fits(&output, footer, localized(TextKey::TikzImageWidth));
-                    assert!(width.left() > dpi.right() && width.right() < save.left());
+                    assert!(width.left() > ratio.right() && width.right() < save.left());
                 } else {
                     assert!(!output.shapes.iter().any(|clipped| matches!(
                         &clipped.shape, egui::Shape::Text(shape)
@@ -1486,14 +1490,14 @@ fn tikz_zone_scoped_tab_indents_code_and_cycles_other_controls_in_order() {
     app.tikz.source.code.clear();
     let _ = stable_frame(&mut app, &ctx);
 
-    // Empty code: Footer skips disabled Preview and Save, leaving [tikz-engine, tikz-dpi].
+    // Empty code leaves Engine, DPI, and Column scale enabled.
     let empty_footer = app
         .navigation
         .zone_nav
         .snapshot
         .zone(ZoneKind::Footer)
         .expect("tikz footer");
-    assert_eq!(empty_footer.control_ids.len(), 2);
+    assert_eq!(empty_footer.control_ids.len(), 3);
 
     // Non-empty code in standalone mode: Footer has 5 controls left-to-right.
     app.tikz.source.code = TEST_CODE.into();
@@ -1577,7 +1581,7 @@ fn tikz_zone_scoped_tab_indents_code_and_cycles_other_controls_in_order() {
     press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::NONE);
     assert_eq!(ctx.memory(|mem| mem.focused()), Some(zoom_id));
 
-    // Zone 4 (TikzFooter standalone): [tikz-engine, tikz-dpi, Save, Save menu] strictly left-to-right.
+    // Zone 4 (TikzFooter standalone): [tikz-engine, tikz-dpi, Column scale, Save, Save menu] strictly left-to-right.
     tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
     press_tikz_key(&mut app, &ctx, egui::Key::Num4, egui::Modifiers::NONE);
     let footer_ids = app
@@ -1588,7 +1592,7 @@ fn tikz_zone_scoped_tab_indents_code_and_cycles_other_controls_in_order() {
         .unwrap()
         .control_ids
         .clone();
-    assert_eq!(footer_ids.len(), 4);
+    assert_eq!(footer_ids.len(), 5);
     let left_positions: Vec<f32> = footer_ids
         .iter()
         .map(|id| {
@@ -1615,7 +1619,7 @@ fn tikz_zone_scoped_tab_indents_code_and_cycles_other_controls_in_order() {
         Some(*footer_ids.last().unwrap())
     );
 
-    // Office TikZ mode: [tikz-engine, tikz-dpi, tikz-width, Save & return].
+    // Office TikZ mode: [tikz-engine, tikz-dpi, Column scale, tikz-width, Save & return].
     app.office.is_tikz = true;
     app.office.session = Some("tikz-session".into());
     let _ = stable_frame(&mut app, &ctx);
@@ -1627,7 +1631,7 @@ fn tikz_zone_scoped_tab_indents_code_and_cycles_other_controls_in_order() {
         .unwrap()
         .control_ids
         .clone();
-    assert_eq!(office_footer_ids.len(), 4);
+    assert_eq!(office_footer_ids.len(), 5);
     let office_lefts: Vec<f32> = office_footer_ids
         .iter()
         .map(|id| {
@@ -1965,14 +1969,14 @@ fn tikz_zoom_and_width_support_two_mode_keyboard_and_preserve_click_reset() {
     assert_eq!(app.persisted.tikz_zoom, 1.0);
     assert_eq!(app.tikz.preview_pan, Vec2::ZERO);
 
-    // 2. Office TikZ Image width (Footer control_ids[2]): Mode A arrows + Enter/Esc.
+    // 2. Office TikZ Image width (Footer control_ids[3]): Mode A arrows + Enter/Esc.
     let width_id = app
         .navigation
         .zone_nav
         .snapshot
         .zone(ZoneKind::Footer)
         .unwrap()
-        .control_ids[2];
+        .control_ids[3];
     app.mark_keyboard_focus_visible(&ctx);
     ctx.memory_mut(|mem| mem.request_focus(width_id));
     let _ = run_tikz_frame(&mut app, &ctx, vec![]);

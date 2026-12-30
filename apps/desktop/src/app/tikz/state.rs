@@ -18,6 +18,25 @@ use std::sync::Arc;
 pub(super) const INITIAL_CODE: &str = "\\begin{tikzpicture}\n\n\\end{tikzpicture}";
 const DEFAULT_MAX_TEXTURE_SIDE: u32 = 8192;
 
+/// Temporary pane proportions while the footer control is dragged.
+pub(super) struct SplitDragState {
+    /// Persisted ratio at pointer pickup.
+    pub(super) start_ratio: f32,
+    /// Snapped ratio shown by the lightweight panes.
+    pub(super) preview_ratio: f32,
+    /// Widget to refocus when the panes return.
+    pub(super) covered_focus: Option<egui::Id>,
+}
+
+impl SplitDragState {
+    /// Restores keyboard focus captured before the drag started.
+    pub(super) fn restore_focus(&self, ctx: &egui::Context) {
+        if let Some(focus) = self.covered_focus {
+            ctx.memory_mut(|memory| memory.request_focus(focus));
+        }
+    }
+}
+
 /// Draft and transient controls of the TikZ workspace.
 pub(in crate::app) struct TikzState {
     /// Current source and options.
@@ -55,6 +74,8 @@ pub(in crate::app) struct TikzState {
     pub(super) preview: Option<Preview>,
     /// User pan offset applied to the preview canvas in logical pixels.
     pub(super) preview_pan: egui::Vec2,
+    /// Active column scale gesture.
+    pub(super) split_drag: Option<SplitDragState>,
     /// Last completed preview viewport and pre-header Ctrl+Wheel zoom state.
     pub(super) preview_wheel: PreviewWheel,
     /// Cached 2x2 repeating transparency grid for the active theme mode.
@@ -125,6 +146,7 @@ impl Default for TikzState {
             initialized: false,
             preview: None,
             preview_pan: egui::Vec2::ZERO,
+            split_drag: None,
             preview_wheel: PreviewWheel::default(),
             checker: None,
             job: None,
