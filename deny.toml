@@ -50,9 +50,8 @@ unsound = "all"
 yanked = "warn"
 ignore = [
     # Transitive Linux accessibility deps pulled by eframe -> egui-winit -> accesskit_unix -> atspi -> zbus 5.x.
-    # Merged into zbus 6.0.0 upstream; revisit once eframe/accesskit updates to zbus 6+ (note: zbus 5.19 stays transitive until then).
+    # Merged into zbus 6.0.0 upstream. Revisit when accesskit switches to zbus 6+.
     { id = "RUSTSEC-2026-0370", reason = "zvariant merged into zbus 6.0.0; transitive via eframe/accesskit_unix" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names merged into zbus 6.0.0; transitive via eframe/accesskit_unix" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive merged into zbus 6.0.0; transitive via eframe/accesskit_unix" },
-    { id = "RUSTSEC-2026-0724", reason = "zbus >=6.9.0 fix requires upstream eframe/accesskit_unix/atspi upgrade off zbus 5.x; desktop uses session-bus AT-SPI only" },
 ]
