@@ -9,7 +9,7 @@ use eqntide::latex::validation::MAX_DEPTH;
 use std::sync::OnceLock;
 
 use eqntide::latex::validation::has_completion_fence_delimiter;
-use validation::is_argument_requiring_command;
+use validation::{is_argument_requiring_command, match_style_group_prefix};
 
 /// Validate a desktop LaTeX source or command buffer.
 pub use validation::validate_desktop_latex;
@@ -79,6 +79,8 @@ pub struct Input {
     pub suggestions_open: bool,
     /// Session-locked top-left anchor for the floating command popup.
     pub popup_anchor: Option<eframe::egui::Pos2>,
+    /// A grouped snippet replaced the implicit backslash with complete LaTeX.
+    has_explicit_latex: bool,
     /// Last rendered command textbox rectangle exposed to UI tests.
     #[cfg(test)]
     pub popup_textbox_rect: Option<eframe::egui::Rect>,
@@ -104,6 +106,11 @@ impl Input {
         self.name.chars().count()
     }
 
+    /// Reports whether the command buffer still uses the backslash that opened it.
+    pub(crate) fn has_implicit_backslash(&self) -> bool {
+        !(self.has_explicit_latex && self.name.trim_start().starts_with('{'))
+    }
+
     /// Returns `true` when the buffer contains only ASCII letters (a pure control-word prefix).
     pub fn is_alphabetic_prefix(&self) -> bool {
         self.name.bytes().all(|byte| byte.is_ascii_alphabetic())
@@ -121,7 +128,7 @@ impl Input {
 
     /// Extracts the active command token at the current cursor position.
     pub fn active_token(&self) -> Option<ActiveToken> {
-        active_command_token(&self.name, self.cursor, true)
+        active_command_token(&self.name, self.cursor, self.has_implicit_backslash())
     }
 
     /// Clamps `cursor` to the valid character boundary range of `name`.
@@ -224,6 +231,9 @@ impl Input {
             token.is_leading,
             &self.name[token.replace_end_byte..],
         );
+        if token.is_leading && expansion.text.starts_with('{') {
+            self.has_explicit_latex = true;
+        }
         let prefix_chars = self.name[..token.start_byte].chars().count();
         self.name
             .replace_range(token.start_byte..token.replace_end_byte, &expansion.text);
@@ -522,9 +532,7 @@ pub fn expand_snippet_for_replace(
     expand_for_replace_inner(source, None, strip_leading_backslash, trailing_text)
 }
 
-/// Expands `command` for replacing an existing token, preserving trailing `{...}`/`[...]`
-/// groups or script/limits modifiers for both `#?` templates and default-argument commands
-/// (`\operatorname{sgn}`, `\hspace{1em}`).
+/// Expands a command for token replacement while preserving existing arguments and scripts.
 pub fn expand_command_for_replace(
     command: Command,
     strip_leading_backslash: bool,
@@ -566,12 +574,12 @@ pub fn match_empty_structural_template(latex_without_leading_backslash: &str) ->
         .next()
 }
 
-/// Returns character indices inside all unescaped empty `[]` and `{}` pairs in `source`.
+/// Returns character indices of empty delimiter slots and empty scoped style bodies.
 pub fn find_empty_placeholder_slots(source: &str) -> Vec<usize> {
     let mut slots = Vec::new();
     let mut chars = source.char_indices().enumerate().peekable();
     let mut escaped = false;
-    while let Some((char_idx, (_, ch))) = chars.next() {
+    while let Some((char_idx, (byte_idx, ch))) = chars.next() {
         if escaped {
             escaped = false;
             continue;
@@ -586,6 +594,15 @@ pub fn find_empty_placeholder_slots(source: &str) -> Vec<usize> {
                 if *next_ch == expected_close {
                     slots.push(char_idx + 1);
                     chars.next();
+                } else if ch == '{' {
+                    let after_open = &source[byte_idx + 1..];
+                    if let Some((_, body)) = match_style_group_prefix(after_open) {
+                        let after_space = body.trim_start();
+                        if after_space.starts_with('}') {
+                            let before_slot = &after_open[..after_open.len() - after_space.len()];
+                            slots.push(char_idx + 1 + before_slot.chars().count());
+                        }
+                    }
                 }
             }
         }
@@ -593,8 +610,7 @@ pub fn find_empty_placeholder_slots(source: &str) -> Vec<usize> {
     slots
 }
 
-/// Returns the character index of the next unescaped empty `[]` or `{}` slot after
-/// `caret_chars`, wrapping around to the first slot.
+/// Returns the next empty placeholder after `caret_chars`, wrapping to the first slot.
 pub fn next_empty_placeholder(source: &str, caret_chars: usize) -> Option<usize> {
     let slots = find_empty_placeholder_slots(source);
     if slots.is_empty() {
@@ -607,8 +623,7 @@ pub fn next_empty_placeholder(source: &str, caret_chars: usize) -> Option<usize>
         .or_else(|| slots.first().copied())
 }
 
-/// Returns the character index of the previous unescaped empty `[]` or `{}` slot before
-/// `caret_chars`, wrapping around to the last slot.
+/// Returns the previous empty placeholder before `caret_chars`, wrapping to the last slot.
 pub fn previous_empty_placeholder(source: &str, caret_chars: usize) -> Option<usize> {
     let slots = find_empty_placeholder_slots(source);
     if slots.is_empty() {

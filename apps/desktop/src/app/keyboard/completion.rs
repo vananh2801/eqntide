@@ -236,12 +236,17 @@ impl App {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
-                            let prefix_resp = ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new("\\").monospace().color(tokens.accent),
-                                )
-                                .sense(egui::Sense::click()),
-                            );
+                            let prefix_clicked = input.has_implicit_backslash()
+                                && ui
+                                    .add(
+                                        egui::Label::new(
+                                            egui::RichText::new("\\")
+                                                .monospace()
+                                                .color(tokens.accent),
+                                        )
+                                        .sense(egui::Sense::click()),
+                                    )
+                                    .clicked();
                             let text_resp = ui.add(
                                 egui::TextEdit::singleline(&mut input.name)
                                     .id(cmd_id)
@@ -253,7 +258,7 @@ impl App {
                                     .desired_width(f32::INFINITY)
                                     .lock_focus(true),
                             );
-                            if prefix_resp.clicked() {
+                            if prefix_clicked {
                                 keys::set_text_cursor(ui.ctx(), cmd_id, 0);
                                 input.cursor = 0;
                                 text_resp.request_focus();
@@ -290,7 +295,7 @@ impl App {
                 let resolved = if input.suggestions_open {
                     self.canvas_input
                         .command_completion
-                        .resolve_canvas_suggestions(&input.name, input.cursor)
+                        .resolve_canvas_suggestions(input)
                 } else {
                     self.canvas_input.command_completion.clear_candidates();
                     None
@@ -354,10 +359,15 @@ impl App {
             self.dismiss_command_input();
             return true;
         }
-        let result = if let Some(command) = commands::match_empty_structural_template(&input.name) {
+        let (prefix, template) = if input.has_implicit_backslash() {
+            ("\\", commands::match_empty_structural_template(&input.name))
+        } else {
+            ("", None)
+        };
+        let result = if let Some(command) = template {
             palette::template(command.source).map(|math| (math, true))
         } else {
-            Self::parse_desktop_latex(&format!("\\{}", input.name)).map(|math| (math, false))
+            Self::parse_desktop_latex(&format!("{prefix}{}", input.name)).map(|math| (math, false))
         };
         match result {
             Ok((math, template)) => {
@@ -413,7 +423,7 @@ impl App {
             .filter(|input| input.suggestions_open)?;
         self.canvas_input
             .command_completion
-            .resolve_canvas_suggestions(&input.name, input.cursor)
+            .resolve_canvas_suggestions(input)
     }
 
     fn has_command_suggestions(&mut self) -> bool {
@@ -428,7 +438,7 @@ impl App {
         let has_candidates = self
             .canvas_input
             .command_completion
-            .resolve_suggestions(&input.name, input.cursor, true)
+            .resolve_suggestions(&input.name, input.cursor, input.has_implicit_backslash())
             .is_some_and(|(_, candidates)| !candidates.is_empty());
         if has_candidates {
             input.suggestions_open = true;
@@ -608,7 +618,9 @@ fn classify_command_edit(
 }
 
 fn close_command_suggestions_if_off_token(input: &mut commands::Input) {
-    if input.suggestions_open && completion::active_token(&input.name, input.cursor, true).is_none()
+    if input.suggestions_open
+        && completion::active_token(&input.name, input.cursor, input.has_implicit_backslash())
+            .is_none()
     {
         input.suggestions_open = false;
     }

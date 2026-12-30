@@ -878,7 +878,62 @@ fn ctrl_space_empty_frame_replacement_and_trailing_context_filtering() {
 }
 
 #[test]
-fn tab_and_ctrl_arrow_without_slots_keep_open_source_completion_and_default_braces_are_preserved() {
+fn standardized_snippets_in_source_place_the_caret_and_accept_argument_edits() {
+    for (prefix, snippet, argument, select_next) in [
+        (r"\tex", r"{\textstyle }", r"\frac{1}{2}", true),
+        (r"\disp", r"{\displaystyle }", "x", false),
+        (r"\oper", r"\operatorname{}", "foo", false),
+        (r"\hsp", r"\hspace{}", "1em", false),
+    ] {
+        let mut app = crate::app::tests::helpers::app();
+        let ctx = egui::Context::default();
+        focus_source_with_text(&mut app, &ctx, "λ+", 2);
+        run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(prefix.into())]);
+        assert!(app.source.source_completion.open, "{prefix}");
+        if select_next {
+            run_ui_pass_frame(
+                &ctx,
+                &mut app,
+                vec![key_event(egui::Key::ArrowDown, egui::Modifiers::NONE)],
+            );
+        }
+        run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        let caret = 2 + snippet.len() - 1;
+        assert_eq!(app.source.latex, format!("λ+{snippet}"));
+        assert_eq!(source_caret_index(&ctx), caret);
+        assert!(!app.source.source_completion.open);
+        assert!(App::parse_desktop_latex(&app.source.latex).is_err());
+
+        for (arrow, jump, outside) in [
+            (egui::Key::ArrowRight, egui::Key::ArrowLeft, caret + 1),
+            (egui::Key::ArrowLeft, egui::Key::ArrowRight, caret - 1),
+        ] {
+            run_ui_pass_frame(
+                &ctx,
+                &mut app,
+                vec![key_event(arrow, egui::Modifiers::NONE)],
+            );
+            assert_eq!(source_caret_index(&ctx), outside);
+            run_ui_pass_frame(&ctx, &mut app, vec![key_event(jump, egui::Modifiers::CTRL)]);
+            assert_eq!(source_caret_index(&ctx), caret);
+        }
+
+        run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(argument.into())]);
+        assert_eq!(
+            app.source.latex,
+            format!("λ+{}{argument}}}", &snippet[..snippet.len() - 1])
+        );
+        let math = App::parse_desktop_latex(&app.source.latex).unwrap();
+        assert!(!math.children.is_empty());
+    }
+}
+
+#[test]
+fn tab_and_ctrl_arrow_keep_source_completion_open_and_existing_arguments_are_preserved() {
     let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
     focus_source_with_text(&mut app, &ctx, "", 0);
@@ -917,8 +972,8 @@ fn tab_and_ctrl_arrow_without_slots_keep_open_source_completion_and_default_brac
     assert_eq!(app.source.latex, r"\int\nolimits");
     assert!(!app.source.source_completion.open);
 
-    // Mid-word Ctrl+Space on `\opera|torname{foo}` and `\hsp|ace{2em}` does not duplicate default braces.
-    for (source, cursor) in [(r"\operatorname{foo}", 6), (r"\hspace{2em}", 4)] {
+    // Mid-word completion preserves existing braced arguments.
+    for (source, cursor) in [(r"\operatorname{sgn}", 6), (r"\hspace{1em}", 4)] {
         focus_source_with_text(&mut app, &ctx, source, cursor);
         run_ui_pass_frame(
             &ctx,
@@ -932,6 +987,7 @@ fn tab_and_ctrl_arrow_without_slots_keep_open_source_completion_and_default_brac
             vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
         );
         assert_eq!(app.source.latex, source);
+        assert_eq!(source_caret_index(&ctx), source.find('{').unwrap());
         assert!(!app.source.source_completion.open);
     }
 }

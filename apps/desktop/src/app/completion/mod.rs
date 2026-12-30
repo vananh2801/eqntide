@@ -54,13 +54,18 @@ impl CompletionPopupState {
     /// Retains the visible canvas catalog while the caret stays inside its original span.
     pub(super) fn resolve_canvas_suggestions(
         &mut self,
-        text: &str,
-        cursor_char: usize,
+        input: &commands::Input,
     ) -> Option<Suggestions> {
+        let text = input.name.as_str();
+        let cursor_char = input.cursor;
+        let implicit_leading_backslash = input.has_implicit_backslash();
         let query_char = self
             .cached_candidates
             .as_ref()
-            .filter(|cached| cached.text == text && cached.implicit_leading_backslash)
+            .filter(|cached| {
+                cached.text == text
+                    && cached.implicit_leading_backslash == implicit_leading_backslash
+            })
             .filter(|cached| cursor_char <= cached.cursor_char)
             .filter(|cached| {
                 cached.suggestions.as_ref().is_some_and(|(token, _)| {
@@ -68,7 +73,7 @@ impl CompletionPopupState {
                 })
             })
             .map_or(cursor_char, |cached| cached.cursor_char);
-        self.resolve_suggestions(text, query_char, true)
+        self.resolve_suggestions(text, query_char, implicit_leading_backslash)
     }
 
     /// Drops the cached catalog lookup when the editor closes its completion session.

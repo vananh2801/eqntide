@@ -9,7 +9,13 @@ pub fn template(source: &str) -> Result<MathNode, String> {
     if source == r"\text{#?}" {
         return Ok(MathNode::new("mtext"));
     }
-    let mut source = source.to_string();
+    // Literal command arguments cannot contain the MathML slot marker.
+    let mut source = match source {
+        r"\hspace{#?}" => r"\hspace{1em}",
+        r"\operatorname{#?}" => r"\operatorname{}",
+        _ => source,
+    }
+    .to_string();
     if source.starts_with('^') || source.starts_with('_') {
         source = format!("{{#?}}{source}");
     }

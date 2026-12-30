@@ -1052,6 +1052,122 @@ fn specialized_alphabet_validation_and_general_style_modifiers_in_command_popup(
 }
 
 #[test]
+fn scoped_style_snippets_reject_empty_bodies_and_commit_styled_math() {
+    assert_inline_snippet_commits(
+        r"\tex",
+        r"{\textstyle }",
+        r"\frac{1}{2}",
+        r#"<mstyle displaystyle="false">"#,
+        true,
+    );
+    assert_inline_snippet_commits(
+        r"\disp",
+        r"{\displaystyle }",
+        "x",
+        r#"<mstyle displaystyle="true">"#,
+        false,
+    );
+}
+
+#[test]
+fn named_operator_and_spacing_snippets_require_arguments_before_commit() {
+    assert_inline_snippet_commits(r"\oper", "operatorname{}", "foo", ">foo</mi>", false);
+    assert_inline_snippet_commits(r"\hsp", "hspace{}", "1em", r#"<mspace width="1em""#, false);
+}
+
+fn assert_inline_snippet_commits(
+    prefix: &str,
+    buffer: &str,
+    argument: &str,
+    expected_math: &str,
+    select_next: bool,
+) {
+    let mut app = crate::app::tests::helpers::app();
+    let ctx = egui::Context::default();
+    ThemeTokens::apply_style(&ctx);
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    ctx.memory_mut(|mem| mem.request_focus(App::editor_focus_id(StartupFocus::Canvas)));
+    run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(prefix.into())]);
+    if select_next {
+        run_ui_pass_frame(&ctx, &mut app, vec![key_press_event(egui::Key::ArrowDown)]);
+    }
+    let enter = || vec![key_press_event(egui::Key::Enter)];
+    run_ui_pass_frame(&ctx, &mut app, enter());
+    let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let input = app.canvas_input.command_input.as_ref().unwrap();
+    assert_eq!(input.name, buffer);
+    assert_eq!(input.cursor, buffer.len() - 1);
+    assert!(!input.suggestions_open);
+    find_text_center(&output, |text| text == buffer);
+    let has_prefix = output.shapes.iter().any(
+        |clipped| matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == r"\"),
+    );
+    assert_eq!(has_prefix, !buffer.starts_with('{'), "{buffer}");
+
+    run_ui_pass_frame(&ctx, &mut app, enter());
+    let error = app.canvas_input.command_error.as_ref().unwrap();
+    assert!(error.contains("Invalid LaTeX command"), "{error}");
+    assert_eq!(app.status, error.clone().into());
+    assert!(app.document.editor.math().children.is_empty());
+
+    run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Text(argument.into())]);
+    let input = app.canvas_input.command_input.as_ref().unwrap();
+    let filled = format!("{}{argument}}}", &buffer[..buffer.len() - 1]);
+    assert_eq!(input.name, filled);
+    assert!(app.canvas_input.command_error.is_none());
+    run_ui_pass_frame(&ctx, &mut app, enter());
+    assert!(app.canvas_input.command_input.is_none(), "{filled}");
+
+    let math = app.document.editor.math();
+    let xml = math.to_xml();
+    assert!(xml.contains(expected_math), "{xml}");
+    let source = if buffer.starts_with('{') {
+        filled
+    } else {
+        format!(r"\{filled}")
+    };
+    assert_eq!(
+        app.source.latex,
+        App::parse_desktop_latex(&source).unwrap().to_latex()
+    );
+}
+
+#[test]
+fn full_box_palette_tile_inserts_an_editable_box() {
+    let mut app = crate::app::tests::helpers::app();
+    let entry = eqntide::catalog::ENTRIES
+        .iter()
+        .find(|entry| entry.id == "Boxes-box")
+        .unwrap();
+    assert_eq!(entry.source, r"\boxed{#?}");
+
+    app.persisted.category = "MatricesAndBoxes".into();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    ThemeTokens::apply_style(&ctx);
+    let frame = |app: &mut App, events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1800.0, 650.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        output.textures_delta.clear();
+        output
+    };
+    let output = frame(&mut app, vec![]);
+    let tile = accessible_button_rect(&output, "Full box");
+    frame(&mut app, click_events(tile.center()));
+    assert_eq!(app.source.latex, r"\boxed{}");
+    frame(&mut app, vec![egui::Event::Text("x".into())]);
+    assert_eq!(app.source.latex, r"\boxed{x}");
+    let xml = app.document.editor.math().to_xml();
+    assert!(xml.contains(r#"<menclose notation="box">"#), "{xml}");
+}
+
+#[test]
 fn canvas_style_and_argument_commands_serialize_without_splitting_tokens() {
     for (typed, expected_latex) in [
         (r"\mathbf{x^2 + 2x - 1 = 0}", r"\mathbf{x^{2}+2x-1=0}"),

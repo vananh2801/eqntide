@@ -17,6 +17,22 @@ pub fn validate_desktop_latex(source: &str) -> Result<(), String> {
     validate_desktop_latex_depth(source, 0)
 }
 
+/// Splits the start of a scoped group into a style declaration and its remaining text.
+pub(super) fn match_style_group_prefix(inner: &str) -> Option<(&'static str, &str)> {
+    let trimmed = inner.trim_start();
+    for &cmd in STYLE_DECLARATIONS {
+        if let Some(after_cmd) = trimmed
+            .strip_prefix('\\')
+            .and_then(|rest| rest.strip_prefix(cmd))
+        {
+            if after_cmd.is_empty() || !after_cmd.as_bytes()[0].is_ascii_alphabetic() {
+                return Some((cmd, after_cmd));
+            }
+        }
+    }
+    None
+}
+
 struct Scanner<'a> {
     src: &'a str,
     pos: usize,
@@ -370,19 +386,4 @@ fn validate_specialized_alphabet(
         SpecializedAlphabet::Script => r"Invalid LaTeX command: \mathscr{...} supports only letters A-Z and a-z (no digits, operators, or nested scripts; place exponents outside like \mathscr{A}^2).".into(),
         SpecializedAlphabet::Fraktur => r"Invalid LaTeX command: \mathfrak{...} supports only letters A-Z and a-z (no digits, operators, or nested scripts; place exponents outside like \mathfrak{g}^2).".into(),
     })
-}
-
-fn match_style_group_prefix(inner: &str) -> Option<(&'static str, &str)> {
-    let trimmed = inner.trim_start();
-    for &cmd in STYLE_DECLARATIONS {
-        if let Some(after_cmd) = trimmed
-            .strip_prefix('\\')
-            .and_then(|rest| rest.strip_prefix(cmd))
-        {
-            if after_cmd.is_empty() || !after_cmd.as_bytes()[0].is_ascii_alphabetic() {
-                return Some((cmd, after_cmd));
-            }
-        }
-    }
-    None
 }

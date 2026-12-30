@@ -1,6 +1,6 @@
 //! Shared MathType-style palette inventory and insertion templates.
 //!
-//! The desktop UI, canvas command completion, and LaTeX parser read from this
+//! The desktop UI, canvas and TikZ command completion, and LaTeX parser read from this
 //! single canonical catalog of symbols, palette templates, and control words:
 //!
 //! ```text
@@ -9,16 +9,44 @@
 //!   ├── ENTRIES  (desktop toolbar palette items with `#?` slot placeholders)
 //!   ├── PALETTE             (flat `(group, label, latex)` metadata slice)
 //!   ├── COMMANDS            (standalone slash-command completion candidates)
-//!   └── CONTEXTUAL_COMMANDS (context-dependent completion candidates)
+//!   ├── CONTEXTUAL_COMMANDS (context-dependent completion candidates)
+//!   └── COMMAND_METADATA   (LaTeX origin and TikZ insertion suffixes)
 //! ```
 
 pub(crate) mod lookup;
 mod templates;
+mod tikz;
 pub use lookup::{symbol, COMMANDS, CONTEXTUAL_COMMANDS, ENTRIES, PALETTE, SYMBOLS};
 
 pub use templates::{attaches_to_previous, matrix, preview_template, template, tooltip_source};
+pub use tikz::{command_origin, tikz_math_commands, LatexOrigin, TikzMathCommand};
 
 use crate::MathNode;
+
+/// Ordered `(group_id, display_title)` categories for the equation palette toolbar.
+pub const GROUPS: &[(&str, &str)] = &[
+    ("Fences", "Fences"),
+    ("Fractions", "Fractions & Radicals"),
+    ("Scripts", "Scripts"),
+    ("Integrals", "Integrals"),
+    ("Sums", "Sums"),
+    ("BigOperators", "Products & Big Ops"),
+    ("Matrices", "Matrices"),
+    ("Embellishments", "Embellishments"),
+    ("Bars", "Bars"),
+    ("Functions", "Functions"),
+    ("LabeledArrows", "Labeled Arrows"),
+    ("Boxes", "Boxes"),
+    ("Relations", "Relations"),
+    ("Operators", "Operators"),
+    ("Arrows", "Arrows"),
+    ("Logic", "Logic"),
+    ("Sets", "Sets"),
+    ("Symbols", "Symbols"),
+    ("GreekLower", "Lowercase Greek"),
+    ("GreekUpper", "Uppercase Greek"),
+    ("Spaces", "Spaces & Dots"),
+];
 
 /// An insertable template or symbol entry displayed in the equation palette.
 #[derive(Clone, Copy, Debug)]
@@ -47,31 +75,6 @@ pub struct Symbol {
     /// Human-readable description.
     pub label: &'static str,
 }
-
-/// Ordered `(group_id, display_title)` categories for the equation palette toolbar.
-pub const GROUPS: &[(&str, &str)] = &[
-    ("Fences", "Fences"),
-    ("Fractions", "Fractions & Radicals"),
-    ("Scripts", "Scripts"),
-    ("Integrals", "Integrals"),
-    ("Sums", "Sums"),
-    ("BigOperators", "Products & Big Ops"),
-    ("Matrices", "Matrices"),
-    ("Embellishments", "Embellishments"),
-    ("Bars", "Bars"),
-    ("Functions", "Functions"),
-    ("LabeledArrows", "Labeled Arrows"),
-    ("Boxes", "Boxes"),
-    ("Relations", "Relations"),
-    ("Operators", "Operators"),
-    ("Arrows", "Arrows"),
-    ("Logic", "Logic"),
-    ("Sets", "Sets"),
-    ("Symbols", "Symbols"),
-    ("GreekLower", "Lowercase Greek"),
-    ("GreekUpper", "Uppercase Greek"),
-    ("Spaces", "Spaces & Dots"),
-];
 
 #[cfg(test)]
 mod tests;

@@ -1495,25 +1495,41 @@ fn partially_filled_and_closed_frames_do_not_match_non_alphabetic_prefixes() {
 }
 
 #[test]
-fn expand_command_for_replace_strips_default_braces_for_operatorname_and_hspace() {
-    let operatorname = exact("operatorname").unwrap();
-    assert_eq!(
-        expand_command_for_replace(operatorname, false, "{foo}"),
-        SnippetExpansion {
-            text: r"\operatorname".into(),
-            cursor_char_offset: 13,
+fn argument_snippets_open_an_empty_slot_and_preserve_existing_arguments() {
+    for (name, argument) in [("operatorname", "sgn"), ("hspace", "1em")] {
+        let command = exact(name).unwrap();
+        assert_eq!(command.source, format!(r"\{name}{{#?}}"));
+        let trailing = format!("{{{argument}}}");
+        for (implicit, prefix) in [(false, r"\"), (true, "")] {
+            let word = format!("{prefix}{name}");
+            assert_eq!(
+                expand_command_for_replace(command, implicit, ""),
+                SnippetExpansion {
+                    text: format!("{word}{{}}"),
+                    cursor_char_offset: word.len() + 1,
+                }
+            );
+            assert_eq!(
+                expand_command_for_replace(command, implicit, &trailing),
+                SnippetExpansion {
+                    text: word.clone(),
+                    cursor_char_offset: word.len(),
+                }
+            );
         }
-    );
-    let hspace = exact("hspace").unwrap();
-    assert_eq!(
-        expand_command_for_replace(hspace, false, "{2em}"),
-        SnippetExpansion {
-            text: r"\hspace".into(),
-            cursor_char_offset: 7,
-        }
-    );
-    // `\sgn` expands to `\operatorname{sgn}` and keeps `{sgn}` before `{x}`.
-    let sgn = exact("sgn").unwrap();
+
+        let mut input = Input::opened();
+        let existing = format!("{name}{trailing}");
+        input.set_name_end(&existing);
+        input.cursor = 3;
+        let token = input.active_token().unwrap();
+        input.apply_snippet(&token, command);
+        assert_eq!(input.name, existing);
+        assert_eq!(input.cursor, name.len());
+    }
+
+    // `\operatorname{sgn}` keeps `{sgn}` when followed by `{x}`.
+    let sgn = exact("operatorname{sgn}").unwrap();
     assert_eq!(
         expand_command_for_replace(sgn, false, "{x}"),
         SnippetExpansion {
@@ -1521,14 +1537,72 @@ fn expand_command_for_replace_strips_default_braces_for_operatorname_and_hspace(
             cursor_char_offset: 18,
         }
     );
+    for (name, expected_source) in [
+        ("operatorname{sech}", r"\operatorname{sech}"),
+        ("operatorname{lcm}", r"\operatorname{lcm}"),
+        (r"overline{\overline{}}", r"\overline{\overline{#?}}"),
+        (r"underline{\underline{}}", r"\underline{\underline{#?}}"),
+    ] {
+        let command = exact(name).unwrap();
+        assert_eq!(command.source, expected_source);
+    }
+}
 
+#[test]
+fn scoped_style_snippets_expand_and_expose_only_empty_bodies_as_slots() {
+    for name in ["textstyle", "displaystyle"] {
+        let command = exact(name).unwrap();
+        assert_eq!(command.source, format!(r"{{\{name} #?}}"));
+        for implicit in [false, true] {
+            let expanded = expand_command_for_replace(command, implicit, "");
+            assert_eq!(expanded.text, format!(r"{{\{name} }}"));
+            assert_eq!(expanded.cursor_char_offset, expanded.text.len() - 1);
+            assert!(validate_desktop_latex(&expanded.text).is_err());
+        }
+
+        let source = format!(r"λ{{\{name} }}+\frac{{}}{{}}");
+        let style_slot = name.len() + 4;
+        let numerator_slot = style_slot + 8;
+        let denominator_slot = numerator_slot + 2;
+        assert_eq!(
+            find_empty_placeholder_slots(&source),
+            [style_slot, numerator_slot, denominator_slot]
+        );
+        assert!(find_empty_placeholder_slots(&format!(r"\{{\{name} }}")).is_empty());
+        let filled = format!(r"{{\{name} x}}");
+        assert!(find_empty_placeholder_slots(&filled).is_empty());
+        assert!(validate_desktop_latex(&filled).is_ok());
+    }
+}
+
+#[test]
+fn inline_completion_uses_an_explicit_prefix_only_for_the_outer_style_group() {
+    let style = exact("textstyle").unwrap();
     let mut input = Input::opened();
-    input.set_name_end("operatorname{foo}");
-    input.cursor = 5;
+    input.set_name_end("tex");
+    input.apply_snippet(&input.active_token().unwrap(), style);
+    assert_eq!(input.name, r"{\textstyle }");
+    assert!(!input.has_implicit_backslash());
+    input.move_home();
+    assert!(input.active_token().is_none());
+    input.set_name_end(r"{\textstyle \fr}");
+    input.move_left();
     let token = input.active_token().unwrap();
-    input.apply_snippet(&token, operatorname);
-    assert_eq!(input.name, "operatorname{foo}");
-    assert_eq!(input.cursor, 12);
+    assert!(!token.is_leading);
+    input.apply_snippet(&token, exact("frac").unwrap());
+    assert_eq!(input.name, r"{\textstyle \frac{}{}}");
+    assert!(!input.has_implicit_backslash());
+
+    let mut nested = Input::opened();
+    nested.set_name_end(r"sqrt{\tex}");
+    nested.move_left();
+    nested.apply_snippet(&nested.active_token().unwrap(), style);
+    assert_eq!(nested.name, r"sqrt{{\textstyle }}");
+    assert!(nested.has_implicit_backslash());
+
+    let mut escaped_brace = Input::opened();
+    escaped_brace.set_name_end(r"{\}");
+    assert!(escaped_brace.has_implicit_backslash());
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::{HashMap, HashSet};
 
 fn fill_slots(n: &mut MathNode) {
     if matches!(n.tag.as_str(), "mrow" | "mtd") && n.children.is_empty() && n.text.is_empty() {
@@ -77,14 +78,23 @@ fn commands_catalog_includes_style_and_operator_commands() {
         "displaystyle",
         "vec",
         "lg",
-        "tg",
-        "ctg",
-        "cotg",
-        "cosec",
-        "arsinh",
-        "arcosh",
-        "artanh",
-        "arcoth",
+        "operatorname{tg}",
+        "operatorname{ctg}",
+        "operatorname{cotg}",
+        "operatorname{cosec}",
+        "operatorname{arsinh}",
+        "operatorname{arcosh}",
+        "operatorname{artanh}",
+        "operatorname{arcoth}",
+        "operatorname{sech}",
+        "operatorname{csch}",
+        "operatorname{arccot}",
+        "operatorname{arcsec}",
+        "operatorname{arccsc}",
+        "operatorname{sgn}",
+        "operatorname{lcm}",
+        r"overline{\overline{}}",
+        r"underline{\underline{}}",
         "xrightarrow",
         "xleftarrow",
     ] {
@@ -792,8 +802,10 @@ fn commands_catalog_includes_expanded_standalone_templates() {
             "enclose{horizontalstrike}{}",
             r"\enclose{horizontalstrike}{#?}",
         ),
-        ("textstyle", r"\textstyle{#?}"),
-        ("displaystyle", r"\displaystyle{#?}"),
+        ("operatorname", r"\operatorname{#?}"),
+        ("hspace", r"\hspace{#?}"),
+        ("textstyle", r"{\textstyle #?}"),
+        ("displaystyle", r"{\displaystyle #?}"),
     ] {
         assert_eq!(
             by_name.get(name).copied(),
@@ -872,5 +884,138 @@ fn contextual_commands_are_exported_and_disjoint_from_standalone_commands() {
             !standalone.contains(expected_name),
             "contextual command `{expected_name}` must not appear in standalone COMMANDS"
         );
+    }
+}
+
+#[test]
+fn standardized_recipes_parse_and_preserve_template_structure() {
+    let (full_box, &(_, _, full_box_artwork_key)) = ENTRIES
+        .iter()
+        .zip(PALETTE)
+        .find(|(entry, _)| entry.id == "Boxes-box")
+        .unwrap();
+    assert_eq!(full_box.source, r"\boxed{#?}");
+    assert_eq!(full_box_artwork_key, r"\enclose{box}{#?}");
+    assert_eq!(tooltip_source(full_box_artwork_key), full_box.source);
+    for (source, legacy_source) in [
+        (full_box.source, full_box_artwork_key),
+        (r"{\textstyle #?}", r"\textstyle{#?}"),
+        (r"{\displaystyle #?}", r"\displaystyle{#?}"),
+    ] {
+        assert_eq!(template(source).unwrap(), template(legacy_source).unwrap());
+        let preview = preview_template(source).unwrap();
+        assert!(find_node(&preview, &|node| node.text == "□").is_some());
+    }
+
+    let operator = template(r"\operatorname{#?}").unwrap();
+    assert_eq!(operator.tag, "mi");
+    assert!(operator.text.is_empty());
+    let space = template(r"\hspace{#?}").unwrap();
+    assert_eq!(space.tag, "mspace");
+    assert_eq!(space.attr("width"), Some("1em"));
+}
+
+#[test]
+fn tikz_math_catalog_has_verified_provenance_and_arity_in_inventory_order() {
+    use LatexOrigin::{Ams, CompatMacro, Core, CtanPackage};
+
+    let compile_only = "Alpha Beta Chi Epsilon Eta Iota Kappa Mu Nu Omicron Rho Tau Zeta omicron";
+    let shortcuts = "matrix pmatrix bmatrix vmatrix Vmatrix Bmatrix cases aligned system \
+        systembracket";
+    let non_core = [
+        (
+            Ams,
+            "Box backepsilon backprime backsim because binom boldsymbol boxed curvearrowleft \
+            curvearrowright dbinom ddddot dddot dfrac digamma fallingdotseq genfrac iff iiint \
+            iint implies leftrightarrows leftrightharpoons leqslant lVert lvert lozenge mathbb \
+            mathfrak measuredangle medspace mho mod negthinspace nexists ngeq nleq nsubseteq \
+            nsupseteq operatorname overleftrightarrow overset rightleftarrows risingdotseq \
+            rVert rvert smallsetminus sphericalangle square subsetneq supsetneq tbinom text \
+            tfrac therefore thickspace thinspace triangle triangleq underleftarrow \
+            underleftrightarrow underrightarrow underset varTheta varUpsilon varkappa \
+            varnothing xleftarrow xrightarrow",
+        ),
+        (
+            CompatMacro,
+            "Digamma atopfrac carriagereturn dprime enclose estimates lambdabar neswarrow \
+            notni nsubset nwsearrow oiiint overaccent overgroup overleftharpoon overparen \
+            overrightharpoon parallelogram rectangle smallcirc trprime tsfrac underbreve \
+            undercheck underddddot underdddot underddot underdot undergroup underhat \
+            underleftharpoon underparen underring underrightharpoon",
+        ),
+        (CtanPackage("cancel"), "cancel bcancel xcancel"),
+        (
+            CtanPackage("mathtools"),
+            "prescript overbracket underbracket",
+        ),
+        (CtanPackage("xfrac"), "sfrac"),
+        (CtanPackage("mathrsfs"), "mathscr"),
+        (CtanPackage("stmaryrd"), "llbracket rrbracket"),
+        (
+            CtanPackage("esint"),
+            "oiint ointclockwise ointctrclockwise varointclockwise",
+        ),
+        (CtanPackage("yhmath"), "wideparen"),
+        (CtanPackage("mathdots"), "iddots"),
+        (CtanPackage("accents"), "underaccent undertilde"),
+        (CtanPackage("gensymb"), "degree"),
+    ];
+    let mut expected_non_core: HashMap<_, _> = non_core
+        .into_iter()
+        .flat_map(|(origin, names)| {
+            names
+                .split_ascii_whitespace()
+                .map(move |name| (name, origin))
+        })
+        .collect();
+    let mut compile_only: HashSet<_> = compile_only.split_ascii_whitespace().collect();
+    let mut shortcuts: HashSet<_> = shortcuts.split_ascii_whitespace().collect();
+    let mut seen = HashSet::new();
+    let mut actual = tikz_math_commands().iter();
+    let inventory = SYMBOLS.iter().map(|symbol| (symbol.name, "")).chain(
+        COMMANDS
+            .iter()
+            .chain(CONTEXTUAL_COMMANDS)
+            .map(|&(name, _, source)| (name, source)),
+    );
+    for (name, source) in inventory.filter(|&(name, _)| seen.insert(name)) {
+        if !name.bytes().all(|byte| byte.is_ascii_alphabetic()) || shortcuts.remove(name) {
+            assert_eq!(command_origin(name), None, "{name}");
+            continue;
+        }
+        if compile_only.remove(name) {
+            assert_eq!(command_origin(name), Some(CompatMacro), "{name}");
+            continue;
+        }
+        let origin = expected_non_core.remove(name).unwrap_or(Core);
+        let arg_suffix = match name {
+            "displaystyle" | "textstyle" | "genfrac" => None,
+            "mod" => Some("{}"),
+            "enclose" => Some("{}{}"),
+            _ => match source.matches("#?").count() {
+                0 => None,
+                1 => Some("{}"),
+                2 => Some("{}{}"),
+                3 => Some("{}{}{}"),
+                count => panic!("unexpected slot count {count} for {name}"),
+            },
+        };
+        assert_eq!(command_origin(name), Some(origin), "{name}");
+        assert_eq!(
+            actual.next(),
+            Some(&TikzMathCommand {
+                name,
+                origin,
+                arg_suffix
+            }),
+            "{name}"
+        );
+    }
+    assert_eq!(actual.next(), None);
+    assert!(compile_only.is_empty(), "{compile_only:?}");
+    assert!(shortcuts.is_empty(), "{shortcuts:?}");
+    assert!(expected_non_core.is_empty(), "{expected_non_core:?}");
+    for name in ["", r"\frac", "unknown", "α"] {
+        assert_eq!(command_origin(name), None, "{name}");
     }
 }
