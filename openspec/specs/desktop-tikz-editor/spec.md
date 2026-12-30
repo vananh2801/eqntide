@@ -126,12 +126,18 @@ The focused TikZ code input SHALL support automatic indentation, two-space inden
 - **AND** `Ctrl+U` removes at most one leading comment marker per line, preserves inline and escaped percent signs and can be undone in one step
 
 ### Requirement: Independent LaTeX and TikZ completion vocabulary
-The TikZ code pane SHALL offer case-sensitive prefix completion for commands, environments, and option keys from an MIT-clean layered vocabulary: built-in baseline, template/code definitions, package/library bundles, background `kpsewhich` `.sty`/`.code.tex` probes, and user-imported `.cwl` files via **Add CWL**. It SHALL exclude equation aliases, point names, option values, and `#S`/internal macros without equation-editor validation.
+The TikZ code pane SHALL offer case-sensitive prefix completion for commands, environments, and option keys from an MIT-clean layered vocabulary: TikZ/LaTeX baseline plus the shared math catalog, template/code definitions, package/library bundles, `kpsewhich` probes, and **Add CWL** imports. It SHALL preserve literal LaTeX and TikZ-native commands, rank standard LaTeX ahead of compatibility macros, and exclude compound snippet keys, point names, option values, and `#S` macros.
 
 #### Scenario: Complete regular commands and math inside a node
-- **WHEN** the user types `\dr`, `\co`, `\begin{tik` or `\node at (0,0) {$\fr`
-- **THEN** the corresponding lists include `\draw`, `\coordinate`, `tikzpicture` or `\frac{}{}` without invoking TeX compilation or an external network service
+- **WHEN** the user types `\dr`, `\co`, `\begin{tik`, `\begin{gath`, or math commands inside a node such as `\fr`, `\leqs`, `\imp`, `\bar`, `\cancel`, or `\underh`
+- **THEN** the corresponding lists include `\draw`, `\coordinate`, `tikzpicture`, `gathered`, `\frac{}{}`, `\leqslant`, `\implies`, `\bar{}`, `\cancel{}`, or `\underhat{}` without invoking TeX compilation or an external network service
+- **AND** accepting `\implies`, `\le`, `\varnothing`, or `\bar` inserts the literal LaTeX command (`\implies`, `\le`, `\varnothing`, `\bar{}`) rather than rewriting it to a main-tab canonical alias
 - **AND** typing `\pin` or an unknown macro leaves the literal source editable and never invokes the equation picker
+
+#### Scenario: Preserve TikZ-native commands and rank standard LaTeX ahead of compatibility macros
+- **WHEN** the user types `\mat` or a shared prefix matching both standard LaTeX commands and MathType/OMML compatibility macros (such as `\under` matching `\underline{}` and `\underhat{}`)
+- **THEN** `\matrix` resolves to the TikZ plain command `\matrix` rather than expanding to `\begin{matrix}...\end{matrix}`
+- **AND** standard LaTeX commands (`Core` and `Ams`) appear ahead of unloaded CTAN fallback commands and `CompatMacro` entries for equal match quality
 
 #### Scenario: Adapt suggestions to template edits, packages, and user CWL files
 - **WHEN** the user adds custom macros/styles or packages/libraries (such as `circuitikz`, `pgfplots`, `tkz-tab`, `positioning`, `decorations.pathmorphing`) to the TikZ template, or opens **Add CWL** to view imported `.cwl` files and add/remove them inline
