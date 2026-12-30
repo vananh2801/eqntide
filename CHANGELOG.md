@@ -5,6 +5,18 @@ All notable changes to EqnTide are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.4] - 2026-12-30
+
+### Added
+- In the **TikZ workspace**, the footer now has a **Column scale** control that sets the width split between the code and preview panes from `20/80` to `80/20` (default `50/50`). Drag it, scroll over it, or use the arrow keys to change the split in 5% steps. Click it to type a value such as `35`, `35%`, or `35/65`. While you drag, both panes switch to lightweight placeholders so resizing stays smooth with large figures. The split is saved when you release the pointer, and `Esc`, switching windows, or opening a dialog cancels the drag.
+- The **TikZ code editor** now has syntax highlighting with a line-number gutter, contextual completion for commands, environments, and options, automatic indentation, `Ctrl+T` / `Ctrl+U` to toggle line comments, an inline **Template** editor (`Alt+T`), and an inline **Add CWL** manager for importing your own `.cwl` completion files, all localized in English, Vietnamese, and Russian.
+
+### Changed
+- TikZ pane headers now adapt to the pane width in every language. When space is tight they hide the title, then show **Add CWL**, **Template**, and **Preview** as icon-only buttons with tooltips, while the zoom control keeps its full width. The inline **Template** buttons and the empty-preview message also fit cleanly in narrow panes.
+- An outdated TikZ preview no longer replaces the **Preview** title with a long message. Instead, the **Preview** button shows a small accent dot and a tooltip that explains the preview is outdated.
+- TikZ editing and previews stay responsive in large figures: preview preparation, completion lookups, `.cwl` imports, and TeX package discovery now run in the background, and pan and zoom reuse the displayed image.
+- Updated Rust dependencies and patched the `tiny_http` and Linux D-Bus security advisories.
+
 ## [1.17.3] - 2026-12-29
 
 ### Fixed
