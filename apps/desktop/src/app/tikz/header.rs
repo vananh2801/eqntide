@@ -140,6 +140,10 @@ impl App {
                     .inner;
                 self.register_zone_numeric(ZoneKind::TikzPreview, &zoom_ctrl);
                 self.register_zone_response(ZoneKind::TikzPreview, &preview_resp);
+                crate::perf::diagnostics::scroll_sample("tikz-action", || {
+                    let center = preview_resp.rect.center();
+                    serde_json::json!([center.x, center.y])
+                });
                 if zoom_ctrl.response.clicked() {
                     zoom_ctrl.response.surrender_focus();
                     ui::focus::set_numeric_manual_edit_id(ui.ctx(), None);

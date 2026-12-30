@@ -1,7 +1,13 @@
 //! Editable TikZ source, clean baseline, and cached preview state.
 
+#[cfg(test)]
+use super::compile::WorkerHooks;
 use super::{
-    compile::CompileJob, completion::TikzCompletionState, layout::TikzLayout, vocab::TikzVocab,
+    compile::{reap_finished_jobs, CompileJob},
+    completion::TikzCompletionState,
+    layout::TikzLayout,
+    view::PreviewWheel,
+    vocab::TikzVocab,
 };
 use crate::{settings::Settings, status::StatusMessage};
 use eframe::egui;
@@ -10,6 +16,7 @@ use std::sync::Arc;
 
 /// Editable scaffold for a new diagram.
 pub(super) const INITIAL_CODE: &str = "\\begin{tikzpicture}\n\n\\end{tikzpicture}";
+const DEFAULT_MAX_TEXTURE_SIDE: u32 = 8192;
 
 /// Draft and transient controls of the TikZ workspace.
 pub(in crate::app) struct TikzState {
@@ -33,6 +40,10 @@ pub(in crate::app) struct TikzState {
     pub(super) template_editor_id: Option<egui::Id>,
     /// Whether an edit or navigation outside TextEdit moved the caret.
     pub(super) scroll_to_caret: bool,
+    /// Last code editor caret/selection range retained across tab switches.
+    pub(super) saved_code_selection: Option<egui::text::CCursorRange>,
+    /// Whether returning to the TikZ tab should restore `saved_code_selection`.
+    pub(super) restore_code_selection: bool,
     /// Source at the last open or save.
     baseline: TikzSourceMetadata,
     /// Desired Office width in points, independent of render settings.
@@ -44,10 +55,16 @@ pub(in crate::app) struct TikzState {
     pub(super) preview: Option<Preview>,
     /// User pan offset applied to the preview canvas in logical pixels.
     pub(super) preview_pan: egui::Vec2,
+    /// Last completed preview viewport and pre-header Ctrl+Wheel zoom state.
+    pub(super) preview_wheel: PreviewWheel,
     /// Cached 2x2 repeating transparency grid for the active theme mode.
     pub(super) checker: Option<(bool, egui::TextureHandle)>,
-    /// Active background compilation and its cancellation flag.
+    /// Active background compilation or preparation job and its cancellation flag.
     pub(super) job: Option<CompileJob>,
+    /// Cancelled jobs from prior figures or retries retained until their workers exit.
+    pub(super) retiring_jobs: Vec<CompileJob>,
+    /// Last observed renderer texture-edge limit in pixels.
+    pub(super) max_texture_side: Option<u32>,
     /// Template draft being edited in the left pane.
     pub(in crate::app) template_draft: Option<String>,
     /// Error from the last template action.
@@ -70,6 +87,9 @@ pub(in crate::app) struct TikzState {
     /// Isolated config directory supplied by tests for saving or resetting `tikz_template.tex`.
     #[cfg(test)]
     pub(super) template_config_dir: Option<std::path::PathBuf>,
+    /// Controlled compile/prepare test hooks.
+    #[cfg(test)]
+    pub(super) worker_hooks: Option<WorkerHooks>,
     /// Result or diagnostic message for the status bar.
     pub(super) notice: Option<StatusMessage>,
     /// Compiler log associated with the current error.
@@ -98,13 +118,18 @@ impl Default for TikzState {
             code_editor_id: None,
             template_editor_id: None,
             scroll_to_caret: false,
+            saved_code_selection: None,
+            restore_code_selection: false,
             width_pt: None,
             baseline_width_pt: None,
             initialized: false,
             preview: None,
             preview_pan: egui::Vec2::ZERO,
+            preview_wheel: PreviewWheel::default(),
             checker: None,
             job: None,
+            retiring_jobs: Vec::new(),
+            max_texture_side: None,
             template_draft: None,
             template_error: None,
             template_missing_placeholder_warning: false,
@@ -117,6 +142,8 @@ impl Default for TikzState {
             export_path: None,
             #[cfg(test)]
             template_config_dir: None,
+            #[cfg(test)]
+            worker_hooks: None,
             notice: None,
             error_log: None,
         }
@@ -191,11 +218,39 @@ impl TikzState {
         }
     }
 
+    /// Records and returns the renderer's current texture-edge limit.
+    pub(super) fn update_max_texture_side(&mut self, ctx: &egui::Context) -> u32 {
+        let limit = ctx
+            .input(|input| input.max_texture_side)
+            .clamp(1, u32::MAX as usize) as u32;
+        self.max_texture_side = Some(limit);
+        limit
+    }
+
+    /// Returns the last known texture-edge limit for background preparation requests.
+    pub(super) fn effective_max_texture_side(&self) -> u32 {
+        self.max_texture_side.unwrap_or(DEFAULT_MAX_TEXTURE_SIDE)
+    }
+
+    /// Moves any running active job into the retiring list without blocking the UI thread.
+    pub(super) fn retire_active_job(&mut self) {
+        reap_finished_jobs(&mut self.retiring_jobs);
+        if let Some(job) = self.job.take() {
+            job.retire_into(&mut self.retiring_jobs);
+        }
+    }
+
     /// Replaces the editable figure and resets its transient UI state.
     pub(super) fn open(&mut self, source: TikzSourceMetadata, width_pt: Option<f32>) {
         let checker = self.checker.take();
         let mut vocab = std::mem::take(&mut self.vocab);
         vocab.reset_for_figure();
+        let max_texture_side = self.max_texture_side;
+        #[cfg(test)]
+        let worker_hooks = self.worker_hooks.clone();
+        self.retire_active_job();
+        let mut retiring_jobs = std::mem::take(&mut self.retiring_jobs);
+        reap_finished_jobs(&mut retiring_jobs);
         *self = Self {
             baseline: source.clone(),
             source,
@@ -205,6 +260,10 @@ impl TikzState {
             initialized: true,
             reset_editor: true,
             checker,
+            max_texture_side,
+            retiring_jobs,
+            #[cfg(test)]
+            worker_hooks,
             ..Self::default()
         };
     }
@@ -226,6 +285,9 @@ impl TikzState {
     /// Signals the compiler to stop without blocking the current frame.
     pub(in crate::app) fn cancel_compile(&self) {
         if let Some(job) = &self.job {
+            job.cancel();
+        }
+        for job in &self.retiring_jobs {
             job.cancel();
         }
     }

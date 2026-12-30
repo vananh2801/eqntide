@@ -1,4 +1,4 @@
-//! Office TikZ sources and decoded preview texture uploads.
+//! Office TikZ sources, off-thread PNG preparation, and texture uploads.
 
 use super::compile::CompilePurpose;
 use super::state::{Preview, INITIAL_CODE};
@@ -10,14 +10,23 @@ use crate::{
 use eframe::egui;
 use eqntide::tikz::{self, TikzEngine, TikzSourceMetadata};
 use eqntide_bridge::DesktopWindowRequest;
-use image::{ImageFormat, ImageReader, RgbaImage};
+use image::{ImageFormat, ImageReader};
 use serde_json::Value;
-use std::io::Cursor;
+use std::{
+    io::Cursor,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 impl App {
     /// Selects the TikZ workspace and initializes a blank figure on first use.
     pub(in crate::app) fn activate_tikz_tab(&mut self) {
         self.tikz.initialize(&self.persisted);
+        if self.navigation.tab != AppTab::Tikz && self.tikz.saved_code_selection.is_some() {
+            self.tikz.restore_code_selection = true;
+        }
         self.navigation.tab = AppTab::Tikz;
     }
 
@@ -25,6 +34,7 @@ impl App {
     pub(in crate::app) fn load_tikz_source(&mut self, ctx: &egui::Context, value: &Value) {
         self.reset_tikz_completion();
         self.activate_tikz_tab();
+        self.tikz.update_max_texture_side(ctx);
         let preview = value["tikz_preview_png_base64"].as_str();
         let code = value["tikz_code"]
             .as_str()
@@ -57,26 +67,7 @@ impl App {
         }
         self.tikz.open(source.clone(), width_pt);
         if let Some(encoded) = preview {
-            let result = eqntide::base64_decode(encoded)
-                .ok_or_else(|| StatusMessage::from(TextKey::TikzInvalidPreview))
-                .and_then(|png| {
-                    let embedded =
-                        tikz::extract_tikz_metadata_from_png(&png).map_err(preview_error)?;
-                    let (metadata, png) = match embedded {
-                        Some(metadata) => (metadata, png),
-                        None => {
-                            let tagged = tikz::embed_tikz_metadata_in_png(&png, &source)
-                                .map_err(preview_error)?;
-                            (source, tagged)
-                        }
-                    };
-                    let raster = Raster::decode(png, metadata)?;
-                    Ok(raster.upload(ctx))
-                });
-            match result {
-                Ok(preview) => self.tikz.preview = Some(preview),
-                Err(error) => self.tikz.set_notice(error),
-            }
+            self.start_tikz_supplied_png_prepare(encoded.to_owned(), source);
         }
     }
 }
@@ -112,51 +103,148 @@ pub(in crate::app) fn merge_tikz_window_payload(value: &mut Value, request: Desk
     }
 }
 
-/// A decoded PNG awaiting upload on the UI thread.
-pub(super) struct Raster {
-    png: Vec<u8>,
-    pixels: RgbaImage,
-    source: TikzSourceMetadata,
+/// Reason off-thread PNG preparation stopped before producing display pixels.
+pub(super) enum PrepareFailure {
+    /// Cooperative cancellation was observed between stages.
+    Cancelled,
+    /// Decoding or reading the PNG failed.
+    Invalid(StatusMessage),
 }
 
-impl Raster {
-    /// Decode PNG pixels while preserving the original encoded PNG.
-    pub(super) fn decode(png: Vec<u8>, source: TikzSourceMetadata) -> Result<Self, StatusMessage> {
-        let pixels = ImageReader::with_format(Cursor::new(&png), ImageFormat::Png)
-            .decode()
-            .map_err(preview_error)?
-            .into_rgba8();
-        Ok(Self {
-            png,
-            pixels,
-            source,
-        })
-    }
+/// Decoded, resized, and color-converted PNG ready for UI texture upload.
+pub(super) struct PreparedPreview {
+    source: TikzSourceMetadata,
+    image: egui::ColorImage,
+    png: Arc<[u8]>,
+    size_pt: egui::Vec2,
+}
 
-    /// Upload the preview within the renderer's texture-size limit.
-    pub(super) fn upload(self, ctx: &egui::Context) -> Preview {
-        let (width, height) = self.pixels.dimensions();
-        let size_pt =
-            egui::vec2(width as f32, height as f32) * 72.0 / self.source.dpi.max(1) as f32;
-        let limit = ctx.input(|input| input.max_texture_side) as u32;
-        let pixels = if width.max(height) > limit {
-            image::DynamicImage::ImageRgba8(self.pixels)
+impl PreparedPreview {
+    /// Decodes, downscales to `max_texture_side`, and converts to `ColorImage` off the UI thread.
+    pub(super) fn prepare(
+        png: Arc<[u8]>,
+        source: TikzSourceMetadata,
+        max_texture_side: u32,
+        cancel: &AtomicBool,
+    ) -> Result<Self, PrepareFailure> {
+        let limit = max_texture_side.max(1);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(PrepareFailure::Cancelled);
+        }
+        let decoded = {
+            let _timer = super::metrics::Stage::start("tikz-decode");
+            ImageReader::with_format(Cursor::new(png.as_ref()), ImageFormat::Png)
+                .decode()
+                .map_err(|error| PrepareFailure::Invalid(preview_error_status(error)))?
+                .into_rgba8()
+        };
+        if cancel.load(Ordering::Relaxed) {
+            drop(decoded);
+            return Err(PrepareFailure::Cancelled);
+        }
+        let (width, height) = decoded.dimensions();
+        let size_pt = egui::vec2(width as f32, height as f32) * 72.0 / source.dpi.max(1) as f32;
+        let _timer = super::metrics::Stage::start("tikz-prepare");
+        let resized = if width.max(height) > limit {
+            image::DynamicImage::ImageRgba8(decoded)
                 .thumbnail(limit, limit)
                 .into_rgba8()
         } else {
-            self.pixels
+            decoded
         };
-        let size = [pixels.width() as usize, pixels.height() as usize];
-        let image = egui::ColorImage::from_rgba_unmultiplied(size, pixels.as_raw());
+        if cancel.load(Ordering::Relaxed) {
+            drop(resized);
+            return Err(PrepareFailure::Cancelled);
+        }
+        let size = [resized.width() as usize, resized.height() as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, resized.as_raw());
+        drop(resized);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(PrepareFailure::Cancelled);
+        }
+        Ok(Self {
+            source,
+            image,
+            png,
+            size_pt,
+        })
+    }
+
+    /// Returns whether the prepared display image exceeds the active renderer texture limit.
+    pub(super) fn needs_reprepare(&self, current_limit: u32) -> bool {
+        let current = current_limit.max(1);
+        self.image.size[0].max(self.image.size[1]) > current as usize
+    }
+
+    /// Extracts the retained original PNG bytes and metadata for off-thread re-preparation.
+    pub(super) fn into_reprepare_inputs(self) -> (Arc<[u8]>, TikzSourceMetadata) {
+        (self.png, self.source)
+    }
+
+    /// Exposes prepared pixels for unit tests verifying alpha and clamping before upload.
+    #[cfg(test)]
+    pub(super) fn image(&self) -> &egui::ColorImage {
+        &self.image
+    }
+
+    /// Exposes natural physical size in points for unit tests.
+    #[cfg(test)]
+    pub(super) fn size_pt(&self) -> egui::Vec2 {
+        self.size_pt
+    }
+
+    /// Exposes retained original tagged PNG bytes for unit tests.
+    #[cfg(test)]
+    pub(super) fn png(&self) -> &Arc<[u8]> {
+        &self.png
+    }
+
+    /// Uploads the already prepared display pixels to the renderer.
+    pub(super) fn upload(self, ctx: &egui::Context) -> Preview {
+        let _upload = super::metrics::Stage::start("tikz-upload");
         Preview {
             source: self.source,
-            texture: ctx.load_texture("tikz-preview", image, egui::TextureOptions::LINEAR),
-            png: self.png.into(),
-            size_pt,
+            texture: ctx.load_texture("tikz-preview", self.image, egui::TextureOptions::LINEAR),
+            png: self.png,
+            size_pt: self.size_pt,
         }
     }
 }
 
-fn preview_error(error: impl std::fmt::Display) -> StatusMessage {
+/// Test compatibility wrapper for isolated benchmark fixture assertions.
+#[cfg(test)]
+pub(super) struct Raster {
+    png: Vec<u8>,
+    source: TikzSourceMetadata,
+}
+
+#[cfg(test)]
+impl Raster {
+    /// Validates and retains PNG bytes for test upload.
+    pub(super) fn decode(png: Vec<u8>, source: TikzSourceMetadata) -> Result<Self, StatusMessage> {
+        let _ = tikz::read_png_dimensions(&png).map_err(preview_error_status)?;
+        Ok(Self { png, source })
+    }
+
+    /// Prepares and uploads the preview against `ctx` in tests.
+    pub(super) fn upload(self, ctx: &egui::Context) -> Preview {
+        let limit = ctx
+            .input(|input| input.max_texture_side)
+            .clamp(1, u32::MAX as usize) as u32;
+        PreparedPreview::prepare(
+            Arc::from(self.png),
+            self.source,
+            limit,
+            &AtomicBool::new(false),
+        )
+        .map_or_else(
+            |_| unreachable!("validated PNG in test helper"),
+            |prepared| prepared.upload(ctx),
+        )
+    }
+}
+
+/// Formats a localized TikZ preview decoding or metadata error.
+pub(super) fn preview_error_status(error: impl std::fmt::Display) -> StatusMessage {
     StatusMessage::format(TextKey::TikzPreviewError, &[("error", &error.to_string())])
 }

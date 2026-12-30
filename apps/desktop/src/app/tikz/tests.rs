@@ -312,6 +312,7 @@ fn non_edit_requests_can_use_the_existing_preview() {
         ..Default::default()
     };
     app.handle_window_request(request.clone(), &ctx);
+    finish_tikz_worker(&mut app, &ctx);
     assert_eq!(app.navigation.tab, AppTab::Tikz);
     assert_eq!(app.tikz.source, original);
     assert!(app.tikz.matching_preview().is_some());
@@ -320,6 +321,7 @@ fn non_edit_requests_can_use_the_existing_preview() {
     super::merge_tikz_window_payload(&mut value, request);
     app.office.loading_session = Some("test-session".into());
     app.handle_session_event("test-session".into(), Ok(value), &ctx);
+    finish_tikz_worker(&mut app, &ctx);
     assert_eq!(app.office.session.as_deref(), Some("test-session"));
     assert!(app.office.is_tikz);
     assert_eq!(app.tikz.source, original);
@@ -670,6 +672,7 @@ fn preview_ctrl_wheel_zooms_and_saves_in_background() {
         },
         &ctx,
     );
+    finish_tikz_worker(&mut app, &ctx);
     app.preferences.settings_dirty = false;
     stable_frame(&mut app, &ctx);
     assert!(app.tikz.checker.is_some());
@@ -737,6 +740,7 @@ fn preview_drag_pans_shows_grab_cursors_and_double_click_recenters() {
         },
         &ctx,
     );
+    finish_tikz_worker(&mut app, &ctx);
     stable_frame(&mut app, &ctx);
 
     let start = Pos2::new(MIN_WINDOW_SIZE[0] * 0.75, MIN_WINDOW_SIZE[1] * 0.45);
@@ -957,6 +961,7 @@ fn error_view_replaces_preview_and_keeps_status_bar_clean() {
         },
         &ctx,
     );
+    finish_tikz_worker(&mut app, &ctx);
     app.tikz.notice = Some(StatusMessage::format(
         TextKey::TikzCompileError,
         &[("error", "Undefined control sequence \\drawx")],
@@ -1142,6 +1147,7 @@ fn tikz_workspace_renders_with_software_in_both_themes() {
                             ..Default::default()
                         };
                         app.handle_window_request(request, &ctx);
+                        finish_tikz_worker(&mut app, &ctx);
                         if *phase == "office" {
                             app.office.is_tikz = true;
                             app.office.session = Some("capture".into());
@@ -1210,6 +1216,13 @@ fn tikz_workspace_renders_with_software_in_both_themes() {
 pub(super) fn new_app() -> App {
     let (tx, rx) = mpsc::channel();
     App::from_parts(None, EventSender::new(tx), rx, vec![])
+}
+
+pub(super) fn finish_tikz_worker(app: &mut App, ctx: &egui::Context) {
+    let Event::TikzCompiled(result) = app.rx.recv_timeout(Duration::from_secs(35)).unwrap() else {
+        panic!("expected TikZ worker completion");
+    };
+    app.handle_tikz_compile(ctx, *result);
 }
 
 fn metadata() -> TikzSourceMetadata {
@@ -1982,4 +1995,659 @@ fn tikz_zoom_and_width_support_two_mode_keyboard_and_preserve_click_reset() {
     assert!((app.tikz.width_pt.unwrap() - 15.0 * points_per_cm).abs() < 0.05);
     assert_eq!(ctx.memory(|mem| mem.focused()), Some(width_id));
     assert!(!crate::ui::focus::is_numeric_manual_edit_active(&ctx));
+}
+
+#[test]
+fn preview_ctrl_wheel_syncs_header_in_one_pass_preserves_anchor_bounds_resize_and_reset() {
+    let directory = tempfile::tempdir().unwrap();
+    let settings_path = directory.path().join("settings.json");
+    fs::write(&settings_path, "{}").unwrap();
+
+    let ctx = setup_tikz_zone_ctx(false);
+    let mut app = new_app().with_settings_path(settings_path.clone(), None);
+    app.activate_tikz_tab();
+    let original = metadata();
+    let png = png_with_metadata(&original);
+    app.handle_window_request(
+        eqntide_bridge::DesktopWindowRequest {
+            tab: Some("tikz".into()),
+            tikz_code: Some(original.code.clone()),
+            tikz_template: Some(original.template.clone()),
+            tikz_engine: Some(original.engine.as_str().into()),
+            tikz_dpi: Some(original.dpi),
+            tikz_background: Some(original.background.as_str().into()),
+            tikz_preview_png_base64: Some(eqntide::base64_encode(&png)),
+            ..Default::default()
+        },
+        &ctx,
+    );
+    finish_tikz_worker(&mut app, &ctx);
+    let initial = stable_frame(&mut app, &ctx);
+    let preview_id = app.tikz.preview.as_ref().unwrap().texture.id();
+    let preview_mesh_rect = |output: &egui::FullOutput| {
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id == preview_id => {
+                    Some(mesh.calc_bounds())
+                }
+                _ => None,
+            })
+            .expect("preview mesh")
+    };
+    let preview_zone_rect = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(crate::app::zone_nav::ZoneKind::TikzPreview)
+        .unwrap()
+        .rect;
+    let pointer = preview_zone_rect.center() + Vec2::new(36.0, -24.0);
+    let before_rect = preview_mesh_rect(&initial);
+    let uv_before = (pointer - before_rect.min) / before_rect.size();
+
+    let wheel_at = |app: &mut App, screen: Rect, pos: Pos2, delta_y: f32| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                focused: true,
+                events: vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Line,
+                        delta: Vec2::new(0.0, delta_y),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                        modifiers: egui::Modifiers::CTRL,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        output.textures_delta.clear();
+        output
+    };
+
+    // Settled Ctrl+Wheel updates header zoom and preview geometry in 1 UI pass.
+    let pass_before = ctx.cumulative_pass_nr();
+    let zoomed_out = wheel_at(&mut app, viewport(), pointer, 1.0);
+    assert_eq!(ctx.cumulative_pass_nr() - pass_before, 1);
+    assert!((app.persisted.tikz_zoom - 1.1).abs() < 1e-4);
+    assert_label_fits(&zoomed_out, viewport(), "110%");
+    let after_rect = preview_mesh_rect(&zoomed_out);
+    let uv_after = (pointer - after_rect.min) / after_rect.size();
+    assert!((uv_after.x - uv_before.x).abs() < 0.01);
+    assert!((uv_after.y - uv_before.y).abs() < 0.01);
+
+    // Clamp at bounds (20%..400%).
+    app.persisted.tikz_zoom = 3.9;
+    stable_frame(&mut app, &ctx);
+    let pass_before = ctx.cumulative_pass_nr();
+    let max_out = wheel_at(&mut app, viewport(), pointer, 3.0);
+    assert_eq!(ctx.cumulative_pass_nr() - pass_before, 1);
+    assert_eq!(app.persisted.tikz_zoom, 4.0);
+    assert_label_fits(&max_out, viewport(), "400%");
+
+    app.persisted.tikz_zoom = 0.3;
+    stable_frame(&mut app, &ctx);
+    let min_out = wheel_at(&mut app, viewport(), pointer, -3.0);
+    assert_eq!(app.persisted.tikz_zoom, 0.2);
+    assert_label_fits(&min_out, viewport(), "20%");
+
+    // Resize invalidates prior region, synchronizes header cleanly, and settles back to 1 pass.
+    let resized = Rect::from_min_size(Pos2::ZERO, Vec2::new(1220.0, 760.0));
+    let resized_pointer = Pos2::new(resized.width() * 0.75, resized.height() * 0.45);
+    let resize_out = wheel_at(&mut app, resized, resized_pointer, 1.0);
+    assert!((app.persisted.tikz_zoom - 0.3).abs() < 1e-4);
+    assert_label_fits(&resize_out, resized, "30%");
+    let settled_pass = ctx.cumulative_pass_nr();
+    let settled_out = wheel_at(&mut app, resized, resized_pointer, 1.0);
+    assert_eq!(ctx.cumulative_pass_nr() - settled_pass, 1);
+    assert!((app.persisted.tikz_zoom - 0.4).abs() < 1e-4);
+    assert_label_fits(&settled_out, resized, "40%");
+
+    // Double-click resets pan while preserving zoom; clicking percentage resets both.
+    app.tikz.preview_pan = Vec2::new(22.0, -14.0);
+    for pressed in [true, false, true, false] {
+        run_tikz_frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerButton {
+                pos: resized_pointer,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+    }
+    assert_eq!(app.tikz.preview_pan, Vec2::ZERO);
+    assert!((app.persisted.tikz_zoom - 0.4).abs() < 1e-4);
+
+    app.persisted.tikz_zoom = 1.6;
+    app.tikz.preview_pan = Vec2::new(18.0, -12.0);
+    let header_out = run_tikz_frame(&mut app, &ctx, vec![]);
+    let zoom_btn = assert_label_fits(&header_out, viewport(), "160%").center();
+    run_tikz_frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::PointerMoved(zoom_btn),
+            egui::Event::PointerButton {
+                pos: zoom_btn,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: zoom_btn,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    assert_eq!(app.persisted.tikz_zoom, 1.0);
+    assert_eq!(app.tikz.preview_pan, Vec2::ZERO);
+    app.finish_zoom_saves();
+    assert_eq!(Settings::load_from_path(&settings_path).tikz_zoom, 1.0);
+}
+
+#[test]
+fn preview_pan_and_zoom_reuse_textures_without_compile_decode_or_upload() {
+    use super::compile::WorkerHooks;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let ctx = setup_tikz_zone_ctx(false);
+    let mut app = new_app();
+    app.activate_tikz_tab();
+    let tex_calls = Arc::new(AtomicUsize::new(0));
+    let original = metadata();
+    let png = png_with_metadata(&original);
+    app.tikz.worker_hooks = Some(WorkerHooks {
+        tex_calls: Arc::clone(&tex_calls),
+        tex_override: Some(Arc::new(|_, _| {
+            unreachable!("motion must not trigger TeX compilation")
+        })),
+        prepare_gate: None,
+    });
+    app.handle_window_request(
+        eqntide_bridge::DesktopWindowRequest {
+            tab: Some("tikz".into()),
+            tikz_code: Some(original.code.clone()),
+            tikz_template: Some(original.template.clone()),
+            tikz_engine: Some(original.engine.as_str().into()),
+            tikz_dpi: Some(original.dpi),
+            tikz_background: Some(original.background.as_str().into()),
+            tikz_preview_png_base64: Some(eqntide::base64_encode(&png)),
+            ..Default::default()
+        },
+        &ctx,
+    );
+    finish_tikz_worker(&mut app, &ctx);
+    let settled = stable_frame(&mut app, &ctx);
+    let preview_id = app.tikz.preview.as_ref().unwrap().texture.id();
+    let checker_id = app.tikz.checker.as_ref().unwrap().1.id();
+    let base_rect = settled
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Mesh(mesh) if mesh.texture_id == preview_id => Some(mesh.calc_bounds()),
+            _ => None,
+        })
+        .expect("settled preview mesh");
+
+    let center = Pos2::new(MIN_WINDOW_SIZE[0] * 0.75, MIN_WINDOW_SIZE[1] * 0.45);
+    let assert_no_upload = |app: &mut App, events: Vec<egui::Event>| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewport()),
+                focused: true,
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        let uploaded_preview_or_checker = output
+            .textures_delta
+            .set
+            .iter()
+            .any(|(id, _)| *id == preview_id || *id == checker_id);
+        let freed_preview_or_checker = output
+            .textures_delta
+            .free
+            .iter()
+            .any(|id| *id == preview_id || *id == checker_id);
+        output.textures_delta.clear();
+        assert!(
+            !uploaded_preview_or_checker,
+            "motion must not upload preview or checker textures"
+        );
+        assert!(!freed_preview_or_checker);
+        assert_eq!(app.tikz.preview.as_ref().unwrap().texture.id(), preview_id);
+        assert_eq!(app.tikz.checker.as_ref().unwrap().1.id(), checker_id);
+        assert_eq!(tex_calls.load(Ordering::Relaxed), 0);
+        assert!(app.tikz.job.is_none());
+        output
+    };
+
+    // Zoom up to 200% with Ctrl+Wheel at preview center.
+    let mut last_output = egui::FullOutput::default();
+    for _ in 0..10 {
+        last_output = assert_no_upload(
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(center),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: Vec2::Y,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::CTRL,
+                },
+            ],
+        );
+    }
+    assert!((app.persisted.tikz_zoom - 2.0).abs() < 1e-4);
+    let zoomed_rect = last_output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Mesh(mesh) if mesh.texture_id == preview_id => Some(mesh.calc_bounds()),
+            _ => None,
+        })
+        .expect("zoomed preview mesh");
+    assert!((zoomed_rect.width() - base_rect.width() * 2.0).abs() < 1.5);
+
+    // Drag pan without texture uploads or recompiles.
+    assert_no_upload(
+        &mut app,
+        vec![
+            egui::Event::PointerMoved(center),
+            egui::Event::PointerButton {
+                pos: center,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let pan_before = app.tikz.preview_pan;
+    let moved_out = assert_no_upload(
+        &mut app,
+        vec![egui::Event::PointerMoved(center + Vec2::new(40.0, -25.0))],
+    );
+    assert_no_upload(
+        &mut app,
+        vec![egui::Event::PointerButton {
+            pos: center + Vec2::new(40.0, -25.0),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    let travel = app.tikz.preview_pan - pan_before;
+    assert!((travel.x - 40.0).abs() < 0.5 && (travel.y + 25.0).abs() < 0.5);
+    let moved_rect = moved_out
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Mesh(mesh) if mesh.texture_id == preview_id => Some(mesh.calc_bounds()),
+            _ => None,
+        })
+        .expect("panned preview mesh");
+    assert!((moved_rect.center().x - zoomed_rect.center().x - travel.x).abs() < 1.0);
+    assert!((moved_rect.center().y - zoomed_rect.center().y - travel.y).abs() < 1.0);
+}
+
+#[test]
+fn repeated_preview_and_tab_cycles_bound_live_resources() {
+    use super::compile::WorkerHooks;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let ctx = setup_tikz_zone_ctx(false);
+    let width = MIN_WINDOW_SIZE[0] as usize;
+    let height = MIN_WINDOW_SIZE[1] as usize;
+    let mut renderer = EguiSoftwareRender::new(ColorFieldOrder::Rgba);
+    let mut pixels = vec![[0_u8; 4]; width * height];
+
+    let mut app = new_app();
+    app.office.bridge_ready = true;
+    app.activate_tikz_tab();
+
+    let should_fail = Arc::new(AtomicBool::new(false));
+    let fail_flag = Arc::clone(&should_fail);
+    app.tikz.worker_hooks = Some(WorkerHooks {
+        tex_calls: Arc::new(AtomicUsize::new(0)),
+        tex_override: Some(Arc::new(move |request, cancel| {
+            if fail_flag.load(Ordering::Relaxed) {
+                return Err(tikz::TikzCompileError {
+                    summary: "Cycle error".into(),
+                    log: "! Cycle error\nl.1 x".into(),
+                    ..Default::default()
+                });
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return Err(tikz::TikzCompileError {
+                    cancelled: true,
+                    ..Default::default()
+                });
+            }
+            let meta = TikzSourceMetadata {
+                v: tikz::TIKZ_METADATA_VERSION,
+                code: request.code.clone(),
+                template: request.template.clone().unwrap_or_default(),
+                engine: request.engine,
+                dpi: request.dpi,
+                background: request.background,
+            };
+            let png = png_with_metadata(&meta);
+            Ok(tikz::TikzCompileOutput {
+                png,
+                width_px: 8,
+                height_px: 4,
+                width_pt: 8.0 * 72.0 / request.dpi as f32,
+                height_pt: 4.0 * 72.0 / request.dpi as f32,
+                metadata: meta,
+                log: String::new(),
+                elapsed_ms: 1,
+            })
+        })),
+        prepare_gate: None,
+    });
+
+    let mut render_frame = |app: &mut App, events: Vec<egui::Event>| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewport()),
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+        let mut buffer = BufferMutRef::new(&mut pixels, width, height);
+        renderer.render(
+            &mut buffer,
+            &primitives,
+            &output.textures_delta,
+            output.pixels_per_point,
+        );
+        output.textures_delta.clear();
+    };
+
+    let mut baseline_textures = None;
+    for cycle in 0..20 {
+        app.activate_tikz_tab();
+        app.tikz.source.code =
+            format!("\\begin{{tikzpicture}}\\draw (0,0) -- ({cycle},1);\\end{{tikzpicture}}");
+        should_fail.store(false, Ordering::Relaxed);
+        app.start_tikz_preview();
+        finish_tikz_worker(&mut app, &ctx);
+        render_frame(&mut app, vec![]);
+
+        // Open and dismiss suggestions via tab switch.
+        let code_id = app.tikz_code_input_id().unwrap();
+        ctx.memory_mut(|mem| mem.request_focus(code_id));
+        render_frame(
+            &mut app,
+            vec![zone_key_event(
+                egui::Key::Space,
+                true,
+                egui::Modifiers::CTRL,
+            )],
+        );
+        app.navigation.tab = AppTab::Editor;
+        render_frame(&mut app, vec![]);
+        assert!(!app.tikz.completion.open);
+
+        // Return to TikZ, run a failed compile and a cancelled compile.
+        app.activate_tikz_tab();
+        should_fail.store(true, Ordering::Relaxed);
+        app.start_tikz_preview();
+        finish_tikz_worker(&mut app, &ctx);
+        render_frame(&mut app, vec![]);
+
+        should_fail.store(false, Ordering::Relaxed);
+        app.start_tikz_preview();
+        app.tikz.cancel_compile();
+        finish_tikz_worker(&mut app, &ctx);
+        render_frame(&mut app, vec![]);
+
+        let live_textures = ctx.tex_manager().read().allocated().len();
+        if let Some(baseline) = baseline_textures {
+            assert_eq!(live_textures, baseline, "cycle {cycle} leaked textures");
+        } else {
+            baseline_textures = Some(live_textures);
+        }
+        assert!(app.tikz.job.is_none());
+        assert!(app.tikz.retiring_jobs.is_empty());
+        assert!(app
+            .tikz
+            .preview
+            .as_ref()
+            .is_some_and(|preview| preview.png.len() < 4096));
+    }
+}
+
+#[test]
+fn tab_switch_restores_draft_selection_undo_and_preview_while_figure_switch_isolates() {
+    use super::compile::{TestGate, WorkerHooks};
+    use egui::text::{CCursor, CCursorRange};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let ctx = setup_tikz_zone_ctx(false);
+    let mut app = new_app();
+    app.activate_tikz_tab();
+    let tex_calls = Arc::new(AtomicUsize::new(0));
+    app.tikz.worker_hooks = Some(WorkerHooks {
+        tex_calls: Arc::clone(&tex_calls),
+        tex_override: Some(Arc::new(|request, _| {
+            let meta = TikzSourceMetadata {
+                v: tikz::TIKZ_METADATA_VERSION,
+                code: request.code.clone(),
+                template: request.template.clone().unwrap_or_default(),
+                engine: request.engine,
+                dpi: request.dpi,
+                background: request.background,
+            };
+            Ok(tikz::TikzCompileOutput {
+                png: png_with_metadata(&meta),
+                width_px: 8,
+                height_px: 4,
+                width_pt: 8.0 * 72.0 / request.dpi as f32,
+                height_pt: 4.0 * 72.0 / request.dpi as f32,
+                metadata: meta,
+                log: String::new(),
+                elapsed_ms: 1,
+            })
+        })),
+        prepare_gate: None,
+    });
+
+    app.tikz.source.code = TEST_CODE.into();
+    stable_frame(&mut app, &ctx);
+    let code_id = app.tikz_code_input_id().unwrap();
+    ctx.memory_mut(|mem| mem.request_focus(code_id));
+    let before_edit = app.tikz.source.code.clone();
+    run_tikz_frame(&mut app, &ctx, vec![egui::Event::Text("% draft\n".into())]);
+    let draft = app.tikz.source.code.clone();
+    assert_ne!(draft, before_edit);
+
+    app.start_tikz_preview();
+    finish_tikz_worker(&mut app, &ctx);
+    assert_eq!(tex_calls.load(Ordering::Relaxed), 1);
+    let preview_id = app.tikz.matching_preview().unwrap().texture.id();
+
+    let selection = CCursorRange::two(CCursor::new(7), CCursor::new(2));
+    let mut state = egui::TextEdit::load_state(&ctx, code_id).unwrap();
+    state.cursor.set_char_range(Some(selection));
+    state.store(&ctx, code_id);
+    stable_frame(&mut app, &ctx);
+
+    // Switch away to Editor tab and back to TikZ.
+    app.navigation.tab = AppTab::Editor;
+    stable_frame(&mut app, &ctx);
+    app.activate_tikz_tab();
+    stable_frame(&mut app, &ctx);
+
+    assert_eq!(tex_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(app.tikz.source.code, draft);
+    assert_eq!(
+        app.tikz.matching_preview().unwrap().texture.id(),
+        preview_id
+    );
+    let restored_sel = egui::TextEdit::load_state(&ctx, code_id)
+        .unwrap()
+        .cursor
+        .char_range()
+        .unwrap();
+    assert_eq!(restored_sel, selection);
+
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    ctx.memory_mut(|mem| mem.request_focus(code_id));
+    press_tikz_key(&mut app, &ctx, egui::Key::Z, ctrl);
+    assert_eq!(app.tikz.source.code, before_edit);
+    press_tikz_key(&mut app, &ctx, egui::Key::Y, ctrl);
+    assert_eq!(app.tikz.source.code, draft);
+
+    // Open a new figure while a worker and completion popup are active on the old figure.
+    let (gate, entered_rx) = TestGate::new();
+    app.tikz.worker_hooks.as_mut().unwrap().prepare_gate = Some(Arc::clone(&gate));
+    app.start_tikz_preview();
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    app.tikz.worker_hooks.as_mut().unwrap().prepare_gate = None;
+
+    let new_code = "\\begin{tikzpicture}\\draw (0,0) circle (2);\\end{tikzpicture}";
+    app.load_tikz_source(&ctx, &serde_json::json!({ "tikz_code": new_code }));
+    stable_frame(&mut app, &ctx);
+    assert_eq!(app.tikz.source.code, new_code);
+    assert!(app.tikz.preview.is_none());
+    assert!(!app.tikz.completion.open);
+
+    // Undo cannot restore the previous figure's draft.
+    ctx.memory_mut(|mem| mem.request_focus(code_id));
+    press_tikz_key(&mut app, &ctx, egui::Key::Z, ctrl);
+    assert_eq!(app.tikz.source.code, new_code);
+
+    // Stale worker completion from the previous figure is discarded.
+    gate.release();
+    finish_tikz_worker(&mut app, &ctx);
+    assert!(app.tikz.preview.is_none());
+    assert!(app.tikz.retiring_jobs.is_empty());
+}
+
+#[test]
+fn settled_tikz_idle_respects_caret_policy_and_avoids_redundant_wakeups() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let cwl_dir = tempfile::tempdir().unwrap();
+    fs::write(cwl_dir.path().join("init.cwl"), "\\initCmd\n").unwrap();
+
+    let ctx = setup_tikz_zone_ctx(false);
+    let repaints = Arc::new(AtomicUsize::new(0));
+    let repaint_sink = Arc::clone(&repaints);
+    ctx.set_request_repaint_callback(move |_| {
+        repaint_sink.fetch_add(1, Ordering::Relaxed);
+    });
+
+    let mut app = new_app();
+    app.tikz.vocab.set_cwl_dir(cwl_dir.path().to_path_buf());
+    app.activate_tikz_tab();
+    app.tikz.source.code = TEST_CODE.into();
+    let code_id = {
+        stable_frame(&mut app, &ctx);
+        app.tikz_code_input_id().unwrap()
+    };
+    ctx.memory_mut(|mem| mem.request_focus(code_id));
+
+    // Steady caret policy (`blink = false`): settled focused TikZ schedules zero repaints or scans.
+    ctx.style_mut_of(egui::Theme::Light, |style| {
+        style.visuals.text_cursor.blink = false;
+    });
+    for step in 1..=3 {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewport()),
+                focused: true,
+                time: Some(step as f64 * 0.2),
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        out.textures_delta.clear();
+    }
+    let scans_before = app.tikz.layout.scan_count;
+    let layouts_before = app.tikz.layout.layout_count;
+    let vocab_before = app.tikz.vocab.extra().commands.len();
+    repaints.store(0, Ordering::Relaxed);
+    fs::write(cwl_dir.path().join("later.cwl"), "\\laterCmd\n").unwrap();
+    for step in 4..=8 {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewport()),
+                focused: true,
+                time: Some(step as f64 * 0.2),
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        out.textures_delta.clear();
+    }
+    assert_eq!(repaints.load(Ordering::Relaxed), 0);
+    assert_eq!(app.tikz.layout.scan_count, scans_before);
+    assert_eq!(app.tikz.layout.layout_count, layouts_before);
+    assert_eq!(app.tikz.vocab.extra().commands.len(), vocab_before);
+
+    // Unfocused TikZ schedules zero repaints even when blinking caret policy is enabled.
+    ctx.style_mut_of(egui::Theme::Light, |style| {
+        style.visuals.text_cursor.blink = true;
+    });
+    let mut unfocus_settle = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(viewport()),
+            focused: false,
+            time: Some(2.0),
+            ..Default::default()
+        },
+        |ui| app.draw_ui(ui),
+    );
+    unfocus_settle.textures_delta.clear();
+    repaints.store(0, Ordering::Relaxed);
+    for step in 1..=3 {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewport()),
+                focused: false,
+                time: Some(2.0 + step as f64 * 0.2),
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        out.textures_delta.clear();
+    }
+    assert_eq!(repaints.load(Ordering::Relaxed), 0);
+    assert_eq!(app.tikz.layout.scan_count, scans_before);
+    assert_eq!(app.tikz.layout.layout_count, layouts_before);
+
+    // Hidden behind Editor tab: zero TikZ scans/layouts, and tab return restores draft.
+    app.navigation.tab = AppTab::Editor;
+    for step in 1..=3 {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewport()),
+                focused: true,
+                time: Some(3.0 + step as f64 * 0.2),
+                ..Default::default()
+            },
+            |ui| app.draw_ui(ui),
+        );
+        out.textures_delta.clear();
+    }
+    assert_eq!(app.tikz.layout.scan_count, scans_before);
+    assert_eq!(app.tikz.layout.layout_count, layouts_before);
+    app.activate_tikz_tab();
+    stable_frame(&mut app, &ctx);
+    assert_eq!(app.tikz.source.code, TEST_CODE);
 }

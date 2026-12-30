@@ -142,6 +142,7 @@ impl App {
 
     /// Closes the split save menu when keyboard input or a tab transition dismisses it.
     pub(in crate::app) fn sync_tikz_save_menu(&mut self, ui: &egui::Ui) {
+        self.tikz.update_max_texture_side(ui.ctx());
         if !self.tikz.save_menu_open {
             return;
         }

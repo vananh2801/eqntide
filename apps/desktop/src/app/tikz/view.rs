@@ -16,6 +16,13 @@ const PREVIEW_PADDING: f32 = theme::SPACE_LG;
 const PREVIEW_MIN_VISIBLE: f32 = 48.0;
 const CODE_INNER_MARGIN: egui::Margin = egui::Margin::symmetric(10, 8);
 
+/// Cached preview viewport and pre-applied Ctrl+Wheel state for single-pass zoom sync.
+#[derive(Default)]
+pub(super) struct PreviewWheel {
+    region: Option<PreviewWheelRegion>,
+    prepared: Option<PreparedPreviewWheel>,
+}
+
 impl App {
     /// Returns the registered code input, including while the Template modal disables it.
     pub(super) fn tikz_code_input_id(&self) -> Option<egui::Id> {
@@ -49,6 +56,7 @@ impl App {
 
     /// Draws the source and preview cards in a fixed horizontal split.
     pub(in crate::app) fn draw_tikz_tab(&mut self, ui: &mut egui::Ui) {
+        self.tikz.update_max_texture_side(ui.ctx());
         let size = ui.available_size();
         let tokens = self.theme_tokens(ui);
         let gap = theme::SPACE_MD;
@@ -87,7 +95,10 @@ impl App {
             code_id
         };
         let mut start_figure = false;
+        let mut did_reset_editor = false;
         if !editing_template && std::mem::take(&mut self.tikz.reset_editor) {
+            did_reset_editor = true;
+            self.tikz.restore_code_selection = false;
             start_figure = self.tikz.source.code == super::state::INITIAL_CODE;
             let mut state = egui::text_edit::TextEditState::default();
             if start_figure {
@@ -105,6 +116,20 @@ impl App {
         }
         if editing_template && std::mem::take(&mut self.tikz.reset_template_editor) {
             store_template_start_state(ui.ctx(), template_id);
+        }
+        if !editing_template
+            && !did_reset_editor
+            && std::mem::take(&mut self.tikz.restore_code_selection)
+        {
+            if let Some(saved) = self.tikz.saved_code_selection {
+                let mut state =
+                    egui::text_edit::TextEditState::load(ui.ctx(), code_id).unwrap_or_default();
+                state.cursor.set_char_range(Some(saved));
+                state.store(ui.ctx(), code_id);
+                if self.tikz_controls_enabled() && !saved.is_empty() {
+                    ui.memory_mut(|mem| mem.request_focus(code_id));
+                }
+            }
         }
         let enabled = self.tikz_controls_enabled();
         let keyboard_available = ui.is_enabled()
@@ -277,6 +302,9 @@ impl App {
                 ui.ctx().request_repaint();
             }
         }
+        if !editing_template {
+            self.tikz.saved_code_selection = editor.state.cursor.char_range();
+        }
         let after_digits = if editor_resp.changed() {
             let active_text = self
                 .tikz
@@ -410,9 +438,71 @@ impl App {
         typed_closing_brace
     }
 
+    fn prepare_tikz_preview_zoom(&mut self, ui: &egui::Ui) {
+        self.tikz.preview_wheel.prepared = None;
+        let Some(region) = self.tikz.preview_wheel.region.take() else {
+            return;
+        };
+        if self.tikz.preview.is_none()
+            || self.tikz.error_log.is_some()
+            || !ui.is_enabled()
+            || !ui.input(|input| {
+                input.focused
+                    && !input.pointer.any_pressed()
+                    && !input.pointer.any_released()
+                    && input.raw.events.iter().any(|event| {
+                        matches!(
+                            event,
+                            egui::Event::MouseWheel { modifiers, delta, .. }
+                                if delta.y.abs() > f32::EPSILON
+                                    && (modifiers.ctrl
+                                        || modifiers.command
+                                        || input.modifiers.ctrl
+                                        || input.modifiers.command)
+                        )
+                    })
+            })
+            || region.pass.saturating_add(1) != ui.ctx().cumulative_pass_nr()
+            || region.screen != ui.input(|input| input.viewport_rect())
+            || region.scale != ui.ctx().pixels_per_point()
+            || region.collapsed != self.persisted.sidebar_collapsed
+            || !ui.ctx().rect_contains_pointer(region.layer, region.rect)
+        {
+            return;
+        }
+        let steps = scroll::ctrl_wheel_steps(ui, region.scroll_id.with("ctrl-wheel-accum"));
+        let previous = self.persisted.tikz_zoom;
+        let previous_pan = self.tikz.preview_pan;
+        let pointer = ui
+            .input(|input| input.pointer.interact_pos())
+            .unwrap_or(region.center);
+        if steps != 0 {
+            let next = scroll::step_snapped_value(
+                previous,
+                steps,
+                scroll::ZOOM_STEPS_PER_UNIT,
+                settings::TIKZ_ZOOM_RANGE,
+            );
+            if (next - previous).abs() > f32::EPSILON {
+                self.persisted.tikz_zoom = next;
+                let cursor = pointer - region.center;
+                let ratio = next / previous.max(f32::EPSILON);
+                self.tikz.preview_pan = cursor + (previous_pan - cursor) * ratio;
+                self.save_wheel_zoom();
+            }
+        }
+        self.tikz.preview_wheel.prepared = Some(PreparedPreviewWheel {
+            previous_zoom: previous,
+            previous_pan,
+            center: region.center,
+            pointer,
+        });
+    }
+
     fn draw_tikz_preview(&mut self, ui: &mut egui::Ui, tokens: theme::ThemeTokens) {
         let checker_id = self.tikz_checker_texture_id(ui.ctx(), tokens.dark_mode);
         let pal = self.active_canvas_palette(tokens.dark_mode);
+        self.prepare_tikz_preview_zoom(ui);
         self.draw_tikz_preview_header(ui, tokens);
         if self.tikz.error_log.is_some() {
             let colors = self.tikz.layout.palette(tokens, pal).1;
@@ -457,7 +547,31 @@ impl App {
                 let padded = (viewport - Vec2::splat(PREVIEW_PADDING * 2.0)).max(Vec2::splat(16.0));
                 let fit = (padded.x / size_pt.x).min(padded.y / size_pt.y).max(0.01);
                 let scroll_id = ui.make_persistent_id("tikz-preview-canvas");
-                if ui.is_enabled() && ui.rect_contains_pointer(preview_rect) {
+                self.tikz.preview_wheel.region = ui.is_enabled().then(|| PreviewWheelRegion {
+                    rect: ui.clip_rect().intersect(preview_rect),
+                    center: preview_rect.center(),
+                    layer: ui.layer_id(),
+                    scroll_id,
+                    pass: ui.ctx().cumulative_pass_nr(),
+                    screen: ui.input(|input| input.viewport_rect()),
+                    scale: ui.ctx().pixels_per_point(),
+                    collapsed: self.persisted.sidebar_collapsed,
+                });
+                if let Some(prepared) = self.tikz.preview_wheel.prepared.take() {
+                    if (self.persisted.tikz_zoom - prepared.previous_zoom).abs() > f32::EPSILON
+                        && (prepared.center - preview_rect.center()).length_sq() > 1e-4
+                    {
+                        let cursor = prepared.pointer - preview_rect.center();
+                        let ratio =
+                            self.persisted.tikz_zoom / prepared.previous_zoom.max(f32::EPSILON);
+                        self.tikz.preview_pan = cursor + (prepared.previous_pan - cursor) * ratio;
+                        ui.ctx()
+                            .request_discard("re-anchor TikZ preview zoom after geometry change");
+                        if !ui.ctx().will_discard() {
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                } else if ui.is_enabled() && ui.rect_contains_pointer(preview_rect) {
                     let steps = scroll::ctrl_wheel_steps(ui, scroll_id.with("ctrl-wheel-accum"));
                     if steps != 0 {
                         let previous = self.persisted.tikz_zoom;
@@ -693,6 +807,24 @@ pub(super) fn tikz_edit_command(event: &egui::Event) -> Option<EditCommand> {
         }
         _ => None,
     }
+}
+
+struct PreviewWheelRegion {
+    rect: Rect,
+    center: Pos2,
+    layer: egui::LayerId,
+    scroll_id: egui::Id,
+    pass: u64,
+    screen: Rect,
+    scale: f32,
+    collapsed: bool,
+}
+
+struct PreparedPreviewWheel {
+    previous_zoom: f32,
+    previous_pan: Vec2,
+    center: Pos2,
+    pointer: Pos2,
 }
 
 enum CodeInput {
