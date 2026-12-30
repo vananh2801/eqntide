@@ -1089,6 +1089,48 @@ fn global_egui_zoom_and_quit_shortcuts_are_disabled_and_rebindable() {
 }
 
 #[test]
+fn tikz_only_exempts_plain_ctrl_u_from_readline_suppression() {
+    let ctx = egui::Context::default();
+    let mut app = crate::app::tests::helpers::app();
+    let before = "  %alpha beta % inline";
+    app.load_tikz_source(&ctx, &serde_json::json!({"tikz_code": before}));
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let code_id = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(crate::app::zone_nav::ZoneKind::TikzCode)
+        .and_then(|entry| entry.default_id)
+        .unwrap();
+    ctx.memory_mut(|mem| mem.request_focus(code_id));
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    let event = |key, modifiers| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    for (key, modifiers) in [
+        (egui::Key::H, ctrl),
+        (egui::Key::K, ctrl),
+        (egui::Key::W, ctrl),
+        (egui::Key::U, ctrl | egui::Modifiers::SHIFT),
+        (
+            egui::Key::U,
+            egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND,
+        ),
+    ] {
+        let output = run_ui_pass_frame(&ctx, &mut app, vec![event(key, modifiers)]);
+        find_text_center(&output, |text| text == before);
+    }
+    for _ in 0..2 {
+        let output = run_ui_pass_frame(&ctx, &mut app, vec![event(egui::Key::U, ctrl)]);
+        find_text_center(&output, |text| text == "  alpha beta % inline");
+    }
+}
+
+#[test]
 fn text_edit_readline_chords_suppressed_outside_canvas_but_allowed_on_canvas_and_capture() {
     let ctrl_letter = |key: egui::Key| egui::Event::Key {
         key,

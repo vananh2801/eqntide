@@ -700,6 +700,61 @@ fn alt_tap_opens_overlay_while_focused_in_latex_and_tikz_code_editors_with_passi
 }
 
 #[test]
+fn tikz_code_reserves_plain_tab_and_retains_zone_switching() {
+    let ctx = setup_context(false);
+    let mut app = crate::app::tests::helpers::app();
+    app.load_tikz_source(&ctx, &serde_json::json!({"tikz_code": "đường"}));
+    run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let code_id = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::TikzCode)
+        .and_then(|entry| entry.default_id)
+        .unwrap();
+    ctx.memory_mut(|mem| mem.request_focus(code_id));
+
+    for (modifiers, expected) in [
+        (egui::Modifiers::NONE, "  đường"),
+        (egui::Modifiers::SHIFT, "đường"),
+    ] {
+        let output = run_ui_pass_frame(
+            &ctx,
+            &mut app,
+            vec![
+                key_event(egui::Key::Tab, true, modifiers),
+                egui::Event::Text("\t".into()),
+            ],
+        );
+        assert!(ctx.memory(|mem| mem.has_focus(code_id)));
+        find_text_center(&output, |text| text == expected);
+    }
+
+    for (away, back, zone) in [
+        (
+            egui::Modifiers::CTRL,
+            egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+            ZoneKind::TikzPreview,
+        ),
+        (
+            egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+            egui::Modifiers::CTRL,
+            ZoneKind::TikzHeader,
+        ),
+    ] {
+        press_key(&ctx, &mut app, egui::Key::Tab, away);
+        let focus = ctx.memory(|mem| mem.focused());
+        assert_eq!(
+            app.navigation.zone_nav.snapshot.zone_for_focus(focus),
+            Some(zone)
+        );
+        let output = press_key(&ctx, &mut app, egui::Key::Tab, back);
+        assert!(ctx.memory(|mem| mem.has_focus(code_id)));
+        find_text_center(&output, |text| text == "đường");
+    }
+}
+
+#[test]
 fn arrow_keys_stay_locked_outside_sidebar_and_palette() {
     let ctx = setup_context(false);
     let mut app = crate::app::tests::helpers::app();
