@@ -113,6 +113,17 @@ mod tests {
     }
 
     #[test]
+    fn tikz_template_tooltip_includes_shortcut_in_every_locale() {
+        for &language in Language::ALL {
+            assert!(
+                text(language, TextKey::TikzTemplateTooltip).contains("(Alt+T)"),
+                "missing Template shortcut for {}",
+                language.code()
+            );
+        }
+    }
+
+    #[test]
     fn formatting_is_named_and_never_cascades() {
         assert_eq!(
             format_text(
