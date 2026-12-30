@@ -344,20 +344,8 @@ const XCOLOR_PACKAGE: PackageBundle = PackageBundle {
 
 const MATH_PACKAGES: PackageBundle = PackageBundle {
     commands: &[
-        framed!(r"\xrightarrow", "Extensible right arrow", "{}"),
-        framed!(r"\xleftarrow", "Extensible left arrow", "{}"),
-        framed!(r"\mathfrak", "Fraktur math letters", "{}"),
-        framed!(r"\mathscr", "Script math letters", "{}"),
-        framed!(r"\boldsymbol", "Bold math symbol", "{}"),
-        framed!(r"\boxed", "Frame a math expression", "{}"),
         framed!(r"\substack", "Multi-line subscript", "{}"),
         framed!(r"\cfrac", "Continued fraction", "{}{}"),
-        framed!(r"\dbinom", "Display binomial", "{}{}"),
-        framed!(r"\tbinom", "Text binomial", "{}{}"),
-        plain!(r"\implies", "Implies arrow"),
-        plain!(r"\iff", "If and only if arrow"),
-        plain!(r"\therefore", "Therefore symbol"),
-        plain!(r"\because", "Because symbol"),
         plain!(r"\coloneqq", "Definition equals"),
         plain!(r"\eqqcolon", "Reverse definition equals"),
     ],

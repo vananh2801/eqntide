@@ -622,6 +622,55 @@ fn desktop_inline_cwl_manager_lists_removes_and_restores_code_focus() {
 }
 
 #[test]
+fn local_commands_override_shared_math_frames_and_rank_with_standard_commands() {
+    let template = r"\newcommand{\underhat}[2]{#1#2}";
+    let code = r"\newcommand{\underdot}[2]{#1#2}\under";
+    let mut vocab = TikzVocab::default();
+    vocab.sync(template, code, 1);
+    let context = resolve_scanned_completion_with_extra(
+        code,
+        &scanner::scan(code),
+        code.len(),
+        vocab.extra(),
+    )
+    .unwrap();
+    let titles: Vec<_> = context
+        .candidates
+        .iter()
+        .map(|item| item.display_title.as_ref())
+        .collect();
+    let fallback = titles
+        .iter()
+        .position(|title| *title == r"\underbracket{}")
+        .unwrap();
+    for title in [r"\underhat{}{}", r"\underdot{}{}", r"\underline{}"] {
+        let position = titles.iter().position(|entry| *entry == title).unwrap();
+        assert!(position < fallback, "{titles:?}");
+    }
+    assert!(!titles.contains(&r"\underhat{}"));
+    assert!(!titles.contains(&r"\underdot{}"));
+}
+
+#[test]
+fn loaded_math_bundles_keep_entries_outside_the_shared_catalog() {
+    let mut vocab = TikzVocab::default();
+    vocab.sync(r"\usepackage{amsmath,mathtools}", "", 1);
+    let extra = vocab.extra();
+    for name in [r"\substack", r"\cfrac", r"\coloneqq", r"\eqqcolon"] {
+        assert!(extra.commands.iter().any(|item| item.match_text == name));
+    }
+    for name in ["gather*", "multline", "dcases", "smallmatrix"] {
+        assert!(extra
+            .environments
+            .iter()
+            .any(|item| item.match_text == name));
+    }
+    for name in [r"\mathscr", r"\implies"] {
+        assert!(extra.commands.iter().all(|item| item.match_text != name));
+    }
+}
+
+#[test]
 fn coordinate_edits_reuse_vocabulary_until_symbols_change() {
     let mut vocab = TikzVocab::default();
     let template = r"\usepackage{pgfplots}";

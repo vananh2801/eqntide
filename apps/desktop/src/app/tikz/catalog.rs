@@ -8,6 +8,9 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
+use std::sync::OnceLock;
+
+use eqntide::catalog::{tikz_math_commands, LatexOrigin};
 
 use super::scanner::{byte_to_char, char_to_byte, first_empty_argument, TikzScan, TikzTokenKind};
 
@@ -70,31 +73,11 @@ const COMMANDS: &[TikzCompletionItem] = &[
     framed!(r"\pgfsetlayers", "Set the drawing layer order", "{}"),
     framed!(r"\begin", "Begin an environment", "{}"),
     framed!(r"\end", "End an environment", "{}"),
-    framed!(r"\frac", "Fraction", "{}{}"),
-    framed!(r"\dfrac", "Display-style fraction", "{}{}"),
-    framed!(r"\tfrac", "Text-style fraction", "{}{}"),
-    framed!(r"\sqrt", "Square root with optional index", "{}"),
-    framed!(r"\binom", "Binomial coefficient", "{}{}"),
-    framed!(r"\overset", "Place a symbol above another", "{}{}"),
-    framed!(r"\underset", "Place a symbol below another", "{}{}"),
-    framed!(r"\text", "Text within a math expression", "{}"),
     framed!(r"\textbf", "Bold text", "{}"),
     framed!(r"\textit", "Italic text", "{}"),
     framed!(r"\textrm", "Roman text", "{}"),
     framed!(r"\emph", "Emphasized text", "{}"),
-    framed!(r"\mathbf", "Bold math letters", "{}"),
-    framed!(r"\mathrm", "Upright Roman math letters", "{}"),
-    framed!(r"\mathit", "Italic math letters", "{}"),
     framed!(r"\mathsf", "Sans-serif math letters", "{}"),
-    framed!(r"\mathcal", "Calligraphic math letters", "{}"),
-    framed!(r"\mathbb", "Blackboard bold math letters", "{}"),
-    framed!(r"\operatorname", "Name a math operator", "{}"),
-    framed!(r"\hat", "Hat accent", "{}"),
-    framed!(r"\bar", "Bar accent", "{}"),
-    framed!(r"\vec", "Vector accent", "{}"),
-    framed!(r"\dot", "Dot accent", "{}"),
-    framed!(r"\overline", "Line over an expression", "{}"),
-    framed!(r"\underline", "Line under an expression", "{}"),
     framed!(r"\label", "Label a numbered object", "{}"),
     framed!(r"\ref", "Reference a label", "{}"),
     framed!(r"\documentclass", "Select a document class", "{}"),
@@ -104,71 +87,6 @@ const COMMANDS: &[TikzCompletionItem] = &[
     plain(r"\left", "Open a scalable delimiter"),
     plain(r"\right", "Close a scalable delimiter"),
     plain(r"\middle", "Add a scalable middle delimiter"),
-    plain(r"\sum", "Summation operator"),
-    plain(r"\prod", "Product operator"),
-    plain(r"\int", "Integral operator"),
-    plain(r"\iint", "Double integral operator"),
-    plain(r"\oint", "Contour integral operator"),
-    plain(r"\lim", "Limit operator"),
-    plain(r"\sin", "Sine function"),
-    plain(r"\cos", "Cosine function"),
-    plain(r"\tan", "Tangent function"),
-    plain(r"\log", "Logarithm"),
-    plain(r"\ln", "Natural logarithm"),
-    plain(r"\exp", "Exponential function"),
-    plain(r"\infty", "Infinity symbol"),
-    plain(r"\partial", "Partial derivative symbol"),
-    plain(r"\cdot", "Centered multiplication dot"),
-    plain(r"\times", "Multiplication sign"),
-    plain(r"\pm", "Plus or minus sign"),
-    plain(r"\leq", "Less than or equal sign"),
-    plain(r"\geq", "Greater than or equal sign"),
-    plain(r"\neq", "Not equal sign"),
-    plain(r"\approx", "Approximately equal sign"),
-    plain(r"\to", "Right arrow"),
-    plain(r"\rightarrow", "Right arrow"),
-    plain(r"\leftarrow", "Left arrow"),
-    plain(r"\mapsto", "Maps-to arrow"),
-    plain(r"\alpha", "Lowercase alpha"),
-    plain(r"\beta", "Lowercase beta"),
-    plain(r"\gamma", "Lowercase gamma"),
-    plain(r"\delta", "Lowercase delta"),
-    plain(r"\epsilon", "Lowercase epsilon"),
-    plain(r"\varepsilon", "Variant lowercase epsilon"),
-    plain(r"\zeta", "Lowercase zeta"),
-    plain(r"\eta", "Lowercase eta"),
-    plain(r"\theta", "Lowercase theta"),
-    plain(r"\vartheta", "Variant lowercase theta"),
-    plain(r"\iota", "Lowercase iota"),
-    plain(r"\kappa", "Lowercase kappa"),
-    plain(r"\lambda", "Lowercase lambda"),
-    plain(r"\mu", "Lowercase mu"),
-    plain(r"\nu", "Lowercase nu"),
-    plain(r"\xi", "Lowercase xi"),
-    plain(r"\pi", "Lowercase pi"),
-    plain(r"\varpi", "Variant lowercase pi"),
-    plain(r"\rho", "Lowercase rho"),
-    plain(r"\varrho", "Variant lowercase rho"),
-    plain(r"\sigma", "Lowercase sigma"),
-    plain(r"\varsigma", "Variant lowercase sigma"),
-    plain(r"\tau", "Lowercase tau"),
-    plain(r"\upsilon", "Lowercase upsilon"),
-    plain(r"\phi", "Lowercase phi"),
-    plain(r"\varphi", "Variant lowercase phi"),
-    plain(r"\chi", "Lowercase chi"),
-    plain(r"\psi", "Lowercase psi"),
-    plain(r"\omega", "Lowercase omega"),
-    plain(r"\Gamma", "Uppercase gamma"),
-    plain(r"\Delta", "Uppercase delta"),
-    plain(r"\Theta", "Uppercase theta"),
-    plain(r"\Lambda", "Uppercase lambda"),
-    plain(r"\Xi", "Uppercase xi"),
-    plain(r"\Pi", "Uppercase pi"),
-    plain(r"\Sigma", "Uppercase sigma"),
-    plain(r"\Upsilon", "Uppercase upsilon"),
-    plain(r"\Phi", "Uppercase phi"),
-    plain(r"\Psi", "Uppercase psi"),
-    plain(r"\Omega", "Uppercase omega"),
 ];
 
 const ENVIRONMENTS: &[TikzCompletionItem] = &[
@@ -187,6 +105,7 @@ const ENVIRONMENTS: &[TikzCompletionItem] = &[
     plain("equation", "Display a numbered equation"),
     plain("equation*", "Display an unnumbered equation"),
     plain("gather", "Display centered equations"),
+    plain("gathered", "Gathered equations within math mode"),
     plain("split", "Split an equation over several lines"),
     plain("array", "Math array with column specifications"),
     plain("cases", "Piecewise expressions"),
@@ -427,6 +346,8 @@ pub(super) struct ExtraVocabulary<'a> {
     pub(super) environments: &'a [TikzCompletionItem],
     /// Extra option-key entries in priority order.
     pub(super) option_keys: &'a [TikzCompletionItem],
+    /// Packages loaded by the active template or code.
+    pub(super) loaded_packages: &'a [String],
 }
 
 /// The active token, its surrounding syntax, and all matching suggestions.
@@ -442,7 +363,7 @@ pub(super) struct TikzCompletionContext {
     pub(super) has_following_args: bool,
     /// Whether the token already has an equals sign.
     pub(super) has_following_equals: bool,
-    /// All matches in exact-first order, with common TikZ entries prioritized.
+    /// All matches ranked by match quality, common TikZ entries, and provenance.
     pub(super) candidates: Vec<TikzCompletionItem>,
 }
 
@@ -484,13 +405,20 @@ pub(super) fn resolve_scanned_completion_with_extra(
         TikzTokenKind::OptionKey => (option_prefix(typed), OPTION_KEYS, extra.option_keys),
         _ => return None,
     };
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut candidates = Vec::new();
-    for item in base_entries.iter().chain(extra_entries.iter()) {
-        if item.match_text.starts_with(&prefix) && seen.insert(item.match_text.as_ref()) {
-            candidates.push(item.clone());
-        }
-    }
+    let math_entries = if site.kind == TikzTokenKind::Command {
+        shared_math_entries()
+    } else {
+        &[]
+    };
+    let entries = base_entries
+        .iter()
+        .chain(extra_entries)
+        .map(|item| (item, None))
+        .chain(
+            math_entries
+                .iter()
+                .map(|entry| (&entry.item, Some(entry.origin))),
+        );
     // Surface common drawing commands first, keeping exact names ahead of extensions.
     let preferred = match site.kind {
         TikzTokenKind::Command => COMMON_COMMANDS,
@@ -500,29 +428,29 @@ pub(super) fn resolve_scanned_completion_with_extra(
     let closing = (site.kind == TikzTokenKind::Environment)
         .then(|| super::editing::closing_environment(&source[..site.byte_range.start]))
         .flatten();
-    candidates.sort_unstable_by(|left, right| {
-        let left_key = (
-            left.match_text.as_ref() != prefix.as_str(),
-            Some(left.match_text.as_ref()) != closing,
-            preferred
-                .iter()
-                .position(|name| *name == left.match_text.as_ref())
-                .unwrap_or(usize::MAX),
-            left.match_text.len(),
-            left.match_text.as_ref(),
-        );
-        let right_key = (
-            right.match_text.as_ref() != prefix.as_str(),
-            Some(right.match_text.as_ref()) != closing,
-            preferred
-                .iter()
-                .position(|name| *name == right.match_text.as_ref())
-                .unwrap_or(usize::MAX),
-            right.match_text.len(),
-            right.match_text.as_ref(),
-        );
-        left_key.cmp(&right_key)
-    });
+    let mut seen = HashSet::new();
+    let mut matches: Vec<_> = entries
+        .filter_map(|(item, origin)| {
+            let name = item.match_text.as_ref();
+            if !name.starts_with(&prefix) || !seen.insert(name) {
+                return None;
+            }
+            let rank = (
+                name != prefix,
+                Some(name) != closing,
+                preferred
+                    .iter()
+                    .position(|preferred_name| *preferred_name == name)
+                    .unwrap_or(usize::MAX),
+                is_fallback(origin, extra.loaded_packages),
+                name.len(),
+                name,
+            );
+            Some((rank, item))
+        })
+        .collect();
+    matches.sort_unstable_by_key(|(rank, _)| *rank);
+    let candidates = matches.into_iter().map(|(_, item)| item.clone()).collect();
     Some(TikzCompletionContext {
         kind: site.kind,
         replace_byte_range: site.byte_range.clone(),
@@ -575,6 +503,46 @@ pub(super) fn build_completion_edit(
         replace_byte_range: context.replace_byte_range.clone(),
         replacement,
         caret_char: start_char + relative_caret,
+    }
+}
+
+struct SharedMathEntry {
+    item: TikzCompletionItem,
+    origin: LatexOrigin,
+}
+
+fn shared_math_entries() -> &'static [SharedMathEntry] {
+    static ENTRIES: OnceLock<Vec<SharedMathEntry>> = OnceLock::new();
+
+    ENTRIES.get_or_init(|| {
+        tikz_math_commands()
+            .iter()
+            .map(|command| {
+                let name = format!("\\{}", command.name);
+                let mut item = TikzCompletionItem::dynamic_command(name, 0);
+                if let Some(suffix) = command.arg_suffix {
+                    item.display_title = Cow::Owned(format!("{}{suffix}", item.match_text));
+                    item.argument_template = Some(TikzArgumentTemplate {
+                        suffix: Cow::Borrowed(suffix),
+                        first_slot_char: 1,
+                    });
+                }
+                SharedMathEntry {
+                    item,
+                    origin: command.origin,
+                }
+            })
+            .collect()
+    })
+}
+
+fn is_fallback(origin: Option<LatexOrigin>, loaded_packages: &[String]) -> bool {
+    match origin {
+        Some(LatexOrigin::CtanPackage(package)) => {
+            !loaded_packages.iter().any(|loaded| loaded == package)
+        }
+        Some(LatexOrigin::CompatMacro) => true,
+        None | Some(LatexOrigin::Core | LatexOrigin::Ams) => false,
     }
 }
 

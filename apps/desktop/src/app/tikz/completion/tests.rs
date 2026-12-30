@@ -57,6 +57,42 @@ fn tikz_keyboard_acceptance_and_placeholder_jumps_preserve_undo_and_focus() {
 }
 
 #[test]
+fn tikz_completion_cache_refreshes_when_cancel_package_is_loaded_or_removed() {
+    let code = r"\newcommand{\cancelExample}{x}\ca";
+    let (mut app, ctx, id) = focused_editor(code);
+    let caret = cursor(&ctx, id);
+    let template = app.tikz.source.template.clone();
+    let cancel_precedes_example = |context: &TikzCompletionContext| {
+        let position = |title| {
+            context
+                .candidates
+                .iter()
+                .position(|item| item.display_title == title)
+                .unwrap()
+        };
+        position(r"\cancel{}") < position(r"\cancelExample")
+    };
+
+    let unloaded = app.tikz_completion_context(caret).unwrap();
+    assert!(!cancel_precedes_example(&unloaded));
+    let generation = app.tikz.vocab.generation();
+
+    app.tikz.source.template = format!("\\usepackage{{cancel}}\n{template}");
+    let loaded = app.tikz_completion_context(caret).unwrap();
+    assert_ne!(app.tikz.vocab.generation(), generation);
+    assert!(cancel_precedes_example(&loaded));
+    assert!(Arc::ptr_eq(
+        &loaded,
+        &app.tikz_completion_context(caret).unwrap()
+    ));
+
+    app.tikz.source.template = template;
+    let unloaded_again = app.tikz_completion_context(caret).unwrap();
+    assert_eq!(unloaded_again, unloaded);
+    assert!(!Arc::ptr_eq(&unloaded_again, &unloaded));
+}
+
+#[test]
 fn tikz_placeholder_navigation_skips_escaped_slots_and_wraps_between_group_types() {
     let code = r"\node {\{} [] {x} {}";
     let (mut app, ctx, id) = focused_editor(code);

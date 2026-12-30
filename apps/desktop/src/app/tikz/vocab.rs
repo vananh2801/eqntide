@@ -148,6 +148,7 @@ impl TikzVocab {
     ) -> Vec<ProbeTarget> {
         let template_changed = !self.initialized || self.last_template != template;
         let code_changed = !self.initialized || self.last_code_revision != code_revision;
+        let mut packages_changed = false;
         if template_changed || code_changed {
             let _timer = super::metrics::Stage::start("tikz-extract");
             if template_changed {
@@ -171,6 +172,7 @@ impl TikzVocab {
                 let mut deps = self.template_unit.deps.clone();
                 merge_deps(&mut deps, self.code_unit.deps.clone());
                 if !self.initialized || deps != self.active_deps {
+                    packages_changed = deps.packages != self.active_deps.packages;
                     self.bundle_symbols = collect_bundled_symbols(&deps);
                     self.active_deps = deps;
                     self.touch_active_probes();
@@ -183,7 +185,7 @@ impl TikzVocab {
         }
 
         if self.dirty {
-            self.rebuild_merged();
+            self.rebuild_merged(packages_changed);
             self.dirty = false;
         }
 
@@ -221,7 +223,7 @@ impl TikzVocab {
                     self.probed_cache.insert(target, entry);
                 }
                 self.evict_inactive_probes();
-                self.rebuild_merged();
+                self.rebuild_merged(false);
                 self.dirty = false;
             }
         }
@@ -253,7 +255,7 @@ impl TikzVocab {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn refresh_cwl_files(&mut self) {
         self.load_cwl_files_sync();
-        self.rebuild_merged();
+        self.rebuild_merged(false);
         self.dirty = false;
     }
 
@@ -335,12 +337,13 @@ impl TikzVocab {
         self.probe_request_gen
     }
 
-    /// Returns the merged user `.cwl`, bundle, template, and probe slices for completion.
+    /// Returns the merged completion entries and loaded packages for ranking.
     pub(super) fn extra(&self) -> ExtraVocabulary<'_> {
         ExtraVocabulary {
             commands: &self.merged.commands,
             environments: &self.merged.environments,
             option_keys: &self.merged.option_keys,
+            loaded_packages: &self.active_deps.packages,
         }
     }
 
@@ -422,7 +425,7 @@ impl TikzVocab {
         self.cwl_cache = snapshot.cache;
         self.cwl_loaded = true;
         self.cwl_load_in_flight = false;
-        self.rebuild_merged();
+        self.rebuild_merged(false);
         self.dirty = false;
     }
 
@@ -488,7 +491,7 @@ impl TikzVocab {
         }
     }
 
-    fn rebuild_merged(&mut self) {
+    fn rebuild_merged(&mut self, packages_changed: bool) {
         let _timer = super::metrics::Stage::start("tikz-merge");
         let mut merged = self.cwl_symbols.clone();
         merged.extend_unique(self.bundle_symbols.clone());
@@ -499,7 +502,7 @@ impl TikzVocab {
                 merged.extend_unique(cached.symbols.clone());
             }
         }
-        if self.merged != merged {
+        if packages_changed || self.merged != merged {
             self.generation = self.generation.wrapping_add(1);
             self.merged = merged;
         }

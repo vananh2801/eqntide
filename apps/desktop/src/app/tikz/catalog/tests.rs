@@ -40,7 +40,17 @@ fn matching_is_case_sensitive_exact_first_and_unlimited() {
     assert_eq!(lower.unwrap().candidates[0].match_text, r"\gamma");
     let (_, all) = at_marker("\\|");
     let all = all.unwrap().candidates;
-    assert_eq!(all.len(), COMMANDS.len());
+    let expected_names: HashSet<_> = COMMANDS
+        .iter()
+        .map(|item| item.match_text.as_ref().trim_start_matches('\\'))
+        .chain(tikz_math_commands().iter().map(|command| command.name))
+        .collect();
+    let names: HashSet<_> = all
+        .iter()
+        .map(|item| item.match_text.as_ref().trim_start_matches('\\'))
+        .collect();
+    assert_eq!(names, expected_names);
+    assert_eq!(all.len(), names.len());
     assert_eq!(all[0].match_text, r"\draw");
     for (marked, first) in [
         (r"\d|", r"\draw"),
@@ -52,28 +62,80 @@ fn matching_is_case_sensitive_exact_first_and_unlimited() {
     }
     assert!(all[COMMON_COMMANDS.len()..].windows(2).all(|pair| {
         let [first, next] = pair else { unreachable!() };
-        (first.match_text.len(), first.match_text.as_ref())
-            < (next.match_text.len(), next.match_text.as_ref())
+        let rank = |item: &TikzCompletionItem| {
+            let name = item.match_text.as_ref().trim_start_matches('\\');
+            let fallback = matches!(
+                eqntide::catalog::command_origin(name),
+                Some(LatexOrigin::CompatMacro | LatexOrigin::CtanPackage(_))
+            );
+            (fallback, name.len())
+        };
+        (rank(first), &first.match_text) < (rank(next), &next.match_text)
     }));
     assert!(resolve_completion_at("ế", 2).is_none());
 }
 
 #[test]
 fn vocabulary_excludes_equation_templates_pin_recall_points_and_values() {
-    for name in ["tsfrac", "enclose", "lvert", "rVert", "pin"] {
-        let command = format!("\\{name}");
-        assert!(COMMANDS.iter().all(|item| item.match_text != command));
+    for name in [r"\doubleoverline", r"\system", r"\Alpha", r"\pin"] {
+        let context = resolve_completion_at(name, name.chars().count()).unwrap();
+        assert!(context.candidates.is_empty(), "{name}");
     }
     for slot in 0..=9 {
         let source = format!("\\pin{slot}");
         assert!(resolve_completion_at(&source, source.chars().count()).is_none());
         assert!(COMMANDS.iter().all(|item| item.match_text != source));
     }
-    let (_, pin) = at_marker(r"\pin|");
-    assert!(pin.unwrap().candidates.is_empty());
+    assert_eq!(complete(r"\begin{gath|", "gathered").0, r"\begin{gathered}");
     assert_eq!(complete(r"\node[pi|]", "pin").0, r"\node[pin=]");
     for name in ["A", "B", "red", "blue", "Stealth", "north east"] {
         assert!(OPTION_KEYS.iter().all(|item| item.match_text != name));
+    }
+}
+
+#[test]
+fn shared_math_completion_preserves_literal_names_and_tikz_matrix() {
+    for (marked, name, title) in [
+        (r"\leqs|", r"\leqslant", r"\leqslant"),
+        (r"\imp|", r"\implies", r"\implies"),
+        (r"\le|", r"\le", r"\le"),
+        (r"\varn|", r"\varnothing", r"\varnothing"),
+        (r"\bar|", r"\bar", r"\bar{}"),
+        (r"\to|", r"\to", r"\to"),
+        (r"\canc|", r"\cancel", r"\cancel{}"),
+        (r"\underh|", r"\underhat", r"\underhat{}"),
+        (r"\mat|", r"\matrix", r"\matrix"),
+    ] {
+        let (_, context) = at_marker(marked);
+        let context = context.unwrap();
+        let candidate = context
+            .candidates
+            .iter()
+            .find(|item| item.match_text == name)
+            .unwrap_or_else(|| panic!("missing {name} for {marked}"));
+        assert_eq!(candidate.display_title, title);
+        assert_eq!(complete(marked, name).0, title);
+    }
+}
+
+#[test]
+fn standard_math_prefix_matches_rank_before_fallbacks() {
+    let (_, context) = at_marker(r"\under|");
+    let context = context.unwrap();
+    let position = |title| {
+        context
+            .candidates
+            .iter()
+            .position(|item| item.display_title == title)
+            .unwrap_or_else(|| panic!("missing {title}"))
+    };
+    for standard in [r"\underline{}", r"\underbrace{}", r"\underset{}{}"] {
+        for fallback in [r"\underhat{}", r"\underdot{}", r"\underbracket{}"] {
+            assert!(
+                position(standard) < position(fallback),
+                "{standard} vs {fallback}"
+            );
+        }
     }
 }
 
