@@ -111,6 +111,19 @@ pub(in crate::app) const fn placeholder_nav_direction(
     }
 }
 
+/// Returns the requested slot direction without stealing ordinary word movement.
+pub(in crate::app) fn placeholder_nav_event(event: &Event) -> Option<PlaceholderNavDirection> {
+    match *event {
+        Event::Key {
+            key,
+            pressed: true,
+            modifiers,
+            ..
+        } => placeholder_nav_direction(key, modifiers),
+        _ => None,
+    }
+}
+
 /// Consumes matching Ctrl+Arrow presses and returns the last direction.
 pub(in crate::app) fn consume_placeholder_nav_key(
     ui: &mut egui::Ui,
@@ -118,17 +131,9 @@ pub(in crate::app) fn consume_placeholder_nav_key(
     ui.input_mut(|input| {
         let mut matched = None;
         input.events.retain(|event| {
-            if let Event::Key {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            } = *event
-            {
-                if let Some(direction) = placeholder_nav_direction(key, modifiers) {
-                    matched = Some(direction);
-                    return false;
-                }
+            if let Some(direction) = placeholder_nav_event(event) {
+                matched = Some(direction);
+                return false;
             }
             true
         });
@@ -149,14 +154,8 @@ pub(in crate::app) fn set_text_cursor(
     range
 }
 
-fn consume_with_optional_shift(input: &mut egui::InputState, key: Key) -> bool {
-    // Match Shift first because egui also matches Shift with NONE.
-    let shifted = input.consume_key(Modifiers::SHIFT, key);
-    let plain = input.consume_key(Modifiers::NONE, key);
-    shifted || plain
-}
-
-fn consume_ctrl_space(events: &mut Vec<Event>, held: &mut bool) -> bool {
+/// Consumes Ctrl+Space and paired text, including a release after Ctrl is lifted.
+pub(in crate::app) fn consume_ctrl_space(events: &mut Vec<Event>, held: &mut bool) -> bool {
     let mut matched = false;
     let mut reopen = false;
     events.retain(|event| {
@@ -181,6 +180,13 @@ fn consume_ctrl_space(events: &mut Vec<Event>, held: &mut bool) -> bool {
         events.retain(|event| !matches!(event, Event::Text(text) if text == " "));
     }
     reopen
+}
+
+fn consume_with_optional_shift(input: &mut egui::InputState, key: Key) -> bool {
+    // Match Shift first because egui also matches Shift with NONE.
+    let shifted = input.consume_key(Modifiers::SHIFT, key);
+    let plain = input.consume_key(Modifiers::NONE, key);
+    shifted || plain
 }
 
 #[cfg(test)]

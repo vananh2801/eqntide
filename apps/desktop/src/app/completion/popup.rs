@@ -61,7 +61,7 @@ pub(in crate::app) struct SuggestionPopup<'a> {
 }
 
 impl SuggestionPopup<'_> {
-    /// Draws the list and footer, scrolling to the selected row only on request.
+    /// Draws `Command` candidates using localized equation-catalog labels.
     pub(in crate::app) fn draw(
         self,
         ui: &mut egui::Ui,
@@ -69,25 +69,46 @@ impl SuggestionPopup<'_> {
         selected: usize,
         scroll_to_selected: bool,
     ) -> PopupOutcome {
-        let selected = selected.min(candidates.len().saturating_sub(1));
+        let language = self.language;
+        let tokens = self.tokens;
+        let row_height = self.layout.row_height;
+        self.draw_indexed(
+            ui,
+            candidates.len(),
+            selected,
+            scroll_to_selected,
+            |ui, index, is_selected, row_width| {
+                let command = candidates[index];
+                popup::latex_suggestion_row(
+                    ui,
+                    tokens,
+                    is_selected,
+                    row_width,
+                    row_height,
+                    command.name,
+                    i18n::palette_item_label(language, command.label),
+                )
+            },
+        )
+    }
+
+    fn draw_indexed(
+        self,
+        ui: &mut egui::Ui,
+        count: usize,
+        selected: usize,
+        scroll_to_selected: bool,
+        mut render_row: impl FnMut(&mut egui::Ui, usize, bool, f32) -> egui::Response,
+    ) -> PopupOutcome {
+        let selected = selected.min(count.saturating_sub(1));
         let mut outcome = PopupOutcome::Idle;
-        let mut render_row = |ui: &mut egui::Ui, index: usize, row_width: f32| {
-            let command = candidates[index];
-            let response = popup::latex_suggestion_row(
-                ui,
-                self.tokens,
-                index == selected,
-                row_width,
-                self.layout.row_height,
-                command.name,
-                i18n::palette_item_label(self.language, command.label),
-            );
-            if response.clicked() {
+        let mut emit_row = |ui: &mut egui::Ui, index: usize, row_width: f32| {
+            if render_row(ui, index, index == selected, row_width).clicked() {
                 outcome = PopupOutcome::Accept(index);
             }
         };
 
-        if candidates.len() > MAX_VISIBLE_ROWS {
+        if count > MAX_VISIBLE_ROWS {
             let scroll_row_width = popup::latex_popup_row_width(self.layout.width, true);
             let max_height = self.layout.max_height();
             scroll::show_styled_scroll_rows(
@@ -100,7 +121,7 @@ impl SuggestionPopup<'_> {
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                     .auto_shrink([false, false]),
                 self.layout.row_height,
-                candidates.len(),
+                count,
                 |ui, row_range| {
                     let row_width = scroll_row_width.min(ui.available_width()).max(1.0);
                     ui.set_max_width(row_width);
@@ -114,7 +135,7 @@ impl SuggestionPopup<'_> {
                         );
                     }
                     for index in row_range {
-                        render_row(ui, index, row_width);
+                        emit_row(ui, index, row_width);
                     }
                 },
             );
@@ -122,8 +143,8 @@ impl SuggestionPopup<'_> {
             let row_width = popup::latex_popup_row_width(self.layout.width, false)
                 .min(ui.available_width())
                 .max(1.0);
-            for index in 0..candidates.len() {
-                render_row(ui, index, row_width);
+            for index in 0..count {
+                emit_row(ui, index, row_width);
             }
         }
         ui.add(egui::Label::new(egui::RichText::new(self.hint).weak()).truncate());
