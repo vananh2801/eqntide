@@ -123,9 +123,9 @@ All platforms need a stable Rust toolchain via [rustup](https://rustup.rs/), Pyt
 
 ### Rebuild a source download
 
-Each release from 1.18.0 includes `eqntide-<release>-source.tar.xz` and its SHA-256 entry in `SHA256SUMS.txt`. Verify the digest before extraction. This archive includes locked registry crates, the local patches, source assets, add-in inputs and packaging scripts. Use the platform prerequisites below and the exact commands in the extracted `BUILD.md`.
+Download **Source code (zip)** or **Source code (tar.gz)** from the matching GitHub release. Extract it and follow the platform prerequisites below. Local patches are in `vendor/`. Run `cargo fetch --locked` to download the registry sources pinned in `Cargo.lock`. The first build needs network access unless these dependencies are already cached.
 
-Set `EQNTIDE_BUILD_TAG` to the full tag in the same shell for compilation and packaging. For a beta, for example, use `export EQNTIDE_BUILD_TAG=v1.18.0-beta.1` on Linux or `$env:EQNTIDE_BUILD_TAG = 'v1.18.0-beta.1'` in PowerShell. This preserves the suffix outside Git. Run `cargo build --release --workspace --frozen` and compare both binaries’ `--version` output with `python3 scripts/packaging/package_native.py --print-version`. All three should report the archive label without the initial `v`.
+Set `EQNTIDE_BUILD_TAG` to the full tag in the same shell for compilation and packaging. For a beta, for example, use `export EQNTIDE_BUILD_TAG=v1.18.0-beta.1` on Linux or `$env:EQNTIDE_BUILD_TAG = 'v1.18.0-beta.1'` in PowerShell. This preserves the suffix outside Git. Run `cargo build --release --workspace --frozen` and compare both binaries’ `--version` output with `python3 scripts/packaging/package_native.py --print-version`. All three should report the release tag without the initial `v`.
 
 ### Linux (Fedora / Ubuntu / Debian / LMDE)
 
@@ -205,7 +205,7 @@ python3 addins/word/build_dotm.py
 python3 addins/powerpoint/build_ppam.py
 ```
 
-> **CI & release versioning:** Set clean `X.Y.Z` once in root `[workspace.package].version` (all workspace members inherit it). Push `vX.Y.Z` for stable releases or `vX.Y.Z-beta.1` / `vX.Y.Z-rc.1` for prereleases. GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) runs full Rust/Python/WPS/license checks, compiles Linux packages in the pinned AlmaLinux 9 container, smoke-tests `.deb` on Ubuntu 22.04 and Debian 13 (LMDE 7), builds Windows NSIS Setup, and publishes four native downloads and one source archive with five entries in the separate `SHA256SUMS.txt` manifest. Both native jobs build from the same verified source archive. Manual branch runs also rebuild and check stable, beta and RC version labels on both targets before staging the requested version. Untagged builds offer `eqntide-source` on the CI run page.
+> **CI & release versioning:** Set clean `X.Y.Z` once in root `[workspace.package].version` (all workspace members inherit it). Push `vX.Y.Z` for stable releases or `vX.Y.Z-beta.1` / `vX.Y.Z-rc.1` for prereleases. GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) runs full Rust/Python/WPS/license checks, compiles Linux packages in the pinned AlmaLinux 9 container, smoke-tests `.deb` on Ubuntu 22.04 and Debian 13 (LMDE 7), builds Windows NSIS Setup, and publishes four native downloads with four entries in `SHA256SUMS.txt`. Both native jobs build from the checked-out revision using `Cargo.lock`. Manual branch runs also rebuild and check stable, beta and RC version labels on both targets before staging the requested version. Untagged CI packages link to the source at the exact build commit.
 
 ---
 

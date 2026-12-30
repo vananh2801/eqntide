@@ -144,22 +144,19 @@ def rpm_version_release(crate_version, release_version):
     return crate_version, f"0.{sanitized_suffix}"
 
 
-def source_name(release):
-    """Use a distinct extension so portable updaters never select source."""
-    return f"eqntide-{release}-source.tar.xz"
-
-
 def source_url(release):
-    return f"https://github.com/vananh2801/eqntide/releases/download/v{release}/{source_name(release)}"
+    """Use GitHub's built-in archive for the exact release tag."""
+    return f"https://github.com/vananh2801/eqntide/archive/refs/tags/v{release}.zip"
 
 
 def source_directions(release):
-    """Untagged CI builds have a run artifact, independent of GitHub Releases."""
-    run = os.environ.get("GITHUB_RUN_ID")
-    if run and not os.environ.get("GITHUB_REF", "").startswith("refs/tags/"):
-        return (f"Download the eqntide-source artifact from "
-                f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}")
-    return f"Download the [Corresponding Source for {release}]({source_url(release)})."
+    """Link untagged CI packages to the commit built by the runner."""
+    if os.environ.get("GITHUB_SHA") and not os.environ.get("GITHUB_REF", "").startswith("refs/tags/"):
+        repository = os.environ["GITHUB_REPOSITORY"]
+        url = f"https://github.com/{repository}/archive/{os.environ['GITHUB_SHA']}.zip"
+    else:
+        url = source_url(release)
+    return f"Download the [Corresponding Source for {release}]({url})."
 
 
 def verify_notices(stage):

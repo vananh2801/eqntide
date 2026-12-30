@@ -27,12 +27,11 @@ def validate_tag(tag, version):
 
 
 def expected_assets(root, release):
-    """Return the deterministic list of expected native and source asset paths."""
+    """Return the deterministic list of expected native asset paths."""
     linux = root / "linux" / release
     windows = root / "windows" / release
     assets = [linux / f"eqntide-{release}-linux-x64.{suffix}" for suffix in ("tar.gz", "deb", "rpm")]
     assets.append(windows / f"eqntide-{release}-windows-x64-setup.exe")
-    assets.append(root / "source" / release / package_native.source_name(release))
     return sorted(assets, key=lambda path: path.name)
 
 
@@ -57,7 +56,7 @@ def validate_assets(root, release):
 
 
 def write_checksums(root, release):
-    """Generate deterministic `SHA256SUMS.txt` under `root` for all four native downloads and their source."""
+    """Generate deterministic `SHA256SUMS.txt` under `root` for all four native downloads."""
     validate_assets(root, release)
     lines = [f"{sha256_file(path)}  {path.name}\n" for path in expected_assets(root, release)]
     manifest = root / "SHA256SUMS.txt"
