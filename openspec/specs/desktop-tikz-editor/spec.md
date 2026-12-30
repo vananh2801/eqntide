@@ -7,11 +7,11 @@ Provides a dedicated TikZ authoring and preview tab inside EqnTide Desktop with 
 ## Requirements
 
 ### Requirement: Dedicated TikZ tab in the desktop shell
-EqnTide Desktop SHALL expose a **TikZ** tab in the bottom status bar (`geometry.svg`) alongside Batch, Settings, and About. The workspace SHALL split a recessed monospace code editor (bounded to card padding and rounded corners when scrolling at minimum size) and a recessed preview pane, reusing shell footer/status chrome while keeping the status bar free of TikZ status and error text.
+EqnTide Desktop SHALL expose a **TikZ** tab in the bottom status bar (`geometry.svg`) alongside Batch, Settings, and About. The workspace SHALL split a square-cornered (`0px`) recessed monospace editor (switching inline between **TikZ code** and **Template**) and a square-cornered recessed preview/error pane with balanced 4-side card padding (`SPACE_LG`) at minimum size, keeping the status bar free of TikZ status text.
 
 #### Scenario: Navigating to the TikZ tab
 - **WHEN** a user clicks the TikZ icon in the bottom status bar
-- **THEN** EqnTide switches to the TikZ workspace showing the code editor, preview canvas (`"Click Preview to generate TikZ image"` when empty), and TikZ footer bar while fitting within the minimum window size in both English and Vietnamese without rendering TikZ status text in the bottom status bar
+- **THEN** EqnTide switches to the TikZ workspace showing the square-cornered code editor (**TikZ code** title with **Add CWL** and **Template** right-aligned), square-cornered preview canvas (`"Click Preview to generate TikZ image"` when empty), and TikZ footer bar with equal 4-side card spacing while fitting within the minimum window size across all registered locales without rendering TikZ status text in the bottom status bar
 
 ### Requirement: Interactive pan/zoom preview and mutually exclusive error view
 The Preview pane SHALL support 1:1 drag-to-pan (`Grab`/`Grabbing` cursors, clamped bounds, double-click recenter), pointer-anchored `Ctrl+Wheel` zoom via `ZoomWriter`, a cached `2x2` repeating checkerboard quad, and guarded `perf::tooltip` hovers. On compile failure, the Preview pane SHALL show only the concise error summary and non-redundant TeX log context (stripping package-loading noise and help boilerplate) with no preview box below.
@@ -44,7 +44,7 @@ Opening an Office TikZ edit with nonblank source SHALL start one cancellable bac
 - **THEN** the user sees the error and can correct and retry the source without a stale image
 
 ### Requirement: Footer controls and tikz.tex template modal
-The code and preview headers SHALL use the standard 13.5 px Nunito Medium section title and right-align **Template** and zoom controls respectively. The footer SHALL show engine and DPI selectors on the left without duplicate captions. **Preview** or **Stop** SHALL sit immediately before the rightmost Save action. **Template** SHALL open a modal to edit `tikz.tex`, apply per figure, save default `tikz_template.tex`, or reset.
+The code and preview headers SHALL use 13.5 px Nunito Medium titles, right-aligning **Add CWL** / **Template** on the left and zoom followed by **Preview** or **Stop** on the right; inline **Template** mode SHALL swap the left header to **Reset** (left) and **Cancel** / **Save** (right, dimmed when unchanged). The footer SHALL place engine and DPI on the left and Save on the right. **Template** SHALL save and return on **Save** or focused `Ctrl+S`, and warn if `{{TIKZ_CODE}}` is absent.
 
 #### Scenario: Save in the current mode
 - **WHEN** the TikZ workspace opens
@@ -63,11 +63,17 @@ The code and preview headers SHALL use the standard 13.5 px Nunito Medium sectio
 #### Scenario: Compact layout at minimum size
 - **WHEN** the user opens TikZ at the minimum supported window size
 - **THEN** both pane headers align without separate minus or plus buttons and all controls fit without clipping or overlap in each supported language
-- **AND** starting compilation replaces Preview with Stop while Save remains at the right edge
+- **AND** starting compilation replaces Preview with Stop right of the zoom control in the Preview header while Save remains at the right edge of the footer
 
 #### Scenario: Editing and saving default tikz.tex template
-- **WHEN** a user clicks **Template**, adds a LaTeX package, and chooses **Save Default**
-- **THEN** EqnTide persists the updated template to `tikz_template.tex` atomically and uses it for subsequent previews and new TikZ figures
+- **WHEN** a user clicks **Template** (or presses `Alt+T`), edits the preamble inline with full syntax highlighting, line numbers, comments, and indentation, and clicks **Save** or presses `Ctrl+S` while focused in the template editor
+- **THEN** the code header hides **TikZ code**, **Add CWL**, and **Template**, showing left-aligned **Reset** and right-aligned **Cancel** and **Save**, and saving persists `tikz_template.tex` atomically, applies it to the figure, refreshes dynamic completion vocabulary, and switches back to **TikZ code** with focus in the code editor without exporting an image
+- **AND** **Save** is disabled when the draft matches the current template, **Reset** is disabled when both the draft and active template match the built-in default, **Reset** restores the built-in default while staying in template mode, and **Cancel** discards unsaved edits and returns to **TikZ code**
+
+#### Scenario: Warn when {{TIKZ_CODE}} placeholder is missing or commented
+- **WHEN** a user removes `{{TIKZ_CODE}}` or comments it out with `% {{TIKZ_CODE}}` in inline **Template** mode and clicks **Save**, presses `Ctrl+S` while focused in the template editor, or triggers **Preview**
+- **THEN** EqnTide blocks saving or compiling, keeps the edited template draft open, and shows a warning dialog
+- **AND** dismissing the warning dialog via **Close**, `Esc`, or clicking the backdrop closes only the warning dialog and returns focus to the inline template editor so the user can restore `{{TIKZ_CODE}}` and save
 
 #### Scenario: Standalone export formats
 - **WHEN** a user is in standalone mode on the TikZ tab and triggers Save
@@ -83,3 +89,85 @@ The desktop TikZ footer SHALL show a localized, editable Image Width control imm
 #### Scenario: Standalone
 - **WHEN** the user opens the standalone TikZ workspace
 - **THEN** the footer has no image width control and exports retain their native dimensions
+
+### Requirement: Highlighted TikZ source with logical line numbers
+The desktop TikZ code pane SHALL show a right-aligned line-number gutter filling the square code well and auto-resizing to the exact digit count, indent wrapped continuation rows one tab past the line's leading whitespace, highlight the caret line, and color syntax tokens with Zed Ayu-inspired Light and Dark roles tinted by the active accent.
+
+#### Scenario: Follow a wrapped line during editing
+- **WHEN** a long line wraps across visual rows among blank lines and Vietnamese labels and the user scrolls or resizes at the minimum window size
+- **THEN** each logical line has one right-aligned number starting at 1, continuation rows remain unnumbered and visually indented one tab past the line's leading whitespace without overflowing the wrap width, the caret line stays aligned, pointer hit-testing and caret placement remain accurate, and the gutter stays flush inside the square code well
+- **AND** selecting all and copying includes only unmodified source text
+
+#### Scenario: Resize the line-number gutter automatically across digit boundaries
+- **WHEN** the line count crosses `9 ↔ 10`, `99 ↔ 100`, or `999 ↔ 1000`
+- **THEN** the gutter width grows or shrinks to match the exact digit count without clipping, and single- and multi-digit numbers share a consistent right-aligned edge
+
+#### Scenario: Switch themes and distinguish literal percent signs
+- **WHEN** the user views `\node[above=2pt] {50\%}; % note` in Light, Dark and adaptive Image modes and toggles accent matching
+- **THEN** the command, key, number and label remain distinguishable, only the final unescaped percent starts the comment and the accent updates without modifying text or selection
+
+### Requirement: TikZ indentation and line comments
+The focused TikZ code input SHALL support automatic indentation, two-space indent and outdent, `Ctrl+T` to toggle line comments and `Ctrl+U` to uncomment. Each operation SHALL preserve relative indentation where possible, keep edited lines selected for a block edit and form one undo step per action.
+
+#### Scenario: Enter and leave a nested environment
+- **WHEN** the user presses Enter with suggestions closed after `\begin{tikzpicture}` and then after a nested `\begin{scope}`
+- **THEN** each new line gains one level, ordinary new lines inherit indentation and matching `\end{scope}` and `\end{tikzpicture}` align with their respective opening lines
+- **AND** a commented environment marker does not affect indentation
+
+#### Scenario: Indent a line or block while suggestions are visible
+- **WHEN** the user presses `Tab` or `Shift+Tab` while editing a command or selecting multiple lines
+- **THEN** suggestions close without insertion, focus stays in the code input and only the current or selected lines gain or lose one leading indentation level
+- **AND** outdenting at column zero preserves all non-whitespace text and a selection ending at the next line's start excludes that line
+
+#### Scenario: Toggle a mixed block and undo
+- **WHEN** a selection includes indented code, a blank line, an existing comment and a label containing `\%` and the user presses `Ctrl+T` twice
+- **THEN** the first press inserts one `%` after indentation on every nonblank line, including the existing comment, and the second removes one leading marker from each to restore the original
+- **AND** `Ctrl+U` removes at most one leading comment marker per line, preserves inline and escaped percent signs and can be undone in one step
+
+### Requirement: Independent LaTeX and TikZ completion vocabulary
+The TikZ code pane SHALL offer case-sensitive prefix completion for commands, environments, and option keys from an MIT-clean layered vocabulary: built-in baseline, template/code definitions, package/library bundles, background `kpsewhich` `.sty`/`.code.tex` probes, and user-imported `.cwl` files via **Add CWL**. It SHALL exclude equation aliases, point names, option values, and `#S`/internal macros without equation-editor validation.
+
+#### Scenario: Complete regular commands and math inside a node
+- **WHEN** the user types `\dr`, `\co`, `\begin{tik` or `\node at (0,0) {$\fr`
+- **THEN** the corresponding lists include `\draw`, `\coordinate`, `tikzpicture` or `\frac{}{}` without invoking TeX compilation or an external network service
+- **AND** typing `\pin` or an unknown macro leaves the literal source editable and never invokes the equation picker
+
+#### Scenario: Adapt suggestions to template edits, packages, and user CWL files
+- **WHEN** the user adds custom macros/styles or packages/libraries (such as `circuitikz`, `pgfplots`, `tkz-tab`, `positioning`, `decorations.pathmorphing`) to the TikZ template, or opens **Add CWL** to view imported `.cwl` files and add/remove them inline
+- **THEN** clicking **Add CWL** replaces the left code editor with an inline `.cwl` manager whose header shows left-aligned **Add** and right-aligned **Save** (text-only buttons) above a list of imported `.cwl` filenames (each with a `trash.svg` remove button) importing atomically into `<config_dir>/cwl/` without bundling GPL `.cwl` files
+- **AND** imported `.cwl` symbols immediately become available for completion, removing a `.cwl` file via its trash button drops its suggestions immediately, and installed TeX packages outside built-in bundles are probed asynchronously via `kpsewhich` when available
+
+#### Scenario: Complete only the active TikZ key even after unclosed brackets or commas
+- **WHEN** the user types `\draw[thick, da`, `\node[ab`, `\draw[line wi`, or types `,` / presses `Ctrl+Space` inside `\draw[thick,|]` (even when an earlier line has an unclosed `[` before `\draw` or whitespace follows `[` or `,`)
+- **THEN** the respective suggestions include `dashed`, `above`, `line width=` or active option keys and acceptance preserves adjacent keys and delimiters
+- **AND** a comma inside a braced value does not begin a new key
+
+#### Scenario: Ignore unrelated contexts
+- **WHEN** the caret is after `\draw[color=`, inside a point reference, in `% \dr` or inside the optional argument of `\sqrt[3]{x}`
+- **THEN** no color values, point names or unrelated TikZ keys appear and comments suppress all suggestions
+
+### Requirement: TikZ completion follows main LaTeX Source interactions
+The TikZ code pane SHALL open suggestions on direct text edits or `Ctrl+Space` in a stable popup beside the edited line with at most five visible command-only rows (no description column), exact matches first, and scrolling for remaining matches. Passive empty IME events SHALL NOT dismiss an open popup, while active preedit composition SHALL suppress suggestions. Accepting SHALL replace the active token in one undoable edit and retain code focus.
+
+#### Scenario: Navigate and dismiss without altering code
+- **WHEN** the user types a prefix with many matches, scrolls, uses Up or Down, presses Esc and then moves the caret
+- **THEN** the popup keeps its anchor while filtering, renders command-only rows, respects manual scrolling, follows keyboard selection and closes on Esc without changing text
+- **AND** caret movement alone does not reopen it, `Ctrl+Space` on a valid token reopens it without inserting a space and ordinary Up and Down navigate lines when closed
+
+#### Scenario: Survive passive empty IME events while suppressing active composition
+- **WHEN** suggestions open after typing `\dr` and the platform emits passive `Preedit("")`, `Commit("")`, or `DeleteSurrounding { before_chars: 0, after_chars: 0 }` events
+- **THEN** the suggestion popup stays open and accepts on `Enter`, whereas non-empty `Preedit` composition dismisses suggestions until committed or cancelled
+
+#### Scenario: Accept with the keyboard or mouse
+- **WHEN** the user accepts `\frac{}{}` for `\fr` using Enter or a click
+- **THEN** the popup closes, the caret enters the first argument and `Ctrl+Right` or `Ctrl+Left` cycles between empty unescaped `{}` and `[]` slots as in LaTeX Source
+- **AND** undo restores `\fr` and redo restores the completion
+
+#### Scenario: Correct an existing command in place
+- **WHEN** the caret is inside `\frac{1}{2}` and the user reopens and accepts `\frac`
+- **THEN** the entire command name is matched, both arguments remain intact and no duplicate braces appear
+
+#### Scenario: Respect session and action boundaries
+- **WHEN** using standalone TikZ, Office Insert or Office Edit with suggestions open
+- **THEN** typing and accepting suggestions leave preview compilation on demand, `Ctrl+Enter` previews and `Ctrl+S` saves the current source under existing availability rules without accepting the highlighted row
+- **AND** opening a different figure clears old suggestions and undo history for the previous figure

@@ -124,7 +124,7 @@ The desktop application SHALL disable built-in global UI-scaling shortcuts (`Ctr
 - **THEN** no window-close request is emitted by the UI toolkit, and if `Ctrl+Q` is bound to a palette entry and the **Equation canvas** has focus, that template is inserted normally
 
 ### Requirement: Suppress Emacs/Readline deletion chords inside text inputs
-While a text-editing control has focus and Settings shortcut recording is inactive, the desktop application SHALL suppress `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` so they do not delete text, while preserving standard editing keys (with plain `Ctrl+ArrowLeft` / `Ctrl+ArrowRight` dedicated to placeholder navigation in `LaTeX source` and the inline `\command` popup) and keeping `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` active on the **Equation canvas** and in the Settings shortcut recorder.
+Text inputs SHALL suppress Readline deletion via `Ctrl+H`, `Ctrl+K`, `Ctrl+U` and `Ctrl+W` while preserving standard editing and plain `Ctrl+Left/Right` placeholder navigation in LaTeX source and inline `\command` input. The editable TikZ code and inline template editors SHALL consume plain `Ctrl+U` for uncomment before suppression. All four shortcuts SHALL remain available on the Equation canvas and in the Settings shortcut recorder.
 
 #### Scenario: Ctrl+H, Ctrl+K, Ctrl+U, and Ctrl+W do not mutate text inputs
 - **WHEN** focus is inside the `LaTeX source` box, Settings shortcut search box, inline `\command` input, or an active numeric `DragValue` text field and the user presses `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, or `Ctrl+W`
@@ -137,6 +137,15 @@ While a text-editing control has focus and Settings shortcut recording is inacti
 #### Scenario: Ctrl+H, Ctrl+K, Ctrl+U, and Ctrl+W remain available on Equation canvas and in Settings recorder
 - **WHEN** the user records `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, or `Ctrl+W` in Settings or presses an assigned one on the focused **Equation canvas**
 - **THEN** Settings records the chord normally and the Equation canvas dispatches the assigned palette template (such as `Ctrl+H` for `^{#?}`)
+
+#### Scenario: Uncomment works in both TikZ code and inline Template editors
+- **WHEN** the user presses `Ctrl+U` in the focused TikZ code or inline Template editor with the caret on a commented line or a selection across several lines
+- **THEN** the active editor performs one uncomment operation without deleting preceding text, touching the other buffer, or invoking a palette binding
+- **AND** an uncommented line stays intact and `Ctrl+H`, `Ctrl+K` and `Ctrl+W` remain suppressed
+
+#### Scenario: Other text controls retain deletion suppression
+- **WHEN** another text box outside the TikZ editor (such as LaTeX source or Settings search) has focus and the user presses `Ctrl+U`
+- **THEN** its text remains unmodified
 
 ### Requirement: Reject preserved editing, clipboard, and navigation shortcuts in Settings
 The desktop Settings shortcut recorder and persisted shortcut parser SHALL disallow binding palette shortcuts to preserved text-editing, clipboard, and navigation chords (`Ctrl+Arrow*`, `Ctrl+Backspace`, `Ctrl+Delete`, `Ctrl+Home`, `Ctrl+End`, `Ctrl+Insert`, `Shift+Insert`, `Shift+Delete`, `Tab`, `Shift+Tab`, `Enter`, `Space`, and `Esc`).
