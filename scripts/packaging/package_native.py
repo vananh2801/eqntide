@@ -161,7 +161,7 @@ def source_directions(release):
 
 def verify_notices(stage):
     """Reject incomplete payloads before native packaging."""
-    for relative in ("LICENSE", "LICENSE-MIT", "NOTICE", "THIRD-PARTY.txt",
+    for relative in ("LICENSE", "NOTICE", "THIRD-PARTY.txt",
                      "wps-addin/LICENSE.txt", "wps-slides-addin/LICENSE.txt",
                      "icons/tabler-LICENSE.txt"):
         path = stage / relative
@@ -170,7 +170,7 @@ def verify_notices(stage):
     notices = (stage / "wps-addin/LICENSE.txt").read_bytes()
     if (stage / "wps-slides-addin/LICENSE.txt").read_bytes() != notices:
         raise ValueError("WPS add-in notices differ")
-    for source in ("addins/LICENSE", "LICENSE", "addins/LICENSE-MIT", "assets/icons/sources/tabler/LICENSE.txt"):
+    for source in ("addins/LICENSE", "LICENSE", "assets/icons/sources/tabler/LICENSE.txt"):
         if (ROOT / source).read_bytes() not in notices:
             raise ValueError(f"Missing add-in notice from {source}")
     for template in ("word-template/EqnTide.dotm", "powerpoint-template/EqnTide.ppam"):
@@ -223,7 +223,7 @@ def populate(stage, binary_dir, windows):
     shutil.copy2(ROOT / "addins/word/EqnTide.dotm", stage / "word-template/EqnTide.dotm")
     (stage / "powerpoint-template").mkdir()
     shutil.copy2(ROOT / "addins/powerpoint/EqnTide.ppam", stage / "powerpoint-template/EqnTide.ppam")
-    for name in ("LICENSE", "LICENSE-MIT", "NOTICE"):
+    for name in ("LICENSE", "NOTICE"):
         shutil.copy2(ROOT / name, stage / name)
     (stage / "THIRD-PARTY.txt").write_text(dependency_notices(), encoding="utf-8")
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -372,7 +372,7 @@ def main():
             docs = tree / "usr/share/doc/eqntide"
             docs.mkdir(parents=True)
             with (docs / "copyright").open("wb") as output:
-                for name in ("NOTICE", "LICENSE", "LICENSE-MIT", "THIRD-PARTY.txt",
+                for name in ("NOTICE", "LICENSE", "THIRD-PARTY.txt",
                              "icons/tabler-LICENSE.txt"):
                     output.write((stage / name).read_bytes() + b"\n")
                 for font_license in sorted((stage / "fonts").glob("*/OFL.txt")):

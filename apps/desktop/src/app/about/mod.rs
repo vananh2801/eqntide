@@ -16,8 +16,6 @@ const LICENSE_TEXT: &str = concat!(
     include_str!("../../../../../NOTICE"),
     "\n",
     include_str!("../../../../../LICENSE"),
-    "\n",
-    include_str!("../../../../../LICENSE-MIT"),
 );
 const ABOUT_LOGO_SIZE: f32 = 80.0;
 

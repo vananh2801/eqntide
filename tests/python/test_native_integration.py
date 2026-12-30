@@ -37,7 +37,7 @@ class NativeIntegration(unittest.TestCase):
         for windows in (True, False):
             with self.subTest(windows=windows), tempfile.TemporaryDirectory() as tmp:
                 stage = self.stage(Path(tmp), windows)
-                for name in ("LICENSE", "LICENSE-MIT", "NOTICE"):
+                for name in ("LICENSE", "NOTICE"):
                     self.assertEqual((stage / name).read_bytes(), (ROOT / name).read_bytes())
                 for source in (ROOT / "assets/fonts").glob("*/OFL.txt"):
                     self.assertEqual((stage / "fonts" / source.parent.name / "OFL.txt").read_bytes(), source.read_bytes())
@@ -54,15 +54,18 @@ class NativeIntegration(unittest.TestCase):
                     pack.verify_notices(stage)
                 for path in (writer, slides):
                     path.write_bytes(original)
-                (stage / "LICENSE-MIT").unlink()
-                with self.assertRaisesRegex(ValueError, "LICENSE-MIT"):
+                self.assertFalse((stage / "LICENSE-MIT").exists())
+                (stage / "NOTICE").unlink()
+                with self.assertRaisesRegex(ValueError, "NOTICE"):
                     pack.verify_notices(stage)
 
     def test_installer_removes_only_managed_license_files(self):
         installer = (PACKAGING_DIR / "installer.nsi").read_text()
-        for name in ("LICENSE", "LICENSE-MIT", "NOTICE", "THIRD-PARTY.txt"):
+        for name in ("LICENSE", "NOTICE", "THIRD-PARTY.txt"):
             self.assertIn('File "${PACKAGE_DIR}\\windows-stage\\' + name + '"', installer)
             self.assertIn('Delete "$INSTDIR\\' + name + '"', installer)
+        self.assertNotIn(r'File "${PACKAGE_DIR}\windows-stage\LICENSE-MIT"', installer)
+        self.assertIn(r'Delete "$INSTDIR\LICENSE-MIT"', installer)
         self.assertNotIn('RMDir /r "$INSTDIR"', installer)
         self.assertNotIn('Delete "$INSTDIR\\*', installer)
 

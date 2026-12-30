@@ -252,7 +252,7 @@ python3 addins/powerpoint/build_ppam.py
 
 ## Credits & License
 
-In **About**, select the license to read the terms offline. Installed copies include `LICENSE`, `LICENSE-MIT`, `NOTICE` and `THIRD-PARTY.txt` beside the executables in the Windows installation directory, Linux portable directory or `/usr/lib/eqntide`. DEB packages also provide `/usr/share/doc/eqntide/copyright`. Independently installed WPS add-ins include `LICENSE.txt`. The Word and PowerPoint template archives embed the same file.
+In **About**, select the license to read the terms offline. Installed copies include `LICENSE`, `NOTICE` and `THIRD-PARTY.txt` beside the executables in the Windows installation directory, Linux portable directory or `/usr/lib/eqntide`. DEB packages also provide `/usr/share/doc/eqntide/copyright`. Independently installed WPS add-ins include `LICENSE.txt`. The Word and PowerPoint template archives embed the same file.
 
 EqnTide builds upon specifications and open-source reference work from:
 1. [omml-converter](https://github.com/bohdanbodnarenko/omml-converter) (Bohdan Bodnarenko) — forward `.docx` packaging, OLE CFB, and MTEF 5.0 generation.
@@ -262,6 +262,6 @@ EqnTide builds upon specifications and open-source reference work from:
 
 - **Native application, CLI, bridge, engine and editor** are licensed under the [GNU GPL version 3 or later](LICENSE) (`GPL-3.0-or-later`). This is the default for new EqnTide code unless otherwise marked.
 - **Word, PowerPoint and WPS add-ins** use [GPL-3.0-or-later](addins/LICENSE) for EqnTide's own VBA, JavaScript, shared helpers and build scripts. Brandan's `excel_press.py` build tool retains its MIT license.
-- **Previous MIT grants** remain valid for [native code through v1.17.5](LICENSE-MIT) and for add-ins through v1.18.0. Each add-in includes the historical grant in `LICENSE.txt`. See [contribution terms](CONTRIBUTING.md).
+- **Previous MIT grants** remain valid for [native code through v1.17.5](https://github.com/vananh2801/eqntide/blob/v1.17.5/LICENSE) and [add-ins through v1.18.0](https://github.com/vananh2801/eqntide/blob/v1.18.0/addins/LICENSE). See [contribution terms](CONTRIBUTING.md).
 - **Tabler Icons** © 2020-2026 Paweł Kuna, [MIT License](assets/icons/sources/tabler/LICENSE.txt).
 - **Bundled fonts, icons & third-party notices:** See [NOTICE](NOTICE).

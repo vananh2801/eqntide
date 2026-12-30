@@ -21,4 +21,4 @@ addins/shared/excel_press.py are MIT-licensed. The latter is a build
 tool and retains its original notice in the source file.
 
 Previous MIT grants for EqnTide add-ins through v1.18.0 remain valid
-for those versions. See addins/LICENSE-MIT for that earlier grant.
+for those versions.

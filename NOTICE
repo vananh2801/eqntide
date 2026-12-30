@@ -131,10 +131,11 @@ third-party open-source projects and standards:
 Native dependencies and provenance
 ===============================================================================
 
-The native code adopted GPL-3.0-or-later in v1.18.0. The last MIT release
-before the migration was v1.17.5, commit
-d8b892a8aca86b183a32fca47f8f120592b6531e. Its original grant, including
-the contributions by Anh and Hoang Nguyen, is preserved in LICENSE-MIT.
+The native code adopted GPL-3.0-or-later in v1.18.0. The MIT grant for
+native code through v1.17.5 and add-ins through v1.18.0 remains valid.
+That material is copyright (c) 2026 Anh and contributors, including
+Hoang Nguyen. The MIT permission and warranty terms in the first notice
+below also apply to those earlier contributions.
 
 The five workspace packages use the dependency versions in Cargo.lock.
 THIRD-PARTY.txt in each native package groups the Cargo dependency notices
@@ -149,8 +150,7 @@ JavaScript bundles. These use host APIs and communicate with the native
 bridge over local HTTP. Shared code in addins/shared supplies VBA, JS,
 Ribbon images and build helpers. The project's own add-in code adopted
 GPL-3.0-or-later after v1.18.0. Each template and WPS bundle carries the
-GPL, the historical add-in MIT grant through v1.18.0 and Tabler's MIT
-notice. See addins/LICENSE and addins/LICENSE-MIT in the source tree.
+GPL and Tabler's MIT notice. See addins/LICENSE.
 Brandan's excel_press.py retains its MIT notice in the build tool itself.
 
 ===============================================================================
