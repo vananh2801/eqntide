@@ -102,22 +102,23 @@ impl SuggestionPopup<'_> {
     }
 
     /// Draws generic suggestion rows without modifying their leading characters.
-    pub(in crate::app) fn draw_rows(
+    pub(in crate::app) fn draw_rows<'row>(
         self,
         ui: &mut egui::Ui,
-        rows: &[SuggestionRow<'_>],
+        count: usize,
         selected: usize,
         scroll_to_selected: bool,
+        row_at: impl Fn(usize) -> SuggestionRow<'row>,
     ) -> PopupOutcome {
         let tokens = self.tokens;
         let row_height = self.layout.row_height;
         self.draw_indexed(
             ui,
-            rows.len(),
+            count,
             selected,
             scroll_to_selected,
             |ui, index, is_selected, row_width| {
-                let row = rows[index];
+                let row = row_at(index);
                 let item_text = format_suggestion_row(row.primary, row.secondary);
                 suggestion_row_button(ui, tokens, is_selected, row_width, row_height, item_text)
             },
@@ -262,7 +263,7 @@ mod tests {
                 language: Language::default(),
                 hint: "Enter accept",
             };
-            let outcome = popup.draw_rows(ui, &rows, 1, false);
+            let outcome = popup.draw_rows(ui, rows.len(), 1, false, |index| rows[index]);
             assert_eq!(outcome, PopupOutcome::Idle);
         });
         output.textures_delta.clear();
@@ -302,7 +303,10 @@ mod tests {
                 language: Language::default(),
                 hint: "Hint",
             };
-            assert_eq!(popup.draw_rows(ui, &rows, 0, true), PopupOutcome::Idle);
+            assert_eq!(
+                popup.draw_rows(ui, rows.len(), 0, true, |index| rows[index]),
+                PopupOutcome::Idle
+            );
         });
         output.textures_delta.clear();
         assert_eq!(measured_height, max_height);

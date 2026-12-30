@@ -474,6 +474,7 @@ pub(super) fn resolve_scanned_completion_with_extra(
     cursor_char: usize,
     extra: ExtraVocabulary<'_>,
 ) -> Option<TikzCompletionContext> {
+    let _timer = super::metrics::Stage::start("tikz-query");
     let cursor_byte = char_to_byte(source, cursor_char)?;
     let site = scanned.completion_site_at(cursor_byte)?;
     let typed = source.get(site.byte_range.start..cursor_byte)?;

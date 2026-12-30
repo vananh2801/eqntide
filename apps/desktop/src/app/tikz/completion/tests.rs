@@ -678,3 +678,158 @@ fn typing_option_prefix_inside_unclosed_bracket_before_coordinates_keeps_popup_o
         "\\begin{tikzpicture}\n  \\draw[dashed (0,0) -- (1,0);\n\\end{tikzpicture}"
     );
 }
+
+#[test]
+fn unchanged_query_is_shared_across_frames_and_accepts_latest_text() {
+    let (mut app, ctx, id) = focused_editor("");
+    ctx.all_styles_mut(|style| style.scroll_animation = egui::style::ScrollAnimation::none());
+    type_text(&mut app, &ctx, r"\");
+    let initial_queries = app.tikz.completion.query_count;
+    assert_eq!(initial_queries, 1);
+    let first = app.tikz.completion.query.as_ref().unwrap().context.clone();
+
+    press_tikz_key(&mut app, &ctx, Key::ArrowDown, Modifiers::NONE);
+    let position = app.tikz.completion.popup_rect.unwrap().center();
+    run_tikz_frame(
+        &mut app,
+        &ctx,
+        vec![
+            Event::PointerMoved(position),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -400.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    stable_frame(&mut app, &ctx);
+    assert_eq!(app.tikz.completion.query_count, initial_queries);
+    assert!(std::sync::Arc::ptr_eq(
+        &first,
+        &app.tikz.completion.query.as_ref().unwrap().context
+    ));
+
+    type_text(&mut app, &ctx, "d");
+    assert_eq!(app.tikz.completion.query_count, initial_queries + 1);
+
+    run_tikz_frame(
+        &mut app,
+        &ctx,
+        vec![
+            Event::Text("r".into()),
+            crate::app::tikz::tests::zone_key_event(Key::Enter, true, Modifiers::NONE),
+        ],
+    );
+    assert_eq!(app.tikz.active_text(), r"\draw");
+    assert!(app.tikz.completion.query.is_none());
+
+    press_tikz_key(&mut app, &ctx, Key::Z, CTRL);
+    assert_eq!(app.tikz.active_text(), r"\dr");
+    assert!(!app.tikz.completion.open);
+    press_tikz_key(&mut app, &ctx, Key::Z, CTRL);
+    assert_eq!(app.tikz.active_text(), r"\d");
+
+    keys::set_text_cursor(&ctx, id, app.tikz.active_text().chars().count());
+    reopen(&mut app, &ctx);
+    assert!(app.tikz.completion.open);
+    let after_reopen = app.tikz.completion.query_count;
+    assert_eq!(after_reopen, initial_queries + 3);
+    stable_frame(&mut app, &ctx);
+    assert_eq!(app.tikz.completion.query_count, after_reopen);
+}
+
+#[test]
+fn both_editors_preserve_one_step_undo_redo_branching_selection_direction_and_vietnamese_ime() {
+    for template in [false, true] {
+        let (mut app, ctx, code_id) = focused_editor("");
+        if template {
+            app.open_tikz_template_editor(&ctx);
+            stable_frame(&mut app, &ctx);
+        }
+        let id = if template {
+            app.tikz.template_editor_id.unwrap()
+        } else {
+            code_id
+        };
+        app.tikz.active_text_mut().clear();
+        stable_frame(&mut app, &ctx);
+        ctx.memory_mut(|mem| mem.request_focus(id));
+
+        let committed = "Tiếng Việt\nHình vẽ";
+        run_tikz_frame(
+            &mut app,
+            &ctx,
+            vec![Event::Ime(egui::ImeEvent::Preedit {
+                text: "Tie".into(),
+                active_range_chars: None,
+            })],
+        );
+        assert!(!app.tikz.completion.open);
+        run_tikz_frame(
+            &mut app,
+            &ctx,
+            vec![Event::Ime(egui::ImeEvent::Commit(committed.into()))],
+        );
+        assert_eq!(app.tikz.active_text(), committed);
+        assert!(!app.tikz.completion.open);
+
+        // Forward selection: primary > secondary.
+        let forward =
+            CCursorRange::two(CCursor::new(2), CCursor::new(committed.chars().count() - 1));
+        let mut state = egui::TextEdit::load_state(&ctx, id).unwrap();
+        state.cursor.set_char_range(Some(forward));
+        state.store(&ctx, id);
+        stable_frame(&mut app, &ctx);
+
+        press_tikz_key(&mut app, &ctx, Key::Tab, Modifiers::NONE);
+        assert_eq!(app.tikz.active_text(), "  Tiếng Việt\n  Hình vẽ");
+        let indented_cursor = cursor(&ctx, id);
+        assert!(indented_cursor.primary.index > indented_cursor.secondary.index);
+
+        // Backward selection: primary < secondary.
+        let backward = CCursorRange::two(
+            CCursor::new(app.tikz.active_text().chars().count() - 2),
+            CCursor::new(1),
+        );
+        let mut state = egui::TextEdit::load_state(&ctx, id).unwrap();
+        state.cursor.set_char_range(Some(backward));
+        state.store(&ctx, id);
+        stable_frame(&mut app, &ctx);
+
+        press_tikz_key(&mut app, &ctx, Key::T, CTRL);
+        assert_eq!(app.tikz.active_text(), "  %Tiếng Việt\n  %Hình vẽ");
+        let commented_cursor = cursor(&ctx, id);
+        assert!(commented_cursor.primary.index < commented_cursor.secondary.index);
+
+        // One-step undo restores text and exact backward selection direction.
+        press_tikz_key(&mut app, &ctx, Key::Z, CTRL);
+        assert_eq!(app.tikz.active_text(), "  Tiếng Việt\n  Hình vẽ");
+        assert_eq!(cursor(&ctx, id), backward);
+
+        // Redo restores commented text and selection direction.
+        press_tikz_key(&mut app, &ctx, Key::Y, CTRL);
+        assert_eq!(app.tikz.active_text(), "  %Tiếng Việt\n  %Hình vẽ");
+        assert_eq!(cursor(&ctx, id), commented_cursor);
+
+        // Undo again, then branch with Outdent so the old comment branch cannot be redone.
+        press_tikz_key(&mut app, &ctx, Key::Z, CTRL);
+        assert_eq!(app.tikz.active_text(), "  Tiếng Việt\n  Hình vẽ");
+        press_tikz_key(&mut app, &ctx, Key::Tab, Modifiers::SHIFT);
+        assert_eq!(app.tikz.active_text(), committed);
+        let outdented_cursor = cursor(&ctx, id);
+        assert!(outdented_cursor.primary.index < outdented_cursor.secondary.index);
+
+        // Redo at tip does nothing (discarded old branch).
+        press_tikz_key(&mut app, &ctx, Key::Y, CTRL);
+        assert_eq!(app.tikz.active_text(), committed);
+
+        // Undo + Shift+Ctrl+Z redo navigates the new branch.
+        press_tikz_key(&mut app, &ctx, Key::Z, CTRL);
+        assert_eq!(app.tikz.active_text(), "  Tiếng Việt\n  Hình vẽ");
+        press_tikz_key(&mut app, &ctx, Key::Z, CTRL | Modifiers::SHIFT);
+        assert_eq!(app.tikz.active_text(), committed);
+        assert_eq!(cursor(&ctx, id), outdented_cursor);
+    }
+}

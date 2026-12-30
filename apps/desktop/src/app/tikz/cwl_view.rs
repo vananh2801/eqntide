@@ -27,7 +27,7 @@ impl App {
         self.tikz.template_missing_placeholder_warning = false;
         self.tikz.cwl_error = None;
         self.tikz.cwl_manager_open = true;
-        self.tikz.vocab.refresh_cwl_files();
+        self.request_tikz_cwl_refresh();
         ctx.request_repaint();
     }
 

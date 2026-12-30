@@ -30,6 +30,17 @@ pub(in crate::app::tikz) struct CwlFileEntry {
     pub(in crate::app::tikz) path: PathBuf,
 }
 
+/// Complete snapshot of managed `.cwl` files and parsed symbols built off the UI thread.
+#[derive(Clone, Debug, Default)]
+pub(super) struct CwlSnapshot {
+    /// Sorted managed `.cwl` file entries.
+    pub(super) files: Vec<CwlFileEntry>,
+    /// Merged parsed completion symbols from all managed `.cwl` files.
+    pub(super) symbols: ExtractedSymbols,
+    /// Timestamp-indexed parse cache for incremental reloads.
+    pub(super) cache: HashMap<PathBuf, CachedCwlFile>,
+}
+
 /// Returns the default user `.cwl` directory under EqnTide's config directory.
 pub(super) fn default_cwl_dir() -> Option<PathBuf> {
     eqntide::config::config_dir().map(|dir| dir.join(CWL_DIR_NAME))
@@ -55,28 +66,6 @@ pub(super) fn import_cwl_files_into(dir: &Path, sources: &[PathBuf]) -> io::Resu
     Ok(imported)
 }
 
-/// Lists managed `*.cwl` files inside `dir`, sorted by file name.
-pub(super) fn list_cwl_files(dir: &Path) -> Vec<CwlFileEntry> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut files: Vec<CwlFileEntry> = entries
-        .filter_map(|entry| entry.ok().map(|item| item.path()))
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("cwl"))
-        })
-        .filter_map(|path| {
-            let name = path.file_name()?.to_str()?.to_owned();
-            Some(CwlFileEntry { name, path })
-        })
-        .collect();
-    files.sort_by(|left, right| left.name.cmp(&right.name));
-    files
-}
-
 /// Removes one managed `.cwl` file inside `dir`, rejecting paths outside `dir`.
 pub(super) fn remove_cwl_file_in(dir: &Path, path: &Path) -> io::Result<()> {
     let file_name = path
@@ -97,16 +86,15 @@ pub(super) fn remove_cwl_file_in(dir: &Path, path: &Path) -> io::Result<()> {
     }
 }
 
-/// Loads all `*.cwl` files in `dir`, reusing cached parses when file timestamps match.
-pub(super) fn load_cwl_directory(
+/// Loads all `*.cwl` files in `dir` in a single directory scan, reusing cached parses when timestamps match.
+pub(super) fn load_cwl_snapshot(
     dir: &Path,
-    cache: &mut HashMap<PathBuf, CachedCwlFile>,
-) -> ExtractedSymbols {
+    mut cache: HashMap<PathBuf, CachedCwlFile>,
+) -> CwlSnapshot {
     let Ok(entries) = fs::read_dir(dir) else {
-        cache.clear();
-        return ExtractedSymbols::default();
+        return CwlSnapshot::default();
     };
-    let mut paths: Vec<PathBuf> = entries
+    let mut files: Vec<CwlFileEntry> = entries
         .filter_map(|entry| entry.ok().map(|item| item.path()))
         .filter(|path| {
             path.is_file()
@@ -114,32 +102,47 @@ pub(super) fn load_cwl_directory(
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("cwl"))
         })
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?.to_owned();
+            Some(CwlFileEntry { name, path })
+        })
         .collect();
-    paths.sort();
+    files.sort_by(|left, right| left.name.cmp(&right.name));
 
-    let present: HashSet<PathBuf> = paths.iter().cloned().collect();
-    cache.retain(|path, _| present.contains(path));
+    let present: HashSet<&Path> = files.iter().map(|entry| entry.path.as_path()).collect();
+    cache.retain(|path, _| present.contains(path.as_path()));
 
-    let mut merged = ExtractedSymbols::default();
-    for path in paths {
-        let modified = fs::metadata(&path)
+    let mut symbols = ExtractedSymbols::default();
+    for entry in &files {
+        let modified = fs::metadata(&entry.path)
             .ok()
             .and_then(|meta| meta.modified().ok());
         let needs_parse = cache
-            .get(&path)
+            .get(&entry.path)
             .is_none_or(|cached| cached.modified != modified);
         if needs_parse {
-            let symbols = read_bounded_cwl(&path)
+            let parsed = read_bounded_cwl(&entry.path)
                 .ok()
                 .map(|bytes| parse_cwl(&String::from_utf8_lossy(&bytes)))
                 .unwrap_or_default();
-            cache.insert(path.clone(), CachedCwlFile { modified, symbols });
+            cache.insert(
+                entry.path.clone(),
+                CachedCwlFile {
+                    modified,
+                    symbols: parsed,
+                },
+            );
         }
-        if let Some(cached) = cache.get(&path) {
-            merged.extend_unique(cached.symbols.clone());
+        if let Some(cached) = cache.get(&entry.path) {
+            symbols.extend_unique(cached.symbols.clone());
         }
     }
-    merged
+
+    CwlSnapshot {
+        files,
+        symbols,
+        cache,
+    }
 }
 
 /// Parses one TeXstudio `.cwl` document into commands, environments, and option keys.

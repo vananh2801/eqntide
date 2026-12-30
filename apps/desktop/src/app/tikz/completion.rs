@@ -20,6 +20,8 @@ use crate::{
 };
 use eframe::egui::{self, text::CCursorRange, text_edit::TextEditOutput, Event, Key, Modifiers};
 
+use std::sync::Arc;
+
 /// Transient suggestions and input tracking for one TikZ figure.
 #[derive(Default)]
 pub(super) struct TikzCompletionState {
@@ -31,6 +33,9 @@ pub(super) struct TikzCompletionState {
     popup_rect: Option<egui::Rect>,
     ctrl_space_held: bool,
     ime_active: bool,
+    query: Option<ActiveQuery>,
+    #[cfg(test)]
+    pub(super) query_count: usize,
 }
 
 impl TikzCompletionState {
@@ -41,6 +46,7 @@ impl TikzCompletionState {
     }
 
     fn dismiss(&mut self) {
+        self.query = None;
         self.open = false;
         self.selected = 0;
         self.needs_scroll = false;
@@ -311,8 +317,9 @@ impl App {
         } else {
             self.tikz.completion.selected
         };
+        let context = self.tikz_completion_context(cursor);
         self.dismiss_tikz_completion();
-        let context = self.tikz_completion_context(cursor)?;
+        let context = context?;
         let index = selected.min(context.candidates.len() - 1);
         Some(self.complete_tikz_token(&context, index))
     }
@@ -342,25 +349,51 @@ impl App {
         editing::editor_cursor(self.tikz.active_text(), &state)
     }
 
-    fn tikz_completion_context(&mut self, cursor: CCursorRange) -> Option<TikzCompletionContext> {
+    fn tikz_completion_context(
+        &mut self,
+        cursor: CCursorRange,
+    ) -> Option<Arc<TikzCompletionContext>> {
         if !cursor.is_empty() {
+            self.tikz.completion.query = None;
             return None;
         }
         self.sync_tikz_vocab();
+        let is_template = self.tikz.is_editing_template();
+        let vocab_generation = self.tikz.vocab.generation();
         let active_text = self
             .tikz
             .template_draft
             .as_deref()
             .unwrap_or(&self.tikz.source.code);
-        let analysis = self.tikz.layout.analysis(active_text);
-        let extra = self.tikz.vocab.extra();
-        catalog::resolve_scanned_completion_with_extra(
+        let _ = self.tikz.layout.analysis(active_text);
+        let key = (
+            is_template,
+            self.tikz.layout.revision(),
+            (cursor.primary.index.into(), cursor.secondary.index.into()),
+            vocab_generation,
+        );
+        if let Some(query) = &self.tikz.completion.query {
+            if query.key == key {
+                return Some(Arc::clone(&query.context));
+            }
+        }
+        #[cfg(test)]
+        {
+            self.tikz.completion.query_count += 1;
+        }
+        let context = catalog::resolve_scanned_completion_with_extra(
             active_text,
-            analysis,
-            cursor.primary.index.into(),
-            extra,
+            self.tikz.layout.analysis(active_text),
+            key.2 .0,
+            self.tikz.vocab.extra(),
         )
         .filter(|context| !context.candidates.is_empty())
+        .map(Arc::new)?;
+        self.tikz.completion.query = Some(ActiveQuery {
+            key,
+            context: Arc::clone(&context),
+        });
+        Some(context)
     }
 
     fn accept_tikz_suggestion(
@@ -443,15 +476,8 @@ impl App {
             margin,
             scale,
         );
-        let rows: Vec<_> = context
-            .candidates
-            .iter()
-            .map(|item| SuggestionRow {
-                primary: item.display_title.as_ref(),
-                secondary: "",
-            })
-            .collect();
-        let size = egui::vec2(width, list.height(rows.len()) + footer_height) + margin;
+        let count = context.candidates.len();
+        let size = egui::vec2(width, list.height(count) + footer_height) + margin;
         let top_left = popup::exact_top_left_for_anchor(
             anchor,
             placement.pivot,
@@ -467,7 +493,7 @@ impl App {
             language: self.persisted.language,
             hint,
         };
-        let selected = state.selected.min(rows.len() - 1);
+        let selected = state.selected.min(count - 1);
         let scroll_to_selected = std::mem::take(&mut state.needs_scroll);
         let output = popup::exact_size_area(
             ui.ctx(),
@@ -481,7 +507,12 @@ impl App {
                     ui.set_width(width);
                     ui.set_max_width(width);
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                    popup.draw_rows(ui, &rows, selected, scroll_to_selected)
+                    popup.draw_rows(ui, count, selected, scroll_to_selected, |index| {
+                        SuggestionRow {
+                            primary: &context.candidates[index].display_title,
+                            secondary: "",
+                        }
+                    })
                 })
                 .inner
         });
@@ -498,6 +529,11 @@ impl App {
             self.reset_tikz_completion();
         }
     }
+}
+
+struct ActiveQuery {
+    key: (bool, u64, (usize, usize), u64),
+    context: Arc<TikzCompletionContext>,
 }
 
 #[derive(Clone, Copy)]

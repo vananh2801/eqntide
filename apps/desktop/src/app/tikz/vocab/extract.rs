@@ -58,119 +58,25 @@ impl ExtractMode {
 /// Extracts `\usepackage`, `\RequirePackage`, `\usetikzlibrary`, `\usepgfplotslibrary`, and `\input`.
 pub(super) fn extract_dependencies(source: &str) -> ExtractedDeps {
     let cleaned = strip_tex_comments(source);
-    let mut deps = ExtractedDeps::default();
-    let mut seen_packages = HashSet::new();
-    let mut seen_tikz = HashSet::new();
-    let mut seen_pgfplots = HashSet::new();
-    let mut seen_inputs = HashSet::new();
-    let bytes = cleaned.as_bytes();
-    let mut pos = 0;
-
-    while pos < bytes.len() {
-        if bytes[pos] != b'\\' {
-            pos += 1;
-            continue;
-        }
-        let Some((control, after_cmd)) = read_control_word(&cleaned, pos) else {
-            pos += 1;
-            continue;
-        };
-        pos = after_cmd;
-        match control {
-            "usepackage" | "RequirePackage" => {
-                let mut cursor = skip_ws(&cleaned, pos);
-                if let Some((_, next)) = read_bracketed(&cleaned, cursor) {
-                    cursor = skip_ws(&cleaned, next);
-                }
-                if let Some((list, next)) = read_braced(&cleaned, cursor) {
-                    push_csv_names(list, &mut seen_packages, &mut deps.packages);
-                    pos = next;
-                }
-            }
-            "usetikzlibrary" => {
-                let cursor = skip_ws(&cleaned, pos);
-                if let Some((list, next)) = read_braced(&cleaned, cursor) {
-                    push_csv_names(list, &mut seen_tikz, &mut deps.tikz_libraries);
-                    pos = next;
-                }
-            }
-            "usepgfplotslibrary" => {
-                let cursor = skip_ws(&cleaned, pos);
-                if let Some((list, next)) = read_braced(&cleaned, cursor) {
-                    push_csv_names(list, &mut seen_pgfplots, &mut deps.pgfplots_libraries);
-                    pos = next;
-                }
-            }
-            "input" => {
-                let cursor = skip_ws(&cleaned, pos);
-                if let Some((target, next)) = read_braced(&cleaned, cursor) {
-                    let trimmed = target.trim();
-                    if is_safe_relative_input(trimmed) && seen_inputs.insert(trimmed.to_owned()) {
-                        deps.local_inputs.push(trimmed.to_owned());
-                    }
-                    pos = next;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    deps
+    extract_dependencies_cleaned(&cleaned)
 }
 
 /// Extracts user or package commands, environments, and TikZ style/option keys.
 pub(super) fn extract_symbols(source: &str, mode: ExtractMode) -> ExtractedSymbols {
     let cleaned = strip_tex_comments(source);
-    let mut state = Extractor::new(mode);
-    let bytes = cleaned.as_bytes();
-    let mut pos = 0;
+    extract_symbols_cleaned(&cleaned, mode)
+}
 
-    while pos < bytes.len() {
-        if bytes[pos] != b'\\' {
-            pos += 1;
-            continue;
-        }
-        let Some((control, after_cmd)) = read_control_word(&cleaned, pos) else {
-            pos += 1;
-            continue;
-        };
-        pos = after_cmd;
-        match control {
-            "newcommand" | "renewcommand" | "providecommand" | "DeclareRobustCommand" => {
-                pos = state.parse_latex_newcommand(&cleaned, pos);
-            }
-            "NewDocumentCommand"
-            | "RenewDocumentCommand"
-            | "ProvideDocumentCommand"
-            | "DeclareDocumentCommand" => {
-                pos = state.parse_xparse_command(&cleaned, pos);
-            }
-            "DeclareMathOperator" => {
-                pos = state.parse_math_operator(&cleaned, pos);
-            }
-            "newenvironment" | "renewenvironment" | "provideenvironment" => {
-                pos = state.parse_environment_def(&cleaned, pos);
-            }
-            "NewDocumentEnvironment"
-            | "RenewDocumentEnvironment"
-            | "ProvideDocumentEnvironment"
-            | "DeclareDocumentEnvironment" => {
-                pos = state.parse_environment_def(&cleaned, pos);
-            }
-            "tikzset" | "pgfplotsset" | "ctikzset" | "tikzcdset" | "pgfkeys" => {
-                pos = state.parse_key_block(&cleaned, pos);
-            }
-            "tikzstyle" => {
-                pos = state.parse_tikzstyle(&cleaned, pos);
-            }
-            "def" | "gdef" | "edef" | "xdef" | "let" => {
-                pos = state.parse_tex_primitive_def(&cleaned, pos);
-            }
-            _ => {}
-        }
-    }
-
-    state.finish()
+/// Extracts both dependencies and symbols while stripping TeX comments only once.
+pub(super) fn extract_dependencies_and_symbols(
+    source: &str,
+    mode: ExtractMode,
+) -> (ExtractedDeps, ExtractedSymbols) {
+    let cleaned = strip_tex_comments(source);
+    (
+        extract_dependencies_cleaned(&cleaned),
+        extract_symbols_cleaned(&cleaned, mode),
+    )
 }
 
 struct Extractor {
@@ -346,7 +252,124 @@ impl Extractor {
     }
 }
 
+fn extract_dependencies_cleaned(cleaned: &str) -> ExtractedDeps {
+    let mut deps = ExtractedDeps::default();
+    let mut seen_packages = HashSet::new();
+    let mut seen_tikz = HashSet::new();
+    let mut seen_pgfplots = HashSet::new();
+    let mut seen_inputs = HashSet::new();
+    let bytes = cleaned.as_bytes();
+    let mut pos = 0;
+
+    while pos < bytes.len() {
+        if bytes[pos] != b'\\' {
+            pos += 1;
+            continue;
+        }
+        let Some((control, after_cmd)) = read_control_word(cleaned, pos) else {
+            pos += 1;
+            continue;
+        };
+        pos = after_cmd;
+        match control {
+            "usepackage" | "RequirePackage" => {
+                let mut cursor = skip_ws(cleaned, pos);
+                if let Some((_, next)) = read_bracketed(cleaned, cursor) {
+                    cursor = skip_ws(cleaned, next);
+                }
+                if let Some((list, next)) = read_braced(cleaned, cursor) {
+                    push_csv_names(list, &mut seen_packages, &mut deps.packages);
+                    pos = next;
+                }
+            }
+            "usetikzlibrary" => {
+                let cursor = skip_ws(cleaned, pos);
+                if let Some((list, next)) = read_braced(cleaned, cursor) {
+                    push_csv_names(list, &mut seen_tikz, &mut deps.tikz_libraries);
+                    pos = next;
+                }
+            }
+            "usepgfplotslibrary" => {
+                let cursor = skip_ws(cleaned, pos);
+                if let Some((list, next)) = read_braced(cleaned, cursor) {
+                    push_csv_names(list, &mut seen_pgfplots, &mut deps.pgfplots_libraries);
+                    pos = next;
+                }
+            }
+            "input" => {
+                let cursor = skip_ws(cleaned, pos);
+                if let Some((target, next)) = read_braced(cleaned, cursor) {
+                    let trimmed = target.trim();
+                    if is_safe_relative_input(trimmed) && seen_inputs.insert(trimmed.to_owned()) {
+                        deps.local_inputs.push(trimmed.to_owned());
+                    }
+                    pos = next;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    deps
+}
+
+fn extract_symbols_cleaned(cleaned: &str, mode: ExtractMode) -> ExtractedSymbols {
+    let mut state = Extractor::new(mode);
+    let bytes = cleaned.as_bytes();
+    let mut pos = 0;
+
+    while pos < bytes.len() {
+        if bytes[pos] != b'\\' {
+            pos += 1;
+            continue;
+        }
+        let Some((control, after_cmd)) = read_control_word(cleaned, pos) else {
+            pos += 1;
+            continue;
+        };
+        pos = after_cmd;
+        match control {
+            "newcommand" | "renewcommand" | "providecommand" | "DeclareRobustCommand" => {
+                pos = state.parse_latex_newcommand(cleaned, pos);
+            }
+            "NewDocumentCommand"
+            | "RenewDocumentCommand"
+            | "ProvideDocumentCommand"
+            | "DeclareDocumentCommand" => {
+                pos = state.parse_xparse_command(cleaned, pos);
+            }
+            "DeclareMathOperator" => {
+                pos = state.parse_math_operator(cleaned, pos);
+            }
+            "newenvironment" | "renewenvironment" | "provideenvironment" => {
+                pos = state.parse_environment_def(cleaned, pos);
+            }
+            "NewDocumentEnvironment"
+            | "RenewDocumentEnvironment"
+            | "ProvideDocumentEnvironment"
+            | "DeclareDocumentEnvironment" => {
+                pos = state.parse_environment_def(cleaned, pos);
+            }
+            "tikzset" | "pgfplotsset" | "ctikzset" | "tikzcdset" | "pgfkeys" => {
+                pos = state.parse_key_block(cleaned, pos);
+            }
+            "tikzstyle" => {
+                pos = state.parse_tikzstyle(cleaned, pos);
+            }
+            "def" | "gdef" | "edef" | "xdef" | "let" => {
+                pos = state.parse_tex_primitive_def(cleaned, pos);
+            }
+            _ => {}
+        }
+    }
+
+    state.finish()
+}
+
 fn extend_unique_items(target: &mut Vec<TikzCompletionItem>, incoming: Vec<TikzCompletionItem>) {
+    if incoming.is_empty() {
+        return;
+    }
     let mut seen: HashSet<String> = target
         .iter()
         .map(|item| item.match_text.as_ref().to_owned())
