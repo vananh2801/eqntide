@@ -5,6 +5,18 @@ All notable changes to EqnTide are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.5] - 2026-12-30
+
+### Added
+- **TikZ previews and standalone `.tex` exports** now include fallback definitions for commands such as `\underhat`, `\enclose`, and `\cancel` only when the figure uses them. Packages and macros you define in the template take precedence.
+
+### Changed
+- **TikZ completion** now draws math suggestions from the equation editor’s command catalog. For equally close matches, standard LaTeX commands appear before compatibility macros. Accepting a suggestion preserves the spelling of commands such as `\implies` and `\bar`, and `\matrix` stays a TikZ command.
+- **Equation editor** suggestions and palette templates now use standard LaTeX for boxed expressions, named functions, and double overlines and underlines. The `\operatorname` and `\hspace` snippets start with empty arguments.
+
+### Fixed
+- Completing `\textstyle` or `\displaystyle` now inserts a valid group in both LaTeX source and the equation canvas, keeping the style local to the expression.
+
 ## [1.17.4] - 2026-12-30
 
 ### Added
