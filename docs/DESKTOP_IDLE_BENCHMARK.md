@@ -563,3 +563,29 @@ of one logical processor and P95 wheel to present from 4.06 to 3.39 ms.
 P95 frame interval went from 18.61 to 18.70 ms. All trials received 120
 events, painted 420 times in six seconds and had no paints during recovery.
 Median travel differed by less than 0.03%.
+
+## TikZ desktop replay
+
+On Linux with Xvfb, xvfb-run, xauth, xdotool, xmessage, a local TeX distribution
+and a PNG converter, run from the repository root.
+
+~~~bash
+cargo build --release --locked -p eqntide-desktop
+dbus-run-session -- python3 scripts/benchmarks/tikz_replay.py target/release/eqntide-desktop --renderer software --lines 1000
+~~~
+
+The driver starts a private X server and temporary configuration, loads a
+1,000-entry CWL dictionary, types and accepts a command, restores the buffer,
+scrolls, cancels a job, compiles with local TeX, zooms and drags the result.
+Use 100, 1000 or 5000 lines and software, wgpu or glow. Add
+`--idle 30` for three settled intervals. Each interval's end checkpoint can
+wake the desktop once. This X11 fixture produces two wheel events per detent.
+Keep the display and device mapping fixed for each pair.
+
+The JSON output gives time samples as [count, median, p95] in microseconds,
+CPU as percent of one core, process memory in KiB and disk writes in bytes.
+Input latency ends at the next TikZ UI sample. Intervals include input gaps.
+Glow lacks native runner event timestamps. Neither measurement gives display
+latency. Compare the actual GPU log and use `check_pair` to reject mismatched
+runs. Alternate baseline and candidate order after warm-up. Keep unavailable
+device counters, interrupted runs and real hardware results separate.
