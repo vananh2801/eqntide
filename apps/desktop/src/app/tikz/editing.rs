@@ -56,8 +56,10 @@ pub(super) fn insert_text(
 ) -> (String, CCursorRange) {
     let selection = selected_bytes(text, cursor);
     let caret = text[..selection.start].chars().count() + inserted.chars().count();
-    let mut after = text.to_owned();
-    after.replace_range(selection, inserted);
+    let mut after = String::with_capacity(text.len() - selection.len() + inserted.len());
+    after.push_str(&text[..selection.start]);
+    after.push_str(inserted);
+    after.push_str(&text[selection.end..]);
     let cursor = CCursorRange::one(CCursor::new(caret));
     if typed && inserted.ends_with('}') {
         if let Some(aligned) = align_typed_closer(&after, cursor) {
@@ -87,8 +89,10 @@ pub(super) fn align_typed_closer(
     if leading == matching_indent {
         return None;
     }
-    let mut after = text.to_owned();
-    after.replace_range(start..start + leading.len(), matching_indent);
+    let mut after = String::with_capacity(text.len() - leading.len() + matching_indent.len());
+    after.push_str(&text[..start]);
+    after.push_str(matching_indent);
+    after.push_str(&text[start + leading.len()..]);
     let end = end - leading.len() + matching_indent.len();
     let cursor = CCursorRange::one(CCursor::new(after[..end].chars().count()));
     Some((after, cursor))
@@ -102,14 +106,15 @@ pub(super) fn apply_single_step_edit(
     after_cursor: CCursorRange,
 ) {
     if *text != after {
+        let _timer = super::metrics::Stage::start("tikz-history");
         let before_cursor = editor_cursor(text, state);
         let mut undoer = state.undoer();
         let before_state = (before_cursor, std::mem::take(text));
         undoer.add_undo(&before_state);
         let after_state = (after_cursor, after);
-        // Feeding a changed state clears any redo branch before we pin the new undo point.
+        // A mismatched redo target clears the stale redo stack without cloning `after_state`.
         if undoer.has_redo(&before_state) {
-            undoer.feed_state(0.0, &after_state);
+            let _ = undoer.redo(&after_state);
         }
         undoer.add_undo(&after_state);
         state.set_undoer(undoer);
@@ -152,7 +157,24 @@ fn edit_lines(
         _ => false,
     };
 
-    let mut after = String::with_capacity(text.len());
+    if block.split('\n').all(|line| {
+        let (range, replacement) = line_edit(line, command, uncomment);
+        range.is_empty() && replacement.is_empty()
+    }) {
+        return None;
+    }
+
+    let growth = match command {
+        EditCommand::Indent => INDENT.len(),
+        EditCommand::ToggleComment if !uncomment => 1,
+        _ => 0,
+    };
+    let extra = if growth == 0 {
+        0
+    } else {
+        growth * (block.matches('\n').count() + 1)
+    };
+    let mut after = String::with_capacity(text.len() + extra);
     after.push_str(&text[..start]);
     let mut caret = selection.start;
     for (index, line) in block.split('\n').enumerate() {
@@ -171,9 +193,7 @@ fn edit_lines(
     }
     let block_end = after.len() + usize::from(trailing_line_excluded);
     after.push_str(&text[end..]);
-    if after == text {
-        return None;
-    }
+    debug_assert_ne!(after, text);
 
     let after_cursor = if selection.is_empty() {
         let mut caret_cursor = cursor.primary;
@@ -219,22 +239,23 @@ fn line_edit(line: &str, command: EditCommand, uncomment: bool) -> (Range<usize>
 }
 
 fn insert_newline(text: &str, selection: Range<usize>) -> (String, CCursorRange) {
-    let mut after = text.to_owned();
-    after.replace_range(selection.clone(), "");
-    let caret = selection.start;
-    let start = line_start(&after, caret);
-    let end = line_end(&after, caret);
-    let left = &after[start..caret];
-    let right = &after[caret..end];
+    let start = line_start(text, selection.start);
+    let line_end_pos = line_end(text, selection.end);
+    let left = &text[start..selection.start];
+    let right = &text[selection.end..line_end_pos];
     let leading = indentation(left);
-    let prior = &after[..start];
-    let newline = if after[end..].starts_with('\n') && after[..end].ends_with('\r')
-        || prior.ends_with("\r\n")
-    {
-        "\r\n"
+    let prior = &text[..start];
+    let crlf_before_end = if right.is_empty() {
+        text[..selection.start].ends_with('\r')
     } else {
-        "\n"
+        right.ends_with('\r')
     };
+    let newline =
+        if (text[line_end_pos..].starts_with('\n') && crlf_before_end) || prior.ends_with("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
     let aligned = leading_closer(left)
         .and_then(|marker| opener_indent(prior, marker.name))
         .unwrap_or(leading);
@@ -243,27 +264,43 @@ fn insert_newline(text: &str, selection: Range<usize>) -> (String, CCursorRange)
         track_environment(&mut openers, marker, aligned);
     }
     let extra = if openers.is_empty() { "" } else { INDENT };
+    let left_body = &left[leading.len()..];
 
-    let mut replacement = format!(
-        "{aligned}{}{newline}{aligned}{extra}",
-        &left[leading.len()..]
-    );
-    let mut new_caret = start + replacement.len();
-    let mut replace_end = caret;
+    let mut next_indent_head = aligned;
+    let mut next_indent_tail = extra;
+    let mut split_closer_indent: Option<&str> = None;
+    let mut replace_end = selection.end;
     if let Some(marker) = leading_closer(right) {
         if openers.last().is_some_and(|(name, _)| *name == marker.name) {
             // Splitting a paired opener and closer leaves the caret on the indented body line.
-            replacement.push_str(newline);
-            replacement.push_str(aligned);
+            split_closer_indent = Some(aligned);
             replace_end += marker.start;
-        } else if let Some(indent) = opener_indent(&after[..caret], marker.name) {
-            replacement.truncate(replacement.len() - aligned.len() - extra.len());
-            replacement.push_str(indent);
+        } else if let Some(indent) = opener_indent(&text[..selection.start], marker.name) {
+            next_indent_head = indent;
+            next_indent_tail = "";
             replace_end += marker.start;
-            new_caret = start + replacement.len();
         }
     }
-    after.replace_range(start..replace_end, &replacement);
+
+    let inserted_len = aligned.len()
+        + left_body.len()
+        + newline.len()
+        + next_indent_head.len()
+        + next_indent_tail.len()
+        + split_closer_indent.map_or(0, |indent| newline.len() + indent.len());
+    let mut after = String::with_capacity(start + inserted_len + (text.len() - replace_end));
+    after.push_str(&text[..start]);
+    after.push_str(aligned);
+    after.push_str(left_body);
+    after.push_str(newline);
+    after.push_str(next_indent_head);
+    after.push_str(next_indent_tail);
+    let new_caret = after.len();
+    if let Some(indent) = split_closer_indent {
+        after.push_str(newline);
+        after.push_str(indent);
+    }
+    after.push_str(&text[replace_end..]);
     let cursor = CCursorRange::one(CCursor::new(after[..new_caret].chars().count()));
     (after, cursor)
 }
@@ -523,24 +560,75 @@ mod tests {
     }
 
     #[test]
-    fn a_new_edit_discards_an_undone_branch() {
-        let mut text = "x".to_owned();
+    fn a_new_edit_discards_an_undone_branch_and_preserves_selection_direction() {
+        let mut text = "Tiếng\nViệt".to_owned();
         let mut state = TextEditState::default();
-        let before = editor_cursor(&text, &state);
-        let (after, cursor) = edit(&text, before, EditCommand::Indent).unwrap();
-        apply_single_step_edit(&mut text, &mut state, after, cursor);
+        let forward = CCursorRange::two(CCursor::new(1), CCursor::new(8));
+        state.cursor.set_char_range(Some(forward));
+
+        let (after, indented_cursor) = edit(&text, forward, EditCommand::Indent).unwrap();
+        assert_eq!(usize::from(indented_cursor.primary.index), 14);
+        assert_eq!(usize::from(indented_cursor.secondary.index), 0);
+        apply_single_step_edit(&mut text, &mut state, after, indented_cursor);
+
         let mut undoer = state.undoer();
-        let (restored_cursor, restored_text) = undoer.undo(&(cursor, text)).unwrap().clone();
-        assert_eq!(restored_text, "x");
-        assert_eq!(restored_cursor, before);
+        let (restored_cursor, restored_text) =
+            undoer.undo(&(indented_cursor, text)).unwrap().clone();
+        assert_eq!(restored_text, "Tiếng\nViệt");
+        assert_eq!(restored_cursor, forward);
+        assert!(undoer.has_redo(&(restored_cursor, restored_text.clone())));
 
         text = restored_text;
         state.cursor.set_char_range(Some(restored_cursor));
         state.set_undoer(undoer);
-        let (after, cursor) = edit(&text, before, EditCommand::ToggleComment).unwrap();
-        apply_single_step_edit(&mut text, &mut state, after, cursor);
+        let (after, commented_cursor) =
+            edit(&text, restored_cursor, EditCommand::ToggleComment).unwrap();
+        apply_single_step_edit(&mut text, &mut state, after, commented_cursor);
+
         let mut undoer = state.undoer();
-        let restored = undoer.undo(&(cursor, text)).unwrap().clone();
-        assert_eq!(undoer.redo(&restored).unwrap().1, "%x");
+        assert!(!undoer.has_redo(&(commented_cursor, text.clone())));
+        let restored = undoer.undo(&(commented_cursor, text)).unwrap().clone();
+        assert_eq!(restored.1, "Tiếng\nViệt");
+        assert_eq!(restored.0, forward);
+        let redone = undoer.redo(&restored).unwrap();
+        assert_eq!(redone.1, "%Tiếng\n%Việt");
+        assert_eq!(redone.0, commented_cursor);
+    }
+
+    #[test]
+    fn insert_text_handles_vietnamese_unicode_and_closer_reindent() {
+        let text = "\t\\begin{scope}\n    \\end{scope";
+        let end = text.chars().count();
+        let (after, cursor) = insert_text(text, CCursorRange::one(CCursor::new(end)), "}", true);
+        assert_eq!(after, "\t\\begin{scope}\n\t\\end{scope}");
+        assert_eq!(cursor.primary, CCursor::end_of_str(&after));
+
+        let selected = CCursorRange::two(CCursor::new(0), CCursor::new(2));
+        let (after, cursor) = insert_text("ab cuối", selected, "Tiếng Việt", false);
+        assert_eq!(after, "Tiếng Việt cuối");
+        assert_eq!(
+            usize::from(cursor.primary.index),
+            "Tiếng Việt".chars().count()
+        );
+    }
+
+    #[test]
+    fn noop_block_edits_return_none_and_split_newline_handles_crlf() {
+        let plain = "alpha\nbeta";
+        let all = CCursorRange::two(CCursor::new(0), CCursor::new(plain.chars().count()));
+        assert!(edit(plain, all, EditCommand::Outdent).is_none());
+        assert!(edit(plain, all, EditCommand::Uncomment).is_none());
+        assert!(edit("  \n\t", all, EditCommand::ToggleComment).is_none());
+
+        let crlf = "  \\begin{scope}\r\n  \\draw;";
+        let at = crlf.find("\\draw").unwrap();
+        let (after, cursor) = edit(
+            crlf,
+            CCursorRange::one(CCursor::new(at)),
+            EditCommand::Enter,
+        )
+        .unwrap();
+        assert_eq!(after, "  \\begin{scope}\r\n  \r\n  \\draw;");
+        assert_eq!(usize::from(cursor.primary.index), at + 4);
     }
 }

@@ -69,6 +69,7 @@ impl App {
                 self.draw_tikz_preview(ui, tokens);
             });
             self.register_zone_rect(ZoneKind::TikzPreview, preview_resp.rect);
+            self.sample_tikz();
         });
     }
 
@@ -132,6 +133,7 @@ impl App {
             }
             input = Default::default();
         }
+        self.tikz.layout.select_buffer(editing_template);
         if editing_template {
             if let Some(error) = &self.tikz.template_error {
                 let message = error.localized(self.persisted.language);
@@ -185,16 +187,9 @@ impl App {
                         .template_draft
                         .as_deref()
                         .unwrap_or(&self.tikz.source.code);
-                    let gutter_width = self.tikz.layout.gutter_width(ui, active_text, &font);
+                    let (gutter_width, before_digits) =
+                        self.tikz.layout.gutter_width(ui, active_text, &font);
                     let before_revision = self.tikz.layout.revision();
-                    let before_digits = self
-                        .tikz
-                        .layout
-                        .analysis(active_text)
-                        .line_starts
-                        .len()
-                        .max(1)
-                        .ilog10();
                     let viewport = ui.clip_rect();
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
@@ -270,6 +265,9 @@ impl App {
             });
         let (mut editor, viewport, before_revision, before_digits) = frame_resp.inner;
         let editor_resp = &editor.response;
+        crate::perf::diagnostics::scroll_sample("tikz-scroll", || {
+            serde_json::json!(editor.galley_pos.y)
+        });
         if align_typed_closer && editor_resp.changed() && editor_resp.has_focus() {
             let text = self.tikz.active_text_mut();
             let cursor = editing::editor_cursor(text, &editor.state);
@@ -279,7 +277,7 @@ impl App {
                 ui.ctx().request_repaint();
             }
         }
-        let after_digits = {
+        let after_digits = if editor_resp.changed() {
             let active_text = self
                 .tikz
                 .template_draft
@@ -292,6 +290,8 @@ impl App {
                 .len()
                 .max(1)
                 .ilog10()
+        } else {
+            before_digits
         };
         if after_digits != before_digits {
             ui.ctx()

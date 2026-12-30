@@ -341,6 +341,7 @@ impl App {
         }
         app.preferences.ui_language_sync_target = Some(UiLanguageSyncTarget::User);
         app.sync_ui_language();
+        app.init_tikz_fixture();
         app
     }
 
@@ -714,6 +715,9 @@ impl App {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         for event in &mut raw_input.events {
+            if matches!(event, egui::Event::MouseWheel { .. }) {
+                crate::perf::diagnostics::count("delivered-wheel");
+            }
             if let egui::Event::Paste(text) = event {
                 if text.contains(['\r', '\u{000b}']) {
                     *text = eqntide::latex::normalize_source_lines(text);

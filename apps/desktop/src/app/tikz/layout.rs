@@ -8,6 +8,7 @@ use crate::theme::{CanvasPalette, ThemeTokens};
 use eframe::egui::{self, layers::ShapeIdx, text_edit::TextEditOutput, Align2, FontId, Rect};
 use std::{borrow::Cow, sync::Arc};
 
+const BLOCK_LINES: usize = 64;
 const GUTTER_PADDING: f32 = 8.0;
 const WRAP_INDENT_TAB: &str = "  ";
 
@@ -15,9 +16,11 @@ const WRAP_INDENT_TAB: &str = "  ";
 #[derive(Default)]
 pub(super) struct TikzLayout {
     source: String,
+    template: bool,
     revision: u64,
     scan: Option<TikzScan>,
     layout: Option<MeasuredLayout>,
+    blocks: Vec<Arc<egui::Galley>>,
     digit: Option<Arc<egui::Galley>>,
     colors: Option<(ThemeColorKey, TikzSyntaxPalette)>,
     #[cfg(test)]
@@ -32,9 +35,20 @@ impl TikzLayout {
         self.revision
     }
 
+    /// Separates code and template revisions even when both contain the same text.
+    pub(super) fn select_buffer(&mut self, template: bool) {
+        if self.template != template {
+            self.template = template;
+            self.scan = None;
+            self.blocks.clear();
+            self.layout = None;
+        }
+    }
+
     /// Reuses the scan until the source buffer has different contents.
     pub(super) fn analysis(&mut self, source: &str) -> &TikzScan {
         if self.scan.is_none() || self.source != source {
+            let _timer = super::metrics::Stage::start("tikz-scan");
             self.source.clear();
             self.source.push_str(source);
             self.revision = self.revision.wrapping_add(1);
@@ -64,7 +78,12 @@ impl TikzLayout {
     }
 
     /// Measures a gutter sized to the exact digit count of the highest logical line number.
-    pub(super) fn gutter_width(&mut self, ui: &egui::Ui, source: &str, font: &FontId) -> f32 {
+    pub(super) fn gutter_width(
+        &mut self,
+        ui: &egui::Ui,
+        source: &str,
+        font: &FontId,
+    ) -> (f32, u32) {
         let count = self.analysis(source).line_starts.len().max(1);
         let digits = (count.ilog10() + 1) as usize;
         let (digit, sample) = ui.fonts_mut(|fonts| {
@@ -73,18 +92,14 @@ impl TikzLayout {
                 fonts.layout_no_wrap("0".repeat(digits), font.clone(), egui::Color32::WHITE);
             (digit, sample)
         });
-        // This small galley uses egui's cache and changes identity when its font atlas is rebuilt.
-        if self
-            .digit
-            .as_ref()
-            .is_some_and(|previous| !Arc::ptr_eq(previous, &digit))
-        {
-            self.layout = None;
-        }
-        let text_width = sample.size().x.max(digit.size().x * digits as f32);
+        self.invalidate_on_font_atlas_change(digit);
+        let text_width = sample.size().x.max(
+            self.digit
+                .as_ref()
+                .map_or(0.0, |cached| cached.size().x * digits as f32),
+        );
         let width = (text_width + 2.0 * GUTTER_PADDING).ceil();
-        self.digit = Some(digit);
-        width
+        (width, count.ilog10())
     }
 
     /// Lays out the original text with syntax colors, preserving whitespace and wrapping.
@@ -97,6 +112,15 @@ impl TikzLayout {
         colors: (ThemeColorKey, TikzSyntaxPalette),
     ) -> Arc<egui::Galley> {
         self.analysis(source);
+        let wrap_width = if wrap_width.is_finite() {
+            wrap_width.round()
+        } else {
+            wrap_width
+        };
+        let digit = ui.fonts_mut(|fonts| {
+            fonts.layout_no_wrap("0".to_owned(), font.clone(), egui::Color32::WHITE)
+        });
+        self.invalidate_on_font_atlas_change(digit);
         let scale = ui.ctx().pixels_per_point();
         let key = LayoutKey {
             wrap_width: wrap_width.to_bits(),
@@ -108,6 +132,7 @@ impl TikzLayout {
         if let Some(cached) = self.layout.as_ref().filter(|cached| cached.key == key) {
             return Arc::clone(&cached.galley);
         }
+        let _timer = super::metrics::Stage::start("tikz-layout");
 
         let galley = ui.fonts_mut(|fonts| {
             let line_height = fonts.row_height(font) + f32::from_bits(key.extra_line_spacing);
@@ -119,6 +144,8 @@ impl TikzLayout {
             };
             let scan = self.scan.as_ref().expect("analysis initialized");
             let mut job = egui::text::LayoutJob {
+                text: String::with_capacity(source.len()),
+                sections: Vec::with_capacity(scan.spans.len()),
                 wrap: egui::text::TextWrapping {
                     max_width: wrap_width,
                     ..Default::default()
@@ -133,16 +160,22 @@ impl TikzLayout {
             if job.sections.is_empty() {
                 job.append("", 0.0, format(TikzTokenKind::Plain));
             }
-            let base = fonts.layout_job(job);
             let wrap = WrapContext {
                 source,
                 scan,
+                lines: 0..scan.line_starts.len(),
                 wrap_width,
                 font,
                 line_height,
                 scale,
             };
-            apply_hanging_wrap_indent(fonts, base, &wrap, &format)
+            if scan.line_starts.len() <= BLOCK_LINES {
+                self.blocks.clear();
+                let base = fonts.layout_job(job);
+                apply_hanging_wrap_indent(fonts, base, &wrap, &format)
+            } else {
+                layout_blocks(fonts, job, wrap, &format, &mut self.blocks)
+            }
         });
         self.layout = Some(MeasuredLayout {
             first_rows: logical_first_rows(&galley),
@@ -235,6 +268,18 @@ impl TikzLayout {
             );
         }
     }
+    fn invalidate_on_font_atlas_change(&mut self, digit: Arc<egui::Galley>) {
+        // This small galley uses egui's cache and changes identity when its font atlas is rebuilt.
+        if self
+            .digit
+            .as_ref()
+            .is_some_and(|previous| !Arc::ptr_eq(previous, &digit))
+        {
+            self.layout = None;
+            self.blocks.clear();
+        }
+        self.digit = Some(digit);
+    }
 }
 
 #[derive(PartialEq)]
@@ -253,6 +298,7 @@ struct MeasuredLayout {
 }
 
 struct WrapContext<'a> {
+    lines: std::ops::Range<usize>,
     source: &'a str,
     scan: &'a TikzScan,
     wrap_width: f32,
@@ -285,17 +331,77 @@ fn highlight_role(kind: TikzTokenKind) -> TikzHighlightRole {
     }
 }
 
+// egui can evict paragraph layouts between edits. Retain only the current
+// styled blocks and check their complete formatting after every source scan.
+fn layout_blocks(
+    fonts: &mut egui::epaint::FontsView<'_>,
+    job: egui::text::LayoutJob,
+    mut wrap: WrapContext<'_>,
+    format: &impl Fn(TikzTokenKind) -> egui::TextFormat,
+    blocks: &mut Vec<Arc<egui::Galley>>,
+) -> Arc<egui::Galley> {
+    let starts = &wrap.scan.line_starts;
+    let mut first = 0;
+    let mut index = 0;
+    while first < starts.len() {
+        let mut next = (first + BLOCK_LINES).min(starts.len());
+        if next + 1 == starts.len() && starts[next] == wrap.source.len() {
+            next += 1;
+        }
+        let start = starts[first];
+        let end = starts.get(next).map_or(job.text.len(), |offset| offset - 1);
+        let mut block = egui::text::LayoutJob {
+            text: String::with_capacity(end - start),
+            wrap: job.wrap.clone(),
+            first_row_min_height: job.first_row_min_height,
+            keep_trailing_whitespace: true,
+            ..Default::default()
+        };
+        let section = job
+            .sections
+            .partition_point(|part| part.byte_range.end.0 <= start);
+        for part in &job.sections[section..] {
+            let range = &part.byte_range;
+            if range.start.0 >= end {
+                break;
+            }
+            let slice_start = start.max(range.start.0);
+            let slice_end = end.min(range.end.0);
+            if slice_start < slice_end {
+                block.append(&job.text[slice_start..slice_end], 0.0, part.format.clone());
+            }
+        }
+        let reuse = blocks.get(index).is_some_and(|previous| {
+            *previous.job == block && previous.pixels_per_point == wrap.scale
+        });
+        if !reuse {
+            wrap.lines = first..next;
+            let base = fonts.layout_job(block);
+            let measured = apply_hanging_wrap_indent(fonts, base, &wrap, format);
+            if let Some(slot) = blocks.get_mut(index) {
+                *slot = measured;
+            } else {
+                blocks.push(measured);
+            }
+        }
+        first = next;
+        index += 1;
+    }
+    blocks.truncate(index);
+    Arc::new(egui::Galley::concat(Arc::new(job), blocks, wrap.scale))
+}
+
 fn apply_hanging_wrap_indent(
     fonts: &mut egui::epaint::FontsView<'_>,
     mut galley: Arc<egui::Galley>,
     wrap: &WrapContext<'_>,
     format: &impl Fn(TikzTokenKind) -> egui::TextFormat,
 ) -> Arc<egui::Galley> {
-    if !wrap.wrap_width.is_finite() || galley.rows.len() <= wrap.scan.line_starts.len() {
+    if !wrap.wrap_width.is_finite() || galley.rows.len() <= wrap.lines.len() {
         return galley;
     }
     let first_rows = logical_first_rows(&galley);
-    if first_rows.len() != wrap.scan.line_starts.len() {
+    if first_rows.len() != wrap.lines.len() {
         return galley;
     }
     let tab_width = fonts
@@ -328,6 +434,7 @@ fn apply_hanging_wrap_indent(
             continue;
         }
 
+        let line_idx = line_idx + wrap.lines.start;
         let first_row = &galley.rows[row_start];
         let line_byte_start = wrap.scan.line_starts[line_idx];
         let line_byte_end = wrap

@@ -12,6 +12,7 @@ mod footer;
 mod header;
 mod highlight;
 mod layout;
+mod metrics;
 mod scanner;
 mod source;
 mod state;

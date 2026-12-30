@@ -23,6 +23,7 @@ use std::{
 
 mod export_cases;
 mod layout_cases;
+mod performance;
 
 const TEST_CODE: &str = r"\begin{tikzpicture}\draw (0,0) rectangle (2,1);\end{tikzpicture}";
 
