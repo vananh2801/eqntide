@@ -88,10 +88,11 @@ def parse_catalog() -> list[CatalogEntry]:
     tmpls_block = body.split("templates: [", 1)[1].split("commands: [", 1)[0]
 
     entries: list[CatalogEntry] = []
-    sym_re = re.compile(r'\("([^"]+)",\s*"([^"]+)",\s*"([^"]+)",\s*"([^"]+)",\s*"([^"]+)"\)')
-    tmpl_re = re.compile(r'\("([^"]+)",\s*"([^"]+)",\s*"([^"]+)",\s*"([^"]+)"\)')
+    # Skip completion metadata and honor template artwork overrides as in PALETTE.
+    sym_re = re.compile(r'\("([^"]+)",\s*"([^"]+)",\s*"([^"]+)",\s*"([^"]+)",\s*"[^"]+"\s*=>')
+    tmpl_re = re.compile(r'\("([^"]+)",\s*"([^"]+)",\s*"([^"]+)",\s*"([^"]+)"\)(?:\s*=>\s*"([^"]+)")?')
 
-    for group, name, glyph, label, _tag in sym_re.findall(syms_block):
+    for group, name, glyph, label in sym_re.findall(syms_block):
         entries.append(
             CatalogEntry(
                 id=f"symbol-{name}",
@@ -102,14 +103,14 @@ def parse_catalog() -> list[CatalogEntry]:
                 glyph=unescape_rust_str(glyph),
             )
         )
-    for tid, group, label, source in tmpl_re.findall(tmpls_block):
+    for tid, group, label, source, palette_source in tmpl_re.findall(tmpls_block):
         entries.append(
             CatalogEntry(
                 id=f"{group}-{tid}",
                 group=group,
                 tid=tid,
                 label=unescape_rust_str(label),
-                source=unescape_rust_str(source),
+                source=unescape_rust_str(palette_source or source),
                 glyph=None,
             )
         )
