@@ -30,6 +30,7 @@ impl App {
 
     /// Saves the active diagram, compiling only when the requested format needs it.
     pub(in crate::app) fn save_tikz(&mut self) {
+        self.reset_tikz_completion();
         if self.office.busy || self.tikz.job.is_some() {
             return;
         }
@@ -50,12 +51,7 @@ impl App {
         }
 
         let format = self.persisted.tikz_save_format;
-        let extension = format.extension();
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(self.tr(format.save_label()), &[extension])
-            .set_file_name(format!("diagram.{extension}"))
-            .save_file()
-        else {
+        let Some(path) = self.choose_tikz_export_path(format) else {
             self.office.pending = None;
             return;
         };
@@ -173,6 +169,18 @@ impl App {
             }
             ui.ctx().request_repaint();
         }
+    }
+
+    fn choose_tikz_export_path(&mut self, format: TikzSaveFormat) -> Option<PathBuf> {
+        #[cfg(test)]
+        if let Some(path) = self.tikz.export_path.take() {
+            return Some(path);
+        }
+        let extension = format.extension();
+        rfd::FileDialog::new()
+            .add_filter(self.tr(format.save_label()), &[extension])
+            .set_file_name(format!("diagram.{extension}"))
+            .save_file()
     }
 }
 

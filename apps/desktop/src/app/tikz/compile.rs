@@ -98,6 +98,13 @@ impl App {
 
     /// Compiles the current source when explicitly requested.
     pub(in crate::app) fn start_tikz_preview(&mut self) {
+        self.dismiss_tikz_completion();
+        if let Some(draft) = &self.tikz.template_draft {
+            if !super::template_modal::has_active_tikz_placeholder(draft) {
+                self.tikz.template_missing_placeholder_warning = true;
+                return;
+            }
+        }
         if self.tikz.job.is_none()
             && !self.tikz.source.code.trim().is_empty()
             && !self.has_blocking_modal()
@@ -111,11 +118,20 @@ impl App {
         if self.tikz.job.is_some() {
             return;
         }
+        let template = match purpose {
+            CompilePurpose::Preview => self
+                .tikz
+                .template_draft
+                .as_deref()
+                .unwrap_or(&self.tikz.source.template)
+                .to_owned(),
+            _ => self.tikz.source.template.clone(),
+        };
         let source = &mut self.tikz.source;
         source.dpi = source.dpi.clamp(72, 600);
         let request = TikzCompileRequest {
             code: source.code.clone(),
-            template: Some(source.template.clone()),
+            template: Some(template),
             engine: source.engine,
             dpi: source.dpi,
             background: source.background,

@@ -15,6 +15,8 @@ pub(in crate::app) enum MenuOwner {
     Command(usize, usize, String),
     /// LaTeX source box command suggestions for this active token owner key.
     SourceCommand(String),
+    /// TikZ suggestions for this token span and filtered prefix.
+    TikzCommand(usize, usize, String),
     /// Pin navigation, replacement, or keyboard movement.
     Pins(u8),
 }
@@ -32,6 +34,13 @@ impl MenuNavigation {
     pub(in crate::app) fn reset(&mut self) {
         self.held = None;
         self.owner = None;
+    }
+
+    /// Resets the hold if it belongs to the TikZ suggestion list.
+    pub(in crate::app) fn reset_tikz(&mut self) {
+        if matches!(self.owner, Some(MenuOwner::TikzCommand(..))) {
+            self.reset();
+        }
     }
 
     fn advance(
@@ -96,6 +105,14 @@ impl App {
     /// Routes each menu arrow once and schedules only the next held-key deadline.
     pub(in crate::app) fn route_menu_navigation(&mut self, ui: &egui::Ui) {
         let frame = ui.ctx().cumulative_frame_nr();
+        // TikZ routes after its local shortcuts and IME have had priority.
+        if self.navigation.tab == AppTab::Tikz {
+            let navigation = &mut self.navigation.menu_navigation;
+            if !matches!(navigation.owner, Some(MenuOwner::TikzCommand(..))) {
+                navigation.reset();
+            }
+            return;
+        }
         if self.navigation.menu_navigation.frame == Some(frame) {
             return;
         }
@@ -120,15 +137,7 @@ impl App {
                     MenuOwner::Command(token.start_byte, token.end_byte, token.prefix)
                 })
         };
-        let steps = ui.input_mut(|input| {
-            self.navigation.menu_navigation.advance(
-                owner,
-                frame,
-                input.time,
-                input.focused,
-                &mut input.events,
-            )
-        });
+        let steps = self.advance_menu_navigation(ui, owner, frame);
         for key in steps {
             if self.is_pin_picker_open() {
                 self.handle_pin_key(key, egui::Modifiers::NONE);
@@ -138,6 +147,38 @@ impl App {
                 self.handle_command_key(key, egui::Modifiers::NONE);
             }
         }
+        self.schedule_menu_navigation(ui);
+    }
+
+    /// Routes TikZ popup arrows after its higher-priority editor actions.
+    pub(in crate::app) fn route_tikz_menu_navigation(
+        &mut self,
+        ui: &egui::Ui,
+        owner: MenuOwner,
+    ) -> Vec<Key> {
+        let steps = self.advance_menu_navigation(ui, Some(owner), ui.ctx().cumulative_frame_nr());
+        self.schedule_menu_navigation(ui);
+        steps
+    }
+
+    fn advance_menu_navigation(
+        &mut self,
+        ui: &egui::Ui,
+        owner: Option<MenuOwner>,
+        frame: u64,
+    ) -> Vec<Key> {
+        ui.input_mut(|input| {
+            self.navigation.menu_navigation.advance(
+                owner,
+                frame,
+                input.time,
+                input.focused,
+                &mut input.events,
+            )
+        })
+    }
+
+    fn schedule_menu_navigation(&self, ui: &egui::Ui) {
         if let Some((_, deadline)) = self.navigation.menu_navigation.held {
             let remaining = ui.input(|input| (deadline - input.time).max(0.0));
             ui.ctx()

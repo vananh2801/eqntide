@@ -156,7 +156,7 @@ impl App {
         if self.office.queue.is_empty()
             || self.office.busy
             || self.office.pending.is_some()
-            || self.tikz.template_draft.is_some()
+            || self.tikz.template_missing_placeholder_warning
         {
             return;
         }

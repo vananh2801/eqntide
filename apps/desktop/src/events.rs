@@ -91,6 +91,10 @@ pub(crate) enum Event {
     Session(String, Result<serde_json::Value, StatusMessage>),
     Finished(Result<(), StatusMessage>),
     TikzCompiled(Box<crate::app::CompileCompletion>),
+    /// Results from the background TeX package scan.
+    TikzVocabLoaded(Box<crate::app::TikzVocabUpdate>),
+    /// User-selected completion files to import.
+    TikzCwlPaths(Vec<std::path::PathBuf>),
     Paths(Vec<std::path::PathBuf>),
     #[cfg(target_os = "linux")]
     FileDrag(smithay_clipboard::file_drag::Event),

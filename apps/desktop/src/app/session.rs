@@ -288,6 +288,15 @@ impl App {
             }
             self.tikz.cancel_compile();
             self.tikz.mark_clean();
+        } else if !save {
+            // An unfinished command keeps the equation dirty even after its XML is discarded.
+            self.dismiss_command_input();
+        } else if self.office.pending.is_some()
+            && (self.canvas_input.command_input.is_some() || self.source.draft_dirty)
+        {
+            // Let the user finish the pending equation before asking about the figure.
+            self.office.pending = None;
+            self.return_to_editor();
         }
         self.finish_equation_or_cancel(save);
     }
@@ -475,7 +484,7 @@ impl App {
             && self.matrix_dialog.is_none()
             && self.shortcut_ui.shortcut_conflict.is_none()
             && self.batch.batch_details.is_none()
-            && self.tikz.template_draft.is_none()
+            && !self.tikz.template_missing_placeholder_warning
     }
 
     /// Extracts `Ctrl+S` before child widgets see it so saving runs after frame edits settle.

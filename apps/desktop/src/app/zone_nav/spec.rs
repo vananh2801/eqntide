@@ -20,7 +20,8 @@ const EDITOR_ZONES: &[ZoneSpec] = &[
 ];
 
 const TIKZ_ZONES: &[ZoneSpec] = &[
-    ZoneSpec::standard(ZoneKind::TikzCode),
+    ZoneSpec::standard(ZoneKind::TikzHeader),
+    ZoneSpec::conditional(ZoneKind::TikzCode),
     ZoneSpec::standard(ZoneKind::TikzPreview),
     ZoneSpec::standard(ZoneKind::Footer),
     ZoneSpec::standard(ZoneKind::StatusBar),
@@ -54,7 +55,9 @@ pub(in crate::app) enum ZoneKind {
     EquationCanvas,
     /// Editor bottom LaTeX source box (Tab focus-locked).
     LatexSource,
-    /// TikZ source code pane.
+    /// TikZ left-pane header action bar (Add CWL/Template, Reset/Cancel/Save, or Add/Save).
+    TikzHeader,
+    /// TikZ left-pane editor or non-empty CWL file list below the header.
     TikzCode,
     /// TikZ raster preview pane.
     TikzPreview,

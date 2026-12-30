@@ -2,8 +2,8 @@
 
 use crate::commands::Command;
 use crate::i18n::{self, Language};
-use crate::theme::ThemeTokens;
-use crate::ui::{popup, scroll};
+use crate::theme::{self, ThemeTokens};
+use crate::ui::{controls, popup, scroll};
 use eframe::egui;
 
 const MAX_VISIBLE_ROWS: usize = popup::LATEX_POPUP_MAX_VISIBLE_ROWS;
@@ -44,6 +44,15 @@ pub(in crate::app) enum PopupOutcome {
     Idle,
     /// The user clicked the suggestion at this index.
     Accept(usize),
+}
+
+/// Generic single-line suggestion entry displayed by [`SuggestionPopup::draw_rows`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) struct SuggestionRow<'a> {
+    /// Primary token or syntax text shown at the start of the row.
+    pub(in crate::app) primary: &'a str,
+    /// Optional secondary description shown after spacing.
+    pub(in crate::app) secondary: &'a str,
 }
 
 /// Rendering inputs supplied by the popup owner.
@@ -88,6 +97,29 @@ impl SuggestionPopup<'_> {
                     command.name,
                     i18n::palette_item_label(language, command.label),
                 )
+            },
+        )
+    }
+
+    /// Draws generic suggestion rows without modifying their leading characters.
+    pub(in crate::app) fn draw_rows(
+        self,
+        ui: &mut egui::Ui,
+        rows: &[SuggestionRow<'_>],
+        selected: usize,
+        scroll_to_selected: bool,
+    ) -> PopupOutcome {
+        let tokens = self.tokens;
+        let row_height = self.layout.row_height;
+        self.draw_indexed(
+            ui,
+            rows.len(),
+            selected,
+            scroll_to_selected,
+            |ui, index, is_selected, row_width| {
+                let row = rows[index];
+                let item_text = format_suggestion_row(row.primary, row.secondary);
+                suggestion_row_button(ui, tokens, is_selected, row_width, row_height, item_text)
             },
         )
     }
@@ -149,5 +181,142 @@ impl SuggestionPopup<'_> {
         }
         ui.add(egui::Label::new(egui::RichText::new(self.hint).weak()).truncate());
         outcome
+    }
+}
+
+fn suggestion_row_button(
+    ui: &mut egui::Ui,
+    tokens: ThemeTokens,
+    is_selected: bool,
+    row_width: f32,
+    row_height: f32,
+    item_text: String,
+) -> egui::Response {
+    let button = egui::Button::selectable(is_selected, item_text)
+        .corner_radius(theme::COMPACT_CORNER_RADIUS)
+        .truncate()
+        .min_size(egui::Vec2::new(row_width, row_height));
+    if is_selected {
+        controls::with_selectable_style(ui, tokens, true, |ui| ui.add(button))
+    } else {
+        ui.add(button)
+    }
+}
+
+fn format_suggestion_row(primary: &str, secondary: &str) -> String {
+    if secondary.is_empty() {
+        sanitize_single_line(primary)
+    } else {
+        sanitize_single_line(&format!("{primary}   {secondary}"))
+    }
+}
+
+fn sanitize_single_line(raw: &str) -> String {
+    if raw.contains(['\r', '\n']) {
+        raw.chars()
+            .map(|ch| if matches!(ch, '\r' | '\n') { ' ' } else { ch })
+            .collect()
+    } else {
+        raw.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn collect_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn draw_rows_renders_generic_rows_and_footer_without_adding_backslash() {
+        let ctx = egui::Context::default();
+        let tokens = ThemeTokens::for_mode(false);
+        let rows = [
+            SuggestionRow {
+                primary: r"\draw",
+                secondary: "Draw path",
+            },
+            SuggestionRow {
+                primary: "tikzpicture",
+                secondary: "Environment",
+            },
+            SuggestionRow {
+                primary: "line width=",
+                secondary: "",
+            },
+        ];
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let layout = SuggestionListLayout::new(ui, 360.0);
+            let popup = SuggestionPopup {
+                layout,
+                scroll_id: "test-generic-rows",
+                tokens,
+                language: Language::default(),
+                hint: "Enter accept",
+            };
+            let outcome = popup.draw_rows(ui, &rows, 1, false);
+            assert_eq!(outcome, PopupOutcome::Idle);
+        });
+        output.textures_delta.clear();
+        let texts = collect_texts(&output.shapes);
+        assert!(texts.iter().any(|text| text == r"\draw   Draw path"));
+        assert!(texts.iter().any(|text| text == "tikzpicture   Environment"));
+        assert!(texts.iter().any(|text| text == "line width="));
+        assert!(texts.iter().any(|text| text == "Enter accept"));
+    }
+
+    #[test]
+    fn draw_rows_caps_visible_rows_at_five_with_virtual_scroll() {
+        let ctx = egui::Context::default();
+        let tokens = ThemeTokens::for_mode(true);
+        let rows: Vec<SuggestionRow<'_>> = [
+            ("alpha", "1"),
+            ("beta", "2"),
+            ("gamma", "3"),
+            ("delta", "4"),
+            ("epsilon", "5"),
+            ("zeta", "6"),
+            ("eta", "7"),
+        ]
+        .into_iter()
+        .map(|(primary, secondary)| SuggestionRow { primary, secondary })
+        .collect();
+        let mut measured_height = 0.0;
+        let mut max_height = 0.0;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let layout = SuggestionListLayout::new(ui, 360.0);
+            max_height = layout.max_height();
+            measured_height = layout.height(rows.len());
+            let popup = SuggestionPopup {
+                layout,
+                scroll_id: "test-virtual-rows",
+                tokens,
+                language: Language::default(),
+                hint: "Hint",
+            };
+            assert_eq!(popup.draw_rows(ui, &rows, 0, true), PopupOutcome::Idle);
+        });
+        output.textures_delta.clear();
+        assert_eq!(measured_height, max_height);
+        let texts = collect_texts(&output.shapes);
+        assert!(texts.iter().any(|text| text == "alpha   1"));
+        assert!(!texts.iter().any(|text| text == "eta   7"));
+    }
+
+    #[test]
+    fn format_suggestion_row_strips_newlines_and_omits_empty_secondary_gap() {
+        assert_eq!(
+            format_suggestion_row("line\nwidth=", "stroke\r\noption"),
+            "line width=   stroke  option"
+        );
+        assert_eq!(format_suggestion_row("dashed", ""), "dashed");
     }
 }

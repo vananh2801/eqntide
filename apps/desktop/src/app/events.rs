@@ -35,6 +35,8 @@ impl App {
                 Event::Latex(generation, result) => self.handle_latex_event(generation, result),
                 Event::Session(id, result) => self.handle_session_event(id, result, ctx),
                 Event::TikzCompiled(result) => self.handle_tikz_compile(ctx, *result),
+                Event::TikzVocabLoaded(update) => self.handle_tikz_vocab_loaded(*update),
+                Event::TikzCwlPaths(paths) => self.handle_tikz_cwl_paths(paths),
                 Event::Finished(result) => self.handle_finish_event(result, ctx),
                 Event::Paths(paths) => self.add_files(paths),
                 #[cfg(target_os = "linux")]

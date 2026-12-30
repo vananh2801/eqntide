@@ -18,7 +18,7 @@ const ENGINES: [(TikzEngine, &str); 3] = [
 ];
 
 impl App {
-    /// Draws render controls, explicit Preview or Stop, and a right-aligned Save.
+    /// Draws render controls and a right-aligned Save action.
     pub(in crate::app) fn draw_tikz_footer(&mut self, ui: &mut egui::Ui) {
         let tokens = self.theme_tokens(ui);
         let interactive = !self.has_blocking_modal() && !self.office.allow_close;
@@ -38,69 +38,12 @@ impl App {
                         && !self.batch.batch_run.running
                         && !self.tikz.source.code.trim().is_empty(),
                 );
-                let preview_resp = self.draw_tikz_preview_action(ui, tokens, interactive);
-                self.register_zone_response(ZoneKind::Footer, &preview_resp);
                 self.register_zone_response(ZoneKind::Footer, &save_primary);
                 if let Some(menu_resp) = save_menu {
                     self.register_zone_response(ZoneKind::Footer, &menu_resp);
                 }
             });
         });
-    }
-
-    fn draw_tikz_preview_action(
-        &mut self,
-        ui: &mut egui::Ui,
-        tokens: theme::ThemeTokens,
-        interactive: bool,
-    ) -> egui::Response {
-        let preview_tooltip = self.tr(TextKey::TikzPreviewTooltip);
-        if let Some(job) = &self.tikz.job {
-            let is_stopping = job.is_stopping();
-            let stop_response = attach_hover_text(
-                ui.add_enabled_ui(
-                    !is_stopping && (interactive || self.is_tikz_saving()),
-                    |ui| {
-                        ui::buttons::standard_button(
-                            ui,
-                            self.tr(if is_stopping {
-                                TextKey::TikzStopping
-                            } else {
-                                TextKey::TikzStop
-                            }),
-                        )
-                    },
-                )
-                .inner,
-                self.tr(TextKey::TikzStopTooltip),
-            );
-            if stop_response.clicked() {
-                job.cancel();
-            }
-            stop_response
-        } else {
-            let label = self.tr(TextKey::TikzPreview);
-            let preview_response = attach_hover_text(
-                ui.add_enabled_ui(
-                    interactive && !self.tikz.source.code.trim().is_empty(),
-                    |ui| {
-                        ui::buttons::icon_standard_button(
-                            ui,
-                            &mut self.palette.ui_icons,
-                            tokens,
-                            "eye",
-                            label,
-                        )
-                    },
-                )
-                .inner,
-                preview_tooltip,
-            );
-            if preview_response.clicked() {
-                self.tikz.preview_clicked = true;
-            }
-            preview_response
-        }
     }
 
     fn draw_tikz_options(&mut self, ui: &mut egui::Ui, tokens: theme::ThemeTokens) {

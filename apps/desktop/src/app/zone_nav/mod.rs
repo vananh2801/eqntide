@@ -9,7 +9,7 @@
 //!    │     ├── Alt-tap ──► toggle numbered zone overlay (red active highlight)
 //!    │     ├── Overlay open ──► 1..=9 jump / Tab+Enter confirm / Esc|Alt|click cancel
 //!    │     ├── Ctrl+Tab / Ctrl+Shift+Tab ──► instant zone switch
-//!    │     └── Tab / Shift+Tab ──► zone-scoped cycle (Canvas & LaTeX stay focus-locked)
+//!    │     └── Tab / Shift+Tab ──► zone-scoped cycle (editor surfaces retain focus)
 //!    ├── draw_status_bar / sidebar / palette / footer / active tab ──► register_*()
 //!    └── finish_zone_frame() + draw_zone_nav_overlay()
 //! ```
@@ -19,7 +19,11 @@ mod overlay;
 mod spec;
 mod state;
 
-use crate::{app::App, settings::StartupFocus, ui};
+use crate::{
+    app::{App, AppTab},
+    settings::StartupFocus,
+    ui,
+};
 use eframe::egui::{self, Rect};
 use input::OverlayAction;
 #[cfg(test)]
@@ -46,11 +50,12 @@ impl App {
             || self.has_pin_removal_confirmation()
             || self.shortcut_ui.shortcut_capture.is_some()
             || egui::Popup::is_any_open(ctx)
-            || self.is_pin_picker_open()
-            || self.canvas_input.command_input.is_some()
-            || self.source.source_completion.open
-            || self.office.save_format_menu_open
-            || self.tikz.save_menu_open
+            || (self.navigation.tab == AppTab::Editor
+                && (self.is_pin_picker_open()
+                    || self.canvas_input.command_input.is_some()
+                    || self.source.source_completion.open
+                    || self.office.save_format_menu_open))
+            || (self.navigation.tab == AppTab::Tikz && self.tikz.save_menu_open)
             || ui::focus::is_numeric_manual_edit_active(ctx)
     }
 
@@ -443,6 +448,9 @@ impl App {
     }
 
     fn handle_zone_scoped_tab(&mut self, ctx: &egui::Context) {
+        if self.is_tikz_code_input_focused(ctx) {
+            return;
+        }
         let focused = ctx.memory(|mem| mem.focused());
         let resolved_zone = focused
             .and_then(|focused_id| {

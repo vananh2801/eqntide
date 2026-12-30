@@ -474,7 +474,7 @@ fn keyboard_dropdown_flow_across_workspaces() {
         eqntide::tikz::TikzEngine::Pdflatex
     );
     tap_alt(&ctx, &mut app);
-    run_ui_pass_frame(&ctx, &mut app, vec![press(egui::Key::Num3)]);
+    run_ui_pass_frame(&ctx, &mut app, vec![press(egui::Key::Num4)]);
     let engine_id = ctx.memory(|mem| mem.focused()).expect("tikz engine id");
 
     run_ui_pass_frame(&ctx, &mut app, vec![press(egui::Key::Enter)]);
@@ -665,7 +665,7 @@ fn upward_dropdown_arrows_wrap_and_trap_tab_on_batch_target_and_tikz_engine() {
     app.activate_tikz_tab();
     run_ui_pass_frame(&ctx, &mut app, vec![]);
     tap_alt(&ctx, &mut app);
-    run_ui_pass_frame(&ctx, &mut app, vec![press(egui::Key::Num3)]);
+    run_ui_pass_frame(&ctx, &mut app, vec![press(egui::Key::Num4)]);
     let engine_id = ctx
         .memory(|mem| mem.focused())
         .expect("tikz engine trigger");

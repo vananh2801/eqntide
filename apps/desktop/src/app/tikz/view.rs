@@ -1,9 +1,10 @@
 //! Two-pane TikZ workspace, raster preview, and compiler diagnostics.
 
+use super::editing::{self, EditCommand};
 use crate::{
-    app::{zone_nav::ZoneKind, App},
+    app::{keyboard::is_plain_ctrl, zone_nav::ZoneKind, App, AppTab},
     i18n::TextKey,
-    perf::wheel,
+    perf::{tooltip::attach_hover_text, wheel},
     settings, theme,
     ui::{self, scroll},
 };
@@ -13,10 +14,39 @@ const CODE_PANE_FRACTION: f32 = 0.48;
 const CHECKER_SIZE: f32 = 12.0;
 const PREVIEW_PADDING: f32 = theme::SPACE_LG;
 const PREVIEW_MIN_VISIBLE: f32 = 48.0;
-const CODE_FRAME_VERTICAL_MARGIN: i8 = 4;
-const CODE_INNER_MARGIN: egui::Margin = egui::Margin::symmetric(10, 4);
+const CODE_INNER_MARGIN: egui::Margin = egui::Margin::symmetric(10, 8);
 
 impl App {
+    /// Returns the registered code input, including while the Template modal disables it.
+    pub(super) fn tikz_code_input_id(&self) -> Option<egui::Id> {
+        self.navigation
+            .zone_nav
+            .snapshot
+            .zone(ZoneKind::TikzCode)?
+            .default_id
+    }
+
+    /// Checks whether the editable left-pane TikZ editor (code or template) owns focus.
+    pub(in crate::app) fn is_tikz_code_input_focused(&self, ctx: &egui::Context) -> bool {
+        self.navigation.tab == AppTab::Tikz
+            && !self.tikz.cwl_manager_open
+            && self.tikz_controls_enabled()
+            && self
+                .tikz_code_input_id()
+                .is_some_and(|id| ctx.memory(|mem| mem.has_focus(id)))
+    }
+
+    /// Checks whether the inline `tikz.tex` template editor currently owns keyboard focus.
+    pub(in crate::app) fn is_tikz_template_input_focused(&self, ctx: &egui::Context) -> bool {
+        self.navigation.tab == AppTab::Tikz
+            && self.tikz.is_editing_template()
+            && self.tikz_controls_enabled()
+            && self
+                .tikz
+                .template_editor_id
+                .is_some_and(|id| ctx.memory(|mem| mem.has_focus(id)))
+    }
+
     /// Draws the source and preview cards in a fixed horizontal split.
     pub(in crate::app) fn draw_tikz_tab(&mut self, ui: &mut egui::Ui) {
         let size = ui.available_size();
@@ -28,10 +58,13 @@ impl App {
         ];
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            let code_resp = draw_pane(ui, tokens, egui::vec2(widths[0], size.y), |ui| {
-                self.draw_tikz_code(ui, tokens);
+            let _ = draw_pane(ui, tokens, egui::vec2(widths[0], size.y), |ui| {
+                if self.tikz.cwl_manager_open {
+                    self.draw_tikz_cwl_manager(ui, tokens);
+                } else {
+                    self.draw_tikz_code(ui, tokens);
+                }
             });
-            self.register_zone_rect(ZoneKind::TikzCode, code_resp.rect);
             let preview_resp = draw_pane(ui, tokens, egui::vec2(widths[1], size.y), |ui| {
                 self.draw_tikz_preview(ui, tokens);
             });
@@ -40,46 +73,239 @@ impl App {
     }
 
     fn draw_tikz_code(&mut self, ui: &mut egui::Ui, tokens: theme::ThemeTokens) {
+        let code_id = ui.make_persistent_id("tikz-code-input");
+        let template_id = ui.make_persistent_id("tikz-template-input");
+        self.tikz.code_editor_id = Some(code_id);
+        self.tikz.template_editor_id = Some(template_id);
         self.draw_tikz_code_header(ui, tokens);
+        self.sync_tikz_vocab();
+        let mut editing_template = self.tikz.is_editing_template();
+        let mut id = if editing_template {
+            template_id
+        } else {
+            code_id
+        };
+        let mut start_figure = false;
+        if !editing_template && std::mem::take(&mut self.tikz.reset_editor) {
+            start_figure = self.tikz.source.code == super::state::INITIAL_CODE;
+            let mut state = egui::text_edit::TextEditState::default();
+            if start_figure {
+                let body = super::state::INITIAL_CODE
+                    .find("\n\n")
+                    .expect("empty TikZ body")
+                    + 1;
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::one(
+                        egui::text::CCursor::new(body),
+                    )));
+            }
+            state.store(ui.ctx(), code_id);
+        }
+        if editing_template && std::mem::take(&mut self.tikz.reset_template_editor) {
+            store_template_start_state(ui.ctx(), template_id);
+        }
+        let enabled = self.tikz_controls_enabled();
+        let keyboard_available = ui.is_enabled()
+            && enabled
+            && !self.navigation.keyboard_handled
+            && !self.navigation.zone_nav.overlay_open
+            && !self.is_zone_nav_blocked(ui.ctx());
+        if self.navigation.keyboard_handled && ui.memory(|mem| mem.has_focus(id)) {
+            ui.input_mut(|input| {
+                input
+                    .events
+                    .retain(|event| !matches!(event, egui::Event::Text(text) if text == "\t"));
+            });
+        }
+        let mut input = self.prepare_tikz_completion(ui, id, keyboard_available);
+        let align_typed_closer = input.edit_keys && self.handle_tikz_code_keys(ui.ctx(), id);
+        if self.tikz.is_editing_template() != editing_template {
+            editing_template = self.tikz.is_editing_template();
+            id = if editing_template {
+                template_id
+            } else {
+                code_id
+            };
+            if editing_template && std::mem::take(&mut self.tikz.reset_template_editor) {
+                store_template_start_state(ui.ctx(), template_id);
+            }
+            input = Default::default();
+        }
+        if editing_template {
+            if let Some(error) = &self.tikz.template_error {
+                let message = error.localized(self.persisted.language);
+                attach_hover_text(
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&message).color(ui.visuals().error_fg_color),
+                        )
+                        .truncate(),
+                    ),
+                    &message,
+                );
+                ui.add_space(theme::SPACE_XS);
+            }
+        }
         let pal = self.active_canvas_palette(tokens.dark_mode);
-        let enabled = !self.is_tikz_saving();
-        let hint = self.tr(TextKey::TikzCodeHint);
-        let id = ui.make_persistent_id("tikz-code-input");
+        let colors = self.tikz.layout.palette(tokens, pal);
+        let hint = self.tr(if editing_template {
+            TextKey::TikzTemplateHint
+        } else {
+            TextKey::TikzCodeHint
+        });
+        let scroll_salt = if editing_template {
+            "tikz-template-scroll"
+        } else {
+            "tikz-code-scroll"
+        };
         let box_size = ui.available_size().max(Vec2::ZERO);
-        let scroll_height = (box_size.y - 2.0 * f32::from(CODE_FRAME_VERTICAL_MARGIN)).max(0.0);
+        let scroll_height = box_size.y;
         let frame_resp = egui::Frame::new()
-            .fill(pal.bg)
-            .corner_radius(theme::CONTROL_CORNER_RADIUS)
-            .inner_margin(egui::Margin::symmetric(0, CODE_FRAME_VERTICAL_MARGIN))
+            .fill(colors.1.code_bg)
+            .corner_radius(egui::CornerRadius::ZERO)
             .show(ui, |ui| {
-                ui.set_min_size(egui::vec2(box_size.x, scroll_height));
+                ui.set_min_size(box_size);
                 ui.set_max_width(box_size.x);
                 ui.set_max_height(scroll_height);
                 ui.spacing_mut().scroll.bar_outer_margin = 4.0;
                 ui.visuals_mut().text_cursor.stroke = Stroke::new(1.5, pal.caret);
-                ui.visuals_mut().selection.bg_fill = pal.selection_bg;
+                ui.visuals_mut().selection.bg_fill = colors.1.selection_bg;
                 ui.visuals_mut().selection.stroke = Stroke::new(1.0, pal.caret);
                 let area = egui::ScrollArea::vertical()
-                    .id_salt("tikz-code-scroll")
+                    .id_salt(scroll_salt)
                     .max_width(box_size.x)
                     .max_height(scroll_height)
                     .min_scrolled_height(scroll_height)
                     .auto_shrink([false, false]);
                 scroll::show_styled_scroll_area(ui, tokens, area, |ui| {
-                    let inner_width = ui.available_width();
-                    let editor = egui::TextEdit::multiline(&mut self.tikz.source.code)
-                        .id(id)
-                        .font(egui::TextStyle::Monospace)
-                        .text_color(pal.ink)
-                        .hint_text(hint)
-                        .frame(egui::Frame::NONE.inner_margin(CODE_INNER_MARGIN))
-                        .desired_width(f32::INFINITY)
-                        .min_size(egui::vec2(inner_width, scroll_height));
-                    ui.add_enabled(enabled, editor)
+                    let font = egui::TextStyle::Monospace.resolve(ui.style());
+                    let active_text = self
+                        .tikz
+                        .template_draft
+                        .as_deref()
+                        .unwrap_or(&self.tikz.source.code);
+                    let gutter_width = self.tikz.layout.gutter_width(ui, active_text, &font);
+                    let before_revision = self.tikz.layout.revision();
+                    let before_digits = self
+                        .tikz
+                        .layout
+                        .analysis(active_text)
+                        .line_starts
+                        .len()
+                        .max(1)
+                        .ilog10();
+                    let viewport = ui.clip_rect();
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        let (_, strip) = ui.allocate_space(egui::vec2(gutter_width, scroll_height));
+                        let gutter = Rect::from_min_max(
+                            egui::pos2(strip.left(), viewport.top()),
+                            egui::pos2(strip.right(), viewport.bottom()),
+                        )
+                        .intersect(viewport);
+                        let painter = ui.painter().clone();
+                        painter.rect_filled(gutter, 0.0, colors.1.gutter_bg);
+                        painter.vline(
+                            gutter.right(),
+                            gutter.y_range(),
+                            Stroke::new(1.0, colors.1.gutter_border),
+                        );
+                        // Reserve the tint behind the TextEdit's selection and galley.
+                        let current_line = painter.add(egui::Shape::Noop);
+                        let width = ui.available_width();
+                        let (layout, buffer) = (
+                            &mut self.tikz.layout,
+                            self.tikz
+                                .template_draft
+                                .as_mut()
+                                .unwrap_or(&mut self.tikz.source.code),
+                        );
+                        let mut layouter =
+                            |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap_width| {
+                                layout.galley(ui, text.as_str(), wrap_width, &font, colors)
+                            };
+                        let editor = egui::TextEdit::multiline(buffer)
+                            .id(id)
+                            .font(font.clone())
+                            .text_color(pal.ink)
+                            .hint_text(hint)
+                            .frame(egui::Frame::NONE.inner_margin(CODE_INNER_MARGIN))
+                            .desired_width(f32::INFINITY)
+                            .min_size(egui::vec2(width, scroll_height))
+                            .event_filter(egui::EventFilter {
+                                tab: true,
+                                horizontal_arrows: true,
+                                vertical_arrows: true,
+                                escape: self.tikz.completion.open,
+                            })
+                            .interactive(enabled)
+                            .layouter(&mut layouter);
+                        let output = ui.add_enabled_ui(enabled, |ui| editor.show(ui)).inner;
+                        if std::mem::take(&mut self.tikz.scroll_to_caret) {
+                            if let Some(cursor) = output.state.cursor.range(&output.galley) {
+                                ui.scroll_to_rect(
+                                    output
+                                        .galley
+                                        .pos_from_cursor(cursor.primary)
+                                        .translate(output.galley_pos.to_vec2()),
+                                    None,
+                                );
+                            }
+                        }
+                        layout.paint_lines(
+                            &painter,
+                            current_line,
+                            gutter,
+                            &output,
+                            &font,
+                            colors.1,
+                        );
+                        let caret_viewport = viewport.intersect(output.text_clip_rect);
+                        (output, caret_viewport, before_revision, before_digits)
+                    })
+                    .inner
                 })
                 .inner
             });
-        let editor_resp = &frame_resp.inner;
+        let (mut editor, viewport, before_revision, before_digits) = frame_resp.inner;
+        let editor_resp = &editor.response;
+        if align_typed_closer && editor_resp.changed() && editor_resp.has_focus() {
+            let text = self.tikz.active_text_mut();
+            let cursor = editing::editor_cursor(text, &editor.state);
+            if let Some((after, after_cursor)) = editing::align_typed_closer(text, cursor) {
+                editing::apply_single_step_edit(text, &mut editor.state, after, after_cursor);
+                editor.state.clone().store(ui.ctx(), id);
+                ui.ctx().request_repaint();
+            }
+        }
+        let after_digits = {
+            let active_text = self
+                .tikz
+                .template_draft
+                .as_deref()
+                .unwrap_or(&self.tikz.source.code);
+            self.tikz
+                .layout
+                .analysis(active_text)
+                .line_starts
+                .len()
+                .max(1)
+                .ilog10()
+        };
+        if after_digits != before_digits {
+            ui.ctx()
+                .request_discard("resize TikZ line number gutter for updated line count");
+            if !ui.ctx().will_discard() {
+                ui.ctx().request_repaint();
+            }
+        }
+        let text_changed = self.tikz.layout.revision() != before_revision;
+        self.update_tikz_completion(ui, &editor, viewport, input, text_changed);
+        if (start_figure || std::mem::take(&mut self.tikz.focus_editor)) && editor_resp.enabled() {
+            editor_resp.request_focus();
+        }
+        self.register_zone_rect(ZoneKind::TikzCode, frame_resp.response.rect);
         self.register_zone_response(ZoneKind::TikzCode, editor_resp);
         self.set_zone_default(ZoneKind::TikzCode, id);
         if editor_resp.enabled()
@@ -89,11 +315,99 @@ impl App {
             ui::focus::paint_focus_ring(
                 ui,
                 frame_resp.response.rect,
-                theme::CONTROL_CORNER_RADIUS,
+                egui::CornerRadius::ZERO,
                 tokens,
                 false,
             );
         }
+    }
+
+    fn handle_tikz_code_keys(&mut self, ctx: &egui::Context, id: egui::Id) -> bool {
+        let (edits, toggle_template, typed_closing_brace) = ctx.input_mut(|input| {
+            let toggle_template = consume_template_shortcut(&mut input.events);
+            let last_command = input
+                .events
+                .iter()
+                .rposition(|event| tikz_edit_command(event).is_some());
+            let consumed_tab = input.events.iter().any(|event| {
+                matches!(
+                    tikz_edit_command(event),
+                    Some(EditCommand::Indent | EditCommand::Outdent)
+                )
+            });
+            let mut edits = Vec::new();
+            let mut index = 0;
+            input.events.retain(|event| {
+                let before_command = last_command.is_some_and(|last| index < last);
+                index += 1;
+                if let Some(command) = tikz_edit_command(event) {
+                    edits.push(CodeInput::Command(command));
+                    return false;
+                }
+                match event {
+                    egui::Event::Text(text) if consumed_tab && text == "\t" => false,
+                    egui::Event::Text(text)
+                        if before_command && !matches!(text.as_str(), "" | "\n" | "\r") =>
+                    {
+                        edits.push(CodeInput::Insert {
+                            text: text.clone(),
+                            typed: true,
+                        });
+                        false
+                    }
+                    egui::Event::Paste(text) if before_command && !text.is_empty() => {
+                        edits.push(CodeInput::Insert {
+                            text: text.clone(),
+                            typed: false,
+                        });
+                        false
+                    }
+                    _ => true,
+                }
+            });
+            let typed_closing_brace = input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Text(text) if text.ends_with('}')));
+            (edits, toggle_template, typed_closing_brace)
+        });
+        if toggle_template {
+            if self.tikz.is_editing_template() {
+                self.close_tikz_template_editor(ctx);
+            } else {
+                self.open_tikz_template_editor(ctx);
+            }
+            return false;
+        }
+        if !edits.is_empty() {
+            ctx.memory_mut(|mem| mem.move_focus(egui::FocusDirection::None));
+            let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+            let mut source_changed = false;
+            for edit in edits {
+                let text = self.tikz.active_text();
+                let cursor = editing::editor_cursor(text, &state);
+                let result = match edit {
+                    CodeInput::Command(EditCommand::Enter) => self
+                        .tikz_suggestion_at_enter(cursor, source_changed)
+                        .or_else(|| {
+                            editing::edit(self.tikz.active_text(), cursor, EditCommand::Enter)
+                        }),
+                    CodeInput::Command(command) => editing::edit(text, cursor, command),
+                    CodeInput::Insert {
+                        text: inserted,
+                        typed,
+                    } => Some(editing::insert_text(text, cursor, &inserted, typed)),
+                };
+                if let Some((after, after_cursor)) = result {
+                    let buffer = self.tikz.active_text_mut();
+                    source_changed |= *buffer != after;
+                    editing::apply_single_step_edit(buffer, &mut state, after, after_cursor);
+                    self.tikz.scroll_to_caret = true;
+                }
+            }
+            state.store(ctx, id);
+        }
+        typed_closing_brace
     }
 
     fn draw_tikz_preview(&mut self, ui: &mut egui::Ui, tokens: theme::ThemeTokens) {
@@ -101,7 +415,8 @@ impl App {
         let pal = self.active_canvas_palette(tokens.dark_mode);
         self.draw_tikz_preview_header(ui, tokens);
         if self.tikz.error_log.is_some() {
-            self.draw_tikz_error_log(ui, tokens, pal);
+            let colors = self.tikz.layout.palette(tokens, pal).1;
+            self.draw_tikz_error_log(ui, tokens, colors);
             return;
         }
         let preview_info = self
@@ -109,13 +424,15 @@ impl App {
             .preview
             .as_ref()
             .map(|preview| (preview.texture.id(), preview.size_pt));
+        let box_size = ui.available_size().max(Vec2::ZERO);
         egui::Frame::new()
             .fill(pal.bg)
-            .corner_radius(theme::CONTROL_CORNER_RADIUS)
+            .corner_radius(egui::CornerRadius::ZERO)
             .show(ui, |ui| {
-                let viewport = ui.available_size().max(Vec2::ZERO);
-                ui.set_width(viewport.x);
-                ui.set_height(viewport.y);
+                let viewport = box_size;
+                ui.set_min_size(viewport);
+                ui.set_max_width(viewport.x);
+                ui.set_max_height(viewport.y);
                 let Some((texture_id, size_pt)) = preview_info else {
                     let placeholder = if let Some(job) = &self.tikz.job {
                         self.tr(if job.is_stopping() {
@@ -232,7 +549,7 @@ impl App {
         &self,
         ui: &mut egui::Ui,
         tokens: theme::ThemeTokens,
-        pal: theme::CanvasPalette,
+        colors: super::highlight::TikzSyntaxPalette,
     ) {
         let log = self.tikz.error_log.as_deref().unwrap_or("");
         let summary = self
@@ -243,13 +560,12 @@ impl App {
                 notice.localized(self.persisted.language)
             });
         let box_size = ui.available_size().max(Vec2::ZERO);
-        let scroll_height = (box_size.y - 2.0 * f32::from(CODE_FRAME_VERTICAL_MARGIN)).max(0.0);
+        let scroll_height = box_size.y;
         egui::Frame::new()
-            .fill(pal.bg)
-            .corner_radius(theme::CONTROL_CORNER_RADIUS)
-            .inner_margin(egui::Margin::symmetric(0, CODE_FRAME_VERTICAL_MARGIN))
+            .fill(colors.code_bg)
+            .corner_radius(egui::CornerRadius::ZERO)
             .show(ui, |ui| {
-                ui.set_min_size(egui::vec2(box_size.x, scroll_height));
+                ui.set_min_size(box_size);
                 ui.set_max_width(box_size.x);
                 ui.set_max_height(scroll_height);
                 ui.spacing_mut().scroll.bar_outer_margin = 4.0;
@@ -269,8 +585,7 @@ impl App {
                             if !summary.is_empty() {
                                 ui.add(
                                     egui::Label::new(
-                                        egui::RichText::new(&summary)
-                                            .color(ui.visuals().error_fg_color),
+                                        egui::RichText::new(&summary).color(colors.error),
                                     )
                                     .wrap()
                                     .selectable(true),
@@ -281,13 +596,13 @@ impl App {
                                     ui.add_space(theme::SPACE_SM);
                                     ui.label(
                                         egui::RichText::new(self.tr(TextKey::TikzCompilerLog))
-                                            .color(tokens.text_muted),
+                                            .color(colors.comment),
                                     );
                                     ui.add_space(theme::SPACE_XS);
                                 }
                                 ui.add(
                                     egui::Label::new(
-                                        egui::RichText::new(log).monospace().color(pal.ink),
+                                        egui::RichText::new(log).monospace().color(colors.plain),
                                     )
                                     .wrap()
                                     .selectable(true),
@@ -323,6 +638,88 @@ impl App {
         self.tikz.checker = Some((dark_mode, texture));
         texture_id
     }
+}
+
+/// Consumes Alt+T and its paired printable Windows text, including modal repeats.
+pub(super) fn consume_template_shortcut(events: &mut Vec<egui::Event>) -> bool {
+    let mut matched = false;
+    let mut paired = false;
+    events.retain(|event| {
+        if std::mem::take(&mut paired)
+            && matches!(event, egui::Event::Text(text) if text.eq_ignore_ascii_case("t"))
+        {
+            return false;
+        }
+        paired = is_template_shortcut(event);
+        matched |= paired;
+        !paired
+    });
+    matched
+}
+
+/// Identifies local actions that take precedence over suggestions.
+pub(super) fn dismisses_suggestions(event: &egui::Event) -> bool {
+    matches!(tikz_edit_command(event), Some(command) if !matches!(command, EditCommand::Enter))
+        || matches!(
+            event,
+            egui::Event::Key {
+                key: egui::Key::Enter,
+                pressed: true,
+                modifiers: egui::Modifiers::SHIFT,
+                ..
+            }
+        )
+        || is_template_shortcut(event)
+}
+
+/// Identifies a local line-editing command.
+pub(super) fn tikz_edit_command(event: &egui::Event) -> Option<EditCommand> {
+    let egui::Event::Key {
+        key,
+        pressed: true,
+        modifiers,
+        ..
+    } = *event
+    else {
+        return None;
+    };
+    match key {
+        egui::Key::T if is_plain_ctrl(modifiers) => Some(EditCommand::ToggleComment),
+        egui::Key::U if is_plain_ctrl(modifiers) => Some(EditCommand::Uncomment),
+        egui::Key::Tab if modifiers == egui::Modifiers::SHIFT => Some(EditCommand::Outdent),
+        egui::Key::Tab if modifiers.is_none() => Some(EditCommand::Indent),
+        egui::Key::Enter if modifiers.is_none() || modifiers == egui::Modifiers::SHIFT => {
+            Some(EditCommand::Enter)
+        }
+        _ => None,
+    }
+}
+
+enum CodeInput {
+    Command(EditCommand),
+    Insert { text: String, typed: bool },
+}
+
+fn store_template_start_state(ctx: &egui::Context, id: egui::Id) {
+    let mut state = egui::text_edit::TextEditState::default();
+    state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::one(
+            egui::text::CCursor::new(0),
+        )));
+    state.store(ctx, id);
+}
+
+fn is_template_shortcut(event: &egui::Event) -> bool {
+    matches!(
+        event,
+        egui::Event::Key {
+            key: egui::Key::T,
+            modifiers: egui::Modifiers::ALT,
+            pressed: true,
+            ..
+        }
+    )
 }
 
 fn clamp_preview_pan(pan: Vec2, viewport: Vec2, size: Vec2) -> Vec2 {

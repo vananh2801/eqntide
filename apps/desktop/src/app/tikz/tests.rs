@@ -1,4 +1,7 @@
-use super::{compile::CompileJob, template_modal::TemplateAction};
+use super::{
+    compile::{CompileJob, CompilePurpose},
+    template_modal::TemplateAction,
+};
 use crate::{
     app::{register_fonts, App, AppTab, MIN_WINDOW_SIZE},
     i18n::{self, Language, TextKey},
@@ -65,6 +68,7 @@ fn localized_tikz_controls_fit_minimum_window() {
                 let mut right = 0.0;
                 for label in [
                     localized(TextKey::TikzCode),
+                    localized(TextKey::TikzAddCwl),
                     localized(TextKey::TikzTemplate),
                     localized(TextKey::TikzPreview),
                     "400%",
@@ -73,6 +77,21 @@ fn localized_tikz_controls_fit_minimum_window() {
                     assert!(rect.left() > right, "unexpected header order for {label}");
                     right = rect.right();
                 }
+                let preview_action_label = localized(if compiling {
+                    TextKey::TikzStop
+                } else {
+                    TextKey::TikzPreview
+                });
+                let preview_action_area = Rect::from_min_max(
+                    Pos2::new(right, header.top()),
+                    Pos2::new(header.right(), header.bottom()),
+                );
+                let preview_action =
+                    assert_label_fits(&output, preview_action_area, preview_action_label);
+                assert!(
+                    preview_action.left() > right,
+                    "Preview/Stop button must sit right of zoom in header"
+                );
                 assert!(!output.shapes.iter().any(|clipped| matches!(
                     &clipped.shape, egui::Shape::Text(shape)
                         if header.contains(shape.visual_bounding_rect().center())
@@ -80,15 +99,6 @@ fn localized_tikz_controls_fit_minimum_window() {
                 )));
                 let engine = assert_label_fits(&output, footer, "LuaLaTeX");
                 let dpi = assert_label_fits(&output, footer, "600 DPI");
-                let preview = assert_label_fits(
-                    &output,
-                    footer,
-                    localized(if compiling {
-                        TextKey::TikzStop
-                    } else {
-                        TextKey::TikzPreview
-                    }),
-                );
                 let save = assert_label_fits(
                     &output,
                     footer,
@@ -98,8 +108,7 @@ fn localized_tikz_controls_fit_minimum_window() {
                         TextKey::TikzSavePng
                     }),
                 );
-                assert!(engine.right() < dpi.left() && dpi.right() < preview.left());
-                assert!((0.0..64.0).contains(&(save.left() - preview.right())));
+                assert!(engine.right() < dpi.left() && dpi.right() < save.left());
                 for key in [TextKey::TikzEngine, TextKey::TikzDpi, TextKey::ShellZoom] {
                     assert!(!output.shapes.iter().any(|clipped| matches!(
                         &clipped.shape, egui::Shape::Text(shape)
@@ -109,7 +118,7 @@ fn localized_tikz_controls_fit_minimum_window() {
                 if office {
                     let width =
                         assert_label_fits(&output, footer, localized(TextKey::TikzImageWidth));
-                    assert!(width.left() > dpi.right() && width.right() < preview.left());
+                    assert!(width.left() > dpi.right() && width.right() < save.left());
                 } else {
                     assert!(!output.shapes.iter().any(|clipped| matches!(
                         &clipped.shape, egui::Shape::Text(shape)
@@ -137,17 +146,37 @@ fn localized_tikz_controls_fit_minimum_window() {
                     "status bar should stay free of TikZ status text"
                 );
 
-                app.open_tikz_template_modal();
+                app.open_tikz_template_editor(&ctx);
                 let output = stable_frame(&mut app, &ctx);
+                let mut template_right = 0.0;
                 for key in [
-                    TextKey::TikzTemplateTitle,
-                    TextKey::TikzTemplateHint,
-                    TextKey::TikzResetDefault,
-                    TextKey::TikzApplyTemplate,
-                    TextKey::TikzSaveDefault,
+                    TextKey::TikzTemplateResetButton,
                     TextKey::CommonCancel,
+                    TextKey::TikzTemplateSaveButton,
                 ] {
-                    assert_label_fits(&output, viewport(), localized(key));
+                    let rect = assert_label_fits(&output, header, localized(key));
+                    assert!(
+                        rect.left() > template_right,
+                        "unexpected template header order for {}",
+                        localized(key)
+                    );
+                    template_right = rect.right();
+                }
+                for hidden in [
+                    TextKey::TikzCode,
+                    TextKey::TikzAddCwl,
+                    TextKey::TikzTemplate,
+                ] {
+                    assert!(
+                        !output.shapes.iter().any(|clipped| matches!(
+                            &clipped.shape,
+                            egui::Shape::Text(shape)
+                                if header.contains(shape.visual_bounding_rect().center())
+                                    && shape.galley.text() == localized(hidden)
+                        )),
+                        "{} should be hidden while editing template",
+                        localized(hidden)
+                    );
                 }
                 app.tikz.template_draft = None;
             }
@@ -338,42 +367,35 @@ fn office_edit_regenerates_preview_with_or_without_cached_png() {
 }
 
 #[test]
-fn template_actions_apply_save_reset_and_preserve_drafts_on_error() {
+fn template_actions_save_reset_and_preserve_drafts_on_error() {
     let directory = tempfile::tempdir().unwrap();
     let config = directory.path();
+    let ctx = setup_tikz_zone_ctx(false);
     let mut app = new_app();
     let stored = format!("% stored\n{}", tikz::DEFAULT_TIKZ_TEMPLATE);
     tikz::save_tikz_template_in(config, &stored).unwrap();
-    let figure = format!("% figure only\n{}", tikz::DEFAULT_TIKZ_TEMPLATE);
-    app.open_tikz_template_modal();
-    app.tikz.template_draft = Some(figure.clone());
-    app.apply_tikz_template_action(
-        TemplateAction::Apply,
-        |_| panic!("Apply must only affect the figure"),
-        || panic!("Apply must not reset the default"),
-    );
-    assert_eq!(app.tikz.source.template, figure);
-    assert_eq!(tikz::load_tikz_template_in(config), stored);
-    assert!(app.tikz.template_draft.is_none());
-
-    app.open_tikz_template_modal();
+    let updated = format!("% updated\n{}", tikz::DEFAULT_TIKZ_TEMPLATE);
+    app.open_tikz_template_editor(&ctx);
+    app.tikz.template_draft = Some(updated.clone());
     app.apply_tikz_template_action(
         TemplateAction::Save,
         |text| Err(std::io::Error::other(format!("could not save {} bytes", text.len())).into()),
         || panic!("Save must not reset the default"),
     );
-    assert_eq!(app.tikz.template_draft.as_deref(), Some(figure.as_str()));
+    assert_eq!(app.tikz.template_draft.as_deref(), Some(updated.as_str()));
     assert!(app.tikz.template_error.is_some());
+    assert_eq!(tikz::load_tikz_template_in(config), stored);
 
     app.apply_tikz_template_action(
         TemplateAction::Save,
         |text| tikz::save_tikz_template_in(config, text),
         || panic!("Save must not reset the default"),
     );
-    assert_eq!(tikz::load_tikz_template_in(config), figure);
+    assert_eq!(app.tikz.source.template, updated);
+    assert_eq!(tikz::load_tikz_template_in(config), updated);
     assert!(app.tikz.template_draft.is_none());
 
-    app.open_tikz_template_modal();
+    app.open_tikz_template_editor(&ctx);
     app.apply_tikz_template_action(
         TemplateAction::Reset,
         |_| panic!("Reset uses the reset operation"),
@@ -388,6 +410,153 @@ fn template_actions_apply_save_reset_and_preserve_drafts_on_error() {
         tikz::load_tikz_template_in(config),
         tikz::DEFAULT_TIKZ_TEMPLATE
     );
+}
+
+#[test]
+fn template_save_and_ctrl_s_warn_when_missing_placeholder_and_return_to_code_on_valid_save() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path();
+    let image_export = config.join("should-not-export.png");
+    let ctx = setup_tikz_zone_ctx(false);
+    let mut app = new_app();
+    app.tikz.template_config_dir = Some(config.to_path_buf());
+    app.tikz.export_path = Some(image_export.clone());
+    app.activate_tikz_tab();
+    app.tikz.source.code = TEST_CODE.into();
+    let _ = stable_frame(&mut app, &ctx);
+    let code_id = app.tikz.code_editor_id.expect("code editor id");
+    let template_id = app.tikz.template_editor_id.expect("template editor id");
+    let original = app.tikz.source.template.clone();
+    let missing =
+        "\\documentclass[tikz]{standalone}\n\\begin{document}\n% {{TIKZ_CODE}}\n\\end{document}";
+
+    // Open inline template editor with the built-in default: both Reset and Save start disabled.
+    app.open_tikz_template_editor(&ctx);
+    let _ = stable_frame(&mut app, &ctx);
+    assert!(!app.tikz.can_save_template());
+    assert!(!app.tikz.can_reset_template());
+    assert_eq!(
+        app.navigation
+            .zone_nav
+            .snapshot
+            .zone(crate::app::zone_nav::ZoneKind::TikzHeader)
+            .unwrap()
+            .control_ids
+            .len(),
+        1,
+        "unchanged default template disables Reset and Save (leaving Cancel in TikzHeader)"
+    );
+    assert_eq!(
+        app.navigation
+            .zone_nav
+            .snapshot
+            .zone(crate::app::zone_nav::ZoneKind::TikzCode)
+            .unwrap()
+            .control_ids
+            .len(),
+        1,
+        "template editor stays in its own TikzCode zone below TikzHeader"
+    );
+
+    // Editing the draft enables both Reset and Save, and Ctrl+S with missing placeholder warns.
+    app.tikz.template_draft = Some(missing.into());
+    let _ = stable_frame(&mut app, &ctx);
+    assert!(app.tikz.can_save_template());
+    assert!(app.tikz.can_reset_template());
+    assert_eq!(
+        app.navigation
+            .zone_nav
+            .snapshot
+            .zone(crate::app::zone_nav::ZoneKind::TikzHeader)
+            .unwrap()
+            .control_ids
+            .len(),
+        3,
+        "edited template enables Reset, Cancel, and Save in TikzHeader"
+    );
+    assert!(ctx.memory(|mem| mem.has_focus(template_id)));
+
+    press_tikz_key(
+        &mut app,
+        &ctx,
+        egui::Key::S,
+        egui::Modifiers::CTRL | egui::Modifiers::COMMAND,
+    );
+    assert!(app.tikz.template_missing_placeholder_warning);
+    assert_eq!(app.tikz.template_draft.as_deref(), Some(missing));
+    assert_eq!(app.tikz.source.template, original);
+    assert!(!image_export.exists());
+
+    let output = stable_frame(&mut app, &ctx);
+    assert_label_fits(
+        &output,
+        viewport(),
+        app.tr(TextKey::TikzTemplateMissingPlaceholderTitle),
+    );
+    assert_label_fits(&output, viewport(), app.tr(TextKey::CommonClose));
+
+    // Escape dismisses only the warning dialog and keeps the inline template editor focused.
+    press_tikz_key(&mut app, &ctx, egui::Key::Escape, egui::Modifiers::NONE);
+    let _ = stable_frame(&mut app, &ctx);
+    assert!(!app.tikz.template_missing_placeholder_warning);
+    assert_eq!(app.tikz.template_draft.as_deref(), Some(missing));
+    assert!(ctx.memory(|mem| mem.has_focus(template_id)));
+
+    // Valid template + Ctrl+S while focused in template editor persists template and returns to code.
+    let valid =
+        "\\documentclass[tikz]{standalone}\n\\begin{document}\n{{TIKZ_CODE}}\n\\end{document}";
+    app.tikz.template_draft = Some(valid.into());
+    let _ = stable_frame(&mut app, &ctx);
+    assert!(ctx.memory(|mem| mem.has_focus(template_id)));
+    press_tikz_key(
+        &mut app,
+        &ctx,
+        egui::Key::S,
+        egui::Modifiers::CTRL | egui::Modifiers::COMMAND,
+    );
+    let _ = stable_frame(&mut app, &ctx);
+    assert!(!app.tikz.template_missing_placeholder_warning);
+    assert!(app.tikz.template_draft.is_none());
+    assert_eq!(app.tikz.source.template, valid);
+    assert_eq!(tikz::load_tikz_template_in(config), valid);
+    assert!(ctx.memory(|mem| mem.has_focus(code_id)));
+    assert!(
+        !image_export.exists(),
+        "Ctrl+S in template editor must save template instead of exporting the image"
+    );
+    assert!(
+        app.tikz.export_path.is_some(),
+        "image export path must remain untouched when Ctrl+S saves template"
+    );
+
+    // Reopening a custom saved template keeps Save disabled (no edits) while enabling Reset.
+    app.open_tikz_template_editor(&ctx);
+    let _ = stable_frame(&mut app, &ctx);
+    assert!(!app.tikz.can_save_template());
+    assert!(app.tikz.can_reset_template());
+    let custom_header_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(crate::app::zone_nav::ZoneKind::TikzHeader)
+        .unwrap()
+        .control_ids
+        .clone();
+    assert_eq!(
+        custom_header_ids.len(),
+        2,
+        "saved custom template enables Reset and Cancel in TikzHeader while keeping Save disabled"
+    );
+
+    // Modifying the draft and activating Cancel discards the unsaved edits and returns to code.
+    app.tikz.template_draft = Some("% unsaved".into());
+    let _ = stable_frame(&mut app, &ctx);
+    ctx.memory_mut(|mem| mem.request_focus(custom_header_ids[1]));
+    press_tikz_key(&mut app, &ctx, egui::Key::Enter, egui::Modifiers::NONE);
+    let _ = stable_frame(&mut app, &ctx);
+    assert!(app.tikz.template_draft.is_none());
+    assert_eq!(app.tikz.source.template, valid);
+    assert!(ctx.memory(|mem| mem.has_focus(code_id)));
 }
 
 #[test]
@@ -697,12 +866,12 @@ fn long_code_preserves_card_padding_and_bounds_at_minimum_window() {
         card_rects
     );
     let well_bg = app.active_canvas_palette(true).bg;
-    let well_rects: Vec<(Rect, Rect)> = output
+    let well_rects: Vec<(Rect, Rect, egui::CornerRadius)> = output
         .shapes
         .iter()
         .filter_map(|clipped| match &clipped.shape {
             egui::Shape::Rect(shape) if shape.fill == well_bg && shape.rect.width() > 50.0 => {
-                Some((clipped.clip_rect, shape.rect))
+                Some((clipped.clip_rect, shape.rect, shape.corner_radius))
             }
             _ => None,
         })
@@ -734,12 +903,22 @@ fn long_code_preserves_card_padding_and_bounds_at_minimum_window() {
         scrollbar_handles
     );
     assert!((well_rects[0].1.top() - well_rects[1].1.top()).abs() <= 1.0);
-    for (index, (clip, rect)) in well_rects.iter().enumerate() {
+    assert!((well_rects[0].1.bottom() - well_rects[1].1.bottom()).abs() <= 1.0);
+    for (index, (clip, rect, corner_radius)) in well_rects.iter().enumerate() {
+        assert_eq!(
+            *corner_radius,
+            egui::CornerRadius::ZERO,
+            "well {index} should have square corners"
+        );
         assert!(
             clip.expand(0.5).contains_rect(*rect),
             "well {index} overflowed clip: rect={rect:?}, clip={clip:?}"
         );
         let card = card_rects[index].1;
+        assert!(
+            (rect.left() - card.left() - crate::theme::SPACE_LG).abs() <= 1.0,
+            "well {index} lost left padding: card={card:?}, well={rect:?}"
+        );
         assert!(
             (card.right() - rect.right() - crate::theme::SPACE_LG).abs() <= 1.0,
             "well {index} lost right padding: card={card:?}, well={rect:?}"
@@ -912,13 +1091,30 @@ fn tikz_workspace_renders_with_software_in_both_themes() {
             let mut pixels = vec![[0_u8; 4]; width * height];
             let mut time = 0.0_f64;
 
+            let cwl_sample_dir = tempfile::tempdir().unwrap();
+            fs::write(
+                cwl_sample_dir.path().join("tkz-tab.cwl"),
+                r"\tkzTabInit{}{}",
+            )
+            .unwrap();
+            fs::write(
+                cwl_sample_dir.path().join("circuitikz.cwl"),
+                r"\ctikzset{bipoles/length=1cm}",
+            )
+            .unwrap();
+            app.tikz
+                .vocab
+                .set_cwl_dir(cwl_sample_dir.path().to_path_buf());
             let phases: &[&str] = if capture_dir.is_some() {
-                &["idle", "preview", "zoomed", "error", "template", "office"]
+                &[
+                    "idle", "preview", "zoomed", "error", "template", "cwl", "office",
+                ]
             } else {
-                &["idle", "template"]
+                &["idle", "template", "cwl"]
             };
             for phase in phases {
                 app.tikz.template_draft = None;
+                app.tikz.cwl_manager_open = false;
                 app.tikz.error_log = None;
                 app.tikz.notice = None;
                 app.persisted.tikz_zoom = 1.0;
@@ -964,7 +1160,10 @@ fn tikz_workspace_renders_with_software_in_both_themes() {
                         );
                     }
                     "template" => {
-                        app.open_tikz_template_modal();
+                        app.open_tikz_template_editor(&ctx);
+                    }
+                    "cwl" => {
+                        app.open_tikz_cwl_manager(&ctx);
                     }
                     _ => {}
                 }
@@ -1004,7 +1203,7 @@ fn tikz_workspace_renders_with_software_in_both_themes() {
     }
 }
 
-fn new_app() -> App {
+pub(super) fn new_app() -> App {
     let (tx, rx) = mpsc::channel();
     App::from_parts(None, EventSender::new(tx), rx, vec![])
 }
@@ -1028,11 +1227,11 @@ fn png_with_metadata(source: &TikzSourceMetadata) -> Vec<u8> {
     tikz::embed_tikz_metadata_in_png(&bytes.into_inner(), source).unwrap()
 }
 
-fn viewport() -> Rect {
+pub(super) fn viewport() -> Rect {
     Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))
 }
 
-fn stable_frame(app: &mut App, ctx: &egui::Context) -> egui::FullOutput {
+pub(super) fn stable_frame(app: &mut App, ctx: &egui::Context) -> egui::FullOutput {
     let mut output = egui::FullOutput::default();
     for _ in 0..2 {
         output = ctx.run_ui(
@@ -1064,7 +1263,11 @@ fn assert_label_fits(output: &egui::FullOutput, region: Rect, label: &str) -> Re
     bounds.unwrap_or_else(|| panic!("missing {label:?} in {region:?}"))
 }
 
-fn zone_key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+pub(super) fn zone_key_event(
+    key: egui::Key,
+    pressed: bool,
+    modifiers: egui::Modifiers,
+) -> egui::Event {
     egui::Event::Key {
         key,
         physical_key: None,
@@ -1074,7 +1277,7 @@ fn zone_key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifiers) -> 
     }
 }
 
-fn run_tikz_frame(
+pub(super) fn run_tikz_frame(
     app: &mut App,
     ctx: &egui::Context,
     events: Vec<egui::Event>,
@@ -1104,7 +1307,7 @@ fn tap_tikz_alt(app: &mut App, ctx: &egui::Context, key: egui::Key) -> egui::Ful
     )
 }
 
-fn press_tikz_key(
+pub(super) fn press_tikz_key(
     app: &mut App,
     ctx: &egui::Context,
     key: egui::Key,
@@ -1113,7 +1316,7 @@ fn press_tikz_key(
     run_tikz_frame(app, ctx, vec![zone_key_event(key, true, modifiers)])
 }
 
-fn setup_tikz_zone_ctx(dark_mode: bool) -> egui::Context {
+pub(super) fn setup_tikz_zone_ctx(dark_mode: bool) -> egui::Context {
     let ctx = egui::Context::default();
     register_fonts(&ctx);
     ThemeTokens::apply_style(&ctx);
@@ -1127,7 +1330,7 @@ fn setup_tikz_zone_ctx(dark_mode: bool) -> egui::Context {
 }
 
 #[test]
-fn tikz_four_zones_alt_overlay_ctrl_tab_and_default_code_entry() {
+fn tikz_five_zones_alt_overlay_ctrl_tab_and_default_code_entry() {
     use crate::app::zone_nav::ZoneKind;
 
     let ctx = setup_tikz_zone_ctx(false);
@@ -1147,43 +1350,65 @@ fn tikz_four_zones_alt_overlay_ctrl_tab_and_default_code_entry() {
     assert_eq!(
         zones,
         vec![
-            (1, ZoneKind::TikzCode),
-            (2, ZoneKind::TikzPreview),
-            (3, ZoneKind::Footer),
-            (4, ZoneKind::StatusBar),
+            (1, ZoneKind::TikzHeader),
+            (2, ZoneKind::TikzCode),
+            (3, ZoneKind::TikzPreview),
+            (4, ZoneKind::Footer),
+            (5, ZoneKind::StatusBar),
         ]
     );
+    let header_zone = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::TikzHeader)
+        .expect("tikz header zone");
     let code_zone = app
         .navigation
         .zone_nav
         .snapshot
         .zone(ZoneKind::TikzCode)
         .expect("tikz code zone");
-    assert_eq!(code_zone.control_ids.len(), 2);
-    let template_id = code_zone.control_ids[0];
-    let code_id = code_zone.control_ids[1];
+    assert_eq!(header_zone.control_ids.len(), 2);
+    assert_eq!(code_zone.control_ids.len(), 1);
+    let cwl_id = header_zone.control_ids[0];
+    let template_id = header_zone.control_ids[1];
+    let code_id = code_zone.control_ids[0];
     assert!(
-        ctx.read_response(template_id).unwrap().rect.bottom()
-            < ctx.read_response(code_id).unwrap().rect.top()
+        ctx.read_response(cwl_id).unwrap().rect.right()
+            < ctx.read_response(template_id).unwrap().rect.left()
     );
+    assert!(header_zone.rect.bottom() < code_zone.rect.top());
     assert_eq!(code_zone.preferred_focus_id(), Some(code_id));
+    ctx.memory_mut(|mem| mem.request_focus(code_id));
+    let _ = stable_frame(&mut app, &ctx);
 
-    // Alt tap opens the 4-zone overlay with badge 1 highlighted in red.
+    // Alt tap opens the 5-zone overlay with badge 2 (TikzCode) highlighted in red.
     let overlay = tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
     assert!(app.navigation.zone_nav.overlay_open);
-    for badge in ["1", "2", "3", "4"] {
+    for badge in ["1", "2", "3", "4", "5"] {
         assert!(overlay.shapes.iter().any(|clipped| {
             matches!(&clipped.shape, egui::Shape::Text(shape) if shape.galley.text() == badge)
         }));
     }
-    let one_pos = assert_label_fits(&overlay, viewport(), "1").center();
+    let badge_region = Rect::from_min_size(
+        app.navigation
+            .zone_nav
+            .snapshot
+            .zone(ZoneKind::TikzCode)
+            .unwrap()
+            .rect
+            .min,
+        Vec2::splat(32.0),
+    );
+    let two_pos = assert_label_fits(&overlay, badge_region, "2").center();
     let red = egui::Color32::from_rgb(214, 48, 49);
     assert!(overlay.shapes.iter().any(|clipped| {
-        matches!(&clipped.shape, egui::Shape::Rect(shape) if shape.fill == red && shape.rect.contains(one_pos))
+        matches!(&clipped.shape, egui::Shape::Rect(shape) if shape.fill == red && shape.rect.contains(two_pos))
     }));
 
-    // Press 2 -> jumps to TikzPreview (tikz-zoom) and closes overlay.
-    press_tikz_key(&mut app, &ctx, egui::Key::Num2, egui::Modifiers::NONE);
+    // Press 3 -> jumps to TikzPreview (tikz-zoom) and closes overlay.
+    press_tikz_key(&mut app, &ctx, egui::Key::Num3, egui::Modifiers::NONE);
     assert!(!app.navigation.zone_nav.overlay_open);
     let current_zone = |app: &App, ctx: &egui::Context| {
         app.navigation
@@ -1193,11 +1418,13 @@ fn tikz_four_zones_alt_overlay_ctrl_tab_and_default_code_entry() {
     };
     assert_eq!(current_zone(&app, &ctx), Some(ZoneKind::TikzPreview));
 
-    // Ctrl+Tab cycles Preview -> Footer -> StatusBar -> wraps to TikzCode (default = tikz-code-input).
+    // Ctrl+Tab cycles Preview -> Footer -> StatusBar -> wraps to TikzHeader -> TikzCode.
     press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::CTRL);
     assert_eq!(current_zone(&app, &ctx), Some(ZoneKind::Footer));
     press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::CTRL);
     assert_eq!(current_zone(&app, &ctx), Some(ZoneKind::StatusBar));
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::CTRL);
+    assert_eq!(current_zone(&app, &ctx), Some(ZoneKind::TikzHeader));
     let code_frame = press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::CTRL);
     assert_eq!(ctx.memory(|mem| mem.focused()), Some(code_id));
     let tokens = ThemeTokens::for_mode(false);
@@ -1208,7 +1435,14 @@ fn tikz_four_zones_alt_overlay_ctrl_tab_and_default_code_entry() {
         )
     }));
 
-    // Ctrl+Shift+Tab wraps backward from TikzCode to StatusBar -> Footer.
+    // Ctrl+Shift+Tab moves backward from TikzCode -> TikzHeader -> StatusBar -> Footer.
+    press_tikz_key(
+        &mut app,
+        &ctx,
+        egui::Key::Tab,
+        egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+    );
+    assert_eq!(current_zone(&app, &ctx), Some(ZoneKind::TikzHeader));
     press_tikz_key(
         &mut app,
         &ctx,
@@ -1226,7 +1460,7 @@ fn tikz_four_zones_alt_overlay_ctrl_tab_and_default_code_entry() {
 }
 
 #[test]
-fn tikz_zone_scoped_tab_cycles_code_preview_and_footer_in_left_to_right_order() {
+fn tikz_zone_scoped_tab_indents_code_and_cycles_other_controls_in_order() {
     use crate::app::zone_nav::ZoneKind;
 
     let ctx = setup_tikz_zone_ctx(false);
@@ -1248,9 +1482,31 @@ fn tikz_zone_scoped_tab_cycles_code_preview_and_footer_in_left_to_right_order() 
     app.tikz.source.code = TEST_CODE.into();
     let _ = stable_frame(&mut app, &ctx);
 
-    // Zone 1 (TikzCode): Tab switches between tikz-code-input and Template without inserting '\t'.
+    // Zone 1 (TikzHeader): Tab/Shift+Tab cycles strictly between [Add CWL, Template].
     tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
     press_tikz_key(&mut app, &ctx, egui::Key::Num1, egui::Modifiers::NONE);
+    let header_ids = app
+        .navigation
+        .zone_nav
+        .snapshot
+        .zone(ZoneKind::TikzHeader)
+        .unwrap()
+        .control_ids
+        .clone();
+    assert_eq!(header_ids.len(), 2);
+    let cwl_id = header_ids[0];
+    let template_id = header_ids[1];
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(cwl_id));
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(template_id));
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(cwl_id));
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(template_id));
+
+    // Zone 2 (TikzCode): Tab and Shift+Tab indent/outdent code and keep focus inside the editor.
+    tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
+    press_tikz_key(&mut app, &ctx, egui::Key::Num2, egui::Modifiers::NONE);
     let code_ids = app
         .navigation
         .zone_nav
@@ -1259,7 +1515,9 @@ fn tikz_zone_scoped_tab_cycles_code_preview_and_footer_in_left_to_right_order() 
         .unwrap()
         .control_ids
         .clone();
-    assert_eq!(ctx.memory(|mem| mem.focused()), Some(code_ids[1]));
+    assert_eq!(code_ids.len(), 1);
+    let editor_id = code_ids[0];
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(editor_id));
     run_tikz_frame(
         &mut app,
         &ctx,
@@ -1268,33 +1526,43 @@ fn tikz_zone_scoped_tab_cycles_code_preview_and_footer_in_left_to_right_order() 
             egui::Event::Text("\t".into()),
         ],
     );
-    assert_eq!(ctx.memory(|mem| mem.focused()), Some(code_ids[0]));
-    assert_eq!(app.tikz.source.code, TEST_CODE);
-    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::NONE);
-    assert_eq!(ctx.memory(|mem| mem.focused()), Some(code_ids[1]));
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(editor_id));
+    assert_eq!(app.tikz.source.code, format!("  {TEST_CODE}"));
     press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::SHIFT);
-    assert_eq!(ctx.memory(|mem| mem.focused()), Some(code_ids[0]));
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(editor_id));
+    assert_eq!(app.tikz.source.code, TEST_CODE);
 
-    // Zone 2 (TikzPreview): zoom stays focused on Tab and adjusts with ArrowUp.
+    // Zone 3 (TikzPreview): [tikz-zoom, Preview] cycle with Tab and zoom adjusts with ArrowUp.
     tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
-    press_tikz_key(&mut app, &ctx, egui::Key::Num2, egui::Modifiers::NONE);
-    let zoom_id = app
+    press_tikz_key(&mut app, &ctx, egui::Key::Num3, egui::Modifiers::NONE);
+    let preview_ids = app
         .navigation
         .zone_nav
         .snapshot
         .zone(ZoneKind::TikzPreview)
         .unwrap()
-        .control_ids[0];
+        .control_ids
+        .clone();
+    assert_eq!(preview_ids.len(), 2);
+    let zoom_id = preview_ids[0];
+    let preview_btn_id = preview_ids[1];
+    assert!(
+        ctx.read_response(zoom_id).unwrap().rect.right()
+            < ctx.read_response(preview_btn_id).unwrap().rect.left()
+    );
     let zoom_before = app.persisted.tikz_zoom;
-    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::NONE);
     assert_eq!(ctx.memory(|mem| mem.focused()), Some(zoom_id));
     press_tikz_key(&mut app, &ctx, egui::Key::ArrowUp, egui::Modifiers::NONE);
     assert_eq!(ctx.memory(|mem| mem.focused()), Some(zoom_id));
     assert!(app.persisted.tikz_zoom > zoom_before);
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(preview_btn_id));
+    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_eq!(ctx.memory(|mem| mem.focused()), Some(zoom_id));
 
-    // Zone 3 (TikzFooter standalone): [tikz-engine, tikz-dpi, Preview, Save, Save menu] strictly left-to-right.
+    // Zone 4 (TikzFooter standalone): [tikz-engine, tikz-dpi, Save, Save menu] strictly left-to-right.
     tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
-    press_tikz_key(&mut app, &ctx, egui::Key::Num3, egui::Modifiers::NONE);
+    press_tikz_key(&mut app, &ctx, egui::Key::Num4, egui::Modifiers::NONE);
     let footer_ids = app
         .navigation
         .zone_nav
@@ -1303,7 +1571,7 @@ fn tikz_zone_scoped_tab_cycles_code_preview_and_footer_in_left_to_right_order() 
         .unwrap()
         .control_ids
         .clone();
-    assert_eq!(footer_ids.len(), 5);
+    assert_eq!(footer_ids.len(), 4);
     let left_positions: Vec<f32> = footer_ids
         .iter()
         .map(|id| {
@@ -1330,7 +1598,7 @@ fn tikz_zone_scoped_tab_cycles_code_preview_and_footer_in_left_to_right_order() 
         Some(*footer_ids.last().unwrap())
     );
 
-    // Office TikZ mode: [tikz-engine, tikz-dpi, tikz-width, Preview, Save & return].
+    // Office TikZ mode: [tikz-engine, tikz-dpi, tikz-width, Save & return].
     app.office.is_tikz = true;
     app.office.session = Some("tikz-session".into());
     let _ = stable_frame(&mut app, &ctx);
@@ -1342,7 +1610,7 @@ fn tikz_zone_scoped_tab_cycles_code_preview_and_footer_in_left_to_right_order() 
         .unwrap()
         .control_ids
         .clone();
-    assert_eq!(office_footer_ids.len(), 5);
+    assert_eq!(office_footer_ids.len(), 4);
     let office_lefts: Vec<f32> = office_footer_ids
         .iter()
         .map(|id| {
@@ -1359,25 +1627,226 @@ fn tikz_zone_scoped_tab_cycles_code_preview_and_footer_in_left_to_right_order() 
 }
 
 #[test]
-fn tikz_template_modal_save_menu_and_dropdown_popup_take_precedence_over_zone_nav() {
+fn tikz_editing_keys_undo_and_redo_text_and_selection_in_one_step() {
+    use egui::text::{CCursor, CCursorRange};
+
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    let none = egui::Modifiers::NONE;
+    let shift = egui::Modifiers::SHIFT;
+    let block_cursor = CCursorRange::two(CCursor::new(8), CCursor::new(1));
+    for (key, modifiers, before, before_cursor, after) in [
+        (
+            egui::Key::Tab,
+            none,
+            "đầu\n  x\ny",
+            block_cursor,
+            "  đầu\n    x\ny",
+        ),
+        (
+            egui::Key::Tab,
+            shift,
+            "\tđầu\n x\ny",
+            block_cursor,
+            "đầu\nx\ny",
+        ),
+        (
+            egui::Key::T,
+            ctrl,
+            "đầu\n  x\ny",
+            block_cursor,
+            "%đầu\n  %x\ny",
+        ),
+        (
+            egui::Key::U,
+            ctrl,
+            " % x %note",
+            CCursorRange::one(CCursor::new(5)),
+            "  x %note",
+        ),
+        (
+            egui::Key::Enter,
+            none,
+            r"\begin{scope}",
+            CCursorRange::one(CCursor::new(13)),
+            "\\begin{scope}\n  ",
+        ),
+        (
+            egui::Key::Enter,
+            none,
+            "\\begin{scope}\n  \\end{scope}",
+            CCursorRange::one(CCursor::new(27)),
+            "\\begin{scope}\n\\end{scope}\n",
+        ),
+    ] {
+        let ctx = setup_tikz_zone_ctx(false);
+        let mut app = new_app();
+        app.activate_tikz_tab();
+        app.tikz.source.code = before.into();
+        stable_frame(&mut app, &ctx);
+        let id = app.tikz_code_input_id().unwrap();
+        ctx.memory_mut(|mem| mem.request_focus(id));
+        let mut state = egui::TextEdit::load_state(&ctx, id).unwrap();
+        state.cursor.set_char_range(Some(before_cursor));
+        state.store(&ctx, id);
+        let cursor = || {
+            egui::TextEdit::load_state(&ctx, id)
+                .unwrap()
+                .cursor
+                .char_range()
+                .unwrap()
+        };
+
+        press_tikz_key(&mut app, &ctx, key, modifiers);
+        assert_eq!(app.tikz.source.code, after);
+        assert!(app.tikz.job.is_none());
+        let after_cursor = cursor();
+
+        press_tikz_key(&mut app, &ctx, egui::Key::Z, ctrl);
+        assert_eq!(app.tikz.source.code, before);
+        assert_eq!(cursor(), before_cursor);
+        press_tikz_key(&mut app, &ctx, egui::Key::Z, ctrl | shift);
+        assert_eq!(app.tikz.source.code, after);
+        assert_eq!(cursor(), after_cursor);
+    }
+}
+
+#[test]
+fn tikz_code_indents_nested_environments_when_typing_and_enter_share_a_frame() {
+    let ctx = setup_tikz_zone_ctx(false);
+    let mut app = new_app();
+    app.activate_tikz_tab();
+    app.tikz.source.code.clear();
+    stable_frame(&mut app, &ctx);
+    let id = app.tikz_code_input_id().unwrap();
+    ctx.memory_mut(|mem| mem.request_focus(id));
+    let enter = zone_key_event(egui::Key::Enter, true, egui::Modifiers::NONE);
+    run_tikz_frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::Text(r"\begin{tikzpicture}".into()),
+            enter.clone(),
+            egui::Event::Text(r"\begin{scope}".into()),
+            enter.clone(),
+            egui::Event::Text(r"\end{scope}".into()),
+            enter,
+            egui::Event::Text(r"\end{tikzpicture}".into()),
+        ],
+    );
+    assert_eq!(
+        app.tikz.source.code,
+        "\\begin{tikzpicture}\n  \\begin{scope}\n  \\end{scope}\n\\end{tikzpicture}"
+    );
+    assert!(ctx.memory(|mem| mem.has_focus(id)));
+}
+
+#[test]
+fn tikz_alt_template_shortcut_toggles_inline_template_and_supports_editor_keys() {
+    let directory = tempfile::tempdir().unwrap();
+    let ctx = setup_tikz_zone_ctx(false);
+    let mut app = new_app();
+    app.tikz.template_config_dir = Some(directory.path().to_path_buf());
+    app.activate_tikz_tab();
+    app.tikz.source.code = "% code".into();
+    stable_frame(&mut app, &ctx);
+    let code_id = app.tikz.code_editor_id.unwrap();
+    let template_id = app.tikz.template_editor_id.unwrap();
+    ctx.memory_mut(|mem| mem.request_focus(code_id));
+
+    // Alt+T switches into inline template mode without opening the Alt zone overlay.
+    run_tikz_frame(
+        &mut app,
+        &ctx,
+        vec![
+            zone_key_event(egui::Key::AltLeft, true, egui::Modifiers::ALT),
+            zone_key_event(egui::Key::T, true, egui::Modifiers::ALT),
+            egui::Event::Text("t".into()),
+        ],
+    );
+    assert!(app.tikz.template_draft.is_some());
+    assert!(!app.navigation.zone_nav.overlay_open);
+    run_tikz_frame(
+        &mut app,
+        &ctx,
+        vec![zone_key_event(
+            egui::Key::AltLeft,
+            false,
+            egui::Modifiers::NONE,
+        )],
+    );
+    assert!(!app.navigation.zone_nav.overlay_open);
+    assert!(ctx.memory(|mem| mem.has_focus(template_id)));
+    assert_eq!(
+        app.tikz.template_draft.as_deref(),
+        Some(app.tikz.source.template.as_str())
+    );
+
+    // Inline template editor supports Tab indent and Ctrl+T/Ctrl+U comments without touching TikZ code.
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    press_tikz_key(&mut app, &ctx, egui::Key::T, ctrl);
+    assert!(app.tikz.template_draft.as_deref().unwrap().starts_with('%'));
+    assert_eq!(app.tikz.source.code, "% code");
+    press_tikz_key(&mut app, &ctx, egui::Key::U, ctrl);
+    assert_eq!(
+        app.tikz.template_draft.as_deref(),
+        Some(app.tikz.source.template.as_str())
+    );
+
+    // Pressing Alt+T again returns to TikZ code and restores focus to the code input.
+    run_tikz_frame(
+        &mut app,
+        &ctx,
+        vec![
+            zone_key_event(egui::Key::T, true, egui::Modifiers::ALT),
+            egui::Event::Text("t".into()),
+        ],
+    );
+    assert!(app.tikz.template_draft.is_none());
+    assert!(ctx.memory(|mem| mem.has_focus(code_id)));
+
+    press_tikz_key(&mut app, &ctx, egui::Key::U, egui::Modifiers::CTRL);
+    assert_eq!(app.tikz.source.code, " code");
+    app.tikz.source.code = "% code".into();
+    tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
+    press_tikz_key(&mut app, &ctx, egui::Key::T, egui::Modifiers::ALT);
+    press_tikz_key(&mut app, &ctx, egui::Key::U, egui::Modifiers::CTRL);
+    assert!(app.navigation.zone_nav.overlay_open);
+    assert!(app.tikz.template_draft.is_none());
+    assert_eq!(app.tikz.source.code, "% code");
+
+    press_tikz_key(&mut app, &ctx, egui::Key::Escape, egui::Modifiers::NONE);
+    let mut job = CompileJob::pending_preview();
+    job.purpose = CompilePurpose::Office;
+    app.tikz.job = Some(job);
+    press_tikz_key(&mut app, &ctx, egui::Key::T, egui::Modifiers::ALT);
+    press_tikz_key(&mut app, &ctx, egui::Key::U, egui::Modifiers::CTRL);
+    assert!(app.tikz.template_draft.is_none());
+    assert_eq!(app.tikz.source.code, "% code");
+}
+
+#[test]
+fn tikz_template_warning_save_menu_and_dropdown_popup_take_precedence_over_zone_nav() {
     let ctx = setup_tikz_zone_ctx(false);
     let mut app = new_app();
     app.activate_tikz_tab();
     app.tikz.source.code = TEST_CODE.into();
     let _ = stable_frame(&mut app, &ctx);
 
-    // 1. Template modal blocks Alt overlay and Ctrl+Tab while handling modal Tab & Esc.
-    app.open_tikz_template_modal();
+    // 1. Missing-placeholder warning dialog blocks Alt overlay and Ctrl+Tab while Esc dismisses it.
+    app.open_tikz_template_editor(&ctx);
+    app.tikz.template_draft = Some("\\documentclass[tikz]{standalone}".into());
+    app.tikz.template_missing_placeholder_warning = true;
     let _ = stable_frame(&mut app, &ctx);
     tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
     assert!(!app.navigation.zone_nav.overlay_open);
     let modal_focus_before = ctx.memory(|mem| mem.focused());
     press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::CTRL);
     assert_eq!(ctx.memory(|mem| mem.focused()), modal_focus_before);
-    press_tikz_key(&mut app, &ctx, egui::Key::Tab, egui::Modifiers::NONE);
-    assert_ne!(ctx.memory(|mem| mem.focused()), modal_focus_before);
     press_tikz_key(&mut app, &ctx, egui::Key::Escape, egui::Modifiers::NONE);
-    assert!(app.tikz.template_draft.is_none());
+    assert!(!app.tikz.template_missing_placeholder_warning);
+    assert!(app.tikz.template_draft.is_some());
+    app.close_tikz_template_editor(&ctx);
+    let _ = stable_frame(&mut app, &ctx);
 
     // 2. Save menu blocks Alt overlay and Ctrl+Tab; Esc closes save menu.
     app.tikz.save_menu_open = true;
@@ -1392,7 +1861,7 @@ fn tikz_template_modal_save_menu_and_dropdown_popup_take_precedence_over_zone_na
 
     // 3. Open dropdown popup (tikz-engine) blocks Alt overlay and Ctrl+Tab until dismissed.
     tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
-    press_tikz_key(&mut app, &ctx, egui::Key::Num3, egui::Modifiers::NONE);
+    press_tikz_key(&mut app, &ctx, egui::Key::Num4, egui::Modifiers::NONE);
     press_tikz_key(&mut app, &ctx, egui::Key::Enter, egui::Modifiers::NONE);
     assert!(egui::Popup::is_any_open(&ctx));
     tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
@@ -1421,7 +1890,7 @@ fn tikz_zoom_and_width_support_two_mode_keyboard_and_preserve_click_reset() {
 
     // 1. TikZ Zoom: Mode A arrows -> Enter enters Mode B (does NOT reset to 100%) -> Enter/Esc.
     tap_tikz_alt(&mut app, &ctx, egui::Key::AltLeft);
-    press_tikz_key(&mut app, &ctx, egui::Key::Num2, egui::Modifiers::NONE);
+    press_tikz_key(&mut app, &ctx, egui::Key::Num3, egui::Modifiers::NONE);
     let zoom_id = app
         .navigation
         .zone_nav

@@ -45,7 +45,7 @@ mod shell;
 mod state;
 mod tikz;
 mod zone_nav;
-pub(crate) use tikz::CompileCompletion;
+pub(crate) use tikz::{CompileCompletion, TikzVocabUpdate};
 
 #[cfg(test)]
 pub(crate) use gpu::font_definitions;
@@ -546,7 +546,7 @@ impl App {
             || self.matrix_dialog.is_some()
             || self.shortcut_ui.shortcut_conflict.is_some()
             || self.batch.batch_details.is_some()
-            || self.tikz.template_draft.is_some()
+            || self.tikz.template_missing_placeholder_warning
     }
 
     /// Returns whether the editor tab can accept canvas and palette input.
@@ -616,8 +616,12 @@ impl App {
         let preview_requested = self.navigation.tab == AppTab::Tikz
             && !self.has_blocking_modal()
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Enter));
+        if self.navigation.tab == AppTab::Tikz && (preview_requested || save_requested) {
+            self.dismiss_tikz_completion();
+        }
         if ctx.input(|input| input.viewport().close_requested()) && !self.office.allow_close {
             self.tikz.template_draft = None;
+            self.tikz.template_missing_placeholder_warning = false;
             self.tikz.cancel_compile();
             if !self.is_dirty()
                 && self.office.session.is_none()
@@ -657,6 +661,12 @@ impl App {
         }
         if !self.has_pin_removal_confirmation()
             && self.navigation.tab == AppTab::Tikz
+            && save_requested
+            && self.is_tikz_template_input_focused(&ctx)
+        {
+            self.save_tikz_template_draft(&ctx);
+        } else if !self.has_pin_removal_confirmation()
+            && self.navigation.tab == AppTab::Tikz
             && (save_requested || std::mem::take(&mut self.tikz.save_clicked))
             && self.can_save()
         {
@@ -669,9 +679,9 @@ impl App {
         {
             self.save_equation();
         }
-        let had_template_modal = self.tikz.template_draft.is_some();
-        self.draw_tikz_template_modal(&ctx);
-        if had_template_modal && self.tikz.template_draft.is_none() {
+        let had_template_warning = self.tikz.template_missing_placeholder_warning;
+        self.draw_tikz_template_warning_modal(&ctx);
+        if had_template_warning && !self.tikz.template_missing_placeholder_warning {
             self.advance_session_queue(&ctx);
         }
         self.draw_batch_details(&ctx);
@@ -680,6 +690,12 @@ impl App {
         self.sync_render(&ctx);
         self.draw_dialogs(&ctx);
         self.draw_pin_removal_dialog(&ctx);
+        if self.navigation.tab != AppTab::Tikz
+            || self.has_blocking_modal()
+            || self.tikz.save_menu_open
+        {
+            self.reset_tikz_completion();
+        }
         self.request_latex_parse(&ctx);
         self.drain_before_close(&ctx);
         if self.preferences.settings_dirty && !ctx.input(|input| input.pointer.any_down()) {

@@ -23,6 +23,7 @@ impl App {
 
     /// Uses a window request or session snapshot to open a TikZ figure.
     pub(in crate::app) fn load_tikz_source(&mut self, ctx: &egui::Context, value: &Value) {
+        self.reset_tikz_completion();
         self.activate_tikz_tab();
         let preview = value["tikz_preview_png_base64"].as_str();
         let code = value["tikz_code"]

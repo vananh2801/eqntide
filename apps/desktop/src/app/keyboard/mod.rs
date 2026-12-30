@@ -8,7 +8,7 @@ use eqntide_editor::{Caret, Move};
 mod completion;
 mod menu_navigation;
 
-pub(in crate::app) use menu_navigation::MenuNavigation;
+pub(in crate::app) use menu_navigation::{MenuNavigation, MenuOwner};
 
 impl App {
     /// Strips `Ctrl+H`, `Ctrl+K`, `Ctrl+U`, and `Ctrl+W` key presses before `egui::TextEdit`
@@ -24,16 +24,20 @@ impl App {
         if canvas_focused && !command_input_focused {
             return;
         }
+        let tikz_uncomment = self.is_tikz_code_input_focused(ctx)
+            && !self.is_zone_nav_blocked(ctx)
+            && !self.navigation.zone_nav.overlay_open;
         ctx.input_mut(|input| {
             input.events.retain(|event| {
                 !matches!(
                     event,
                     egui::Event::Key {
-                        key: egui::Key::H | egui::Key::K | egui::Key::U | egui::Key::W,
+                        key: key @ (egui::Key::H | egui::Key::K | egui::Key::U | egui::Key::W),
                         pressed: true,
                         modifiers,
                         ..
-                    } if modifiers.ctrl || modifiers.command
+                    } if (modifiers.ctrl || modifiers.command)
+                        && !(*key == egui::Key::U && tikz_uncomment && is_plain_ctrl(*modifiers))
                 )
             });
         });
@@ -402,4 +406,9 @@ impl App {
             return;
         }
     }
+}
+
+/// Returns whether only the physical Control modifier is active.
+pub(super) fn is_plain_ctrl(modifiers: egui::Modifiers) -> bool {
+    modifiers.ctrl && !modifiers.alt && !modifiers.shift && !modifiers.mac_cmd
 }
