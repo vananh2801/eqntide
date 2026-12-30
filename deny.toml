@@ -1,5 +1,5 @@
 # cargo-deny configuration for Math Equation Editor & Converter
-# Enforces strict permissive / MIT-compatible license compliance across the workspace
+# Keep the third-party allowlist independent of the native product license.
 
 [graph]
 targets = [
@@ -25,6 +25,27 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
+
+# check_workspace.py rejects nonmember packages sharing these names.
+[[licenses.exceptions]]
+name = "eqntide"
+allow = ["GPL-3.0-or-later"]
+
+[[licenses.exceptions]]
+name = "eqntide-editor"
+allow = ["GPL-3.0-or-later"]
+
+[[licenses.exceptions]]
+name = "eqntide-bridge"
+allow = ["GPL-3.0-or-later"]
+
+[[licenses.exceptions]]
+name = "eqntide-cli"
+allow = ["GPL-3.0-or-later"]
+
+[[licenses.exceptions]]
+name = "eqntide-desktop"
+allow = ["GPL-3.0-or-later"]
 
 # crossfont (pulled on Linux via winit/sctk-adwaita) declares a Windows-only dwrote dependency;
 # cargo-deny evaluates it under the Windows target graph even though Linux CSD never links it.

@@ -5,11 +5,11 @@ default-members = ["apps/cli"]
 resolver = "2"
 
 [workspace.package]
-version = "1.17.5"
+version = "1.18.0"
 edition = "2021"
 description = "EqnTide: Bidirectional math equation converter & editor between Word OMML, LaTeX, and MathType"
 readme = "README.md"
-license = "MIT"
+license = "GPL-3.0-or-later"
 authors = ["Anh"]
 keywords = ["omml", "mathtype", "latex", "docx", "mathml"]
 categories = ["command-line-utilities", "text-processing", "parser-implementations"]

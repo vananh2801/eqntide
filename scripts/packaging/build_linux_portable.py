@@ -129,7 +129,7 @@ def build_container_run_command(
             "cargo",
             "build",
             "--workspace",
-            "--locked",
+            "--frozen" if (repo_root / "registry-src").is_dir() else "--locked",
             "--target",
             target,
         ]

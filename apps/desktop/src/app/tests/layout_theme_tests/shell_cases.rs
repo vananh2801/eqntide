@@ -509,7 +509,9 @@ fn about_cards_span_full_central_panel_width() {
         assert!(metadata_rect.left() > logo_rect.right());
         assert!(metadata_rect.bottom() <= logo_rect.bottom() + 1.0);
         let author_pos = find_text_center(&out, |text| text == env!("CARGO_PKG_AUTHORS"));
-        let license_pos = find_text_center(&out, |text| text == "MIT License");
+        let license_pos = find_text_center(&out, |text| {
+            text == concat!(env!("CARGO_PKG_LICENSE"), " License")
+        });
         assert!(author_pos.x > logo_rect.right());
         assert!((author_pos.y - github_pos.y).abs() <= 1.0);
         assert!((license_pos.y - github_pos.y).abs() <= 1.0);

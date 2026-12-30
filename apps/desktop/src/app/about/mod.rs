@@ -12,6 +12,13 @@ use crate::{
 };
 use eframe::egui::{self, Vec2};
 
+const LICENSE_TEXT: &str = concat!(
+    include_str!("../../../../../NOTICE"),
+    "\n",
+    include_str!("../../../../../LICENSE"),
+    "\n",
+    include_str!("../../../../../LICENSE-MIT"),
+);
 const ABOUT_LOGO_SIZE: f32 = 80.0;
 
 impl App {
@@ -51,6 +58,7 @@ impl App {
                 .auto_shrink([false, false]),
             |ui| {
                 ui::cards::full_width_card(ui, tokens, |ui| {
+                    let license_id = ui.make_persistent_id("about-license");
                     ui.horizontal(|ui| {
                         ui.add(ui::svg::SvgImage::new(
                             egui::Image::new((logo_id, Vec2::splat(ABOUT_LOGO_SIZE)))
@@ -84,9 +92,13 @@ impl App {
                             ui.add_space(top_pad);
                             ui.heading(title);
                             ui.label(desc);
-                            self.draw_about_metadata(ui, tokens);
+                            self.draw_about_metadata(ui, tokens, license_id);
                         });
                     });
+                    if ui.data(|data| data.get_temp::<bool>(license_id).unwrap_or_default()) {
+                        ui.separator();
+                        ui.label(LICENSE_TEXT);
+                    }
                 });
                 ui.add_space(theme::SPACE_MD);
                 ui::cards::full_width_card(ui, tokens, |ui| {
@@ -105,7 +117,12 @@ impl App {
         self.register_zone_rect(ZoneKind::AboutContent, scroll_output.inner_rect);
     }
 
-    fn draw_about_metadata(&mut self, ui: &mut egui::Ui, tokens: ThemeTokens) {
+    fn draw_about_metadata(
+        &mut self,
+        ui: &mut egui::Ui,
+        tokens: ThemeTokens,
+        license_id: egui::Id,
+    ) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = theme::SPACE_LG;
             for (icon, caption, url) in [
@@ -143,8 +160,21 @@ impl App {
                             UI_ICON_SIZE,
                             tokens.text_muted,
                         ));
-                        if let Some(url) = url {
-                            let link_resp = ui.hyperlink_to(caption, url);
+                        if icon == "user" {
+                            ui.label(caption);
+                        } else {
+                            let link_resp = if let Some(url) = url {
+                                ui.hyperlink_to(caption, url)
+                            } else {
+                                let response = ui.link(caption);
+                                if response.clicked() {
+                                    ui.data_mut(|data| {
+                                        let open = data.get_temp_mut_or_default::<bool>(license_id);
+                                        *open = !*open;
+                                    });
+                                }
+                                response
+                            };
                             ui::focus::paint_response_focus_ring(
                                 ui,
                                 &link_resp,
@@ -153,8 +183,6 @@ impl App {
                                 false,
                             );
                             self.register_zone_response(ZoneKind::AboutContent, &link_resp);
-                        } else {
-                            ui.label(caption);
                         }
                     },
                 );

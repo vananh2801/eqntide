@@ -5,6 +5,15 @@ All notable changes to EqnTide are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.18.0] - 2026-12-30
+
+### Changed
+- **Redistribution terms** for the five native Rust packages change to GPL-3.0-or-later after v1.17.5. Earlier MIT grants remain in effect. Office and WPS add-ins stay under MIT. See [contribution terms](https://github.com/vananh2801/eqntide/blob/v1.18.0/CONTRIBUTING.md).
+- In **About**, select the license to read the terms offline. Each Office and WPS add-in includes its own MIT and icon notices.
+
+### Added
+- **Corresponding Source** is available alongside the four native downloads. The archive includes locked Rust dependencies, local patches and offline build instructions. Verify any of the five downloads against `SHA256SUMS.txt`.
+
 ## [1.17.5] - 2026-12-30
 
 ### Added

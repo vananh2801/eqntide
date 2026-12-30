@@ -32,9 +32,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: eqntide-*
+          pattern: eqntide-x86_64-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: eqntide-source
+          path: dist/source
+      - name: Verify release source revision and locked dependencies
+        run: python scripts/packaging/source_archive.py --verify
       - name: Generate and verify release checksums and assets
         run: |
           python scripts/packaging/check_release.py --write-checksums dist --artifacts dist --write-release-notes dist/RELEASE_NOTES.md
@@ -49,4 +55,5 @@ jobs:
             dist/*/*/*.deb
             dist/*/*/*.rpm
             dist/*/*/*.exe
+            dist/source/*/*.tar.xz
             dist/SHA256SUMS.txt

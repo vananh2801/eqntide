@@ -3,6 +3,8 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import tempfile
+import shutil
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,6 +39,30 @@ def add_edge(graph, parent, child, kind=None, target=None):
 
 
 class WorkspaceArchitectureTests(unittest.TestCase):
+    def test_native_license_and_external_namesakes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for file in ("README.md", "NOTICE", "CONTRIBUTING.md", "deny.toml"):
+                shutil.copyfile(ROOT / file, root / file)
+            manifest = root / "Cargo.toml"
+            manifest.write_text("[package]\nlicense.workspace = true\n")
+            graph = graph_fixture()
+            for package in graph["packages"]:
+                package.update(license=checker.NATIVE_LICENSE, manifest_path=str(manifest))
+            self.assertEqual(checker.check_licenses(graph, root), [])
+            manifest.write_text('[package]\nlicense = "GPL-3.0-or-later"\n')
+            self.assertTrue(checker.check_licenses(graph, root))
+            manifest.write_text("[package]\nlicense.workspace = true\n")
+            graph["packages"].append({"id": "registry#eqntide@0.1", "name": "eqntide"})
+            self.assertIn("registry#eqntide", checker.check_licenses(graph, root)[0])
+            graph["packages"].pop()
+            with (root / "README.md").open("a") as stream:
+                stream.write("**Source code:** [MIT License](LICENSE)")
+            self.assertIn("README.md", checker.check_licenses(graph, root)[0])
+            policy = root / "deny.toml"
+            policy.write_text(policy.read_text().replace('allow = [', 'allow = ["GPL-3.0-or-later",', 1))
+            self.assertIn("GPL exceptions", checker.check_licenses(graph, root)[0])
+
     def test_product_graph_accepts_adapters_only_in_their_owners(self):
         graph = graph_fixture()
         for name, parent in (("clap", "eqntide-cli"), ("tiny_http", "eqntide-bridge"), ("eframe", "eqntide-desktop")):

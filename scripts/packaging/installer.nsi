@@ -118,6 +118,8 @@ legacy_done:
     File "${PACKAGE_DIR}\windows-stage\common.ps1"
     File "${PACKAGE_DIR}\windows-stage\README.md"
     File "${PACKAGE_DIR}\windows-stage\LICENSE"
+    File "${PACKAGE_DIR}\windows-stage\THIRD-PARTY.txt"
+    File "${PACKAGE_DIR}\windows-stage\LICENSE-MIT"
     File "${PACKAGE_DIR}\windows-stage\NOTICE"
 
     SetOutPath "$INSTDIR\scripts"
@@ -274,6 +276,8 @@ addin_uninstall_done:
     Delete "$INSTDIR\common.ps1"
     Delete "$INSTDIR\README.md"
     Delete "$INSTDIR\LICENSE"
+    Delete "$INSTDIR\THIRD-PARTY.txt"
+    Delete "$INSTDIR\LICENSE-MIT"
     Delete "$INSTDIR\NOTICE"
     Delete "$INSTDIR\Uninstall.exe"
     RMDir "$INSTDIR"

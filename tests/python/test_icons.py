@@ -263,7 +263,12 @@ class RenderedIconsTests(unittest.TestCase):
             self.assertIn("Tabler Icons", (stage / "NOTICE").read_text(encoding="utf-8"))
             self.assertTrue((stage / "icons/icon.png").is_file())
             self.assertTrue((stage / "icons/icon.ico").is_file())
-            self.assertTrue((stage / "icons/tabler-LICENSE.txt").is_file())
+            upstream = ROOT / "assets/icons/sources/tabler/LICENSE.txt"
+            self.assertEqual((stage / "icons/tabler-LICENSE.txt").read_bytes(), upstream.read_bytes())
+            for name in ("README.md", "NOTICE"):
+                body = (ROOT / name).read_text(encoding="utf-8")
+                for token in ("Tabler Icons", "Paweł Kuna", "MIT License", "assets/icons/sources/tabler/LICENSE.txt"):
+                    self.assertIn(token, body)
             self.assertFalse((stage / "icons/sources").exists())
             self.assertFalse((stage / "icons/generated").exists())
             self.assertTrue((stage / "wps-addin/assets/icons/pencil-plus-32.png").is_file())

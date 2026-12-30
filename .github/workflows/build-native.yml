@@ -7,7 +7,26 @@ permissions:
   contents: read
 
 jobs:
+  source:
+    name: Corresponding Source
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: python scripts/packaging/check_release.py
+      - run: python scripts/packaging/source_archive.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eqntide-source
+          path: dist/source
+          if-no-files-found: error
+          compression-level: 0
+
   build:
+    needs: source
     name: Native package - ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -59,12 +78,16 @@ jobs:
           python addins/powerpoint/build_ppam.py
       - name: Validate rebuilt add-ins and packaging inputs
         run: python -m unittest discover -s tests/python -p "test_*.py"
-      - name: Build native desktop and CLI (Linux portable glibc 2.34)
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: eqntide-source
+          path: dist/source
+      - name: Rebuild source offline (Linux portable glibc 2.34)
         if: runner.os == 'Linux'
-        run: python scripts/packaging/build_linux_portable.py --engine docker --image "${{ steps.linux_builder.outputs.image }}" --no-build --target ${{ matrix.target }}
-      - name: Build native desktop and CLI (Windows)
+        run: python scripts/packaging/source_archive.py --extract "$RUNNER_TEMP/eq" --image "${{ steps.linux_builder.outputs.image }}" --target ${{ matrix.target }}
+      - name: Rebuild source offline (Windows)
         if: runner.os == 'Windows'
-        run: cargo build --workspace --release --locked --target ${{ matrix.target }}
+        run: python scripts/packaging/source_archive.py --extract "$RUNNER_TEMP/eq" --target ${{ matrix.target }}
       - name: Linux executable smoke
         if: runner.os == 'Linux'
         run: |

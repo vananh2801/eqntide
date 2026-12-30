@@ -28,6 +28,7 @@ class ReleaseValidationTests(unittest.TestCase):
                 root = Path(temporary)
                 expected = [root / "linux" / release / f"eqntide-{release}-linux-x64.{suffix}" for suffix in ("tar.gz", "deb", "rpm")]
                 expected.append(root / "windows" / release / f"eqntide-{release}-windows-x64-setup.exe")
+                expected.append(root / "source" / release / f"eqntide-{release}-source.tar.xz")
                 for path in expected:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(b"package")
@@ -87,18 +88,30 @@ class ReleaseValidationTests(unittest.TestCase):
             with self.subTest(release=release), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 assets = check_release.expected_assets(root, release)
-                self.assertEqual(len(assets), 4)
+                self.assertEqual(len(assets), 5)
                 for idx, path in enumerate(assets):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(f"payload-{release}-{idx}".encode())
                 manifest = check_release.write_checksums(root, release)
                 self.assertEqual(manifest, root / "SHA256SUMS.txt")
                 lines = manifest.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(len(lines), 4)
+                self.assertEqual(len(lines), 5)
                 for line, path in zip(lines, assets):
                     expected_digest = hashlib.sha256(path.read_bytes()).hexdigest()
                     self.assertEqual(line, f"{expected_digest}  {path.name}")
                 check_release.validate_checksums(root, release)
+                source = root / "source" / release / f"eqntide-{release}-source.tar.xz"
+                self.assertIn(source, assets)
+                original = source.read_bytes()
+                source.write_bytes(b"tampered")
+                with self.assertRaisesRegex(ValueError, "source.tar.xz"):
+                    check_release.validate_checksums(root, release)
+                source.write_bytes(original)
+                complete = manifest.read_bytes()
+                manifest.write_text("\n".join(line for line in lines if source.name not in line))
+                with self.assertRaisesRegex(ValueError, "source.tar.xz"):
+                    check_release.validate_checksums(root, release)
+                manifest.write_bytes(complete)
                 installer = next(path for path in assets if path.suffix == ".exe")
                 installer.write_bytes(b"tampered")
                 with self.assertRaises(ValueError):
@@ -198,6 +211,20 @@ class ReleaseValidationTests(unittest.TestCase):
             old = check_release.extract_release_notes(changelog, "1.14.5")
             self.assertEqual(old, "### Fixed\n- Old patch\n")
 
+    def test_repeated_rc_notes_keep_changelog_and_link_once(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            changelog = root / "CHANGELOG.md"
+            original = "## [1.8.0-rc.1]\n- Candidate\n## [1.8.0]\n- Stable\n"
+            changelog.write_text(original)
+            output = root / "rendered.md"
+            for _ in range(2):
+                check_release.write_release_notes(output, changelog, "1.8.0-rc.1")
+                self.assertEqual(output.read_text(), "- Candidate\n\n[Corresponding Source for 1.8.0-rc.1]"
+                                 "(https://github.com/vananh2801/eqntide/releases/download/"
+                                 "v1.8.0-rc.1/eqntide-1.8.0-rc.1-source.tar.xz)\n")
+                self.assertEqual(changelog.read_text(), original)
+
     def test_extract_release_notes_rejects_missing_and_empty_sections(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -247,7 +274,10 @@ class ReleaseValidationTests(unittest.TestCase):
                     ],
                 ):
                     check_release.main()
-            self.assertEqual(out_file.read_text(encoding="utf-8"), "### Added\n- Beta notes\n")
+            label = version + "-beta.1"
+            expected = (f"### Added\n- Beta notes\n\n[Corresponding Source for {label}]"
+                        f"(https://github.com/vananh2801/eqntide/releases/download/v{label}/eqntide-{label}-source.tar.xz)\n")
+            self.assertEqual(out_file.read_text(encoding="utf-8"), expected)
 
             with patch.dict("os.environ", {"EQNTIDE_BUILD_TAG": f"v{version}-rc.1"}, clear=True):
                 with patch.object(check_release.package_native, "validate_versions"), patch.object(
@@ -278,7 +308,10 @@ class ReleaseValidationTests(unittest.TestCase):
                     ],
                 ):
                     check_release.main()
-            self.assertEqual(out_file.read_text(encoding="utf-8"), "### Added\n- Stable notes\n")
+            label = version + ""
+            expected = (f"### Added\n- Stable notes\n\n[Corresponding Source for {label}]"
+                        f"(https://github.com/vananh2801/eqntide/releases/download/v{label}/eqntide-{label}-source.tar.xz)\n")
+            self.assertEqual(out_file.read_text(encoding="utf-8"), expected)
 
 
 if __name__ == "__main__":

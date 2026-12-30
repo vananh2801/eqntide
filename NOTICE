@@ -1,7 +1,14 @@
 EqnTide
 Copyright (c) 2026 Anh <vananh2801> and contributors
 
-This product is licensed under the MIT License. See the LICENSE file for details.
+EqnTide's native programs and libraries are free software. You may
+redistribute and modify them under the GNU General Public License as
+published by the Free Software Foundation, version 3 or (at your option)
+any later version (GPL-3.0-or-later). They come WITHOUT ANY WARRANTY,
+including merchantability or fitness for a particular purpose. See LICENSE.
+
+The EqnTide Office and WPS add-ins retain their MIT license. Upstream
+materials retain their individual terms. See below and LICENSE-MIT.
 
 ===============================================================================
 Third-Party Software, Fonts, Icons, and Specifications Notice
@@ -120,34 +127,173 @@ third-party open-source projects and standards:
      https://w3c.github.io/mathml-core/
 
 ===============================================================================
-Rust Workspace Dependencies
+Native dependencies and provenance
 ===============================================================================
 
-- Core Engine & CLI (`eqntide`):
-  quick-xml (MIT), zip (MIT), clap (MIT OR Apache-2.0), log (MIT OR Apache-2.0),
-  uuid (Apache-2.0 OR MIT), ab_glyph_rasterizer (Apache-2.0),
-  read-fonts (MIT OR Apache-2.0), skrifa (MIT OR Apache-2.0),
-  flate2 (MIT OR Apache-2.0), crc32fast (MIT OR Apache-2.0),
-  tiny_http (MIT OR Apache-2.0), serde (MIT OR Apache-2.0),
-  serde_json (MIT OR Apache-2.0), latex2mathml (MIT),
-  directories (MIT OR Apache-2.0), and rayon (MIT OR Apache-2.0).
+The first GPL-3.0-or-later release is v1.18.0. The last MIT release
+before the migration was v1.17.5, commit
+d8b892a8aca86b183a32fca47f8f120592b6531e. Its original grant, including
+the contributions by Anh and Hoang Nguyen, is preserved in LICENSE-MIT.
 
-- Shared Equation Editor (`eqntide-editor`):
-  unicode-segmentation (MIT OR Apache-2.0).
+The five workspace packages use the dependency versions in Cargo.lock.
+THIRD-PARTY.txt in each native package groups the Cargo dependency notices
+for Windows and Linux. The source includes two local patches retaining their
+original licenses in vendor/smithay-clipboard (MIT) and
+vendor/hdrshot-egui-backend (MIT OR Apache-2.0). Missing registry license
+files are supplemented in scripts/packaging/licenses, including the MIT
+text from https://github.com/danielzfranklin/drm-fourcc-rs/blob/HEAD/LICENSE.
 
-- Native Desktop UI (`eqntide-desktop`):
-  eframe (MIT OR Apache-2.0), egui-winit (MIT OR Apache-2.0),
-  hdrshot-egui-backend (MIT OR Apache-2.0), softbuffer (MIT OR Apache-2.0),
-  bytemuck (Zlib OR Apache-2.0 OR MIT), pollster (Apache-2.0 OR MIT),
-  winit (Apache-2.0), rfd (MIT), image (MIT OR Apache-2.0),
-  interprocess (0BSD OR Apache-2.0), fs2 (MIT OR Apache-2.0),
-  directories (MIT OR Apache-2.0), serde (MIT OR Apache-2.0),
-  serde_json (MIT OR Apache-2.0), ureq (MIT OR Apache-2.0),
-  tempfile (MIT OR Apache-2.0), uuid (Apache-2.0 OR MIT), and
-  winresource (MIT, Windows build dependency), together with their transitive
-  platform dependencies.
+Word and PowerPoint load VBA templates. WPS Writer and Presentation load
+JavaScript bundles. These use host APIs and communicate with the native
+bridge over local HTTP. Shared code in addins/shared supplies VBA, JS,
+Ribbon images and build helpers. Each template and WPS bundle carries the
+add-in and Tabler MIT notices. See addins/LICENSE in the source tree.
 
-`Cargo.lock` records exact resolved versions across the workspace, and `deny.toml`
-enforces permissive, MIT-compatible license and advisory compliance via `cargo-deny`.
-Bundled fonts and icons retain their respective SIL OFL 1.1 and MIT attributions
-listed above.
+===============================================================================
+Upstream notices for the projects listed above
+===============================================================================
+
+omml-converter
+
+MIT License
+
+Copyright (c) 2026 Bohdan Bodnarenko
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+mathtypejx
+
+MIT License
+
+Copyright (c) 2026 a917470154
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+mathtype_to_mathml
+
+Copyright (c) 2015 Jure Triglav
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+ayu
+
+MIT License
+
+Copyright (c) 2016 Ike Kurghinyan (Ike Ku)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+ayu-colors
+
+MIT License
+
+Copyright (c) Konstantin Pschera <me@kons.ch> (kons.ch)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+zed
+
+The MIT License (MIT)
+
+Copyright (c) 2016 Ike Ku
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

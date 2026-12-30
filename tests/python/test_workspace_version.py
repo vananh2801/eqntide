@@ -36,6 +36,17 @@ def workspace_fixture(root, version="1.6.1"):
 
 
 class WorkspaceVersionTests(unittest.TestCase):
+    def test_archive_without_git_uses_full_explicit_release_tag(self):
+        import package_native
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with patch.dict("os.environ", {}, clear=True):
+                self.assertEqual(package_native.resolve_release_version("1.8.0", root=root), "1.8.0")
+            for suffix in ("", "-beta.1", "-rc.2"):
+                label = "1.8.0" + suffix
+                with patch.dict("os.environ", {"EQNTIDE_BUILD_TAG": "v" + label}, clear=True):
+                    self.assertEqual(package_native.resolve_release_version("1.8.0", root=root), label)
+
     def test_resolve_build_tag_uses_environment_then_exact_head(self):
         with patch.object(versions.subprocess, "run") as run:
             environment = {"EQNTIDE_BUILD_TAG": " v1.6.1-beta.1 ", "GITHUB_REF_NAME": "v1.6.0"}

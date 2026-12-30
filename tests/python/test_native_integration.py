@@ -33,6 +33,28 @@ class NativeIntegration(unittest.TestCase):
         pack.populate(stage, binaries, windows)
         return stage
 
+    def test_stage_has_offline_notices_and_preserves_licenses(self):
+        for windows in (True, False):
+            with self.subTest(windows=windows), tempfile.TemporaryDirectory() as tmp:
+                stage = self.stage(Path(tmp), windows)
+                for name in ("LICENSE", "LICENSE-MIT", "NOTICE"):
+                    self.assertEqual((stage / name).read_bytes(), (ROOT / name).read_bytes())
+                for source in (ROOT / "assets/fonts").glob("*/OFL.txt"):
+                    self.assertEqual((stage / "fonts" / source.parent.name / "OFL.txt").read_bytes(), source.read_bytes())
+                self.assertIn("smithay-clipboard", (stage / "THIRD-PARTY.txt").read_text(encoding="utf-8"))
+                self.assertIn("GPL-3.0-or-later", (stage / "NOTICE").read_text(encoding="utf-8"))
+                (stage / "LICENSE-MIT").unlink()
+                with self.assertRaisesRegex(ValueError, "LICENSE-MIT"):
+                    pack.verify_notices(stage)
+
+    def test_installer_removes_only_managed_license_files(self):
+        installer = (PACKAGING_DIR / "installer.nsi").read_text()
+        for name in ("LICENSE", "LICENSE-MIT", "NOTICE", "THIRD-PARTY.txt"):
+            self.assertIn('File "${PACKAGE_DIR}\\windows-stage\\' + name + '"', installer)
+            self.assertIn('Delete "$INSTDIR\\' + name + '"', installer)
+        self.assertNotIn('RMDir /r "$INSTDIR"', installer)
+        self.assertNotIn('Delete "$INSTDIR\\*', installer)
+
     def test_windows_installer_inputs_and_uri_target_exist(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = self.stage(Path(tmp), True)
@@ -443,6 +465,12 @@ if (Test-UnderProgramFiles -Path ($env:ProgramW6432 + '-other')) {
         self.assertIn('name = "crossfont"', cargo_lock)
 
         deny_config = tomllib.loads((ROOT / "deny.toml").read_text(encoding="utf-8"))
+        self.assertNotIn("GPL-3.0-or-later", deny_config["licenses"]["allow"])
+        self.assertCountEqual(
+            [entry["name"] for entry in deny_config["licenses"]["exceptions"]
+             if "GPL-3.0-or-later" in entry["allow"]],
+            ["eqntide", "eqntide-cli", "eqntide-desktop", "eqntide-editor", "eqntide-bridge"],
+        )
         self.assertNotIn("MPL-2.0", deny_config["licenses"]["allow"])
         mpl_exceptions = [
             exc["name"]
@@ -633,6 +661,8 @@ class SessionAddins(unittest.TestCase):
                     source_root = checkout / "addins" / source_host
                     for profile in ("wps", "wps_intl"):
                         installed_root = home / ".local/share/Kingsoft" / profile / "jsaddons" / installed_host
+                        self.assertEqual((installed_root / "LICENSE.txt").read_bytes(),
+                                         (source_root / "LICENSE.txt").read_bytes())
                         for script in source_root.rglob("*.js"):
                             self.assertEqual((installed_root / script.relative_to(source_root)).read_bytes(), script.read_bytes())
 

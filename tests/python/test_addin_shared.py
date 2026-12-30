@@ -6,12 +6,23 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SYNC = ROOT / "scripts/sync_addin_shared.py"
 
 
 class SharedAddinTests(unittest.TestCase):
+    def test_all_distributed_addins_contain_mit_and_tabler_licenses(self):
+        for source in ("word/EqnTide.dotm", "powerpoint/EqnTide.ppam"):
+            with zipfile.ZipFile(ROOT / "addins" / source) as template:
+                notices = template.read("LICENSE.txt")
+                self.assertIn((ROOT / "addins/LICENSE").read_bytes(), notices)
+                self.assertIn((ROOT / "assets/icons/sources/tabler/LICENSE.txt").read_bytes(), notices)
+                self.assertIn(b'Target="LICENSE.txt"', template.read("_rels/.rels"))
+                for host in ("wps-docs", "wps-slides"):
+                    self.assertEqual((ROOT / "addins" / host / "LICENSE.txt").read_bytes(), notices)
+
     def test_check_and_sync_repair_drift_without_changing_host_code(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -25,6 +36,9 @@ class SharedAddinTests(unittest.TestCase):
                 module.parent.mkdir()
                 shutil.copyfile(ROOT / "addins" / host / "EqnTide.bas", module)
 
+            for name in ("addins/LICENSE", "assets/icons/sources/tabler/LICENSE.txt"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, root / name)
             command = [sys.executable, str(SYNC), "--root", str(root)]
             checked = subprocess.run([*command, "--check"], check=False, capture_output=True)
             self.assertEqual(checked.returncode, 0, checked.stderr)

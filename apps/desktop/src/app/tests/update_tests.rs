@@ -646,12 +646,12 @@ fn about_zone_overlay_ctrl_tab_zone_tab_scroll_and_focus_rings_work() {
             .expect("about zone")
             .control_ids
             .clone();
-        // Idle + custom error_report_dir => Back, GitHub link, Check for updates,
+        // Idle + custom error_report_dir => Back, License, GitHub link, Check for updates,
         // Include pre-release updates, Open folder, Choose folder, Reset to default, Report issue.
-        assert_eq!(about_ids.len(), 8);
+        assert_eq!(about_ids.len(), 9);
         assert_eq!(ctx.memory(|mem| mem.focused()), Some(about_ids[0]));
 
-        // Tab to GitHub hyperlink -> verify accent focus ring renders.
+        // Tab to the license link -> verify accent focus ring renders.
         let link_out = press_about_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
         assert_eq!(ctx.memory(|mem| mem.focused()), Some(about_ids[1]));
         assert!(has_stroke_ring(&link_out, tokens.accent));
@@ -677,7 +677,7 @@ fn about_zone_overlay_ctrl_tab_zone_tab_scroll_and_focus_rings_work() {
         press_about_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
         assert_eq!(ctx.memory(|mem| mem.focused()), Some(about_ids[0]));
         press_about_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::SHIFT);
-        assert_eq!(ctx.memory(|mem| mem.focused()), Some(about_ids[7]));
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(about_ids[8]));
 
         // Test primary button focus ring in UpdateState::Available and Checking omission.
         app.updates.update_state = UpdateState::Available(UpdateRelease {
@@ -697,13 +697,13 @@ fn about_zone_overlay_ctrl_tab_zone_tab_scroll_and_focus_rings_work() {
             .expect("about zone")
             .control_ids
             .clone();
-        // Back(0), GitHub(1), Primary Open release(2), Check again(3), Pre-release(4), ...
-        assert_eq!(available_ids.len(), 9);
-        ctx.memory_mut(|mem| mem.request_focus(available_ids[1]));
+        // Back(0), License(1), GitHub(2), Primary Open release(3), Check again(4), Pre-release(5), ...
+        assert_eq!(available_ids.len(), 10);
+        ctx.memory_mut(|mem| mem.request_focus(available_ids[2]));
         run_ui_pass_sized(&ctx, &mut app, size);
         let primary_out =
             press_about_key(&ctx, &mut app, size, egui::Key::Tab, egui::Modifiers::NONE);
-        assert_eq!(ctx.memory(|mem| mem.focused()), Some(available_ids[2]));
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(available_ids[3]));
         assert!(has_stroke_ring(&primary_out, tokens.primary_fg));
 
         // While Checking, disabled update button and disabled pre-release checkbox are omitted.
@@ -717,7 +717,7 @@ fn about_zone_overlay_ctrl_tab_zone_tab_scroll_and_focus_rings_work() {
             .expect("about zone")
             .control_ids
             .clone();
-        // Back(0), GitHub(1), Open folder(2), Choose folder(3), Reset to default(4), Report issue(5).
-        assert_eq!(checking_ids.len(), 6);
+        // Back, License, GitHub, Open folder, Choose folder, Reset to default, Report issue..
+        assert_eq!(checking_ids.len(), 7);
     }
 }

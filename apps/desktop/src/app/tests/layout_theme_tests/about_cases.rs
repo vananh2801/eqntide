@@ -3,6 +3,31 @@ use crate::app::AppTab;
 use crate::update::{UpdateRelease, UpdateState};
 
 #[test]
+fn about_license_opens_offline_in_each_language() {
+    use crate::i18n::{Language, TextKey};
+
+    for language in [Language::En, Language::Vi, Language::Ru] {
+        let ctx = egui::Context::default();
+        ThemeTokens::apply_style(&ctx);
+        let mut app = crate::app::tests::helpers::app();
+        app.persisted.language = language;
+        app.navigation.tab = AppTab::About;
+        let caption = app.tr_fmt(TextKey::AboutLicense, &[("license", "GPL-3.0-or-later")]);
+        run_ui_pass_frame(&ctx, &mut app, vec![]);
+        let output = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        let position = find_text_center(&output, |text| text == caption);
+        assert!(position.x < MIN_WINDOW_SIZE[0]);
+        run_ui_pass_frame(&ctx, &mut app, click_events(position));
+        let opened = run_ui_pass_frame(&ctx, &mut app, vec![]);
+        find_text_center(&opened, |text| {
+            text.contains("WITHOUT ANY WARRANTY")
+                && text.contains("GNU GENERAL PUBLIC LICENSE")
+                && text.contains("MIT License")
+        });
+    }
+}
+
+#[test]
 fn about_metadata_wraps_as_groups_in_a_narrow_view() {
     let ctx = egui::Context::default();
     ThemeTokens::apply_style(&ctx);
@@ -23,7 +48,11 @@ fn about_metadata_wraps_as_groups_in_a_narrow_view() {
     let author_pos = find_text_center(&output, |text| text == author);
     let github_pos = find_text_center(&output, |text| text == "GitHub");
     assert!(github_pos.y > author_pos.y);
-    for caption in [author, "MIT License", "GitHub"] {
+    for caption in [
+        author,
+        concat!(env!("CARGO_PKG_LICENSE"), " License"),
+        "GitHub",
+    ] {
         let position = find_text_center(&output, |text| text == caption);
         assert!(position.x < 320.0, "{caption} overflowed the narrow view");
     }

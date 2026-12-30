@@ -47,6 +47,9 @@ customui14_xml = r"""<customUI xmlns="http://schemas.microsoft.com/office/2009/0
 
 def write_customui(archive):
     """Embed the Ribbon, image relationships, and PNG assets."""
+    root = Path(__file__).resolve().parents[2]
+    archive.writestr("LICENSE.txt", (root / "addins/LICENSE").read_bytes() + b"\nTabler Icons\n" +
+                     (root / "assets/icons/sources/tabler/LICENSE.txt").read_bytes())
     archive.writestr("customUI/_rels/customUI14.xml.rels", customui_rels)
     archive.writestr("customUI/customUI14.xml", customui14_xml)
     for _, target, source in RIBBON_IMAGES:

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Package already-built native binaries; never builds or uploads a release."""
 import argparse
+import os
 from pathlib import Path
 import re
 import shutil
@@ -10,6 +11,7 @@ import tarfile
 import tempfile
 import zipfile
 
+from dependency_notices import dependency_notices
 from workspace_version import resolve_build_tag, validate_workspace, workspace_version
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -142,6 +144,38 @@ def rpm_version_release(crate_version, release_version):
     return crate_version, f"0.{sanitized_suffix}"
 
 
+def source_name(release):
+    """Use a distinct extension so portable updaters never select source."""
+    return f"eqntide-{release}-source.tar.xz"
+
+
+def source_url(release):
+    return f"https://github.com/vananh2801/eqntide/releases/download/v{release}/{source_name(release)}"
+
+
+def source_directions(release):
+    """Untagged CI builds have a run artifact, independent of GitHub Releases."""
+    run = os.environ.get("GITHUB_RUN_ID")
+    if run and not os.environ.get("GITHUB_REF", "").startswith("refs/tags/"):
+        return (f"Download the eqntide-source artifact from "
+                f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}")
+    return f"Download the [Corresponding Source for {release}]({source_url(release)})."
+
+
+def verify_notices(stage):
+    """Reject incomplete payloads before native packaging."""
+    for relative in ("LICENSE", "LICENSE-MIT", "NOTICE", "THIRD-PARTY.txt",
+                     "wps-addin/LICENSE.txt", "wps-slides-addin/LICENSE.txt",
+                     "icons/tabler-LICENSE.txt"):
+        path = stage / relative
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"Missing or empty notice: {relative}")
+    for template in ("word-template/EqnTide.dotm", "powerpoint-template/EqnTide.ppam"):
+        with zipfile.ZipFile(stage / template) as archive:
+            if archive.read("LICENSE.txt") != (stage / "wps-addin/LICENSE.txt").read_bytes():
+                raise ValueError(f"Incorrect notices in {template}")
+
+
 def windows_installer_config(output, release_version=VERSION, arch_label="x64"):
     (output / "installer-config.nsh").write_text(
         f'!define APP_VERSION "{release_version}"\n!define APP_ARCH "{arch_label}"\n',
@@ -186,13 +220,20 @@ def populate(stage, binary_dir, windows):
     shutil.copy2(ROOT / "addins/word/EqnTide.dotm", stage / "word-template/EqnTide.dotm")
     (stage / "powerpoint-template").mkdir()
     shutil.copy2(ROOT / "addins/powerpoint/EqnTide.ppam", stage / "powerpoint-template/EqnTide.ppam")
-    for name in ("README.md", "LICENSE", "NOTICE"):
+    for name in ("LICENSE", "LICENSE-MIT", "NOTICE"):
         shutil.copy2(ROOT / name, stage / name)
+    (stage / "THIRD-PARTY.txt").write_text(dependency_notices(), encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    readme = readme.replace("(addins/LICENSE)", "(wps-addin/LICENSE.txt)").replace(
+        "(assets/icons/sources/tabler/LICENSE.txt)", "(icons/tabler-LICENSE.txt)"
+    )
+    (stage / "README.md").write_text(source_directions(resolve_release_version()) + "\n\n" + readme, encoding="utf-8")
     (stage / "icons").mkdir()
     shutil.copy2(ROOT / "assets/brand/icon.png", stage / "icons/icon.png")
     shutil.copy2(ROOT / "assets/brand/icon.ico", stage / "icons/icon.ico")
     shutil.copy2(ROOT / "assets/icons/sources/tabler/LICENSE.txt", stage / "icons/tabler-LICENSE.txt")
     shutil.copytree(ROOT / "assets/fonts", stage / "fonts", ignore=shutil.ignore_patterns("*.pdf"))
+    verify_notices(stage)
     (stage / "scripts").mkdir()
     installer_dir = ROOT / "scripts/install"
     for script in (
@@ -325,6 +366,14 @@ def main():
         if args.format in ("deb", "all"):
             tree = temp / "deb"
             linux_tree(stage, tree)
+            docs = tree / "usr/share/doc/eqntide"
+            docs.mkdir(parents=True)
+            with (docs / "copyright").open("wb") as output:
+                for name in ("NOTICE", "LICENSE", "LICENSE-MIT", "THIRD-PARTY.txt",
+                             "icons/tabler-LICENSE.txt"):
+                    output.write((stage / name).read_bytes() + b"\n")
+                for font_license in sorted((stage / "fonts").glob("*/OFL.txt")):
+                    output.write(font_license.read_bytes() + b"\n")
             control = tree / "DEBIAN"
             control.mkdir()
             deb_ver = deb_package_version(VERSION, release_version)
@@ -355,7 +404,7 @@ def main():
 Version: {rpm_ver}
 Release: {rpm_rel}
 Summary: Native Rust equation editor, DOCX converter, and Office/WPS bridge
-License: MIT
+License: GPL-3.0-or-later AND MIT AND OFL-1.1
 Provides: eqn-tide = %{{version}}-%{{release}}
 Provides: eqntide-native-preview = %{{version}}-%{{release}}
 Obsoletes: eqn-tide <= %{{version}}-%{{release}}

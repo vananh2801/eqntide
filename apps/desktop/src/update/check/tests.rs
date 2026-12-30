@@ -6,6 +6,7 @@ use std::path::PathBuf;
 fn sample_release(tag: &str, draft: bool, prerelease: bool) -> serde_json::Value {
     let version = tag.trim_start_matches('v');
     let mut names = [
+        "source.tar.xz",
         "windows-x64-setup.exe",
         "linux-x64.deb",
         "linux-x64.rpm",
@@ -63,6 +64,20 @@ fn newer_stable_and_prerelease_match_assets_for_each_install_mode() {
                 false,
             ),
         ] {
+            let mut missing = payload.clone();
+            missing["assets"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|entry| !entry["name"].as_str().unwrap().ends_with(suffix));
+            let UpdateCheckOutcome::Available(fallback) =
+                evaluate_release_payload(&missing, "0.11.0", mode.clone(), is_windows, prerelease)
+                    .unwrap()
+            else {
+                panic!("expected browser fallback for missing {suffix}");
+            };
+            assert!(fallback.asset.is_none());
+            assert!(!fallback.can_self_update());
+
             let UpdateCheckOutcome::Available(release) =
                 evaluate_release_payload(&payload, "0.11.0", mode, is_windows, prerelease).unwrap()
             else {
@@ -72,6 +87,18 @@ fn newer_stable_and_prerelease_match_assets_for_each_install_mode() {
             assert!(release.can_self_update());
             let asset = release.asset.as_ref().unwrap();
             assert_eq!(asset.name, format!("eqntide-{version}-{suffix}"));
+            let manifest: String = payload["assets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .take(5)
+                .enumerate()
+                .map(|(index, entry)| {
+                    format!("{index:064x}  {}\n", entry["name"].as_str().unwrap())
+                })
+                .collect();
+            let digest = crate::update::download::parse_sha256sums(&manifest, &asset.name).unwrap();
+            assert_ne!(digest, "0".repeat(64));
             let expected_url = if is_windows {
                 &asset.url
             } else {

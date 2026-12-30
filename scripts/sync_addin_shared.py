@@ -47,6 +47,11 @@ def generated_outputs(root):
         "assets/icons/photo-edit-32.png", "assets/icons/photo-plus-32.png",
         "assets/icons/tex-32.png",
     )
+    notices = (root / "addins/LICENSE").read_bytes() + b"\nTabler Icons\n" + (
+        root / "assets/icons/sources/tabler/LICENSE.txt"
+    ).read_bytes()
+    for host in WPS_HOSTS:
+        yield root / "addins" / host / "LICENSE.txt", notices
     for relative in paths:
         content = (shared_dir / relative).read_bytes()
         for host in WPS_HOSTS:

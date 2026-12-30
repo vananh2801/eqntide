@@ -165,6 +165,7 @@ content_types_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/>
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="txt" ContentType="text/plain"/>
   <Default Extension="png" ContentType="image/png"/>
   <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.ms-powerpoint.addin.macroEnabled.main+xml"/>
   <Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
@@ -181,6 +182,7 @@ root_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
   <Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2007/relationships/ui/extensibility" Target="customUI/customUI14.xml"/>
+  <Relationship Id="rId3" Type="https://github.com/vananh2801/eqntide/relationships/license" Target="LICENSE.txt"/>
 </Relationships>"""
 
 presentation_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

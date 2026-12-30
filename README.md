@@ -95,7 +95,7 @@ eqntide-cli --server
 ### Rust Library (`eqntide`)
 
 ```toml
-eqntide = { git = "https://github.com/vananh2801/eqntide.git", tag = "v1.17.5" }
+eqntide = { git = "https://github.com/vananh2801/eqntide.git", tag = "v1.18.0" }
 ```
 
 ```rust
@@ -120,6 +120,12 @@ See `cargo doc --workspace --no-deps --open` for `Options`, `convert_bytes_with`
 ## Building, Testing & Packaging
 
 All platforms need a stable Rust toolchain via [rustup](https://rustup.rs/), Python 3.11+ (for packaging and VBA builders), and Node.js/npm (for WPS tests). `cargo build` targets `eqntide-cli` by default; pass `--workspace` for the full product or `-p eqntide` for the core library.
+
+### Rebuild a source download
+
+Each release from 1.18.0 includes `eqntide-<release>-source.tar.xz` and its SHA-256 entry in `SHA256SUMS.txt`. Verify the digest before extraction. This archive includes locked registry crates, the local patches, source assets, add-in inputs and packaging scripts. Use the platform prerequisites below and the exact commands in the extracted `BUILD.md`.
+
+Set `EQNTIDE_BUILD_TAG` to the full tag in the same shell for compilation and packaging. For a beta, for example, use `export EQNTIDE_BUILD_TAG=v1.18.0-beta.1` on Linux or `$env:EQNTIDE_BUILD_TAG = 'v1.18.0-beta.1'` in PowerShell. This preserves the suffix outside Git. Run `cargo build --release --workspace --frozen` and compare both binaries’ `--version` output with `python3 scripts/packaging/package_native.py --print-version`. All three should report the archive label without the initial `v`.
 
 ### Linux (Fedora / Ubuntu / Debian / LMDE)
 
@@ -199,7 +205,7 @@ python3 addins/word/build_dotm.py
 python3 addins/powerpoint/build_ppam.py
 ```
 
-> **CI & release versioning:** Set clean `X.Y.Z` once in root `[workspace.package].version` (all workspace members inherit it). Push `vX.Y.Z` for stable releases or `vX.Y.Z-beta.1` / `vX.Y.Z-rc.1` for prereleases. GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) runs full Rust/Python/WPS/license checks, compiles Linux packages in the pinned AlmaLinux 9 container, smoke-tests `.deb` on Ubuntu 22.04 and Debian 13 (LMDE 7), builds Windows NSIS Setup, and publishes all assets with `SHA256SUMS.txt`.
+> **CI & release versioning:** Set clean `X.Y.Z` once in root `[workspace.package].version` (all workspace members inherit it). Push `vX.Y.Z` for stable releases or `vX.Y.Z-beta.1` / `vX.Y.Z-rc.1` for prereleases. GitHub Actions (`.github/workflows/ci.yml`, `build-native.yml`, `release.yml`) runs full Rust/Python/WPS/license checks, compiles Linux packages in the pinned AlmaLinux 9 container, smoke-tests `.deb` on Ubuntu 22.04 and Debian 13 (LMDE 7), builds Windows NSIS Setup, and publishes four native downloads and one source archive with five entries in the separate `SHA256SUMS.txt` manifest. Both native jobs build from the same verified source archive. Untagged builds offer `eqntide-source` on the CI run page.
 
 ---
 
@@ -246,11 +252,16 @@ python3 addins/powerpoint/build_ppam.py
 
 ## Credits & License
 
+In **About**, select the license to read the terms offline. Installed copies include `LICENSE`, `LICENSE-MIT`, `NOTICE` and `THIRD-PARTY.txt` beside the executables in the Windows installation directory, Linux portable directory or `/usr/lib/eqntide`. DEB packages also provide `/usr/share/doc/eqntide/copyright`. Independently installed WPS add-ins include `LICENSE.txt`. The Word and PowerPoint template archives embed the same file.
+
 EqnTide builds upon specifications and open-source reference work from:
 1. [omml-converter](https://github.com/bohdanbodnarenko/omml-converter) (Bohdan Bodnarenko) — forward `.docx` packaging, OLE CFB, and MTEF 5.0 generation.
 2. [mathtypejx](https://github.com/a917470154/mathtypejx) & [mathtype_to_mathml](https://github.com/jure/mathtype_to_mathml) (Jure Triglav) — MTEF v3/v5 decoding, WMF `MTra` extraction, and MathType character mappings.
 3. Design Science MTEF v3 & v5 specifications, ECMA-376 (§22.1 OMML), Microsoft OpenType `MATH` table specification, Donald E. Knuth's *The TeXbook* (Appendix G), and W3C MathML Core.
 4. [STIX Fonts](https://github.com/stipub/stixfonts), [Nunito](https://github.com/googlefonts/nunito), [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), [Tabler Icons](https://github.com/tabler/tabler-icons), and [Ayu](https://github.com/ayu-theme/ayu-colors) / [Zed Ayu](https://github.com/zed-industries/zed/tree/main/assets/themes/ayu).
 
-- **Source code:** [MIT License](LICENSE).
+- **Native application, CLI, bridge, engine and editor** are licensed under the [GNU GPL version 3 or later](LICENSE) (`GPL-3.0-or-later`). This is the default for new EqnTide code unless otherwise marked.
+- **Word, PowerPoint and WPS add-ins**, including shared helpers, retain the [MIT License](addins/LICENSE).
+- **Earlier releases** through [v1.17.5](https://github.com/vananh2801/eqntide/releases/tag/v1.17.5) retain their [original MIT grant](LICENSE-MIT). The migration applies to subsequent releases. See [contribution terms](CONTRIBUTING.md).
+- **Tabler Icons** © 2020-2026 Paweł Kuna, [MIT License](assets/icons/sources/tabler/LICENSE.txt).
 - **Bundled fonts, icons & third-party notices:** See [NOTICE](NOTICE).

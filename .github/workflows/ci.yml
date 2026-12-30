@@ -20,6 +20,11 @@ on:
       - 'README.md'
       - 'NOTICE'
       - 'LICENSE'
+      - 'LICENSE-MIT'
+      - 'CONTRIBUTING.md'
+      - 'CHANGELOG.md'
+      - 'locales/**'
+      - 'vendor/**'
       - 'AGENTS.md'
       - '.agents/skills/**'
   workflow_dispatch:

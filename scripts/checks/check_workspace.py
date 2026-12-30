@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -86,6 +87,35 @@ def check_metadata(metadata):
     return sorted(set(issues))
 
 
+NATIVE_LICENSE = "GPL-3.0-or-later"
+
+
+def check_licenses(metadata, root=ROOT):
+    """Restrict name-based exceptions to the workspace package IDs."""
+    issues = []
+    members = set(metadata["workspace_members"])
+    for package in metadata["packages"]:
+        name = package["name"]
+        if package["id"] in members:
+            manifest = Path(package["manifest_path"])
+            declaration = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]
+            if declaration.get("license") != {"workspace": True} or package["license"] != NATIVE_LICENSE:
+                issues.append(f"{manifest} must inherit {NATIVE_LICENSE} with license.workspace = true")
+        elif name in ALLOWED_WORKSPACE:
+            issues.append(f"External package matches a workspace license exception: {package['id']}")
+    policy = tomllib.loads((root / "deny.toml").read_text(encoding="utf-8"))["licenses"]
+    exceptions = {entry["name"] for entry in policy["exceptions"] if NATIVE_LICENSE in entry["allow"]}
+    if NATIVE_LICENSE in policy["allow"] or exceptions != ALLOWED_WORKSPACE.keys():
+        issues.append("GPL exceptions must cover only the native workspace packages")
+    for filename in ("README.md", "NOTICE", "CONTRIBUTING.md"):
+        body = (root / filename).read_text(encoding="utf-8")
+        if NATIVE_LICENSE not in body or "This product is licensed under the MIT License" in body or (
+            "**Source code:** [MIT License](LICENSE)" in body
+        ):
+            issues.append(f"{filename} must identify the native {NATIVE_LICENSE} license")
+    return issues
+
+
 def read_metadata(offline=False):
     """Resolve every feature and target declaration without compiling any package."""
     command = [
@@ -108,6 +138,8 @@ def main():
     try:
         metadata = json.loads(args.metadata.read_text(encoding="utf-8")) if args.metadata else read_metadata(args.offline)
         issues = check_metadata(metadata)
+        if not issues:
+            issues.extend(check_licenses(metadata))
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         print(f"Workspace architecture check failed: {error}", file=sys.stderr)
         return 1
