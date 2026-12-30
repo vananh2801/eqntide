@@ -1,11 +1,7 @@
 # Contributing to EqnTide
 
-By submitting your work, you agree to license it under the terms of the component you change.
+By submitting original code to EqnTide, you agree to license it under the [GNU GPL version 3 or later](LICENSE) (`GPL-3.0-or-later`). This covers all five Rust workspace packages and the project's own [Office and WPS add-ins](addins/LICENSE), including VBA, JavaScript, shared helpers and build scripts.
 
-- The five Rust workspace packages and other new first-party files use the [GNU GPL version 3 or later](LICENSE) (`GPL-3.0-or-later`) unless explicitly marked otherwise.
-- EqnTide's Word, PowerPoint and WPS add-ins, including shared helpers and builders under `addins/`, use [MIT](addins/LICENSE).
-- For a change spanning both, apply each component's terms to its part. Keep GPL-only implementation code out of MIT add-ins. Use the bridge API for native functionality.
-
-Preserve copyright and license notices for reused code, vendored patches, fonts and icons. Identify upstream sources, modifications and terms in [NOTICE](NOTICE). The [original MIT grant](LICENSE-MIT) covers material previously distributed under MIT through v1.17.5.
+Keep upstream licenses and notices intact for reused code, vendored patches, fonts and icons. This includes the MIT header in `addins/shared/excel_press.py`. Identify sources, modifications and terms in [NOTICE](NOTICE). The earlier MIT grants still apply to [native code through v1.17.5](LICENSE-MIT) and [add-ins through v1.18.0](addins/LICENSE-MIT).
 
 See [coding conventions](docs/CODING_CONVENTIONS.md) and [test instructions](docs/TESTING.md). Run `python3 scripts/checks/check_workspace.py` and `cargo deny --all-features --workspace --locked check advisories licenses bans sources` for dependency changes.

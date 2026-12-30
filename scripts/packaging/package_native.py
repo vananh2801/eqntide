@@ -167,9 +167,15 @@ def verify_notices(stage):
         path = stage / relative
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Missing or empty notice: {relative}")
+    notices = (stage / "wps-addin/LICENSE.txt").read_bytes()
+    if (stage / "wps-slides-addin/LICENSE.txt").read_bytes() != notices:
+        raise ValueError("WPS add-in notices differ")
+    for source in ("addins/LICENSE", "LICENSE", "addins/LICENSE-MIT", "assets/icons/sources/tabler/LICENSE.txt"):
+        if (ROOT / source).read_bytes() not in notices:
+            raise ValueError(f"Missing add-in notice from {source}")
     for template in ("word-template/EqnTide.dotm", "powerpoint-template/EqnTide.ppam"):
         with zipfile.ZipFile(stage / template) as archive:
-            if archive.read("LICENSE.txt") != (stage / "wps-addin/LICENSE.txt").read_bytes():
+            if archive.read("LICENSE.txt") != notices:
                 raise ValueError(f"Incorrect notices in {template}")
 
 

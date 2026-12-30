@@ -5,6 +5,12 @@ All notable changes to EqnTide are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- EqnTide's own Office and WPS add-ins, shared helpers and build scripts now use GPL-3.0-or-later. Earlier MIT grants remain valid for the add-ins through v1.18.0. Third-party code and assets retain their original licenses.
+- Release notes now link to GitHub's source ZIP for the exact tag. `SHA256SUMS.txt` covers the four native downloads. Use `cargo fetch --locked` to obtain registry sources before building offline.
+
 ## [1.18.0] - 2026-12-31
 
 ### Changed

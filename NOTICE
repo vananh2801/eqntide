@@ -1,14 +1,15 @@
 EqnTide
 Copyright (c) 2026 Anh <vananh2801> and contributors
 
-EqnTide's native programs and libraries are free software. You may
-redistribute and modify them under the GNU General Public License as
+EqnTide's original programs, libraries, Office and WPS add-ins and build
+scripts are free software. You may redistribute and modify them under
+the GNU General Public License as
 published by the Free Software Foundation, version 3 or (at your option)
 any later version (GPL-3.0-or-later). They come WITHOUT ANY WARRANTY,
 including merchantability or fitness for a particular purpose. See LICENSE.
 
-The EqnTide Office and WPS add-ins retain their MIT license. Upstream
-materials retain their individual terms. See below and LICENSE-MIT.
+Third-party code and assets retain their individual terms. Earlier MIT
+grants remain valid for the versions distributed under them. See below.
 
 ===============================================================================
 Third-Party Software, Fonts, Icons, and Specifications Notice
@@ -130,7 +131,7 @@ third-party open-source projects and standards:
 Native dependencies and provenance
 ===============================================================================
 
-The first GPL-3.0-or-later release is v1.18.0. The last MIT release
+The native code adopted GPL-3.0-or-later in v1.18.0. The last MIT release
 before the migration was v1.17.5, commit
 d8b892a8aca86b183a32fca47f8f120592b6531e. Its original grant, including
 the contributions by Anh and Hoang Nguyen, is preserved in LICENSE-MIT.
@@ -146,8 +147,11 @@ text from https://github.com/danielzfranklin/drm-fourcc-rs/blob/HEAD/LICENSE.
 Word and PowerPoint load VBA templates. WPS Writer and Presentation load
 JavaScript bundles. These use host APIs and communicate with the native
 bridge over local HTTP. Shared code in addins/shared supplies VBA, JS,
-Ribbon images and build helpers. Each template and WPS bundle carries the
-add-in and Tabler MIT notices. See addins/LICENSE in the source tree.
+Ribbon images and build helpers. The project's own add-in code adopted
+GPL-3.0-or-later after v1.18.0. Each template and WPS bundle carries the
+GPL, the historical add-in MIT grant through v1.18.0 and Tabler's MIT
+notice. See addins/LICENSE and addins/LICENSE-MIT in the source tree.
+Brandan's excel_press.py retains its MIT notice in the build tool itself.
 
 ===============================================================================
 Upstream notices for the projects listed above

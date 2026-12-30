@@ -1,21 +1,24 @@
-MIT License
-
+EqnTide add-ins
 Copyright (c) 2026 Anh and contributors
+SPDX-License-Identifier: GPL-3.0-or-later
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+EqnTide's original Word, PowerPoint, WPS Writer and WPS Presentation
+add-ins, including their VBA, JavaScript, shared helpers and build
+scripts, are free software. You may redistribute and modify them under
+the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License or any later version.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+These add-ins come WITHOUT ANY WARRANTY, including the implied warranties
+of MERCHANTABILITY and FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+General Public License in the repository's root LICENSE or in the
+LICENSE.txt distributed with each add-in.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+For editable sources and build instructions, use the matching release
+tag at https://github.com/vananh2801/eqntide/releases and see README.md.
+
+Third-party material keeps its own terms. Tabler Icons and Brandan's
+addins/shared/excel_press.py are MIT-licensed. The latter is a build
+tool and retains its original notice in the source file.
+
+Previous MIT grants for EqnTide add-ins through v1.18.0 remain valid
+for those versions. See addins/LICENSE-MIT for that earlier grant.

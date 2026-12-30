@@ -13,12 +13,25 @@ SYNC = ROOT / "scripts/sync_addin_shared.py"
 
 
 class SharedAddinTests(unittest.TestCase):
-    def test_all_distributed_addins_contain_mit_and_tabler_licenses(self):
+    def test_addin_grant_and_third_party_licenses(self):
+        grant = (ROOT / "addins/LICENSE").read_text(encoding="utf-8")
+        self.assertIn("SPDX-License-Identifier: GPL-3.0-or-later", grant)
+        self.assertIn("through v1.18.0", grant)
+        previous = (ROOT / "addins/LICENSE-MIT").read_text(encoding="utf-8")
+        self.assertTrue(previous.startswith("MIT License"))
+        self.assertIn("Copyright (c) 2026 Anh and contributors", previous)
+        helper = (ROOT / "addins/shared/excel_press.py").read_text(encoding="utf-8")
+        self.assertIn("Copyright (c) 2015, Brandan [coldfusion]", helper)
+        self.assertIn("Permission is hereby granted", helper)
+        self.assertNotIn("GPL-3.0-or-later", helper)
+
+    def test_all_distributed_addins_contain_gpl_and_separate_mit_notices(self):
         for source in ("word/EqnTide.dotm", "powerpoint/EqnTide.ppam"):
             with zipfile.ZipFile(ROOT / "addins" / source) as template:
                 notices = template.read("LICENSE.txt")
-                self.assertIn((ROOT / "addins/LICENSE").read_bytes(), notices)
-                self.assertIn((ROOT / "assets/icons/sources/tabler/LICENSE.txt").read_bytes(), notices)
+                self.assertTrue(notices.startswith((ROOT / "addins/LICENSE").read_bytes()))
+                for name in ("LICENSE", "addins/LICENSE-MIT", "assets/icons/sources/tabler/LICENSE.txt"):
+                    self.assertEqual(notices.count((ROOT / name).read_bytes()), 1, name)
                 self.assertIn(b'Target="LICENSE.txt"', template.read("_rels/.rels"))
                 for host in ("wps-docs", "wps-slides"):
                     self.assertEqual((ROOT / "addins" / host / "LICENSE.txt").read_bytes(), notices)
@@ -36,7 +49,7 @@ class SharedAddinTests(unittest.TestCase):
                 module.parent.mkdir()
                 shutil.copyfile(ROOT / "addins" / host / "EqnTide.bas", module)
 
-            for name in ("addins/LICENSE", "assets/icons/sources/tabler/LICENSE.txt"):
+            for name in ("LICENSE", "addins/LICENSE", "addins/LICENSE-MIT", "assets/icons/sources/tabler/LICENSE.txt"):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / name, root / name)
             command = [sys.executable, str(SYNC), "--root", str(root)]

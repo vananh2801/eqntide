@@ -43,6 +43,17 @@ class NativeIntegration(unittest.TestCase):
                     self.assertEqual((stage / "fonts" / source.parent.name / "OFL.txt").read_bytes(), source.read_bytes())
                 self.assertIn("smithay-clipboard", (stage / "THIRD-PARTY.txt").read_text(encoding="utf-8"))
                 self.assertIn("GPL-3.0-or-later", (stage / "NOTICE").read_text(encoding="utf-8"))
+                slides = stage / "wps-slides-addin/LICENSE.txt"
+                original = slides.read_bytes()
+                slides.write_bytes(b"stale")
+                with self.assertRaisesRegex(ValueError, "WPS add-in notices differ"):
+                    pack.verify_notices(stage)
+                writer = stage / "wps-addin/LICENSE.txt"
+                writer.write_bytes(b"stale")
+                with self.assertRaisesRegex(ValueError, "Missing add-in notice"):
+                    pack.verify_notices(stage)
+                for path in (writer, slides):
+                    path.write_bytes(original)
                 (stage / "LICENSE-MIT").unlink()
                 with self.assertRaisesRegex(ValueError, "LICENSE-MIT"):
                     pack.verify_notices(stage)

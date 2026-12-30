@@ -9,6 +9,9 @@ import sys
 from sync_addin_locales import atomic_write
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "addins/shared"))
+from addin_notices import addin_notices
+
 WPS_SHARED = Path("addins/shared/wps")
 WPS_HOSTS = ("wps-docs", "wps-slides")
 WPS_BLOCKS = {
@@ -47,9 +50,7 @@ def generated_outputs(root):
         "assets/icons/photo-edit-32.png", "assets/icons/photo-plus-32.png",
         "assets/icons/tex-32.png",
     )
-    notices = (root / "addins/LICENSE").read_bytes() + b"\nTabler Icons\n" + (
-        root / "assets/icons/sources/tabler/LICENSE.txt"
-    ).read_bytes()
+    notices = addin_notices(root)
     for host in WPS_HOSTS:
         yield root / "addins" / host / "LICENSE.txt", notices
     for relative in paths:

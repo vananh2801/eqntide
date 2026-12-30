@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from addin_notices import addin_notices
+
 ICON_DIR = Path(__file__).resolve().parents[2] / "assets/icons/generated/office-ribbon"
 RIBBON_IMAGES = (
     ("iconInsertEq", "images/pencil-plus.png", ICON_DIR / "pencil-plus-32.png"),
@@ -48,8 +50,7 @@ customui14_xml = r"""<customUI xmlns="http://schemas.microsoft.com/office/2009/0
 def write_customui(archive):
     """Embed the Ribbon, image relationships, and PNG assets."""
     root = Path(__file__).resolve().parents[2]
-    archive.writestr("LICENSE.txt", (root / "addins/LICENSE").read_bytes() + b"\nTabler Icons\n" +
-                     (root / "assets/icons/sources/tabler/LICENSE.txt").read_bytes())
+    archive.writestr("LICENSE.txt", addin_notices(root))
     archive.writestr("customUI/_rels/customUI14.xml.rels", customui_rels)
     archive.writestr("customUI/customUI14.xml", customui14_xml)
     for _, target, source in RIBBON_IMAGES:
