@@ -86,10 +86,10 @@ jobs:
           path: dist/source
       - name: Rebuild source offline (Linux portable glibc 2.34)
         if: runner.os == 'Linux'
-        run: python scripts/packaging/source_archive.py --extract "$RUNNER_TEMP/eq" --image "${{ steps.linux_builder.outputs.image }}" --target ${{ matrix.target }} $CHANNEL_CHECKS
+        run: python scripts/packaging/source_archive.py --extract "$RUNNER_TEMP/eq" --image "${{ steps.linux_builder.outputs.image }}" --target ${{ matrix.target }} ${CHANNEL_CHECKS:+"$CHANNEL_CHECKS"}
       - name: Rebuild source offline (Windows)
         if: runner.os == 'Windows'
-        run: python scripts/packaging/source_archive.py --extract "$RUNNER_TEMP/eq" --target ${{ matrix.target }} $CHANNEL_CHECKS
+        run: python scripts/packaging/source_archive.py --extract "$RUNNER_TEMP/eq" --target ${{ matrix.target }} ${CHANNEL_CHECKS:+"$CHANNEL_CHECKS"}
       - name: Linux executable smoke
         if: runner.os == 'Linux'
         run: |
