@@ -43,7 +43,7 @@ Opening an Office TikZ edit with nonblank source SHALL start one cancellable bac
 - **WHEN** the automatic preview fails
 - **THEN** the user sees the error and can correct and retry the source without a stale image
 
-### Requirement: Footer controls and tikz.tex template modal
+### Requirement: Footer controls and inline tikz.tex template editor
 The pane headers SHALL use 13.5 px Nunito Medium titles (**Preview** stays constant), right-aligning **Add CWL** / **Template** on the left and zoom plus **Preview** or **Stop** on the right; inline **Template** swaps to **Reset**, **Cancel**, and **Save**. The footer SHALL place engine, DPI, a vertical separator, and **Column scale** (left of **Image width** in Office) on the left and Save on the right. **Template** SHALL save on **Save**/`Ctrl+S` and warn if `{{TIKZ_CODE}}` is absent.
 
 #### Scenario: Save in the current mode

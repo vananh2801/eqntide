@@ -2,15 +2,15 @@
 
 ## Purpose
 
-Defines the WPS Office Presentation (`wpp`) JavaScript add-in (`wps-slides-addin/`), its Ribbon UI, MathType picture equation workflows and the native OMML restriction, bridge authentication and cold-start integration, and Linux/Windows `jsaddons` registration alongside WPS Writer.
+Defines the WPS Office Presentation (`wpp`) JavaScript add-in (`addins/wps-slides/`), its Ribbon UI, MathType picture equation workflows and the native OMML restriction, bridge authentication and cold-start integration, and Linux/Windows `jsaddons` registration alongside WPS Writer.
 
 ## Requirements
 
 ### Requirement: WPS Presentation add-in provides Ribbon UI and authenticates with the local bridge
-The WPS Slides add-in (`wps-slides-addin/`) SHALL define a custom `TabEqnTide` Ribbon tab with `Insert Equation`, `Edit Equation`, `Toggle LaTeX`, and `Batch Converter` controls, cold-start `eqntide://open` when the bridge is offline, receive synced per-user `bridge-token.js` in `EqnTideSlides` / `EqnTideSlides_1.0.0`, and send `X-EqnTide-Token` on all non-health bridge requests.
+The WPS Slides add-in (`addins/wps-slides/`) SHALL define a custom `TabEqnTide` Ribbon tab with `Insert Equation`, `Edit Equation`, `Toggle LaTeX`, and `Batch Converter` controls, cold-start `eqntide://open` when the bridge is offline, receive synced per-user `bridge-token.js` in `EqnTideSlides` / `EqnTideSlides_1.0.0`, and send `X-EqnTide-Token` on all non-health bridge requests.
 
 #### Scenario: WPS Slides add-in dispatches Ribbon actions and includes bridge auth token
-- **WHEN** WPS Presentation loads `wps-slides-addin/index.html` and the user activates a Ribbon button
+- **WHEN** WPS Presentation loads `addins/wps-slides/index.html` and the user activates a Ribbon button
 - **THEN** `OnAction` dispatches asynchronously without blocking the Ribbon thread
 - **AND** requests to `/session/*`, `/target`, `/convert/snippet`, and `/window/show` include the `X-EqnTide-Token` header while `/health` omits it
 
@@ -42,10 +42,10 @@ The add-in SHALL open tagged picture equations and delimited LaTeX for editing. 
 
 #### Scenario: Batch Toggle LaTeX over mixed valid and invalid formulas isolates 422 errors
 - **WHEN** a user selects text or text shapes containing both valid LaTeX formulas and an invalid formula rejected with HTTP `422`
-- **THEN** valid formulas convert to equation shapes or OMML textboxes, invalid formulas remain intact in text, and the summary reports found, converted, and skipped/error counts
+- **THEN** valid formulas convert to MathType picture shapes, invalid formulas remain intact in text, and the summary reports found, converted, and skipped/error counts
 
 ### Requirement: Setup scripts and installers register both WPS Writer and WPS Presentation add-ins
-`scripts/configure_wps.py`, `scripts/install-addin.sh`, `scripts/install-addin.ps1`, `scripts/install-session-addins.py`, `scripts/package_native.py`, and `scripts/installer.nsi` SHALL install, stage, and uninstall `EqnTideSlides` (`type="wpp"`) alongside `EqnTide` (`type="wps"`) without overwriting third-party `jsaddons` entries.
+`scripts/install/configure_wps.py`, `scripts/install/install-addin.sh`, `scripts/install/install-addin.ps1`, `scripts/install/install-session-addins.py`, `scripts/packaging/package_native.py`, and `scripts/packaging/installer.nsi` SHALL install, stage, and uninstall `EqnTideSlides` (`type="wpp"`) alongside `EqnTide` (`type="wps"`) without overwriting third-party `jsaddons` entries.
 
 #### Scenario: Installing and uninstalling WPS add-ins preserves third-party wps and wpp entries
 - **WHEN** `configure_wps.py` installs EqnTide into a `jsaddons` directory containing existing third-party `wps` and `wpp` add-ins and later runs `--uninstall`

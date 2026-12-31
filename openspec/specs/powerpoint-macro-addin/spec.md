@@ -45,7 +45,7 @@ The add-in SHALL convert delimited LaTeX into MathType pictures and tagged pictu
 The PowerPoint Ribbon `Batch Converter` button SHALL launch `eqntide://open?tab=batch`, and Windows installation scripts and the NSIS installer SHALL deploy `EqnTide.ppam` to `%APPDATA%\Microsoft\AddIns\` and register `AutoLoad` under the user's PowerPoint `AddIns` registry key.
 
 #### Scenario: Windows installer registers and unregisters PowerPoint add-in
-- **WHEN** `scripts/install-addin.ps1` runs on Windows without `-Uninstall`, and later runs with `-Uninstall`
+- **WHEN** `scripts/install/install-addin.ps1` runs on Windows without `-Uninstall`, and later runs with `-Uninstall`
 - **THEN** install copies `EqnTide.ppam` to `%APPDATA%\Microsoft\AddIns\EqnTide.ppam` and sets `Path` and `AutoLoad = 1` under `HKCU\Software\Microsoft\Office\16.0\PowerPoint\AddIns\EqnTide`
 - **AND** uninstall removes both the `.ppam` file and the `EqnTide` PowerPoint `AddIns` registry key without removing third-party add-ins
 

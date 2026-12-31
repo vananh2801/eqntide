@@ -43,7 +43,7 @@ The desktop event loop SHALL process pointer motion, hover transitions, keyboard
 Any newly introduced software-rendering crates SHALL pass `cargo deny --all-features --workspace --locked check advisories licenses bans sources` across all configured workspace targets without weakening `deny.toml` rules; if compliance fails during implementation, the software-backend integration SHALL be aborted and the ineffective VM throttling workarounds SHALL still be removed cleanly.
 
 #### Scenario: Dependency audit passes before retaining software backend
-- **WHEN** `hdrshot-egui-backend` and `softbuffer` are added to `desktop/Cargo.toml` and resolved in `Cargo.lock`
+- **WHEN** `hdrshot-egui-backend` and `softbuffer` are added to `apps/desktop/Cargo.toml` and resolved in `Cargo.lock`
 - **THEN** `cargo deny --all-features --workspace --locked check advisories licenses bans sources` MUST exit zero with no unapproved licenses, wildcard versions, or unignored `unmaintained`/`unsound` advisories
 
 ### Requirement: Bounded native desktop idle work

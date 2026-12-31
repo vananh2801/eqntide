@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Persists user preferences and recent palette history across desktop application restarts on Linux and Windows while keeping Office add-in session parameters isolated from saved defaults.
+Persists user preferences across desktop application restarts on Linux and Windows while keeping Office add-in session parameters isolated from saved defaults.
 
 ## Requirements
 

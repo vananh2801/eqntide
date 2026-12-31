@@ -33,7 +33,7 @@ The desktop application SHALL use layered Zed Editor–inspired Ayu neutral surf
 The desktop application SHALL use static **Nunito** fonts (`Regular` and `Medium`) with `STIXTwoText-Regular` and `STIXTwoMath-Regular` fallbacks for proportional UI text, retaining `JetBrains Mono NL` for monospace text and `Nunito-Bold` for offline SVG icon generation, with `Medium` (`500`) as the highest UI font weight. Headings, section titles, and emphasized labels SHALL stand out visually above buttons, body copy, and captions across `en`, `vi`, and `ru`.
 
 #### Scenario: Headings, section titles, and emphasized labels use Medium weight above Regular buttons and body copy
-- **WHEN** the desktop application renders the **Editor**, **Batch DOCX**, **Settings**, **About**, or any centered modal or standalone dialog in Light or Dark mode
+- **WHEN** the desktop application renders the **Editor**, **TikZ**, **Batch DOCX**, **Settings**, **About**, or any centered modal or standalone dialog in Light or Dark mode
 - **THEN** modal and About headings (`TextStyle::Heading`) render in `Nunito Medium` (`18px`), card section headings and emphasized labels (such as Batch folder names and dialog emphasis labels) render in `Nunito Medium` (`13.5px` for card section titles, `13px` for inline emphasized labels), buttons, dropdowns, sidebar items, drag controls, and body copy (`TextStyle::Button` and `TextStyle::Body`) render in `Nunito Regular` (`13px`), secondary captions and hints (`TextStyle::Small`) render in `Nunito Regular` (`11.5px`), and monospace code/LaTeX text (`TextStyle::Monospace`) renders in `JetBrains Mono NL` (`13px` or synchronized `latex_font_pt`)
 
 #### Scenario: Multi-language UI strings and mathematical fallback glyphs stay crisp across shipped locales
@@ -157,10 +157,10 @@ In **Image** mode with a valid image, the desktop application SHALL cover the fu
 
 #### Scenario: Image backgrounds preserve cover scaling and independent surface opacity
 - **WHEN** **Image** background mode is active and a valid custom background image is loaded
-- **THEN** When **Image** background mode is active and a valid custom background image is loaded, the desktop application SHALL render that image across the full viewport behind all application views (**Editor**, **Batch DOCX**, **Settings**, and **About**) using aspect-preserving cover scaling, layered with a theme-aware dimming scrim (`0%`..`65%`) and translucent-to-opaque chrome/card surfaces controlled by **Overlay opacity** (`38%..=100%`, where `panel_bg`—including the sidebar, top palette panel, footer, and status bar—and `card_bg` use the literal percentage alpha directly and become fully opaque at `100%` while `app_bg` remains transparent over the scrim so the background image stays visible in open areas), while rendering the **Equation canvas** and **LaTeX source** box with the active mode's Ayu `CanvasPalette` whose background surface alpha directly equals **Canvas opacity** across `38%..=100%` (defaulting to `100%` opaque).
+- **THEN** the desktop application renders that image across the full viewport behind all application views (**Editor**, **TikZ**, **Batch DOCX**, **Settings**, and **About**) using aspect-preserving cover scaling, layered with a theme-aware dimming scrim (`0%`..`65%`) and translucent-to-opaque chrome/card surfaces controlled by **Overlay opacity** (`38%..=100%`, where `panel_bg`—including the sidebar, top palette panel, footer, and status bar—and `card_bg` use the literal percentage alpha directly and become fully opaque at `100%` while `app_bg` remains transparent over the scrim so the background image stays visible in open areas), while rendering the **Equation canvas** and **LaTeX source** box with the active mode's Ayu `CanvasPalette` whose background surface alpha directly equals **Canvas opacity** across `38%..=100%` (defaulting to `100%` opaque).
 
 #### Scenario: Custom background displays across Editor and secondary views
-- **WHEN** the user configures a valid background image in **Image** mode and navigates between the **Editor**, **Batch DOCX**, **Settings**, and **About** views
+- **WHEN** the user configures a valid background image in **Image** mode and navigates between the **Editor**, **TikZ**, **Batch DOCX**, **Settings**, and **About** views
 - **THEN** the background image fills the window behind the application shell with aspect-preserving cover scaling and remains visible across open central backdrop areas, while chrome panels (sidebar, top palette panel, footer, and status bar) and cards use the literal **Overlay opacity** alpha (`38%..=100%`, `255` alpha at `100%`)
 
 #### Scenario: Equation canvas and LaTeX source preserve crisp contrast over a custom background
@@ -255,7 +255,7 @@ When a desktop modal dialog or blocking operation disables the workspace, the **
 The desktop application SHALL omit card, canvas, LaTeX box, modal, popup, thumbnail, progress-bar, status-bar outer box, and idle/hovered/selected control borders, relying on layered Ayu neutral fills while preserving structural region dividers, Batch DOCX tree lines, Equation canvas dashed placeholders, functional widget indicators, and the temporary Batch DOCX drop-target outline.
 
 #### Scenario: Editor and secondary tabs render region divider lines without card, canvas, or button borders
-- **WHEN** the user views the **Editor**, **Batch DOCX**, **Settings**, or **About** tab in either Light mode or Dark mode (Solid or Image background)
+- **WHEN** the user views the **Editor**, **TikZ**, **Batch DOCX**, **Settings**, or **About** tab in either Light mode or Dark mode (Solid or Image background)
 - **THEN** the sidebar vertical divider, top palette panel bottom horizontal divider, footer horizontal divider, status-bar top horizontal divider, and section separators render cleanly over panel fills while no status-bar outer box, card border, Equation canvas / LaTeX box outer border, progress bar outer border, or idle/hovered/selected button/dropdown border is drawn, except for the temporary Batch DOCX drop-target outline during an eligible external drag; distinct layered surface and control fills keep every region and control clearly legible
 
 #### Scenario: Batch DOCX folder tree preserves internal hierarchy and row lines
@@ -403,8 +403,8 @@ The editor footer SHALL omit Undo and Redo buttons and any spacing or section se
 The desktop application SHALL render Tabler UI icons across primary navigation, batch document conversion controls, and About metadata using theme-aware tinting while preserving existing button height tiers (`30px`, `24px`) and full-width secondary card layouts.
 
 #### Scenario: Status bar navigation, Back buttons, Batch DOCX actions, and About metadata show assigned icons
-- **WHEN** the user navigates between the editor, **Batch DOCX**, **Settings**, and **About** views
-- **THEN** the status bar navigation buttons display `file-type-docx`, `settings`, and `info-circle`, and the **Back** buttons display `chevron-left` in both themes
+- **WHEN** the user navigates between the editor, **TikZ**, **Batch DOCX**, **Settings**, and **About** views
+- **THEN** the status bar navigation buttons display `geometry`, `file-type-docx`, `settings`, and `info-circle`, and the **Back** buttons display `chevron-left` in both themes
 - **AND** the **Batch DOCX** actions display `file` for **Add files…**, `folder` for **Add folder…**, `arrows-left-right` for **Convert N files**, `folder-open` for **Open folder**
 - **AND** the **About** metadata rows display `user` for **Author**, `license` for **License**, and `brand-github` for **GitHub**
 

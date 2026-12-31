@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Provides on-demand stable update checking inside the desktop About view by querying GitHub Releases, comparing SemVer versions, and opening the official release or installer link in the user's browser without background telemetry or self-modifying binaries.
+Provides on-demand stable and opt-in prerelease update checking inside the desktop About view by querying GitHub Releases, comparing SemVer versions, offering SHA-256 verified in-app `Update & Restart` installation for eligible installs, and falling back to validated GitHub links without background telemetry.
 
 ## Requirements
 
@@ -10,7 +10,7 @@ Provides on-demand stable update checking inside the desktop About view by query
 The desktop application SHALL check for updates only when the user explicitly clicks the **Check for updates** control in the **About** tab, and SHALL NOT perform automatic update checks at startup, on tab navigation, or via modal popups.
 
 #### Scenario: Startup and tab navigation remain offline
-- **WHEN** the user launches the desktop application or switches between **Editor**, **Batch DOCX**, **Settings**, and **About** without clicking **Check for updates**
+- **WHEN** the user launches the desktop application or switches between **Editor**, **TikZ**, **Batch DOCX**, **Settings**, and **About** without clicking **Check for updates**
 - **THEN** the application MUST NOT initiate any outbound network request to GitHub
 
 #### Scenario: Clicking Check for updates runs asynchronously without blocking UI
