@@ -169,12 +169,10 @@ fn pagination_rejects_foreign_destinations_and_repeated_pages() {
 
 #[test]
 fn listing_timeout_is_reported_without_waiting_for_another_page() {
+    // The TCP backlog accepts the connection without sending an HTTP response.
+    // Avoid a blocking accept if the client times out before connecting.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/releases", listener.local_addr().unwrap());
-    let server = std::thread::spawn(move || {
-        let (_stream, _) = listener.accept().unwrap();
-        std::thread::sleep(Duration::from_millis(150));
-    });
     let result = check_with_timeout(
         &url,
         "1.13.2",
@@ -187,5 +185,4 @@ fn listing_timeout_is_reported_without_waiting_for_another_page() {
         .unwrap_err()
         .to_string()
         .contains("Could not reach GitHub"));
-    server.join().unwrap();
 }
