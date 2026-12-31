@@ -131,7 +131,7 @@ $version = python scripts/packaging/package_native.py --print-version
 makensis "/DPACKAGE_DIR=$((Resolve-Path "dist/windows/$version").Path)" scripts/packaging/installer.nsi
 ```
 
-Verify Windows Setup output keeps the `-setup.exe` suffix (`eqntide-<version>-windows-x64-setup.exe`), which `apps/desktop/src/update.rs` selects for Windows browser download handoff.
+Verify Windows Setup output keeps the `-setup.exe` suffix (`eqntide-<version>-windows-x64-setup.exe`), which `apps/desktop/src/update/check.rs` selects for Windows browser download handoff.
 
 For prerelease previews before creating a tag, set `EQNTIDE_BUILD_TAG` to the intended matching tag for both packaging and `--print-version` (shell environment on Linux, `$env:EQNTIDE_BUILD_TAG` in PowerShell). Remove the override when switching back to stable packaging. Check that neither this variable nor `GITHUB_REF_NAME` selects an unintended label. Windows packaging emits `windows-stage/` and `installer-config.nsh`; NSIS then creates the Setup executable.
 

@@ -14,18 +14,43 @@ tests/
 │   ├── bug_toggle_v1.xml           # Word XML fixture for WPS Toggle LaTeX tests
 │   └── legacy_preview/             # Legacy .ole / .emf fixtures (older MTEF) for smart conversion and repair
 ├── python/
-│   ├── test_icons.py               # Ribbon icons for Word, PowerPoint, WPS Writer, and WPS Slides generated from Tabler SVG
-│   ├── test_native_integration.py  # Installer packaging, WPS Writer/Slides configuration merging, and Linux service/session tests
+│   ├── test_addin_locales.py       # Add-in locale sync and en/vi/ru Ribbon/dialog coverage
+│   ├── test_addin_shared.py        # Shared WPS/VBA add-in assets, sync checks, and embedded notices
+│   ├── test_build_native.py        # Native CI channel label checks (`build_native.py`)
+│   ├── test_frame_pacing.py        # Frame pacing benchmark parser and budget checks
+│   ├── test_icons.py               # Desktop/palette SVGs and Word/PowerPoint/WPS Ribbon PNG icons
+│   ├── test_idle_benchmark.py      # Desktop idle benchmark summarization and validation checks
+│   ├── test_native_conversion_check.py # Native conversion verification helper checks
+│   ├── test_native_integration.py  # Installer packaging, WPS Writer/Slides registration, license/notice checks, and Linux service/session tests
 │   ├── test_powerpoint_ribbon.py   # EqnTide.ppam contents: PresentationML, VBA streams, Win32 PtrSafe, and Ribbon
-│   ├── test_release_validation.py  # Tag/version and complete release asset validation before publishing
+│   ├── test_release_validation.py  # Tag/version, release notes, source link, and SHA256SUMS validation before publishing
+│   ├── test_scroll_replay.py       # Active palette/dropdown scroll replay metrics checks
+│   ├── test_tikz_replay.py         # TikZ desktop replay benchmark helper checks
 │   ├── test_vba_filetime.py        # FILETIME helper tests for build_dotm.py / build_ppam.py
 │   ├── test_windows_dev_scripts.py # Batch modes, failure propagation, and wrapper arguments on Windows CI
-│   └── test_word_ribbon.py         # EqnTide.dotm contents: VBA streams, class modules, and Flat OPC cleanup
+│   ├── test_word_ribbon.py         # EqnTide.dotm contents: VBA streams, class modules, and Flat OPC cleanup
+│   ├── test_workflow_security.py   # GitHub Actions workflow supply-chain security checks
+│   ├── test_workspace_architecture.py # Five-crate dependency graph and license boundary checks
+│   └── test_workspace_version.py   # Workspace version inheritance and tag resolution outside Git
 └── wps/
     ├── package.json
+    ├── entry_scripts.js            # Shipped index.html / progress-page script-order loader
+    ├── helpers/                    # Fake clock, failure injection, i18n, and Writer host fixtures
+    ├── probe_office_followups.js   # Mocked FU01/FU02 follow-up probes
+    ├── test_baseline_ownership.js  # Baseline positioning and suffix formatting ownership (BL01-BL06)
     ├── test_caret_formatting.js    # Font and size continuation around inserted equations
-    ├── test_wps_insertion.js       # Insert / Edit / Toggle LaTeX / Taskpane Upgrade without extra line breaks
-    ├── test_wps_ribbon.js          # Automatic activation of the EqnTide Ribbon tab when an equation is selected
+    ├── test_display_toggle.js      # Display/inline equation toggle regressions
+    ├── test_entry_scripts.js       # Script load-order and missing/reordered module checks
+    ├── test_mutation_recovery.js   # Writer transactional recovery and failure isolation (RB01-RB08)
+    ├── test_session_actions.js     # Session generation, retry/backoff, and busy guards (SE01-SE08)
+    ├── test_session_lifecycle.js   # Fake clock/XHR session wait and abort lifecycle harness
+    ├── test_slides_mutation.js     # Slides staged picture/textbox replacement and recovery
+    ├── test_source_validation.js   # Captured-source, batch ID, and text-effect preflight checks (SV01-SV06, CO02)
+    ├── test_story_safety.js        # Multi-story isolation across body/header/footer/footnote/frame (ST01-ST05)
+    ├── test_tikz.js                # WPS Writer & Presentation TikZ insert/edit/toggle and LaTeX protection
+    ├── test_wps_collection_performance.js # Writer object lookup budgets on large documents
+    ├── test_wps_insertion.js       # Insert / Edit / Toggle LaTeX / table-cell & MCE XML regressions
+    ├── test_wps_ribbon.js          # Ribbon callback dispatch and non-switching selection behavior
     └── test_wps_slides.js          # WPS Presentation (wpp) Insert / Edit / Toggle LaTeX: EMF/PNG, OMML rejection, and slide/clipboard preservation
 ```
 
@@ -163,7 +188,7 @@ cargo test -p eqntide --test conversion_matrix --test cross_conversion
 
 Checks include:
 
-1. **Format Matrix (`conversion_matrix.rs`)**: Complete roundtrips through `LaTeX ↔ MathML ↔ OMML ↔ MTEF v5 ↔ OLE (CFB) ↔ EMF (EMR_COMMENT) ↔ Flat OPC (ModernOmml & ModernMathtypeOleEmf) ↔ PNG/SVG` using 15 representative equation groups drawn from all 20 palettes.
+1. **Format Matrix (`conversion_matrix.rs`)**: Complete roundtrips through `LaTeX ↔ MathML ↔ OMML ↔ MTEF v5 ↔ OLE (CFB) ↔ EMF (EMR_COMMENT) ↔ Flat OPC (ModernOmml & ModernMathtypeOleEmf) ↔ PNG/SVG` using 15 representative equation groups drawn from all 21 palettes.
 2. **Legacy Fixtures (`tests/fixtures/legacy_preview/`)**: Decode `angle`, `fraction`, and `system` (`.ole` and `.emf`), verify headerless MTEF repair, and convert to OMML / MathML / LaTeX / PNG / SVG.
 3. **DOCX End-to-End**: Generate `.docx` documents containing multiple equations. Run `convert_bytes_with` (**To Modern MathType**, EMF, PNG, `EmbedMode::OmmlFallback`, and `retypeset_modern: true` / `false`) and `convert_bytes_to_omml_with` (**To OMML**, with `math_font`) on documents mixing OMML, legacy OLE, and modern MathType.
 4. **Engine snippet service (`convert_snippet`)**: Exercise every pair of `from` (`latex`, `mathml`, `omml`, `flat_opc`, `ole_base64`, `emf_base64`) → `to` (`flat_opc_omml`, `flat_opc_mathtype`, `omml`, `mathml`, `latex`, `emf_base64`, `png_base64`, `picture`, `pptx_omml`). Unsupported structures produce typed service errors; HTTP status `422` and wire aliases are checked by `cargo test -p eqntide-bridge --locked`.
@@ -192,7 +217,7 @@ npm test --prefix tests/wps
 
 ### Tier 4 — Export Images for AI Visual Inspection
 
-By default, `render_preview` generates PNG images with **black text on a transparent background**. This suits insertion into Word/WPS but can be difficult to inspect against a dark background or with AI image tools. To make inspection easier, `tests/export_verification.rs` post-processes the PNG palette (`PLTE`, reversing the grayscale palette onto an opaque white background and removing `tRNS`) and exports a separate visual inspection set to `target/test_exports/visual/`.
+By default, `render_preview` generates PNG images with **black text on a transparent background**. This suits insertion into Word/WPS but can be difficult to inspect against a dark background or with AI image tools. To make inspection easier, `crates/eqntide/tests/export_verification.rs` post-processes the PNG palette (`PLTE`, reversing the grayscale palette onto an opaque white background and removing `tRNS`) and exports a separate visual inspection set to `target/test_exports/visual/`.
 
 #### Step 1: Export the Inspection Images
 
@@ -206,13 +231,13 @@ Main outputs:
 - `target/test_exports/visual/14_roundtrip_p1.png` & `14_roundtrip_p2.png`: Side-by-side `[Orig]` vs `[via OMML]` vs `[via OLE/MTEF]` comparisons of eight complex equations to reveal layout differences after roundtrip conversion.
 - `target/test_exports/visual/15_layout_edge_cases.png`: Layout edge cases, including `\|...\|` delimiters around fractions, three-level nested fractions, scripts on compound expressions such as `f'_0^1`, stacked sum/product limits, long division (`longdiv`), and wide accents (`widehat`/`overbrace`).
 - `target/test_exports/visual/01_*.png` .. `13_*.png`: White-background images of six individual samples and seven structure sheets.
-- `target/test_exports/visual/catalog/*.png`: Sheets covering every button in all 20 palette groups.
+- `target/test_exports/visual/catalog/*.png`: Sheets covering every button in all 21 palette groups.
 
 #### Step 2: Inspect the Images with AI
 
 When visual inspection is needed after changes to `crates/eqntide/src/render/`, `crates/eqntide/src/omml/`, `crates/eqntide/src/mtef/`, or `crates/eqntide/src/catalog/`:
 
-1. Open `target/test_exports/visual/14_roundtrip_p1.png` & `14_roundtrip_p2.png` and `target/test_exports/visual/15_layout_edge_cases.png`, along with relevant sheets in `visual/` or `visual/catalog/`, using an image viewer (`view_file`).
+1. Open `target/test_exports/visual/14_roundtrip_p1.png` & `14_roundtrip_p2.png` and `target/test_exports/visual/15_layout_edge_cases.png`, along with relevant sheets in `visual/` or `visual/catalog/`, using an image viewer.
 2. Check these five criteria:
    - **Baseline & vertical balance**: Left/right delimiters (`\left\| ... \right\|`, curly braces, and paired delimiters) must have matching heights and be balanced around the math axis, without one side extending higher or lower than the other.
    - **Script & limit placement**: Subscripts, superscripts, `\prescript`, and integral/sum limits must not overlap the symbol body or each other.
@@ -238,7 +263,7 @@ Expected differences between the two writers, compared body-only:
 
 [`mtef/comment/tests.rs`](../crates/eqntide/src/mtef/comment/tests.rs) checks the writer against hand-assembled bytes: tag `102`, an MTEF unsigned length covering `TeX Input Language\0<source>\0`, inline for payloads up to 254 bytes and `0xFF` plus a little-endian `u16` from 255 bytes. The comment sits directly after the 12-byte stream header, before font definitions, for both notations.
 
-Unicode handling is deliberately conservative. Real MathType replaces non-ASCII characters with `?` in both its body and its comment (for example `\text{Bu?c 1}`), and its accepted encoding for other characters has not been verified against the application. Until the integration matrix (task 4.1) confirms a representation, EqnTide stores only ASCII sources. A non-ASCII, empty, NUL-containing or oversized source is omitted entirely, never rewritten, and the body still carries the exact text. The reader accepts UTF-8 losslessly, so a verified representation can be enabled later without a format change. Record in the matrix whether MathType opens, displays and re-saves a UTF-8 comment before relaxing the ASCII rule.
+Unicode handling is deliberately conservative. Real MathType replaces non-ASCII characters with `?` in both its body and its comment (for example `\text{Bu?c 1}`), and its accepted encoding for other characters has not been verified against the application. Until live Windows MathType GUI testing confirms a representation (see the Linux verification results below), EqnTide stores only ASCII sources. A non-ASCII, empty, NUL-containing or oversized source is omitted entirely, never rewritten, and the body still carries the exact text. The reader accepts UTF-8 losslessly, so a verified representation can be enabled later without a format change. Record whether MathType opens, displays and re-saves a UTF-8 comment before relaxing the ASCII rule.
 
 ### Source Selection & Fallback Behavior
 
@@ -392,7 +417,7 @@ not replace the result contract. HTTP errors, invalid JSON/status/identity and
 retry exhaustion terminate the action without applying its result. Native Save
 after five minutes remains part of the consolidated acceptance run.
 
-Each WPS host ships a self-contained `scripts/` tree and an explicit ordinary-script order in `index.html`. `main.js` only exposes the three Ribbon callbacks. `tests/wps/entry_scripts.js` derives loading from the shipped page; entry tests reject missing/reordered modules and load the independent Writer progress page. `node scripts/checks/check_addin_scripts.js` syntax-checks every shipped `.js`; `npm test --prefix tests/wps` runs that check and the host behavior/budget regressions. No bundler or host runtime dependency is required.
+Each WPS host ships a self-contained `scripts/` tree and an explicit ordinary-script order in `index.html`. `main.js` only exposes the six global Ribbon callbacks (`OnAddinLoad`, `GetImage`, `OnAction`, `GetLabel`, `GetScreentip`, `GetSupertip`). `tests/wps/entry_scripts.js` derives loading from the shipped page; entry tests reject missing/reordered modules and load the independent Writer progress page. `node scripts/checks/check_addin_scripts.js` syntax-checks every shipped `.js`; `npm test --prefix tests/wps` runs that check and the host behavior/budget regressions. No bundler or host runtime dependency is required.
 
 The Word and PowerPoint Python builders share MS-CFB directory encoding and MS-OVBA project-view helpers under `addins/shared/`. Host-specific references, `ThisDocument`, stream order/tree, and public macro/module names stay in each builder and VBA source. Rebuild both artifacts with the documented Python commands after changing shared helpers; full Python discovery checks the rebuilt VBA/Ribbon/source contents and complete WPS resource trees.
 

@@ -109,7 +109,7 @@ third-party open-source projects and standards:
      - Copyright (c) Konstantin Pschera <me@kons.ch> (kons.ch) (ayu-colors)
    License: MIT License
    Description:
-     Color palette basis for the native desktop UI theme (`desktop/src/theme.rs`):
+     Color palette basis for the native desktop UI theme (`apps/desktop/src/theme.rs`):
      neutral Light/Dark surface, border, disabled, and error values follow
      Zed Editor's MIT-licensed Ayu port (`assets/themes/ayu/ayu.json`),
      paired with Ayu's amber/orange accent (`ayu-colors`) and WCAG-adjusted

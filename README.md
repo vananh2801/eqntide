@@ -11,13 +11,14 @@ A standalone, high-performance **bidirectional math equation converter and edito
 - **To Modern MathType**: Converts mixed OMML, legacy `Equation.3` / `Equation.2` OLE and WMF/EMF equations, and existing MathType in one pass into modern `Equation.DSMT4` OLE objects with vector EMF (or PNG) previews using bundled STIX Two Math fonts. Existing MathType is re-typeset by default.
 - **To OMML**: Converts modern MathType and legacy OLE/WMF/EMF equations into native Word `<m:oMath>` in one pass, preserving existing OMML.
 - **Full Package & Batch Processing**: Converts `document.xml`, headers, footers, footnotes, and endnotes across single `.docx` files or entire folder trees recursively.
-- **Desktop Editor & Office Add-ins**: Lightweight visual structural equation editor with live LaTeX sync, integrated with Microsoft Word, Microsoft PowerPoint, and WPS Office (Writer and Presentation) via a local offline bridge.
+- **Desktop Editor & Office Add-ins**: Lightweight visual structural equation editor with live LaTeX sync, standalone PNG/EMF/MathML export, and offline integration with Microsoft Word, Microsoft PowerPoint, and WPS Office (Writer and Presentation) via a local bridge.
+- **TikZ Authoring & Office Integration**: Built-in **TikZ** workspace with syntax highlighting, line numbers, contextual LaTeX/TikZ/math completion (plus custom `.cwl` imports), inline customizable `tikz_template.tex` editor, adjustable split view, interactive pan/zoom preview, and standalone **PNG** (with lossless `EqnTideTikZ` metadata), pure-vector **SVG**, and **`.tex`** export using a local TeX Live or MiKTeX installation (`pdflatex`, `xelatex`, `lualatex` with `--no-shell-escape`). All four Office/WPS add-ins include a dedicated **TikZ** Ribbon group (**Insert TikZ Image**, **Edit TikZ Image**, **Toggle TikZ**) with physical **Image Width** control, inline/floating placement preservation, and automatic protection of formulas inside `tikzpicture` blocks during **Toggle LaTeX**.
 
 ---
 
 ## Installation & Office Integration
 
-Official releases target **Windows (x64)** and **Linux (x64)** only. Word and PowerPoint use VBA global add-ins (`.dotm` / `.ppam`). WPS Office uses JS add-ins for Writer (`wps`) and Presentation (`wpp`). All add-ins talk to the local bridge on `http://127.0.0.1:17890` and work offline without telemetry. Only **About → Check for updates** queries GitHub Releases on demand.
+Official releases target **Windows (x64)** and **Linux (x64)** only. Word and PowerPoint use VBA global add-ins (`.dotm` / `.ppam`). WPS Office uses JS add-ins for Writer (`wps`) and Presentation (`wpp`). All add-ins talk to the local bridge on `http://127.0.0.1:17890` and work offline without telemetry. Only **About → Check for updates** queries GitHub Releases on demand. Equation conversion and editing require no external TeX installation; a local **TeX Live** or **MiKTeX** distribution (`pdflatex` / `xelatex` / `lualatex`, plus `dvisvgm` or `pdftocairo` for vector SVG) is optional and needed only for the **TikZ** workspace and add-in TikZ actions.
 
 Update checks use stable releases by default. In **About**, enable **Include prerelease updates** to also receive newer prereleases; this choice is saved across restarts. Updates always require a strictly newer SemVer version. Changing the checkbox does not contact GitHub: click **Check for updates** or **Check again** to check. Downloads show MB counts and **Cancel** on the same row when space permits. Eligible installations offer **Update & Restart**.
 
@@ -85,7 +86,8 @@ eqntide-cli --server
 | `-r, --to-omml` | Shorthand for `--to omml`. |
 | `--math-font <FONT>` | Font applied to converted OMML runs (`<w:rFonts>`) for the OMML target. |
 | `--preview <FORMAT>` | Preview image format for MathType mode: `emf` (vector, default) or `png` (raster). |
-| `--font-size <auto\|PT>` | Contextual Auto sizing (default), or a fixed equation size for both targets (`4`–`72` pt). |
+| `--symbol-notation <STYLE>` | Geometry symbol notation for rendered MathType previews: `textbook` (default, alias `vietnamese`) or `ams` (alias `international`). |
+| `--font-size <auto\|PT>` | Contextual Auto sizing (default), or a fixed equation size for both targets (`1.0`–`200.0` pt). |
 | `--omml-fallback` | Keep OMML visible via `mc:AlternateContent` with MathType stored in background. |
 | `-j, --jobs <N>` | Maximum parallel worker threads (default: all CPU cores). |
 | `--error-report-dir <DIR>` | Override directory for privacy-safe error report bundles. |

@@ -42,7 +42,7 @@ when toggling from MathType to LaTeX.
   switching `ObjectID` to a 32-bit identifier in EqnTide's Flat OPC payload does
   not prevent it. The disappearing preview is intrinsic to WPS Writer's
   `Range.InsertXML` OLE/VML render cache rather than EqnTide's XML structure.
-- **Mitigation (`addins/wps-docs/main.js`, verified on WPS Writer Linux and Windows):**
+- **Mitigation (`addins/wps-docs/scripts/insertion.js`, `latex_to_equation.js`, and `toggle.js`, verified on WPS Writer Linux and Windows):**
   After MathType OLE insertion (`InsertMathTypeEquation`, single
   `ToggleLatex`, and once at the end of `batchLatexToMathType`), `refreshToggleScreen(doc, true)` toggles
   `ActiveWindow.View.ShowFieldCodes` (`!prev` then `prev`) under
@@ -102,7 +102,7 @@ and the [Linux comparison evidence](../openspec/changes/archive/2026-12-10-reduc
 
 - **Automatic CPU 2D software renderer fallback on GPU-less VMs:**
   - **Environment:** Windows guest virtual machines (and headless/software Linux setups) without GPU passthrough or 3D acceleration, where `wgpu` resolves to a software/CPU adapter such as `Microsoft Basic Render Driver` (DirectX 12 WARP) or `llvmpipe`/`lavapipe`.
-  - **Resolution:** EqnTide probes `wgpu` adapters at startup and automatically routes software/CPU adapters to a CPU 2D rasterizer (`egui_software_backend` + `softbuffer`) instead of DX12 WARP, eliminating shader/swapchain overhead during hovering and typing without artificial input throttling. You can override backend selection with `--software` / `EQNTIDE_RENDERER=software` or `--wgpu` / `EQNTIDE_RENDERER=wgpu` (and `--vsync` / `EQNTIDE_PRESENT_MODE=vsync` when running hardware `wgpu`).
+  - **Resolution:** EqnTide probes `wgpu` adapters at startup and automatically routes software/CPU adapters to a CPU 2D rasterizer (`hdrshot-egui-backend` / `egui_software_backend` + `softbuffer`) instead of DX12 WARP, eliminating shader/swapchain overhead during hovering and typing without artificial input throttling. You can override backend selection with `--software` / `EQNTIDE_RENDERER=software` or `--wgpu` / `EQNTIDE_RENDERER=wgpu` (and `--vsync` / `EQNTIDE_PRESENT_MODE=vsync` when running hardware `wgpu`).
   - **Remaining caveat:** Window dragging/compositing performance still depends on the guest OS compositor (DWM) and VM display driver bandwidth.
 
 - **Expected VM/software caret policy:** `VirtualGpu` and `Software` GPU

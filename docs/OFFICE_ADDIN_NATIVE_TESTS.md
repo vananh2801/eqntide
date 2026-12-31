@@ -131,7 +131,7 @@ place recognizable content on the clipboard.
 6. **CO02/RB01:** Add gradient text, outline, glow, reflection, shadow, soft edges,
    custom underline styles, 3D text and multiline bullets. Unsupported effects or
    unavailable Font2 APIs must produce a safe decline before text deletion.
-8. **RB06:** Verify the native recovery file contains the available source data
+7. **RB06:** Verify the native recovery file contains the available source data
    and uses UTF-8. For WPS, inspect the detached recovery record and verify expiry
    after 15 minutes. Recovery files remain user-owned until manually removed.
 

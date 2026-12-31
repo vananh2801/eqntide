@@ -1,6 +1,6 @@
 # Coding Conventions & Repository Structure (EqnTide)
 
-This document defines the architectural boundaries, module layout, declaration ordering, naming rules, documentation standards, and verification gates established by the `refactor-pre-1-0-readability` refactor across the workspace (`eqntide`, `eqntide-editor`, `eqntide-desktop`).
+This document defines the architectural boundaries, module layout, declaration ordering, naming rules, documentation standards, and verification gates across the five-crate workspace (`eqntide`, `eqntide-editor`, `eqntide-bridge`, `eqntide-cli`, `eqntide-desktop`).
 
 ---
 
@@ -47,6 +47,7 @@ crates/eqntide-bridge/src/          # HTTP/session application adapter
 |-- protocol.rs                    # HTTP JSON contracts
 |-- server/                        # Auth, HTTP, routes, resource containment, launcher
 |-- session/                       # Session state, synchronization, diagnostics, cleanup
+|-- text.rs                        # Shared text/line-break normalization helpers
 +-- uri.rs                         # Desktop launch URI parsing
 crates/eqntide/src/                  # eqntide engine library
 |-- latex/                         # Parsing, extensions, validation metadata, scan contracts and UTF-16 spans
@@ -59,11 +60,11 @@ crates/eqntide/src/                  # eqntide engine library
 |-- mtef/                          # Binary decode, encode, and template families
 |-- render/                        # Math layout, fonts, and encoded previews
 |-- tikz/                          # Local TeX TikZ compilation, templates, PNG `iTXt` metadata, UTF-16 spans
-|-- catalog/{lookup,templates}.rs   # Static inventory separated from tree construction
+|-- catalog/{lookup,templates,tikz}.rs # Static inventory, tree construction, and TikZ math completion
 |-- mathml_to_latex/                # Tokens, structures, scripts, tables, styles, symbols
 |-- xml/                            # DOM, parsing and serialization
 |-- mathml/                        # AST definitions and lightweight structural classifiers
-+-- {symbols,error}.rs
++-- {notation,symbols,error,version}.rs
 
 apps/desktop/src/                   # Native desktop application
 |-- main.rs                        # Minimal binary entry point
@@ -73,7 +74,7 @@ apps/desktop/src/                   # Native desktop application
 |-- status.rs                      # Structured localized status/error messages
 |-- window.rs                      # Shared desktop/dialog viewport, icon, and hidden-window helpers
 |-- app/                           # Shared App state and subsystem methods
-|   |-- {state,events,background,gpu,navigation}.rs
+|   |-- {state,events,background,gpu,navigation,placeholders}.rs
 |   |-- shell/                     # Declarative tab specs (tabs.rs), sidebar, footer, status bar and sizing
 |   |-- zone_nav/                  # Per-tab zone specs, Alt overlay, Ctrl+Tab and zone-scoped Tab routing
 |   |-- dialogs/                   # Matrix, shortcut conflict and finish decisions
@@ -84,10 +85,15 @@ apps/desktop/src/                   # Native desktop application
 |   |-- keyboard/                  # Canvas keys/text and command popup adapter
 |   |-- {pins,session}/            # Pinned formulas and editor session lifecycle
 |   +-- tests/                     # Focused UI and session regressions
+|-- dialog/                        # Standalone localized add-in notification dialog runner
+|-- file_drop/                     # Native file drag-and-drop handling (including Wayland payloads)
+|-- i18n/                          # Desktop locale bundles (`en`, `vi`, `ru`) and lookup helpers
+|-- perf/                          # Idle diagnostics, software damage tracking, guarded tooltips, frame pacing
 |-- ui/                            # Reusable controls, focus rings, cards, wallpaper crop, layouts, tooltips, icons, scrolling, popups and modals
+|-- update/                        # GitHub release checking, SHA-256 download verification, and platform install handoff
 |-- batch/                         # Queue model, tree/output, conversion and worker stages
 |-- settings/                      # Persisted schema/validation and managed-background I/O
-+-- {commands,instance,palette,runtime,shortcuts,software_painter,theme,update,version,wgpu_runner}.rs
++-- {commands,instance,palette,runtime,shortcuts,software_painter,theme,version,wgpu_runner}.rs
 ```
 
 The engine does not depend on any other workspace package. Editor and bridge
