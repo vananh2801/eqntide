@@ -361,10 +361,6 @@ const MATH_PACKAGES: PackageBundle = PackageBundle {
 
 const SIUNITX_PACKAGE: PackageBundle = PackageBundle {
     commands: &[
-        framed!(r"\qty", "Format a physical quantity with unit", "{}{}"),
-        framed!(r"\num", "Format a number", "{}"),
-        framed!(r"\unit", "Format a physical unit", "{}"),
-        framed!(r"\ang", "Format an angle", "{}"),
         framed!(r"\qtyrange", "Format a range of quantities", "{}{}{}"),
         framed!(r"\numrange", "Format a range of numbers", "{}{}"),
         framed!(r"\sisetup", "Configure siunitx formatting options", "{}"),
@@ -375,16 +371,7 @@ const SIUNITX_PACKAGE: PackageBundle = PackageBundle {
 
 const PHYSICS_PACKAGE: PackageBundle = PackageBundle {
     commands: &[
-        framed!(r"\dv", "Ordinary derivative", "{}{}"),
-        framed!(r"\pdv", "Partial derivative", "{}{}"),
-        plain!(r"\grad", "Gradient operator"),
-        plain!(r"\div", "Divergence operator"),
-        plain!(r"\curl", "Curl operator"),
-        framed!(r"\bra", "Dirac bra vector", "{}"),
-        framed!(r"\ket", "Dirac ket vector", "{}"),
-        framed!(r"\braket", "Dirac inner product", "{}{}"),
-        framed!(r"\abs", "Absolute value", "{}"),
-        framed!(r"\norm", "Vector norm", "{}"),
+        plain!(r"\div", "Division or divergence, depending on the template"),
         framed!(r"\eval", "Evaluation bar", "{}"),
     ],
     environments: &[],

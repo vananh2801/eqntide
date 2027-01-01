@@ -275,6 +275,20 @@ impl TikzCompletionItem {
         }
     }
 
+    /// Use the exact argument frame supplied by the shared catalog.
+    pub(super) fn from_math_command(command: &eqntide::catalog::TikzMathCommand) -> Self {
+        let name = format!("\\{}", command.name);
+        let mut item = TikzCompletionItem::dynamic_command(name, 0);
+        if let Some(suffix) = command.arg_suffix {
+            item.display_title = Cow::Owned(format!("{}{suffix}", item.match_text));
+            item.argument_template = Some(TikzArgumentTemplate {
+                suffix: Cow::Borrowed(suffix),
+                first_slot_char: 1,
+            });
+        }
+        item
+    }
+
     /// Builds a dynamically discovered command with an optional number of `{}` argument slots.
     pub(super) fn dynamic_command(name: String, arg_count: usize) -> Self {
         let clamped_args = arg_count.min(4);
@@ -486,8 +500,10 @@ pub(super) fn build_completion_edit(
         relative_caret += 1;
     }
     if let Some(template) = &item.argument_template {
-        if context.has_following_args {
-            let tail = &source[context.replace_byte_range.end..];
+        let tail = &source[context.replace_byte_range.end..];
+        let has_parentheses =
+            template.suffix == "()" && super::scanner::skip_trivia(tail).starts_with('(');
+        if context.has_following_args || has_parentheses {
             let required = template.suffix.matches("{}").count();
             if let Some(slot) = first_empty_argument(tail, required) {
                 relative_caret += tail[..slot].chars().count();
@@ -518,15 +534,7 @@ fn shared_math_entries() -> &'static [SharedMathEntry] {
         tikz_math_commands()
             .iter()
             .map(|command| {
-                let name = format!("\\{}", command.name);
-                let mut item = TikzCompletionItem::dynamic_command(name, 0);
-                if let Some(suffix) = command.arg_suffix {
-                    item.display_title = Cow::Owned(format!("{}{suffix}", item.match_text));
-                    item.argument_template = Some(TikzArgumentTemplate {
-                        suffix: Cow::Borrowed(suffix),
-                        first_slot_char: 1,
-                    });
-                }
+                let item = TikzCompletionItem::from_math_command(command);
                 SharedMathEntry {
                     item,
                     origin: command.origin,

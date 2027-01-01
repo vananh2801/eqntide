@@ -1,0 +1,16 @@
+% Times-style text and mathematics, with the engine defaults as fallbacks.
+\usepackage{iftex}
+\IfFileExists{tgtermes.sty}{\usepackage{tgtermes}}{}
+\IfFileExists{newtxmath.sty}{\usepackage{newtxmath}}{}
+\IfFileExists{anyfontsize.sty}{\usepackage{anyfontsize}}{}
+% Select Unicode text after newtxmath has set up its math alphabets.
+\ifPDFTeX\else
+  \IfFileExists{fontspec.sty}{%
+    \usepackage[no-math]{fontspec}
+    \IfFontExistsTF{TeX Gyre Termes}{%
+      \setmainfont{TeX Gyre Termes}
+      % gensymb uses TS1 even with Unicode text.
+      \IfFileExists{ts1qtm.fd}{\DeclareFontFamilySubstitution{TS1}{\rmdefault}{qtm}}{}
+    }{}
+  }{}
+\fi

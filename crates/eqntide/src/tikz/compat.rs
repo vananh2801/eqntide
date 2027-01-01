@@ -82,6 +82,8 @@ macro_rules! contour_integral {
 
 const DEFINITIONS: &[Definition] = &[
     // MathType and OMML commands.
+    Definition::new("doubleoverline", 1, r"\overline{\overline{#1}}", &[]),
+    Definition::new("doubleunderline", 1, r"\underline{\underline{#1}}", &[]),
     Definition::new("atopfrac", 2, r"\genfrac{}{}{0pt}{}{#1}{#2}", &[]),
     Definition::new("tsfrac", 2, r"\ensuremath{{\scriptstyle #1\!/\!#2}}", &[]),
     Definition::new("overaccent", 2, r"\overset{#1}{#2}", &[]),
@@ -293,8 +295,21 @@ fn document_body(document: &str) -> Option<(usize, &str)> {
 fn preamble_packages(preamble: &str) -> (HashSet<String>, bool) {
     let mut packages = HashSet::new();
     let mut standalone_tikz = false;
+    // A guarded package may be missing. Let TeX's \providecommand test the actual
+    // definition in that case, including providers loaded indirectly by a style.
+    let mut guarded_until = 0;
     for word in control_words(preamble) {
-        if !matches!(word.name, "usepackage" | "RequirePackage" | "documentclass") {
+        let offset = preamble.len() - word.source.len();
+        if word.name == "IfFileExists" {
+            if let Some((_, after)) = read_group(word.after, '{', '}') {
+                if let Some((_, tail)) = read_group(after, '{', '}') {
+                    guarded_until = guarded_until.max(preamble.len() - tail.len());
+                }
+            }
+        }
+        if offset < guarded_until
+            || !matches!(word.name, "usepackage" | "RequirePackage" | "documentclass")
+        {
             continue;
         }
         let (options, after_options) =
@@ -322,6 +337,13 @@ fn macro_target(word: ControlWord<'_>) -> Option<&str> {
         "newcommand"
         | "renewcommand"
         | "providecommand"
+        | "NewDocumentCommand"
+        | "RenewDocumentCommand"
+        | "ProvideDocumentCommand"
+        | "DeclareDocumentCommand"
+        | "NewCommandCopy"
+        | "RenewCommandCopy"
+        | "ProvideCommandCopy"
         | "DeclareMathOperator"
         | "DeclareRobustCommand" => skip_trivia(after.strip_prefix('*').unwrap_or(after)),
         "def" | "edef" | "gdef" | "xdef" | "let" => after,

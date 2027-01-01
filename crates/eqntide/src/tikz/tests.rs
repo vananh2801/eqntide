@@ -116,6 +116,22 @@ fn templates_can_be_saved_replaced_and_reset_in_a_config_directory() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("config");
     assert_eq!(load_tikz_template_in(&dir), DEFAULT_TIKZ_TEMPLATE);
+    let alias_only = DEFAULT_TIKZ_TEMPLATE.replace(include_str!("font_packages.tex"), "");
+    let previous = alias_only.replace(include_str!("alias_packages.tex"), "");
+    for saved in [previous, alias_only.replace('\n', "\r\n")] {
+        save_tikz_template_in(&dir, &saved).unwrap();
+        assert_eq!(load_tikz_template_in(&dir), DEFAULT_TIKZ_TEMPLATE);
+        assert_eq!(
+            std::fs::read_to_string(tikz_template_path_in(&dir)).unwrap(),
+            saved
+        );
+    }
+    let customized = alias_only.replace(
+        r"\begin{document}",
+        "\\usepackage{lmodern}\n\\begin{document}",
+    );
+    save_tikz_template_in(&dir, &customized).unwrap();
+    assert_eq!(load_tikz_template_in(&dir), customized);
     save_tikz_template_in(&dir, "custom {{TIKZ_CODE}}").unwrap();
     assert_eq!(load_tikz_template_in(&dir), "custom {{TIKZ_CODE}}");
     assert_eq!(reset_tikz_template_in(&dir).unwrap(), DEFAULT_TIKZ_TEMPLATE);
@@ -284,7 +300,7 @@ fn real_pdflatex_renders_all_compatibility_commands() {
         return;
     }
     let code = r"\begin{tikzpicture}
-\node[anchor=west] at (0,0) {$\atopfrac{a}{b}\tsfrac{a}{b}\overaccent{a}{b}\estimates\rectangle\smallcirc$};
+\node[anchor=west] at (0,0) {$\doubleoverline{a}\doubleunderline{b}\atopfrac{a}{b}\tsfrac{a}{b}\overaccent{a}{b}\estimates\rectangle\smallcirc$};
 \node[anchor=west] at (0,-1) {$\underdot{x}\underddot{x}\underdddot{x}\underddddot{x}\underbreve{x}\undercheck{x}\underhat{x}\underring{x}\underleftharpoon{x}\underrightharpoon{x}$};
 \node[anchor=west] at (0,-2) {$\enclose{top left}{x}\enclose{longdiv}{144}\enclose{roundedbox}{x+y}\enclose{circle}{x}\enclose{horizontalstrike verticalstrike}{x}\enclose{actuarial}{n}\enclose{phasorangle}{\theta}$};
 \node[anchor=west] at (0,-3) {$\enclose{box updiagonalstrike downdiagonalstrike}{x}\enclose{bottom right}{x}$};
@@ -305,7 +321,7 @@ fn real_pdflatex_renders_all_compatibility_commands() {
         compile_tikz_png(&request, None).unwrap_or_else(|error| panic!("{error}\n{}", error.log));
     assert!(output.width_px > 0 && output.height_px > 0);
     assert_eq!(output.metadata.code, code);
-    eprintln!("pdflatex compiled and rendered all 67 compatibility commands");
+    eprintln!("pdflatex compiled and rendered the compatibility commands");
 }
 
 #[test]
@@ -531,4 +547,69 @@ fn find_tikzpicture_byte_spans_handles_options_nesting_comments_escapes_and_wrap
         &escaped[escaped_spans[0].0..escaped_spans[0].1],
         r"\begin{tikzpicture}\draw (0,0);\end{tikzpicture}"
     );
+}
+
+#[test]
+fn alias_compatibility_defers_to_local_definitions_and_native_providers() {
+    let custom = r"\documentclass{article}
+\usepackage{esint,yhmath,gensymb}
+\NewDocumentCommand{\doubleoverline}{m}{#1}
+\DeclareDocumentCommand\doubleunderline{m}{#1}
+\NewCommandCopy{\atopfrac}{\frac}
+\begin{document}
+$\doubleoverline{x}\doubleunderline{y}\atopfrac{a}{b}\wideparen{AB}\ointclockwise 90\degree$
+\end{document}";
+    assert_eq!(compose_tex_document(custom, DEFAULT_TIKZ_TEMPLATE), custom);
+    let direct = compose_tex_document(
+        r"\tikz\node {$\doubleoverline{x}\doubleunderline{y}$};",
+        DEFAULT_TIKZ_TEMPLATE,
+    );
+    assert!(direct.contains(r"\providecommand{\doubleoverline}[1]{\overline{\overline{#1}}}"));
+    assert_eq!(compose_tex_document(&direct, "unused"), direct);
+}
+
+#[test]
+fn default_tikz_fonts_are_optional_and_included_in_standalone_export() {
+    let document = compose_tex_document(PICTURE, DEFAULT_TIKZ_TEMPLATE);
+    let (preamble, _) = document.split_once(r"\begin{document}").unwrap();
+    for package in ["tgtermes", "newtxmath", "anyfontsize"] {
+        let guarded = format!(r"\IfFileExists{{{package}.sty}}{{\usepackage{{{package}}}}}{{}}");
+        assert_eq!(preamble.matches(&guarded).count(), 1, "{package}");
+    }
+    assert!(preamble.contains(r"\usepackage[no-math]{fontspec}"));
+    assert!(preamble.contains(r"\setmainfont{TeX Gyre Termes}"));
+}
+
+#[test]
+fn real_pdflatex_default_aliases_and_missing_optional_styles() {
+    if !has_pdflatex() {
+        return;
+    }
+    let missing = DEFAULT_TIKZ_TEMPLATE.replace(".sty}", "-eqntide-missing.sty}");
+    let plain = r"\tikz\node {$\wideparen{AB}\ointclockwise\prescript{A}{Z}{X}90\degree$};";
+    let mixed = r"\begin{tikzpicture}
+\node at (0,0) {$a\div b\quad\sin x\quad\doubleoverline{x}\quad\atopfrac{a}{b}$};
+\ifdefined\unit
+  \node at (0,1) {$\unit{\kilo\ohm}\SI{5}{\meter}\qty[per-mode=symbol]{5}{\metre\per\second}$};
+\fi
+\ifdefined\divisionsymbol
+  \node at (0,2) {$\quantity(x)\vb{F}\divergence F\braket{a}{b}\braket{a|b}\dv{x}{t}$};
+\fi
+\ifdefined\Braket\node at (0,3) {$\Braket{a|X|b}$};\fi
+\ifdefined\bm\node at (0,4) {$\bm{\omega}$};\fi
+\ifdefined\ce\node at (0,5) {$\ce{^{235}_{92}U}$};\fi
+\end{tikzpicture}";
+    for (template, code) in [(DEFAULT_TIKZ_TEMPLATE, mixed), (missing.as_str(), plain)] {
+        let request = TikzCompileRequest {
+            code: code.into(),
+            template: Some(template.into()),
+            engine: TikzEngine::Pdflatex,
+            dpi: 72,
+            ..Default::default()
+        };
+        let result = compile_tikz_png(&request, None)
+            .unwrap_or_else(|error| panic!("{error}\n{}", error.log));
+        assert_eq!(result.metadata.code, code);
+        assert_eq!(result.metadata.template, template);
+    }
 }

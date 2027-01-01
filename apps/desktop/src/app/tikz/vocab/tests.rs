@@ -1072,3 +1072,183 @@ fn wait_for_vocab_events_since(
         }
     }
 }
+
+#[test]
+fn physics_packages_keep_literal_commands_and_local_signatures() {
+    let mut vocab = TikzVocab::default();
+    for (index, (packages, code, name, expected)) in [
+        ("siunitx", r"\qt", r"\qty", r"\qty{}{}"),
+        ("siunitx", r"\SI", r"\SI", r"\SI{}{}"),
+        ("siunitx", r"\si", r"\si", r"\si{}"),
+        ("siunitx", r"\unit", r"\unit", r"\unit{}"),
+        ("siunitx", r"\qtyrange", r"\qtyrange", r"\qtyrange{}{}{}"),
+        ("siunitx", r"\siset", r"\sisetup", r"\sisetup{}"),
+        ("siunitx", r"\node {$\qty{5}{\ki", r"\kilo", r"\kilo"),
+        ("physics", r"\dv", r"\dv", r"\dv{}{}"),
+        ("physics", r"\div", r"\div", r"\div"),
+        ("physics", r"\diver", r"\divergence", r"\divergence"),
+        ("physics", r"\qt", r"\qty", r"\qty"),
+        ("physics", r"\quan", r"\quantity", r"\quantity()"),
+        ("physics", r"\quan(x)", r"\quantity", r"\quantity"),
+        ("physics,siunitx", r"\qt", r"\qty", r"\qty"),
+        ("siunitx,physics", r"\SI", r"\SI", r"\SI{}{}"),
+        ("physics", r"\brak", r"\braket", r"\braket{}{}"),
+        ("braket", r"\brak", r"\braket", r"\braket{}"),
+        ("braket", r"\Brak", r"\Braket", r"\Braket{}"),
+        ("braket,physics", r"\brak", r"\braket", r"\braket"),
+        ("bm", r"\bm", r"\bm", r"\bm{}"),
+        ("mhchem", r"\ce", r"\ce", r"\ce{}"),
+        (
+            "siunitx",
+            r"\newcommand{\qty}[3]{#1#2#3}\qt",
+            r"\qty",
+            r"\qty{}{}{}",
+        ),
+        ("siunitx", r"\qt{5}{m}", r"\qty", r"\qty"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        vocab.sync(
+            &format!(r"\usepackage{{{packages}}}"),
+            code,
+            index as u64 + 1,
+        );
+        let cursor = code
+            .find("{5}{m}")
+            .or_else(|| code.find("(x)"))
+            .unwrap_or(code.len());
+        let context = resolve_scanned_completion_with_extra(
+            code,
+            &scanner::scan(code),
+            cursor,
+            vocab.extra(),
+        )
+        .unwrap();
+        let entries: Vec<_> = context
+            .candidates
+            .iter()
+            .filter(|item| item.match_text == name)
+            .collect();
+        assert_eq!(entries.len(), 1, "{packages} {code}");
+        let edit = build_completion_edit(code, &context, entries[0]);
+        assert_eq!(edit.replacement, expected, "{packages} {code}");
+        assert_eq!(edit.replace_byte_range.end, cursor);
+    }
+    vocab.sync("", r"\qt", 100);
+    assert!(!vocab
+        .extra()
+        .commands
+        .iter()
+        .any(|item| matches!(item.match_text.as_ref(), r"\qty" | r"\kilo" | r"\dv")));
+}
+
+#[test]
+fn physics_completion_only_edits_code_and_can_be_undone() {
+    let ctx = setup_tikz_zone_ctx(false);
+    let mut app = new_app();
+    app.activate_tikz_tab();
+    app.tikz.source.template = r"\documentclass{article}
+\usepackage{tikz,siunitx}
+\begin{document}
+{{TIKZ_CODE}}
+\end{document}"
+        .into();
+    let template = app.tikz.source.template.clone();
+    app.tikz.source.code.clear();
+    stable_frame(&mut app, &ctx);
+    let id = app.tikz_code_input_id().unwrap();
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    run_tikz_frame(&mut app, &ctx, vec![EguiEvent::Text(r"\qt".into())]);
+    press_tikz_key(&mut app, &ctx, Key::Enter, Modifiers::NONE);
+    assert_eq!(app.tikz.source.code, r"\qty{}{}");
+    assert_eq!(app.tikz.source.template, template);
+    assert!(app.tikz.job.is_none());
+    press_tikz_key(&mut app, &ctx, Key::Z, Modifiers::COMMAND);
+    assert_eq!(app.tikz.source.code, r"\qt");
+}
+
+#[test]
+fn local_command_frames_override_cwl_until_removed() {
+    let mut vocab = TikzVocab {
+        cwl_symbols: parse_cwl(r"\qty{first}{second}{third}"),
+        ..Default::default()
+    };
+    for (revision, template, code, expected) in [
+        (
+            1,
+            r"\usepackage{siunitx}\newcommand{\qty}[2]{#1#2}",
+            r"\renewcommand{\qty}[1]{#1}\qt",
+            r"\qty{}",
+        ),
+        (
+            2,
+            r"\usepackage{siunitx}\newcommand{\qty}[2]{#1#2}",
+            r"\qt",
+            r"\qty{}{}",
+        ),
+        (3, r"\usepackage{siunitx}", r"\qt", r"\qty{}{}{}"),
+    ] {
+        vocab.sync(template, code, revision);
+        let context = resolve_scanned_completion_with_extra(
+            code,
+            &scanner::scan(code),
+            code.len(),
+            vocab.extra(),
+        )
+        .unwrap();
+        let matches: Vec<_> = context
+            .candidates
+            .iter()
+            .filter(|item| item.match_text == r"\qty")
+            .collect();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(
+            build_completion_edit(code, &context, matches[0]).replacement,
+            expected
+        );
+    }
+}
+
+#[test]
+fn built_in_template_resolves_measurement_and_physics_signatures() {
+    let mut vocab = TikzVocab::default();
+    for (index, (source, name, replacement)) in [
+        (r"\qt", r"\qty", r"\qty{}{}"),
+        (r"\un", r"\unit", r"\unit{}"),
+        (r"\SI", r"\SI", r"\SI{}{}"),
+        (r"\quan", r"\quantity", r"\quantity()"),
+        (r"\dv", r"\dv", r"\dv{}{}"),
+        (r"\bm", r"\bm", r"\bm{}"),
+        (r"\ce", r"\ce", r"\ce{}"),
+        (r"\Brak", r"\Braket", r"\Braket{}"),
+        (r"\newcommand{\qty}[1]{#1}\qt", r"\qty", r"\qty{}"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        vocab.sync(
+            eqntide::tikz::DEFAULT_TIKZ_TEMPLATE,
+            source,
+            index as u64 + 1,
+        );
+        let context = resolve_scanned_completion_with_extra(
+            source,
+            &scanner::scan(source),
+            source.len(),
+            vocab.extra(),
+        )
+        .unwrap();
+        let matches: Vec<_> = context
+            .candidates
+            .iter()
+            .filter(|entry| entry.match_text == name)
+            .collect();
+        assert_eq!(matches.len(), 1, "{name}");
+        assert_eq!(
+            build_completion_edit(source, &context, matches[0]).replacement,
+            replacement,
+            "{source}"
+        );
+    }
+}

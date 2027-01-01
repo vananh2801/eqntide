@@ -9,16 +9,32 @@ use super::compat;
 
 /// Replacement marker for a TikZ fragment.
 pub const TIKZ_CODE_PLACEHOLDER: &str = "{{TIKZ_CODE}}";
-/// Standalone document template for TikZ fragments.
-pub const DEFAULT_TIKZ_TEMPLATE: &str = r"\documentclass[tikz,border=2pt]{standalone}
+
+macro_rules! standalone_template {
+    ($packages:expr) => {
+        concat!(
+            r"\documentclass[tikz,border=2pt]{standalone}
 \usepackage[utf8]{inputenc}
 \usepackage{amsmath,amssymb}
 \usepackage{tikz}
 \usetikzlibrary{calc,angles,quotes,arrows.meta}
-\begin{document}
+",
+            $packages,
+            r"\begin{document}
 {{TIKZ_CODE}}
 \end{document}
-";
+"
+        )
+    };
+}
+
+/// Portable standalone document with inline package defaults for TikZ fragments.
+pub const DEFAULT_TIKZ_TEMPLATE: &str = standalone_template!(concat!(
+    include_str!("font_packages.tex"),
+    include_str!("alias_packages.tex")
+));
+const PREVIOUS_TEMPLATE: &str = standalone_template!("");
+const ALIAS_ONLY_TEMPLATE: &str = standalone_template!(include_str!("alias_packages.tex"));
 
 const TEMPLATE_FILENAME: &str = "tikz_template.tex";
 
@@ -42,8 +58,14 @@ pub fn load_tikz_template() -> String {
 
 /// Load a template from an explicit configuration directory.
 pub fn load_tikz_template_in(dir: &Path) -> String {
-    std::fs::read_to_string(tikz_template_path_in(dir))
-        .unwrap_or_else(|_| DEFAULT_TIKZ_TEMPLATE.into())
+    let Ok(saved) = std::fs::read_to_string(tikz_template_path_in(dir)) else {
+        return DEFAULT_TIKZ_TEMPLATE.into();
+    };
+    // Upgrade only exact copies of earlier defaults, without rewriting the file.
+    match saved.replace("\r\n", "\n").as_str() {
+        PREVIOUS_TEMPLATE | ALIAS_ONLY_TEMPLATE => DEFAULT_TIKZ_TEMPLATE.into(),
+        _ => saved,
+    }
 }
 
 /// Save the user template atomically.

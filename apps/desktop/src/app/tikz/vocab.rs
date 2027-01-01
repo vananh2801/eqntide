@@ -12,7 +12,7 @@ mod extract;
 mod packages;
 mod tex_probe;
 
-use super::catalog::ExtraVocabulary;
+use super::catalog::{ExtraVocabulary, TikzCompletionItem};
 use crate::{app::App, i18n::TextKey, status::StatusMessage, Event};
 use cwl::{CachedCwlFile, CwlFileEntry, CwlSnapshot};
 use extract::{extract_dependencies_and_symbols, ExtractMode, ExtractedDeps, ExtractedSymbols};
@@ -493,10 +493,28 @@ impl TikzVocab {
 
     fn rebuild_merged(&mut self, packages_changed: bool) {
         let _timer = super::metrics::Stage::start("tikz-merge");
+        // First occurrence wins. Override only command signatures, keeping the existing
+        // priority for environments and option keys.
         let mut merged = self.cwl_symbols.clone();
+        let imported = std::mem::take(&mut merged.commands);
+        for local in [&self.code_unit.symbols, &self.template_unit.symbols] {
+            merged.extend_unique(ExtractedSymbols {
+                commands: local.commands.clone(),
+                ..Default::default()
+            });
+        }
+        merged.extend_unique(ExtractedSymbols {
+            commands: imported,
+            ..Default::default()
+        });
         merged.extend_unique(self.bundle_symbols.clone());
-        merged.extend_unique(self.template_unit.symbols.clone());
-        merged.extend_unique(self.code_unit.symbols.clone());
+        for local in [&self.template_unit.symbols, &self.code_unit.symbols] {
+            merged.extend_unique(ExtractedSymbols {
+                environments: local.environments.clone(),
+                option_keys: local.option_keys.clone(),
+                ..Default::default()
+            });
+        }
         for target in active_probe_targets(&self.active_deps) {
             if let Some(cached) = self.probed_cache.get(&target) {
                 merged.extend_unique(cached.symbols.clone());
@@ -795,6 +813,7 @@ fn collect_bundled_symbols(deps: &ExtractedDeps) -> ExtractedSymbols {
             append_bundle(&mut symbols, bundle);
         }
     }
+    append_package_commands(&mut symbols, &deps.packages);
     for library in &deps.tikz_libraries {
         if let Some(bundle) = packages::tikz_library_bundle(library) {
             append_bundle(&mut symbols, bundle);
@@ -806,6 +825,17 @@ fn collect_bundled_symbols(deps: &ExtractedDeps) -> ExtractedSymbols {
         }
     }
     symbols
+}
+
+fn append_package_commands(symbols: &mut ExtractedSymbols, packages: &[String]) {
+    let commands = eqntide::catalog::package_math_commands(packages)
+        .into_iter()
+        .map(|command| TikzCompletionItem::from_math_command(&command))
+        .collect();
+    symbols.extend_unique(ExtractedSymbols {
+        commands,
+        ..Default::default()
+    });
 }
 
 fn append_bundle(symbols: &mut ExtractedSymbols, bundle: packages::PackageBundle) {

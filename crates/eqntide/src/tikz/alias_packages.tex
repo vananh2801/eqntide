@@ -1,0 +1,36 @@
+% Optional math and science packages
+\IfFileExists{mathtools.sty}{\usepackage{mathtools}}{}
+\IfFileExists{esint.sty}{\usepackage{esint}}{}
+\IfFileExists{yhmath.sty}{\usepackage[minimal,nowidering]{yhmath}}{}
+\IfFileExists{gensymb.sty}{\usepackage{textcomp,gensymb}}{}
+% Leave room for other math fonts under pdfTeX.
+\providecommand{\bmmax}{0}
+\providecommand{\hmmax}{0}
+\IfFileExists{bm.sty}{\usepackage{bm}}{}
+\IfFileExists{mhchem.sty}{\usepackage[version=4]{mhchem}}{}
+\IfFileExists{braket.sty}{\usepackage{braket}}{}
+\IfFileExists{siunitx.sty}{\usepackage{siunitx}}{}
+% Keep SI quantities and division. Use \quantity(...) and \divergence for physics.
+\ifdefined\qty
+  \NewCommandCopy\EqnTideSIqty\qty
+\fi
+\IfFileExists{physics.sty}{\usepackage[notrig]{physics}}{}
+\ifdefined\divisionsymbol
+  \let\div\divisionsymbol
+  \let\Re\real
+  \let\Im\imaginary
+  \ifdefined\EqnTideSIqty
+    \RenewDocumentCommand{\qty}{O{}mm}{\EqnTideSIqty[#1]{#2}{#3}}
+    \ExplSyntaxOn
+    \msg_redirect_name:nnn {siunitx} {physics-pkg} {none}
+    \ExplSyntaxOff
+  \fi
+  % Accept both \braket{a}{b} and \braket{a|b}.
+  \ExplSyntaxOn
+  \RenewDocumentCommand{\braket}{s m}{
+    \IfBooleanTF{#1}{\innerproduct*{#2}}{
+      \tl_if_in:nnTF {#2} {|} {\langle #2\rangle} {\innerproduct{#2}}
+    }
+  }
+  \ExplSyntaxOff
+\fi
