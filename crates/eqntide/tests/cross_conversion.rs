@@ -252,43 +252,134 @@ fn bug2_over_and_under_harpoon_directions_survive_both_directions() {
 
 #[test]
 fn bug3_prescripts_with_postscripts_survive_both_directions() {
-    for (latex, expected_texts) in [
-        (r"\prescript{a}{}{b}^{c}", vec!["a", "b", "c"]),
-        (r"\prescript{}{b}{a}_{c}", vec!["b", "a", "c"]),
+    for (latex, slots) in [
+        (r"\prescript{a}{}{b}^{c}", ["b", "", "c", "", "", "a"]),
+        (r"\prescript{}{b}{a}_{c}", ["a", "c", "", "", "b", ""]),
         (
             r"\prescript{a}{b}{c}_{d}^{e}",
-            vec!["a", "b", "c", "d", "e"],
+            ["c", "d", "e", "", "b", "a"],
+        ),
+        (
+            r"\prescript{235}{92}{\mathrm{U}}_{2}^{+}",
+            ["U", "2", "+", "", "92", "235"],
         ),
     ] {
+        let original = parse_latex_to_mathml(latex).unwrap();
+        let metrics = eqntide::render::measure(&original, 12.).unwrap();
         let (_omml1, from_mtef, omml2, final_mathml) = roundtrip_omml_mtef_omml(latex);
-        let omml2_el = xml::parse(omml2.as_bytes()).unwrap();
-        assert_eq!(
-            count_omml(&omml2_el, "sPre"),
-            1,
-            "{latex} omml2 lost sPre: {omml2}"
-        );
-        assert!(
-            from_mtef.iter().iter().any(|n| n.tag == "mmultiscripts"),
-            "{latex} from_mtef: {}",
-            from_mtef.to_xml()
-        );
-        assert!(
-            final_mathml.iter().iter().any(|n| n.tag == "mmultiscripts"),
-            "{latex} final_mathml: {}",
-            final_mathml.to_xml()
-        );
-        for tok in expected_texts {
-            assert!(
-                final_mathml.iter().iter().any(|n| n.text == tok),
-                "{latex} missing `{tok}` in {}",
-                final_mathml.to_xml()
+        let (first, omml, last) = roundtrip_mtef_omml_mtef(latex);
+        for xml_source in [&omml, &omml2] {
+            assert_eq!(
+                count_omml(&xml::parse(xml_source.as_bytes()).unwrap(), "sPre"),
+                1,
+                "{latex}: {xml_source}"
             );
         }
+        for math in [&original, &from_mtef, &final_mathml, &first, &last] {
+            let scripts = math.find_all("mmultiscripts");
+            assert_eq!(scripts.len(), 1, "{latex}: {}", math.to_xml());
+            let children = &scripts[0].children;
+            assert_eq!(
+                children.iter().map(collect_text).collect::<Vec<_>>(),
+                slots,
+                "{latex}: {}",
+                math.to_xml()
+            );
+            assert_eq!(children[3].tag, "mprescripts");
+            for index in [1, 2, 4, 5] {
+                assert_eq!(children[index].tag == "none", slots[index].is_empty());
+            }
+            assert_eq!(
+                eqntide::render::measure(math, 12.).unwrap(),
+                metrics,
+                "{latex}: {}",
+                math.to_xml()
+            );
+        }
+    }
+}
 
-        let (m1, omml, m2) = roundtrip_mtef_omml_mtef(latex);
-        assert_eq!(count_omml(&xml::parse(omml.as_bytes()).unwrap(), "sPre"), 1);
-        assert!(m1.iter().iter().any(|n| n.tag == "mmultiscripts"));
-        assert!(m2.iter().iter().any(|n| n.tag == "mmultiscripts"));
+#[test]
+fn latex_prime_spellings_share_native_records_and_export_as_apostrophes() {
+    for order in 1..=3 {
+        let canonical = format!("f{}", "'".repeat(order));
+        let primes = r"\prime".repeat(order);
+        let typed = parse_latex_to_mathml(&canonical).unwrap();
+        let expected = mathml_to_mtef_bytes(&typed).unwrap();
+        for source in [format!("f{primes}"), format!("f^{{{primes}}}")] {
+            let parsed = parse_latex_to_mathml(&source).unwrap();
+            assert_eq!(parsed.to_latex(), canonical);
+            let records = mathml_to_mtef_bytes(&parsed).unwrap();
+            assert_eq!(records, expected, "{source}");
+            let decoded = mtef_to_mathml(&build_mtef(&records)).unwrap();
+            assert_eq!(decoded.to_latex(), canonical);
+        }
+    }
+}
+
+#[test]
+fn derivatives_keep_marks_out_of_power_slots() {
+    use eqntide::latex::is_verified_latex;
+    use eqntide::mtef::{EMB_1PRIME, EMB_2PRIME, EMB_3PRIME, TM_SUBSUP, TM_SUP};
+
+    for (source, glyph, code) in [
+        ("f'", "′", EMB_1PRIME),
+        ("f''", "″", EMB_2PRIME),
+        ("f'''", "‴", EMB_3PRIME),
+        ("f_i'", "′", EMB_1PRIME),
+        ("f''_i", "″", EMB_2PRIME),
+        (r"f^{\prime\prime\prime}", "‴", EMB_3PRIME),
+        (r"\prescript{a}{b}{f}''", "″", EMB_2PRIME),
+        (r"\prescript{a}{b}{f}_{i}^{\prime}", "′", EMB_1PRIME),
+        ("(fg)'", "′", EMB_1PRIME),
+        (r"\frac{f}{g}'", "′", 0),
+    ] {
+        let math = parse_latex_to_mathml(source).unwrap();
+        let records = mathml_to_mtef_bytes(&math).unwrap();
+        if code != 0 {
+            assert!(
+                records.windows(3).any(|bytes| bytes == [6, 0, code]),
+                "{source}"
+            );
+        }
+        assert!(
+            !records.windows(4).any(|bytes| bytes[0..2] == [3, 0]
+                && matches!(bytes[2], TM_SUP | TM_SUBSUP)
+                && bytes[3] == 0),
+            "{source}"
+        );
+        let xml = mathml_to_omml_xml(&math).unwrap();
+        let root = eqntide::xml::parse(xml.as_bytes()).unwrap();
+        assert_eq!(
+            count_omml(&root, "sSup") + count_omml(&root, "sSubSup"),
+            0,
+            "{source}"
+        );
+        if source == "(fg)'" {
+            assert_eq!(count_omml(&root, "d"), 1);
+        }
+        let word = decode_omml_str(&xml);
+        let mathtype = mtef_to_mathml(&build_mtef(&records)).unwrap();
+        let emf = render_emf(&math, 12.).unwrap();
+        let preview = mtef_to_mathml(&extract_mtef_from_emf(&emf.emf).unwrap()).unwrap();
+        for decoded in [&math, &word, &mathtype, &preview] {
+            assert!(
+                decoded.find_all("msup").is_empty() && decoded.find_all("msubsup").is_empty(),
+                "{source}: {}",
+                decoded.to_xml()
+            );
+            assert!(decoded.find_all("mo").iter().any(|mark| mark.text == glyph));
+            assert!(
+                is_verified_latex(source, decoded),
+                "{source}: {}",
+                decoded.to_xml()
+            );
+            assert!(
+                is_verified_latex(&decoded.to_latex(), decoded),
+                "{source}: {}",
+                decoded.to_latex()
+            );
+        }
     }
 }
 
@@ -490,7 +581,7 @@ fn bug7_diacritics_primes_backprime_underparen_and_doublestruck_roundtrip() {
     }
 
     // {a}'' and {a}''' must not split trailing primes into <mtext>'</mtext>
-    for (latex, expected_prime) in [(r"{a}''", "''"), (r"{a}'''", "'''")] {
+    for (latex, expected_prime) in [(r"{a}''", "″"), (r"{a}'''", "‴")] {
         let (_omml1, from_mtef, _omml2, final_mathml) = roundtrip_omml_mtef_omml(latex);
         assert!(
             !from_mtef.iter().iter().any(|n| n.tag == "mtext"),

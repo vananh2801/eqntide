@@ -277,6 +277,7 @@ impl Editor {
             let mut template = template.clone();
             if let Some(selected) = selected {
                 fill_selection_slot(&mut template, &selected);
+                template.normalize_script_slots();
             }
             editor.splice(vec![template]);
         });

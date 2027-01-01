@@ -151,6 +151,35 @@ fn baseline() {
 }
 
 #[test]
+fn isotope_scripts_share_one_base_across_formats() {
+    let canonical = r"\prescript{235}{92}{\mathrm{U}}_{2}^{+}";
+    let expected = parse(canonical).unwrap();
+    let slots = &expected.children[0].children;
+    assert_eq!(expected.children[0].tag, "mmultiscripts");
+    assert_eq!(slots[3].tag, "mprescripts");
+    assert_eq!(
+        slots
+            .iter()
+            .map(|slot| slot.text.as_str())
+            .collect::<Vec<_>>(),
+        ["U", "2", "+", "", "92", "235"]
+    );
+    for source in [
+        r"{}^{235}_{92}\mathrm{U}_{2}^{+}",
+        r"{}_{92}^{235}\mathrm{U}^{+}_{2}",
+        r"\prescript{235}{92}{\mathrm{U}_{2}^{+}}",
+        r"\ce{^{235}_{92}U}_{2}^{+}",
+        r"\ce{_{92}^{235}U}^{+}_{2}",
+    ] {
+        let actual = parse(source).unwrap();
+        assert_eq!(actual, expected, "{source}");
+        assert_eq!(actual.to_latex(), canonical);
+    }
+    check_body(canonical, canonical);
+    matrix(r"{}_{92}^{235}\mathrm{U}^{+}_{2}", canonical);
+}
+
+#[test]
 fn invalid_input() {
     for source in [
         r"\qty{5}",

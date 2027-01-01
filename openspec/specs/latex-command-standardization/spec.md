@@ -186,6 +186,31 @@ When parsing `\begin{cases}...\end{cases}` or `\begin{aligned}...\end{aligned}`,
 - **WHEN** `\begin{array}{lcr} a & b & c \end{array}` is parsed to MathML and serialized via `to_latex`
 - **THEN** `to_latex` continues emitting `\begin{array}{lcr} a & b & c \end{array}`
 
+### Requirement: Left and right scripts share one base
+EqnTide SHALL represent complementary left and right scripts on a common base as one MathML `mmultiscripts` element. Each script SHALL retain its source range and position through editing, rendering and conversion to and from OMML and MathType.
+
+#### Scenario: Right scripts inside or after a prescript
+- **WHEN** the input is `\prescript{a}{b}{X}_{i}^{j}` or `\prescript{a}{b}{X_{i}^{j}}`
+- **THEN** the slots are `X`, `i`, `j`, `mprescripts`, `b`, `a` in MathML order and the canonical LaTeX is `\prescript{a}{b}{X}_{i}^{j}`
+- **AND** an absent member of a script pair uses `none` and produces no visible placeholder or empty right script in LaTeX
+
+#### Scenario: A second exponent applies to the entire expression
+- **WHEN** the input is `{\prescript{a}{b}{X}^{c}}^{d}`
+- **THEN** the outer exponent `d` retains its own superscript and the inner exponent `c` stays attached to `X`
+
+### Requirement: Derivative marks follow their base
+EqnTide SHALL normalize a pure right-hand derivative of order one through three to a baseline operator using the glyph `′`, `″` or `‴` at the base's size. OMML SHALL use a direct math run. MTEF SHALL use a native prime embellishment for a single character or a direct mark for a compound base. Neither format SHALL allocate a superscript slot for the derivative.
+
+#### Scenario: Derivatives with and without other scripts
+- **WHEN** the author enters `f'`, `f''`, `f'''`, `f^{\prime}`, `f_i'`, `f'_i`, `(fg)'` or `\prescript{a}{b}{f}''`
+- **THEN** the mark follows the base in the editor, rendered output, OMML and MathType, preserving any left scripts and lower index
+- **AND** `f_{i'}` keeps the mark on the index, while powers, mixed exponents, angular minutes and seconds retain their own roles
+
+#### Scenario: Equivalent derivative spellings use the same MathType records
+- **WHEN** a variable is followed by one to three apostrophes, the same number of `\prime` commands, or a superscript containing only those commands
+- **THEN** MathType receives `EMB_1PRIME`, `EMB_2PRIME` or `EMB_3PRIME` on that variable according to the order
+- **AND** canonical LaTeX uses `f'`, `f''` or `f'''` for the corresponding derivative of `f`, including after decoding MTEF
+
 ### Requirement: Prime preservation inside prescript arguments
 When serializing `<mmultiscripts>` prescript children that contain `′` (`U+2032`), `to_latex` SHALL emit `\prime` rather than `'`, while continuing to emit `'`, `''`, and `'''` for right-hand prime scripts.
 

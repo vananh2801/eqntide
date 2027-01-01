@@ -129,6 +129,44 @@ fn mathml_import_keeps_explicit_side_limits() {
 }
 
 #[test]
+fn multiscripts_keep_source_scopes_on_their_own_slots() {
+    for source in [
+        r"\prescript{\vec{a}}{\vec{b}}{\vec{X}}_{\vec{c}}^{\vec{d}}",
+        r"\prescript{\vec{a}}{\vec{b}}{\vec{X}^{\vec{d}}_{\vec{c}}}",
+    ] {
+        let parsed = parse_latex_with_scopes(source).unwrap();
+        let slots = &parsed.math.children[0].children;
+        assert_eq!(slots[3].tag, "mprescripts");
+        for (index, label) in [(0, "X"), (1, "c"), (2, "d"), (4, "b"), (5, "a")] {
+            let scope = parsed
+                .scopes
+                .iter()
+                .find(|scope| scope.path == [0, index])
+                .unwrap();
+            assert_eq!(
+                &parsed.source[scope.start..scope.end],
+                format!(r"\vec{{{label}}}")
+            );
+            assert_eq!(slots[index].children[0].text, label);
+        }
+    }
+}
+
+#[test]
+fn multiscripts_preserve_missing_slots_and_nested_powers() {
+    for source in [r"\prescript{a}{}{X}^{b}", r"\prescript{}{a}{X}_{b}"] {
+        let math = parse_latex_to_mathml(source).unwrap();
+        assert_eq!(math.children[0].children.len(), 6);
+        assert_eq!(math.to_latex(), source);
+    }
+    let nested = parse_latex_to_mathml(r"{\prescript{a}{b}{X}^{c}}^{d}").unwrap();
+    assert_eq!(nested.children[0].tag, "msup");
+    assert_eq!(nested.children[0].children[0].tag, "mmultiscripts");
+    let ordinary = parse_latex_to_mathml("x_i^2").unwrap();
+    assert_eq!(ordinary.children[0].tag, "msubsup");
+}
+
+#[test]
 fn prescript_empty_slot_renders_none_without_placeholder() {
     let math = parse_latex_to_mathml(r"\prescript{\prime}{}{x}").unwrap();
     let mult = math
@@ -284,16 +322,31 @@ fn standard_structural_syntax_matches_legacy_forms() {
 }
 
 #[test]
-fn double_and_triple_primes_flatten_to_single_superscript_without_nesting() {
-    for (src, glyph) in [(r"f''", "″"), (r"f'''", "‴")] {
+fn primes_respect_grouping_and_keep_other_script_roles() {
+    let parse = |source: &str| parse_latex_to_mathml(source).unwrap();
+    for marks in ["'", "''", "'''"] {
+        let expected = parse(&format!("f{marks}_i"));
+        assert_eq!(parse(&format!("f_i{marks}")), expected);
+        assert_eq!(parse(&format!("f_{{i}}{marks}")), expected);
+        assert_ne!(parse(&format!("f_{{i{marks}}}")), expected);
+    }
+    assert_eq!(parse("{f+g}'").to_latex(), "{f+g}'");
+    assert_eq!(parse(r"f^{\prime+x}").find_all("msup").len(), 1);
+    assert_eq!(parse(r"\ang{30;15;20}").find_all("msup").len(), 2);
+    let left = parse(r"\prescript{\prime}{}{X}''");
+    assert_eq!(left.to_latex(), r"\prescript{\prime}{}{X''}");
+    assert_eq!(left.children[0].children[1].tag, "mprescripts");
+    assert_eq!(left.children[0].children[3].text, "′");
+}
+
+#[test]
+fn derivative_marks_are_baseline_operators() {
+    for (src, glyph) in [("f'", "′"), ("f''", "″"), ("f'''", "‴")] {
         let math = parse_latex_to_mathml(src).unwrap();
-        let msups: Vec<_> = math
-            .iter()
-            .into_iter()
-            .filter(|node| node.tag == "msup")
-            .collect();
-        assert_eq!(msups.len(), 1, "{src}: {}", math.to_xml());
-        assert_eq!(msups[0].children[1].text, glyph, "{src}: {}", math.to_xml());
+        assert!(math.find_all("msup").is_empty(), "{src}: {}", math.to_xml());
+        let marks = math.find_all("mo");
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].text, glyph);
         assert_eq!(math.to_latex(), src);
     }
     let sub_sup = parse_latex_to_mathml(r"f''_0^1").unwrap();

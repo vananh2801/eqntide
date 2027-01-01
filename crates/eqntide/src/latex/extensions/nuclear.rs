@@ -7,7 +7,8 @@ impl Scanner<'_> {
     /// Recognize an empty base followed by numeric left scripts and a roman element.
     pub(super) fn isotope_scripts(&mut self) -> Result<Option<NativeEntry>> {
         let mut cursor = Cursor::new(&self.cursor.source[self.cursor.pos..]);
-        if cursor.peek() != Some('^') {
+        cursor.whitespace();
+        if !matches!(cursor.peek(), Some('^' | '_')) {
             return Ok(None);
         }
         let Ok((mass, charge)) = scripts(&mut cursor) else {
@@ -65,9 +66,11 @@ pub(super) fn reaction(input: &str) -> Result<String> {
 }
 
 fn scripts<'a>(cursor: &mut Cursor<'a>) -> Result<(&'a str, &'a str)> {
+    let charge_first = cursor.peek() == Some('_');
     let mut read = |marker| {
+        cursor.whitespace();
         if cursor.next() != Some(marker) || cursor.peek() != Some('{') {
-            return Err(error(r"expected \ce isotope scripts ^{A}_{Z}"));
+            return Err(error(r"expected \ce isotope scripts ^{A}_{Z} or _{Z}^{A}"));
         }
         let value = cursor.read_braced(0, "unclosed isotope script")?.0;
         if value.is_empty() || value.len() > 4 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -75,7 +78,12 @@ fn scripts<'a>(cursor: &mut Cursor<'a>) -> Result<(&'a str, &'a str)> {
         }
         Ok(value)
     };
-    Ok((read('^')?, read('_')?))
+    if charge_first {
+        let charge = read('_')?;
+        Ok((read('^')?, charge))
+    } else {
+        Ok((read('^')?, read('_')?))
+    }
 }
 
 fn nuclide(mass: &str, charge: &str, element: &str) -> String {

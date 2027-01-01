@@ -69,7 +69,7 @@ impl Serializer<'_> {
         active_variant: Option<&str>,
         out: &mut String,
     ) {
-        if node.children.is_empty() {
+        if node.children.is_empty() || node.children[0].tag == "mprescripts" {
             return;
         }
         let split = node
@@ -78,18 +78,8 @@ impl Serializer<'_> {
             .position(|child| child.tag == "mprescripts")
             .unwrap_or(node.children.len());
         let mut body = String::new();
-        self.format_optional_wrapped_node(node, 0, active_variant, &mut body);
-        let mut pair_idx = 1usize;
-        while pair_idx < split {
-            self.format_script(node, pair_idx, "_{", active_variant, &mut body);
-            if pair_idx + 1 < split {
-                self.format_script(node, pair_idx + 1, "^{", active_variant, &mut body);
-            } else {
-                body.push_str("^{}");
-            }
-            pair_idx += 2;
-        }
         if split < node.children.len() {
+            self.format_optional_node(node, 0, active_variant, &mut body);
             let mut pre_idx = split + 1;
             while pre_idx < node.children.len() {
                 let mut wrapped = String::from("\\prescript");
@@ -101,8 +91,27 @@ impl Serializer<'_> {
                 body = wrapped;
                 pre_idx += 2;
             }
+        } else {
+            self.format_optional_wrapped_node(node, 0, active_variant, &mut body);
         }
         out.push_str(&body);
+        for (pair_index, pair) in node.children[1..split].chunks(2).enumerate() {
+            let index = 1 + pair_index * 2;
+            let sup = pair.get(1).map(|slot| match slot.children.as_slice() {
+                [mark] if slot.tag == "mrow" && slot.attrs.is_empty() => mark,
+                _ => slot,
+            });
+            if pair[0].tag != "none" {
+                self.format_script(node, index, "_{", active_variant, out);
+            } else if let Some(prime) = prime_shortcut(sup) {
+                out.push_str(prime);
+                continue;
+            }
+            if sup.is_some_and(|slot| slot.tag != "none") {
+                out.push('^');
+                self.format_prescript_slot(node, index + 1, active_variant, out);
+            }
+        }
     }
 
     /// Internal conversion stage helper.

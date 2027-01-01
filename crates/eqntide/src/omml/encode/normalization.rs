@@ -26,6 +26,11 @@ fn normalize_mathml_depth(node: &MathNode, depth: usize) -> Result<MathNode> {
         return Ok(op);
     }
 
+    if node.tag == "mo" && matches!(node.text.as_str(), "′" | "″" | "‴") {
+        let mut mark = node.clone();
+        mark.text = prime_text(prime_order(&node.text).unwrap()).into();
+        return Ok(mark);
+    }
     let mut children = Vec::with_capacity(node.children.len());
     for child in &node.children {
         children.push(normalize_mathml_depth(child, depth + 1)?);
@@ -70,6 +75,16 @@ fn normalize_mathml_depth(node: &MathNode, depth: usize) -> Result<MathNode> {
 
     let mut cleaned = Vec::with_capacity(children.len());
     for child in children {
+        // Keep a primed closing delimiter next to the opening delimiter's contents.
+        if matches!(node.tag.as_str(), "math" | "mrow" | "mtd")
+            && child.tag == "mrow"
+            && child.attrs.is_empty()
+            && matches!(child.children.as_slice(), [base, mark]
+                if base.tag == "mo" && mark.tag == "mo" && prime_order(&mark.text).is_some())
+        {
+            cleaned.extend(child.children);
+            continue;
+        }
         if child.tag == "msup" && child.children.len() == 2 {
             if let Some(order) = prime_order(&collect_text(&child.children[1])) {
                 let Some(base) = child.children.into_iter().next() else {
@@ -132,12 +147,14 @@ fn normalize_mathml_depth(node: &MathNode, depth: usize) -> Result<MathNode> {
             cleaned.push(child);
         }
     }
-    Ok(MathNode {
+    let mut normalized = MathNode {
         tag: node.tag.clone(),
         text: node.text.clone(),
         attrs: node.attrs.clone(),
         children: merge_function_names_in_list(cleaned),
-    })
+    };
+    normalized.normalize_derivative();
+    Ok(normalized)
 }
 
 /// Concatenate all text leaf content beneath `node` within [`MAX_DEPTH`].

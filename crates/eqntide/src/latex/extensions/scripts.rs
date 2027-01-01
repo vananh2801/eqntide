@@ -1,6 +1,7 @@
 //! Script-pair rewriting and prime normalization.
 
 use crate::latex::validation::{command_arguments, CommandArguments};
+use crate::mathml::{prime_glyph_for_count, prime_token_count};
 
 use super::*;
 
@@ -76,6 +77,28 @@ pub(super) fn flatten_prime_superscripts(node: &mut MathNode, scope: &mut ScopeN
                 scope.children[1] = ScopeNode::blank(&node.children[1]);
             }
         }
+    }
+}
+
+/// Merge complementary scripts after prime folding has consumed adjacent prime tokens.
+pub(super) fn combine_script_pairs(node: &mut MathNode, scope: &mut ScopeNode) {
+    for (child, child_scope) in node.children.iter_mut().zip(&mut scope.children) {
+        combine_script_pairs(child, child_scope);
+    }
+    if let Some(merge) = node.combine_scripts() {
+        merge.apply(
+            &mut scope.children,
+            |child| child.children,
+            ScopeNode::default,
+        );
+    }
+    if let Some(prime) = node.normalize_derivative() {
+        prime.apply(
+            &mut scope.children,
+            ScopeNode::with_children,
+            ScopeNode::default(),
+            ScopeNode::default,
+        );
     }
 }
 
@@ -337,6 +360,7 @@ impl<'a> ScriptRewriter<'a> {
                         for _ in 0..primes {
                             atom.push('\'');
                         }
+                        atom = format!("{{{atom}}}");
                         self.cursor.pos = after_prime;
                     } else {
                         self.cursor.pos = save_prime;
@@ -359,6 +383,15 @@ impl<'a> ScriptRewriter<'a> {
                     check_depth(self.depth, trailing_script_chain)?;
                     let after_arg1 = self.cursor.pos;
                     self.cursor.whitespace();
+                    // A trailing apostrophe belongs to the base, outside the subscript argument.
+                    if op1 == '_' && self.cursor.peek() == Some('\'') {
+                        while self.cursor.peek() == Some('\'') {
+                            self.cursor.next();
+                            atom.push('\'');
+                        }
+                        atom = format!("{{{atom}}}_{{{arg1}}}");
+                        break;
+                    }
                     if self
                         .cursor
                         .peek()
@@ -408,47 +441,6 @@ impl<'a> ScriptRewriter<'a> {
             out.push_str(&atom);
         }
         Ok(out)
-    }
-}
-
-fn prime_token_count(node: &MathNode) -> Option<u8> {
-    if node.tag == "mo" && node.children.is_empty() {
-        let mut total = 0u8;
-        let text = node.text.trim();
-        if text.is_empty() {
-            return None;
-        }
-        for ch in text.chars() {
-            let add = match ch {
-                '\'' | '\u{2032}' => 1,
-                '\u{2033}' => 2,
-                '\u{2034}' => 3,
-                _ => return None,
-            };
-            total = total.saturating_add(add);
-        }
-        return (total > 0).then_some(total);
-    }
-    if node.tag == "mrow" && !node.children.is_empty() {
-        let mut total = 0u8;
-        for child in &node.children {
-            total = total.saturating_add(prime_token_count(child)?);
-        }
-        return (total > 0).then_some(total);
-    }
-    if node.tag == "msup" && node.children.len() == 2 {
-        let base_count = prime_token_count(&node.children[0])?;
-        let sup_count = prime_token_count(&node.children[1])?;
-        return base_count.checked_add(sup_count);
-    }
-    None
-}
-
-fn prime_glyph_for_count(count: u8) -> &'static str {
-    match count {
-        1 => "\u{2032}",
-        2 => "\u{2033}",
-        _ => "\u{2034}",
     }
 }
 

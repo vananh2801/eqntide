@@ -8,6 +8,41 @@ use crate::xml;
 mod text_style;
 
 #[test]
+fn word_saved_derivative_runs_split_marks_from_following_operators() {
+    let xml = format!(
+        r#"<m:oMath xmlns:m="{NS_M}">
+            <m:r><m:t>f</m:t></m:r><m:r><m:t>'+</m:t></m:r>
+            <m:r><m:t>g</m:t></m:r><m:r><m:t>''+</m:t></m:r>
+            <m:r><m:t>h</m:t></m:r><m:r><m:t>'''=</m:t></m:r>
+            <m:r><m:t>0</m:t></m:r>
+        </m:oMath>"#
+    );
+    let math = omml_to_mathml(&xml::parse(xml.as_bytes()).unwrap()).unwrap();
+    let operators = math.find_all("mo");
+    assert_eq!(
+        operators
+            .iter()
+            .map(|part| part.text.as_str())
+            .collect::<Vec<_>>(),
+        ["′", "+", "″", "+", "‴", "="]
+    );
+    assert_eq!(math.to_latex(), "f'+g''+h'''=0");
+
+    let xml = format!(
+        r#"<m:oMath xmlns:m="{NS_M}" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <m:d><m:e><m:r>
+                <w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr>
+                <m:t>fg</m:t>
+            </m:r></m:e></m:d>
+            <m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>'+</m:t></m:r>
+            <m:r><m:t>x</m:t></m:r>
+        </m:oMath>"#
+    );
+    let math = omml_to_mathml(&xml::parse(xml.as_bytes()).unwrap()).unwrap();
+    assert_eq!(math.to_latex(), "(fg)'+x");
+}
+
+#[test]
 fn word_saved_quantity_keeps_internal_and_trailing_unit_gaps() {
     let xml = format!(
         r#"<m:oMath xmlns:m="{NS_M}">

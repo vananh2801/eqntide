@@ -210,7 +210,40 @@ impl Editor {
                 })
                 .collect();
             editor.splice(nodes);
+            if text.contains('\'') {
+                editor.join_typed_primes(text.chars().count());
+            }
         });
+    }
+
+    /// Combine adjacent apostrophes without changing normal text or existing script slots.
+    fn join_typed_primes(&mut self, count: usize) {
+        let caret = self.state.caret;
+        let Some(row) = self
+            .state
+            .root
+            .find_mut(caret.node)
+            .filter(|node| node.is_row())
+        else {
+            return;
+        };
+        let mut index = caret.offset.saturating_sub(count);
+        while index < self.state.caret.offset {
+            let token = &mut row.children[index];
+            if token.tag == "mo" && token.text == "'" {
+                token.text = "′".into();
+                if index > 0 {
+                    let prev = &mut row.children[index - 1];
+                    if prev.tag == "mo" && matches!(prev.text.as_str(), "′" | "″") {
+                        prev.text = if prev.text == "′" { "″" } else { "‴" }.into();
+                        row.children.remove(index);
+                        self.state.caret.offset -= 1;
+                        continue;
+                    }
+                }
+            }
+            index += 1;
+        }
     }
 
     /// Inserts `math` at the caret (unwrapping top-level `<math>` children) as one undoable step.

@@ -426,6 +426,18 @@ When the caret sits inside an empty trailing operand slot immediately following 
 - **WHEN** the user types an operand inside the trailing placeholder of a big-operator template, deletes all characters of that operand so the slot becomes empty again, and then presses `Backspace` or `Delete`
 - **THEN** the first press selects the big-operator construct and the second press deletes it cleanly
 
+### Requirement: Editing derivative marks and script pairs
+The Equation canvas SHALL combine consecutive keyboard apostrophes into a single derivative mark in math mode and keep complementary scripts on one editable base.
+
+#### Scenario: Typing and undoing derivative marks
+- **WHEN** the user types `f` and then presses the apostrophe key three times
+- **THEN** the canvas shows `f′`, `f″` and `f‴` in sequence without opening a superscript slot
+- **AND** one Undo restores `f″`
+
+#### Scenario: Adding a right subscript and superscript to a prescripted base
+- **WHEN** the user attaches `_i` and `^j` to `\prescript{a}{b}{X}` on the canvas
+- **THEN** the caret enters each new slot in turn and all four scripts remain editable on the same `X`
+
 ### Requirement: Selection-only wrapping for palette, shortcut, and command templates
 Palette tile clicks, custom shortcut insertions, and committed `\command` templates SHALL insert empty placeholder slots when no selection is active, wrapping an expression only when explicitly selected. Direct inline `^`, `_`, and `/` keystrokes on the Equation canvas SHALL continue attaching to the preceding expression.
 

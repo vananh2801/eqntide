@@ -145,7 +145,7 @@ fn test_italic_correction_and_math_kerning_attachment() {
 
     let node_y_prime = MathNode::parse("<math><msup><mi>y</mi><mo>′</mo></msup></math>").unwrap();
     let box_y_prime = layout
-        .scripts(&node_y_prime.children[0], em, MathContext::DISPLAY)
+        .node(&node_y_prime.children[0], em, MathContext::DISPLAY)
         .unwrap();
     let base_y_w = box_y_prime
         .items
@@ -172,7 +172,7 @@ fn test_italic_correction_and_math_kerning_attachment() {
 
     let node_f_prime = MathNode::parse("<math><msup><mi>f</mi><mo>′</mo></msup></math>").unwrap();
     let box_f_prime = layout
-        .scripts(&node_f_prime.children[0], em, MathContext::DISPLAY)
+        .node(&node_f_prime.children[0], em, MathContext::DISPLAY)
         .unwrap();
     let (_, f_xmax) = layout.font_set.ink_x(Face::Variable, 'f', em);
     let f_prime_x = box_f_prime
@@ -288,6 +288,36 @@ fn test_evaluation_bar_with_fenced_base_scales_to_inner_height() {
         })
         .unwrap();
     assert!(lim_x > x_pos + 10.0);
+}
+
+#[test]
+fn derivative_marks_use_the_base_size_and_baseline() {
+    for source in [
+        "f'",
+        "f''",
+        "f'''",
+        "f_i'",
+        r"\prescript{a}{b}{f}''",
+        r"f^{\prime}",
+    ] {
+        let math = crate::latex::parse_latex_to_mathml(source).unwrap();
+        let (layout, _) = layout_math(&math, 12.).unwrap();
+        let position = |target: fn(char) -> bool| {
+            layout
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Glyph { ch, y, em, .. } if target(*ch) => Some((*y, *em)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(
+            position(|ch| ch == 'f'),
+            position(is_prime_char),
+            "{source}"
+        );
+    }
 }
 
 #[test]

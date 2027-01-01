@@ -18,7 +18,12 @@ const PLACEHOLDER_BEARING_EM: f32 = 0.04;
 
 impl Layout {
     /// Lay out a run of siblings on one baseline with TeX-style spacing.
-    pub(super) fn row(&mut self, kids: &[MathNode], em: f32, ctx: MathContext) -> Result<LBox> {
+    pub(super) fn row<'a>(
+        &mut self,
+        kids: impl IntoIterator<Item = &'a MathNode>,
+        em: f32,
+        ctx: MathContext,
+    ) -> Result<LBox> {
         let mut atoms: Vec<Atom> = Vec::new();
         for kid in kids {
             let atom_start = atoms.len();

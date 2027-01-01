@@ -574,6 +574,9 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
     let mut scope = ScopeNode::blank(&math);
     replace_markers(&mut math, &mut scope, &marker, &scanner.nodes);
     flatten_prime_superscripts(&mut math, &mut scope);
+    if depth == 0 {
+        combine_script_pairs(&mut math, &mut scope);
+    }
     Ok(NativeEntry { math, scope })
 }
 

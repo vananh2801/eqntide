@@ -2,7 +2,6 @@
 
 use crate::error::Result;
 use crate::mathml::MathNode;
-use crate::symbols::prime_order;
 use crate::xml::Element;
 
 use super::{get_text, m_bool, m_val, mel, mrow, unwrap_mrow, OmmlConverter, NS_M};
@@ -10,7 +9,7 @@ use super::{get_text, m_bool, m_val, mel, mrow, unwrap_mrow, OmmlConverter, NS_M
 impl OmmlConverter {
     /// Decode a subscript, superscript, or paired script, including prime marks.
     pub(super) fn handle_scripts(&mut self, node: &Element) -> Result<MathNode> {
-        let mut base = self.get_e(node)?;
+        let base = self.get_e(node)?;
         let sub = if node.local == "sSup" {
             None
         } else {
@@ -19,20 +18,12 @@ impl OmmlConverter {
         let sup = if node.local == "sSub" {
             None
         } else {
-            let sup = self.get_child(node, "sup")?;
-            let sup_text = collect_text(&sup);
-            if let Some(order) = prime_order(&sup_text) {
-                let primes = "'".repeat(usize::from(order.min(3)));
-                base = mel("mrow", vec![base, MathNode::leaf("mo", &primes)]);
-                None
-            } else {
-                Some(sup)
-            }
+            Some(self.get_child(node, "sup")?)
         };
         Ok(match (sub, sup) {
-            (Some(sub), Some(sup)) => mel("msubsup", vec![base, sub, sup]),
-            (Some(sub), None) => mel("msub", vec![base, sub]),
-            (None, Some(sup)) => mel("msup", vec![base, sup]),
+            (Some(sub), Some(sup)) => MathNode::from_scripts("msubsup", vec![base, sub, sup]),
+            (Some(sub), None) => MathNode::from_scripts("msub", vec![base, sub]),
+            (None, Some(sup)) => MathNode::from_scripts("msup", vec![base, sup]),
             (None, None) => base,
         })
     }
@@ -50,7 +41,7 @@ impl OmmlConverter {
             Some(child) if !get_text(child).trim().is_empty() => self.get_child(node, "sup")?,
             _ => MathNode::new("none"),
         };
-        Ok(mel(
+        Ok(MathNode::from_scripts(
             "mmultiscripts",
             vec![base, MathNode::new("mprescripts"), sub, sup],
         ))
@@ -396,16 +387,3 @@ impl OmmlConverter {
         }
     }
 }
-
-fn collect_text(node: &MathNode) -> String {
-    let mut text = String::new();
-    if !node.text.is_empty() {
-        text.push_str(&node.text);
-    }
-    for child in &node.children {
-        text.push_str(&collect_text(child));
-    }
-    text
-}
-
-// ── Helpers ───────────────────────────────────────────────────────────────────

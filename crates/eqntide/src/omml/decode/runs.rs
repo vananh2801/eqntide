@@ -90,6 +90,22 @@ pub(super) fn decode_run(node: &Element) -> Vec<MathNode> {
         _ => None,
     };
 
+    // Word merges adjacent italic variables such as the f and g in (fg)' on save.
+    if variant.is_none()
+        && text.len() > 1
+        && text.bytes().all(|byte| byte.is_ascii_alphabetic())
+        && !crate::symbols::is_function(&text)
+        && node
+            .find(NS_W, "rPr")
+            .and_then(|properties| properties.find(NS_W, "rFonts"))
+            .is_some()
+    {
+        return text
+            .chars()
+            .map(|ch| MathNode::leaf("mi", &ch.to_string()))
+            .collect();
+    }
+
     // Word merges adjacent runs of the same style on save, including unit gaps.
     let mut tokens = Vec::new();
     let mut start = 0;
@@ -186,7 +202,11 @@ fn tokenize_math_run(text: &str) -> Vec<MathNode> {
     if is_number(trimmed) && !trimmed.ends_with(['.', ',']) {
         return vec![MathNode::leaf("mn", trimmed)];
     }
-    if is_operator(trimmed) {
+    if let Some(mark) = crate::mathml::prime_glyph(trimmed) {
+        return vec![MathNode::leaf("mo", mark)];
+    }
+    // Word can join a run of apostrophes with adjacent operators on save.
+    if is_operator(trimmed) && !trimmed.contains(crate::symbols::is_prime_char) {
         return vec![MathNode::leaf("mo", trimmed)];
     }
     if !trimmed
@@ -228,6 +248,13 @@ fn tokenize_math_run(text: &str) -> Vec<MathNode> {
             }
             let number: String = chars[start..idx].iter().collect();
             tokens.push(MathNode::leaf("mn", &number));
+        } else if ch == '\'' {
+            let start = idx;
+            while idx < chars.len() && chars[idx] == '\'' && idx - start < 3 {
+                idx += 1;
+            }
+            let glyph = crate::mathml::prime_glyph_for_count((idx - start) as u8);
+            tokens.push(MathNode::leaf("mo", glyph));
         } else if is_operator_char(ch) {
             let mut operator = String::new();
             operator.push(ch);

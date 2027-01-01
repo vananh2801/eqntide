@@ -67,6 +67,54 @@ mod regression_tests {
     }
 
     #[test]
+    fn attaching_scripts_to_a_prescript_keeps_one_editable_base() {
+        let before = eqntide::latex::parse_latex_to_mathml(r"\prescript{a}{b}{X}").unwrap();
+        let mut editor = Editor::new(&before);
+        for (source, index, value) in [("_{#?}", 1, "i"), ("^{#?}", 2, "j")] {
+            editor.set_caret(
+                Caret {
+                    node: editor.root().id,
+                    offset: 1,
+                },
+                false,
+            );
+            editor.insert_template_wrapping_previous(&eqntide::catalog::template(source).unwrap());
+            let scripts = &editor.root().children[0];
+            assert_eq!(scripts.tag, "mmultiscripts");
+            assert_eq!(scripts.children[3].tag, "mprescripts");
+            assert_eq!(editor.caret().node, scripts.children[index].id);
+            editor.insert_text(value);
+        }
+        assert_eq!(editor.math().to_latex(), r"\prescript{a}{b}{X}_{i}^{j}");
+        for _ in 0..4 {
+            editor.undo();
+        }
+        assert_eq!(editor.math(), before);
+    }
+
+    #[test]
+    fn typed_and_palette_primes_stay_on_the_baseline() {
+        let mut editor = Editor::default();
+        editor.insert_text("f");
+        for (source, mark) in [("f'", "′"), ("f''", "″"), ("f'''", "‴")] {
+            editor.insert_text("'");
+            let math = editor.math();
+            assert_eq!(math.to_latex(), source);
+            assert_eq!(math.find_all("mo")[0].text, mark);
+            assert!(math.find_all("msup").is_empty());
+        }
+        editor.undo();
+        assert_eq!(editor.math().to_latex(), "f''");
+        let mut palette = Editor::default();
+        palette.insert_text("f");
+        let template = eqntide::catalog::template("{#?}''").unwrap();
+        palette.insert_template_wrapping_previous(&template);
+        let math = palette.math();
+        assert!(math.find_all("msup").is_empty());
+        assert_eq!(math.to_latex(), "f''");
+    }
+
+    #[test]
     fn operators_pasted_inside_an_identifier_become_operator_nodes() {
         let mut editor = Editor::new(&MathNode::with_children(
             "math",

@@ -66,3 +66,8 @@ EqnTide SHALL support Dirac notation, expectation values and commutators, plus i
 - **WHEN** a user enters `{}^{235}_{92}\mathrm{U}`, `\prescript{235}{92}{\mathrm{U}}` or `\ce{^{235}_{92}U}`
 - **THEN** each has 235 at upper left and 92 at lower left of upright U
 - **AND** `\ce{^{238}_{92}U -> ^{234}_{90}Th + ^{4}_{2}He}` preserves all three isotope labels, the reaction direction and the plus sign
+
+#### Scenario: Nuclides with right-hand indices and charge
+- **WHEN** the input is `{}^{235}_{92}\mathrm{U}_{2}^{+}` or `\ce{_{92}^{235}U}^{+}_{2}`
+- **THEN** all four indices share the upright U using the same script structure as a mathematical variable
+- **AND** canonical LaTeX is `\prescript{235}{92}{\mathrm{U}}_{2}^{+}`

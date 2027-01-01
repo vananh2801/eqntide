@@ -163,6 +163,13 @@ impl Serializer<'_> {
             }
         }
         match node.tag.as_str() {
+            "mrow"
+                if matches!(node.children.as_slice(), [base, mark]
+                if base.tag == "mrow" && base.children.len() > 1 && prime_shortcut(Some(mark)).is_some()) =>
+            {
+                self.format_braced_child(node, 0, active_variant, out);
+                self.format_optional_node(node, 1, active_variant, out);
+            }
             "math" | "mrow" => self.format_children(node, active_variant, out),
             "mstyle" => {
                 if let Some(value) = node.attr("displaystyle") {

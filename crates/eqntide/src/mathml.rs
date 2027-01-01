@@ -5,6 +5,8 @@
 //! attributes, children), so a plain owned tree is enough and much lighter.
 
 mod classification;
+mod primes;
+mod scripts;
 
 use crate::error::Result;
 use crate::xml;
@@ -15,6 +17,7 @@ pub use classification::{
     MathNodeView,
 };
 pub(crate) use classification::{script_decoration, under_over_indices, ScriptDecoration};
+pub(crate) use primes::{prime_glyph, prime_glyph_for_count, prime_token_count};
 
 /// One MathML element.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -121,7 +124,16 @@ impl MathNode {
 
     /// Convert a parsed XML element (e.g. a hand-written `<math>` snippet).
     pub fn from_xml(el: &xml::Element) -> MathNode {
-        MathNode {
+        Self::read_element(el, true)
+    }
+
+    /// Delay script normalization until native LaTeX markers and primes are resolved.
+    pub(crate) fn parse_latex_fragment(src: &str) -> Result<Self> {
+        Ok(Self::read_element(&xml::parse(src.as_bytes())?, false))
+    }
+
+    fn read_element(el: &xml::Element, normalize: bool) -> Self {
+        let mut node = MathNode {
             tag: el.local.clone(),
             text: el.text(),
             attrs: el
@@ -129,8 +141,15 @@ impl MathNode {
                 .iter()
                 .map(|a| (a.local.clone(), a.value.clone()))
                 .collect(),
-            children: el.elements().map(MathNode::from_xml).collect(),
+            children: el
+                .elements()
+                .map(|child| Self::read_element(child, normalize))
+                .collect(),
+        };
+        if normalize {
+            node.normalize_script_slots();
         }
+        node
     }
 
     /// Parse MathML source text into a tree.

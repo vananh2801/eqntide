@@ -25,9 +25,9 @@ pub(super) fn wrap_embellishments(mut node: MathNode, embells: &[u8]) -> MathNod
             20 => mover_accent(node, "\u{2323}"),
 
             // Primes and back-prime
-            5 => append_prime(node, "'"),
-            6 => append_prime(node, "''"),
-            18 => append_prime(node, "'''"),
+            5 => append_prime(node, "′"),
+            6 => append_prime(node, "″"),
+            18 => append_prime(node, "‴"),
             7 => MathNode::with_children(
                 "mmultiscripts",
                 vec![

@@ -16,7 +16,11 @@ const MAX_MATRIX_DIMENSION: usize = i8::MAX as usize;
 impl MathmlEncoder {
     /// Encode `<mmultiscripts>` including optional `<mprescripts/>` prescripts.
     pub(super) fn encode_mmultiscripts(&mut self, node: &MathNode) -> Result<Vec<u8>> {
-        let base = self.nth(node, 0)?;
+        let derivative = node.derivative();
+        let base = match derivative {
+            Some((_, order)) => self.prime_base(node, order)?,
+            None => self.nth(node, 0)?,
+        };
         if let Some(prescripts_pos) = node
             .children
             .iter()
@@ -42,7 +46,9 @@ impl MathmlEncoder {
                     _ => Vec::new(),
                 };
                 let post_sup = match node.children.get(2) {
-                    Some(child) if prescripts_pos > 2 && child.tag != "none" => {
+                    Some(child)
+                        if derivative.is_none() && prescripts_pos > 2 && child.tag != "none" =>
+                    {
                         self.dispatch(child)?
                     }
                     _ => Vec::new(),
@@ -62,7 +68,7 @@ impl MathmlEncoder {
             Some(child) if child.tag != "none" => self.dispatch(child)?,
             _ => Vec::new(),
         };
-        let sup = match node.children.get(2) {
+        let sup = match node.children.get(2).filter(|_| derivative.is_none()) {
             Some(child) if child.tag != "none" => self.dispatch(child)?,
             _ => Vec::new(),
         };

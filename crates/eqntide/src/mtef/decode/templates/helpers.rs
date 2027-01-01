@@ -17,23 +17,15 @@ pub(super) fn wrap_prescript_node(
     pre_sub: MathNode,
     pre_sup: MathNode,
 ) -> MathNode {
-    let unwrapped = unwrap_single_mrow_node(base);
-    if matches!(unwrapped.tag.as_str(), "msup" | "msub" | "msubsup")
-        && !unwrapped.children.is_empty()
-    {
-        let mut post = unwrapped;
-        let inner_base = std::mem::replace(&mut post.children[0], MathNode::new("mrow"));
-        post.children[0] = MathNode::with_children(
-            "mmultiscripts",
-            vec![inner_base, MathNode::new("mprescripts"), pre_sub, pre_sup],
-        );
-        post
-    } else {
-        MathNode::with_children(
-            "mmultiscripts",
-            vec![unwrapped, MathNode::new("mprescripts"), pre_sub, pre_sup],
-        )
-    }
+    MathNode::from_scripts(
+        "mmultiscripts",
+        vec![
+            unwrap_single_mrow_node(base),
+            MathNode::new("mprescripts"),
+            pre_sub,
+            pre_sup,
+        ],
+    )
 }
 
 /// Internal conversion stage helper.

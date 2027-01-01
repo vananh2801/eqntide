@@ -226,7 +226,7 @@ fn parse_standard(clean: &str) -> crate::error::Result<MathNode> {
         ));
     }
     // latex2mathml 0.2.3 writes raw `<` operators without XML escaping and `</mro>` for sized parens.
-    MathNode::parse(
+    MathNode::parse_latex_fragment(
         &mml.replace("&lang;", "⟨")
             .replace("&rang;", "⟩")
             .replace("><</", ">&lt;</")

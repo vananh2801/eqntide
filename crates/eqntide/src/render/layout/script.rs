@@ -15,6 +15,17 @@ impl Layout {
             _ => (node.children.get(1), node.children.get(2)),
         };
 
+        // Editable legacy trees can still expose the prime as a script slot.
+        if let Some(mark) = sup_node.filter(|_| node.derivative().is_some()) {
+            let base = self.row([&node.children[0], mark], em, ctx)?;
+            let Some(lower) = sub_node else {
+                return Ok(base);
+            };
+            let sub_ctx = ctx.for_subscript();
+            let sub_em = em * ctx.rel_scale(sub_ctx, self.font_set.constants());
+            let sub = self.node(lower, sub_em, sub_ctx)?;
+            return Ok(self.attach_scripts(base, Some(sub), None, em, ctx));
+        }
         if let Some(base_node) = node.children.first() {
             if node.attr("data-limloc") == Some("undOvr")
                 && base_node.tag == "mo"
@@ -103,7 +114,9 @@ impl Layout {
         em: f32,
         ctx: MathContext,
     ) -> Result<LBox> {
+        let has_prime = node.derivative().is_some();
         let base = match node.children.first() {
+            Some(child) if has_prime => self.row([child, &node.children[2]], em, ctx)?,
             Some(child) => self.node(child, em, ctx)?,
             None => return Ok(LBox::default()),
         };
@@ -180,7 +193,8 @@ impl Layout {
         let mut body = match post_pairs.next() {
             Some(pair) => {
                 let (post_sub, empty_sub) = self.multiscript_slot(pair.first(), sub_em, sub_ctx)?;
-                let (post_sup, empty_sup) = self.multiscript_slot(pair.get(1), sup_em, sup_ctx)?;
+                let (post_sup, empty_sup) =
+                    self.multiscript_slot(pair.get(1).filter(|_| !has_prime), sup_em, sup_ctx)?;
                 let mut attached = if post_sub.is_some() || post_sup.is_some() {
                     self.attach_scripts(base, post_sub, post_sup, em, ctx)
                 } else {

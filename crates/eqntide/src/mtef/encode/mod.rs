@@ -231,7 +231,31 @@ impl MathmlEncoder {
         Ok(out)
     }
 
+    /// Prefer native embellishments, then write a standalone mark for a compound base.
+    fn prime_base(&mut self, node: &MathNode, order: u8) -> Result<Vec<u8>> {
+        let mut base = self.nth(node, 0)?;
+        if is_single_char_record(&base) {
+            let code = [EMB_1PRIME, EMB_2PRIME, EMB_3PRIME][usize::from(order - 1)];
+            return Ok(attach_embell(base, code));
+        }
+        let mark = MathNode::leaf("mo", crate::mathml::prime_glyph_for_count(order));
+        base.extend(encode_mo(&mark));
+        Ok(base)
+    }
+
     pub(super) fn dispatch_inner(&mut self, node: &MathNode) -> Result<Vec<u8>> {
+        if matches!(node.tag.as_str(), "msup" | "msubsup") {
+            if let Some((_, order)) = node.derivative() {
+                let mut base = self.prime_base(node, order)?;
+                if node.tag == "msubsup" {
+                    let sub = self.nth(node, 1)?;
+                    if !sub.is_empty() {
+                        base.extend(subscript(&sub));
+                    }
+                }
+                return Ok(base);
+            }
+        }
         match node.tag.as_str() {
             "mi" => Ok(encode_mi(node)),
             "mn" => Ok(encode_mn(node)),

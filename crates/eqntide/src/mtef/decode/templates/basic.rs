@@ -46,7 +46,7 @@ pub(super) fn convert(
             if has_var("tvSU_PRECEDES") {
                 Some(wrap_prescript_node(base, MathNode::new("none"), sup))
             } else {
-                Some(MathNode::with_children("msup", vec![base, sup]))
+                Some(MathNode::from_scripts("msup", vec![base, sup]))
             }
         }
         "tmSUB" => {
@@ -55,7 +55,7 @@ pub(super) fn convert(
             if has_var("tvSU_PRECEDES") {
                 Some(wrap_prescript_node(base, sub, MathNode::new("none")))
             } else {
-                Some(MathNode::with_children("msub", vec![base, sub]))
+                Some(MathNode::from_scripts("msub", vec![base, sub]))
             }
         }
         "tmSUBSUP" => {
@@ -65,7 +65,7 @@ pub(super) fn convert(
             if has_var("tvSU_PRECEDES") {
                 Some(wrap_prescript_node(base, sub, sup))
             } else {
-                Some(MathNode::with_children("msubsup", vec![base, sub, sup]))
+                Some(MathNode::from_scripts("msubsup", vec![base, sub, sup]))
             }
         }
 
