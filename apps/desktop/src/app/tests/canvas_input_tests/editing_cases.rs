@@ -1067,6 +1067,24 @@ fn canvas_paste_parses_braced_latex_without_backslash_and_falls_back_on_unmatche
     };
 
     let mut app = crate::app::tests::helpers::app();
+    for source in [
+        r"\unit[per-mode=symbol]{\per\second}",
+        r"\unit[per-mode=symbol]{\joule\per\mole\per\kelvin}",
+        r"\ang{;30;15}",
+        r"\ang{;;45}",
+        r"\va*{v}\cross\vu*{\alpha}",
+        r"\pdv*{f}{x}{y}",
+        r"\qtylist{1;2;3}{\volt}",
+        r"\qtyrange{20}{30}{\degreeCelsius}",
+    ] {
+        let mut pasted = crate::app::tests::helpers::app();
+        paste(&mut pasted, source);
+        assert_eq!(
+            pasted.document.editor.math().children,
+            App::parse_desktop_latex(source).unwrap().children,
+            "{source}"
+        );
+    }
     let mut measurement = crate::app::tests::helpers::app();
     paste(&mut measurement, r"\vb{F}=\qty{5}{\newton}");
     assert_eq!(

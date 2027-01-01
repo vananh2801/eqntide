@@ -201,8 +201,12 @@ pub(super) fn map_mt_char_token(typeface: u8, mt_code: u16, is_textmode: bool) -
     let ch = char::from_u32(mt_code as u32)?;
     let text = ch.to_string();
 
-    if typeface == super::super::typeface::TF_BOLD_ITALIC && ch.is_alphabetic() {
-        let mut node = MathNode::leaf("mi", &text);
+    if typeface == super::super::typeface::TF_BOLD_ITALIC
+        && (ch.is_alphabetic() || matches!(ch, '⋅' | '·' | '×'))
+    {
+        let text = if ch == '·' { "⋅" } else { &text };
+        let tag = if ch.is_alphabetic() { "mi" } else { "mo" };
+        let mut node = MathNode::leaf(tag, text);
         node.set_attr("mathvariant", "bold-italic");
         return Some(node);
     }

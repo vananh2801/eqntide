@@ -125,7 +125,8 @@ pub(super) fn parse_v5_record(
             };
             // Negative typefaces are local style indices in the current stream.
             let typeface = if typeface >= 128
-                && char::from_u32(mt_code.into()).is_some_and(char::is_alphabetic)
+                && char::from_u32(mt_code.into())
+                    .is_some_and(|ch| ch.is_alphabetic() || matches!(ch, '⋅' | '·' | '×'))
             {
                 let index = usize::from(255 - typeface);
                 match stream.font_styles.get(index) {

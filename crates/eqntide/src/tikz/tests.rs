@@ -590,9 +590,12 @@ fn real_pdflatex_default_aliases_and_missing_optional_styles() {
     let mixed = r"\begin{tikzpicture}
 \node at (0,0) {$a\div b\quad\sin x\quad\doubleoverline{x}\quad\atopfrac{a}{b}$};
 \ifdefined\unit
+  \node at (0,-1) {$\unit[per-mode=symbol]{\per\second}\quad\unit[per-mode=symbol]{\joule\per\mole\per\kelvin}\quad\ang{;30;15}\quad\ang{;;45}$};
+  \node at (0,-2) {$\qtylist{1;2;3}{\volt}\quad\qtyrange{20}{30}{\degreeCelsius}\quad\qty[uncertainty-mode=separate]{9.81(2)}{\metre}$};
   \node at (0,1) {$\unit{\kilo\ohm}\SI{5}{\meter}\qty[per-mode=symbol]{5}{\metre\per\second}$};
 \fi
 \ifdefined\divisionsymbol
+  \node at (0,-3) {$\va{F}\vdot\vu{i}\quad\va*{v}\cross\vu*{\alpha}\quad\pdv*{f}{x}{y}\quad\dv*[2]{x}{t}$};
   \node at (0,2) {$\quantity(x)\vb{F}\divergence F\braket{a}{b}\braket{a|b}\dv{x}{t}$};
 \fi
 \ifdefined\Braket\node at (0,3) {$\Braket{a|X|b}$};\fi

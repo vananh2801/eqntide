@@ -1,7 +1,10 @@
 //! Number, quantity and sexagesimal angle syntax.
 
 use super::{error, units, Scanner};
-use crate::Result;
+use crate::{symbols::commands::canonical_command, Result};
+
+const MAX_LIST_ITEMS: usize = 64;
+const MAX_LIST_BYTES: usize = 16 * 1024;
 
 impl Scanner<'_> {
     /// Format a measurement using only locally scoped options.
@@ -13,9 +16,77 @@ impl Scanner<'_> {
         {
             return Err(error(r"use \quantity(...) for parentheses"));
         }
-        let mut comma = false;
-        let mut slash = false;
-        if let Some((keys, _)) = self.optional_bracket_argument_with_offset()? {
+        let name = canonical_command(name);
+        let quantity = matches!(name, "qty" | "qtyrange" | "qtylist");
+        let keys = self
+            .optional_bracket_argument_with_offset()?
+            .map(|(keys, _)| keys);
+        let options = MeasurementOptions::parse(name, keys, quantity)?;
+        let first = self.required(name)?;
+        if name == "unit" {
+            return units::format_units(first, options.slash);
+        }
+        if name == "ang" {
+            return angle(first, options.comma);
+        }
+        let range = matches!(name, "qtyrange" | "numrange");
+        let values = if range {
+            vec![first, self.required(name)?]
+        } else if matches!(name, "qtylist" | "numlist") {
+            let items: Vec<_> = first
+                .split(';')
+                .map(str::trim)
+                .take(MAX_LIST_ITEMS + 1)
+                .collect();
+            if items.len() > MAX_LIST_ITEMS {
+                return Err(error("measurement list exceeds 64 items"));
+            }
+            items
+        } else {
+            vec![first]
+        };
+        let suffix = if quantity {
+            let input = self.required(name).map_err(|_| {
+                error(format!(
+                    r"\{name} requires a non-empty unit argument in braces (up to 4096 bytes)"
+                ))
+            })?;
+            format!(r"\,{}", units::format_units(input, options.slash)?)
+        } else {
+            String::new()
+        };
+        let mut output = String::new();
+        for (index, value) in values.iter().enumerate() {
+            if index != 0 {
+                output.push_str(if range {
+                    r"\text{ to }"
+                } else if index + 1 == values.len() {
+                    r"\text{ and }"
+                } else {
+                    r",\text{ }"
+                });
+            }
+            output.push_str(&number(value, &options, quantity)?);
+            output.push_str(&suffix);
+            if values.len() > 1 && output.len() > MAX_LIST_BYTES {
+                return Err(error("measurement expansion exceeds 16 KiB"));
+            }
+        }
+        Ok(output)
+    }
+}
+
+#[derive(Default)]
+struct MeasurementOptions {
+    comma: bool,
+    slash: bool,
+    separate: bool,
+}
+
+impl MeasurementOptions {
+    fn parse(name: &str, keys: Option<&str>, quantity: bool) -> Result<Self> {
+        let mut options = Self::default();
+        if let Some(keys) = keys {
             if keys.len() > 512 {
                 return Err(error("measurement options exceed 512 bytes"));
             }
@@ -33,11 +104,16 @@ impl Scanner<'_> {
                     value.split_at(value.find(',').unwrap_or(value.len()))
                 };
                 match (key, value) {
-                    ("output-decimal-marker", "," | ".") if !matches!(name, "unit" | "si") => {
-                        comma = value == ","
+                    ("output-decimal-marker", "," | ".") if name != "unit" => {
+                        options.comma = value == ","
                     }
-                    ("per-mode", "symbol" | "power") if !matches!(name, "num" | "ang") => {
-                        slash = value == "symbol"
+                    ("per-mode", "symbol" | "power") if quantity || name == "unit" => {
+                        options.slash = value == "symbol"
+                    }
+                    ("uncertainty-mode", "compact" | "separate")
+                        if !matches!(name, "ang" | "unit") =>
+                    {
+                        options.separate = value == "separate"
                     }
                     _ => return Err(error(format!("unsupported \\{name} option {key}={value}"))),
                 }
@@ -50,22 +126,7 @@ impl Scanner<'_> {
                     .ok_or_else(|| error("invalid option separator"))?;
             }
         }
-        let first = self.required(name)?;
-        match name {
-            "unit" | "si" => units::format_units(first, slash),
-            "ang" => angle(first, comma),
-            "num" => number(first, comma),
-            _ => Ok(format!(
-                r"{}\,{}",
-                number(first, comma)?,
-                units::format_units(
-                    self.required(name).map_err(|_| error(format!(
-                        r"\{name} requires a non-empty unit argument in braces (up to 4096 bytes)"
-                    )))?,
-                    slash
-                )?
-            )),
-        }
+        Ok(options)
     }
 }
 
@@ -78,13 +139,20 @@ fn angle(input: &str, comma: bool) -> Result<String> {
             2 => "''",
             _ => return Err(error(r"\ang expects up to three components")),
         };
+        if value.trim().is_empty() {
+            continue;
+        }
         output.push_str(&decimal(value.trim(), comma)?);
         output.push_str(mark);
+    }
+    if output.is_empty() {
+        return Err(error(r"\ang requires at least one component"));
     }
     Ok(output)
 }
 
-fn number(input: &str, comma: bool) -> Result<String> {
+fn number(input: &str, options: &MeasurementOptions, quantity: bool) -> Result<String> {
+    let comma = options.comma;
     let (mantissa, power) = input
         .split_once(['e', 'E'])
         .map_or((input, None), |(base, exp)| (base, Some(exp)));
@@ -93,11 +161,30 @@ fn number(input: &str, comma: bool) -> Result<String> {
             .strip_suffix(')')
             .filter(|digits| is_digits(digits))
             .ok_or_else(|| error("invalid compact uncertainty"))?;
-        (base, format!("({digits})"))
+        (base, Some(digits))
     } else {
-        (mantissa, String::new())
+        (mantissa, None)
     };
-    let mut output = decimal(base, comma)? + &uncertainty;
+    let mut output = decimal(base, comma)?;
+    if let Some(digits) = uncertainty {
+        if options.separate {
+            // Parenthesized digits refer to the last places of the mantissa.
+            let places = base
+                .split_once(['.', ','])
+                .map_or(0, |(_, fraction)| fraction.len());
+            let mut amount = format!("{digits:0>width$}", width = places + 1);
+            if places > 0 {
+                amount.insert(amount.len() - places, '.');
+            }
+            output.push_str(r"\pm ");
+            output.push_str(&decimal(&amount, comma)?);
+            if quantity || power.is_some() {
+                output = format!("({output})");
+            }
+        } else {
+            output.push_str(&format!("({digits})"));
+        }
+    }
     if let Some(power) = power {
         let exp = power.strip_prefix('+').unwrap_or(power);
         if !is_digits(exp.strip_prefix('-').unwrap_or(exp)) || power.starts_with("+-") {

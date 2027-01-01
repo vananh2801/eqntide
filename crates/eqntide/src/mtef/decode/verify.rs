@@ -74,7 +74,10 @@ pub(crate) fn source_matches_body(source: &str, body: &MathNode) -> bool {
             .split(|ch: char| !ch.is_ascii_alphabetic())
             .next()
             .unwrap_or_default();
-        matches!(name, "qty" | "SI" | "unit" | "si")
+        matches!(
+            name,
+            "qty" | "SI" | "qtylist" | "qtyrange" | "SIlist" | "SIrange" | "unit" | "si"
+        )
     });
     !has_units || measurement_gaps(&parsed) == measurement_gaps(body)
 }
@@ -177,6 +180,9 @@ fn char_style(ch: char, variant: Option<&str>, upright_by_default: bool) -> Styl
     let bold = matches!(variant, Some("bold" | "bold-italic"));
     if ch.is_ascii_digit() {
         return if bold { Style::Bold } else { Style::Plain };
+    }
+    if matches!(ch, '⋅' | '×') && variant == Some("bold-italic") {
+        return Style::Bold;
     }
     if !ch.is_alphabetic() {
         return Style::Plain;

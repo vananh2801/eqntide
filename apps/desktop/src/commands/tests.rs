@@ -1830,7 +1830,35 @@ fn validation_metadata_preserves_completion_and_diagnostic_boundaries() {
 
 #[test]
 fn physics_argument_completion_is_local_and_preserves_arguments() {
+    for (prefix, name) in [
+        ("fem", "femto"),
+        ("hec", "hecto"),
+        ("ter", "tera"),
+        ("bec", "becquerel"),
+        ("sie", "sievert"),
+        ("gra", "gray"),
+        ("lux", "lux"),
+        ("lum", "lumen"),
+        ("ton", "tonne"),
+        ("day", "day"),
+    ] {
+        for (context, expected) in [(r"\qty{1}{", true), ("", false)] {
+            let before = format!(r"{context}\{prefix}");
+            let token = active_command_token(&before, before.chars().count(), false).unwrap();
+            assert_eq!(
+                suggestions_for_token(&token, true)
+                    .iter()
+                    .any(|cmd| cmd.name == name),
+                expected,
+                "{before}"
+            );
+        }
+    }
     for (before, implicit) in [
+        (r"\qtyrange[output-decimal-marker={,}]{1}{2}{\ki", false),
+        (r"SIrange{1}{2}{\ki", true),
+        (r"\qtylist{1;2}{\ki", false),
+        (r"SIlist{1;2}{\ki", true),
         (r"\qty{5}{\ki", false),
         (r"SI{5}{\ki", true),
         (r"x+\unit[per-mode=symbol]{\ki", false),
@@ -1842,7 +1870,15 @@ fn physics_argument_completion_is_local_and_preserves_arguments() {
             .iter()
             .any(|cmd| cmd.source == r"\kilo"));
     }
-    for before in [r"\ki", r"\qty{\ki", r"\qty{5}{m}+\ki", r"\si{\Ki"] {
+    for before in [
+        r"\qtyrange{1}{\ki",
+        r"\numlist{\ki",
+        r"\qtylist{\ki",
+        r"\ki",
+        r"\qty{\ki",
+        r"\qty{5}{m}+\ki",
+        r"\si{\Ki",
+    ] {
         let token = active_command_token(before, before.chars().count(), false).unwrap();
         assert!(!suggestions_for_token(&token, true)
             .iter()

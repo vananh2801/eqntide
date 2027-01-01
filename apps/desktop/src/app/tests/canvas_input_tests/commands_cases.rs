@@ -4917,6 +4917,29 @@ fn physics_quantity_can_be_corrected_before_commit() {
 }
 
 #[test]
+fn physics_canvas_measurement_input() {
+    use egui::{Key, Modifiers};
+    for source in [
+        r"\unit[per-mode=symbol]{\per\second}",
+        r"\unit[per-mode=symbol]{\joule\per\mole\per\kelvin}",
+        r"\ang{;30;15}",
+        r"\ang{;;45}",
+    ] {
+        let mut app = crate::app::tests::helpers::app();
+        type_canvas(&mut app, source);
+        app.handle_command_key(Key::Enter, Modifiers::NONE);
+        if app.canvas_input.command_input.is_some() {
+            app.handle_command_key(Key::Enter, Modifiers::NONE);
+        }
+        assert_eq!(
+            app.document.editor.math().children,
+            App::parse_desktop_latex(source).unwrap().children,
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn physics_canvas_alias_completion_canonicalizes_only_after_commit() {
     use egui::{Key, Modifiers};
     let mut app = crate::app::tests::helpers::app();

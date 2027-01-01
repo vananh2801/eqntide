@@ -101,7 +101,8 @@ impl Scanner<'_> {
             return Ok(Some(styled));
         }
         let entry = match name {
-            "qty" | "SI" | "unit" | "si" | "num" | "ang" => {
+            "qty" | "SI" | "qtyrange" | "SIrange" | "numrange" | "numlist" | "qtylist"
+            | "SIlist" | "unit" | "si" | "num" | "ang" => {
                 let source = self.measurement(name)?;
                 parse_fragment_at(&source, SpanOffset::None, self.depth + 1)?
             }

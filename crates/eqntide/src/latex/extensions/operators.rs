@@ -7,17 +7,21 @@ impl Scanner<'_> {
     /// Consume just the arguments of this operator.
     pub(super) fn operator(&mut self, name: &str) -> Result<Option<String>> {
         let result = match name {
-            "vb" | "bm" => {
-                let style = if name == "bm" || self.cursor.peek() == Some('*') {
-                    if name == "vb" {
-                        self.cursor.next();
-                    }
+            "vb" | "va" | "vu" | "bm" => {
+                let style = if name == "bm" || self.consume_star() {
                     "boldsymbol"
                 } else {
                     "mathbf"
                 };
-                format!(r"\{style}{{{}}}", self.required(name)?)
+                let body = format!(r"\{style}{{{}}}", self.required(name)?);
+                match name {
+                    "va" => format!(r"\vec{{{body}}}"),
+                    "vu" => format!(r"\hat{{{body}}}"),
+                    _ => body,
+                }
             }
+            "vdot" => r"\boldsymbol{\cdot}".into(),
+            "cross" => r"\boldsymbol{\times}".into(),
             "grad" | "curl" | "divergence" => {
                 let op = match name {
                     "grad" => r"\nabla",
@@ -78,7 +82,17 @@ impl Scanner<'_> {
             .starts_with(ch)
     }
 
+    fn consume_star(&mut self) -> bool {
+        if !self.follows('*') {
+            return false;
+        }
+        self.cursor.whitespace();
+        self.cursor.next();
+        true
+    }
+
     fn differential(&mut self, name: &str) -> Result<String> {
+        let inline = name != "dd" && self.consume_star();
         let symbol = if name == "pdv" {
             r"\partial"
         } else {
@@ -109,18 +123,25 @@ impl Scanner<'_> {
         } else {
             ("", first)
         };
-        if name == "pdv" && self.follows('{') {
+        let (numerator, denominator) = if name == "pdv" && self.follows('{') {
             if !power.is_empty() {
                 return Err(error("mixed partial already has order two"));
             }
             let last = self.required(name)?;
-            Ok(format!(
-                r"\frac{{\partial^{{2}} {function}}}{{\partial {variable}\partial {last}}}"
-            ))
+            (
+                format!(r"\partial^{{2}} {function}"),
+                format!(r"\partial {variable}\partial {last}"),
+            )
         } else {
-            Ok(format!(
-                r"\frac{{{symbol}{power} {function}}}{{{symbol} {variable}{power}}}"
-            ))
+            (
+                format!("{symbol}{power} {function}"),
+                format!("{symbol} {variable}{power}"),
+            )
+        };
+        if inline {
+            Ok(format!("{numerator}/{denominator}"))
+        } else {
+            Ok(format!(r"\frac{{{numerator}}}{{{denominator}}}"))
         }
     }
 

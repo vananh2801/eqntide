@@ -1979,6 +1979,28 @@ fn blocked_source_suggestions_stop_at_first_row() {
 }
 
 #[test]
+fn physics_source_matches_pasted_measurements() {
+    for source in [
+        r"\unit[per-mode=symbol]{\per\second}",
+        r"\unit[per-mode=symbol]{\joule\per\mole\per\kelvin}",
+        r"\ang{;30;15}",
+        r"\ang{;;45}",
+    ] {
+        for event in [
+            egui::Event::Text(source.into()),
+            egui::Event::Paste(source.into()),
+        ] {
+            let mut app = crate::app::tests::helpers::app();
+            let ctx = egui::Context::default();
+            focus_source_with_text(&mut app, &ctx, "", 0);
+            run_ui_pass_frame(&ctx, &mut app, vec![event]);
+            assert_eq!(app.source.latex, source);
+            assert!(App::parse_desktop_latex(&app.source.latex).is_ok());
+        }
+    }
+}
+
+#[test]
 fn physics_source_completion_navigates_units() {
     let mut app = crate::app::tests::helpers::app();
     let ctx = egui::Context::default();
@@ -2001,6 +2023,13 @@ fn physics_source_completion_navigates_units() {
 fn physics_source_alias_completion_keeps_the_selected_spelling() {
     for (prefix, expected) in [
         (r"\vb", r"\vb{}"),
+        (r"\qtyrange", r"\qtyrange{}{}{}"),
+        (r"\qtylist", r"\qtylist{}{}"),
+        (r"\SIrange", r"\SIrange{}{}{}"),
+        (r"\va*", r"\va*{}"),
+        (r"\vu*", r"\vu*{}"),
+        (r"\dv*", r"\dv*{}{}"),
+        (r"\pdv*", r"\pdv*{}{}"),
         (r"\vb*", r"\vb*{}"),
         (r"\bm", r"\bm{}"),
         (r"\si", r"\si{}"),

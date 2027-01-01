@@ -56,3 +56,40 @@ amsmath	E=mc^2	E=mc^2
 amsmath	\hbar	\hbar
 amsmath	E=\hbar\omega	E=\hbar\omega
 physics	\vb*{v}	\boldsymbol{v}
+siunitx	\unit[per-mode=symbol]{\per\second}	1/\mathrm{s}
+siunitx	\si[per-mode=symbol]{\per\second}	1/\mathrm{s}
+siunitx	\unit[per-mode=symbol]{\joule\per\mole\per\kelvin}	\mathrm{J}/(\mathrm{mol}\,\mathrm{K})
+siunitx	\qty[per-mode=symbol]{5}{\joule\per\mole\per\kelvin}	5\,\mathrm{J}/(\mathrm{mol}\,\mathrm{K})
+siunitx	\SI[per-mode=symbol]{5}{\joule\per\mole\per\kelvin}	5\,\mathrm{J}/(\mathrm{mol}\,\mathrm{K})
+siunitx	\unit[per-mode=symbol]{\kilogram\per\second\squared\metre\per\kelvin}	\mathrm{kg}\,\mathrm{m}/(\mathrm{s}^{2}\,\mathrm{K})
+siunitx	\ang{;30;15}	30'15''
+siunitx	\ang{;;45}	45''
+siunitx	\ang{12;;5}	12^\circ 5''
+siunitx	\ang{12;0;}	12^\circ 0'
+siunitx	\ang[output-decimal-marker={,}]{;;4.50}+\ang{1.5}	4{,}50''+1.5^\circ
+siunitx	\qty[uncertainty-mode=separate]{9.81(2)}{\metre}	(9.81\pm 0.02)\,\mathrm{m}
+siunitx	\num[uncertainty-mode=separate,output-decimal-marker={,}]{1.20(3)e5}	(1{,}20\pm 0{,}03)\times 10^{5}
+siunitx	\num[uncertainty-mode=separate]{1.20(13)}	1.20\pm 0.13
+siunitx	\qtyrange{20}{30}{\degreeCelsius}	20\,^\circ\mathrm{C}\text{ to }30\,^\circ\mathrm{C}
+siunitx	\numrange{10}{20}	10\text{ to }20
+siunitx	\qtylist{1;2;3}{\volt}	1\,\mathrm{V},\text{ }2\,\mathrm{V}\text{ and }3\,\mathrm{V}
+siunitx	\numlist{1;2}	1\text{ and }2
+siunitx	\SIrange{2}{3}{\metre}	2\,\mathrm{m}\text{ to }3\,\mathrm{m}
+siunitx	\SIlist{1;2}{\volt}	1\,\mathrm{V}\text{ and }2\,\mathrm{V}
+siunitx	\unit{\femto\metre}	\mathrm{fm}
+siunitx	\unit{\hecto\pascal}	\mathrm{hPa}
+siunitx	\unit{\tera\hertz}	\mathrm{THz}
+siunitx	\unit{\lux}	\mathrm{lx}
+siunitx	\unit{\lumen}	\mathrm{lm}
+siunitx	\unit{\becquerel}	\mathrm{Bq}
+siunitx	\unit{\gray}	\mathrm{Gy}
+siunitx	\unit{\sievert}	\mathrm{Sv}
+siunitx	\unit{\tonne}	\mathrm{t}
+siunitx	\unit{\day}	\mathrm{d}
+physics	\va{F}\vdot\vu{i}	\vec{\mathbf{F}}\boldsymbol{\cdot}\hat{\mathbf{i}}
+physics	\va*{v}\cross\vu*{\alpha}	\vec{\boldsymbol{v}}\boldsymbol{\times}\hat{\boldsymbol{\alpha}}
+physics	\dv*{x}{t}	\mathrm{d}x/\mathrm{d}t
+physics	\dv*[2]{x}{t}	\mathrm{d}^{2}x/\mathrm{d}t^{2}
+physics	\pdv*{U}{x}	\partial U/\partial x
+physics	\pdv*{f}{x}{y}	\partial^{2}f/\partial x\partial y
+physics	\pdv*[2]{f}{x}+\dv{x}{t}	\partial^{2}f/\partial x^{2}+\frac{\mathrm{d}x}{\mathrm{d}t}

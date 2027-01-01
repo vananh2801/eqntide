@@ -360,11 +360,11 @@ const MATH_PACKAGES: PackageBundle = PackageBundle {
 };
 
 const SIUNITX_PACKAGE: PackageBundle = PackageBundle {
-    commands: &[
-        framed!(r"\qtyrange", "Format a range of quantities", "{}{}{}"),
-        framed!(r"\numrange", "Format a range of numbers", "{}{}"),
-        framed!(r"\sisetup", "Configure siunitx formatting options", "{}"),
-    ],
+    commands: &[framed!(
+        r"\sisetup",
+        "Configure siunitx formatting options",
+        "{}"
+    )],
     environments: &[],
     option_keys: &[],
 };

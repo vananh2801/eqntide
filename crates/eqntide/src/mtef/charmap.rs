@@ -567,8 +567,11 @@ pub fn map_char_with_variant(ch: char, mathvariant: Option<&str>, default_tf: u8
                     return (TF_VECTOR, cp);
                 }
             }
+            // MathType's Times New Roman style lacks U+22C5. Use its middle dot.
+            "bold-italic" if ch == '⋅' => return (super::typeface::TF_BOLD_ITALIC, 0x00B7),
             "bold-italic"
-                if ch.is_ascii_alphabetic()
+                if ch == '×'
+                    || ch.is_ascii_alphabetic()
                     || crate::symbols::is_greek_lower(ch)
                     || crate::symbols::is_greek_upper(ch) =>
             {

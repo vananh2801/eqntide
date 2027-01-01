@@ -147,8 +147,9 @@ pub fn is_unit_argument(before: &str, implicit: bool) -> bool {
         return false;
     };
     let mut head = before[..open].trim_end();
-    let quantity = head.ends_with('}');
-    if quantity {
+    let mut completed = 0;
+    while completed < 2 && head.ends_with('}') {
+        completed += 1;
         let Some((prefix, _)) = head.rsplit_once('{') else {
             return false;
         };
@@ -166,8 +167,8 @@ pub fn is_unit_argument(before: &str, implicit: bool) -> bool {
         _ => return false,
     };
     matches!(
-        (canonical_command(name), quantity),
-        ("qty", true) | ("unit", false)
+        (canonical_command(name), completed),
+        ("qty" | "qtylist", 1) | ("qtyrange", 2) | ("unit", 0)
     )
 }
 

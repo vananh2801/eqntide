@@ -373,7 +373,10 @@ impl Scanner<'_> {
             // Recover from an unclosed `[` option list when a new TikZ statement starts.
             self.groups.pop();
         }
-        self.offset += 1 + name_len;
+        // Include the star only for package commands with a registered starred form.
+        let starred = name.as_bytes().get(name_len) == Some(&b'*')
+            && !eqntide::catalog::package_signatures(&name[..=name_len]).is_empty();
+        self.offset += 1 + name_len + usize::from(starred);
         let range = start..self.offset;
         self.emit(TikzTokenKind::Command, range.clone());
         if !self.frame().blocks_children() {

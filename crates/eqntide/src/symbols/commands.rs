@@ -23,6 +23,8 @@ const ALIASES: &[(&str, &[&str], Option<&str>, bool)] = &[
     ("Vert", &["lVert", "rVert"], Some("‖"), false),
     ("varointclockwise", &["ointclockwise"], None, true),
     // These names have native argument handling. Normalize only at export.
+    ("qtyrange", &["SIrange"], None, false),
+    ("qtylist", &["SIlist"], None, false),
     ("qty", &["SI"], None, false),
     ("unit", &["si"], None, false),
     ("metre", &["meter"], None, false),

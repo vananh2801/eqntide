@@ -182,6 +182,15 @@ fn isotope_scripts_share_one_base_across_formats() {
 #[test]
 fn invalid_input() {
     for source in [
+        r"\qtyrange{}{2}{m}",
+        r"\qtyrange{1}{2}{}",
+        r"\numlist{1;;3}",
+        r"\qtylist{1;2;}{m}",
+        r"\numrange{1}{}",
+        r"\num[uncertainty-mode=other]{1(2)}",
+        r"\num[uncertainty-mode=separate]{1.2()}",
+        r"\unit[uncertainty-mode=compact]{m}",
+        r"\numlist[per-mode=symbol]{1;2}",
         r"\qty{5}",
         r"\qty{5}{}",
         r"\qty(x)",
@@ -190,12 +199,70 @@ fn invalid_input() {
         r"\unit{m/}",
         r"\num{1e-}",
         r"\ang{1;2;3;4}",
+        r"\ang{1;2;3;}",
+        r"\ang{;;}",
+        r"\ang{;x;15}",
         r"\num[output-decimal-marker={,}]{3.4",
         r"\qty{4}{\kilo}",
     ] {
         assert!(parse(source).is_err(), "{source}");
     }
     assert!(parse(&format!("\\num{{{}}}", "1".repeat(4097))).is_err());
+}
+
+#[test]
+fn measurement_options_and_legacy_names() {
+    assert!(parse(&format!(r"\numlist{{{}1}}", "1;".repeat(64))).is_err());
+    assert!(parse(&format!(
+        r"\qtylist{{{}1}}{{{}}}",
+        "1;".repeat(63),
+        r"\metre".repeat(64)
+    ))
+    .is_err());
+    for (input, expected) in [
+        (
+            r"\num[uncertainty-mode=separate]{1.002(30)}+\num{1.20(3)}",
+            r"1.002\pm 0.030+1.20(3)",
+        ),
+        (r"\num[uncertainty-mode=compact]{1.20(3)}", "1.20(3)"),
+        (
+            r"\qtyrange[per-mode=symbol]{1}{2}{\per\second}",
+            r"1\,1/\mathrm{s}\text{ to }2\,1/\mathrm{s}",
+        ),
+        (
+            r"\numlist[output-decimal-marker={,}]{1.0; 2.0}",
+            r"1{,}0\text{ and }2{,}0",
+        ),
+    ] {
+        assert!(equivalent(expected, &parse(input).unwrap()), "{input}");
+    }
+    assert!(!is_verified_latex(
+        r"\qtylist{1;2}{m}",
+        &parse(r"1\mathrm{m}\text{ and }2\,\mathrm{m}").unwrap()
+    ));
+}
+
+#[test]
+fn unit_mode_scope_and_limits() {
+    for (source, expected) in [
+        (
+            r"\unit[per-mode=symbol]{\per\second}+\unit{\per\second}",
+            r"1/\mathrm{s}+\mathrm{s}^{-1}",
+        ),
+        (
+            r"\unit[per-mode=power]{\metre\per\second}",
+            r"\mathrm{m}\,\mathrm{s}^{-1}",
+        ),
+        (r"\unit[per-mode=symbol]{m/s^2}", r"\mathrm{m/s^{2}}"),
+        (r"\unit[per-mode=symbol]{m\per\second}", r"\mathrm{m/s}"),
+    ] {
+        assert!(equivalent(expected, &parse(source).unwrap()), "{source}");
+    }
+    assert!(parse(r"\unit{\metre\per}").is_err());
+    for count in [64, 65] {
+        let source = format!(r"\unit[per-mode=symbol]{{{}}}", r"\second".repeat(count));
+        assert_eq!(parse(&source).is_ok(), count == 64);
+    }
 }
 
 #[test]
@@ -208,6 +275,28 @@ fn measurements() {
 
 #[test]
 fn inventory() {
+    for (literal, named) in [
+        ("h", r"\hour"),
+        ("T", r"\tesla"),
+        ("d", r"\day"),
+        ("fm", r"\femto\metre"),
+        ("THz", r"\tera\hertz"),
+        ("hPa", r"\hecto\pascal"),
+    ] {
+        assert_eq!(
+            parse(&format!(r"\unit{{{literal}}}")).unwrap(),
+            parse(&format!(r"\unit{{{named}}}")).unwrap()
+        );
+    }
+    for invalid in [
+        r"\unit{bq}",
+        r"\unit{sv}",
+        r"\unit{gy}",
+        r"\unit{\tera}",
+        r"\unit{\hecto}",
+    ] {
+        assert!(parse(invalid).is_err(), "{invalid}");
+    }
     for &(name, symbol) in catalog::UNITS {
         let named = format!(r"\unit{{\{name}}}");
         let literal = format!(r"\si{{{symbol}}}");
@@ -220,6 +309,19 @@ fn inventory() {
         assert_eq!(parse(&named).unwrap(), parse(&literal).unwrap());
         matrix(&named, &named);
     }
+}
+
+#[test]
+fn old_reciprocal_source_cannot_replace_body() {
+    let original = r"\mathrm{s}^{-1}";
+    let payload = mtef::build_mtef_with_source(
+        &mathml_to_mtef_bytes(&parse(original).unwrap()).unwrap(),
+        SymbolNotation::default(),
+        Some(r"\unit[per-mode=symbol]{\per\second}"),
+    );
+    let decoded = try_mtef_to_decoded(&payload).unwrap().unwrap();
+    assert_eq!(decoded.verified_source, None);
+    assert!(equivalent(original, &decoded.math));
 }
 
 #[test]
@@ -295,6 +397,10 @@ fn advanced_edits_and_invalid_forms() {
         r"\ce{^{14}_6C}",
         r"\ce{^{14}_{6}C ->}",
         r"\ce{^{1}_{1}H + }",
+        r"\pdv*[2]{f}{x}{y}",
+        r"\dv*[]{x}{t}",
+        r"\va*{}",
+        r"\vu",
         r"\pdv[2]{f}{x}{y}",
         r"\quantity(x",
         r"\expval{X}{\expval{X}{A}}",
@@ -318,6 +424,29 @@ fn advanced_edits_and_invalid_forms() {
             equivalent(source, &parse(&canonical).unwrap()),
             "{canonical}"
         );
+    }
+}
+
+#[test]
+fn vector_products_keep_bold_operators_without_source() {
+    for (source, ordinary, glyph) in [(r"\vdot", r"\cdot", "⋅"), (r"\cross", r"\times", "×")] {
+        let math = parse(source).unwrap();
+        let raw = mathml_to_mtef_bytes(&math).unwrap();
+        if glyph == "⋅" {
+            // The explicit Times New Roman run must use its supported middle dot.
+            assert!(raw.windows(5).any(|record| record == [2, 0, 120, 0xb7, 0]));
+        }
+        let payload = mtef::build_mtef(&raw);
+        let body = mtef_to_mathml(&payload).unwrap();
+        assert!(
+            body.iter().into_iter().any(|node| node.tag == "mo"
+                && node.text == glyph
+                && node.attr("mathvariant") == Some("bold-italic")),
+            "{}",
+            body.to_xml()
+        );
+        assert!(!is_verified_latex(source, &parse(ordinary).unwrap()));
+        assert!(is_verified_latex(source, &parse(&body.to_latex()).unwrap()));
     }
 }
 
@@ -351,6 +480,17 @@ fn vector_style_survives_other_explicit_font_definitions() {
 #[test]
 fn canonical_aliases_survive_direct_and_embedded_latex_export() {
     for (input, expected) in [
+        (
+            r"\va{F}\vdot\vu{i}",
+            r"\overrightarrow{\mathbf{F}}\boldsymbol{\cdot}\widehat{\mathbf{i}}",
+        ),
+        (
+            r"\va*{v}\cross\vu*{\alpha}",
+            r"\overrightarrow{\boldsymbol{v}}\boldsymbol{\times}\widehat{\boldsymbol{\alpha}}",
+        ),
+        (r"\dv*[2]{x}{t}", r"\dv*[2]{x}{t}"),
+        (r"\SIlist{1;2}{m}", r"\qtylist{1;2}{m}"),
+        (r"\SIrange{1}{2}{m}", r"\qtyrange{1}{2}{m}"),
         (r"x\le y\to z", r"x\leq y\rightarrow z"),
         (r"\vb{F}=\qty{5}{\newton}", r"\mathbf{F}=\qty{5}{\newton}"),
         (r"\abs{\dv{x}{t}}", r"\left|\dv{x}{t}\right|"),
