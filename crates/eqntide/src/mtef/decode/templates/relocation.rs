@@ -1,6 +1,7 @@
 //! Relocation conversion stages.
 
 use super::*;
+use crate::mtef::{EMB_1PRIME, EMB_2PRIME, EMB_3PRIME};
 
 const MAX_RELOCATION_DEPTH: usize = 64;
 
@@ -25,6 +26,8 @@ fn apply_mover_to_list_depth(objects: &mut Vec<MtefObj>, depth: usize) {
         )
     });
 
+    // Bind keyboard primes before a following script can take the last apostrophe as its base.
+    objects.dedup_by(attach_keyboard_prime);
     for obj in objects.iter_mut() {
         match obj {
             MtefObj::Tmpl { subobjects, .. } => apply_mover_to_list_depth(subobjects, depth + 1),
@@ -243,6 +246,48 @@ fn apply_mover_to_list_depth(objects: &mut Vec<MtefObj>, depth: usize) {
         }
         idx += 1;
     }
+}
+
+/// MathType stores keyboard apostrophes as separate CHARs and palette primes as EMBELLs.
+fn attach_keyboard_prime(mark: &mut MtefObj, base: &mut MtefObj) -> bool {
+    let MtefObj::Char {
+        mt_code: 0x0027 | 0x2032,
+        is_textmode: false,
+        embells: marks,
+        ..
+    } = mark
+    else {
+        return false;
+    };
+    if !marks.is_empty() || function_char(base).is_some() {
+        return false;
+    }
+    let MtefObj::Char {
+        mt_code,
+        is_textmode: false,
+        embells,
+        ..
+    } = base
+    else {
+        return false;
+    };
+    // Keep a single standalone mark after a fraction or other template.
+    if embells.is_empty() && matches!(*mt_code, 0x0027 | 0x2032 | 0x2033) {
+        *mt_code = if *mt_code == 0x2033 { 0x2034 } else { 0x2033 };
+        return true;
+    }
+    if !char::from_u32((*mt_code).into()).is_some_and(char::is_alphabetic)
+        && close_open_pair(*mt_code).is_none()
+    {
+        return false;
+    }
+    match embells.as_mut_slice() {
+        [] => embells.push(EMB_1PRIME),
+        [prime] if *prime == EMB_1PRIME => *prime = EMB_2PRIME,
+        [prime] if *prime == EMB_2PRIME => *prime = EMB_3PRIME,
+        _ => return false,
+    }
+    true
 }
 
 fn is_digit(object: &MtefObj) -> bool {

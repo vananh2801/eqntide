@@ -318,6 +318,35 @@ fn latex_prime_spellings_share_native_records_and_export_as_apostrophes() {
 }
 
 #[test]
+fn mathtype_typed_primes_match_native_primes_on_first_save() {
+    use eqntide::mtef::{EMB_1PRIME, EMB_2PRIME, EMB_3PRIME};
+
+    for (order, embellishment) in [(1, EMB_1PRIME), (2, EMB_2PRIME), (3, EMB_3PRIME)] {
+        // MathType emits a TF_FUNCTION CHAR for each keyboard apostrophe.
+        let mut keyboard = vec![2, 0, 0x83, b'f', 0];
+        for _ in 0..order {
+            keyboard.extend([2, 0, 0x82, b'\'', 0]);
+        }
+        let mut native = vec![2, 1, 0x83, b'f', 0, 6, 0, embellishment, 0];
+        for records in [&mut keyboard, &mut native] {
+            records.extend([
+                2, 0, 0x82, b'(', 0, 2, 0, 0x83, b'x', 0, 2, 0, 0x82, b')', 0,
+            ]);
+        }
+        let imported = ole_to_mathml(&make_ole(&make_equation_native(&keyboard)).unwrap()).unwrap();
+        let palette = mtef_to_mathml(&build_mtef(&native)).unwrap();
+        let typed = parse_latex_to_mathml(&format!("f{}(x)", "'".repeat(order))).unwrap();
+        assert_eq!(imported, palette);
+        let first_save = render_emf(&imported, 13.).unwrap();
+        let reopened = mtef_to_mathml(&extract_mtef_from_emf(&first_save.emf).unwrap()).unwrap();
+        assert_eq!(reopened, imported);
+        for expected in [&typed, &reopened] {
+            assert!(first_save.emf == render_emf(expected, 13.).unwrap().emf);
+        }
+    }
+}
+
+#[test]
 fn derivatives_keep_marks_out_of_power_slots() {
     use eqntide::latex::is_verified_latex;
     use eqntide::mtef::{EMB_1PRIME, EMB_2PRIME, EMB_3PRIME, TM_SUBSUP, TM_SUP};

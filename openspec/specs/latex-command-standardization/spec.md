@@ -211,6 +211,11 @@ EqnTide SHALL normalize a pure right-hand derivative of order one through three 
 - **THEN** MathType receives `EMB_1PRIME`, `EMB_2PRIME` or `EMB_3PRIME` on that variable according to the order
 - **AND** canonical LaTeX uses `f'`, `f''` or `f'''` for the corresponding derivative of `f`, including after decoding MTEF
 
+#### Scenario: Saving a MathType equation without editing it
+- **WHEN** a MathType equation contains one to three consecutive keyboard apostrophes after a variable, or an equivalent native prime embellishment
+- **THEN** the first save in EqnTide produces the same derivative glyph and spacing in the EMF preview as direct LaTeX input and reopening the saved OLE
+- **AND** apostrophes in normal text remain literal
+
 ### Requirement: Prime preservation inside prescript arguments
 When serializing `<mmultiscripts>` prescript children that contain `′` (`U+2032`), `to_latex` SHALL emit `\prime` rather than `'`, while continuing to emit `'`, `''`, and `'''` for right-hand prime scripts.
 

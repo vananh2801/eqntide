@@ -366,6 +366,29 @@ mod tex_source_tests;
 mod verify_tests;
 
 #[test]
+fn keyboard_primes_bind_before_subscripts_and_leave_text_alone() {
+    use super::super::{char_record, subscript, TF_FUNCTION, TF_TEXT};
+
+    let mut records = char_record(TF_VARIABLE, 'f' as u32);
+    for _ in 0..2 {
+        records.extend(char_record(TF_FUNCTION, '\'' as u32));
+    }
+    records.extend(subscript(&char_record(TF_VARIABLE, 'i' as u32)));
+    let decoded = mtef_to_mathml(&build_mtef(&records)).unwrap();
+    let base = &decoded.find_all("msub")[0].children[0];
+    assert_eq!(base.to_latex(), "f''");
+    assert_eq!(base.find_all("mo")[0].text, "″");
+
+    let mut records = char_record(TF_VARIABLE, 'f' as u32);
+    for _ in 0..2 {
+        records.extend(char_record(TF_TEXT, '\'' as u32));
+    }
+    let decoded = mtef_to_mathml(&build_mtef(&records)).unwrap();
+    assert!(decoded.find_all("mo").is_empty());
+    assert_eq!(decoded.find_all("mtext").len(), 2);
+}
+
+#[test]
 fn isolated_tf_text_punctuation_decodes_to_ordinary_mo_without_source_comments() {
     use super::super::{char_record, TF_NUMBER, TF_TEXT};
 
