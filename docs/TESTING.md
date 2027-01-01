@@ -480,3 +480,62 @@ The `fix-mixed-omml-table-toggle` change adds regressions so every equation cont
 | Word VBA | `python3 -m unittest tests/python/test_word_ribbon.py` | `ToggleLatexMacro` guards against overlapping `InlineShapes` (Pass 1) and `OMaths` (Pass 2) spans and nested `OMath` ranges. Rebuild `EqnTide.dotm` with `python3 addins/word/build_dotm.py` first. |
 
 Run `node scripts/checks/check_addin_scripts.js` after editing add-in scripts. Native acceptance (Linux WPS Writer and Word on Windows) covers 3-line cell OMML, mixed MathType/OMML with nested and multi-`oMathPara` content, single-paragraph OMML, and `Requires="mtype"` `AlternateContent`; it follows the procedure in [`OFFICE_ADDIN_NATIVE_TESTS.md`](OFFICE_ADDIN_NATIVE_TESTS.md).
+
+## Physics conversion references
+
+Each row of `crates/eqntide/tests/physics/forms.tsv` identifies the provider, original expression including local options, and expected mathematical layout in explicit LaTeX. The reference installation uses siunitx 3.4.14, physics 1.3, bm 1.2g, braket 2006-09-12, mathtools 1.31, amsmath 2.17z and mhchem 4.10 with version 4 syntax.
+
+Run `cargo test -p eqntide --test physics` offline. For the separate package check run `cargo test -p eqntide --test physics -- --ignored --nocapture` with pdflatex installed. Only run trusted repository fixtures. Each provider has a separate document. Compare the numbered rows with the expected expression and the EqnTide image for glyphs, case, spacing, baseline, accents, script placement and grouping. Font metrics may differ. Missing tools and TeX errors fail the reference run. The offline check must also recover the equation body without source comments.
+Set EQNTIDE_VIEW_REFERENCES=1 to pause after each document and open the printed PDF path before continuing.
+
+### Package comparison results
+
+The reference runner numbers the [fixture rows](../crates/eqntide/tests/physics/forms.tsv) from zero. Each row below passed compilation and side-by-side visual inspection with the package versions above. The offline matrix checks each row on 12 directed routes and return trips. For each form it also checks source-free OLE and EMF payload equality and drawing bounds at 10 and 24 pt. The comparison is structural and visual, with no pixel identity requirement.
+
+| Reference IDs | Provider | Observations |
+| --- | --- | --- |
+| 0–11, 18–20 | siunitx | Unit case, micro, ohm, reciprocal powers, slash, degree mark and temperature gap matched. |
+| 12–17 | siunitx | Decimal commas, significant zeros, exponents, compact uncertainty and angular primes matched. |
+| 21–25, 31 | physics | Orders, variables and differential styles matched. Fraction and integral sizes differ. |
+| 26, 30 | amsmath | Vector and dot accents matched. Arrows differ in length. |
+| 27–28, 57 | physics | Upright and italic bold vectors matched. |
+| 29 | bm | Bold italic alpha matched. |
+| 32–34 | physics | Operator order and dot versus cross matched. TeX uses a heavier nabla. |
+| 35–40, 43–44 | physics | Grouping, brackets, repeated state and accents matched. |
+| 41–42 | braket | Separators and order matched. EqnTide uses tighter spacing for the matrix element. |
+| 45–47 | amsmath, mathtools, mhchem | The two left scripts and upright element matched in all three forms. |
+| 48 | mhchem | The decay products and direction matched. EqnTide uses a shorter arrow. |
+| 49–56 | amsmath | Division, school equations and constants matched. |
+
+### Integration coverage
+
+The shared Vietnamese DOCX worksheet contains acceleration with a decimal comma, an accented force equation, a mixed partial and a box with an unsupported vertical strike. Desktop batch and the CLI both converted three of four to MathType, kept the fourth intact and converted the three back to OMML. Tests check text, order, editable bodies, spacing and matching OLE and EMF data.
+
+The bridge tests cover Insert Equation, Edit Equation, conversion back to LaTeX, stale source rejection and standalone preview data. The independent MathType samples in the decoder tests include upright units. The WPS script suite passed using mock hosts.
+
+### Desktop integration regressions
+
+The editor tests insert a measurement next to a styled expression, edit the following term and verify undo and redo. Canvas tests cover both keyboard entry and paste, including a vector alias next to a measurement. The catalog tests check provider lookup, distinct Dirac signatures, alias acceptance and localized labels. The TikZ tests remove a local signature and then a template definition to verify fallback to an imported CWL file. The EMF tests exercise a drawable matrix beyond the MTEF column limit and verify that only the general vector export succeeds.
+
+### TikZ default package checks
+
+The TikZ regression tests compile a mixed diagram and simulate unavailable optional packages. They verify that a saved custom template stays intact, an old stock template loads the updated defaults, xparse definitions win over generated commands, and the default `\qty` completion has two arguments. For a manual portability check, place both formula columns from [the alias table](LATEX_ALIASES.md) in TikZ nodes, compose the standalone file, then run `pdflatex`, `xelatex` and `lualatex` with `-no-shell-escape -halt-on-error`. Inspect the inner products, SI unit glyphs and division sign. Test a custom `newtxmath` setup separately under pdfLaTeX.
+
+### Native Word and MathType checks
+
+On Windows 10, exercise the [Office procedure](OFFICE_ADDIN_NATIVE_TESTS.md) with the Word add-in, bridge and desktop editor. The checks below used Word 16.0.17932.21236 and MathType 7.12.2.466. The installed template and repository template had identical VBA module text. The 58-row matrix above runs in the conversion engine. The Windows checks cover these representative cases.
+
+| Input and action | Observed result |
+| --- | --- |
+| Build up `E=mc^2` in Word and toggle twice | One native OMath became `$$E=mc^{2}$$` and then one editable MathType object with the exponent intact. |
+| Create a blank Equation.DSMT4 object and type `F=ma` in MathType | Toggle returned `$F=ma$` and toggling back produced one editable object. |
+| Insert `R=\qty{4.7}{\kilo\ohm}` in MathType mode and choose Edit Equation | The source field recovered the command. Changing 4.7 to 5.6 and saving left one object with an EMF preview after reopening the DOCX. |
+| Change the source comments in both the OLE and EMF of a test copy to 7.6 while retaining 5.6 in the equation bodies | The ribbon returned `$R=5.6\,\mathrm{k\Omega}$`. In a separate copy with mismatched OLE and EMF bodies the readable preview took precedence, as specified by the [MTEF source rules](../openspec/specs/mtef-latex-source/spec.md). |
+| Open the saved 5.6 kΩ object in MathType, change only the digits to 8.2, save, close and reopen Word | MathType displayed the thin gap without a replacement character. Toggle returned `$R=8.2\,\mathrm{k\Omega}$` and converted back to one editable object. |
+| Insert `a=\dv[2]{x}{t}=\qty{9.81}{\metre\per\second\squared}` as OMML, save, reopen and toggle twice | Word stored one OMath. LaTeX retained both unit gaps in `9.81\,\mathrm{m}\,\mathrm{s^{-2}}`. Both the Word preview and the reopened MathType object showed the second derivative, upright units and negative exponent. |
+
+Two regressions came from this run. MathType requires typeface 24 for its thin space record. Word can merge a number, a unit and trailing thin space into one plain math run. The tests `thin_space_matches_native_mathtype_quantity_record` and `word_saved_quantity_keeps_internal_and_trailing_unit_gaps` exercise these cases.
+
+Typing `$R=\qty{4.7}{\kilo\ohm}$` directly in Word, toggling, saving, reopening and toggling again returned the same source. The embedded Equation Native MTEF matched the EMF payload byte for byte in both saved samples (100 bytes for resistance and 259 for acceleration).
+
+Ctrl+V in the COM-launched Word session raised VBA error 53 reporting that it could not find `MathPage.WLL`. Both MathPage libraries were present on disk. Pasting the same expression into a fresh Word window launched with `winword /w` succeeded. No Office or MathType installation settings were changed.

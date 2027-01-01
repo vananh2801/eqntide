@@ -8,6 +8,7 @@ A standalone, high-performance **bidirectional math equation converter and edito
 
 ## Features
 
+- **[Physics notation](docs/PHYSICS.md)** covers native LaTeX input and editable conversion for measurements, derivatives, quantum states and isotopes.
 - **To Modern MathType**: Converts mixed OMML, legacy `Equation.3` / `Equation.2` OLE and WMF/EMF equations, and existing MathType in one pass into modern `Equation.DSMT4` OLE objects with vector EMF (or PNG) previews using bundled STIX Two Math fonts. Existing MathType is re-typeset by default.
 - **To OMML**: Converts modern MathType and legacy OLE/WMF/EMF equations into native Word `<m:oMath>` in one pass, preserving existing OMML.
 - **Full Package & Batch Processing**: Converts `document.xml`, headers, footers, footnotes, and endnotes across single `.docx` files or entire folder trees recursively.
