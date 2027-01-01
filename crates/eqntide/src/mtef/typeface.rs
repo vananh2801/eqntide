@@ -27,7 +27,7 @@ pub const TF_USER2: u8 = 10;
 pub const TF_MTEXTRA: u8 = 11;
 /// Expandable characters / fences / arrows (`fnEXPAND`).
 pub const TF_EXPAND: u8 = 22;
-/// Equation Editor 3.0 space font (`fnSPACE`).
+/// MathType and Equation Editor space font (`fnSPACE`).
 pub const TF_SPACE: u8 = 24;
 
 // ── Explicit Euclid font styles (negative signed typeface: `256 - index`) ────
@@ -48,6 +48,8 @@ pub const TF_BACKSIM: u8 = 250;
 /// Explicit font style #7 (`-7i8 as u8 = 249`) uses `WinAllCodePages`:
 /// `MS Gothic` (Plain) under `Textbook`, rewritten to `TF_MTEXTRA` under `Ams`.
 pub const TF_PARALLEL: u8 = 249;
+/// Explicit style #8, Times New Roman with bold and italic flags.
+pub(crate) const TF_BOLD_ITALIC: u8 = 248;
 
 /// Approximation of Python's `str.isdigit()` for the characters that matter in
 /// math: ASCII digits, super/subscript digits and full-width digits.

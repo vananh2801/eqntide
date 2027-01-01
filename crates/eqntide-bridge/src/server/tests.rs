@@ -64,11 +64,16 @@ fn send_raw_http(addr: SocketAddr, req: &str) -> RawHttpResponse {
     stream
         .read_to_end(&mut response_bytes)
         .expect("read response");
-    let response_str = String::from_utf8_lossy(&response_bytes);
+    parse_http_response(&response_bytes)
+}
 
-    let (head, body) = response_str
-        .split_once("\r\n\r\n")
-        .unwrap_or((&response_str, ""));
+fn parse_http_response(response_bytes: &[u8]) -> RawHttpResponse {
+    let header_end = response_bytes
+        .windows(4)
+        .position(|part| part == b"\r\n\r\n")
+        .expect("HTTP header terminator");
+    let head = String::from_utf8_lossy(&response_bytes[..header_end]);
+    let payload = &response_bytes[header_end + 4..];
     let mut lines = head.lines();
     let status_line = lines.next().unwrap_or("");
     let status: u16 = status_line
@@ -84,11 +89,32 @@ fn send_raw_http(addr: SocketAddr, req: &str) -> RawHttpResponse {
         }
     }
 
+    // Long TeX logs can trigger chunking in the middle of a UTF-8 character.
+    let body = if headers
+        .get("transfer-encoding")
+        .is_some_and(|encoding| encoding.eq_ignore_ascii_case("chunked"))
+    {
+        let mut decoded = String::new();
+        chunked_transfer::Decoder::new(payload)
+            .read_to_string(&mut decoded)
+            .expect("decode chunked HTTP response");
+        decoded
+    } else {
+        String::from_utf8_lossy(payload).into_owned()
+    };
     RawHttpResponse {
         status,
         headers,
-        body: body.to_string(),
+        body,
     }
+}
+
+#[test]
+fn chunked_http_response_can_split_a_utf8_character() {
+    let response = parse_http_response(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n\xce\r\n1\r\n\xa9\r\n0\r\n\r\n",
+    );
+    assert_eq!(response.body, "Ω");
 }
 
 #[test]
@@ -3204,7 +3230,22 @@ fn session_open_and_update_preserve_committed_latex_and_reuse_single_mtef_stream
     let addr = server_handle.addr();
     let token = server_handle.auth_token().to_owned();
 
-    let source = r"\mathit{ABC}+\mathrm{kg/m}";
+    for source in [
+        r"\mathit{ABC}+\mathrm{kg/m}",
+        r"\qty{4.7}{\kilo\ohm}",
+        r"\pdv{f}{x}{y}",
+    ] {
+        check_insert_edit_toggle(addr, &token, source, source);
+    }
+    check_insert_edit_toggle(
+        addr,
+        &token,
+        r"\vb{F}=\qty{5}{\newton}",
+        r"\mathbf{F}=\qty{5}{\newton}",
+    );
+}
+
+fn check_insert_edit_toggle(addr: SocketAddr, token: &str, source: &str, expected: &str) {
     let mathml = eqntide::latex::parse_latex_to_mathml(source)
         .unwrap()
         .to_xml();
@@ -3250,7 +3291,7 @@ fn session_open_and_update_preserve_committed_latex_and_reuse_single_mtef_stream
     let result: SessionWaitResponse = serde_json::from_str(&wait_resp.body).unwrap();
     assert_eq!(result.status, "ready");
     let result = result.output.unwrap();
-    assert_eq!(result.latex.as_deref(), Some(source));
+    assert_eq!(result.latex.as_deref(), Some(expected));
 
     let flat_opc = result.flat_opc;
     let emf_path = result.emf_path.expect("saved emf path");
@@ -3258,7 +3299,7 @@ fn session_open_and_update_preserve_committed_latex_and_reuse_single_mtef_stream
     std::fs::remove_file(&emf_path).unwrap();
 
     let decoded_flat_opc = eqntide::flat_opc_to_decoded(&flat_opc).unwrap();
-    assert_eq!(decoded_flat_opc.verified_source.as_deref(), Some(source));
+    assert_eq!(decoded_flat_opc.verified_source.as_deref(), Some(expected));
 
     let standalone_mtef = eqntide::extract_mtef_from_emf(&standalone_emf).unwrap();
     let root = eqntide::xml::parse(flat_opc.as_bytes()).unwrap();
@@ -3303,7 +3344,7 @@ fn session_open_and_update_preserve_committed_latex_and_reuse_single_mtef_stream
     let edit_open_resp = send_raw_http(addr, &edit_open_req);
     assert_eq!(edit_open_resp.status, 200);
     let edit_open_res: SessionOpenResponse = serde_json::from_str(&edit_open_resp.body).unwrap();
-    assert_eq!(edit_open_res.latex.as_deref(), Some(source));
+    assert_eq!(edit_open_res.latex.as_deref(), Some(expected));
     let edit_id = edit_open_res.session_id;
 
     let stale_update_payload = serde_json::json!({
@@ -3339,6 +3380,22 @@ fn session_open_and_update_preserve_committed_latex_and_reuse_single_mtef_stream
         &fallback_decoded.math
     ));
 
+    let toggle =
+        serde_json::json!({"from":"flat_opc_mathtype","to":"latex","data":flat_opc}).to_string();
+    let request=format!(
+        "POST /convert/snippet HTTP/1.1\r\nHost: {addr}\r\n{BRIDGE_TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{toggle}",toggle.len());
+    let response = send_raw_http(addr, &request);
+    assert_eq!(response.status, 200);
+    let result: ConvertSnippetResponse = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(result.result, expected);
+}
+
+#[test]
+fn session_update_keeps_legacy_and_delimited_sources() {
+    let server_handle =
+        start_bridge_server(BridgeServerConfig::new("127.0.0.1:0")).expect("start test server");
+    let addr = server_handle.addr();
+    let token = server_handle.auth_token().to_owned();
     // Legacy MathML-only update payload without `latex` stays compatible and reopens comment-free.
     let raw_math = eqntide::latex::parse_latex_to_mathml("x+1").unwrap();
     let raw_mtef = eqntide::mtef::build_mtef(&eqntide::mathml_to_mtef_bytes(&raw_math).unwrap());

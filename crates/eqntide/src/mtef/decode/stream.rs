@@ -10,6 +10,8 @@ pub(super) struct ByteStream<'a> {
     pos: usize,
     nibble: Option<u8>,
     limit_exceeded: bool,
+    /// Flags of explicit FONT_STYLE_DEF records in stream order.
+    pub(super) font_styles: Vec<u8>,
 }
 
 impl<'a> ByteStream<'a> {
@@ -20,6 +22,7 @@ impl<'a> ByteStream<'a> {
             pos: 0,
             nibble: None,
             limit_exceeded: false,
+            font_styles: Vec::new(),
         }
     }
 

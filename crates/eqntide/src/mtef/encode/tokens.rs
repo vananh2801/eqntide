@@ -185,7 +185,7 @@ fn is_literal_text_char(ch: char, variant: Option<&str>) -> bool {
     !(ch.is_ascii_digit() && matches!(variant, Some("bold" | "bold-italic" | "double-struck")))
 }
 
-/// Encode an `<mspace>` node using MT Extra space glyph codes.
+/// MathType renders spacing codes with fnSPACE. MT Extra shows a missing glyph.
 pub(super) fn encode_mspace(node: &MathNode) -> Vec<u8> {
     let width = crate::symbols::misc::space_width_em(node.attr("width").unwrap_or("0"));
     let code = match width {
@@ -196,5 +196,5 @@ pub(super) fn encode_mspace(node: &MathNode) -> Vec<u8> {
         w if (w - 2.0).abs() < 0.00001 => 0xEF06,
         _ => 0xEF08,
     };
-    char_record(TF_MTEXTRA, code)
+    char_record(TF_SPACE, code)
 }

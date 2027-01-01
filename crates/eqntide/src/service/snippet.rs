@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::docx::pptx_omml::build_omml_pptx;
-use crate::{mathml_to_mtef_bytes, mathml_to_omml_xml, render_emf_with_mtef, render_preview};
+use crate::{mathml_to_omml_xml, render_emf_with_source, render_preview};
 
 /// Convert a single equation snippet between supported formats (`omml`, `mathtype`,
 /// `flat_opc_*`, `mathml`, `latex`, `emf`, `png`, `picture`, `pptx_omml`).
@@ -23,7 +23,7 @@ pub fn convert_snippet(
     })?;
     let math = decoded.math;
     let verified_source = decoded.verified_source;
-    let display_math = crate::apply_symbol_notation(&math, req.symbol_notation);
+    let display_math = || crate::apply_symbol_notation(&math, req.symbol_notation);
     let mut response = ConvertSnippetResponse {
         result: String::new(),
         target_mode: None,
@@ -101,16 +101,19 @@ pub fn convert_snippet(
                     format!("{reason} is not supported in MathType"),
                 ));
             }
-            let mtef = build_optional_mtef(&math, req.symbol_notation, verified_source.as_deref());
-            let pic = render_emf_with_mtef(&display_math, req.font_pt, mtef.as_deref()).map_err(
-                |err| {
-                    ServiceError::new(
-                        ServiceErrorKind::Execution,
-                        format!("EMF render failed: {err}"),
-                    )
-                },
-            )?;
-            let png = render_preview(&display_math, req.font_pt).map_err(|err| {
+            let pic = crate::render::emf::render_editable_emf(
+                &math,
+                req.font_pt,
+                req.symbol_notation,
+                verified_source.as_deref(),
+            )
+            .map_err(|err| {
+                ServiceError::new(
+                    ServiceErrorKind::Execution,
+                    format!("EMF render failed: {err}"),
+                )
+            })?;
+            let png = render_preview(&display_math(), req.font_pt).map_err(|err| {
                 ServiceError::new(
                     ServiceErrorKind::Execution,
                     format!("PNG render failed: {err}"),
@@ -177,13 +180,15 @@ pub fn convert_snippet(
         }
         "mathml" => Ok(math.to_xml()),
         "latex" => Ok(verified_source.unwrap_or_else(|| math.to_latex())),
-        "emf" | "emf_base64" => {
-            let mtef = build_optional_mtef(&math, req.symbol_notation, verified_source.as_deref());
-            render_emf_with_mtef(&display_math, req.font_pt, mtef.as_deref())
-                .map(|pic| base64_encode(&pic.emf))
-        }
+        "emf" | "emf_base64" => render_emf_with_source(
+            &math,
+            req.font_pt,
+            req.symbol_notation,
+            verified_source.as_deref(),
+        )
+        .map(|pic| base64_encode(&pic.emf)),
         "png" | "png_base64" => {
-            render_preview(&display_math, req.font_pt).map(|pic| base64_encode(&pic.png))
+            render_preview(&display_math(), req.font_pt).map(|pic| base64_encode(&pic.png))
         }
         other => {
             return Err(ServiceError::new(
@@ -199,16 +204,4 @@ pub fn convert_snippet(
         )
     })?;
     Ok(response)
-}
-
-fn build_optional_mtef(
-    math: &crate::MathNode,
-    notation: crate::SymbolNotation,
-    committed_source: Option<&str>,
-) -> Option<Vec<u8>> {
-    let selected = crate::mtef::select_tex_source(committed_source, math);
-    mathml_to_mtef_bytes(math)
-        .ok()
-        .filter(|records| !records.is_empty())
-        .map(|records| crate::mtef::build_mtef_with_source(&records, notation, selected.as_deref()))
 }

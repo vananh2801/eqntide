@@ -1,6 +1,7 @@
 //! Framing, selection and Unicode-handling tests for the source comment writer.
 
 use super::*;
+use crate::mtef::decode::source_matches_body;
 use crate::mtef::decode::{read_tex_source, verified_tex_source, TexSource};
 use crate::mtef::{build_mtef, build_mtef_with_notation, build_mtef_with_source};
 use crate::SymbolNotation;
@@ -143,4 +144,30 @@ fn non_ascii_sources_are_never_written_or_substituted() {
     // The body keeps the Vietnamese text regardless.
     let decoded = crate::mtef::mtef_to_mathml(&stream).unwrap();
     assert!(decoded.to_latex().contains("điều kiện 1"));
+}
+
+#[test]
+fn canonical_comments_are_written_and_legacy_comments_are_checked_first() {
+    let original = r"\vb{F}\le\qty{5}{\newton}";
+    let canonical = r"\mathbf{F}\leq\qty{5}{\newton}";
+    let body = records(original);
+    let output = build_mtef_with_source(&body, SymbolNotation::Ams, Some(original));
+    assert_eq!(
+        read_tex_source(&output),
+        TexSource::Present(canonical.into())
+    );
+    assert_eq!(verified_tex_source(&output).as_deref(), Some(canonical));
+
+    // Simulate a pre-normalization writer independently of the current comment encoder.
+    let mut legacy = build_mtef(&body);
+    let length = (TEX_INPUT_LANGUAGE_KEY.len() + original.len() + 2) as u8;
+    legacy.splice(HEADER_LEN..HEADER_LEN, expected_record(&[length], original));
+    assert_eq!(verified_tex_source(&legacy).as_deref(), Some(canonical));
+    let digit = legacy
+        .iter()
+        .skip(HEADER_LEN)
+        .position(|byte| *byte == b'5')
+        .unwrap();
+    legacy[HEADER_LEN + digit] = b'7';
+    assert_eq!(verified_tex_source(&legacy), None);
 }

@@ -281,7 +281,13 @@ pub fn build_mtef_with_source(
     if let Some(comment) = source.and_then(comment::tex_comment_record) {
         out.extend(comment);
     }
-    out.extend_from_slice(font_defs);
+    if body_bytes.windows(3).any(|window| {
+        window[0] == 2 && window[1] & !1 == 0 && window[2] == TF_BOLD_ITALIC.wrapping_add(128)
+    }) {
+        append_bold_italic_defs(&mut out, font_defs);
+    } else {
+        out.extend_from_slice(font_defs);
+    }
     // main line: FULL + LINE + content + END
     out.extend_from_slice(FULL);
     out.extend(line(false));
@@ -318,6 +324,39 @@ pub fn wrap_equation_native(mtef_data: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&[0u8; 16]);
     out.extend_from_slice(mtef_data);
     out
+}
+
+/// Insert an explicit font before the style table without renumbering other styles.
+fn append_bold_italic_defs(out: &mut Vec<u8>, defs: &[u8]) {
+    let (font_index, style_count) = match defs {
+        [] => (1, 0),
+        EUCLID_FONT_DEFS => (4, 5),
+        EUCLID_AND_TEXTBOOK_FONT_DEFS => (6, 7),
+        EUCLID_AND_MS_GOTHIC_FONT_DEFS => (5, 7),
+        _ => (5, 6),
+    };
+    let (fonts, styles) = defs.split_at(defs.len() - style_count * 3);
+    // WinAllCodePages follows the optional three Euclid encodings.
+    if font_index == 1 {
+        out.extend_from_slice(b"\x13WinAllCodePages\0");
+    } else if font_index == 4 {
+        let split = fonts
+            .iter()
+            .position(|byte| *byte == 0x11)
+            .expect("Euclid font table");
+        out.extend_from_slice(&fonts[..split]);
+        out.extend_from_slice(b"\x13WinAllCodePages\0");
+        out.extend_from_slice(&fonts[split..]);
+    } else {
+        out.extend_from_slice(fonts);
+    }
+    out.extend_from_slice(&[0x11, if font_index == 1 { 5 } else { 8 }]);
+    out.extend_from_slice(b"Times New Roman\0");
+    out.extend_from_slice(styles);
+    for _ in style_count..7 {
+        out.extend_from_slice(&[0x08, font_index, 0]);
+    }
+    out.extend_from_slice(&[0x08, font_index, 3]);
 }
 
 /// Check for explicit Euclid CHAR records with 8-bit font positions.

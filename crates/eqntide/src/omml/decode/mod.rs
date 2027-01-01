@@ -48,7 +48,20 @@ impl OmmlConverter {
         }
         self.depth += 1;
         let result = if node.local == "r" {
-            out.extend(runs::decode_run(node));
+            let tokens = runs::decode_run(node);
+            // Word stores angular minutes and seconds as a separate prime run.
+            let order = out
+                .last()
+                .filter(|base| base.tag == "mn")
+                .filter(|_| tokens.iter().all(|part| part.tag != "mtext"))
+                .and_then(|_| crate::symbols::prime_order(&get_text(node)));
+            if let Some(order @ 1..=3) = order {
+                let mark = ["′", "″", "‴"][usize::from(order) - 1];
+                let base = out.pop().expect("numeric base checked above");
+                out.push(mel("msup", vec![base, MathNode::leaf("mo", mark)]));
+            } else {
+                out.extend(tokens);
+            }
             Ok(())
         } else {
             self.dispatch_inner(node).map(|maybe_node| {

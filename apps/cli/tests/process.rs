@@ -68,3 +68,29 @@ fn executable_rejects_font_sizes_outside_the_service_bounds() {
             .contains("font size must be between 1.0 and 200.0 points"));
     }
 }
+
+#[test]
+fn physics_worksheet_from_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = dir.path().join("Vật lý.docx");
+    std::fs::write(&input, eqntide::docx::test_support::physics_worksheet()).unwrap();
+    for (target, found) in [("mathtype", 4), ("omml", 3)] {
+        let output = dir.path().join(format!("{target}.docx"));
+        let result = Command::new(env!("CARGO_BIN_EXE_eqntide-cli"))
+            .arg(&input)
+            .args(["--to", target, "--output"])
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains(&format!("Converted 3/{found}")),
+            "{result:?}"
+        );
+        eqntide::docx::test_support::assert_physics_worksheet(
+            &std::fs::read(&output).unwrap(),
+            target,
+        );
+        input = output;
+    }
+}

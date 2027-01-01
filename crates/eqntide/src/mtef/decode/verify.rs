@@ -47,7 +47,7 @@ pub(crate) fn verified_source_for_body(data: &[u8], body: &MathNode) -> Option<S
     let TexSource::Present(source) = read_tex_source(data) else {
         return None;
     };
-    source_matches_body(&source, body).then_some(source)
+    crate::latex::verified_export_source(&source, body)
 }
 
 /// Return the committed source of an MTEF stream when it agrees with the stream's body.
@@ -65,7 +65,18 @@ pub(crate) fn source_matches_body(source: &str, body: &MathNode) -> bool {
     let Ok(parsed) = crate::latex::parse_latex_to_mathml(source) else {
         return false;
     };
-    trees_match(&parsed, body)
+    if !trees_match(&parsed, body) {
+        return false;
+    }
+    // A removed or moved measurement gap must invalidate a stale package command.
+    let has_units = source.split('\\').skip(1).any(|tail| {
+        let name = tail
+            .split(|ch: char| !ch.is_ascii_alphabetic())
+            .next()
+            .unwrap_or_default();
+        matches!(name, "qty" | "SI" | "unit" | "si")
+    });
+    !has_units || measurement_gaps(&parsed) == measurement_gaps(body)
 }
 
 /// Return whether two [`MathNode`] trees reduce to identical non-empty normalized token streams.
@@ -83,7 +94,20 @@ pub(crate) fn collect_tokens_and_spans(root: &MathNode) -> Option<(Vec<Token>, N
     Some((tokens, span))
 }
 
-/// Flatten a tree into tokens, or `None` when it exceeds [`MAX_TOKENS`].
+/// Compare measurement spacing across different run and group boundaries.
+fn measurement_gaps(math: &MathNode) -> Vec<(usize, Option<&str>)> {
+    let mut positions = Vec::new();
+    let mut offset = 0;
+    for node in math.iter() {
+        if node.tag == "mspace" {
+            positions.push((offset, node.attr("width")));
+        } else {
+            offset += node.text.chars().filter(|ch| !ch.is_whitespace()).count();
+        }
+    }
+    positions
+}
+
 fn normalize(root: &MathNode) -> Option<Vec<Token>> {
     let mut tokens = Vec::new();
     flatten_with_spans(root, None, &mut tokens).map(|_| tokens)
@@ -126,10 +150,17 @@ fn flatten_with_spans(
 
 fn push_leaf(node: &MathNode, variant: Option<&str>, out: &mut Vec<Token>) {
     let is_text = node.tag == "mtext";
+    // Only fence templates use these alternate glyphs. Keep parallel relations distinct.
+    let fence = node.tag == "mo"
+        && node.attr("stretchy") == Some("true")
+        && matches!(node.attr("form"), Some("prefix" | "postfix"));
     let is_function_name =
         node.tag == "mi" && node.text.chars().count() > 1 && is_function(&node.text);
     for ch in node.text.chars() {
         let ch = match ch {
+            '〈' if fence => '⟨',
+            '〉' if fence => '⟩',
+            '∥' if fence => '‖',
             '\u{00A0}' => ' ',
             '-' => '\u{2212}',
             other => other,
@@ -149,6 +180,13 @@ fn char_style(ch: char, variant: Option<&str>, upright_by_default: bool) -> Styl
     }
     if !ch.is_alphabetic() {
         return Style::Plain;
+    }
+    if variant == Some("bold-italic")
+        && (ch.is_ascii_alphabetic()
+            || crate::symbols::is_greek_lower(ch)
+            || crate::symbols::is_greek_upper(ch))
+    {
+        return Style::Other("bold-italic".into());
     }
     if bold {
         return Style::Bold;

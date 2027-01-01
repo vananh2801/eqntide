@@ -23,6 +23,8 @@ fn extract_flat_opc_binary_part(flat_opc: &str, content_type: &str) -> Vec<u8> {
 #[test]
 fn convert_snippet_and_batch_toggle_preserve_explicit_scopes_and_embed_matching_mtef() {
     for source in [
+        r"\qty{4.7}{\kilo\ohm}",
+        r"\qty{1.602e-19}{\coulomb}",
         r"\mathit{ABC}",
         r"\mathrm{kg/m}",
         r"\mathbf{(c.g.c)}",

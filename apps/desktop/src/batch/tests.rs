@@ -955,3 +955,27 @@ fn desktop_batch_mathtype_embeds_verified_ascii_source_and_omits_non_ascii_comme
     );
     assert_eq!(decoded_sources[1], None);
 }
+
+#[test]
+fn physics_worksheet_batch_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut path = dir.path().join("Vật lý.docx");
+    std::fs::write(&path, eqntide::docx::test_support::physics_worksheet()).unwrap();
+    for (target, found, skipped) in [("mathtype", 4, 1), ("omml", 3, 0)] {
+        let result = convert_one(&path, target, None, false).unwrap();
+        assert_eq!(
+            (
+                result.found,
+                result.converted,
+                result.skipped,
+                result.errors
+            ),
+            (found, 3, skipped, 0)
+        );
+        path = output_path(&path, target);
+        eqntide::docx::test_support::assert_physics_worksheet(
+            &std::fs::read(&path).unwrap(),
+            target,
+        );
+    }
+}

@@ -41,6 +41,16 @@ fn space_only_text_emits_text_space_records() {
 }
 
 #[test]
+fn thin_space_matches_native_mathtype_quantity_record() {
+    // MathType 7.12.2 wrote this CHAR between 8.2 and kΩ in Word.
+    let native = [0x02, 0x00, 0x98, 0x02, 0xEF];
+    let math = MathNode::parse(r#"<math><mspace width="0.166667em"/></math>"#).unwrap();
+    assert_eq!(mathml_to_mtef_bytes(&math).unwrap(), native);
+    let (face, code) = crate::mtef::map_char_with_variant('\u{2009}', None, TF_TEXT);
+    assert_eq!(char_record(face, code), native);
+}
+
+#[test]
 fn palette_spacing_fraction_and_matrix_variants_survive_mtef() {
     for width in ["0.166667em", "0.222222em", "0.277778em", "1em", "2em"] {
         let math = MathNode::parse(&format!(

@@ -1378,6 +1378,7 @@ dependencies = [
 name = "eqntide-bridge"
 version = "1.18.0"
 dependencies = [
+ "chunked_transfer",
  "eqntide",
  "log",
  "rayon",

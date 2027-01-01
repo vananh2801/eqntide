@@ -34,6 +34,7 @@ serde_json = { workspace = true }
 winresource = "0.1"
 
 [dev-dependencies]
+eqntide = { workspace = true, features = ["test-support"] }
 directories = { workspace = true }
 zip = { workspace = true }
 

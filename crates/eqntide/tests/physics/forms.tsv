@@ -1,0 +1,58 @@
+siunitx	\qty{9.81}{\metre\per\second\squared}	9.81\,\mathrm{m}\,\mathrm{s}^{-2}
+siunitx	\SI{9.81}{\metre\per\second\squared}	9.81\,\mathrm{m}\,\mathrm{s}^{-2}
+siunitx	\qty[per-mode=symbol]{9.81}{\metre\per\second\squared}	9.81\,\mathrm{m/s^{2}}
+siunitx	\qty{9.81}{m/s^2}	9.81\,\mathrm{m/s^{2}}
+siunitx	m=\qty{2}{\kilogram}	m=2\,\mathrm{kg}
+siunitx	\unit{kg.m.s^{-2}}	\mathrm{kg}\,\mathrm{m}\,\mathrm{s}^{-2}
+siunitx	\si{\kilo\ohm}	\mathrm{k\Omega}
+siunitx	\unit{\micro\farad}	\mathrm{\mu F}
+siunitx	\unit{mW}	\mathrm{mW}
+siunitx	\unit{MW}	\mathrm{MW}
+siunitx	\qty{25}{\degreeCelsius}	25\,^\circ\mathrm{C}
+siunitx	\ang{25}	25^\circ
+siunitx	\qty[output-decimal-marker={,}]{9.81}{m/s^2}	9{,}81\,\mathrm{m/s^{2}}
+siunitx	\num[output-decimal-marker={,}]{9,81}	9{,}81
+siunitx	\qty{1.602e-19}{\coulomb}	1.602\times 10^{-19}\,\mathrm{C}
+siunitx	\num{3.00e8}	3.00\times 10^{8}
+siunitx	\qty{12.3(4)}{\metre}	12.3(4)\,\mathrm{m}
+siunitx	\ang{30;15;20}	30^\circ 15'20''
+siunitx	\qty{4.7}{\kilo\ohm}	4.7\,\mathrm{k\Omega}
+siunitx	\qty{220}{\volt}	220\,\mathrm{V}
+siunitx	\qty{6.02e23}{\per\mole}	6.02\times 10^{23}\,\mathrm{mol}^{-1}
+physics	\dv{x}{t}	\frac{\mathrm{d}x}{\mathrm{d}t}
+physics	\dv[2]{x}{t}	\frac{\mathrm{d}^{2}x}{\mathrm{d}t^{2}}
+physics	\pdv{U}{x}	\frac{\partial U}{\partial x}
+physics	\pdv[2]{f}{x}	\frac{\partial^{2}f}{\partial x^{2}}
+physics	\pdv{f}{x}{y}	\frac{\partial^{2}f}{\partial x\partial y}
+amsmath	\vec{F}=m\vec{a}	\overrightarrow{F}=m\overrightarrow{a}
+physics	\vb{F}=m\vb{a}	\mathbf{F}=m\mathbf{a}
+physics	\vb*{\omega}	\boldsymbol{\omega}
+bm	\bm{\alpha}	\boldsymbol{\alpha}
+amsmath	\dot{x}+\ddot{x}	\dot{x}+\ddot{x}
+physics	\int v\,\dd{t}	\int v\,\mathrm{d}t
+physics	\grad V	\nabla V
+physics	\divergence\vb{E}	\nabla\cdot\mathbf{E}
+physics	\curl\vb{B}	\nabla\times\mathbf{B}
+physics	\abs{x}	\left|x\right|
+physics	\norm{\vb{v}}	\left\Vert\mathbf{v}\right\Vert
+physics	\quantity(\frac{a}{b})	\left(\frac{a}{b}\right)
+physics	\bra{\psi}	\left\langle\psi\right|
+physics	\ket{\phi}	\left|\phi\right\rangle
+physics	\braket{\psi}{\phi}	\left\langle\psi|\phi\right\rangle
+braket	\braket{\psi|\phi}	\langle\psi|\phi\rangle
+braket	\Braket{\psi|A|\phi}	\left\langle\psi|A|\phi\right\rangle
+physics	\expval{\hat{H}}{\psi}	\left\langle\psi|\hat{H}|\psi\right\rangle
+physics	\comm{\hat{x}}{\hat{p}}	\left[\hat{x},\hat{p}\right]
+amsmath	{}^{235}_{92}\mathrm{U}	\prescript{235}{92}{\mathrm{U}}
+mathtools	\prescript{235}{92}{\mathrm{U}}	\prescript{235}{92}{\mathrm{U}}
+mhchem	\ce{^{235}_{92}U}	\prescript{235}{92}{\mathrm{U}}
+mhchem	\ce{^{238}_{92}U -> ^{234}_{90}Th + ^{4}_{2}He}	\prescript{238}{92}{\mathrm{U}}\rightarrow\prescript{234}{90}{\mathrm{Th}}+\prescript{4}{2}{\mathrm{He}}
+amsmath	a\div b	a\div b
+amsmath	U=RI	U=RI
+amsmath	x=A\cos(\omega t+\phi)	x=A\cos(\omega t+\phi)
+amsmath	\frac{1}{f}=\frac{1}{u}+\frac{1}{v}	\frac{1}{f}=\frac{1}{u}+\frac{1}{v}
+amsmath	pV=nRT	pV=nRT
+amsmath	E=mc^2	E=mc^2
+amsmath	\hbar	\hbar
+amsmath	E=\hbar\omega	E=\hbar\omega
+physics	\vb*{v}	\boldsymbol{v}

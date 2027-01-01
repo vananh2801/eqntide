@@ -10,11 +10,16 @@ impl OmmlConverter {
     /// Decode a character accent above its base.
     pub(super) fn handle_acc(&mut self, node: &Element) -> Result<MathNode> {
         let acc_char = m_val(node.find(NS_M, "accPr"), "chr", Some("^")).unwrap_or_default();
+        // Word uses combining marks where the math tree uses standalone accents.
+        let mark = match acc_char.as_str() {
+            "\u{20D7}" => "→",
+            "\u{0307}" => "˙",
+            "\u{0308}" => "¨",
+            "\u{0302}" => "^",
+            other => other,
+        };
         let base = self.child_mrow(node, "e")?;
-        let mut accent = mel(
-            "mover",
-            vec![unwrap_mrow(base), MathNode::leaf("mo", &acc_char)],
-        );
+        let mut accent = mel("mover", vec![unwrap_mrow(base), MathNode::leaf("mo", mark)]);
         accent.set_attr("accent", "true");
         Ok(accent)
     }

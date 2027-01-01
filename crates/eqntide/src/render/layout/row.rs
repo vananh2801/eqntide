@@ -449,7 +449,7 @@ impl Layout {
                     is_table: false,
                     is_large_op: false,
                 });
-            } else if is_latin_letter(ch) {
+            } else if is_latin_letter(ch) || (is_greek_lower(ch) && variant == Some("normal")) {
                 let face = if variant == Some("normal") {
                     Face::Function
                 } else {
@@ -548,8 +548,24 @@ impl Layout {
     }
 }
 
-/// Find the font glyph for a styled ASCII letter or digit.
+/// Find the font glyph for a styled letter or digit.
 fn unicode_math_styled_char(ch: char, mathvariant: Option<&str>) -> Option<char> {
+    if mathvariant == Some("bold-italic") {
+        let code = match ch {
+            'A'..='Z' => 0x1D468 + (ch as u32 - 'A' as u32),
+            'a'..='z' => 0x1D482 + (ch as u32 - 'a' as u32),
+            'Α'..='Ω' if ch != '\u{03A2}' => 0x1D71C + (ch as u32 - 'Α' as u32),
+            'α'..='ω' => 0x1D736 + (ch as u32 - 'α' as u32),
+            'ϵ' => 0x1D750,
+            'ϑ' => 0x1D751,
+            'ϰ' => 0x1D752,
+            'ϕ' => 0x1D753,
+            'ϱ' => 0x1D754,
+            'ϖ' => 0x1D755,
+            _ => return None,
+        };
+        return char::from_u32(code);
+    }
     let alphabet = match mathvariant? {
         "double-struck" => StyledAlphabet::DoubleStruck,
         "fraktur" | "bold-fraktur" => StyledAlphabet::Fraktur,

@@ -3,6 +3,12 @@
 use crate::MathNode;
 use std::io::{Cursor, Write};
 
+const WORKSHEET_FORMS: [&str; 3] = [
+    r"g=\qty[output-decimal-marker={,}]{9.81}{m/s^2}",
+    r"\vec{F}=m\vec{a}",
+    r"\pdv{f}{x}{y}",
+];
+
 /// Native equation markup for synthetic document fixtures.
 pub const NATIVE: &str = "<m:oMath><m:r><m:t>native</m:t></m:r></m:oMath>";
 /// Legacy equation markup for synthetic document fixtures.
@@ -108,4 +114,71 @@ pub fn corrupt_legacy_document() -> Vec<u8> {
     let mut package = super::package::Package::read(&source_package(LEGACY)).unwrap();
     package.set("word/embeddings/oleObject3.bin", b"CORRUPT-LEGACY".to_vec());
     package.write().unwrap()
+}
+
+/// Build a Vietnamese worksheet with three supported equations and a struck box.
+pub fn physics_worksheet() -> Vec<u8> {
+    let mut body = String::from("<w:r><w:t>Bài tập Vật lý</w:t></w:r>");
+    for source in WORKSHEET_FORMS {
+        let math = crate::latex::parse_latex_to_mathml(source).unwrap();
+        body.push_str(&crate::mathml_to_omml_xml(&math).unwrap());
+    }
+    body.push_str(r#"<m:oMath><m:borderBox><m:borderBoxPr><m:hideTop m:val="1"/><m:hideBot m:val="1"/><m:hideLeft m:val="1"/><m:hideRight m:val="1"/><m:strikeV m:val="1"/></m:borderBoxPr><m:e><m:r><m:t>y</m:t></m:r></m:e></m:borderBox></m:oMath><w:r><w:t>Đáp án</w:t></w:r>"#);
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name,data) in [
+        ("[Content_Types].xml",r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.to_owned()),
+        ("word/document.xml",document(&body))
+    ]{
+        archive.start_file(name,zip::write::SimpleFileOptions::default()).unwrap();
+        archive.write_all(data.as_bytes()).unwrap();
+    }
+    archive.finish().unwrap().into_inner()
+}
+
+/// Verify paired equation payloads, text and ordered mathematical content.
+pub fn assert_physics_worksheet(data: &[u8], target: &str) {
+    let package = super::package::Package::read(data).unwrap();
+    let xml = package.get("word/document.xml").unwrap();
+    let text = std::str::from_utf8(xml).unwrap();
+    for token in ["Bài tập Vật lý", "Đáp án", "strikeV", ">y<"] {
+        assert!(text.contains(token), "{token}");
+    }
+    let doc = crate::xml::parse(xml).unwrap();
+    let equations: Vec<_> = doc
+        .iter()
+        .into_iter()
+        .filter(|node| node.is(crate::omml::decode::NS_M, "oMath"))
+        .collect();
+    if target == "mathtype" {
+        assert_eq!(equations.len(), 1);
+        let mut records = Vec::new();
+        let mut previews = Vec::new();
+        for path in package.part_names() {
+            if path.ends_with(".bin") {
+                records.push(crate::extract_mtef_from_ole(package.get(&path).unwrap()).unwrap());
+            }
+            if path.ends_with(".emf") {
+                previews.push(crate::extract_mtef_from_emf(package.get(&path).unwrap()).unwrap());
+            }
+        }
+        assert_eq!(records.len(), 3);
+        assert_eq!(previews.len(), 3);
+        for bytes in records {
+            assert!(previews.contains(&bytes));
+            assert!(crate::mtef_to_mathml(&bytes).is_some());
+        }
+    } else {
+        assert_eq!(equations.len(), 4);
+        for (source, node) in WORKSHEET_FORMS.into_iter().zip(equations) {
+            let math = crate::omml_to_mathml(node).unwrap();
+            assert!(
+                crate::latex::is_verified_latex(source, &math),
+                "{source} vs {}",
+                math.to_latex()
+            );
+            if source.starts_with("g=") {
+                assert!(!math.find_all("mspace").is_empty());
+            }
+        }
+    }
 }

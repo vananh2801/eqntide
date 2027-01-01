@@ -1,6 +1,7 @@
 //! OMML text runs, normal-text formatting, and math token classification.
 
 use crate::mathml::MathNode;
+use crate::symbols::misc::unicode_space_em;
 use crate::symbols::operators::{
     is_big_op, is_integral, OMML_OPERATOR_ALIASES as OP_ALIASES, OMML_OPERATOR_CHARS as OPS,
 };
@@ -53,19 +54,6 @@ pub(super) fn decode_run(node: &Element) -> Vec<MathNode> {
     }
     let r_pr = node.find(NS_M, "rPr");
     let is_nor = m_bool(r_pr, "nor");
-    if !is_nor
-        && text
-            .chars()
-            .all(|ch| crate::symbols::misc::unicode_space_em(ch).is_some())
-    {
-        let width: f32 = text
-            .chars()
-            .filter_map(crate::symbols::misc::unicode_space_em)
-            .sum();
-        let mut space = MathNode::new("mspace");
-        space.set_attr("width", &format!("{width:.6}em"));
-        return vec![space];
-    }
     let sty = m_val(r_pr, "sty", None);
     let scr = m_val(r_pr, "scr", None);
     let is_text_space = |ch| matches!(ch, ' ' | '\u{00A0}');
@@ -102,16 +90,41 @@ pub(super) fn decode_run(node: &Element) -> Vec<MathNode> {
         _ => None,
     };
 
-    let mut tokens = tokenize_math_run(&text);
+    // Word merges adjacent runs of the same style on save, including unit gaps.
+    let mut tokens = Vec::new();
+    let mut start = 0;
+    let mut gap = 0.0;
+    for (offset, character) in text.char_indices() {
+        if let Some(width) = unicode_space_em(character) {
+            tokens.extend(tokenize_math_run(&text[start..offset]));
+            gap += width;
+            start = offset + character.len_utf8();
+        } else if gap > 0.0 {
+            tokens.push(math_space(gap));
+            gap = 0.0;
+        }
+    }
+    if gap > 0.0 {
+        tokens.push(math_space(gap));
+    }
+    tokens.extend(tokenize_math_run(&text[start..]));
     if tokens.is_empty() {
         tokens.push(MathNode::leaf("mi", &text));
     }
     if let Some(variant_name) = variant {
         for token in &mut tokens {
-            token.set_attr("mathvariant", variant_name);
+            if token.tag != "mspace" {
+                token.set_attr("mathvariant", variant_name);
+            }
         }
     }
     tokens
+}
+
+fn math_space(width: f32) -> MathNode {
+    let mut space = MathNode::new("mspace");
+    space.set_attr("width", &format!("{width:.6}em"));
+    space
 }
 
 fn normal_text_variant(

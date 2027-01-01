@@ -85,6 +85,14 @@ fn apply_mover_to_list_depth(objects: &mut Vec<MtefObj>, depth: usize) {
                     idx -= 1;
                     vec![base]
                 }
+            } else if is_digit(&objects[base_idx]) {
+                // A multi-digit base such as 10 in scientific notation spans CHAR records.
+                let mut start = base_idx;
+                while start > 0 && is_digit(&objects[start - 1]) {
+                    start -= 1;
+                }
+                idx -= base_idx + 1 - start;
+                objects.drain(start..=base_idx).collect()
             } else if function_char(&objects[base_idx]).is_some() {
                 let mut start = base_idx;
                 while start > 0 && function_char(&objects[start - 1]).is_some() {
@@ -193,6 +201,19 @@ fn apply_mover_to_list_depth(objects: &mut Vec<MtefObj>, depth: usize) {
                     }
                     vec![objects.remove(following_idx)]
                 }
+            } else if function_char(&objects[following_idx])
+                .is_some_and(|ch| ch.is_ascii_uppercase())
+                && objects
+                    .get(following_idx + 1)
+                    .and_then(function_char)
+                    .is_some_and(|ch| ch.is_ascii_lowercase())
+                && objects
+                    .get(following_idx + 2)
+                    .and_then(function_char)
+                    .is_none()
+            {
+                // Keep both upright letters of a nuclide symbol together.
+                objects.drain(following_idx..=following_idx + 1).collect()
             } else {
                 if depth + obj_nesting_depth(&objects[following_idx], MAX_RELOCATION_DEPTH) + 2
                     >= MAX_RELOCATION_DEPTH
@@ -222,6 +243,17 @@ fn apply_mover_to_list_depth(objects: &mut Vec<MtefObj>, depth: usize) {
         }
         idx += 1;
     }
+}
+
+fn is_digit(object: &MtefObj) -> bool {
+    matches!(
+        object,
+        MtefObj::Char {
+            mt_code: 0x30..=0x39,
+            typeface: crate::mtef::TF_NUMBER,
+            ..
+        }
+    )
 }
 
 fn obj_nesting_depth(obj: &MtefObj, limit: usize) -> usize {

@@ -1,6 +1,6 @@
 //! Decode equation representations with format-hint precedence.
 
-use crate::latex::{is_verified_latex, parse_latex_with_scopes};
+use crate::latex::{parse_latex_with_scopes, verified_export_source};
 use crate::mtef::decode::{try_mtef_to_decoded, try_ole_to_decoded, DecodedMtef};
 use crate::ole::{extract_mtef_from_emf, extract_mtef_from_wmf};
 use crate::{docx::*, MathNode};
@@ -27,7 +27,7 @@ pub fn decode_input_with_source(data: &str, format: &str) -> crate::error::Resul
         } else {
             parsed.source
         };
-        let verified_source = is_verified_latex(&source, &parsed.math).then_some(source);
+        let verified_source = verified_export_source(&source, &parsed.math);
         return Ok(DecodedMtef {
             math: parsed.math,
             verified_source,

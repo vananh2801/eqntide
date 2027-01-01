@@ -1,8 +1,7 @@
 //! Writing and selecting the MathType `TeX Input Language` comment (MTEF record 102).
 
+use crate::latex::verified_export_source;
 use crate::mathml::MathNode;
-
-use super::decode::source_matches_body;
 
 /// Key string that introduces LaTeX source inside the comment record.
 pub const TEX_INPUT_LANGUAGE_KEY: &str = "TeX Input Language";
@@ -19,16 +18,22 @@ const MAX_PAYLOAD_BYTES: usize = u16::MAX as usize;
 /// Otherwise equivalent source is generated from `math` and checked the same way.
 /// Returns `None` when no trustworthy, losslessly storable source exists.
 pub fn select_tex_source(committed: Option<&str>, math: &MathNode) -> Option<String> {
-    let usable = |source: &str| is_storable(source) && source_matches_body(source, math);
-    if let Some(source) = committed.filter(|source| usable(source)) {
-        return Some(source.to_owned());
-    }
-    let generated = math.to_latex();
-    usable(&generated).then_some(generated)
+    let select = |source: &str| {
+        verified_export_source(source, math).filter(|canonical| is_storable(canonical))
+    };
+    committed
+        .and_then(select)
+        .or_else(|| select(&math.to_latex()))
 }
 
 /// Encode a complete record 102 for `source`, or `None` if it cannot be stored losslessly.
 pub(super) fn tex_comment_record(source: &str) -> Option<Vec<u8>> {
+    if !is_storable(source) {
+        return None;
+    }
+    // Direct MTEF writers may supply source without going through source selection.
+    let canonical = crate::latex::canonical_source(source).ok()?;
+    let source = canonical.as_str();
     if !is_storable(source) {
         return None;
     }

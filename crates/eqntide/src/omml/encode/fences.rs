@@ -21,9 +21,9 @@ enum MixedItem<'a> {
 
 impl MathmlEncoder {
     /// Encode `[optional <mo>⟨</mo>, left, <mo>|</mo>, right, optional <mo>⟩</mo>]`
-    /// into a 2-slot OMML `<m:d>` delimiter with `sepChr="|"`.
+    /// or a three-operand matrix element into an OMML `<m:d>` delimiter with `sepChr="|"`.
     pub(super) fn try_encode_dirac(&mut self, nodes: &[MathNode]) -> Result<Option<Element>> {
-        if nodes.len() < 3 || nodes.len() > 5 {
+        if nodes.len() < 3 || nodes.len() > 7 {
             return Ok(None);
         }
         let has_left = nodes.first().is_some_and(|node| {
@@ -38,6 +38,10 @@ impl MathmlEncoder {
         let start = usize::from(has_left);
         let end = nodes.len() - usize::from(has_right);
         let inner = &nodes[start..end];
+        let inner = match inner {
+            [row] if has_left && has_right && row.tag == "mrow" => row.children.as_slice(),
+            _ => inner,
+        };
         let sep_positions: Vec<usize> = inner
             .iter()
             .enumerate()
@@ -45,6 +49,21 @@ impl MathmlEncoder {
                 (is_stretchy_fence_mo(node) && node.text.trim() == "|").then_some(idx)
             })
             .collect();
+        if let [first, second] = sep_positions.as_slice() {
+            if has_left
+                && has_right
+                && *first > 0
+                && first + 1 < *second
+                && second + 1 < inner.len()
+            {
+                let slots = vec![
+                    self.encode_nary_and_items(&inner[..*first])?,
+                    self.encode_nary_and_items(&inner[first + 1..*second])?,
+                    self.encode_nary_and_items(&inner[second + 1..])?,
+                ];
+                return Ok(Some(build_delimiter("⟨", "⟩", Some("|"), slots)));
+            }
+        }
         if sep_positions.len() != 1 {
             return Ok(None);
         }

@@ -265,6 +265,10 @@ impl OmmlConverter {
         row.set_attr("data-omml-d", "true");
         if !beg.is_empty() {
             let mut mo = MathNode::leaf("mo", &beg);
+            if !end.is_empty() && matches!(beg.as_str(), "〈" | "〉" | "⟨" | "⟩" | "|" | "‖" | "∥")
+            {
+                mo.set_attr("form", "prefix");
+            }
             mo.set_attr("stretchy", "true");
             row.children.push(mo);
         }
@@ -280,6 +284,10 @@ impl OmmlConverter {
         }
         if !end.is_empty() {
             let mut mo = MathNode::leaf("mo", &end);
+            if !beg.is_empty() && matches!(end.as_str(), "〈" | "〉" | "⟨" | "⟩" | "|" | "‖" | "∥")
+            {
+                mo.set_attr("form", "postfix");
+            }
             mo.set_attr("stretchy", "true");
             row.children.push(mo);
         }

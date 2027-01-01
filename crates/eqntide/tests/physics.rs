@@ -1,0 +1,354 @@
+//! Real package references and offline physics conversion checks.
+
+mod physics {
+    pub mod reference;
+}
+
+use eqntide::{
+    latex::{is_verified_latex, parse_latex_to_mathml as parse},
+    service::*,
+    *,
+};
+
+fn forms() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    include_str!("physics/forms.tsv").lines().map(|row| {
+        let mut fields = row.split('\t');
+        let form = (
+            fields.next().unwrap(),
+            fields.next().unwrap(),
+            fields.next().unwrap(),
+        );
+        assert!(fields.next().is_none());
+        form
+    })
+}
+
+fn convert_form(from: &str, to: &str, data: &str) -> String {
+    convert_snippet(&ConvertSnippetRequest {
+        from: from.into(),
+        to: to.into(),
+        data: data.into(),
+        font_pt: 12.,
+        symbol_notation: SymbolNotation::default(),
+    })
+    .unwrap()
+    .result
+}
+
+fn equivalent(expected: &str, math: &MathNode) -> bool {
+    let gaps = |node: &MathNode| {
+        node.iter()
+            .into_iter()
+            .filter(|part| part.tag == "mspace")
+            .map(|part| part.attr("width").unwrap_or("").to_owned())
+            .collect::<Vec<_>>()
+    };
+    (is_verified_latex(expected, math)
+        || parse(&math.to_latex()).is_ok_and(|normalized| is_verified_latex(expected, &normalized)))
+        && gaps(&parse(expected).unwrap()) == gaps(math)
+}
+
+fn matrix(source: &str, expected: &str) {
+    let formats = ["latex", "omml", "flat_opc_mathtype", "emf_base64"];
+    for from in formats {
+        let original = convert_form("latex", from, source);
+        for to in formats {
+            if from == to {
+                continue;
+            }
+            let export = convert_form(from, to, &original);
+            let returned = convert_form(to, from, &export);
+            for (format, data) in [(to, &export), (from, &returned)] {
+                let actual = decode_input_to_mathml(data, format).unwrap();
+                assert!(
+                    equivalent(expected, &actual),
+                    "{source} {from} -> {to} ({format})\n{}\n{}",
+                    parse(expected).unwrap().to_xml(),
+                    actual.to_xml()
+                );
+            }
+        }
+    }
+}
+
+fn check_drawing(mut bytes: &[u8], minimum: usize) {
+    let number = |record: &[u8], index: usize| {
+        i32::from_le_bytes(record[index..index + 4].try_into().unwrap())
+    };
+    let mut bounds = [0, 0];
+    let mut paths = 0;
+    while !bytes.is_empty() {
+        let size = number(bytes, 4) as usize;
+        assert!(size >= 8);
+        let (record, rest) = bytes.split_at(size);
+        bytes = rest;
+        match number(record, 0) {
+            9 => bounds = [number(record, 8), number(record, 12)],
+            27 | 54 => {
+                for (index, limit) in bounds.iter().enumerate() {
+                    let coordinate = number(record, 8 + index * 4);
+                    assert!(
+                        (0..=*limit).contains(&coordinate),
+                        "point {coordinate} clipped at {limit}"
+                    );
+                }
+            }
+            62 => paths += 1,
+            _ => {}
+        }
+    }
+    assert!(paths >= minimum, "only {paths} paths for {minimum} glyphs");
+}
+
+fn check_body(source: &str, expected: &str) {
+    let math = parse(source).unwrap();
+    assert!(
+        equivalent(expected, &math),
+        "{source} {}\n{}",
+        math.to_xml(),
+        parse(expected).unwrap().to_xml()
+    );
+    let raw = mathml_to_mtef_bytes(&math).unwrap();
+    let payload = mtef::build_mtef(&raw);
+    let ole = make_ole(&mtef::wrap_equation_native(&payload)).unwrap();
+    let body = try_ole_to_decoded(&ole).unwrap().unwrap();
+    assert!(body.verified_source.is_none());
+    assert!(
+        equivalent(expected, &body.math),
+        "{source} body: {}\n{}",
+        body.math.to_xml(),
+        math.to_xml()
+    );
+    assert!(
+        equivalent(expected, &parse(&body.math.to_latex()).unwrap()),
+        "{source} regenerated: {}",
+        body.math.to_latex()
+    );
+    for size in [10., 24.] {
+        let preview = render_emf_with_mtef(&math, size, Some(&payload)).unwrap();
+        assert_eq!(
+            extract_mtef_from_emf(&preview.emf),
+            extract_mtef_from_ole(&ole)
+        );
+        let minimum = math
+            .iter()
+            .into_iter()
+            .map(|node| node.text.chars().filter(|ch| !ch.is_whitespace()).count())
+            .sum();
+        check_drawing(&preview.emf, minimum);
+    }
+}
+
+#[test]
+fn baseline() {
+    for source in [r"5\,\mathrm{m}", r"\vec{F}=m\vec{a}", r"\frac{1}{2}x^2"] {
+        check_body(source, source);
+        matrix(source, source);
+    }
+    for changed in [r"5\,\mathrm{m}^{3}", r"5\mathrm{m}^{2}", r"5\,m^{2}"] {
+        assert!(!equivalent(r"5\,\mathrm{m}^{2}", &parse(changed).unwrap()));
+    }
+}
+
+#[test]
+fn invalid_input() {
+    for source in [
+        r"\qty{5}",
+        r"\qty{5}{}",
+        r"\qty(x)",
+        r"\qty[bad=true]{1}{m}",
+        r"\unit{\unknownunit}",
+        r"\unit{m/}",
+        r"\num{1e-}",
+        r"\ang{1;2;3;4}",
+        r"\num[output-decimal-marker={,}]{3.4",
+        r"\qty{4}{\kilo}",
+    ] {
+        assert!(parse(source).is_err(), "{source}");
+    }
+    assert!(parse(&format!("\\num{{{}}}", "1".repeat(4097))).is_err());
+}
+
+#[test]
+fn measurements() {
+    for (_, source, expected) in forms().filter(|form| form.0 == "siunitx") {
+        check_body(source, expected);
+        matrix(source, expected);
+    }
+}
+
+#[test]
+fn inventory() {
+    for &(name, symbol) in catalog::UNITS {
+        let named = format!(r"\unit{{\{name}}}");
+        let literal = format!(r"\si{{{symbol}}}");
+        assert_eq!(parse(&named).unwrap(), parse(&literal).unwrap(), "{name}");
+        matrix(&named, &named);
+    }
+    for &(name, prefix) in catalog::UNIT_PREFIXES {
+        let named = format!(r"\unit{{\{name}\watt}}");
+        let literal = format!(r"\unit{{{prefix}W}}");
+        assert_eq!(parse(&named).unwrap(), parse(&literal).unwrap());
+        matrix(&named, &named);
+    }
+}
+
+#[test]
+fn stale_and_non_ascii() {
+    let source = r"\qty{4.7}{\kilo\ohm}";
+    let updated = source.replace("4.7", "5.6");
+    let math = parse(&updated).unwrap();
+    let payload = mtef::build_mtef_with_source(
+        &mathml_to_mtef_bytes(&math).unwrap(),
+        SymbolNotation::default(),
+        Some(source),
+    );
+    let decoded = try_mtef_to_decoded(&payload).unwrap().unwrap();
+    assert!(!is_verified_latex(
+        r"\qty{5}{m}",
+        &parse(r"5\mathrm{m}").unwrap()
+    ));
+    assert!(!is_verified_latex(r"\vb*{F}", &parse(r"\vb{F}").unwrap()));
+    assert_eq!(decoded.verified_source, None);
+    assert!(equivalent(&updated, &decoded.math));
+    let mixed = format!(r"\text{{giá trị }}{source}");
+    matrix(&mixed, &mixed);
+    assert!(decode_input_to_mathml(
+        &base64_encode(&render_emf_with_mtef(&math, 12., None).unwrap().emf),
+        "emf_base64"
+    )
+    .is_err());
+}
+
+#[test]
+fn editable_emf_needs_equation_records() {
+    let empty = MathNode::new("math");
+    assert!(render_emf_with_source(&empty, 12., SymbolNotation::default(), None).is_err());
+    let picture = render_emf_with_mtef(&parse("x").unwrap(), 12., None).unwrap();
+    assert!(extract_mtef_from_emf(&picture.emf).is_none());
+}
+
+#[test]
+fn equations() {
+    for (_, source, expected) in forms().filter(|form| form.0 != "siunitx") {
+        check_body(source, expected);
+        matrix(source, expected);
+    }
+}
+
+#[test]
+fn every_physics_command_has_a_provider_fixture() {
+    for &(name, _, _) in catalog::COMMANDS {
+        for &(provider, frame) in catalog::package_signatures(name) {
+            // Only the measurement form is accepted in Equation.
+            if name == "qty" && frame.is_empty() {
+                continue;
+            }
+            assert!(
+                forms().any(|(package, source, _)| {
+                    package == provider
+                        && source.split('\\').skip(1).any(|tail| {
+                            tail.split(|ch: char| !ch.is_ascii_alphabetic() && ch != '*')
+                                .next()
+                                == Some(name)
+                        })
+                }),
+                "missing {provider} fixture for \\{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn advanced_edits_and_invalid_forms() {
+    for input in [
+        r"\ce{H2O}",
+        r"\ce{^{14}_6C}",
+        r"\ce{^{14}_{6}C ->}",
+        r"\ce{^{1}_{1}H + }",
+        r"\pdv[2]{f}{x}{y}",
+        r"\quantity(x",
+        r"\expval{X}{\expval{X}{A}}",
+        r"\braket{a||b}",
+    ] {
+        assert!(parse(input).is_err(), "{input}");
+    }
+    for source in [
+        r"\frac{\overrightarrow{AB}}{t}+\qty{5}{\metre\per\second\squared}+\ce{^{235}_{92}U}",
+        r"\Braket{\frac{a}{b}|A|\phi}+z",
+        r"\braket{\abs{x}}{\psi}+y",
+        r"\ce{^{234}_{90}Th}+2",
+        r"\dv[3]{y}{t}+5",
+        r"\qty[per-mode=symbol,output-decimal-marker={,}]{1.20}{\metre\per\second\squared}",
+    ] {
+        check_body(source, source);
+        matrix(source, source);
+        let current = convert_form("latex", "omml", source);
+        let canonical = convert_form("omml", "latex", &current);
+        assert!(
+            equivalent(source, &parse(&canonical).unwrap()),
+            "{canonical}"
+        );
+    }
+}
+
+#[test]
+fn vector_style_survives_other_explicit_font_definitions() {
+    for extra in [
+        r"\mathbb{R}",
+        r"\parallel",
+        r"\backsim",
+        r"\parallel\backsim",
+    ] {
+        for notation in [SymbolNotation::Textbook, SymbolNotation::Ams] {
+            let source = format!(r"\vb{{F}}+\vb*{{v}}+\bm{{\alpha}}+{extra}");
+            let math = parse(&source).unwrap();
+            let raw = mathml_to_mtef_bytes(&math).unwrap();
+            let payload = mtef::build_mtef_with_source(&raw, notation, None);
+            let body = mtef_to_mathml(&payload).unwrap();
+            for (symbol, style) in [("F", "bold"), ("v", "bold-italic"), ("α", "bold-italic")] {
+                assert!(
+                    body.iter()
+                        .into_iter()
+                        .any(|node| node.text == symbol && node.attr("mathvariant") == Some(style)),
+                    "{}",
+                    body.to_xml()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn canonical_aliases_survive_direct_and_embedded_latex_export() {
+    for (input, expected) in [
+        (r"x\le y\to z", r"x\leq y\rightarrow z"),
+        (r"\vb{F}=\qty{5}{\newton}", r"\mathbf{F}=\qty{5}{\newton}"),
+        (r"\abs{\dv{x}{t}}", r"\left|\dv{x}{t}\right|"),
+        (r"\SI{5}{\meter}", r"\qty{5}{\metre}"),
+        (r"\si{\kilo\ohm}", r"\unit{\kilo\ohm}"),
+        (r"\norm{\vb{v}}", r"\left\Vert \mathbf{v}\right\Vert"),
+        (r"\curl\vb{B}", r"\nabla\times\mathbf{B}"),
+        (
+            r"\braket{\psi}{\phi}",
+            r"\left\langle \psi|\phi\right\rangle",
+        ),
+        (r"\vec{a}+\grad V", r"\overrightarrow{a}+\nabla V"),
+    ] {
+        assert_eq!(convert_form("latex", "latex", input), expected);
+        for format in ["flat_opc_mathtype", "emf_base64"] {
+            let encoded = convert_form("latex", format, input);
+            assert_eq!(
+                convert_form(format, "latex", &encoded),
+                expected,
+                "{format}: {input}"
+            );
+        }
+        let omml = convert_form("latex", "omml", input);
+        let generated = convert_form("omml", "latex", &omml);
+        assert!(
+            equivalent(expected, &parse(&generated).unwrap()),
+            "{input} -> {generated}"
+        );
+    }
+}

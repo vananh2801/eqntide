@@ -4,7 +4,7 @@
 
 use eqntide::{
     apply_symbol_notation,
-    latex::{is_verified_latex, parse_latex_with_scopes},
+    latex::{parse_latex_with_scopes, verified_export_source},
     mathml_to_flat_opc_with_source, mathml_to_omml_xml, render_preview, FlatOpcMode, MathNode,
 };
 use tiny_http::Request;
@@ -201,8 +201,7 @@ fn prepare_output(
         .map(str::trim)
         .filter(|source| !source.is_empty())
         .and_then(|source| parse_latex_with_scopes(source).ok())
-        .map(|parsed| parsed.source)
-        .filter(|source| !source.is_empty() && is_verified_latex(source, &math));
+        .and_then(|parsed| verified_export_source(&parsed.source, &math));
     let packaged = mathml_to_flat_opc_with_source(
         &math,
         mode,

@@ -8,6 +8,28 @@ use crate::xml;
 mod text_style;
 
 #[test]
+fn word_saved_quantity_keeps_internal_and_trailing_unit_gaps() {
+    let xml = format!(
+        r#"<m:oMath xmlns:m="{NS_M}">
+            <m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>=9.81&#x2009;m&#x2009;</m:t></m:r>
+            <m:sSup>
+              <m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>s</m:t></m:r></m:e>
+              <m:sup><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>-2</m:t></m:r></m:sup>
+            </m:sSup>
+        </m:oMath>"#
+    );
+    let math = omml_to_mathml(&xml::parse(xml.as_bytes()).unwrap()).unwrap();
+    let gaps: Vec<_> = math
+        .iter()
+        .into_iter()
+        .filter(|node| node.tag == "mspace")
+        .map(|node| node.attr("width"))
+        .collect();
+    assert_eq!(gaps, [Some("0.166667em"); 2]);
+    assert_eq!(math.to_latex().matches(r"\,").count(), 2);
+}
+
+#[test]
 fn decode_text_and_unit_spaces_without_reclassifying_math_runs() {
     for (props, text, tag, expected) in [
         (r"<m:nor/>", "cm", "mtext", "cm"),

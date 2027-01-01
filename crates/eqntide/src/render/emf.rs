@@ -130,37 +130,60 @@ impl Writer {
 /// Automatically encodes `math` to MTEF 5.0 via the shared builder and embeds it
 /// inside an `EMR_COMMENT` record with any verified generated `TeX Input Language` comment.
 pub fn render_emf(math: &MathNode, font_pt: f32) -> Result<EmfPreview> {
-    let selected = crate::mtef::select_tex_source(None, math);
-    let mtef = crate::mtef::encode::mathml_to_mtef_bytes(math)
-        .ok()
-        .filter(|bytes| !bytes.is_empty())
-        .map(|bytes| {
-            crate::mtef::build_mtef_with_source(
-                &bytes,
-                crate::SymbolNotation::default(),
-                selected.as_deref(),
-            )
-        });
-    render_emf_with_mtef(math, font_pt, mtef.as_deref())
+    let payload = equation_payload(math, Default::default(), None).ok();
+    render_emf_with_mtef(math, font_pt, payload.as_deref())
 }
 
-/// Draw canonical `math` at `font_pt` using `symbol_notation` for display glyphs while
-/// encoding canonical MTEF 5.0 with `committed_source` (or verified generated LaTeX fallback).
+/// Render a standalone vector picture, embedding MTEF when representable.
 pub fn render_emf_with_source(
     math: &MathNode,
     font_pt: f32,
     symbol_notation: crate::SymbolNotation,
     committed_source: Option<&str>,
 ) -> Result<EmfPreview> {
-    let selected = crate::mtef::select_tex_source(committed_source, math);
-    let mtef = crate::mtef::encode::mathml_to_mtef_bytes(math)
-        .ok()
-        .filter(|bytes| !bytes.is_empty())
-        .map(|bytes| {
-            crate::mtef::build_mtef_with_source(&bytes, symbol_notation, selected.as_deref())
-        });
-    let display_math = crate::apply_symbol_notation(math, symbol_notation);
-    render_emf_with_mtef(&display_math, font_pt, mtef.as_deref())
+    let display = crate::apply_symbol_notation(math, symbol_notation);
+    let payload = if crate::mtef::check_mathtype_unsupported(math).is_some() {
+        None
+    } else {
+        match equation_payload(math, symbol_notation, committed_source) {
+            Ok(bytes) => Some(bytes),
+            // Large matrices are drawable even when their dimensions exceed MTEF limits.
+            Err(crate::Error::InvalidMtef(_)) if !math.children.is_empty() => None,
+            Err(error) => return Err(error),
+        }
+    };
+    render_emf_with_mtef(&display, font_pt, payload.as_deref())
+}
+
+/// Render a picture that must reopen as a MathType equation.
+pub(crate) fn render_editable_emf(
+    math: &MathNode,
+    font_pt: f32,
+    symbol_notation: crate::SymbolNotation,
+    committed_source: Option<&str>,
+) -> Result<EmfPreview> {
+    let payload = equation_payload(math, symbol_notation, committed_source)?;
+    let display = crate::apply_symbol_notation(math, symbol_notation);
+    render_emf_with_mtef(&display, font_pt, Some(&payload))
+}
+
+fn equation_payload(
+    math: &MathNode,
+    notation: crate::SymbolNotation,
+    source: Option<&str>,
+) -> Result<Vec<u8>> {
+    let records = crate::mathml_to_mtef_bytes(math)?;
+    if records.is_empty() {
+        return Err(crate::Error::InvalidMtef(
+            "empty equation for editable EMF export".into(),
+        ));
+    }
+    let selected = crate::mtef::select_tex_source(source, math);
+    Ok(crate::mtef::build_mtef_with_source(
+        &records,
+        notation,
+        selected.as_deref(),
+    ))
 }
 
 /// Draw `math` (a `<math>` tree) at `font_pt` points per em, as EMF.
@@ -374,6 +397,18 @@ fn write_segs(o: &mut Writer, segs: &[Seg], l: &dyn Fn(f32) -> i32, bounds: [i32
 mod tests {
     use super::*;
     use crate::mathml::MathNode;
+
+    #[test]
+    fn oversized_matrix_is_vector_only_for_general_export() {
+        let cell = MathNode::with_children("mtd", vec![MathNode::leaf("mi", "x")]);
+        let row = MathNode::with_children("mtr", vec![cell; 128]);
+        let table = MathNode::with_children("mtable", vec![row]);
+        let math = MathNode::with_children("math", vec![table]);
+        let picture = render_emf_with_source(&math, 12., Default::default(), None).unwrap();
+        assert!(picture.width_pt > 0.);
+        assert!(crate::ole::extract_mtef_from_emf(&picture.emf).is_none());
+        assert!(render_editable_emf(&math, 12., Default::default(), None).is_err());
+    }
 
     #[test]
     fn test_render_emf_embeds_mtef_comment() {

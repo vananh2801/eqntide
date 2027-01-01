@@ -20,8 +20,8 @@ use crate::symbols::styled::{letter_style, styled_letter, StyledAlphabet};
 
 use super::typeface::{
     py_isdigit, TF_BACKSIM, TF_DOUBLESTRUCK, TF_FRAKTUR, TF_FRAKTUR_BOLD, TF_FUNCTION, TF_LCGREEK,
-    TF_MTEXTRA, TF_NUMBER, TF_PARALLEL, TF_SCRIPT, TF_SCRIPT_BOLD, TF_SYMBOL, TF_TEXT, TF_UCGREEK,
-    TF_VARIABLE, TF_VECTOR,
+    TF_MTEXTRA, TF_NUMBER, TF_PARALLEL, TF_SCRIPT, TF_SCRIPT_BOLD, TF_SPACE, TF_SYMBOL, TF_TEXT,
+    TF_UCGREEK, TF_VARIABLE, TF_VECTOR,
 };
 
 /// Map an uppercase ASCII letter `'A'..='Z'` to its MathType Double-Struck
@@ -567,13 +567,23 @@ pub fn map_char_with_variant(ch: char, mathvariant: Option<&str>, default_tf: u8
                     return (TF_VECTOR, cp);
                 }
             }
+            "bold-italic"
+                if ch.is_ascii_alphabetic()
+                    || crate::symbols::is_greek_lower(ch)
+                    || crate::symbols::is_greek_upper(ch) =>
+            {
+                return (super::typeface::TF_BOLD_ITALIC, cp);
+            }
             "bold" | "bold-italic" => {
-                if ch.is_ascii_alphanumeric() {
+                if ch.is_ascii_alphanumeric()
+                    || crate::symbols::is_greek_lower(ch)
+                    || crate::symbols::is_greek_upper(ch)
+                {
                     return (TF_VECTOR, cp);
                 }
             }
             "normal" => {
-                if ch.is_ascii_alphabetic() {
+                if ch.is_ascii_alphabetic() || matches!(ch, 'μ' | 'Ω') {
                     return (TF_FUNCTION, cp);
                 }
             }
@@ -615,7 +625,7 @@ pub fn map_char_with_variant(ch: char, mathvariant: Option<&str>, default_tf: u8
 
     // 4. MathType spacing codes (0xEF01..=0xEF08)
     if (0xEF01..=0xEF08).contains(&mt_code) {
-        return (TF_TEXT, mt_code);
+        return (TF_SPACE, mt_code);
     }
 
     // 5. Differential / Exponential / Imaginary (0xED01..=0xED16)

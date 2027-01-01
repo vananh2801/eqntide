@@ -1,6 +1,6 @@
 //! MTEF v5 record parsing, template selectors, and variation flag decoding.
 
-use super::super::typeface::{TF_TEXT, TF_USER1, TF_USER2};
+use super::super::typeface::{TF_BOLD_ITALIC, TF_TEXT, TF_USER1, TF_USER2, TF_VARIABLE};
 use super::characters::resolve_no_mt_enc;
 use super::consts::*;
 use super::parse::{
@@ -123,6 +123,19 @@ pub(super) fn parse_v5_record(
             } else {
                 raw_mt_code
             };
+            // Negative typefaces are local style indices in the current stream.
+            let typeface = if typeface >= 128
+                && char::from_u32(mt_code.into()).is_some_and(char::is_alphabetic)
+            {
+                let index = usize::from(255 - typeface);
+                match stream.font_styles.get(index) {
+                    Some(3) => TF_BOLD_ITALIC,
+                    _ if typeface == TF_BOLD_ITALIC => TF_VARIABLE,
+                    _ => typeface,
+                }
+            } else {
+                typeface
+            };
             let is_textmode = matches!(typeface, TF_TEXT | TF_USER1 | TF_USER2);
             let embells = if (opts & OPT_CHAR_EMBELL) != 0 {
                 super::parse::parse_embellishments(stream, depth, super::parse::Version::V5)?
@@ -217,8 +230,11 @@ pub(super) fn parse_v5_record(
             Some(MtefObj::Meta)
         }
         REC_FONT_STYLE_DEF => {
-            let _ = stream.mt_uint();
-            let _ = stream.int8();
+            stream.mt_uint()?;
+            let flags = stream.uint8()?;
+            if stream.font_styles.len() < 128 {
+                stream.font_styles.push(flags);
+            }
             Some(MtefObj::Meta)
         }
         REC_SIZE => {

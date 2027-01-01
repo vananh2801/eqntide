@@ -49,7 +49,7 @@ pub(crate) use verify::{
 pub struct DecodedMtef {
     /// Decoded intermediate MathML tree for the equation body.
     pub math: MathNode,
-    /// Verified `TeX Input Language` comment attached to the stream, if present and valid.
+    /// Verified LaTeX with command aliases normalized, if the stream has matching source.
     pub verified_source: Option<String>,
 }
 

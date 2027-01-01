@@ -201,6 +201,12 @@ pub(super) fn map_mt_char_token(typeface: u8, mt_code: u16, is_textmode: bool) -
     let ch = char::from_u32(mt_code as u32)?;
     let text = ch.to_string();
 
+    if typeface == super::super::typeface::TF_BOLD_ITALIC && ch.is_alphabetic() {
+        let mut node = MathNode::leaf("mi", &text);
+        node.set_attr("mathvariant", "bold-italic");
+        return Some(node);
+    }
+
     if is_textmode {
         if mt_code == 0x0020 {
             return Some(MathNode::leaf("mtext", "\u{00A0}"));
@@ -231,7 +237,7 @@ pub(super) fn map_mt_char_token(typeface: u8, mt_code: u16, is_textmode: bool) -
             }
             Some(node)
         }
-        0x0041..=0x005A | 0x0061..=0x007A => {
+        0x0041..=0x005A | 0x0061..=0x007A | 0x03BC | 0x03A9 => {
             let mut node = MathNode::leaf("mi", &text);
             if typeface == TF_VECTOR {
                 node.set_attr("mathvariant", "bold");
