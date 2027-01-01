@@ -460,11 +460,26 @@ pub(super) fn resolve_scanned_completion_with_extra(
                 name.len(),
                 name,
             );
-            Some((rank, item))
+            let unit_bar = name == r"\bar"
+                && origin.is_some()
+                && eqntide::latex::validation::is_unit_argument(
+                    &source[..site.byte_range.start],
+                    false,
+                );
+            Some((rank, item, unit_bar))
         })
         .collect();
-    matches.sort_unstable_by_key(|(rank, _)| *rank);
-    let candidates = matches.into_iter().map(|(_, item)| item.clone()).collect();
+    matches.sort_unstable_by_key(|(rank, _, _)| *rank);
+    let candidates = matches
+        .into_iter()
+        .map(|(_, item, unit_bar)| {
+            let mut candidate = item.clone();
+            if unit_bar {
+                candidate.argument_template = None;
+            }
+            candidate
+        })
+        .collect();
     Some(TikzCompletionContext {
         kind: site.kind,
         replace_byte_range: site.byte_range.clone(),

@@ -299,25 +299,26 @@ impl Layout {
                 }
             }
             '^' | '\u{0302}' | '\u{02C6}' => {
-                // Determine content width (such as single letter 'B' vs multi-letter 'ABC').
+                // A single italic capital can be wider than 0.65 em.
                 let content_w = w - 2.0 * x0;
-                let (half_w, height, y_base) = if content_w > 0.65 * em {
-                    // Wide angle hat spanning multiple letters (such as \widehat{ABC}).
-                    let span = content_w.max(0.60 * em);
-                    let half_w = span / 2.0;
-                    let height = (0.08 * em + 0.04 * span).min(0.22 * em);
-                    let base_y = -(effective_asc + 0.06 * em);
-                    (half_w, height, base_y)
-                } else {
-                    // Standard compact hat for a single letter (such as \hat{x}, \hat{B}).
-                    let half_w = (content_w * 0.65).clamp(0.13 * em, 0.22 * em);
-                    let height = 0.10 * em;
-                    let base_y = -(effective_asc + 0.03 * em);
-                    (half_w, height, base_y)
-                };
-                // Stroke thickness measured perpendicular to the arms:
-                // thick at the apex, thin at the two wingtips.
-                let stroke_apex = 0.08 * em;
+                let multi_glyph = layout_box
+                    .items
+                    .iter()
+                    .filter(|item| matches!(item, Item::Glyph { .. }))
+                    .nth(1)
+                    .is_some();
+                let (half_w, height) =
+                    if multi_glyph || (layout_box.items.is_empty() && content_w > 0.9 * em) {
+                        (
+                            content_w / 2.0,
+                            (0.12 * em + 0.065 * content_w).min(0.3 * em),
+                        )
+                    } else {
+                        ((content_w * 0.45).clamp(0.135 * em, 0.19 * em), 0.16 * em)
+                    };
+                let y_base = -(effective_asc + 0.075 * em);
+                // Taper each arm while keeping a visible notch below the apex.
+                let stroke_apex = 0.055 * em;
                 let stroke_end = 0.015 * em;
                 let slope_len = (height * height + half_w * half_w).sqrt();
                 let apex_thick = (stroke_apex * slope_len / half_w).min(height * 0.8);
@@ -433,6 +434,41 @@ mod tests {
             max_y = max_y.max(y);
         }
         max_y - min_y
+    }
+
+    #[test]
+    fn hats_have_clearance_and_a_pointed_inner_edge() {
+        for em in [10., 24.] {
+            for (base, source) in [
+                ("x", r"\hat{x}"),
+                ("B", r"\hat{B}"),
+                ("ABC", r"\widehat{ABC}"),
+                ("ij", r"\widehat{ij}"),
+            ] {
+                let layout = |input| {
+                    layout_math(&crate::latex::parse_latex_to_mathml(input).unwrap(), em)
+                        .unwrap()
+                        .0
+                };
+                let plain = layout(base);
+                let accented = layout(source);
+                let points = accented
+                    .items
+                    .iter()
+                    .find_map(|item| match item {
+                        Item::Poly(points) if points.len() == 6 => Some(points),
+                        _ => None,
+                    })
+                    .unwrap();
+                let rise = points[1].1 - points[0].1;
+                assert!(rise >= 0.15 * em && points[1].1 - points[3].1 > 0.06 * em);
+                assert!(-points[1].1 >= plain.asc + 0.065 * em);
+                assert!(accented.asc >= -points[0].1);
+                if base.len() > 1 {
+                    assert!(points[1].0 - points[5].0 >= plain.w * 0.95);
+                }
+            }
+        }
     }
 
     #[test]

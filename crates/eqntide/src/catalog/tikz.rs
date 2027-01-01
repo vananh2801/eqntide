@@ -88,11 +88,17 @@ pub fn package_math_commands(packages: &[String]) -> Vec<TikzMathCommand> {
         }
     }
     if loaded("siunitx") {
-        commands.extend(UNIT_COMMANDS.iter().map(|&(name, _, _)| TikzMathCommand {
-            name,
-            origin: LatexOrigin::CtanPackage("siunitx"),
-            arg_suffix: None,
-        }));
+        // Shared commands keep their ordinary frame outside unit arguments.
+        commands.extend(
+            UNIT_COMMANDS
+                .iter()
+                .filter(|entry| !command_metadata().contains_key(entry.0))
+                .map(|&(name, _, _)| TikzMathCommand {
+                    name,
+                    origin: LatexOrigin::CtanPackage("siunitx"),
+                    arg_suffix: None,
+                }),
+        );
     }
     commands
 }

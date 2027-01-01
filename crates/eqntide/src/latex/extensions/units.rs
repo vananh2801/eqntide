@@ -6,10 +6,20 @@ use crate::{
     Result,
 };
 
+/// Presentation of inverse named factors.
+#[derive(Default, Clone, Copy, PartialEq)]
+pub(super) enum PerMode {
+    #[default]
+    Power,
+    Symbol,
+    Fraction,
+}
+
 /// Read unit factors without interpreting identifiers outside the argument.
-pub(super) fn format_units(input: &str, slash: bool) -> Result<String> {
+pub(super) fn format_units(input: &str, mode: PerMode) -> Result<String> {
     let mut cursor = Cursor::new(input);
     let mut factors = Vec::new();
+    let slash = mode != PerMode::Power;
     let mut grouped = slash && !input.contains('/');
     loop {
         cursor.whitespace();
@@ -61,6 +71,9 @@ pub(super) fn format_units(input: &str, slash: bool) -> Result<String> {
         };
         factors.push((symbol, exponent, reciprocal, divide));
     }
+    if mode == PerMode::Fraction && !grouped {
+        return Err(error("fraction mode requires named units"));
+    }
     let mut result = String::new();
     let mut denominator = Vec::new();
     for (symbol, mut exponent, reciprocal, divide) in factors {
@@ -73,7 +86,12 @@ pub(super) fn format_units(input: &str, slash: bool) -> Result<String> {
             exponent = -exponent;
         }
         let mut factor = String::new();
-        if symbol == "°C" {
+        if symbol == "%" {
+            if exponent != 1 {
+                return Err(error("unsupported percent power"));
+            }
+            factor.push_str(r"\%");
+        } else if symbol == "°C" {
             if exponent != 1 {
                 return Err(error("unsupported Celsius power"));
             }
@@ -98,6 +116,9 @@ pub(super) fn format_units(input: &str, slash: bool) -> Result<String> {
         if result.is_empty() {
             result.push('1');
         }
+        if mode == PerMode::Fraction {
+            return Ok(format!(r"\frac{{{result}}}{{{}}}", denominator.join(r"\,")));
+        }
         result.push('/');
         if denominator.len() > 1 {
             result.push('(');
@@ -113,6 +134,9 @@ pub(super) fn format_units(input: &str, slash: bool) -> Result<String> {
 fn read_symbol(cursor: &mut Cursor<'_>) -> Result<String> {
     if cursor.peek() == Some('\\') {
         let mut name = cursor.command();
+        if name == "%" {
+            return Ok("%".into());
+        }
         let mut prefix = "";
         if let Some(symbol) = lookup(UNIT_PREFIXES, name) {
             prefix = symbol;
@@ -123,7 +147,7 @@ fn read_symbol(cursor: &mut Cursor<'_>) -> Result<String> {
             name = cursor.command();
         }
         let unit = lookup(UNITS, name).ok_or_else(|| error(format!("unknown unit \\{name}")))?;
-        if !prefix.is_empty() && matches!(unit, "kg" | "°C") {
+        if !prefix.is_empty() && matches!(unit, "kg" | "°C" | "%") {
             return Err(error("invalid unit prefix"));
         }
         return Ok(format!("{prefix}{unit}"));

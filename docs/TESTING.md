@@ -513,6 +513,11 @@ The reference runner numbers the [fixture rows](../crates/eqntide/tests/physics/
 | 69–77 | siunitx | Separate uncertainties, grouped powers, ranges, lists and legacy spellings matched. |
 | 78–87 | siunitx | Prefix case, photometric, radiation, mass and time symbols matched. |
 | 88–94 | physics | Arrow and hat placement, bold vectors, products and inline derivative orders matched. Slash height varies with the font. |
+| 95–100 | amsmath | Compact and wide hats clear their bases, including in scripts and a fraction. |
+| 101–111 | amsmath | School equations cover vector products, time derivatives, radicals, scripts, fractions and neutron capture. |
+| 112–120 | siunitx | Percent, bar, stacked units, grouped digits, rounding and text separators matched. |
+
+The repeated conversion test edits the equation tree after OMML decoding, first appending +3 and then changing it to +4. Each edit passes through a MathType object and back to OMML. This is an engine test. The Windows checks below cover the earlier fixture set.
 
 ### Integration coverage
 

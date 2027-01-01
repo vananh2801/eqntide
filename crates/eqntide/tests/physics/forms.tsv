@@ -93,3 +93,29 @@ physics	\dv*[2]{x}{t}	\mathrm{d}^{2}x/\mathrm{d}t^{2}
 physics	\pdv*{U}{x}	\partial U/\partial x
 physics	\pdv*{f}{x}{y}	\partial^{2}f/\partial x\partial y
 physics	\pdv*[2]{f}{x}+\dv{x}{t}	\partial^{2}f/\partial x^{2}+\frac{\mathrm{d}x}{\mathrm{d}t}
+amsmath	\hat{x}	\hat{x}
+amsmath	\hat{B}	\hat{B}
+amsmath	\widehat{AB}	\widehat{AB}
+amsmath	\widehat{ABC}	\widehat{ABC}
+amsmath	\hat{\theta}_0+\hat{v}^2	\hat{\theta}_0+\hat{v}^2
+amsmath	\frac{\hat{x}}{\widehat{AB}}	\frac{\hat{x}}{\widehat{AB}}
+amsmath	\vec{F}_{12}\cdot\vec{s}=Fs\cos\alpha	\vec{F}_{12}\cdot\vec{s}=Fs\cos\alpha
+amsmath	\vec{F}=q\vec{v}\times\vec{B}	\vec{F}=q\vec{v}\times\vec{B}
+amsmath	\overrightarrow{AB}+\vec{v}_0	\overrightarrow{AB}+\vec{v}_0
+amsmath	\dot{x}+\ddot{x}+\ddot{\theta}	\dot{x}+\ddot{x}+\ddot{\theta}
+amsmath	\omega=\sqrt{\frac{k}{m}}	\omega=\sqrt{\frac{k}{m}}
+amsmath	Z=\sqrt{R^2+\left(\omega L-\frac{1}{\omega C}\right)^2}	Z=\sqrt{R^2+\left(\omega L-\frac{1}{\omega C}\right)^2}
+amsmath	d_2-d_1=\left(k+\frac{1}{2}\right)\lambda	d_2-d_1=\left(k+\frac{1}{2}\right)\lambda
+amsmath	\frac{p_1V_1}{T_1}=\frac{p_2V_2}{T_2}	\frac{p_1V_1}{T_1}=\frac{p_2V_2}{T_2}
+amsmath	U_{\mathrm{RMS}}=\frac{U_0}{\sqrt{2}}	U_{\mathrm{RMS}}=\frac{U_0}{\sqrt{2}}
+amsmath	f=\frac{1}{2\pi\sqrt{LC}}	f=\frac{1}{2\pi\sqrt{LC}}
+amsmath	{}^{235}_{92}\mathrm{U}+{}^{1}_{0}\mathrm{n}\rightarrow{}^{236}_{92}\mathrm{U}	{}^{235}_{92}\mathrm{U}+{}^{1}_{0}\mathrm{n}\rightarrow{}^{236}_{92}\mathrm{U}
+siunitx	\qty{85}{\percent}	85\,\%
+siunitx	\qty{1}{bar}	1\,\mathrm{bar}
+siunitx	\qty[per-mode=fraction]{9.8}{\metre\per\second\squared}	9.8\,\frac{\mathrm{m}}{\mathrm{s}^{2}}
+siunitx	\num[group-digits=integer]{1234567}	1\,234\,567
+siunitx	\num[round-mode=places,round-precision=2]{3.14159}	3.14
+siunitx	\num[group-separator={,}]{12345}	12{,}345
+siunitx	\numrange[range-phrase={\text{ through }}]{1}{3}	1\text{ through }3
+siunitx	\numlist[list-pair-separator={\text{ or }}]{1;2}	1\text{ or }2
+siunitx	\numlist[list-final-separator={\text{ or }}]{1;2;3}	1,\text{ }2\text{ or }3

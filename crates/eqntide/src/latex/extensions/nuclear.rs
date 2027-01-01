@@ -21,7 +21,7 @@ impl Scanner<'_> {
         cursor.command();
         cursor.whitespace();
         let (element, _) = cursor.read_braced(self.depth, "unclosed isotope symbol")?;
-        if !is_symbol(element) {
+        if !is_symbol(element) && !(element == "n" && mass == "1" && charge == "0") {
             return Ok(None);
         }
         self.cursor.pos += cursor.pos;

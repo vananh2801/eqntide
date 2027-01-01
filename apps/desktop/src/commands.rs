@@ -478,7 +478,8 @@ pub fn suggestions_for_token(token: &ActiveToken, allow_contextual: bool) -> Vec
     }
     let mut exact_pos = None;
     for entry in catalog {
-        if entry.cmd.name.starts_with(&token.prefix)
+        if !(token.in_unit && entry.cmd.name == "bar")
+            && entry.cmd.name.starts_with(&token.prefix)
             && entry.matches_trailing(token.trailing_context)
         {
             if entry.cmd.name == token.prefix {

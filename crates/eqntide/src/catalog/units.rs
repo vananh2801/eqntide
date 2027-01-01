@@ -55,6 +55,8 @@ unit_catalog! {
         ("sievert", "Sv"),
         ("tonne", "t"),
         ("day", "d"),
+        ("percent", "%"),
+        ("bar", "bar"),
     ],
 
     prefixes: [

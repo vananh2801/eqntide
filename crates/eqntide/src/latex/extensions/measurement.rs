@@ -1,6 +1,6 @@
 //! Number, quantity and sexagesimal angle syntax.
 
-use super::{error, units, Scanner};
+use super::{error, units, Cursor, Scanner};
 use crate::{symbols::commands::canonical_command, Result};
 
 const MAX_LIST_ITEMS: usize = 64;
@@ -24,7 +24,7 @@ impl Scanner<'_> {
         let options = MeasurementOptions::parse(name, keys, quantity)?;
         let first = self.required(name)?;
         if name == "unit" {
-            return units::format_units(first, options.slash);
+            return units::format_units(first, options.per_mode);
         }
         if name == "ang" {
             return angle(first, options.comma);
@@ -51,20 +51,24 @@ impl Scanner<'_> {
                     r"\{name} requires a non-empty unit argument in braces (up to 4096 bytes)"
                 ))
             })?;
-            format!(r"\,{}", units::format_units(input, options.slash)?)
+            format!(r"\,{}", units::format_units(input, options.per_mode)?)
         } else {
             String::new()
         };
         let mut output = String::new();
         for (index, value) in values.iter().enumerate() {
             if index != 0 {
-                output.push_str(if range {
-                    r"\text{ to }"
+                let separator = if range {
+                    options.range.unwrap_or(" to ")
+                } else if values.len() == 2 {
+                    options.pair.unwrap_or(" and ")
                 } else if index + 1 == values.len() {
-                    r"\text{ and }"
+                    options.last.unwrap_or(" and ")
                 } else {
-                    r",\text{ }"
-                });
+                    output.push(',');
+                    " "
+                };
+                output.push_str(&format!(r"\text{{{separator}}}"));
             }
             output.push_str(&number(value, &options, quantity)?);
             output.push_str(&suffix);
@@ -77,57 +81,123 @@ impl Scanner<'_> {
 }
 
 #[derive(Default)]
-struct MeasurementOptions {
+struct MeasurementOptions<'a> {
     comma: bool,
-    slash: bool,
+    per_mode: units::PerMode,
+    group: Option<bool>,
+    separator: Option<&'static str>,
+    round: bool,
+    precision: Option<usize>,
+    range: Option<&'a str>,
+    pair: Option<&'a str>,
+    last: Option<&'a str>,
     separate: bool,
 }
 
-impl MeasurementOptions {
-    fn parse(name: &str, keys: Option<&str>, quantity: bool) -> Result<Self> {
+impl<'a> MeasurementOptions<'a> {
+    fn parse(name: &str, keys: Option<&'a str>, quantity: bool) -> Result<Self> {
         let mut options = Self::default();
         if let Some(keys) = keys {
             if keys.len() > 512 {
                 return Err(error("measurement options exceed 512 bytes"));
             }
-            let compact: String = keys.chars().filter(|ch| !ch.is_whitespace()).collect();
-            let mut rest = compact.as_str();
+            let numeric = !matches!(name, "unit" | "ang");
+            let list = matches!(name, "qtylist" | "numlist");
+            let mut rest = keys.trim();
             while !rest.is_empty() {
                 let Some((key, value)) = rest.split_once('=') else {
                     return Err(error(format!("invalid option {rest}")));
                 };
-                let (value, tail) = if let Some(group) = value.strip_prefix('{') {
-                    group
-                        .split_once('}')
-                        .ok_or_else(|| error("unclosed option value"))?
+                let value = value.trim_start();
+                let (value, tail) = if value.starts_with('{') {
+                    let mut cursor = Cursor::new(value);
+                    let group = cursor.read_braced(0, "unclosed option value")?.0;
+                    (group, &value[cursor.pos..])
                 } else {
                     value.split_at(value.find(',').unwrap_or(value.len()))
                 };
-                match (key, value) {
-                    ("output-decimal-marker", "," | ".") if name != "unit" => {
-                        options.comma = value == ","
+                let key = key.trim();
+                match key {
+                    "range-phrase" if matches!(name, "numrange" | "qtyrange") => {
+                        options.range = Some(phrase(value)?)
                     }
-                    ("per-mode", "symbol" | "power") if quantity || name == "unit" => {
-                        options.slash = value == "symbol"
-                    }
-                    ("uncertainty-mode", "compact" | "separate")
-                        if !matches!(name, "ang" | "unit") =>
-                    {
-                        options.separate = value == "separate"
-                    }
-                    _ => return Err(error(format!("unsupported \\{name} option {key}={value}"))),
+                    "list-pair-separator" if list => options.pair = Some(phrase(value)?),
+                    "list-final-separator" if list => options.last = Some(phrase(value)?),
+                    _ => match (key, value.trim()) {
+                        ("output-decimal-marker", "," | ".") if name != "unit" => {
+                            options.comma = value.trim() == ","
+                        }
+                        ("per-mode", mode) if quantity || name == "unit" => {
+                            options.per_mode = match mode {
+                                "power" => units::PerMode::Power,
+                                "symbol" => units::PerMode::Symbol,
+                                "fraction" => units::PerMode::Fraction,
+                                _ => return Err(error("unsupported per-mode")),
+                            }
+                        }
+                        ("group-digits", mode @ ("integer" | "none")) if numeric => {
+                            options.group = Some(mode == "integer")
+                        }
+                        ("group-separator", separator) if numeric => {
+                            options.separator = Some(match separator {
+                                "," => "{,}",
+                                "." => ".",
+                                r"\," => r"\,",
+                                _ => return Err(error("unsupported group separator")),
+                            })
+                        }
+                        ("round-mode", "places") if numeric => options.round = true,
+                        ("round-precision", digits) if numeric => {
+                            options.precision = Some(
+                                digits
+                                    .parse::<usize>()
+                                    .ok()
+                                    .filter(|precision| *precision <= 64)
+                                    .ok_or_else(|| {
+                                        error("round-precision must be between 0 and 64")
+                                    })?,
+                            );
+                        }
+                        ("uncertainty-mode", "compact" | "separate")
+                            if !matches!(name, "ang" | "unit") =>
+                        {
+                            options.separate = value.trim() == "separate"
+                        }
+                        _ => {
+                            return Err(error(format!("unsupported \\{name} option {key}={value}")))
+                        }
+                    },
                 }
+                let tail = tail.trim_start();
                 if tail.is_empty() {
                     break;
                 }
                 rest = tail
                     .strip_prefix(',')
-                    .filter(|tail| !tail.is_empty())
+                    .filter(|tail| !tail.trim().is_empty())
                     .ok_or_else(|| error("invalid option separator"))?;
             }
         }
+        if options.precision.is_some() && !options.round {
+            return Err(error("round-precision requires round-mode=places"));
+        }
         Ok(options)
     }
+}
+
+fn phrase(value: &str) -> Result<&str> {
+    let value = value
+        .strip_prefix(r"\text{")
+        .and_then(|body| body.strip_suffix('}'))
+        .unwrap_or(value);
+    if value.is_empty()
+        || !value
+            .chars()
+            .all(|ch| ch.is_alphabetic() || " ,.-–".contains(ch))
+    {
+        return Err(error("expected plain separator text"));
+    }
+    Ok(value)
 }
 
 fn angle(input: &str, comma: bool) -> Result<String> {
@@ -152,7 +222,6 @@ fn angle(input: &str, comma: bool) -> Result<String> {
 }
 
 fn number(input: &str, options: &MeasurementOptions, quantity: bool) -> Result<String> {
-    let comma = options.comma;
     let (mantissa, power) = input
         .split_once(['e', 'E'])
         .map_or((input, None), |(base, exp)| (base, Some(exp)));
@@ -165,7 +234,10 @@ fn number(input: &str, options: &MeasurementOptions, quantity: bool) -> Result<S
     } else {
         (mantissa, None)
     };
-    let mut output = decimal(base, comma)?;
+    if options.round && uncertainty.is_some() {
+        return Err(error("decimal rounding with uncertainty is unsupported"));
+    }
+    let mut output = formatted_decimal(base, options)?;
     if let Some(digits) = uncertainty {
         if options.separate {
             // Parenthesized digits refer to the last places of the mantissa.
@@ -177,7 +249,7 @@ fn number(input: &str, options: &MeasurementOptions, quantity: bool) -> Result<S
                 amount.insert(amount.len() - places, '.');
             }
             output.push_str(r"\pm ");
-            output.push_str(&decimal(&amount, comma)?);
+            output.push_str(&formatted_decimal(&amount, options)?);
             if quantity || power.is_some() {
                 output = format!("({output})");
             }
@@ -191,6 +263,60 @@ fn number(input: &str, options: &MeasurementOptions, quantity: bool) -> Result<S
             return Err(error("invalid scientific exponent"));
         }
         output.push_str(&format!(r"\times 10^{{{exp}}}"));
+    }
+    Ok(output)
+}
+
+fn formatted_decimal(input: &str, options: &MeasurementOptions) -> Result<String> {
+    if !options.round && !options.group.unwrap_or(options.separator.is_some()) {
+        return decimal(input, options.comma);
+    }
+    let validated = decimal(input, false)?;
+    let magnitude = validated.strip_prefix(['+', '-']).unwrap_or(&validated);
+    let sign = &validated[..validated.len() - magnitude.len()];
+    let (whole, fraction) = magnitude.split_once('.').unwrap_or((magnitude, ""));
+    let mut digits = whole.to_owned();
+    let mut places = fraction.len();
+    if options.round {
+        places = options.precision.unwrap_or(2);
+        digits.push_str(&fraction[..fraction.len().min(places)]);
+        digits.extend(std::iter::repeat_n(
+            '0',
+            places.saturating_sub(fraction.len()),
+        ));
+        // Carry through the decimal point without a binary floating-point conversion.
+        if fraction
+            .as_bytes()
+            .get(places)
+            .is_some_and(|digit| *digit >= b'5')
+        {
+            let zeros = digits.len() - digits.trim_end_matches('9').len();
+            digits.truncate(digits.len() - zeros);
+            let next = digits.pop().map_or('1', |ch| char::from(ch as u8 + 1));
+            digits.push(next);
+            digits.extend(std::iter::repeat_n('0', zeros));
+        }
+    } else {
+        digits.push_str(fraction);
+    }
+    let (whole, fraction) = digits.split_at(digits.len() - places);
+    let mut output = String::new();
+    if !options.round || digits.bytes().any(|digit| digit != b'0') {
+        output.push_str(sign);
+    }
+    if options.group.unwrap_or(options.separator.is_some()) && whole.len() >= 5 {
+        for (index, digit) in whole.char_indices() {
+            if index > 0 && (whole.len() - index).is_multiple_of(3) {
+                output.push_str(options.separator.unwrap_or(r"\,"));
+            }
+            output.push(digit);
+        }
+    } else {
+        output.push_str(whole);
+    }
+    if places != 0 {
+        output.push_str(if options.comma { "{,}" } else { "." });
+        output.push_str(fraction);
     }
     Ok(output)
 }

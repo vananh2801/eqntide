@@ -1904,6 +1904,18 @@ fn physics_argument_completion_is_local_and_preserves_arguments() {
 
 #[test]
 fn physics_alias_suggestions_keep_spelling_and_unit_context() {
+    for (input, expected) in [
+        (r"\unit{\bar", r"\bar"),
+        (r"\bar", r"\overline{}"),
+        (r"\qty{5}{\percent", r"\percent"),
+    ] {
+        let token = active_command_token(input, input.len(), false).unwrap();
+        let matches = suggestions_for_token(&token, true);
+        assert_eq!(
+            expand_command_for_replace(matches[0], false, "").text,
+            expected
+        );
+    }
     for (name, frame) in [
         ("vb", r"\vb{}"),
         ("vb*", r"\vb*{}"),

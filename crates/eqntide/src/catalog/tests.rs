@@ -1043,7 +1043,7 @@ fn shared_package_metadata_keeps_origins_and_distinct_frames() {
     }
     assert!(UNIT_COMMANDS
         .iter()
-        .all(|unit| !COMMANDS.iter().any(|entry| entry.0 == unit.0)));
+        .all(|unit| unit.0 == "bar" || !COMMANDS.iter().any(|entry| entry.0 == unit.0)));
 
     for (name, provider) in [
         ("qty", "siunitx"),

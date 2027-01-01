@@ -243,6 +243,82 @@ fn measurement_options_and_legacy_names() {
 }
 
 #[test]
+fn scoped_number_formats_preserve_digits_and_text() {
+    for (source, expected) in [
+        (
+            r"\num[round-mode=places,round-precision=2]{9.995}+\num{3.4}",
+            "10.00+3.4",
+        ),
+        (r"\num[round-mode=places,round-precision=0]{-2.5}", "-3"),
+        (r"\num[round-mode=places,round-precision=2]{-0.001}", "0.00"),
+        (
+            r"\num[round-mode=places,output-decimal-marker={,}]{1.2}",
+            "1{,}20",
+        ),
+        (r"\num[group-digits=integer]{1234}", "1234"),
+        (
+            r"\unit[per-mode=fraction]{\per\second}",
+            r"\frac{1}{\mathrm{s}}",
+        ),
+        (r"\qty{1}{\bar}+\bar{x}", r"1\,\mathrm{bar}+\bar{x}"),
+        (r"\numrange[range-phrase={ đến }]{1}{2}", r"1\text{ đến }2"),
+        (
+            r"\numlist[list-pair-separator={\text{ và }}]{1;2}",
+            r"1\text{ và }2",
+        ),
+    ] {
+        assert!(equivalent(expected, &parse(source).unwrap()), "{source}");
+    }
+    for invalid in [
+        r"\unit{\kilo\percent}",
+        r"\num[round-mode=places,round-precision=65]{1}",
+        r"\num[round-mode=places]{1.2(3)}",
+        r"\numrange[range-phrase={\alpha}]{1}{2}",
+        r"\num[group-separator={\input}]{12345}",
+        r"\num[list-pair-separator={ or }]{1}",
+    ] {
+        assert!(parse(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn school_edits_survive_repeated_omml_and_mathtype_conversions() {
+    for input in [
+        r"\vec{F}\cdot\vec{s}+\vec{v}\times\vec{B}",
+        r"\hat{x}+\widehat{AB}+\overrightarrow{AB}",
+        r"\phi+\varphi+\epsilon+\varepsilon",
+        r"\qty[output-decimal-marker={,}]{9.81}{\metre\per\second\squared}",
+        r"\numrange[range-phrase={\text{ đến }}]{1}{2}",
+    ] {
+        let mut omml = convert_form("latex", "omml", input);
+        for digit in ["3", "4"] {
+            let edited = format!("{input}+{digit}");
+            let mut math = decode_input_to_mathml(&omml, "omml").unwrap();
+            if digit == "3" {
+                math.children.push(MathNode::leaf("mo", "+"));
+                math.children.push(MathNode::leaf("mn", digit));
+            } else {
+                let mut last = &mut math;
+                while !last.children.is_empty() {
+                    last = last.children.last_mut().unwrap();
+                }
+                assert_eq!(last.text, "3");
+                last.text = digit.into();
+            }
+            omml = mathml_to_omml_xml(&math).unwrap();
+            let native = convert_form("omml", "flat_opc_mathtype", &omml);
+            omml = convert_form("flat_opc_mathtype", "omml", &native);
+            let decoded = decode_input_to_mathml(&omml, "omml").unwrap();
+            assert!(
+                equivalent(&edited, &decoded),
+                "{edited}: {}",
+                decoded.to_latex()
+            );
+        }
+    }
+}
+
+#[test]
 fn unit_mode_scope_and_limits() {
     for (source, expected) in [
         (
@@ -299,7 +375,7 @@ fn inventory() {
     }
     for &(name, symbol) in catalog::UNITS {
         let named = format!(r"\unit{{\{name}}}");
-        let literal = format!(r"\si{{{symbol}}}");
+        let literal = format!(r"\si{{{}}}", symbol.replace('%', r"\%"));
         assert_eq!(parse(&named).unwrap(), parse(&literal).unwrap(), "{name}");
         matrix(&named, &named);
     }

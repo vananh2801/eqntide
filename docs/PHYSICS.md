@@ -20,6 +20,14 @@ Examples include `\unit{\femto\metre}` (fm), `\unit{\hecto\pascal}` (hPa) and `\
 
 The [unit catalog](../crates/eqntide/src/catalog/units.rs) lists exact case-sensitive names and symbols. Unit names apply inside unit arguments. Ordinary variables keep their meaning.
 
+### Formatting a measurement
+
+- Use `\qty{85}{\percent}` and `\qty{1}{bar}`. The older `\bar` spelling still works inside a unit. Elsewhere it remains an overbar.
+- Use `\qty[per-mode=fraction]{9.8}{\metre\per\second\squared}` for a stacked fraction. This mode expects named factors.
+- `\num[group-digits=integer]{1234567}` groups integers of five or more digits. The supported group separators are `\,`, `{,}` and `.`. Use `group-digits=none` to disable grouping.
+- `\num[round-mode=places,round-precision=2]{3.14159}` gives 3.14. Decimal rounding supports 0–64 places (default 2) without uncertainty, with ties rounded away from zero.
+- For Vietnamese, use `\qtyrange[range-phrase={\text{ đến }}]{20}{30}{\degreeCelsius}`. Set `list-pair-separator` for two entries or `list-final-separator` for the last pair of a longer list. These fields accept simple words and punctuation, optionally wrapped in `\text{...}`. Use the wrapper to keep upright text and spaces in external LaTeX. The TeX engine and font must support the chosen characters.
+
 ## Reopening an equation
 
 You can type aliases in Equation. When you commit or export a formula, EqnTide uses the primary commands. For example, `\vb{F}=\SI{5}{\newton}` becomes `\mathbf{F}=\qty{5}{\newton}`. The same rule applies to older aliases such as `\le` and `\to`, which become `\leq` and `\rightarrow`. Both `\vb*` and `\bm` become `\boldsymbol`. Commands such as `\abs`, `\norm` and `\braket` expand to explicit delimiters. Verified source keeps distinct commands such as `\qty`, `\unit` and `\dv`, along with surrounding groups and literal text.
