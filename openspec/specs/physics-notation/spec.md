@@ -7,7 +7,7 @@ Define the LaTeX forms that authors can use offline for physical measurements, m
 ## Requirements
 
 ### Requirement: Quantities and unit expressions
-The equation editor and conversion services SHALL interpret the supported `siunitx` forms `\qty`, `\unit`, `\SI` and `\si` with upright unit symbols, case-sensitive prefixes, explicit powers and a thin gap between a value and its unit. Unmarked mathematical identifiers SHALL retain their original meaning.
+The equation editor and conversion services SHALL interpret the supported `siunitx` forms `\qty`, `\unit`, `\SI` and `\si` with upright unit symbols, case-sensitive prefixes, explicit powers and a thin gap between a value and its unit. Unmarked mathematical identifiers SHALL retain their original meaning. For named factors in `per-mode=symbol`, EqnTide SHALL use one slash for all inverse factors, supply 1 for an empty numerator and enclose a multi-factor denominator in parentheses.
 
 #### Scenario: Acceleration in two unit styles
 - **WHEN** a user enters `\qty{9.81}{\metre\per\second\squared}` or `\SI{9.81}{\metre\per\second\squared}`
@@ -24,8 +24,22 @@ The equation editor and conversion services SHALL interpret the supported `siuni
 - **THEN** the documented literal and named forms agree on the unit symbol and case
 - **AND** `\qty{25}{\degreeCelsius}` has a gap before °C while `\ang{25}` attaches its degree mark to 25
 
+#### Scenario: Reciprocal without a numerator
+- **WHEN** a user enters `\unit[per-mode=symbol]{\per\second}` or `\si[per-mode=symbol]{\per\second}`
+- **THEN** the result is 1/s with an upright s
+- **AND** a following `\unit{\per\second}` still displays s⁻¹
+
+#### Scenario: Compound denominator
+- **WHEN** the input is `\unit[per-mode=symbol]{\joule\per\mole\per\kelvin}`
+- **THEN** the result is J/(mol K) with a thin space between the upright denominator factors
+- **AND** using the same units and option with `\qty` or `\SI` preserves the value and thin gap before J
+
+#### Scenario: Powers and factor order
+- **WHEN** a user enters `\unit[per-mode=symbol]{\kilogram\per\second\squared\metre\per\kelvin}`
+- **THEN** the result is kg m/(s² K) with the exponent attached only to s and the original order preserved within each side
+
 ### Requirement: Numbers, uncertainty and angles
-EqnTide SHALL accept decimal point and comma input, signed scientific exponents and compact uncertainties in `\num` and quantity values. It SHALL honor explicit `output-decimal-marker` and preserve significant digits. Angle components SHALL remain distinguishable from temperature units.
+EqnTide SHALL accept decimal point and comma input, signed scientific exponents and compact uncertainties in `\num` and quantity values. It SHALL honor explicit `output-decimal-marker` and preserve significant digits. Angle components SHALL remain distinguishable from temperature units. In `\ang`, EqnTide SHALL omit blank fields without shifting the remaining marks and SHALL retain explicit zeros. At least one field MUST contain a valid number.
 
 #### Scenario: Vietnamese decimal markup
 - **WHEN** the source contains `\qty[output-decimal-marker={,}]{9.81}{m/s^2}` or `\num[output-decimal-marker={,}]{9,81}`
@@ -38,6 +52,18 @@ EqnTide SHALL accept decimal point and comma input, signed scientific exponents 
 #### Scenario: Sexagesimal angle
 - **WHEN** the user enters `\ang{30;15;20}`
 - **THEN** the result has degree, prime and double prime marks on 30, 15 and 20 respectively
+
+#### Scenario: Partial angles
+- **WHEN** the inputs are `\ang{;30;15}`, `\ang{;;45}`, `\ang{12;;5}` and `\ang{12;0;}`
+- **THEN** they display 30′15″, 45″, 12°5″ and 12°0′ respectively
+
+#### Scenario: Local decimal marker in seconds
+- **WHEN** the user enters `\ang[output-decimal-marker={,}]{;;4.50}+\ang{1.5}`
+- **THEN** the result displays 4,50″ + 1.5° without punctuation spacing
+
+#### Scenario: Invalid angle fields
+- **WHEN** the input is `\ang{;;}`, `\ang{;x;15}` or `\ang{1;2;3;}`
+- **THEN** parsing fails without producing a partial angle
 
 ### Requirement: Vectors and differential operators
 EqnTide SHALL accept `\vb`, `\vb*`, `\bm`, `\dd`, `\dv`, `\pdv`, `\grad`, `\divergence`, `\curl`, `\abs`, `\norm` and `\quantity(...)` alongside existing arrow, dot and double-dot accents. It SHALL preserve operator order, argument scope and vector styling.
@@ -71,3 +97,55 @@ EqnTide SHALL support Dirac notation, expectation values and commutators, plus i
 - **WHEN** the input is `{}^{235}_{92}\mathrm{U}_{2}^{+}` or `\ce{_{92}^{235}U}^{+}_{2}`
 - **THEN** all four indices share the upright U using the same script structure as a mathematical variable
 - **AND** canonical LaTeX is `\prescript{235}{92}{\mathrm{U}}_{2}^{+}`
+
+### Requirement: Separate measurement uncertainty
+The existing number and quantity commands SHALL accept `uncertainty-mode=separate` for compact digit uncertainties, scale the error to the precision of the value and apply the decimal marker locally. The default and explicit `compact` mode SHALL preserve compact notation.
+
+#### Scenario: Quantity and shared exponent
+- **WHEN** the user enters `\qty[uncertainty-mode=separate]{9.81(2)}{\metre}` or `\num[uncertainty-mode=separate,output-decimal-marker={,}]{1.20(3)e5}`
+- **THEN** the results are (9.81 ± 0.02) m and (1,20 ± 0,03) × 10⁵ with editable digits
+- **AND** a following `\num{1.20(3)}` retains the dot and compact uncertainty
+
+### Requirement: Measurement ranges and lists
+Equation SHALL accept siunitx `\numrange`, `\qtyrange`, `\numlist` and `\qtylist` with the default English separators, repeated units and local options. Legacy `\SIrange` and `\SIlist` SHALL use equivalent quantity forms.
+
+#### Scenario: Range with a unit
+- **WHEN** the user enters `\qtyrange{20}{30}{\degreeCelsius}` or `\numrange{10}{20}`
+- **THEN** the output reads 20 °C to 30 °C or 10 to 20 respectively, with upright text and units
+
+#### Scenario: Semicolon-separated lists
+- **WHEN** the user enters `\qtylist{1;2;3}{\volt}` or `\numlist{1;2}`
+- **THEN** the output reads 1 V, 2 V and 3 V or 1 and 2 respectively
+- **AND** unit completion is available in the unit argument only
+
+#### Scenario: Invalid input
+- **WHEN** an endpoint, list item or required unit is blank or the mode is unsupported
+- **THEN** the parser reports an error without returning a partial measurement
+
+### Requirement: Additional case-sensitive unit vocabulary
+The shared unit vocabulary SHALL support femto, hecto and tera prefixes and the named and literal forms of lux, lumen, becquerel, gray, sievert, tonne and day.
+
+#### Scenario: Prefix case and collisions
+- **WHEN** the user enters `\unit{\femto\metre}`, `\unit{\hecto\pascal}`, `\unit{\tera\hertz}`, `\unit{h}` and `\unit{T}`
+- **THEN** the upright symbols are fm, hPa, THz, h and T respectively
+
+#### Scenario: Photometry, radiation, mass and time
+- **WHEN** each of `\lux`, `\lumen`, `\becquerel`, `\gray`, `\sievert`, `\tonne` and `\day` is used inside `\unit`
+- **THEN** the symbols match lx, lm, Bq, Gy, Sv, t and d respectively
+- **AND** unit completion stays local and ordinary mathematical variables retain their meaning
+
+### Requirement: Physics vector accents and products
+The editor and conversions SHALL support physics `\va` and `\vu` with an optional star, plus `\vdot` and `\cross`. Ordinary `\vec`, `\hat`, `\cdot` and `\times` SHALL keep their existing meanings.
+
+#### Scenario: Vector styling and order
+- **WHEN** a user enters `\va{F}\vdot\vu{i}` or `\va*{v}\cross\vu*{\alpha}`
+- **THEN** the first operand has an arrow and the second a hat, with bold upright Latin for plain forms and bold italic symbols for starred forms
+- **AND** the dot and cross match the bold product signs of physics
+
+### Requirement: Inline derivative notation
+Starred `\dv*` and `\pdv*` SHALL use the same argument order and differential symbols as the supported unstarred forms with a slash in place of a stacked fraction.
+
+#### Scenario: Ordinary and mixed orders
+- **WHEN** the input is `\dv*[2]{x}{t}+\pdv*{f}{x}{y}`
+- **THEN** the result displays d²x/dt² + ∂²f/∂x∂y with upright ordinary differentials and editable powers
+- **AND** a following `\dv{x}{t}` still uses a stacked fraction
