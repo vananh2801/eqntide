@@ -6,7 +6,17 @@ Use the Equation tab or paste a formula into LaTeX source. Equation conversion r
 
 Enter `\qty{9.81}{\metre\per\second\squared}` for acceleration with a negative power. For a slash use `\qty[per-mode=symbol]{9.81}{\metre\per\second\squared}` or `\qty{9.81}{m/s^2}`. Use `\unit{kg.m.s^{-2}}` for units alone. Legacy `\SI` and `\si` take the same arguments. Prefix case matters. Write `\unit{mW}` for milliwatts or `\unit{MW}` for megawatts.
 
+In symbol mode, `\unit[per-mode=symbol]{\per\second}` gives 1/s. Use `\unit[per-mode=symbol]{\joule\per\mole\per\kelvin}` for J/(mol K). Each `\per` applies to the next factor.
+
 The supported siunitx subset accepts decimal points and commas, decimal point output by default, and local `output-decimal-marker={,}` or `output-decimal-marker=.`. Examples include `\num[output-decimal-marker={,}]{9,81}`, `\num{3.00e8}`, `\qty{12.3(4)}{\metre}`, `\ang{30;15;20}` and `\qty{25}{\degreeCelsius}`. Powers accept integers from −999 to 999 in braces or a single unbraced digit. Use `\per` before each inverse factor, with `\squared` or `\cubed` for powers two and three. Use `per-mode=power` for reciprocal powers.
+
+In `\ang`, blank fields keep their positions. For example, `\ang{;30;15}` gives 30′15″ and `\ang{;;45}` gives 45″. An explicit zero remains visible.
+
+Use `\qty[uncertainty-mode=separate]{9.81(2)}{\metre}` to show (9.81 ± 0.02) m. The digits in parentheses refer to the last digits of the value. The default `uncertainty-mode=compact` retains the parentheses. A scientific exponent applies to both the value and its uncertainty.
+
+Use `\numrange{10}{20}`, `\qtyrange{20}{30}{\degreeCelsius}`, `\numlist{1;2}` or `\qtylist{1;2;3}{\volt}`. Each value gets its own unit. The default English words “to” and “and” follow siunitx independently of the interface language. Legacy `\SIrange` and `\SIlist` export as `\qtyrange` and `\qtylist`. Lists accept up to 64 nonempty items. Expanded ranges and lists are limited to 16 KiB.
+
+Examples include `\unit{\femto\metre}` (fm), `\unit{\hecto\pascal}` (hPa) and `\unit{\tera\hertz}` (THz). The symbols h and T alone still mean hour and tesla. For light, radiation, mass and time use `\lux` (lx), `\lumen` (lm), `\becquerel` (Bq), `\gray` (Gy), `\sievert` (Sv), `\tonne` (t) or `\day` (d) inside the unit argument.
 
 The [unit catalog](../crates/eqntide/src/catalog/units.rs) lists exact case-sensitive names and symbols. Unit names apply inside unit arguments. Ordinary variables keep their meaning.
 
@@ -19,6 +29,10 @@ MathType and editable EMF can store this normalized ASCII LaTeX in MTEF. EqnTide
 ## Vectors, derivatives and grouped expressions
 
 The physics commands `\vb{F}`, `\vb*{\omega}` and the bm command `\bm{\alpha}` give bold Latin and Greek symbols. Use `\vec{F}` for an arrow, `\dot{x}` or `\ddot{x}` for time derivatives, and `\dd{t}`, `\dv[2]{x}{t}`, `\pdv{U}{x}` or `\pdv{f}{x}{y}` for explicit differentials and fractions. For fields use `\grad V`, `\divergence\vb{E}` or `\curl\vb{B}`. `\div` always means division here. Use `\quantity(x+y)`, `\abs{x}` or `\norm{\vb{v}}` for scalable delimiters. Equation reserves `\qty` for siunitx.
+
+The physics forms `\va{F}` and `\vu{i}` add an arrow or hat to bold upright letters. Use `\va*{v}` and `\vu*{\alpha}` for bold italic symbols. Write `\va{F}\vdot\vu{i}` or `\va*{v}\cross\vu*{\alpha}` for bold product signs. Ordinary `\vec`, `\hat`, `\cdot` and `\times` keep their usual appearance.
+
+Use `\dv*{x}{t}`, `\dv*[2]{x}{t}` or `\pdv*{f}{x}{y}` for inline derivatives with a slash. Remove the star for stacked fractions.
 
 ## Quantum and nuclear notation
 

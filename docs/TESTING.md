@@ -485,6 +485,8 @@ Run `node scripts/checks/check_addin_scripts.js` after editing add-in scripts. N
 
 Each row of `crates/eqntide/tests/physics/forms.tsv` identifies the provider, original expression including local options, and expected mathematical layout in explicit LaTeX. The reference installation uses siunitx 3.4.14, physics 1.3, bm 1.2g, braket 2006-09-12, mathtools 1.31, amsmath 2.17z and mhchem 4.10 with version 4 syntax.
 
+The package references are [siunitx](https://ctan.org/pkg/siunitx) and [physics](https://ctan.org/pkg/physics). Independent examples cover [legacy and current quantity names](https://tex.stackexchange.com/questions/603217/should-i-use-qty-or-si-for-siunitx), [separate uncertainty and parentheses](https://tex.stackexchange.com/questions/752356/how-to-remove-parentheses-in-siunitx), [unit vectors](https://tex.stackexchange.com/questions/614096/when-using-kpfonts-the-vector-versions-of-i-and-j-dont-behave-nice-with-the-ph), and [vector products in a field equation](https://tex.stackexchange.com/questions/663174/footnote-with-hyperref-in-align-environment-or-reference-to-calculation-step). These examples document usage. The installed packages determine the expected output.
+
 Run `cargo test -p eqntide --test physics` offline. For the separate package check run `cargo test -p eqntide --test physics -- --ignored --nocapture` with pdflatex installed. Only run trusted repository fixtures. Each provider has a separate document. Compare the numbered rows with the expected expression and the EqnTide image for glyphs, case, spacing, baseline, accents, script placement and grouping. Font metrics may differ. Missing tools and TeX errors fail the reference run. The offline check must also recover the equation body without source comments.
 Set EQNTIDE_VIEW_REFERENCES=1 to pause after each document and open the printed PDF path before continuing.
 
@@ -506,8 +508,19 @@ The reference runner numbers the [fixture rows](../crates/eqntide/tests/physics/
 | 45–47 | amsmath, mathtools, mhchem | The two left scripts and upright element matched in all three forms. |
 | 48 | mhchem | The decay products and direction matched. EqnTide uses a shorter arrow. |
 | 49–56 | amsmath | Division, school equations and constants matched. |
+| 58–63 | siunitx | Symbol mode matched for 1/s, grouped products, aliases and powers. |
+| 64–68 | siunitx | Omitted fields, explicit zero, primes and local decimal comma matched. |
+| 69–77 | siunitx | Separate uncertainties, grouped powers, ranges, lists and legacy spellings matched. |
+| 78–87 | siunitx | Prefix case, photometric, radiation, mass and time symbols matched. |
+| 88–94 | physics | Arrow and hat placement, bold vectors, products and inline derivative orders matched. Slash height varies with the font. |
 
 ### Integration coverage
+
+In Word 16.0 on Windows 10, a DOCX containing the 37 OMML equations from rows 58–94 retained all 37 editable equations after saving and reopening. The coefficient in row 61 changed from 5 to 7 in Word and stayed 7 after reopening. The CLI converted all 37 to MathType objects with 37 EMF previews and back to OMML. The edited coefficient survived. MTEF returned text spaces around range and list separators as non-breaking spaces.
+
+On a copy of the worksheet for rows 58–94, each object was activated in MathType from Word and saved with a trailing `+1`. Word opened the converted DOCX with 37 native equations. Each retained the original text and spaces, script, fraction, delimiter and accent counts, and the added marker. Check row 88 visually in MathType too. Its bold italic style needs U+00B7 for the dot, while OMML uses U+22C5.
+
+The Linux TikZ tab completed 24 command spellings and moved between the three arguments of `\qtyrange`. All 37 nodes were previewed together. The exported standalone TeX compiled with pdfLaTeX and shell escape disabled.
 
 The shared Vietnamese DOCX worksheet contains acceleration with a decimal comma, an accented force equation, a mixed partial and a box with an unsupported vertical strike. Desktop batch and the CLI both converted three of four to MathType, kept the fourth intact and converted the three back to OMML. Tests check text, order, editable bodies, spacing and matching OLE and EMF data.
 

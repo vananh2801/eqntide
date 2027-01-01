@@ -1,6 +1,6 @@
 # Tra cứu alias LaTeX trong EqnTide
 
-EqnTide nhận **52 tên lệnh alias** trong chế độ Equation. Bảng dưới có 59 ví dụ, gồm cả các biến thể như `\vb*`, toán tử có hoặc không có ngoặc và mũi tên có hai nhãn.
+Các bảng dưới đây có 67 ví dụ về alias trong chế độ Equation, gồm cả các biến thể như `\vb*`, toán tử có hoặc không có ngoặc và mũi tên có hai nhãn.
 
 - **Trong EqnTide**, nhập trực tiếp lệnh ở cột đầu. Không cần khai báo gói.
 - **Khi mở gợi ý**, ô LaTeX và canvas đều hiển thị `\SI`, `\si`, `\vb`, `\vb*` và `\bm`. Trong ô đơn vị có thêm `\meter` và `\liter`. Chọn alias sẽ chèn đúng cách viết đó vào bản nháp. TikZ gợi ý theo gói đang nạp và định nghĩa trong tài liệu.
@@ -94,6 +94,8 @@ Với `\xrightarrow[b]{a}` và `\xleftarrow[b]{a}`, `a` nằm trên và `b` nằ
 
 | Alias nhập vào | LaTeX EqnTide xuất | Gói cho alias | Gói cho lệnh xuất |
 |---|---|---|---|
+| `\SIrange{1}{2}{m}` | `\qtyrange{1}{2}{m}` | `\usepackage{siunitx}` | `\usepackage{siunitx}` |
+| `\SIlist{1;2}{m}` | `\qtylist{1;2}{m}` | `\usepackage{siunitx}` | `\usepackage{siunitx}` |
 | `\SI{5}{\metre}` | `\qty{5}{\metre}` | `\usepackage{siunitx}` | `\usepackage{siunitx}` |
 | `\si{\litre}` | `\unit{\litre}` | `\usepackage{siunitx}` | `\usepackage{siunitx}` |
 | `\unit{\meter}` | `\unit{\metre}` | `\usepackage{siunitx}` | `\usepackage{siunitx}` |
@@ -106,6 +108,12 @@ Dùng [`siunitx` phiên bản 3](https://ctan.org/pkg/siunitx) cho `\qty` và `\
 
 | Alias nhập vào | LaTeX EqnTide xuất | Gói cho alias | Gói cho lệnh xuất |
 |---|---|---|---|
+| `\va{F}` | `\overrightarrow{\mathbf{F}}` | `\usepackage{physics}` | `\usepackage{amsmath}` |
+| `\va*{v}` | `\overrightarrow{\boldsymbol{v}}` | `\usepackage{physics}` | `\usepackage{amsmath}` |
+| `\vu{i}` | `\widehat{\mathbf{i}}` | `\usepackage{physics}` | `\usepackage{amsmath}` |
+| `\vu*{\alpha}` | `\widehat{\boldsymbol{\alpha}}` | `\usepackage{physics}` | `\usepackage{amsmath}` |
+| `\vdot` | `\boldsymbol{\cdot}` | `\usepackage{physics}` | `\usepackage{amsmath}` |
+| `\cross` | `\boldsymbol{\times}` | `\usepackage{physics}` | `\usepackage{amsmath}` |
 | `\vb{F}` | `\mathbf{F}` | `\usepackage{physics}` | — |
 | `\vb*{\omega}` | `\boldsymbol{\omega}` | `\usepackage{physics}` | `\usepackage{amsmath}` |
 | `\bm{\alpha}` | `\boldsymbol{\alpha}` | `\usepackage{bm}` | `\usepackage{amsmath}` |
