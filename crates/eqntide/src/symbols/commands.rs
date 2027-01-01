@@ -22,6 +22,21 @@ const ALIASES: &[(&str, &[&str], Option<&str>, bool)] = &[
     ("vert", &["lvert", "rvert"], Some("|"), false),
     ("Vert", &["lVert", "rVert"], Some("‖"), false),
     ("varointclockwise", &["ointclockwise"], None, true),
+    // These names have native argument handling. Normalize only at export.
+    ("qty", &["SI"], None, false),
+    ("unit", &["si"], None, false),
+    ("metre", &["meter"], None, false),
+    ("litre", &["liter"], None, false),
+    ("widehat", &["hat"], None, false),
+    ("widetilde", &["tilde"], None, false),
+    ("overline", &["bar"], None, false),
+    ("overrightarrow", &["vec"], None, false),
+    ("wideparen", &["overparen", "overgroup"], None, false),
+    ("underparen", &["undergroup"], None, false),
+    (",", &["thinspace"], None, false),
+    (":", &["medspace"], None, false),
+    (";", &["thickspace"], None, false),
+    ("!", &["negthinspace"], None, false),
 ];
 
 /// Resolve a control word in native math mode.

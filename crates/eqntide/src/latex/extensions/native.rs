@@ -101,6 +101,14 @@ impl Scanner<'_> {
             return Ok(Some(styled));
         }
         let entry = match name {
+            "qty" | "SI" | "unit" | "si" | "num" | "ang" => {
+                let source = self.measurement(name)?;
+                parse_fragment_at(&source, SpanOffset::None, self.depth + 1)?
+            }
+            "ce" => {
+                let source = nuclear::reaction(self.required(name)?)?;
+                parse_fragment_at(&source, SpanOffset::None, self.depth + 1)?
+            }
             "text" => {
                 NativeEntry::unscoped(MathNode::leaf("mtext", &unescape_text(self.argument()?)))
             }
@@ -531,7 +539,9 @@ impl Scanner<'_> {
             }
             "limits" | "nolimits" => return Err(error("limits must follow a large operator")),
             _ => {
-                if let Some((tag, glyph)) = accent_spec(name) {
+                if let Some(source) = self.operator(name)? {
+                    parse_fragment_at(&source, SpanOffset::None, self.depth + 1)?
+                } else if let Some((tag, glyph)) = accent_spec(name) {
                     let body = self.math_argument()?;
                     let mut result = accent_entry(tag, body, glyph);
                     // Brace labels are stacked above/below the brace, not side scripts.

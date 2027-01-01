@@ -523,7 +523,14 @@ impl App {
 
     /// Copies the selected equation (or full equation if empty selection) to the clipboard as LaTeX.
     pub(super) fn copy_selection_latex(&self, ctx: &egui::Context) {
-        ctx.copy_text(self.selected_equation().to_latex());
+        let selected = self.selected_equation();
+        let latex = self
+            .document
+            .editor
+            .committed_source()
+            .and_then(|source| eqntide::latex::verified_export_source(source, &selected))
+            .unwrap_or_else(|| selected.to_latex());
+        ctx.copy_text(latex);
     }
 
     /// Synchronizes the active output target mode (`omml` or `mathtype`) with the local bridge.

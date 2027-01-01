@@ -8,14 +8,12 @@ use crate::palette;
 use eqntide::latex::validation::MAX_DEPTH;
 use std::sync::OnceLock;
 
-use eqntide::latex::validation::has_completion_fence_delimiter;
+use eqntide::catalog::{COMMANDS, CONTEXTUAL_COMMANDS, UNIT_COMMANDS};
+use eqntide::latex::validation::{has_completion_fence_delimiter, is_unit_argument};
 use validation::{is_argument_requiring_command, match_style_group_prefix};
 
 /// Validate a desktop LaTeX source or command buffer.
 pub use validation::validate_desktop_latex;
-
-const COMMANDS: &[(&str, &str, &str)] = eqntide::catalog::COMMANDS;
-const CONTEXTUAL_COMMANDS: &[(&str, &str, &str)] = eqntide::catalog::CONTEXTUAL_COMMANDS;
 
 static STANDALONE_CATALOG: OnceLock<Vec<CatalogCommand>> = OnceLock::new();
 static CONTEXTUAL_CATALOG: OnceLock<Vec<CatalogCommand>> = OnceLock::new();
@@ -50,6 +48,8 @@ pub struct ActiveToken {
     pub replace_end_byte: usize,
     /// Extracted command prefix without the leading backslash.
     pub prefix: String,
+    /// Whether the active token is in a measurement unit argument.
+    pub in_unit: bool,
     /// `true` only when `implicit_leading_backslash` is set and `start_byte == 0`.
     pub is_leading: bool,
     /// Non-empty syntax immediately following `replace_end_byte` when no empty frame matched.
@@ -81,6 +81,8 @@ pub struct Input {
     pub popup_anchor: Option<eframe::egui::Pos2>,
     /// A grouped snippet replaced the implicit backslash with complete LaTeX.
     has_explicit_latex: bool,
+    /// A pasted expression owns its entire source, including control words.
+    pasted_expression: bool,
     /// Last rendered command textbox rectangle exposed to UI tests.
     #[cfg(test)]
     pub popup_textbox_rect: Option<eframe::egui::Rect>,
@@ -101,6 +103,17 @@ impl Input {
         }
     }
 
+    /// Keep a rejected paste editable without committing it or adding a backslash.
+    pub(crate) fn rejected_paste(source: String) -> Self {
+        let mut input = Self {
+            pasted_expression: true,
+            needs_focus: true,
+            ..Self::default()
+        };
+        input.set_name_end(source);
+        input
+    }
+
     /// Returns the number of Unicode scalar values currently in the command buffer.
     pub fn char_len(&self) -> usize {
         self.name.chars().count()
@@ -108,7 +121,8 @@ impl Input {
 
     /// Reports whether the command buffer still uses the backslash that opened it.
     pub(crate) fn has_implicit_backslash(&self) -> bool {
-        !(self.has_explicit_latex && self.name.trim_start().starts_with('{'))
+        !(self.pasted_expression
+            || self.has_explicit_latex && self.name.trim_start().starts_with('{'))
     }
 
     /// Returns `true` when the buffer contains only ASCII letters (a pure control-word prefix).
@@ -297,6 +311,7 @@ pub fn active_command_token(
                 end_byte,
                 replace_end_byte: frame_end,
                 prefix: prefix.to_owned(),
+                in_unit: is_unit_argument(&before[..start_byte], implicit_leading_backslash),
                 is_leading,
                 trailing_context: TrailingContext::None,
             });
@@ -359,6 +374,7 @@ pub fn active_command_token(
         end_byte,
         replace_end_byte,
         prefix: prefix.to_owned(),
+        in_unit: is_unit_argument(&before[..start_byte], implicit_leading_backslash),
         is_leading,
         trailing_context,
     })
@@ -445,6 +461,21 @@ pub fn suggestions_for_token(token: &ActiveToken, allow_contextual: bool) -> Vec
         catalog.len().min(64)
     };
     let mut commands = Vec::with_capacity(capacity);
+    if token.in_unit {
+        commands.extend(
+            UNIT_COMMANDS
+                .iter()
+                .copied()
+                .filter(|(name, _, _)| name.starts_with(&token.prefix))
+                .map(|(name, label, source)| Command {
+                    name,
+                    label,
+                    source,
+                }),
+        );
+        // Preserve the catalog order of equal-length spellings, e.g. metre before meter.
+        commands.sort_by_key(|cmd| cmd.name.len());
+    }
     let mut exact_pos = None;
     for entry in catalog {
         if entry.cmd.name.starts_with(&token.prefix)
@@ -464,9 +495,15 @@ pub fn suggestions_for_token(token: &ActiveToken, allow_contextual: bool) -> Vec
 
 /// Returns `true` when at least one suggestion matches `token` without allocating or sorting.
 pub fn has_any_suggestion_for_token(token: &ActiveToken, allow_contextual: bool) -> bool {
-    catalog_entries(allow_contextual).iter().any(|entry| {
-        entry.cmd.name.starts_with(&token.prefix) && entry.matches_trailing(token.trailing_context)
-    })
+    (token.in_unit
+        && UNIT_COMMANDS
+            .iter()
+            .copied()
+            .any(|(name, _, _)| name.starts_with(&token.prefix)))
+        || catalog_entries(allow_contextual).iter().any(|entry| {
+            entry.cmd.name.starts_with(&token.prefix)
+                && entry.matches_trailing(token.trailing_context)
+        })
 }
 
 /// Looks up a standalone command whose name matches `name` exactly.
@@ -688,8 +725,9 @@ fn build_catalog(allow_contextual: bool) -> Vec<CatalogCommand> {
     };
     let mut entries: Vec<_> = COMMANDS
         .iter()
-        .chain(contextual.iter())
-        .map(|&(name, label, source)| CatalogCommand {
+        .copied()
+        .chain(contextual.iter().copied())
+        .map(|(name, label, source)| CatalogCommand {
             cmd: Command {
                 name,
                 label,
@@ -737,7 +775,7 @@ fn build_precomputed_templates() -> PrecomputedTemplates {
     let mut by_first_byte = std::array::from_fn(|_| Vec::new());
     let mut fallback_indices = Vec::new();
 
-    for &(name, label, source) in COMMANDS {
+    for (name, label, source) in COMMANDS.iter().copied() {
         if !source.contains("#?") {
             continue;
         }
@@ -874,6 +912,7 @@ fn is_excluded_argument_command(name: &str) -> bool {
         .next()
         .unwrap_or("");
     is_argument_requiring_command(leading_word)
+        || !eqntide::catalog::package_signatures(leading_word).is_empty()
 }
 
 fn match_empty_template_frame_end(
@@ -978,13 +1017,19 @@ fn expand_for_replace_inner(
         return full;
     }
 
+    let word_end = word_end
+        + usize::from(
+            full.text[word_end..].starts_with('*')
+                && command_name.is_some_and(|name| name.ends_with('*')),
+        );
     let full_tail = &full.text[word_end..];
     if source.contains("#?") && full_tail.starts_with(r"{\") {
         return full;
     }
 
     let trailing_is_delim = trailing_text.starts_with('{') || trailing_text.starts_with('[');
-    let matches_delim = (full_tail.starts_with('{') && trailing_is_delim)
+    let matches_delim = (full_tail.starts_with('(') && trailing_text.starts_with('('))
+        || (full_tail.starts_with('{') && trailing_is_delim)
         || (full_tail.starts_with('[') && trailing_text.starts_with('['));
     let matches_script =
         starts_with_script_or_limits(full_tail) && starts_with_script_or_limits(trailing_text);

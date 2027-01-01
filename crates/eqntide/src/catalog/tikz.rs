@@ -1,7 +1,7 @@
 //! LaTeX provenance and TikZ completion metadata for catalog control words.
 
 use super::lookup::COMMAND_METADATA;
-use super::{COMMANDS, CONTEXTUAL_COMMANDS, SYMBOLS};
+use super::{COMMANDS, CONTEXTUAL_COMMANDS, SYMBOLS, UNIT_COMMANDS};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -53,10 +53,48 @@ pub fn tikz_math_commands() -> &'static [TikzMathCommand] {
                     origin,
                     arg_suffix,
                 }),
-                CommandMetadata::Shortcut | CommandMetadata::CompileOnly => None,
+                CommandMetadata::Shortcut
+                | CommandMetadata::CompileOnly
+                | CommandMetadata::Packages(_) => None,
             })
             .collect()
     })
+}
+
+/// Package-dependent signatures, in Equation preference order.
+pub fn package_signatures(name: &str) -> &'static [(&'static str, &'static str)] {
+    match command_metadata().get(name) {
+        Some(CommandMetadata::Packages(forms)) => forms,
+        _ => &[],
+    }
+}
+
+/// Resolve active signatures from the same inventory as the Equation editor.
+pub fn package_math_commands(packages: &[String]) -> Vec<TikzMathCommand> {
+    let loaded = |name: &str| packages.iter().any(|package| package == name);
+    let mut commands = Vec::new();
+    for &(name, metadata) in COMMAND_METADATA {
+        let CommandMetadata::Packages(forms) = metadata else {
+            continue;
+        };
+        let mut active = forms.iter().copied().filter(|(package, _)| loaded(package));
+        if let Some((provider, frame)) = active.next() {
+            let ambiguous = active.any(|(_, other)| other != frame);
+            commands.push(TikzMathCommand {
+                name,
+                origin: LatexOrigin::CtanPackage(provider),
+                arg_suffix: (!ambiguous && !frame.is_empty()).then_some(frame),
+            });
+        }
+    }
+    if loaded("siunitx") {
+        commands.extend(UNIT_COMMANDS.iter().map(|&(name, _, _)| TikzMathCommand {
+            name,
+            origin: LatexOrigin::CtanPackage("siunitx"),
+            arg_suffix: None,
+        }));
+    }
+    commands
 }
 
 /// Look up a bare catalog control word, including compile-only compatibility words.
@@ -66,8 +104,17 @@ pub fn command_origin(name: &str) -> Option<LatexOrigin> {
     if !is_control_word(name) {
         return None;
     }
-    match command_metadata().get(name)? {
+    let Some(metadata) = command_metadata().get(name) else {
+        return UNIT_COMMANDS
+            .iter()
+            .any(|entry| entry.0 == name)
+            .then_some(LatexOrigin::CtanPackage("siunitx"));
+    };
+    match metadata {
         CommandMetadata::Completion(origin, _) => Some(*origin),
+        CommandMetadata::Packages(forms) => forms
+            .first()
+            .map(|&(package, _)| LatexOrigin::CtanPackage(package)),
         CommandMetadata::CompileOnly => Some(LatexOrigin::CompatMacro),
         CommandMetadata::Shortcut => None,
     }
@@ -78,6 +125,8 @@ pub fn command_origin(name: &str) -> Option<LatexOrigin> {
 pub(super) enum CommandMetadata {
     /// A TikZ completion with its origin and optional argument suffix.
     Completion(LatexOrigin, Option<&'static str>),
+    /// Literal frames available only with an active provider, without a compatibility macro.
+    Packages(&'static [(&'static str, &'static str)]),
     /// A compatibility macro available at compile time.
     CompileOnly,
     /// A main-tab name for an environment or expansion.

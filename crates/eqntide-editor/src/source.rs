@@ -1,7 +1,8 @@
 //! Revision-bound committed LaTeX source, explicit scope tracking, and draft exclusion.
 
 use eqntide::latex::{
-    align_scopes_to_math, is_verified_latex, parse_latex_with_scopes, AlignedScope, ParsedLatex,
+    align_scopes_to_math, parse_latex_with_scopes, verified_export_source, AlignedScope,
+    ParsedLatex,
 };
 use eqntide::mathml_to_latex::{mathml_to_latex_with_overrides, LatexOverrides};
 use eqntide::MathNode;
@@ -66,15 +67,42 @@ impl Editor {
             return Err("Source does not parse as valid LaTeX");
         };
         let exported = self.math();
+        let Some(canonical) = verified_export_source(&parsed.source, &exported) else {
+            return Err("Source does not match the current equation body");
+        };
         let Some(aligned) = align_scopes_to_math(&parsed, &exported) else {
             return Err("Source does not match the current equation body");
         };
         self.state.source = Some(build_source_state_from_aligned(
             &self.state.root,
             &aligned,
-            Some(parsed.source),
+            Some(canonical),
             self.revision,
         ));
+        Ok(())
+    }
+
+    /// Insert parsed LaTeX and bind verified source to inserted nodes in one undo step.
+    pub fn insert_parsed(&mut self, parsed: &ParsedLatex) -> Result<(), &'static str> {
+        validate_math_limits(&parsed.math)?;
+        self.transact(|editor| {
+            editor.erase_selection();
+            let fragment = import_math_node(&parsed.math, &mut editor.next_id);
+            let source = build_source_state_from_parsed(&fragment, parsed, editor.revision);
+            editor.splice_nodes(fragment.children);
+            if let Some(mut source) = source {
+                // Canvas insertion serializes ordinary nodes normally. Retain only
+                // command expansions that the resulting tree cannot name again.
+                source
+                    .scopes
+                    .retain(|scope| eqntide::latex::is_command_expansion(&scope.source));
+                if let Some(existing) = &mut editor.state.source {
+                    existing.scopes.extend(source.scopes);
+                } else if !source.scopes.is_empty() {
+                    editor.state.source = Some(source);
+                }
+            }
+        });
         Ok(())
     }
 
@@ -200,7 +228,7 @@ impl Editor {
             prune_and_resolve_scopes(&self.state.root, &source_state.scopes);
         let exported = self.state.root.to_math_node();
         let serialized = mathml_to_latex_with_overrides(&exported, &overrides);
-        let whole_source = is_verified_latex(&serialized, &exported).then_some(serialized);
+        let whole_source = verified_export_source(&serialized, &exported);
         source_state.revision = self.revision;
         source_state.scopes = surviving;
         source_state.whole_source = whole_source;
@@ -220,10 +248,7 @@ fn build_source_state_from_parsed(
     revision: u64,
 ) -> Option<CommittedSourceState> {
     let exported = root.to_math_node();
-    if !is_verified_latex(&parsed.source, &exported) {
-        return None;
-    }
-    let whole_source = Some(parsed.source.clone());
+    let whole_source = Some(verified_export_source(&parsed.source, &exported)?);
     if parsed.math == exported {
         let mut scopes = Vec::new();
         for scope in parsed.scopes.iter().filter(|scope| scope.self_contained) {

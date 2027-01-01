@@ -365,21 +365,17 @@ impl App {
             ("", None)
         };
         let result = if let Some(command) = template {
-            palette::template(command.source).map(|math| (math, true))
+            palette::template(command.source)
+                .map(|math| self.document.editor.insert_template(&math))
         } else {
-            Self::parse_desktop_latex(&format!("{prefix}{}", input.name)).map(|math| (math, false))
+            self.insert_canvas_latex(&format!("{prefix}{}", input.name))
         };
         match result {
-            Ok((math, template)) => {
+            Ok(()) => {
                 self.canvas_input.command_input = None;
                 self.canvas_input.command_completion.clear_candidates();
                 self.canvas_input.command_error = None;
-                self.canvas_input.expects_latex_group = template;
-                if template {
-                    self.document.editor.insert_template(&math);
-                } else {
-                    self.document.editor.insert_math(&math);
-                }
+                self.canvas_input.expects_latex_group = template.is_some();
                 self.mark_canvas_changed();
                 true
             }

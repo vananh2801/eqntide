@@ -1067,6 +1067,31 @@ fn canvas_paste_parses_braced_latex_without_backslash_and_falls_back_on_unmatche
     };
 
     let mut app = crate::app::tests::helpers::app();
+    let mut measurement = crate::app::tests::helpers::app();
+    paste(&mut measurement, r"\vb{F}=\qty{5}{\newton}");
+    assert_eq!(
+        measurement.document.editor.to_latex(),
+        r"\mathbf{F}=\qty{5}{\newton}"
+    );
+    measurement.document.editor.undo();
+    let missing = r"g=\qty{9.81}{}";
+    paste(&mut measurement, missing);
+    assert!(measurement.document.editor.math().children.is_empty());
+    let input = measurement.canvas_input.command_input.as_mut().unwrap();
+    assert_eq!(input.name, missing);
+    assert!(!input.has_implicit_backslash());
+    assert_eq!(
+        measurement.canvas_input.command_error,
+        App::parse_desktop_latex(missing).err()
+    );
+    input.set_name_end(r"g=\qty{9.81}{m/s^2}");
+    assert!(measurement.commit_command());
+    assert_eq!(
+        measurement.document.editor.math().to_latex(),
+        App::parse_desktop_latex(r"g=\qty{9.81}{m/s^2}")
+            .unwrap()
+            .to_latex()
+    );
     paste(&mut app, "3{,}14");
     assert_eq!(
         app.document.editor.math().children,

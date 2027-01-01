@@ -58,6 +58,17 @@ impl App {
         Editor::try_new(&math).map(|_| math).map_err(str::to_owned)
     }
 
+    /// Keep source scopes when inserting a completed command or pasted equation.
+    pub(in crate::app) fn insert_canvas_latex(&mut self, source: &str) -> Result<(), String> {
+        commands::validate_desktop_latex(source)?;
+        let parsed =
+            eqntide::latex::parse_latex_with_scopes(source).map_err(|error| error.to_string())?;
+        self.document
+            .editor
+            .insert_parsed(&parsed)
+            .map_err(str::to_owned)
+    }
+
     /// Spawns a background LaTeX parse thread once the debounce window expires.
     pub(in crate::app) fn request_latex_parse(&mut self, ctx: &egui::Context) {
         if self.is_source_pin_picker_open() {

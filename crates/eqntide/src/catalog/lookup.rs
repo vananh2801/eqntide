@@ -49,6 +49,7 @@ macro_rules! catalog {
     };
     (@palette_source $source:literal) => { $source };
     (@palette_source $source:literal => $palette_source:literal) => { $palette_source };
+    (@metadata Packages $forms:expr) => { CommandMetadata::Packages($forms) };
     (@metadata Shortcut) => { CommandMetadata::Shortcut };
     (@metadata CompileOnly) => { CommandMetadata::CompileOnly };
     (@metadata $origin:expr) => { CommandMetadata::Completion($origin, None) };
@@ -919,6 +920,35 @@ catalog! {
         ("left. \\right\\rceil", "Right ceiling", "\\left. #? \\right\\rceil"),
         ("left\\llbracket \\right.", "Left double bracket", "\\left\\llbracket #? \\right."),
         ("left. \\right\\rrbracket", "Right double bracket", "\\left. #? \\right\\rrbracket"),
+        ("qty", "Quantity", r"\qty{#?}{#?}" => Packages &[("siunitx", "{}{}"), ("physics", "")]),
+        ("SI", "Quantity (legacy)", r"\SI{#?}{#?}" => Packages &[("siunitx", "{}{}")]),
+        ("unit", "Unit", r"\unit{#?}" => Packages &[("siunitx", "{}")]),
+        ("si", "Unit (legacy)", r"\si{#?}" => Packages &[("siunitx", "{}")]),
+        ("num", "Number", r"\num{#?}" => Packages &[("siunitx", "{}")]),
+        ("ang", "Angle", r"\ang{#?}" => Packages &[("siunitx", "{}")]),
+        ("vb", "Bold vector", r"\vb{#?}" => Packages &[("physics", "{}")]),
+        ("vb*", "Bold italic vector", r"\vb*{#?}" => Packages &[("physics", "{}")]),
+        ("bm", "Bold math", r"\bm{#?}" => Packages &[("bm", "{}")]),
+        ("dd", "Differential", r"\dd{#?}" => Packages &[("physics", "{}")]),
+        ("dv", "Derivative", r"\dv{#?}{#?}" => Packages &[("physics", "{}{}")]),
+        ("pdv", "Partial derivative", r"\pdv{#?}{#?}" => Packages &[("physics", "{}{}")]),
+        ("grad", "Gradient", r"\grad" => Packages &[("physics", "")]),
+        ("divergence", "Divergence", r"\divergence" => Packages &[("physics", "")]),
+        ("curl", "Curl", r"\curl" => Packages &[("physics", "")]),
+        ("abs", "Absolute value", r"\abs{#?}" => Packages &[("physics", "{}")]),
+        ("norm", "Norm", r"\norm{#?}" => Packages &[("physics", "{}")]),
+        ("quantity", "Parentheses", r"\quantity(#?)" => Packages &[("physics", "()")]),
+        ("bra", "Bra", r"\bra{#?}" => Packages &[("physics", "{}")]),
+        ("ket", "Ket", r"\ket{#?}" => Packages &[("physics", "{}")]),
+        ("braket", "Inner product", r"\braket{#?}{#?}" => Packages &[("physics", "{}{}"), ("braket", "{}")]),
+        ("Braket", "Matrix element", r"\Braket{#?|#?|#?}" => Packages &[("braket", "{}")]),
+        ("expval", "Expectation value", r"\expval{#?}{#?}" => Packages &[("physics", "{}{}")]),
+        ("comm", "Commutator", r"\comm{#?}{#?}" => Packages &[("physics", "{}{}")]),
+        ("ce", "Nuclear equation", r"\ce{#?}" => Packages &[("mhchem", "{}")]),
+        ("dv[]{}{}", "Derivative with order", r"\dv[#?]{#?}{#?}"),
+        ("pdv[]{}{}", "Partial derivative with order", r"\pdv[#?]{#?}{#?}"),
+        ("pdv{}{}{}", "Mixed partial derivative", r"\pdv{#?}{#?}{#?}"),
+        ("braket{}", "Inner product with separator", r"\braket{#?|#?}"),
     ],
     contextual_commands: [
         ("limits", "Stacked operator limits", "\\limits" => Core),

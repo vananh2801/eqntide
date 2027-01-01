@@ -983,6 +983,10 @@ fn tikz_math_catalog_has_verified_provenance_and_arity_in_inventory_order() {
             assert_eq!(command_origin(name), None, "{name}");
             continue;
         }
+        if let Some(&(package, _)) = package_signatures(name).first() {
+            assert_eq!(command_origin(name), Some(CtanPackage(package)), "{name}");
+            continue;
+        }
         if compile_only.remove(name) {
             assert_eq!(command_origin(name), Some(CompatMacro), "{name}");
             continue;
@@ -1017,5 +1021,52 @@ fn tikz_math_catalog_has_verified_provenance_and_arity_in_inventory_order() {
     assert!(expected_non_core.is_empty(), "{expected_non_core:?}");
     for name in ["", r"\frac", "unknown", "α"] {
         assert_eq!(command_origin(name), None, "{name}");
+    }
+}
+
+#[test]
+fn shared_package_metadata_keeps_origins_and_distinct_frames() {
+    for (name, source) in [
+        ("frac", r"\frac{#?}{#?}"),
+        ("qty", r"\qty{#?}{#?}"),
+        ("SI", r"\SI{#?}{#?}"),
+        ("vb*", r"\vb*{#?}"),
+        ("pdv{}{}{}", r"\pdv{#?}{#?}{#?}"),
+        ("braket{}", r"\braket{#?|#?}"),
+    ] {
+        assert!(
+            COMMANDS
+                .iter()
+                .any(|entry| (entry.0, entry.2) == (name, source)),
+            "{name}"
+        );
+    }
+    assert!(UNIT_COMMANDS
+        .iter()
+        .all(|unit| !COMMANDS.iter().any(|entry| entry.0 == unit.0)));
+
+    for (name, provider) in [
+        ("qty", "siunitx"),
+        ("dv", "physics"),
+        ("metre", "siunitx"),
+        ("ce", "mhchem"),
+    ] {
+        assert_eq!(
+            command_origin(name),
+            Some(LatexOrigin::CtanPackage(provider))
+        );
+    }
+    for (packages, expected) in [
+        (vec!["braket".to_owned()], Some("{}")),
+        (vec!["physics".to_owned()], Some("{}{}")),
+        (vec!["braket".to_owned(), "physics".to_owned()], None),
+    ] {
+        let entries = package_math_commands(&packages);
+        let frames: Vec<_> = entries
+            .iter()
+            .filter(|item| item.name == "braket")
+            .map(|item| item.arg_suffix)
+            .collect();
+        assert_eq!(frames, [expected]);
     }
 }

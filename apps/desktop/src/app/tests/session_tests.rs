@@ -1563,3 +1563,36 @@ fn equation_canvas_navigates_placeholders_with_ctrl_arrow_and_locks_tab_as_noop(
     assert_eq!(app.document.editor.caret(), numerator_caret);
     assert!(ctx.memory(|mem| mem.has_focus(canvas_id)));
 }
+
+#[test]
+fn physics_draft_keeps_committed_math_and_restores_unit_powers() {
+    let mut app = crate::app::tests::helpers::app();
+    let initial = r"\qty{9.81}{m/s^2}";
+    let changed = r"\qty{9.81}{m/s^3}";
+    for source in [initial, r"\qty{9.81}{}", changed] {
+        let (generation, _) = source_request(&mut app, source, Instant::now());
+        let result = App::parse_desktop_latex(source);
+        parsed(&mut app, generation, result);
+        if source.ends_with("{}") {
+            assert!(app
+                .source
+                .latex_error
+                .as_deref()
+                .unwrap()
+                .contains("unit argument"));
+            assert_eq!(app.source.latex, source);
+            assert_eq!(
+                app.document.editor.math(),
+                App::parse_desktop_latex(initial).unwrap()
+            );
+        } else {
+            assert!(app.source.latex_error.is_none());
+        }
+    }
+    app.document.editor.undo();
+    app.mark_canvas_changed();
+    assert_eq!(app.source.latex, initial);
+    app.document.editor.redo();
+    app.mark_canvas_changed();
+    assert_eq!(app.source.latex, changed);
+}

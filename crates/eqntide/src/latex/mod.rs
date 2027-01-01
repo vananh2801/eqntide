@@ -16,6 +16,8 @@ use crate::symbols::commands::standard_command;
 use crate::MathNode;
 
 pub use contracts::{AnalyzeLatexRequest, AnalyzeLatexResponse, LatexMatch};
+pub(crate) use extensions::canonical_source;
+pub use extensions::is_command_expansion;
 pub use scan::{analyze_latex, is_bare_latex, scan_delimited_latex, DEFAULT_MAX_MATCH_LEN};
 
 /// Source byte span `(start, end)` attached to an explicit command or group in [`ParsedLatex`].
@@ -88,6 +90,16 @@ pub fn parse_latex_with_scopes(latex_str: &str) -> crate::error::Result<ParsedLa
 /// Returns `true` when `source` parses within limits and semantically matches `math`.
 pub fn is_verified_latex(source: &str, math: &MathNode) -> bool {
     source_matches_body(source, math)
+}
+
+/// Preserve matching source groups while exporting aliases with their primary spelling.
+/// Validate the original first so a stale comment can never authorize its replacement.
+pub fn verified_export_source(source: &str, math: &MathNode) -> Option<String> {
+    if !source_matches_body(source, math) {
+        return None;
+    }
+    let canonical = canonical_source(source).ok()?;
+    (canonical == source || source_matches_body(&canonical, math)).then_some(canonical)
 }
 
 /// Align verified [`ParsedLatex`] scopes onto `target` (which may come from MTEF/OMML decoding),

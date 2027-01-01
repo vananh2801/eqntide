@@ -135,3 +135,18 @@ fn pasted_and_reopened_equation_lines_keep_row_commands() {
     assert!(app.load_math("", Some(source), None));
     assert_eq!(app.source.latex, expected);
 }
+
+#[test]
+fn canvas_copy_uses_primary_commands_and_keeps_verified_measurements() {
+    let ctx = egui::Context::default();
+    let mut app = crate::app::tests::helpers::app();
+    let source = r"\vb{F}=\qty{5}{\newton}";
+    assert!(app.load_math("", Some(source), None));
+    let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    let _ = run_ui_pass_frame(&ctx, &mut app, vec![]);
+    app.document.editor.select_all();
+    let copied = run_ui_pass_frame(&ctx, &mut app, vec![egui::Event::Copy]);
+    assert!(copied.platform_output.commands.iter().any(|command| {
+        matches!(command, egui::OutputCommand::CopyText(text) if text == r"\mathbf{F}=\qty{5}{\newton}")
+    }));
+}

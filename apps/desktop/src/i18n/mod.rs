@@ -234,7 +234,18 @@ mod tests {
                 assert!(!localized.trim().is_empty());
             }
         }
-        for &(_, label, _) in eqntide::catalog::COMMANDS {
+        // SI symbols are language-independent. Translate textual modifiers and command labels.
+        let labels = eqntide::catalog::COMMANDS
+            .iter()
+            .map(|entry| entry.1)
+            .chain(
+                eqntide::catalog::UNIT_COMMANDS
+                    .iter()
+                    .filter_map(|&(name, label, _)| {
+                        matches!(name, "per" | "squared" | "cubed").then_some(label)
+                    }),
+            );
+        for label in labels {
             assert_eq!(
                 generated::lookup_palette_label(Language::En, label),
                 Some(label),

@@ -1,5 +1,7 @@
 //! LaTeX command metadata for validation and completion.
 
+use crate::symbols::commands::canonical_command;
+
 /// Maximum nesting depth for LaTeX input.
 pub const MAX_DEPTH: usize = 64;
 
@@ -123,6 +125,50 @@ pub fn command_arguments(name: &str) -> CommandArguments {
         _ if STYLE_DECLARATIONS.contains(&name) => CommandArguments::StyleDeclaration,
         _ => CommandArguments::None,
     }
+}
+
+/// Inspect the unfinished unit slot, allowing optional measurement keys.
+pub fn is_unit_argument(before: &str, implicit: bool) -> bool {
+    // Skip closed exponent groups inside the active unit expression.
+    let mut depth = 0;
+    let Some(open) = before
+        .rmatch_indices(['{', '}'])
+        .find_map(|(index, delimiter)| {
+            if delimiter == "}" {
+                depth += 1;
+            } else if depth == 0 {
+                return Some(index);
+            } else {
+                depth -= 1;
+            }
+            None
+        })
+    else {
+        return false;
+    };
+    let mut head = before[..open].trim_end();
+    let quantity = head.ends_with('}');
+    if quantity {
+        let Some((prefix, _)) = head.rsplit_once('{') else {
+            return false;
+        };
+        head = prefix.trim_end();
+    }
+    if head.ends_with(']') {
+        let Some((prefix, _)) = head.rsplit_once('[') else {
+            return false;
+        };
+        head = prefix.trim_end();
+    }
+    let name = match head.rsplit_once('\\') {
+        Some((prefix, name)) if !prefix.ends_with('\\') => name,
+        None if implicit => head,
+        _ => return false,
+    };
+    matches!(
+        (canonical_command(name), quantity),
+        ("qty", true) | ("unit", false)
+    )
 }
 
 /// Read the fence delimiter token at the start of LaTeX source.

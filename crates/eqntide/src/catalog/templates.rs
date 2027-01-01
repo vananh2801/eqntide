@@ -13,6 +13,11 @@ pub fn template(source: &str) -> Result<MathNode, String> {
     let mut source = match source {
         r"\hspace{#?}" => r"\hspace{1em}",
         r"\operatorname{#?}" => r"\operatorname{}",
+        r"\qty{#?}{#?}" | r"\SI{#?}{#?}" => r"#?\,#?",
+        r"\unit{#?}" | r"\si{#?}" | r"\num{#?}" | r"\ce{#?}" => "#?",
+        r"\ang{#?}" => r"#?^\circ",
+        r"\dv[#?]{#?}{#?}" => r"\frac{\mathrm{d}^{#?} #?}{\mathrm{d} #?^{#?}}",
+        r"\pdv[#?]{#?}{#?}" => r"\frac{\partial^{#?} #?}{\partial #?^{#?}}",
         _ => source,
     }
     .to_string();

@@ -11,7 +11,7 @@ fn completion_keeps_all_prefix_matches_and_supported_control_symbols() {
     }
     assert_eq!(suggestions("").len(), {
         let names: std::collections::HashSet<_> =
-            COMMANDS.iter().map(|(name, _, _)| name).collect();
+            COMMANDS.iter().copied().map(|(name, _, _)| name).collect();
         names.len()
     });
     for name in [
@@ -426,6 +426,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
     assert_eq!(
         active_command_token("", 0, true),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 0,
             replace_end_byte: 0,
@@ -440,6 +441,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
     assert_eq!(
         active_command_token("fra", 3, true),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 3,
             replace_end_byte: 3,
@@ -451,6 +453,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
     assert_eq!(
         active_command_token(r"x + \fra", 8, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 4,
             end_byte: 8,
             replace_end_byte: 8,
@@ -462,6 +465,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
     assert_eq!(
         active_command_token(r"x + \", 5, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 4,
             end_byte: 5,
             replace_end_byte: 5,
@@ -475,6 +479,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
     assert_eq!(
         active_command_token(r"lim_{x \t", 9, true),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 7,
             end_byte: 9,
             replace_end_byte: 9,
@@ -486,6 +491,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
     assert_eq!(
         active_command_token(r"\frac{\al", 9, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 6,
             end_byte: 9,
             replace_end_byte: 9,
@@ -502,6 +508,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
     assert_eq!(
         active_command_token(r"a \\ \al", 8, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 5,
             end_byte: 8,
             replace_end_byte: 8,
@@ -513,6 +520,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
     assert_eq!(
         active_command_token(r"a \\\", 5, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 4,
             end_byte: 5,
             replace_end_byte: 5,
@@ -527,6 +535,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
         assert_eq!(
             active_command_token(symbol, 1, true),
             Some(ActiveToken {
+                in_unit: false,
                 start_byte: 0,
                 end_byte: 1,
                 replace_end_byte: 1,
@@ -539,6 +548,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
         assert_eq!(
             active_command_token(&source, 4, false),
             Some(ActiveToken {
+                in_unit: false,
                 start_byte: 2,
                 end_byte: 4,
                 replace_end_byte: 4,
@@ -552,6 +562,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
     assert_eq!(
         active_command_token(r"\left(", 6, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 6,
             replace_end_byte: 6,
@@ -563,6 +574,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
     assert_eq!(
         active_command_token(r"\left\{", 7, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 7,
             replace_end_byte: 7,
@@ -574,6 +586,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
     assert_eq!(
         active_command_token(r"\left\V", 7, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 7,
             replace_end_byte: 7,
@@ -591,6 +604,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
         assert_eq!(
             active_command_token(input_text, input_text.chars().count(), false),
             Some(ActiveToken {
+                in_unit: false,
                 start_byte: 0,
                 end_byte: input_text.len(),
                 replace_end_byte: input_text.len(),
@@ -613,6 +627,7 @@ fn active_command_token_extracts_leading_nested_and_source_tokens() {
     assert_eq!(
         active_command_token(r"α + \fra", 8, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 5,
             end_byte: 9,
             replace_end_byte: 9,
@@ -628,6 +643,7 @@ fn active_command_token_extends_replace_end_byte_only_for_alphabetic_control_wor
     assert_eq!(
         active_command_token(r"\tok", 3, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 3,
             replace_end_byte: 4,
@@ -639,6 +655,7 @@ fn active_command_token_extends_replace_end_byte_only_for_alphabetic_control_wor
     assert_eq!(
         active_command_token("tok", 2, true),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 2,
             replace_end_byte: 3,
@@ -650,6 +667,7 @@ fn active_command_token_extends_replace_end_byte_only_for_alphabetic_control_wor
     assert_eq!(
         active_command_token(r"\frac", 1, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 1,
             replace_end_byte: 5,
@@ -661,6 +679,7 @@ fn active_command_token_extends_replace_end_byte_only_for_alphabetic_control_wor
     assert_eq!(
         active_command_token(r"\int_0^1", 3, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 3,
             replace_end_byte: 4,
@@ -672,6 +691,7 @@ fn active_command_token_extends_replace_end_byte_only_for_alphabetic_control_wor
     assert_eq!(
         active_command_token(r"\frac{1}{2}", 4, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 4,
             replace_end_byte: 5,
@@ -684,6 +704,7 @@ fn active_command_token_extends_replace_end_byte_only_for_alphabetic_control_wor
     assert_eq!(
         active_command_token(r"\left(x", 6, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 6,
             replace_end_byte: 6,
@@ -695,6 +716,7 @@ fn active_command_token_extends_replace_end_byte_only_for_alphabetic_control_wor
     assert_eq!(
         active_command_token(r"\,x", 2, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 2,
             replace_end_byte: 2,
@@ -706,6 +728,7 @@ fn active_command_token_extends_replace_end_byte_only_for_alphabetic_control_wor
     assert_eq!(
         active_command_token(r"\int_{x", 6, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 6,
             replace_end_byte: 6,
@@ -1074,6 +1097,7 @@ fn empty_trailing_template_frames_replace_entire_frame() {
     assert_eq!(
         active_command_token(r"\int_{}^{}", 4, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 4,
             replace_end_byte: 10,
@@ -1085,6 +1109,7 @@ fn empty_trailing_template_frames_replace_entire_frame() {
     assert_eq!(
         active_command_token(r"\sqrt[]{}", 6, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 6,
             replace_end_byte: 9,
@@ -1096,6 +1121,7 @@ fn empty_trailing_template_frames_replace_entire_frame() {
     assert_eq!(
         active_command_token(r"\int\nolimits_{}^{}", 4, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 4,
             replace_end_byte: 19,
@@ -1107,6 +1133,7 @@ fn empty_trailing_template_frames_replace_entire_frame() {
     assert_eq!(
         active_command_token(r"\left(  \right)", 4, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 4,
             replace_end_byte: 15,
@@ -1118,6 +1145,7 @@ fn empty_trailing_template_frames_replace_entire_frame() {
     assert_eq!(
         active_command_token(r"\lim_{ \rightarrow }", 4, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 4,
             replace_end_byte: 20,
@@ -1129,6 +1157,7 @@ fn empty_trailing_template_frames_replace_entire_frame() {
     assert_eq!(
         active_command_token(r"\begin{pmatrix}  &  \\  &  \end{pmatrix}", 4, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 4,
             replace_end_byte: 40,
@@ -1141,6 +1170,7 @@ fn empty_trailing_template_frames_replace_entire_frame() {
     assert_eq!(
         active_command_token(r"\int_{}^{2}", 3, false),
         Some(ActiveToken {
+            in_unit: false,
             start_byte: 0,
             end_byte: 3,
             replace_end_byte: 4,
@@ -1796,4 +1826,82 @@ fn validation_metadata_preserves_completion_and_diagnostic_boundaries() {
         validate_desktop_latex(r"\left(x\middle a\right)").unwrap_err(),
         r"Invalid LaTeX command. \middle requires a delimiter token.",
     );
+}
+
+#[test]
+fn physics_argument_completion_is_local_and_preserves_arguments() {
+    for (before, implicit) in [
+        (r"\qty{5}{\ki", false),
+        (r"SI{5}{\ki", true),
+        (r"x+\unit[per-mode=symbol]{\ki", false),
+        (r"\qty[output-decimal-marker={,}]{2}{\metre\per\ki", false),
+    ] {
+        let token = active_command_token(before, before.chars().count(), implicit).unwrap();
+        assert!(has_any_suggestion_for_token(&token, true));
+        assert!(suggestions_for_token(&token, true)
+            .iter()
+            .any(|cmd| cmd.source == r"\kilo"));
+    }
+    for before in [r"\ki", r"\qty{\ki", r"\qty{5}{m}+\ki", r"\si{\Ki"] {
+        let token = active_command_token(before, before.chars().count(), false).unwrap();
+        assert!(!suggestions_for_token(&token, true)
+            .iter()
+            .any(|cmd| cmd.name == "kilo"));
+    }
+    for (name, expected) in [
+        ("qty", r"\qty{}{}"),
+        ("pdv[]{}{}", r"\pdv[]{}{}"),
+        ("mathbf", r"\mathbf{}"),
+        ("boldsymbol", r"\boldsymbol{}"),
+        ("unit", r"\unit{}"),
+    ] {
+        let cmd = exact(name).unwrap();
+        assert_eq!(expand_command_for_replace(cmd, false, "").text, expected);
+    }
+    let mut input = Input::opened();
+    input.set_name_end("pdv[2]{f}{x}");
+    input.cursor = 3;
+    input.apply_snippet(&input.active_token().unwrap(), exact("pdv").unwrap());
+    assert_eq!(input.name, "pdv[2]{f}{x}");
+    assert!(match_empty_structural_template("qty{}{}").is_none());
+}
+
+#[test]
+fn physics_alias_suggestions_keep_spelling_and_unit_context() {
+    for (name, frame) in [
+        ("vb", r"\vb{}"),
+        ("vb*", r"\vb*{}"),
+        ("bm", r"\bm{}"),
+        ("SI", r"\SI{}{}"),
+        ("si", r"\si{}"),
+    ] {
+        for implicit in [false, true] {
+            let text = if implicit {
+                name.to_owned()
+            } else {
+                format!(r"\{name}")
+            };
+            let token = active_command_token(&text, text.len(), implicit).unwrap();
+            assert!(has_any_suggestion_for_token(&token, true));
+            let matches = suggestions_for_token(&token, true);
+            assert_eq!(matches[0].name, name);
+            assert_eq!(matches.iter().filter(|item| item.name == name).count(), 1);
+            assert_eq!(
+                expand_command_for_replace(matches[0], false, "").text,
+                frame
+            );
+        }
+    }
+    for (prefix, alias, primary) in [("met", "meter", "metre"), ("lit", "liter", "litre")] {
+        assert!(exact(alias).is_none());
+        for head in [r"\qty{5}{", r"\SI{5}{", r"\unit{", r"\si{"] {
+            let text = format!(r"{head}\{prefix}");
+            let token = active_command_token(&text, text.len(), false).unwrap();
+            let names: Vec<_> = suggestions_for_token(&token, true)
+                .iter()
+                .map(|cmd| cmd.name)
+                .collect();
+            assert_eq!(&names[..2], &[primary, alias]);
+        }
+    }
 }

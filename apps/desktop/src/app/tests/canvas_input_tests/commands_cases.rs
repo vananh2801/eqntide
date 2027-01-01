@@ -4872,3 +4872,68 @@ fn command_popup_aligns_textbox_center_with_visible_caret_across_dpi_and_canvas_
         );
     }
 }
+
+#[test]
+fn physics_quantity_can_be_corrected_before_commit() {
+    use egui::{Key, Modifiers};
+    let mut app = crate::app::tests::helpers::app();
+    type_canvas(&mut app, r"\qt");
+    app.handle_command_key(Key::Enter, Modifiers::NONE);
+    let input = app.canvas_input.command_input.as_ref().unwrap();
+    assert_eq!(input.name, "qty{}{}");
+    assert_eq!(input.cursor, 4);
+    type_canvas(&mut app, "5");
+    app.handle_command_key(Key::ArrowRight, Modifiers::CTRL);
+    assert_eq!(app.canvas_input.command_input.as_ref().unwrap().cursor, 7);
+    app.handle_command_key(Key::Enter, Modifiers::NONE);
+    assert!(app.document.editor.math().children.is_empty());
+    assert_eq!(
+        app.canvas_input.command_input.as_ref().unwrap().name,
+        "qty{5}{}"
+    );
+    let error = App::parse_desktop_latex(r"\qty{5}{}").unwrap_err();
+    assert!(
+        app.status_text().contains(&error),
+        "{} vs {error}",
+        app.status_text()
+    );
+    type_canvas(&mut app, r"\metre");
+    app.handle_command_key(Key::Enter, Modifiers::NONE);
+    if app.canvas_input.command_input.is_some() {
+        app.handle_command_key(Key::Enter, Modifiers::NONE);
+    }
+    assert!(
+        app.canvas_input.command_input.is_none(),
+        "{}",
+        app.status_text()
+    );
+    assert_eq!(app.source.latex, r"\qty{5}{\metre}");
+    assert_eq!(
+        app.document.editor.math().to_latex(),
+        App::parse_desktop_latex(r"\qty{5}{\metre}")
+            .unwrap()
+            .to_latex()
+    );
+}
+
+#[test]
+fn physics_canvas_alias_completion_canonicalizes_only_after_commit() {
+    use egui::{Key, Modifiers};
+    let mut app = crate::app::tests::helpers::app();
+    type_canvas(&mut app, r"\SI");
+    app.handle_command_key(Key::Enter, Modifiers::NONE);
+    assert_eq!(
+        app.canvas_input.command_input.as_ref().unwrap().name,
+        "SI{}{}"
+    );
+    type_canvas(&mut app, "5");
+    app.handle_command_key(Key::ArrowRight, Modifiers::CTRL);
+    type_canvas(&mut app, r"\meter");
+    app.handle_command_key(Key::Enter, Modifiers::NONE);
+    assert_eq!(
+        app.canvas_input.command_input.as_ref().unwrap().name,
+        r"SI{5}{\meter}"
+    );
+    app.handle_command_key(Key::Enter, Modifiers::NONE);
+    assert_eq!(app.source.latex, r"\qty{5}{\metre}");
+}

@@ -1977,3 +1977,45 @@ fn blocked_source_suggestions_stop_at_first_row() {
     assert!(app.source.source_completion.open);
     assert_eq!(app.source.source_completion.selected, 0);
 }
+
+#[test]
+fn physics_source_completion_navigates_units() {
+    let mut app = crate::app::tests::helpers::app();
+    let ctx = egui::Context::default();
+    focus_source_with_text(&mut app, &ctx, "", 0);
+    for event in [
+        egui::Event::Text(r"\qt".into()),
+        key_event(egui::Key::Enter, egui::Modifiers::NONE),
+        egui::Event::Text("5".into()),
+        key_event(egui::Key::ArrowRight, egui::Modifiers::CTRL),
+        egui::Event::Text(r"\ki".into()),
+        key_event(egui::Key::Enter, egui::Modifiers::NONE),
+    ] {
+        run_ui_pass_frame(&ctx, &mut app, vec![event]);
+        run_ui_pass_frame(&ctx, &mut app, vec![]);
+    }
+    assert_eq!(app.source.latex, r"\qty{5}{\kilo}");
+}
+
+#[test]
+fn physics_source_alias_completion_keeps_the_selected_spelling() {
+    for (prefix, expected) in [
+        (r"\vb", r"\vb{}"),
+        (r"\vb*", r"\vb*{}"),
+        (r"\bm", r"\bm{}"),
+        (r"\si", r"\si{}"),
+        (r"\SI", r"\SI{}{}"),
+    ] {
+        let mut app = crate::app::tests::helpers::app();
+        let ctx = egui::Context::default();
+        focus_source_with_text(&mut app, &ctx, "", 0);
+        for event in [
+            egui::Event::Text(prefix.into()),
+            key_event(egui::Key::Enter, egui::Modifiers::NONE),
+        ] {
+            run_ui_pass_frame(&ctx, &mut app, vec![event]);
+            run_ui_pass_frame(&ctx, &mut app, vec![]);
+        }
+        assert_eq!(app.source.latex, expected, "{prefix}");
+    }
+}

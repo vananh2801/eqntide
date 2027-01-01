@@ -107,14 +107,15 @@ impl App {
                             Err(err) => self.status = err.to_string().into(),
                         }
                     } else if text.contains('\\') {
-                        match eqntide::latex::parse_latex_to_mathml(&text) {
-                            Ok(math) => self.document.editor.insert_math(&math),
-                            Err(err) => self.status = err.to_string().into(),
+                        if let Err(error) = self.insert_canvas_latex(&text) {
+                            self.canvas_input.command_input =
+                                Some(commands::Input::rejected_paste(text));
+                            self.canvas_input.command_error = Some(error.clone());
+                            self.status = error.into();
                         }
                     } else if text.contains('{') && text.contains('}') {
-                        match eqntide::latex::parse_latex_to_mathml(&text) {
-                            Ok(math) => self.document.editor.insert_math(&math),
-                            Err(_) => self.document.editor.insert_text(&text),
+                        if self.insert_canvas_latex(&text).is_err() {
+                            self.document.editor.insert_text(&text);
                         }
                     } else {
                         self.document.editor.insert_text(&text);

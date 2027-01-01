@@ -23,6 +23,7 @@ fn explicit_command_boundaries_survive_parser_editor_and_serializer() {
 #[test]
 fn partial_edits_outside_explicit_groups_preserve_boundaries_and_undo() {
     for (initial, expected_after_edit) in [
+        (r"\qty{4.7}{\kilo\ohm}+1", r"\qty{4.7}{\kilo\ohm}+3"),
         (r"\mathit{ABC}+1", r"\mathit{ABC}+3"),
         (r"\mathrm{kg/m}+1", r"\mathrm{kg/m}+3"),
         (r"\mathbf{(c.g.c)}+1", r"\mathbf{(c.g.c)}+3"),
@@ -281,4 +282,68 @@ fn unbraced_display_style_scriptless_nolimits_and_unverified_parsed_do_not_leak_
     let editor = Editor::try_from_parsed(&unverified).unwrap();
     assert_eq!(editor.committed_source(), None);
     assert_eq!(editor.to_latex(), "ABC");
+}
+
+#[test]
+fn alias_export_preserves_measurements_after_edit_and_undo() {
+    let mut editor = Editor::try_from_latex(r"\vb{F}=\qty{5}{\newton}+1").unwrap();
+    let canonical = r"\mathbf{F}=\qty{5}{\newton}+1";
+    assert_eq!(editor.to_latex(), canonical);
+    editor.move_caret(Move::End, false);
+    editor.delete(true);
+    editor.insert_text("3");
+    assert_eq!(editor.to_latex(), r"\mathbf{F}=\qty{5}{\newton}+3");
+    editor.undo();
+    editor.undo();
+    assert_eq!(editor.to_latex(), canonical);
+    editor.set_draft(r"\abs{");
+    assert_eq!(editor.to_latex(), canonical);
+}
+
+#[test]
+fn inserted_measurement_keeps_both_neighbor_scopes_across_undo() {
+    let mut editor = Editor::try_from_latex(r"\mathbf{x}+").unwrap();
+    editor.move_caret(Move::End, false);
+    let parsed = eqntide::latex::parse_latex_with_scopes(r"\SI{5}{\meter}").unwrap();
+    editor.insert_parsed(&parsed).unwrap();
+    let expected = r"\mathbf{x}+\qty{5}{\metre}";
+    assert_eq!(editor.to_latex(), expected);
+    editor.insert_text("+3");
+    assert_eq!(editor.to_latex(), format!("{expected}+3"));
+    editor.undo();
+    assert_eq!(editor.to_latex(), expected);
+    editor.undo();
+    assert_eq!(editor.to_latex(), r"\mathbf{x}+");
+    editor.redo();
+    assert_eq!(editor.to_latex(), expected);
+}
+
+#[test]
+fn canvas_derivative_is_verified_after_insert_and_reopen() {
+    let parsed = eqntide::latex::parse_latex_with_scopes(r"\dv{\vb{v}}{t}").unwrap();
+    let mut editor = Editor::try_new(&MathNode::new("math")).unwrap();
+    editor.insert_parsed(&parsed).unwrap();
+    let expected = r"\dv{\mathbf{v}}{t}";
+    assert_eq!(editor.committed_source(), Some(expected));
+    assert_eq!(
+        select_tex_source(editor.committed_source(), &editor.math()).as_deref(),
+        Some(expected)
+    );
+    editor.try_commit_source(&parsed.source).unwrap();
+    assert_eq!(editor.to_latex(), expected);
+}
+
+#[test]
+fn canvas_insertion_combines_canonical_nodes_and_preserved_expansions() {
+    let mut editor = Editor::try_new(&MathNode::new("math")).unwrap();
+    let parsed =
+        eqntide::latex::parse_latex_with_scopes(r"\mathbf{x^2 + y}+\SI{5}{\meter}+\mathord{,}")
+            .unwrap();
+    editor.insert_parsed(&parsed).unwrap();
+    let expected = r"\mathbf{x^{2}+y}+\qty{5}{\metre}+{,}";
+    assert_eq!(editor.to_latex(), expected);
+    editor.undo();
+    assert!(editor.math().children.is_empty());
+    editor.redo();
+    assert_eq!(editor.to_latex(), expected);
 }

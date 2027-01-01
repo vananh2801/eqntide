@@ -2,13 +2,26 @@
 
 use crate::latex::LatexScope;
 use crate::{MathNode, Result};
+mod export;
 mod markers;
+mod measurement;
 mod native;
+mod nuclear;
+mod operators;
 mod scan;
 mod scripts;
+mod units;
+pub(crate) use export::canonical_source;
 use markers::*;
 use scan::{check_depth, error, Cursor};
 use scripts::*;
+
+/// Whether a single scoped command expands to a tree without its original command name.
+pub fn is_command_expansion(snippet: &str) -> bool {
+    Cursor::new(snippet)
+        .peek_command()
+        .is_some_and(|name| !crate::catalog::package_signatures(name).is_empty())
+}
 
 /// Tree-aligned source span and style-containment metadata for an extension AST node.
 #[derive(Clone, Debug, Default)]
@@ -136,6 +149,17 @@ struct Scanner<'a> {
 }
 
 impl<'a> Scanner<'a> {
+    fn new(source: &'a str, span_offset: SpanOffset, depth: usize) -> Self {
+        Self {
+            cursor: Cursor::new(source),
+            span_offset,
+            depth,
+            nodes: Vec::new(),
+            expects_argument: false,
+            bracket_arg_stack: Vec::new(),
+        }
+    }
+
     fn span(&self, start: usize, end: usize) -> Option<(usize, usize)> {
         let root_start = self.span_offset.resolve(start)?;
         let root_end = self.span_offset.resolve(end)?;
@@ -188,6 +212,11 @@ impl<'a> Scanner<'a> {
     fn try_braced_extension(&mut self) -> Result<Option<NativeEntry>> {
         let save = self.cursor.pos;
         let (inner, inner_offset) = self.argument_with_offset()?;
+        if inner.is_empty() && !self.expects_argument {
+            if let Some(entry) = self.isotope_scripts()? {
+                return Ok(Some(entry));
+            }
+        }
         let trimmed = inner.trim_start();
         let trim_shift = inner.len() - trimmed.len();
         for (cmd, display) in [("\\displaystyle", "true"), ("\\textstyle", "false")] {
@@ -255,6 +284,21 @@ impl<'a> Scanner<'a> {
         }
         self.cursor.pos = save;
         Ok(None)
+    }
+
+    /// Read a bounded, non-empty braced argument.
+    fn required(&mut self, name: &str) -> Result<&'a str> {
+        self.cursor.whitespace();
+        if self.cursor.peek() != Some('{') {
+            return Err(error(format!("\\{name} requires a braced argument")));
+        }
+        let body = self.argument()?.trim();
+        if body.is_empty() || body.len() > 4096 {
+            return Err(error(format!(
+                "\\{name} needs a non-empty argument of at most 4096 bytes"
+            )));
+        }
+        Ok(body)
     }
 
     /// Return one argument without outer braces, preserving nested/escaped groups.
@@ -414,14 +458,7 @@ fn parse_at(source: &str, span_offset: SpanOffset, depth: usize) -> Result<Nativ
         return Err(error("unclosed group"));
     }
 
-    let mut scanner = Scanner {
-        cursor: Cursor::new(source),
-        span_offset,
-        depth,
-        nodes: Vec::new(),
-        expects_argument: false,
-        bracket_arg_stack: Vec::new(),
-    };
+    let mut scanner = Scanner::new(source, span_offset, depth);
     let mut output = String::new();
     // Pick a marker absent from user text rather than reserving a user-visible name.
     let mut marker = "EQNTIDENATIVE".to_string();

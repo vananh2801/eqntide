@@ -542,11 +542,16 @@ impl Editor {
     /// Splices `math_nodes` at the current caret, splitting tokens or inserting into rows,
     /// then focuses the first empty placeholder inside the last inserted node if present.
     pub(crate) fn splice(&mut self, math_nodes: Vec<MathNode>) {
-        let caret = self.caret();
         let nodes: Vec<_> = math_nodes
             .iter()
             .map(|math_node| import_math_node(math_node, &mut self.next_id))
             .collect();
+        self.splice_nodes(nodes);
+    }
+
+    /// Insert imported nodes without changing IDs used by verified source scopes.
+    pub(crate) fn splice_nodes(&mut self, nodes: Vec<Node>) {
+        let caret = self.caret();
         let last_inserted_id = nodes.last().map(|node| node.id);
         let token_in_row = self.node(caret.node).and_then(|node| {
             if !node.is_token() {
@@ -651,7 +656,7 @@ impl Editor {
                         node: child.id,
                         offset: 0,
                     };
-                    self.splice(math_nodes);
+                    self.splice_nodes(nodes);
                 }
             }
         }

@@ -10,16 +10,22 @@
 //!   ├── PALETTE             (flat `(group, label, latex)` metadata slice)
 //!   ├── COMMANDS            (standalone slash-command completion candidates)
 //!   ├── CONTEXTUAL_COMMANDS (context-dependent completion candidates)
-//!   └── COMMAND_METADATA   (LaTeX origin and TikZ insertion suffixes)
+//!   └── COMMAND_METADATA    (LaTeX origin and TikZ insertion suffixes)
+//! unit_catalog! -> UNIT_COMMANDS (measurement argument vocabulary)
 //! ```
 
 pub(crate) mod lookup;
 mod templates;
 mod tikz;
+mod units;
 pub use lookup::{symbol, COMMANDS, CONTEXTUAL_COMMANDS, ENTRIES, PALETTE, SYMBOLS};
+pub use units::{UNITS, UNIT_COMMANDS, UNIT_PREFIXES};
 
 pub use templates::{attaches_to_previous, matrix, preview_template, template, tooltip_source};
-pub use tikz::{command_origin, tikz_math_commands, LatexOrigin, TikzMathCommand};
+pub use tikz::{
+    command_origin, package_math_commands, package_signatures, tikz_math_commands, LatexOrigin,
+    TikzMathCommand,
+};
 
 use crate::MathNode;
 
