@@ -25,12 +25,29 @@ fn press(key: egui::Key) -> egui::Event {
 }
 
 fn trigger(output: &egui::FullOutput, app: &App, label: &str, width: f32) -> Rect {
+    trigger_matching(output, app, label, |rect_width| rect_width == width)
+}
+
+fn trigger_at_least(output: &egui::FullOutput, app: &App, label: &str, min_width: f32) -> Rect {
+    trigger_matching(output, app, label, |rect_width| rect_width >= min_width)
+}
+
+fn trigger_matching(
+    output: &egui::FullOutput,
+    app: &App,
+    label: &str,
+    width_matches: impl Fn(f32) -> bool,
+) -> Rect {
     let pos = find_text_center(output, |text| text == label);
     let button = output
         .shapes
         .iter()
         .find_map(|clipped| match &clipped.shape {
-            Shape::Rect(shape) if shape.rect.contains(pos) && shape.rect.width() == width => {
+            Shape::Rect(shape)
+                if shape.rect.contains(pos)
+                    && shape.rect.height() == theme::BUTTON_HEIGHT
+                    && width_matches(shape.rect.width()) =>
+            {
                 Some(shape.rect)
             }
             _ => None,
@@ -49,6 +66,10 @@ fn trigger(output: &egui::FullOutput, app: &App, label: &str, width: f32) -> Rec
         .unwrap();
     assert!((text.pos.x - button.left() - 10.0).abs() < 1.0);
     assert!(text.pos.x + text.galley.size().x <= button.right() - 29.0);
+    assert!(
+        !text.galley.rows.iter().any(|row| row.text().contains('…')),
+        "dropdown label {label:?} truncated inside {button:?}"
+    );
     assert_caret(output, app, button, "caret-down");
     button
 }
@@ -92,8 +113,12 @@ fn batch_dropdown_geometry_selection_and_disabled_state() {
             app.persisted.language = language;
             app.persisted.batch_target = 0;
             let frame = run_ui_pass_frame(&ctx, &mut app, vec![]);
-            let target = trigger(&frame, &app, batch::target_label(language, 0), 185.0);
-            let size = trigger(&frame, &app, app.tr(TextKey::BatchAuto), 85.0);
+            let target = trigger_at_least(&frame, &app, batch::target_label(language, 0), 185.0);
+            let size = trigger_at_least(&frame, &app, app.tr(TextKey::BatchAuto), 85.0);
+            if language == Language::En {
+                assert_eq!(target.width(), 185.0);
+                assert_eq!(size.width(), 85.0);
+            }
             assert!(target.right() < size.left());
             for (button, click, next) in [
                 (

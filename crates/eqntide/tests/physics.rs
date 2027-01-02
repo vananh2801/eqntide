@@ -597,3 +597,163 @@ fn canonical_aliases_survive_direct_and_embedded_latex_export() {
         );
     }
 }
+
+fn collect_mtext_utf16(math: &MathNode) -> Vec<u16> {
+    let mut joined = String::new();
+    for node in math.iter() {
+        if node.tag == "mtext" {
+            joined.push_str(&node.text.replace('\u{00A0}', " "));
+        }
+    }
+    joined.encode_utf16().collect()
+}
+
+fn check_png_not_clipped(math: &MathNode, size_pt: f32) {
+    let preview = render_preview(math, size_pt).unwrap();
+    assert!(preview.png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(preview.width_pt > 0.0 && preview.height_pt > 0.0);
+
+    let (mask, _interactive) = render::render_interactive_alpha_scaled(math, size_pt, 1.0).unwrap();
+    let width = mask.width as usize;
+    let height = mask.height as usize;
+    assert!(width > 4 && height > 4, "tiny raster {width}x{height}");
+    assert!(
+        mask.alpha.iter().any(|&coverage| coverage > 128),
+        "empty raster for {}",
+        math.to_latex()
+    );
+    for x in 0..width {
+        assert_eq!(mask.alpha[x], 0, "top edge clipped at x={x}");
+        assert_eq!(
+            mask.alpha[(height - 1) * width + x],
+            0,
+            "bottom edge clipped at x={x}"
+        );
+    }
+    for y in 0..height {
+        assert_eq!(mask.alpha[y * width], 0, "left edge clipped at y={y}");
+        assert_eq!(
+            mask.alpha[y * width + (width - 1)],
+            0,
+            "right edge clipped at y={y}"
+        );
+    }
+}
+
+#[test]
+fn cyrillic_text_and_siunitx_separators_roundtrip_and_render_without_clipping() {
+    let cases = [
+        (r"x\text{ Шаг 1}", r"x\text{ Шаг 1}", " Шаг 1"),
+        (
+            r"\numrange[range-phrase={\text{ до }}]{1}{2}",
+            r"1\text{ до }2",
+            " до ",
+        ),
+        (
+            r"\numlist[list-pair-separator={\text{ и }}]{1;2}",
+            r"1\text{ и }2",
+            " и ",
+        ),
+    ];
+
+    for (source, expected, expected_text) in cases {
+        let math = parse(source).unwrap();
+        assert!(equivalent(expected, &math), "{source}: {}", math.to_xml());
+
+        let expected_utf16: Vec<u16> = expected_text.encode_utf16().collect();
+        assert_eq!(collect_mtext_utf16(&math), expected_utf16, "{source}");
+
+        // Non-ASCII equations must omit MTEF record 102 conservatively.
+        assert_eq!(mtef::select_tex_source(Some(source), &math), None);
+        assert_eq!(mtef::select_tex_source(None, &math), None);
+
+        let raw = mathml_to_mtef_bytes(&math).unwrap();
+        for ch in expected_text.chars().filter(|ch| !ch.is_ascii()) {
+            let mut unit = [0_u16; 2];
+            let encoded = ch.encode_utf16(&mut unit);
+            assert_eq!(encoded.len(), 1, "expected BMP Cyrillic char {ch:?}");
+            let le_bytes = encoded[0].to_le_bytes();
+            assert!(
+                raw.windows(5).any(|record| {
+                    record[0] == 0x02 && record[3] == le_bytes[0] && record[4] == le_bytes[1]
+                }),
+                "{source} missing UTF-16LE MTCode CHAR record for {ch:?}"
+            );
+        }
+
+        let payload = mtef::build_mtef_with_source(&raw, SymbolNotation::default(), Some(source));
+        assert!(
+            !payload
+                .windows(mtef::TEX_INPUT_LANGUAGE_KEY.len())
+                .any(|window| window == mtef::TEX_INPUT_LANGUAGE_KEY.as_bytes()),
+            "{source} must not embed ASCII-only record 102"
+        );
+
+        let ole = make_ole(&mtef::wrap_equation_native(&payload)).unwrap();
+        let ole_decoded = try_ole_to_decoded(&ole).unwrap().unwrap();
+        assert!(ole_decoded.verified_source.is_none());
+        assert!(equivalent(expected, &ole_decoded.math));
+        assert_eq!(
+            collect_mtext_utf16(&ole_decoded.math),
+            expected_utf16,
+            "{source} OLE UTF-16 mismatch"
+        );
+
+        let minimum = math
+            .iter()
+            .into_iter()
+            .map(|node| node.text.chars().filter(|ch| !ch.is_whitespace()).count())
+            .sum();
+        for size in [10.0, 24.0] {
+            let emf_preview =
+                render_emf_with_source(&math, size, SymbolNotation::default(), Some(source))
+                    .unwrap();
+            check_drawing(&emf_preview.emf, minimum);
+            let emf_mtef = extract_mtef_from_emf(&emf_preview.emf).unwrap();
+            let emf_decoded = try_mtef_to_decoded(&emf_mtef).unwrap().unwrap();
+            assert!(emf_decoded.verified_source.is_none());
+            assert!(equivalent(expected, &emf_decoded.math));
+            assert_eq!(
+                collect_mtext_utf16(&emf_decoded.math),
+                expected_utf16,
+                "{source} EMF UTF-16 mismatch at {size}pt"
+            );
+
+            check_png_not_clipped(&math, size);
+        }
+
+        // Verify OMML <-> MathType OLE (Flat OPC) and OMML <-> EMF roundtrips preserve exact UTF-16 Cyrillic.
+        let omml = convert_form("latex", "omml", source);
+        let omml_math = decode_input_to_mathml(&omml, "omml").unwrap();
+        assert_eq!(collect_mtext_utf16(&omml_math), expected_utf16);
+
+        let flat_opc = mathml_to_flat_opc_with_source(
+            &omml_math,
+            FlatOpcMode::ModernMathtypeOleEmf,
+            12.0,
+            SymbolNotation::default(),
+            Some(source),
+        )
+        .unwrap();
+        let flat_decoded = flat_opc_to_decoded(&flat_opc.xml).unwrap();
+        assert!(flat_decoded.verified_source.is_none());
+        assert_eq!(collect_mtext_utf16(&flat_decoded.math), expected_utf16);
+
+        for target in ["flat_opc_mathtype", "emf_base64"] {
+            let encoded = convert_form("omml", target, &omml);
+            let returned_omml = convert_form(target, "omml", &encoded);
+            let returned_math = decode_input_to_mathml(&returned_omml, "omml").unwrap();
+            assert!(
+                equivalent(expected, &returned_math),
+                "{source} via {target}"
+            );
+            assert_eq!(
+                collect_mtext_utf16(&returned_math),
+                expected_utf16,
+                "{source} OMML <-> {target} UTF-16 mismatch"
+            );
+        }
+
+        matrix(source, expected);
+    }
+}

@@ -25,12 +25,17 @@ impl App {
                 ui.add_enabled_ui(!self.batch.batch_run.running, |ui| {
                     ui.label(self.tr(TextKey::BatchTarget));
                     let before_target = self.persisted.batch_target;
+                    let target_width = selector_width(
+                        ui,
+                        185.0,
+                        (0..batch::TARGETS.len()).map(|index| batch::target_label(language, index)),
+                    );
                     let target_resp = ui::dropdown::Selector::new(
                         ui,
                         &mut self.palette.ui_icons,
                         tokens,
                         "batch-target",
-                        185.0,
+                        target_width,
                         batch::target_label(language, self.persisted.batch_target),
                     )
                     .show(egui::RectAlign::TOP_START, |ui| {
@@ -53,17 +58,16 @@ impl App {
                     ui.label(self.tr(TextKey::BatchSize));
                     let previous = self.persisted.batch_font_pt;
                     let mut fixed = previous.is_some();
-                    let mode_label = self.tr(if fixed {
-                        TextKey::BatchFixed
-                    } else {
-                        TextKey::BatchAuto
-                    });
+                    let auto_label = self.tr(TextKey::BatchAuto);
+                    let fixed_label = self.tr(TextKey::BatchFixed);
+                    let mode_label = if fixed { fixed_label } else { auto_label };
+                    let font_mode_width = selector_width(ui, 85.0, [auto_label, fixed_label]);
                     let font_mode_resp = ui::dropdown::Selector::new(
                         ui,
                         &mut self.palette.ui_icons,
                         tokens,
                         "batch-font-mode",
-                        85.0,
+                        font_mode_width,
                         mode_label,
                     )
                     .show(egui::RectAlign::TOP_START, |ui| {
@@ -166,6 +170,32 @@ impl App {
     }
 }
 
+/// Computes a selector width that fits every localized option without truncating text.
+fn selector_width<'a>(
+    ui: &egui::Ui,
+    min_width: f32,
+    labels: impl IntoIterator<Item = &'a str>,
+) -> f32 {
+    let padding = ui.spacing().button_padding.x;
+    let max_text_width = labels
+        .into_iter()
+        .map(|label| {
+            egui::WidgetText::from(label)
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    egui::TextStyle::Button,
+                )
+                .size()
+                .x
+        })
+        .fold(0.0_f32, f32::max);
+    (max_text_width + padding + theme::BUTTON_HEIGHT + theme::SPACE_XS)
+        .ceil()
+        .max(min_width)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,10 +203,11 @@ mod tests {
 
     #[test]
     fn localized_batch_controls_fit_minimum_window() {
-        for language in [Language::En, Language::Vi] {
+        for &language in Language::ALL {
             for target in 0..batch::TARGETS.len() {
                 for running in [false, true] {
                     let context = egui::Context::default();
+                    crate::app::gpu::register_fonts(&context);
                     theme::ThemeTokens::apply_style(&context);
                     let (sender, receiver) = std::sync::mpsc::channel();
                     let mut app =
@@ -236,6 +267,16 @@ mod tests {
                         assert!(
                             clip.expand(1.0).contains_rect(bounds),
                             "clipped {label}: {bounds:?}, {clip:?}"
+                        );
+                        assert!(
+                            !shape.galley.rows.iter().any(|row| row.text().contains('…')),
+                            "truncated {language:?} label {label:?} -> {:?}",
+                            shape
+                                .galley
+                                .rows
+                                .iter()
+                                .map(|row| row.text())
+                                .collect::<Vec<_>>()
                         );
                     }
                     app.batch.batch_details = Some((0, egui::Id::unique("layout-test-return")));

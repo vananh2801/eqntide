@@ -288,3 +288,170 @@ fn assert_language_indicator_file(data_dir: &std::path::Path, language_code: &st
     );
     assert_eq!(std::fs::read_dir(data_dir).unwrap().count(), 1);
 }
+
+#[test]
+fn russian_views_render_cleanly_at_minimum_window_size() {
+    use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+
+    let capture_dir = std::env::var_os("EQNTIDE_RU_CAPTURE_DIR").map(PathBuf::from);
+    if let Some(dir) = &capture_dir {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+
+    let width = MIN_WINDOW_SIZE[0].round() as usize;
+    let height = MIN_WINDOW_SIZE[1].round() as usize;
+
+    let render_shot = |app: &mut App, events_per_frame: &[Vec<egui::Event>], name: &str| {
+        let ctx = egui::Context::default();
+        crate::app::gpu::register_fonts(&ctx);
+        ThemeTokens::apply_style(&ctx);
+        ctx.set_theme(egui::Theme::Light);
+        ctx.set_pixels_per_point(1.0);
+        app.gpu_profile = GpuProfile::Software;
+        app.canvas_render.render_key += 1;
+
+        let mut pixels = vec![[0_u8; 4]; width * height];
+        let mut renderer = EguiSoftwareRender::new(ColorFieldOrder::Rgba);
+        let mut last_output = None;
+        for events in events_per_frame {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(MIN_WINDOW_SIZE))),
+                    focused: true,
+                    events: events.clone(),
+                    ..Default::default()
+                },
+                |ui| app.draw_ui(ui),
+            );
+            let primitives = ctx.tessellate(output.shapes.clone(), output.pixels_per_point);
+            renderer.render(
+                &mut BufferMutRef::new(&mut pixels, width, height),
+                &primitives,
+                &output.textures_delta,
+                output.pixels_per_point,
+            );
+            output.textures_delta.clear();
+            last_output = Some(output);
+        }
+        assert!(pixels.iter().any(|pixel| *pixel != [0, 0, 0, 0]));
+        if let Some(dir) = &capture_dir {
+            let raw: Vec<u8> = pixels.into_iter().flatten().collect();
+            let img = image::RgbaImage::from_raw(width as u32, height as u32, raw).unwrap();
+            img.save(dir.join(name)).unwrap();
+        }
+        last_output.unwrap()
+    };
+
+    // 1. Equation view with Cyrillic formula + Accents & Bars palette + standalone footer.
+    let mut eq_app = crate::app::tests::helpers::app();
+    eq_app.persisted.language = Language::Ru;
+    eq_app.office.bridge_ready = true;
+    eq_app.persisted.category = "AccentsAndBars".into();
+    let formula = r"x\text{ Шаг 1}+\numrange[range-phrase={\text{ до }}]{1}{2}+\numlist[list-pair-separator={\text{ и }}]{1;2}";
+    let parsed_math = eqntide::latex::parse_latex_to_mathml(formula).unwrap();
+    assert!(eq_app.load_math(&parsed_math.to_xml(), Some(formula), None));
+    eq_app.persisted.zoom = 1.5;
+    let eq_out = render_shot(
+        &mut eq_app,
+        &[vec![], vec![], vec![]],
+        "ru-equation-accents.png",
+    );
+    let sidebar_right_limit = SIDEBAR_WIDTH - theme::SPACE_LG;
+    for group in palette::UI_GROUPS {
+        let label = i18n::palette_group_label(Language::Ru, group.id, group.label);
+        let (clip, bounds) = eq_out
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text_shape) if text_shape.galley.text() == label => {
+                    Some((clipped.clip_rect, text_shape.visual_bounding_rect()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing Russian sidebar label {label:?}"));
+        assert!(
+            bounds.right() <= sidebar_right_limit + 1.0,
+            "Russian sidebar label {label:?} overflows button right edge ({} > {sidebar_right_limit})",
+            bounds.right()
+        );
+        assert!(
+            clip.expand(1.0).contains_rect(bounds),
+            "Russian sidebar label {label:?} clipped: {bounds:?} vs {clip:?}"
+        );
+    }
+
+    // 2. Equation view with Fractions palette + Office session footer ("Сохранить и вернуться в документ").
+    let mut office_app = crate::app::tests::helpers::app();
+    office_app.persisted.language = Language::Ru;
+    office_app.office.bridge_ready = true;
+    office_app.office.session = Some("ru-office-session".into());
+    office_app.persisted.category = "Fractions".into();
+    assert!(office_app.load_math(&parsed_math.to_xml(), Some(formula), None));
+    office_app.persisted.zoom = 1.5;
+    let office_out = render_shot(
+        &mut office_app,
+        &[vec![], vec![], vec![]],
+        "ru-equation-office-footer.png",
+    );
+    assert!(painted_texts(&office_out)
+        .iter()
+        .any(|text| text == i18n::text(Language::Ru, TextKey::SessionSaveReturn)));
+
+    // 3. Settings view (top and scrolled).
+    let mut settings_app = crate::app::tests::helpers::app();
+    settings_app.persisted.language = Language::Ru;
+    settings_app.office.bridge_ready = true;
+    settings_app.navigation.tab = AppTab::Settings;
+    let settings_out = render_shot(
+        &mut settings_app,
+        &[vec![], vec![], vec![]],
+        "ru-settings.png",
+    );
+    assert!(painted_texts(&settings_out)
+        .iter()
+        .any(|text| text == i18n::text(Language::Ru, TextKey::SettingsAppearanceTitle)));
+
+    let mut settings_scrolled_app = crate::app::tests::helpers::app();
+    settings_scrolled_app.persisted.language = Language::Ru;
+    settings_scrolled_app.office.bridge_ready = true;
+    settings_scrolled_app.navigation.tab = AppTab::Settings;
+    let scroll_events = vec![
+        egui::Event::PointerMoved(Pos2::new(500.0, 300.0)),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            delta: Vec2::new(0.0, -520.0),
+            modifiers: egui::Modifiers::NONE,
+        },
+    ];
+    let _ = render_shot(
+        &mut settings_scrolled_app,
+        &[vec![], scroll_events, vec![], vec![]],
+        "ru-settings-scrolled.png",
+    );
+
+    // 4. Batch DOCX view with sample items (MathType target + fixed font size to stress widths).
+    let mut batch_app = crate::app::tests::helpers::app();
+    batch_app.persisted.language = Language::Ru;
+    batch_app.office.bridge_ready = true;
+    batch_app.navigation.tab = AppTab::Batch;
+    batch_app.persisted.batch_target = 1;
+    batch_app.persisted.batch_font_pt = Some(14.0);
+    batch_app.push_batch_item(batch::BatchItem::file(PathBuf::from("Лекция_01.docx")));
+    batch_app.push_batch_item(batch::BatchItem::file(PathBuf::from("Практика_02.docx")));
+    let batch_out = render_shot(&mut batch_app, &[vec![], vec![], vec![]], "ru-batch.png");
+    assert!(painted_texts(&batch_out)
+        .iter()
+        .any(|text| text == i18n::text(Language::Ru, TextKey::BatchAddFiles)));
+
+    // 5. TikZ view.
+    let mut tikz_app = crate::app::tests::helpers::app();
+    tikz_app.persisted.language = Language::Ru;
+    tikz_app.office.bridge_ready = true;
+    tikz_app.navigation.tab = AppTab::Tikz;
+    let tikz_out = render_shot(&mut tikz_app, &[vec![], vec![], vec![]], "ru-tikz.png");
+    assert!(painted_texts(&tikz_out)
+        .iter()
+        .any(|text| text == i18n::text(Language::Ru, TextKey::TikzPreview)));
+}
