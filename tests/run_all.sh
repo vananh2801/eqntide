@@ -14,7 +14,7 @@ fi
 echo "==> [EqnTide Test Runner] mode=$MODE"
 
 if [[ "$MODE" == "visual" ]]; then
-  cargo test -p eqntide --test export_verification -- --nocapture
+  cargo test -p eqntide --test export_verification --locked -- --ignored --nocapture
   echo ""
   echo "Visual PNGs ready for AI inspection under: target/test_exports/visual/"
   ls -1 target/test_exports/visual/*.png
@@ -22,18 +22,15 @@ if [[ "$MODE" == "visual" ]]; then
   exit 0
 fi
 
-echo "==> 1. Workspace unit & library tests"
-cargo test --workspace --all-targets
-
-echo "==> 2. Conversion matrix & cross-conversion integration tests"
-cargo test -p eqntide --test conversion_matrix --test cross_conversion
+echo "==> 1. Workspace unit & integration tests"
+cargo test --workspace --all-targets --locked
 
 if [[ "$MODE" == "all" ]]; then
-  echo "==> 3. Format export verification & AI visual layout sheets"
-  cargo test -p eqntide --test export_verification -- --nocapture
+  echo "==> 2. Format export verification & AI visual layout sheets"
+  cargo test -p eqntide --test export_verification --locked -- --ignored --nocapture
 fi
 
-echo "==> 4. Python packaging, Word DOTM & PowerPoint PPAM/VBA tests"
+echo "==> 3. Python packaging, Word DOTM & PowerPoint PPAM/VBA tests"
 PY_ENV=""
 if ! python3 -c "import olefile, oletools" >/dev/null 2>&1; then
   for candidate in "$HOME"/.local/lib/python*/site-packages; do
@@ -49,7 +46,7 @@ else
   python3 -m unittest discover -s tests/python -p "test_*.py" -v
 fi
 
-echo "==> 5. WPS Office (Writer + Presentation) add-in syntax & Node.js regression tests"
+echo "==> 4. WPS Office (Writer + Presentation) add-in syntax & Node.js regression tests"
 node scripts/checks/check_addin_scripts.js
 if [[ ! -d tests/wps/node_modules ]]; then
   npm ci --prefix tests/wps

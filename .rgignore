@@ -1,0 +1,6 @@
+# Mirror .ignore for ripgrep-based tooling
+openspec/changes/archive/
+target/
+dist/
+vendor/
+node_modules/

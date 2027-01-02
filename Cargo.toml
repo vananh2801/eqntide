@@ -31,6 +31,12 @@ directories = "4.0.1"
 rayon = "1"
 tempfile = "3"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.dev.package.hdrshot-egui-backend]
 opt-level = 3
 

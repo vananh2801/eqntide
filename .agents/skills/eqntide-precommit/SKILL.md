@@ -11,14 +11,15 @@ Apply these checks to modified files before committing. Work from `git status --
 
 1. Inspect `git status --short` and `git diff` to list all new or modified files.
 2. Check only touched files and directly affected callers/tests; avoid unrelated refactors.
-3. For broader architectural context, consult `docs/CODING_CONVENTIONS.md` only if needed.
+3. Verify any new file, directory, or helper against `docs/EXTENSION_MAP.md` (prefer extending existing single-owner registries over duplicating logic).
+4. For broader architectural context, consult `docs/CODING_CONVENTIONS.md` only if needed.
 
 ## 2. Module Layout & Visibility
 
 - **Memory safety:** Preserve `#![forbid(unsafe_code)]` at crate roots (`crates/eqntide/src/lib.rs`, `crates/eqntide-editor/src/lib.rs`, `apps/desktop/src/main.rs`, `apps/cli/src/main.rs`, `crates/eqntide-bridge/src/lib.rs`). Never introduce `unsafe`.
 - **Minimal visibility:** Keep crate-root `pub` APIs narrow; prefer `pub(super)` or `pub(crate)` for internal sharing.
 - **Standard Rust modules:** Use `mod.rs` or directory modules cleanly; never use `#[path = "..."]`.
-- **File size:** Split non-test `.rs` files exceeding ~600–800 lines into cohesive submodules; keep large test suites (~200+ lines) in `tests.rs` or a `tests/` directory.
+- **File size & test hygiene:** Split non-test `.rs` files exceeding ~600–800 lines into cohesive submodules; keep new test suites focused (<400 lines) in `tests.rs` or a sibling `tests/*.rs` file instead of appending to legacy multi-thousand-line test files.
 - **Desktop `app/` boundary:** Keep shared `App` fields grouped by subsystem in `apps/desktop/src/app/mod.rs` and subsystem `impl App` methods in their matching submodule.
 
 ## 3. Top-Down 7-Layer Declaration Order (Non-Test `.rs` Files)
@@ -49,21 +50,23 @@ Apply these checks to modified files before committing. Work from `git status --
 - **UI & worker boundaries:** Background threads in `apps/desktop/` report only via `EventSender<Event>`; batch/conversion jobs honor cancellation flags (`AtomicBool`).
 - **Isolated tests:** Filesystem tests must use `tempfile::tempdir()` and leave zero artifacts outside temporary directories.
 
-## 6. Mandatory Pre-Commit Verification Gate
+## 6. Tiered Pre-Commit Verification Gate
 
-Run all four workspace checks and fix any warning or failure before committing:
+Use the unified verification runner from the repository root so local checks stay fast and aligned with CI:
 
 ```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --all-targets --locked
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+# Routine commits (diff-scoped crates, fmt, clippy, tests + matching Python/WPS/locale/icon/workspace checks)
+python3 scripts/checks/verify.py --fast
+
+# Add --doc when public Rust items or docstrings changed
+python3 scripts/checks/verify.py --fast --doc
+
+# Cross-cutting merges or release prep (full workspace + rustdoc + cargo-deny + all sync/Python/WPS checks)
+python3 scripts/checks/verify.py --full
 ```
 
-Also run applicable targeted checks when matching files changed:
-- `Cargo.toml`, `Cargo.lock`, or `deny.toml`: `cargo deny --all-features --workspace --locked check advisories licenses bans sources`
-- `scripts/` or `tests/python/`: compile changed Python files with `python3 -m py_compile <files>`, then run `python3 -m unittest discover -s tests/python -p "test_*.py"`.
-- `tests/run_all.bat` or `scripts/install/*.bat`: run Python discovery on Windows as well; `test_windows_dev_scripts.py` exercises native batch modes, failure propagation, and wrapper arguments without running installers.
-- `addins/wps-docs/` or `addins/wps-slides/`: `node scripts/checks/check_addin_scripts.js`; install test dependencies with `npm ci --prefix tests/wps` if absent, then run `npm test --prefix tests/wps`.
-- `addins/word/`, `addins/powerpoint/`, or `addins/shared/`: rebuild the affected `.dotm`/`.ppam` with its Python builder after VBA, builder, shared helper, or embedded Ribbon/icon changes; shared helper changes require both builders. Install `addins/shared/test-requirements.txt` and run Python discovery to verify packaged sources and Ribbon/VBA structure. `--ui-only` is insufficient for VBA changes.
-- `.github/workflows/*.yml`: validate YAML syntax
+Additional rebuild/check steps when matching files changed:
+- `addins/word/`, `addins/powerpoint/`, or `addins/shared/`: rebuild the affected `.dotm`/`.ppam` with `python3 addins/word/build_dotm.py` / `python3 addins/powerpoint/build_ppam.py` after VBA, builder, shared helper, or embedded Ribbon/icon changes (`--ui-only` is insufficient for VBA changes); install `addins/shared/test-requirements.txt` before running Python tests.
+- `locales/` or `addins/shared/` source edits: run `python3 scripts/sync_addin_locales.py` / `python3 scripts/sync_addin_shared.py` before committing so `--check` passes.
+- `render/`, `omml/`, `mtef/`, or `catalog/` visual/layout edits: run `./tests/run_all.sh --visual` (or `cargo test -p eqntide --test export_verification --locked -- --ignored --nocapture`) when visual inspection is needed.
+- `.github/workflows/*.yml`: validate YAML syntax and run `python3 -m unittest tests/python/test_workflow_security.py`.

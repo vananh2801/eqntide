@@ -659,3 +659,24 @@ Glow lacks native runner event timestamps. Neither measurement gives display
 latency. Compare the actual GPU log and use `check_pair` to reject mismatched
 runs. Alternate baseline and candidate order after warm-up. Keep unavailable
 device counters, interrupted runs and real hardware results separate.
+
+## Linux KDE Wayland idle comparison (2026-12-10)
+
+Matched comparison on KDE Wayland (AMD Radeon RADV RENOIR, Vulkan, Mesa 26.2.8,
+scale 1.15, baseline `37cee8caf8b4250e80d1f524a5579755ca8b42e1`, 20 cases × 3
+repetitions = 60 valid 30-second intervals after 5-second settling):
+
+- **Focused idle CPU medians**: dropped from **98.15–99.54%** to **0.72–0.92%**
+  of one logical core (empty canvas: **99.54% → 0.72%**, ~6.22% → 0.045% of
+  total capacity on a 16-logical-CPU host).
+- **UI pass rates**: dropped from **1,889–3,372/s** to **1.59–1.66/s** in
+  focused states after suppressing redundant empty-preedit IME cursor-area
+  refreshes and filtering stale repaint generations; focus-loss and minimized
+  intervals recorded zero UI passes.
+- **Disk I/O**: zero kernel `write_bytes`, zero preference flushes, and
+  unchanged preferences fingerprints across all 120 measured intervals.
+- **Backend & interaction coverage**: 12 valid intervals each on `software`,
+  `glow`, and diagnostics-disabled `wgpu`, plus Fcitx5/Lotus VNI input, wheel
+  scroll, undo/redo, and minimized-edit restoration probes. Full raw summary
+  artifacts from `2026-12-10-reduce-desktop-idle-work` remain preserved in Git
+  history at tag `v1.18.0`.

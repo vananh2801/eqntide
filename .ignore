@@ -1,0 +1,6 @@
+# Exclude historical OpenSpec archives, build outputs, and vendored forks from default searches
+openspec/changes/archive/
+target/
+dist/
+vendor/
+node_modules/

@@ -195,9 +195,10 @@ Current verification evidence is under `target/wps-performance-gates/`:
 
 Windows native execution, Word/PowerPoint runtime behavior, and interactive
 Windows install/upgrade/uninstall remain unverified locally. Build and structural
-checks do not establish those runtime results. The implemented change was archived
-as `openspec/changes/archive/2026-12-05-refactor-product-workspace/` after syncing
-its release-packaging and workspace-dependency-policy deltas. All 101 tasks are
+checks do not establish those runtime results. The implemented change
+(`2026-12-05-refactor-product-workspace`, preserved in Git history at tag
+`v1.18.0`) was archived after syncing its release-packaging and
+workspace-dependency-policy deltas. All 101 tasks are
 complete and all 36 main specs pass strict validation. This evidence records local
 validation before the final commit series; tagging and publication are separate
 release operations.

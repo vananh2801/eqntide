@@ -5,16 +5,17 @@ Workspace crates: `eqntide` (`crates/eqntide/`), `eqntide-editor` (`crates/eqnti
 ## Always-On Code Rules
 
 - Preserve `#![forbid(unsafe_code)]` at crate roots (`crates/eqntide/src/lib.rs`, `crates/eqntide-editor/src/lib.rs`, `apps/desktop/src/main.rs`, `apps/cli/src/main.rs`, `crates/eqntide-bridge/src/lib.rs`).
-- Keep `pub` APIs narrow (`pub(super)` / `pub(crate)` for internals), use standard Rust modules (never `#[path = "..."]`), and split oversized files.
+- Consult `docs/EXTENSION_MAP.md` before creating new files, directories, registries, or helpers; extend existing single-owner hook points instead of duplicating logic.
+- Keep `pub` APIs narrow (`pub(super)` / `pub(crate)` for internals), use standard Rust modules (never `#[path = "..."]`), split oversized files, and keep new test suites focused (<400 lines) rather than appending to legacy >1,500-line test files.
 - Follow the 7-layer top-down order in non-test `.rs` files (`//!` -> imports -> `const`/`type` -> shared types/APIs -> private types -> private helpers -> `#[cfg(test)] mod tests`).
 - Never use single-letter local variables or closure parameters (except `i`/`j`/`k`, `x`/`y`, `r`/`g`/`b`/`a`, `u`/`v`).
 - Write all `//!`, `///`, and `//` comments in concise English, and avoid `[...]` intra-doc links from `pub` items to private/`pub(super)` items.
 - Use `tempfile` in the same parent directory for atomic file writes and `tempfile::tempdir()` in filesystem tests.
+- Never search `openspec/changes/archive/` during routine work; use the consolidated domain specs under `openspec/specs/`.
 
 ## Required Skills & Workflows
 
-- **Before finishing code edits or committing:** Read and follow `.agents/skills/eqntide-precommit/SKILL.md` and verify all checks pass with zero warnings:
-  `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`, and `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`.
-- **When bumping versions, packaging locally, or preparing a release/beta:** Read and follow `.agents/skills/eqntide-release/SKILL.md`. Keep one clean `X.Y.Z` version in root `[workspace.package].version`; every member must declare `version.workspace = true` (`vX.Y.Z` tag = stable; `vX.Y.Z-beta.1` tag = prerelease).
+- **Before finishing code edits or committing:** Read and follow `.agents/skills/eqntide-precommit/SKILL.md`. Use crate-scoped tests during iteration, run `python3 scripts/checks/verify.py --fast` before routine commits (add `--doc` when changing `pub` APIs/docstrings), and run `python3 scripts/checks/verify.py --full` before release or cross-cutting merges.
+- **When bumping versions, packaging locally, or preparing a release/beta:** Read and follow `.agents/skills/eqntide-release/SKILL.md`. Keep one clean `X.Y.Z` version in root `[workspace.package].version`; every member must declare `version.workspace = true` (`vX.Y.Z` tag = stable; `vX.Y.Z-beta.1` tag = prerelease). Run `python3 scripts/packaging/clean_build.py` when bumping versions to clear stale workspace artifacts without wiping third-party build cache.
 
-See `docs/CODING_CONVENTIONS.md` and `README.md` for detailed architecture and test instructions.
+See `docs/EXTENSION_MAP.md`, `docs/CODING_CONVENTIONS.md`, and `docs/TESTING.md` for architecture, extension points, and test commands.

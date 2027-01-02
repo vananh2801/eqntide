@@ -49,7 +49,7 @@ class WindowsDevScripts(unittest.TestCase):
         return [line.split('|') for line in self.log.read_text().splitlines()]
 
     def test_runner_modes_and_command_paths(self):
-        for arguments, cargo_count in (([], 3), (['--quick'], 2), (['--visual'], 1)):
+        for arguments, cargo_count in (([], 2), (['--quick'], 1), (['--visual'], 1)):
             with self.subTest(arguments=arguments):
                 self.log.unlink(missing_ok=True)
                 result = self.run_batch(self.runner, arguments)
@@ -61,8 +61,11 @@ class WindowsDevScripts(unittest.TestCase):
                 self.assertTrue(all(Path(cwd) == self.checkout for _tool, _args, cwd in commands))
                 if arguments == ['--visual']:
                     self.assertEqual(len(commands), 1)
+                    self.assertIn('--ignored', cargo[0])
                     self.assertIn('sample.png', result.stdout)
                 else:
+                    if arguments == []:
+                        self.assertIn('--ignored', cargo[1])
                     self.assertTrue(any(tool == 'py' and '-m unittest discover' in args for tool, args, _cwd in commands))
                     node = [args for tool, args, _cwd in commands if tool == 'node']
                     self.assertEqual(node, ['scripts/checks/check_addin_scripts.js'])

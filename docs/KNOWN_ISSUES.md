@@ -107,7 +107,7 @@ measurements and functional checks have now been recorded for release build
 The existing uinput/KWin benchmark is Linux-only; see
 [DESKTOP_IDLE_BENCHMARK.md](DESKTOP_IDLE_BENCHMARK.md#windows-10-vm-idle-and-functional-verification-2027-01-02)
 for the recorded Windows 10 VM evidence and the
-[Linux comparison evidence](../openspec/changes/archive/2026-12-10-reduce-desktop-idle-work/benchmark.md).
+[Linux comparison evidence](DESKTOP_IDLE_BENCHMARK.md#linux-kde-wayland-idle-comparison-2026-12-10).
 
 ## Windows Virtual Machines (Software Rendering / Basic Render Driver)
 

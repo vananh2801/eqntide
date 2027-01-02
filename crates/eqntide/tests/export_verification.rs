@@ -71,6 +71,7 @@ fn node_with_attr(tag: &str, k: &str, v: &str, children: Vec<MathNode>) -> MathN
 }
 
 #[test]
+#[ignore = "visual export: run with ./tests/run_all.sh --visual or cargo test -p eqntide --test export_verification -- --ignored --nocapture"]
 fn test_export_all_formats_and_verify_standards() {
     let out_dir = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -269,6 +270,7 @@ fn test_export_all_formats_and_verify_standards() {
 }
 
 #[test]
+#[ignore = "visual export: run with ./tests/run_all.sh --visual or cargo test -p eqntide --test export_verification -- --ignored --nocapture"]
 fn test_export_visual_layout_sheets() {
     let out_dir = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -330,6 +332,7 @@ fn test_export_visual_layout_sheets() {
 }
 
 #[test]
+#[ignore = "visual export: run with ./tests/run_all.sh --visual or cargo test -p eqntide --test export_verification -- --ignored --nocapture"]
 fn test_export_ai_visual_layout_suite() {
     let visual_dir = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -657,6 +660,7 @@ fn test_export_ai_visual_layout_suite() {
 }
 
 #[test]
+#[ignore = "visual export: run with ./tests/run_all.sh --visual or cargo test -p eqntide --test export_verification -- --ignored --nocapture"]
 fn test_export_all_catalog_pngs() {
     fn fill_x(n: &mut MathNode) {
         if matches!(n.tag.as_str(), "mrow" | "mtd") && n.children.is_empty() && n.text.is_empty() {

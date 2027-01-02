@@ -1,32 +1,31 @@
 schema: spec-driven
 
-# Project context (optional)
-# Add only constraints that should guide OpenSpec artifacts and workflows.
-# Include constraints an agent cannot infer by reading the code.
-# Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
+context: |
+  - Official distribution targets are Windows x64 and Linux x64 only (no macOS workflows or packaging); Office hosts are Word (Windows), PowerPoint (Windows), WPS Writer (Windows/Linux), and WPS Slides (Windows/Linux). Presentation hosts use picture/metadata roundtrips and keep native OMML disabled.
+  - Consult `docs/EXTENSION_MAP.md` before proposing new directories, modules, registries, or helpers; extend existing single-owner registries instead of introducing parallel parsers, catalogs, or UI primitives.
+  - Batch cohesive work in the same domain into one OpenSpec change rather than splitting into single-command or minor follow-up micro-changes. Small bugfixes or single-item data tweaks do not need a separate OpenSpec change.
+  - Preserve `#![forbid(unsafe_code)]`, GPL-3.0-or-later compatibility (external/plugin tools should stay out-of-process if license-incompatible), and narrow `pub` visibility.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+rules:
+  proposal:
+    - Keep proposals concise and explicitly state what is out of scope.
+    - Prefer mapping deltas to existing consolidated domain specs under `openspec/specs/`; introduce a new capability only for a durable cross-session domain (such as plugin integrations), never for a one-off task.
+  specs:
+    - Keep each requirement description <= 500 characters and state one testable behavior per requirement.
+    - Target the consolidated domain specs under `openspec/specs/` rather than creating tiny overlapping specs.
+  design:
+    - Include a `## Reuse & File Budget` section listing existing modules/registries/helpers to reuse and justifying every newly created file or directory before implementation.
+    - Document cross-platform or Office host verification boundaries explicitly (mock vs native host evidence; never claim mock tests prove Word/PowerPoint/WPS runtime behavior).
+  tasks:
+    - Keep every task verifiable with an explicit command or observable check in its checkbox text.
+    - Place new tests in focused sibling modules (<400 lines) rather than appending to legacy >1,500-line test files.
 
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+operations:
+  apply:
+    guidance:
+      - Run crate-scoped tests during iteration and `python3 scripts/checks/verify.py --fast` before committing; run `python3 scripts/checks/verify.py --full` before release or cross-cutting merges.
+      - Do not append verbose per-change verification narratives to `docs/TESTING.md` (keep `docs/TESTING.md` as an active runbook; place archival evidence in `docs/VERIFICATION_HISTORY.md` only when empirically valuable).
+  archive:
+    guidance:
+      - Summarize the synced spec updates and archive outcome concisely.
+      - Keep `openspec/changes/archive/` excluded from default searches via `.ignore`/`.rgignore`.

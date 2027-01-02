@@ -161,8 +161,9 @@ verbatim with the target host/build and case ID.
 Mock probe results and follow-up acceptance criteria are in
 [OFFICE_ADDIN_FOLLOWUPS.md](OFFICE_ADDIN_FOLLOWUPS.md).
 
-The detailed matrix and expected outcomes are in
-`openspec/changes/archive/2026-12-07-harden-office-addin-mutations/design.md`. Native failure
+The detailed matrix and expected outcomes are in the historical
+`2026-12-07-harden-office-addin-mutations` design artifact (preserved in Git
+history at tag `v1.18.0`). Native failure
 injection uses disposable debug copies; do not replace normal packages or
 source fixtures with modified test builds.
 
