@@ -2,7 +2,7 @@ schema: spec-driven
 
 context: |
   - Official distribution targets are Windows x64 and Linux x64 only (no macOS workflows or packaging); Office hosts are Word (Windows), PowerPoint (Windows), WPS Writer (Windows/Linux), and WPS Slides (Windows/Linux). Presentation hosts use picture/metadata roundtrips and keep native OMML disabled.
-  - Consult `docs/EXTENSION_MAP.md` before proposing new directories, modules, registries, or helpers; extend existing single-owner registries instead of introducing parallel parsers, catalogs, or UI primitives.
+  - Consult `docs/EXTENSION_MAP.md` and `docs/DECISIONS.md` before proposing new directories, modules, registries, helpers, or UX/technical approaches; extend existing single-owner registries and avoid re-introducing rejected patterns.
   - Batch cohesive work in the same domain into one OpenSpec change rather than splitting into single-command or minor follow-up micro-changes. Small bugfixes or single-item data tweaks do not need a separate OpenSpec change.
   - Preserve `#![forbid(unsafe_code)]`, GPL-3.0-or-later compatibility (external/plugin tools should stay out-of-process if license-incompatible), and narrow `pub` visibility.
 
@@ -15,6 +15,7 @@ rules:
     - Target the consolidated domain specs under `openspec/specs/` rather than creating tiny overlapping specs.
   design:
     - Include a `## Reuse & File Budget` section listing existing modules/registries/helpers to reuse and justifying every newly created file or directory before implementation.
+    - Check `docs/DECISIONS.md` for existing constraints or rejected approaches in the affected area; if a design intentionally supersedes a recorded decision, state why so it can be updated in place.
     - Document cross-platform or Office host verification boundaries explicitly (mock vs native host evidence; never claim mock tests prove Word/PowerPoint/WPS runtime behavior).
   tasks:
     - Keep every task verifiable with an explicit command or observable check in its checkbox text.
@@ -24,8 +25,10 @@ operations:
   apply:
     guidance:
       - Run crate-scoped tests during iteration and `python3 scripts/checks/verify.py --fast` before committing; run `python3 scripts/checks/verify.py --full` before release or cross-cutting merges.
+      - Update `docs/DECISIONS.md` in place if implementation introduces a new battle-tested constraint/rejected approach, supersedes an existing entry, or removes an obsolete workaround (keep entries to 1–3 lines).
       - Do not append verbose per-change verification narratives to `docs/TESTING.md` (keep `docs/TESTING.md` as an active runbook; place archival evidence in `docs/VERIFICATION_HISTORY.md` only when empirically valuable).
   archive:
     guidance:
       - Summarize the synced spec updates and archive outcome concisely.
+      - Confirm whether any battle-tested UI/UX or technical lesson from this change should be added, updated, or removed in `docs/DECISIONS.md` before finalizing.
       - Keep `openspec/changes/archive/` excluded from default searches via `.ignore`/`.rgignore`.

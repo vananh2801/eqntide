@@ -1,6 +1,6 @@
 # EqnTide Extension Map (Single-Owner Hook Points)
 
-Consult this map **before** creating any new folder, module, registry, or helper.
+Consult this map **before** creating any new folder, module, registry, or helper, and check [DECISIONS.md](DECISIONS.md) so you do not re-introduce rejected UI/UX or technical approaches.
 Prefer extending the existing single-owner registries below instead of building parallel parsers, catalogs, UI frames, or add-in utilities.
 
 ## 1. Crate Ownership Boundaries (One-Way Dependencies)

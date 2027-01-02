@@ -11,7 +11,7 @@ Apply these checks to modified files before committing. Work from `git status --
 
 1. Inspect `git status --short` and `git diff` to list all new or modified files.
 2. Check only touched files and directly affected callers/tests; avoid unrelated refactors.
-3. Verify any new file, directory, or helper against `docs/EXTENSION_MAP.md` (prefer extending existing single-owner registries over duplicating logic).
+3. Verify any new file, directory, or helper against `docs/EXTENSION_MAP.md` (prefer extending existing single-owner registries over duplicating logic) and check `docs/DECISIONS.md` to ensure no recorded constraint is accidentally broken — updating, adding (1–3 lines), or removing entries in `docs/DECISIONS.md` if a battle-tested decision changed.
 4. For broader architectural context, consult `docs/CODING_CONVENTIONS.md` only if needed.
 
 ## 2. Module Layout & Visibility
