@@ -13,9 +13,19 @@ impl OmmlConverter {
         // Word uses combining marks where the math tree uses standalone accents.
         let mark = match acc_char.as_str() {
             "\u{20D7}" => "→",
+            "\u{20D6}" => "←",
+            "\u{20E1}" => "↔",
+            "\u{20D0}" => "↼",
+            "\u{20D1}" => "⇀",
             "\u{0307}" => "˙",
             "\u{0308}" => "¨",
             "\u{0302}" => "^",
+            "\u{0303}" => "~",
+            "\u{030C}" => "ˇ",
+            "\u{0306}" => "˘",
+            "\u{0301}" => "´",
+            "\u{0300}" => "`",
+            "\u{030A}" => "°",
             other => other,
         };
         let base = self.child_mrow(node, "e")?;

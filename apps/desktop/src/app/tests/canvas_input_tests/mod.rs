@@ -7,6 +7,7 @@ use eqntide_editor::Move;
 use std::time::Duration;
 
 mod accent_caret_cases;
+mod accent_interaction_cases;
 mod background_cases;
 mod caret_cases;
 mod commands_cases;

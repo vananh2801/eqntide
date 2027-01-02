@@ -109,25 +109,30 @@ impl Layout {
             '\u{030A}' | '°' => '˚',
             '\u{030C}' => 'ˇ',
             '\u{0306}' => '˘',
-            '\u{0300}' => 'ˋ',
-            '\u{0301}' => 'ˊ',
+            '\u{0300}' | '`' => 'ˋ',
+            '\u{0301}' | '\u{00B4}' => 'ˊ',
             '\u{20D6}' => '←',
             '\u{20E1}' => '↔',
             '\u{20D0}' => '↼',
             '\u{20D1}' => '⇀',
             _ => ch,
         };
-        // `top_accent_attachment_of_box` already includes the base glyph's placed x offset (`x0`).
-        let center_x = if let Some(att) = self.top_accent_attachment_of_box(layout_box) {
-            att
+        // Stacked over-accents center on the inner accent; otherwise use the base's attachment.
+        let center_x = if !is_under {
+            layout_box.top_accent_x
         } else {
+            None
+        }
+        .or_else(|| self.top_accent_attachment_of_box(layout_box))
+        .unwrap_or_else(|| {
             let ic = self.italic_correction_of_box(layout_box);
             if ic > 0.0 {
                 w / 2.0 + 0.35 * ic
             } else {
                 w / 2.0
             }
-        };
+        });
+        let mut accent_center_x = center_x;
 
         let effective_asc = if is_under {
             base_asc
@@ -245,17 +250,14 @@ impl Layout {
             }
             '_' | '═' | '̿' | '̳' => {
                 let y_bar = -(base_asc + 0.10 * em);
-                polys.push(rect(
-                    x0,
-                    y_bar - stroke_w / 2.0,
-                    (w - 2.0 * x0).max(0.3 * em),
-                    stroke_w.max(1.0),
-                ));
+                let bar_w = (w - 2.0 * x0).max(0.3 * em);
+                accent_center_x = x0 + bar_w / 2.0;
+                polys.push(rect(x0, y_bar - stroke_w / 2.0, bar_w, stroke_w.max(1.0)));
                 if ch != '_' {
                     polys.push(rect(
                         x0,
                         y_bar - 0.12 * em - stroke_w / 2.0,
-                        (w - 2.0 * x0).max(0.3 * em),
+                        bar_w,
                         stroke_w.max(1.0),
                     ));
                     layout_box.asc = layout_box.asc.max(base_asc + 0.29 * em);
@@ -295,6 +297,7 @@ impl Layout {
                         eff_em,
                         &mut layout_box.items,
                     );
+                    accent_center_x = x_left + span / 2.0;
                     layout_box.asc = layout_box.asc.max(-min_y + 0.04 * em);
                 }
             }
@@ -376,34 +379,42 @@ impl Layout {
             }
             '\u{00AF}' | '\u{0304}' | '\u{203E}' | '\u{2015}' | '\u{02C9}' => {
                 let y_bar = -(base_asc + 0.08 * em);
-                polys.push(rect(
-                    x0,
-                    y_bar - stroke_w / 2.0,
-                    (w - 2.0 * x0).max(0.3 * em),
-                    stroke_w.max(1.0),
-                ));
+                let bar_w = (w - 2.0 * x0).max(0.3 * em);
+                accent_center_x = x0 + bar_w / 2.0;
+                polys.push(rect(x0, y_bar - stroke_w / 2.0, bar_w, stroke_w.max(1.0)));
             }
             '~' | '\u{0303}' | '\u{02DC}' => {
                 let content_w = w - 2.0 * x0;
-                let (span, amp, steps) = if content_w > 0.65 * em {
-                    let span = content_w.max(0.55 * em);
-                    let amp = (0.04 * em + 0.015 * span).min(0.08 * em);
-                    (span, amp, 24usize)
-                } else {
-                    let span = (content_w * 0.75).clamp(0.34 * em, 0.48 * em);
-                    (span, 0.04 * em, 16usize)
-                };
+                let multi_glyph = layout_box
+                    .items
+                    .iter()
+                    .filter(|item| matches!(item, Item::Glyph { .. }))
+                    .nth(1)
+                    .is_some();
+                let (span, amp, steps) =
+                    if multi_glyph || (layout_box.items.is_empty() && content_w > 0.9 * em) {
+                        let span = content_w.max(0.55 * em);
+                        let amp = (0.04 * em + 0.015 * span).min(0.08 * em);
+                        (span, amp, 24usize)
+                    } else {
+                        let span = (content_w * 0.75).clamp(0.34 * em, 0.48 * em);
+                        (span, 0.04 * em, 16usize)
+                    };
+                // Raise centerline by wave half-amplitude so the lower trough clears base ascenders.
+                let y_tilde = -(effective_asc + 0.075 * em + amp + stroke_w / 2.0);
                 let points: Vec<(f32, f32)> = (0..=steps)
                     .map(|i| {
                         let ratio = i as f32 / steps as f32;
                         (
                             center_x - span / 2.0 + span * ratio,
-                            y - amp * (ratio * std::f32::consts::TAU).sin(),
+                            y_tilde - amp * (ratio * std::f32::consts::TAU).sin(),
                         )
                     })
                     .collect();
                 polys.extend(stroke(&points, stroke_w));
-                layout_box.asc = layout_box.asc.max(-y + amp + stroke_w / 2.0 + 0.04 * em);
+                layout_box.asc = layout_box
+                    .asc
+                    .max(-y_tilde + amp + stroke_w / 2.0 + 0.04 * em);
             }
             _ => {
                 let radius = 0.045 * em;
@@ -418,6 +429,9 @@ impl Layout {
         }
         for poly in polys {
             layout_box.items.push(Item::Poly(poly));
+        }
+        if !is_under {
+            layout_box.top_accent_x = Some(accent_center_x);
         }
         layout_box.asc = layout_box.asc.max(-y + 0.09 * em);
     }
@@ -681,5 +695,163 @@ mod tests {
             "ddddot ink bounds ({ink_min}..{ink_max}) must stay within box width {}",
             ddddot_box.w
         );
+    }
+
+    #[test]
+    fn widetilde_clears_tall_capitals_and_ij() {
+        for font_pt in [10., 24.] {
+            let (wide_abc, em) = layout_math(
+                &crate::latex::parse_latex_to_mathml(r"\widetilde{ABC}").unwrap(),
+                font_pt,
+            )
+            .unwrap();
+            let poly_span = |lbox: &LBox| -> f32 {
+                let (min_x, max_x) = lbox
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Poly(points) => Some(points),
+                        _ => None,
+                    })
+                    .flatten()
+                    .fold((f32::MAX, f32::MIN), |(lo, hi), &(x, _)| {
+                        (lo.min(x), hi.max(x))
+                    });
+                max_x - min_x
+            };
+            let wide_abc_span = poly_span(&wide_abc);
+
+            for (base, source) in [
+                ("x", r"\tilde{x}"),
+                ("B", r"\tilde{B}"),
+                ("ABC", r"\widetilde{ABC}"),
+                ("ij", r"\widetilde{ij}"),
+            ] {
+                let layout = |input| {
+                    layout_math(
+                        &crate::latex::parse_latex_to_mathml(input).unwrap(),
+                        font_pt,
+                    )
+                    .unwrap()
+                    .0
+                };
+                let plain = layout(base);
+                let accented = layout(source);
+                let poly_y_min = accented
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Poly(points) => points.iter().map(|&(_, y)| y).reduce(f32::max),
+                        _ => None,
+                    })
+                    .fold(f32::MIN, f32::max);
+                assert!(
+                    -poly_y_min >= plain.asc + 0.065 * em,
+                    "{source} at {font_pt}pt: trough {} must clear base asc {} + {}",
+                    -poly_y_min,
+                    plain.asc,
+                    0.065 * em
+                );
+                let span = poly_span(&accented);
+                if base.len() > 1 {
+                    assert!(
+                        span >= plain.w * 0.9,
+                        "{source} span {span} must cover base {}",
+                        plain.w
+                    );
+                } else {
+                    assert!(
+                        span < 0.6 * em && span < wide_abc_span * 0.5,
+                        "{source} compact span {span} should stay compact vs wide {wide_abc_span}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn acute_and_grave_render_slanted_strokes_instead_of_fallback_dot() {
+        for (latex, rises_right) in [(r"\acute{x}", true), (r"\grave{x}", false)] {
+            let math = crate::latex::parse_latex_to_mathml(latex).unwrap();
+            assert!(crate::mathml::is_decorative_under_over_child(
+                &math.children[0],
+                1
+            ));
+            let (lbox, em) = layout_math(&math, 14.0).unwrap();
+            let poly = lbox
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Poly(points) => Some(points),
+                    _ => None,
+                })
+                .expect("slanted stroke poly");
+            // Slanted stroke has 4 vertices; fallback dot has 12 vertices.
+            assert_eq!(poly.len(), 4, "{latex}: expected 4-point stroke poly");
+            let left_y = poly
+                .iter()
+                .filter(|&&(x, _)| x < lbox.w / 2.0)
+                .map(|&(_, y)| y)
+                .fold(
+                    0.0f32,
+                    |acc, y| if acc == 0.0 { y } else { (acc + y) / 2.0 },
+                );
+            let right_y = poly
+                .iter()
+                .filter(|&&(x, _)| x >= lbox.w / 2.0)
+                .map(|&(_, y)| y)
+                .fold(
+                    0.0f32,
+                    |acc, y| if acc == 0.0 { y } else { (acc + y) / 2.0 },
+                );
+            if rises_right {
+                assert!(
+                    left_y - right_y > 0.05 * em,
+                    "{latex}: should slant up to the right"
+                );
+            } else {
+                assert!(
+                    right_y - left_y > 0.05 * em,
+                    "{latex}: should slant down to the right"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stacked_dot_over_vec_centers_above_arrow_with_clearance() {
+        for (inner, outer) in [
+            (r"\vec{r}", r"\dot{\vec{r}}"),
+            (r"\vec{F}", r"\dot{\vec{F}}"),
+            (r"\overrightarrow{AB}", r"\dot{\overrightarrow{AB}}"),
+        ] {
+            let (inner_box, em) =
+                layout_math(&crate::latex::parse_latex_to_mathml(inner).unwrap(), 14.0).unwrap();
+            let (outer_box, _) =
+                layout_math(&crate::latex::parse_latex_to_mathml(outer).unwrap(), 14.0).unwrap();
+            let inner_cx = inner_box
+                .top_accent_x
+                .expect("inner accent must record top_accent_x");
+            let dot_poly = match outer_box.items.last() {
+                Some(Item::Poly(points)) => points,
+                other => panic!("{outer}: expected trailing dot Poly, got {other:?}"),
+            };
+            let (min_x, max_x, max_y) = dot_poly
+                .iter()
+                .fold((f32::MAX, f32::MIN, f32::MIN), |(x0, x1, y1), &(x, y)| {
+                    (x0.min(x), x1.max(x), y1.max(y))
+                });
+            let dot_cx = (min_x + max_x) / 2.0;
+            assert!(
+                (dot_cx - inner_cx).abs() < 0.2,
+                "{outer}: dot center {dot_cx} must align with inner arrow center {inner_cx}"
+            );
+            assert!(
+                -max_y >= inner_box.asc + 0.01 * em,
+                "{outer}: dot bottom {} must clear inner box asc {}",
+                -max_y,
+                inner_box.asc
+            );
+        }
     }
 }

@@ -350,3 +350,32 @@ fn omml_box_op_emu_multi_token_and_ordinary_atoms_keep_existing_behavior() {
     assert!(num.attr("lspace").is_none());
     assert!(num.attr("rspace").is_none());
 }
+
+#[test]
+fn omml_combining_accents_decode_to_standalone_marks() {
+    for (combining, standalone, latex) in [
+        ("\u{20D7}", "→", r"\overrightarrow{x}"),
+        ("\u{20D6}", "←", r"\overleftarrow{x}"),
+        ("\u{20E1}", "↔", r"\overleftrightarrow{x}"),
+        ("\u{20D0}", "↼", r"\overleftharpoon{x}"),
+        ("\u{20D1}", "⇀", r"\overrightharpoon{x}"),
+        ("\u{0307}", "˙", r"\dot{x}"),
+        ("\u{0308}", "¨", r"\ddot{x}"),
+        ("\u{0302}", "^", r"\widehat{x}"),
+        ("\u{0303}", "~", r"\widetilde{x}"),
+        ("\u{030C}", "ˇ", r"\check{x}"),
+        ("\u{0306}", "˘", r"\breve{x}"),
+        ("\u{0301}", "´", r"\acute{x}"),
+        ("\u{0300}", "`", r"\grave{x}"),
+        ("\u{030A}", "°", r"\mathring{x}"),
+    ] {
+        let acc_xml = format!(
+            r#"<m:oMath xmlns:m="{NS_M}"><m:acc><m:accPr><m:chr m:val="{combining}"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc></m:oMath>"#
+        );
+        let decoded = omml_to_mathml(&xml::parse(acc_xml.as_bytes()).unwrap()).unwrap();
+        let over = &decoded.children[0].children[0];
+        assert_eq!(over.tag, "mover");
+        assert_eq!(over.children[1].text, standalone);
+        assert_eq!(decoded.to_latex(), latex);
+    }
+}

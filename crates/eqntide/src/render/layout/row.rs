@@ -282,6 +282,9 @@ impl Layout {
             out.place(&atoms[i].layout_box, x, 0.0);
             x += atoms[i].layout_box.w;
         }
+        if atoms.len() == 1 {
+            out.top_accent_x = atoms[0].layout_box.top_accent_x;
+        }
         out.w = x;
         Ok(out)
     }
@@ -373,6 +376,7 @@ impl Layout {
                     w: width,
                     asc: cap_height,
                     desc: 0.0,
+                    top_accent_x: None,
                     items: Vec::new(),
                 },
                 delim: None,

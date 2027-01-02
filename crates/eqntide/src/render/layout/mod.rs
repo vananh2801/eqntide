@@ -394,6 +394,7 @@ impl Layout {
             w: self.font_set.advance_styled(face, ch, em, ssty),
             asc,
             desc,
+            top_accent_x: None,
             items,
         }
     }

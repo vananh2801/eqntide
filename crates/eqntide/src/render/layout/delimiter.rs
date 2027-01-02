@@ -104,6 +104,7 @@ impl Layout {
                 w: width,
                 asc,
                 desc,
+                top_accent_x: None,
                 items: vec![Item::Contours(polys)],
             });
         }
@@ -139,6 +140,7 @@ impl Layout {
                 w: arm_w + 2.0 * pad,
                 asc,
                 desc,
+                top_accent_x: None,
                 items,
             });
         }
@@ -187,6 +189,7 @@ impl Layout {
                 w: width,
                 asc,
                 desc,
+                top_accent_x: None,
                 items: vec![Item::Contours(polys)],
             });
         }
@@ -330,6 +333,7 @@ impl Layout {
             w: width + 2.0 * pad,
             asc,
             desc,
+            top_accent_x: None,
             items,
         })
     }
@@ -447,6 +451,7 @@ impl Layout {
                 sub.as_ref()
                     .map_or(0.0, |sub_box| sub_y.unwrap_or(0.0) + sub_box.desc),
             ),
+            top_accent_x: None,
             items: Vec::new(),
         };
 

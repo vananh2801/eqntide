@@ -1,7 +1,7 @@
 //! Embellishments palette: accents drawn over or under a base, and prime marks.
 
 /// Characters accepted as an accent over a base.
-pub const ACCENTS: &str = "̀́̆̈̊̌⃖⃡⃐⃑ˊˋ¨⃛⃜ˇ˘˚°⏞⏟⎴⎵⏝⌣←↔⇒⇐⇔⇀↼⇌⇋_═̳̿\u{2312}\u{23DC}\u{2322}\u{20D7}\u{2192}\u{27F6}^\u{0302}\u{02C6}\u{00AF}\u{0304}\u{203E}\u{2015}\u{02C9}~\u{0303}\u{02DC}\u{0307}\u{02D9}\u{00B7}.";
+pub const ACCENTS: &str = "̀́̆̈̊̌⃖⃡⃐⃑ˊˋ´`¨⃛⃜ˇ˘˚°⏞⏟⎴⎵⏝⌣←↔⇒⇐⇔⇀↼⇌⇋_═̳̿\u{2312}\u{23DC}\u{2322}\u{20D7}\u{2192}\u{27F6}^\u{0302}\u{02C6}\u{00AF}\u{0304}\u{203E}\u{2015}\u{02C9}~\u{0303}\u{02DC}\u{0307}\u{02D9}\u{00B7}.";
 
 /// Returns true if character is a prime mark or apostrophe.
 pub const PRIME_CHARS: &[char] = &['\'', '\u{2032}', '\u{2033}', '\u{2034}', '\u{00B4}'];
@@ -148,5 +148,21 @@ mod tests {
         }
         assert_eq!(canonical_over_accent("ˆ"), Some("\u{0302}"));
         assert!(is_underbrace_char("︸"));
+
+        for (glyph, expected_latex) in [("´", r"\acute{x}"), ("`", r"\grave{x}")] {
+            let math = MathNode::parse(&format!(
+                "<math><mover accent=\"true\"><mi>x</mi><mo>{glyph}</mo></mover></math>"
+            ))
+            .unwrap();
+            assert!(is_decorative_under_over_child(&math.children[0], 1));
+            let omml = mathml_to_omml(&math).unwrap();
+            assert!(omml.iter().iter().any(|node| node.is(NS_M, "acc")));
+            let decoded_omml = crate::omml::omml_to_mathml(&omml).unwrap();
+            assert_eq!(decoded_omml.to_latex(), expected_latex);
+            assert!(is_decorative_under_over_child(
+                &decoded_omml.children[0].children[0],
+                1
+            ));
+        }
     }
 }

@@ -439,3 +439,49 @@ fn direct_mtext_does_not_duplicate_hits_and_bounded_alpha_respects_max_side_px()
         mask.height
     );
 }
+
+#[test]
+fn scripted_accents_clear_base_and_accent_horizontally() {
+    for (base_latex, full_latex, script_ch, is_sup) in [
+        (r"\hat{x}", r"\hat{x}^2", '2', true),
+        (r"\vec{F}", r"\vec{F}_{12}", '1', false),
+    ] {
+        let (base_box, em) = layout_math(
+            &crate::latex::parse_latex_to_mathml(base_latex).unwrap(),
+            14.0,
+        )
+        .unwrap();
+        let (full_box, _) = layout_math(
+            &crate::latex::parse_latex_to_mathml(full_latex).unwrap(),
+            14.0,
+        )
+        .unwrap();
+        let (_, base_ink_max_x, base_min_y, _) = base_box.ink_bounds(fonts());
+        let (script_x, script_y) = full_box
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Glyph { ch, x, y, .. } if *ch == script_ch => Some((*x, *y)),
+                _ => None,
+            })
+            .expect("script glyph");
+        if is_sup {
+            assert!(
+                script_x >= base_box.w - 0.01 * em && script_x >= base_ink_max_x - 0.05 * em,
+                "{full_latex}: superscript '{script_ch}' at {script_x} collides with base w={} / ink={base_ink_max_x}",
+                base_box.w
+            );
+            assert!(
+                script_y < 0.0,
+                "{full_latex}: superscript should sit above baseline"
+            );
+        } else {
+            // Subscript sits below baseline, well clear of the top accent and tucked past F's stem.
+            assert!(
+                script_x >= base_box.w - 0.05 * em && script_y > 0.0 && base_min_y < 0.0,
+                "{full_latex}: subscript '{script_ch}' at ({script_x}, {script_y}) collides with base w={}",
+                base_box.w
+            );
+        }
+    }
+}

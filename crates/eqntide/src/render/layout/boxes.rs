@@ -33,6 +33,8 @@ pub(crate) struct LBox {
     pub(crate) w: f32,
     pub(crate) asc: f32,
     pub(crate) desc: f32,
+    /// Horizontal center of the topmost over-accent, so stacked accents align above it.
+    pub(crate) top_accent_x: Option<f32>,
     pub(crate) items: Vec<Item>,
 }
 

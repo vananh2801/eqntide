@@ -103,7 +103,9 @@ impl Layout {
         .flatten()
         .fold(0.0f32, f32::max);
         let mut layout_box = LBox::default();
-        layout_box.place(&base, (width - base.w) / 2.0, 0.0);
+        let base_x0 = (width - base.w) / 2.0;
+        layout_box.place(&base, base_x0, 0.0);
+        layout_box.top_accent_x = base.top_accent_x.map(|top_x| base_x0 + top_x);
         if let Some(over_box) = &over {
             layout_box.place(
                 over_box,
