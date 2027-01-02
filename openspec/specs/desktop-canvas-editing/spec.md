@@ -170,7 +170,7 @@ The Equation canvas SHALL position caret geometry relative to the active row's t
 #### Scenario: Caret height follows shared accent content bounds and stays compact outside
 - **WHEN** the caret sits on a normal flat expression (such as `ABC`), inside the base of an accent, bar, or brace (`\hat{x}`, `\widehat{ABC}`, `\vec{x}`, `\overline{AB}`, `\underline{x}`, `\underbrace{AB}_{n}`), or immediately before or after that accent structure
 - **THEN** flat-expression and outside carets use the placeholder reference on their active row without expanding to cover adjacent accents
-- **AND** carets in non-empty decorative base rows use the shared 88% content-height rule, with clearance beneath over-accents and above under-accents, while empty slots use the 76% placeholder rule
+- **AND** carets in non-empty decorative base rows span the shared 100% active-region content vertical band (excluding the decoration itself), with clearance beneath over-accents and above under-accents, while empty slots use the 76% placeholder rule
 
 #### Scenario: Empty square root displays a placeholder under the vinculum
 - **WHEN** the user deletes all content inside `\sqrt{x}` leaving an empty `<msqrt/>`
@@ -467,3 +467,11 @@ When an active selection exists and the user inserts a `Sums`, `BigOperators`, o
 #### Scenario: Slot-free integral and operator symbols replace an active selection
 - **WHEN** the user selects `x` and clicks a slot-free symbol such as bare `\int`, `\sum`, `\prod`, or `\alpha`
 - **THEN** the symbol replaces the selected expression rather than appending the selection to its right
+
+### Requirement: Aligned selection, caret, underline, and pointer hit-testing across zoom levels and display scales
+The Equation canvas SHALL keep selection highlights, vertical carets, optional active-region underlines, and pointer click-to-caret placement aligned with rendered symbols across single, wide, scripted, fractional, and nested accents at every supported canvas zoom level and display DPI scale.
+
+#### Scenario: Partial and full selection plus child-parent navigation across accented structures
+- **WHEN** the user selects part or all of `\frac{\hat{x}}{\widehat{AB}}`, `\vec{F}_{12}`, `\hat{x}^2`, or `\dot{\vec{r}}`, or moves between child slots and parent rows at `100%`, `150%`, `200%`, or `300%` zoom and `1.0x`, `1.25x`, `1.5x`, or `2.0x` display scale
+- **THEN** the selection rectangle, caret bar, and active-region underline align with the active slot's rendered bounds without drifting across fractional DPI scales or swallowing parent decorations
+- **AND** clicking on bases, scripts, fraction parts, or accented characters places the caret at the matching visual boundary
