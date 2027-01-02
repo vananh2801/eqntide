@@ -52,17 +52,87 @@ events and newly arriving work may still cause presentations of a static frame.
 
 ## Platform evidence
 
-The controlled comparison and resource collector documented here run on Linux
-KDE Wayland. A user has also reported low idle CPU on a Windows VM, comparable
-to Linux, and a non-blinking caret. The active Windows build/profile and matched
-measurements were not recorded. The caret observation is consistent with the
-existing VM/software policy; the qualitative CPU report does not establish a
-Windows before/after improvement or native-GPU/IME/focus acceptance.
+The controlled before/after idle comparison runs on Linux KDE Wayland. Matched
+Windows 10 VM idle measurements (`Software` profile at 125% scale) and native
+Windows 10 functional checks (focus/steady caret, minimize/restore, IPC
+activation, preference persistence, and `EVKey64` / Unicode Vietnamese input
+with deletion and undo/redo) are recorded below; a Windows before/after
+regression pair on a physical hardware-GPU host and Windows built-in Vietnamese
+TSF preedit IME checks remain pending.
 
-Windows needs its own native input/resource collector and checks on both VM
-and hardware GPU configurations. Keep OS, build, renderer, adapter, GPU profile,
-blink setting, scaling, and evidence source with every result. See the pending
-Windows checks in [KNOWN_ISSUES.md](KNOWN_ISSUES.md#windows-validation-pending-for-desktop-idle-work-fixes).
+Keep OS, build, renderer, adapter, GPU profile, blink setting, scaling, and
+evidence source with every result. See the remaining hardware-GPU Windows
+follow-up in
+[KNOWN_ISSUES.md](KNOWN_ISSUES.md#windows-validation-pending-for-desktop-idle-work-fixes).
+
+### Windows 10 VM idle and functional verification (2027-01-02)
+
+- **Environment:** `Microsoft Windows 10 Home Single Language` `10.0.19045`
+  (Build `19045.6456`, `22H2`), `AMD Ryzen 7 7730U` guest with `12` logical
+  processors, `1920 × 1080` at `125%` scale (`120` DPI, `1058.4 × 570.4` logical
+  viewport), `Red Hat VirtIO GPU DOD controller` (driver `100.103.104.30200`).
+- **Binary:** Release `eqntide-desktop.exe` (`1.18.0`, commits
+  `1166905`/`aeedfe3`, SHA-256
+  `ca84a17e04af93f9078208735ca5fe52ceb9000a2761c19ae0c5f4ffe2661eb1`).
+- **Renderer probes (`desktop_gpu.log`):**
+  - Default (auto) and `--software`: `profile=Software backend=Software
+    device_type=Cpu ppp=1.25` (auto-routed away from DX12 WARP; steady caret
+    policy with `blink = false`, animations and shadows disabled).
+  - `--wgpu`: `profile=Software backend=Dx12 device_type=Cpu name="Microsoft
+    Basic Render Driver" driver="10.0.19041.5794" driver_info="" ppp=1.25`
+    (DX12 WARP software adapter; still `Software` profile / steady caret).
+  - `--glow`: Unsupported on this VM — fails cleanly at startup with
+    `egui_glow: OpenGL: egui_glow requires opengl 2.0+.` in `desktop_error.log`.
+- **Isolation:** User `%APPDATA%\eqntide\EqnTide\config` was backed up before
+  each run and restored with SHA-256 parity afterward; test runs used a clean
+  `settings.1.18.0.json` and `EQNTIDE_IDLE_REPORT` checkpoints outside measured
+  intervals.
+
+**Matched idle benchmark (default `Software` renderer, 5 s settle + 30 s measure × 3 valid repetitions):**
+
+| Case | Valid reps | Median CPU % (1 logical core) | Median IO write bytes (`GetProcessIoCounters`) | `settings.1.18.0.json` (SHA-256 & mtime) | Median UI passes/s | Median paints/s |
+| --- | :---: | ---: | ---: | --- | ---: | ---: |
+| `empty` | 3/3 | 0.000% | 0 | Unchanged (3/3) | 0.000 | 0.000 |
+| `formula` (`\frac{x+1}{2}`) | 3/3 | 0.000% | 0 | Unchanged (3/3) | 0.000 | 0.000 |
+| `hover` (palette tile) | 3/3 | 0.000% | 0 | Unchanged (3/3) | 0.000 | 0.000 |
+| `focus-loss` (Notepad fg) | 3/3 | 0.000% | 0 | Unchanged (3/3) | 0.000 | 0.000 |
+| `minimized` (`SW_MINIMIZE`) | 3/3 | 0.000% | 0 | Unchanged (3/3) | 0.000 | 0.000 |
+
+All 15 intervals passed pointer, foreground/minimize, geometry, formula, and
+zero-unexpected-input validation (`0` CPU ticks across 30 s, guest timer
+resolution ~0.052 percentage points; `0` UI passes and `0` paints across all 29
+complete diagnostic seconds per interval). A single 5 s settle + 30 s probe on
+`--wgpu` (`Dx12` WARP, `formula`) likewise recorded `0.000%` CPU, `0` IO write
+bytes, `0.000` UI passes/s, and `0.000` paints/s.
+
+**Native Windows 10 VM functional checks (default `Software` renderer, 125% scale):**
+
+- **Focus loss/restoration & steady caret:** Switching to Notepad updated
+  `focused = false`; refocusing restored `focused = true` with a steady visible
+  caret and immediate canvas typing (`x+1`).
+- **Minimize & restore:** Minimizing (`IsIconic = true`) and restoring displayed
+  the active equation (`\frac{x+1}{2}` after 30 s minimized idle; `x^2+y^2=1`
+  with `draft_dirty = false` in the functional check) immediately.
+- **IPC single-instance activation:** Launching a secondary `eqntide-desktop.exe`
+  while unfocused (behind Notepad) or minimized exited cleanly (`exitCode = 0`),
+  preserved the single primary PID, restored the minimized window, and brought
+  EqnTide to the foreground.
+- **Preference persistence:** Switching `Fractions` -> `Scripts` and `Scripts`
+  -> `Fractions` flushed and updated `settings.1.18.0.json` atomically
+  (`preference-flush` delta `= 1`, SHA-256 changed); re-clicking the active
+  category (`Scripts` × 3) left SHA-256 and mtime unchanged (`preference-flush`
+  delta `= 0`).
+- **Vietnamese input / IME + Undo/Redo:** The VM only has the `en-US`
+  (`0409:00000409`) Windows keyboard layout installed (no Windows built-in
+  Vietnamese TSF preedit IME `vi-VN`), while `EVKey64` (`Type=1` VNI,
+  `UseIME=0`) is active. Real keystrokes `\text{tie6ng1}` were intercepted by
+  `EVKey64` and committed cleanly as `\text{tiếng}`; `SendInput(KEYEVENTF_UNICODE)`
+  committed `x\text{ Bước 1 đến 2}` (`draft_dirty = false`, crisp canvas/source
+  rendering), Backspace cleanly deleted Vietnamese diacritic characters
+  (`x\text{ Bước 1}`), and `Ctrl+Z` / `Ctrl+Y` undid and redid cleanly in both
+  the source box and canvas (`a+b` -> `a+` -> `a+b` -> `a+`). Windows built-in
+  Vietnamese TSF preedit composition and physical hardware-GPU (`Native`
+  profile) Windows validation remain pending.
 
 ## Repeating the native workload
 

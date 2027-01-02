@@ -70,33 +70,44 @@ background-event delivery, and unchanged-preference persistence. Windows builds
 from this source also receive these changes.
 
 The controlled before/after reproduction covers KDE Wayland with Fcitx5 on
-Linux. A user reports that idle CPU is also low on their Windows VM, comparable
-to Linux. This is qualitative VM coverage; the Windows build identity, GPU
-profile, and matched before/after measurements have not been recorded. The user
-also observed a non-blinking caret; its compatibility with the existing profile
-policy is described below.
-Agent-run Windows build and GUI acceptance remain pending.
+Linux. Matched Windows 10 VM (`10.0.19045.6456`, 22H2, 12 vCPU, 125% scale)
+measurements and functional checks have now been recorded for release build
+`ca84a17e04af93f9078208735ca5fe52ceb9000a2761c19ae0c5f4ffe2661eb1` (commits
+`1166905`/`aeedfe3`):
 
-The steady-caret observation is consistent with the existing VM/software policy
-below; the active profile on the reported Windows VM is not confirmed. Windows
-native-GPU performance and IME/focus behavior still need verification.
+- **VM idle measurements (`Software` profile, 5 s settle + 30 s measure × 3
+  valid repetitions):** `empty`, `formula`, `hover`, `focus-loss`, and
+  `minimized` all measured `0.000%` median process CPU (of 1 logical core), `0`
+  IO write bytes, unchanged `settings.1.18.0.json` SHA-256 and mtime, `0.000`
+  UI passes/s, and `0.000` paints/s. A 30 s `formula` probe on `--wgpu` (DX12
+  WARP `Microsoft Basic Render Driver`, still `Software` profile) likewise
+  measured `0.000%` CPU, `0` IO write bytes, `0.000` UI passes/s, and `0.000`
+  paints/s; `--glow` is unsupported on this VM (OpenGL < 2.0).
+- **VM functional checks:** Confirmed steady-caret visibility (`Software`
+  profile, `blink = false`) and immediate canvas typing, focus loss/restoration,
+  minimize/restore displaying the current equation, IPC single-instance
+  activation from both unfocused and minimized states, atomic preference writes
+  on real category edits with zero writes on re-clicking the active category,
+  and Vietnamese input via active `EVKey64` VNI (`\text{tie6ng1}` ->
+  `\text{tiếng}`) and Win32 Unicode commit (`x\text{ Bước 1 đến 2}`) with
+  diacritic deletion and `Ctrl+Z`/`Ctrl+Y` undo/redo in source and canvas.
 
-Required Windows follow-up:
+**Remaining native hardware-GPU Windows follow-up (still pending a physical GPU host):**
 
-- Record the Windows build and GPU profile, then build and run the mandatory
-  workspace checks on Windows.
-- Verify Vietnamese input, available IME composition/commit and deletion, cursor
-  positioning after focus/DPI changes, and canvas/source editing with undo/redo.
-- Verify idle/hover/category transitions, caret reset, background completion,
-  IPC activation, and current-content display after minimize/restore on hardware
-  wgpu, software fallback, and glow where supported.
-- Compare matched release builds using five-second settling, thirty-second
-  measurement, and three repetitions per case. Record CPU per logical core,
-  actual file writes, preference replacements, UI passes, and paint work.
+- Run a matched hardware-GPU Windows (`Native` profile) before/after comparison
+  across hardware `wgpu`, `--software`, and `--glow` (where OpenGL 2.0+ is
+  available) using 5 s settling, 30 s measurement, and 3 repetitions per case,
+  verifying blinking caret deadlines under `Native` profile and cursor
+  positioning across live DPI changes.
+- Verify Windows built-in Vietnamese TSF preedit IME (`vi-VN` Telex/VNI
+  composition/commit/cancel), which was not installed on the `en-US` test VM.
+- Build and run the mandatory workspace verification commands natively on a
+  Windows host when validating hardware-GPU behavior.
 
-The existing uinput/KWin benchmark is Linux-only; Windows needs a native input
-and resource-collection path. See [DESKTOP_IDLE_BENCHMARK.md](DESKTOP_IDLE_BENCHMARK.md)
-and the [Linux comparison evidence](../openspec/changes/archive/2026-12-10-reduce-desktop-idle-work/benchmark.md).
+The existing uinput/KWin benchmark is Linux-only; see
+[DESKTOP_IDLE_BENCHMARK.md](DESKTOP_IDLE_BENCHMARK.md#windows-10-vm-idle-and-functional-verification-2027-01-02)
+for the recorded Windows 10 VM evidence and the
+[Linux comparison evidence](../openspec/changes/archive/2026-12-10-reduce-desktop-idle-work/benchmark.md).
 
 ## Windows Virtual Machines (Software Rendering / Basic Render Driver)
 

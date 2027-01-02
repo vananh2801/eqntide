@@ -152,10 +152,11 @@ caret is expected in those profiles. Check focus loss/restoration, input,
 debounce, IME, and undo/redo under the active policy without forcing all
 profiles to blink or introducing a frame cap.
 
-The controlled comparison currently covers Linux KDE Wayland. Low idle CPU on
-a Windows VM is user-reported qualitative coverage; Windows build/profile
-metadata and matched measurements remain unrecorded. Native-GPU Windows,
-IME/focus, and minimize/restore acceptance remain follow-ups in
+The controlled comparison covers Linux KDE Wayland, and matched Windows 10 VM
+idle measurements and functional checks (`Software` profile, 125% scale) are
+recorded in [DESKTOP_IDLE_BENCHMARK.md](DESKTOP_IDLE_BENCHMARK.md#windows-10-vm-idle-and-functional-verification-2027-01-02).
+Native hardware-GPU Windows acceptance and Windows built-in Vietnamese TSF
+preedit IME checks remain follow-ups in
 [KNOWN_ISSUES.md](KNOWN_ISSUES.md#windows-validation-pending-for-desktop-idle-work-fixes).
 
 #### Batch DOCX file drops
@@ -263,7 +264,49 @@ Expected differences between the two writers, compared body-only:
 
 [`mtef/comment/tests.rs`](../crates/eqntide/src/mtef/comment/tests.rs) checks the writer against hand-assembled bytes: tag `102`, an MTEF unsigned length covering `TeX Input Language\0<source>\0`, inline for payloads up to 254 bytes and `0xFF` plus a little-endian `u16` from 255 bytes. The comment sits directly after the 12-byte stream header, before font definitions, for both notations.
 
-Unicode handling is deliberately conservative. Real MathType replaces non-ASCII characters with `?` in both its body and its comment (for example `\text{Bu?c 1}`), and its accepted encoding for other characters has not been verified against the application. Until live Windows MathType GUI testing confirms a representation (see the Linux verification results below), EqnTide stores only ASCII sources. A non-ASCII, empty, NUL-containing or oversized source is omitted entirely, never rewritten, and the body still carries the exact text. The reader accepts UTF-8 losslessly, so a verified representation can be enabled later without a format change. Record whether MathType opens, displays and re-saves a UTF-8 comment before relaxing the ASCII rule.
+Unicode handling is deliberately conservative and empirically confirmed against
+real **MathType `7.12.2.466`** (`FileVersion 2026.7.1.466`, `DSMT7`) in
+**Microsoft Word `16.0.17932.21236`** on Windows 10 (`10.0.19045.6456`). A
+disposable five-object probe DOCX tested two manually crafted UTF-8 record 102
+objects (`x\text{ Bước 1}` and `\numrange[range-phrase={\text{ đến }}]{1}{2}`
+embedded identically in OLE `Equation Native` and EMF `EMR_COMMENT`) alongside
+two EqnTide ASCII-only controls (record 102 omitted, UTF-16 body preserved) and
+one ASCII record 102 control (`x\text{ Step 1}`):
+
+- **Word initial display (EqnTide EMF preview):** All five objects displayed
+  exact Vietnamese glyphs (`x Bước 1`, `1 đến 2`, `x Step 1`).
+- **MathType open + save without edit (`Ctrl+S`, `Alt+F4`):** MathType rewrote
+  every opened object as `DSMT7` with a paired `WMF` preview (`ole_mtef ==
+  wmf_mtef`) and preserved record 102 bytes verbatim as an opaque blob (38-byte
+  UTF-8 payload for `x\text{ Bước 1}`, 67-byte UTF-8 payload for
+  `\numrange[range-phrase={\text{ đến }}]{1}{2}`, 35-byte ASCII payload for
+  `x\text{ Step 1}`; controls without record 102 remained comment-free).
+  However, MathType degraded the MTEF body Vietnamese `TF_TEXT` characters
+  identically with or without record 102: `U+01B0` (`ư`), `U+1EDB` (`ớ`), and
+  `U+1EBF` (`ế`) were replaced with `U+FFFD` (`opts=0x04`, `tf=11`,
+  `font_pos=0x6E`), turning `x Bước 1` into `x Bc 1` and `1 đến 2` into
+  `1 đn 2` (`U+0111` `đ` survived).
+- **MathType open + edit ASCII digit (`1` -> `2`, `Ctrl+S`, `Alt+F4`):**
+  MathType dropped record 102 completely (`comments_102 = []` in both OLE and
+  WMF) for all edited objects—both UTF-8 probes and the ASCII control—while
+  applying the same `U+FFFD` degradation to the Vietnamese body characters
+  (`x Bc 2`, `2 đn 2`, `x Step 2`).
+- **MathType Word `Toggle TeX` (`MTCommand_TeXToggle`):** MathType decoded the
+  raw record 102 bytes using Windows ANSI codepage **CP1252** instead of UTF-8,
+  corrupting both UTF-8 probes into CP1252 mojibake in Word
+  (`\[x\text{ BÆ°á»›c 1}\]` and
+  `\[\numrange[range-phrase={\text{ Ä‘áº¿n }}]{1}{2}\]`). The ASCII control
+  roundtripped cleanly (`\[x\text{ Step 1}\]`), and the comment-free controls
+  translated the body (`\[x\text{ B}\text{c 1}\]`, `\[1\text{ }\text{n }2\]`)
+  without emitting CP1252 mojibake.
+
+Because MathType 7.12 interprets record 102 bytes as Windows ANSI rather than
+UTF-8—causing CP1252 mojibake on `Toggle TeX` while still degrading non-ASCII
+body characters on GUI save—EqnTide keeps ASCII-only emission in
+[`crates/eqntide/src/mtef/comment.rs`](../crates/eqntide/src/mtef/comment.rs). A
+non-ASCII, empty, NUL-containing, or oversized source is omitted entirely, never
+rewritten, and the MTEF body still carries the exact UTF-16 code points. The
+reader continues to accept valid UTF-8 losslessly.
 
 ### Source Selection & Fallback Behavior
 
@@ -280,7 +323,7 @@ Every generated MTEF export — Desktop Insert/Edit/standalone EMF, Bridge Flat 
 
 ### Fidelity Matrix Verification Results (Task 4.1)
 
-Executed on Linux across `eqntide`, `eqntide-editor`, `eqntide-bridge`, `eqntide-cli`, and `eqntide-desktop` using automated end-to-end integration tests ([`apps/desktop/src/app/tests/matrix_tests.rs`](../apps/desktop/src/app/tests/matrix_tests.rs), [`crates/eqntide/tests/source_fidelity_matrix.rs`](../crates/eqntide/tests/source_fidelity_matrix.rs)) and captured real MathType v5 binary samples (`text1_mathtype.docx` bytes embedded without runtime `.docx` file reads). Live Windows MathType GUI entry of UTF-8 `TeX Input Language` comments was not executed in this Linux environment, so conservative ASCII-only record 102 emission remains active while MTEF bodies preserve full Vietnamese Unicode.
+Executed on Linux across `eqntide`, `eqntide-editor`, `eqntide-bridge`, `eqntide-cli`, and `eqntide-desktop` using automated end-to-end integration tests ([`apps/desktop/src/app/tests/matrix_tests.rs`](../apps/desktop/src/app/tests/matrix_tests.rs), [`crates/eqntide/tests/source_fidelity_matrix.rs`](../crates/eqntide/tests/source_fidelity_matrix.rs)) and captured real MathType v5 binary samples (`text1_mathtype.docx` bytes embedded without runtime `.docx` file reads). Subsequent live Windows testing against MathType `7.12.2.466` (documented under `TeX Input Language comment (record 102)` above) confirmed that MathType decodes record 102 as CP1252 rather than UTF-8, so conservative ASCII-only record 102 emission remains active while MTEF bodies preserve full Vietnamese Unicode.
 
 | Scenario / Input | Observed Source (record 102) | Observed Body (MTEF) | Observed Preview (EMF / WMF) |
 | --- | --- | --- | --- |
